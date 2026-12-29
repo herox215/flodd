@@ -1,0 +1,83 @@
+/// Undo for the focused field. A step holds only what changed, and typing one word is one step.
+namespace flodd
+
+/// Steps kept before the oldest is forgotten.
+const STEPS: u64 = 200
+
+/// At byte `at`, `old` became `new`.
+struct Step { at: u64, old: str, new: str, before: Selection, after: Selection }
+
+pub struct History {
+    /// The field these steps belong to, and its text after the last one. Steps for any other text are useless.
+    priv id: u64 = 0
+    priv text: str = ""
+    priv done: Vec<Step> = []
+    priv undone: Vec<Step> = []
+    /// The next edit starts a step of its own.
+    priv closed: bool = false
+}
+
+/// Notes that `with` replaced the bytes `from..to` of `old`.
+fn History.record(mut h: History, id: u64, old: str, from: u64, to: u64, with: str, before: Selection, after: Selection) {
+    if !h.fits(id, old) {
+        h.done.clear()
+        h.id = id
+    }
+    h.undone.clear()
+    if h.joins(from, to, with) {
+        let i = h.done.len() - 1
+        let at = h.done[i].at
+        h.done[i].new = splice(h.done[i].new, from - at, to - at, with)
+        h.done[i].after = after
+    } else if h.erases_on(from, to, with) {
+        let i = h.done.len() - 1
+        let gone = old[from..to].clone()
+        h.done[i].old = if to == h.done[i].at { "${gone}${h.done[i].old}" } else { "${h.done[i].old}${gone}" }
+        h.done[i].at = from
+        h.done[i].after = after
+    } else {
+        if h.done.len() == STEPS { h.done = h.done.slice(1, STEPS) }
+        h.done.push(Step { at: from, old: old[from..to].clone(), new: with.clone(), before, after })
+    }
+    h.text = splice(old, from, to, with)
+    h.closed = false
+}
+
+fn History.fits(h: History, id: u64, text: str) -> bool { h.id == id && h.text == text }
+
+priv fn has_break(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) == '\n' { return true } }
+    false
+}
+
+/// True for more letters of the same word, and for changes inside a preview.
+priv fn History.joins(h: History, from: u64, to: u64, with: str) -> bool {
+    if h.closed || h.done.is_empty() { return false }
+    let i = h.done.len() - 1
+    let start = h.done[i].at
+    let end = start + h.done[i].new.len()
+    if from < start || to > end { return false }
+    if h.done[i].after.composing() { return true }
+    if from != end || with.is_empty() || h.done[i].new.is_empty() || has_break(with) { return false }
+    // A new word after a space is a new step.
+    let last = sort_at(h.done[i].new, before(h.done[i].new, h.done[i].new.len()))
+    last != .Space || sort_at(with, 0) == .Space
+}
+
+/// True for Backspace or Delete held down.
+priv fn History.erases_on(h: History, from: u64, to: u64, with: str) -> bool {
+    if h.closed || h.done.is_empty() || !with.is_empty() { return false }
+    let i = h.done.len() - 1
+    h.done[i].new.is_empty() && (to == h.done[i].at || from == h.done[i].at)
+}
+
+/// Takes the last step back, or repeats the last one taken back. Answers the new text and selection.
+fn History.turn(mut h: History, back: bool) -> Option<(str, Selection)> {
+    let taken = if back { (try h.done.pop()).ok() } else { (try h.undone.pop()).ok() }
+    let .Some(s) = taken else { return .None }
+    h.text = if back { splice(h.text, s.at, s.at + s.new.len(), s.old) } else { splice(h.text, s.at, s.at + s.old.len(), s.new) }
+    let sel = if back { s.before } else { s.after }
+    if back { h.undone.push(s) } else { h.done.push(s) }
+    h.closed = true
+    .Some((h.text.clone(), Selection { from: 0, to: 0, ..sel }))
+}

@@ -1,0 +1,26 @@
+namespace flodd
+
+priv fn sample() -> image.Image { image.Image { w: 7, h: 5, pixels: Vec.filled(140, 200) } }
+
+test "the size is read from every format" {
+    assert stored_size(image.png_encode(sample())?)? == (7, 5)
+    assert stored_size(image.jpeg_encode(sample(), 80)?)? == (7, 5)
+    assert stored_size(b"GIF89a\x07\x01\x05\x00\x00\x00\x00")? == (263, 5)
+    assert stored_size(b"RIFF\x00\x00\x00\x00WEBPVP8 \x00\x00\x00\x00\x00\x00\x00\x9d\x01\x2a\x07\x41\x05\x40")? == (263, 5)
+    assert stored_size(b"RIFF\x00\x00\x00\x00WEBPVP8L\x00\x00\x00\x00\x2f\x06\x00\x01\x00")? == (7, 5)
+    assert stored_size(b"RIFF\x00\x00\x00\x00WEBPVP8X\x00\x00\x00\x00\x00\x00\x00\x00\x06\x01\x00\x04\x00\x00")? == (263, 5)
+    let bmp: Vec<u8> = Vec.filled(26, 0)
+    bmp[0] = 'B'
+    bmp[1] = 'M'
+    bmp[18] = 7
+    for i in 0..4u64 { bmp[22 + i] = 0xff }
+    bmp[22] = 0xfb
+    assert stored_size(bmp)? == (7, 5)
+}
+
+priv fn refused(d: [u8]) -> bool { (try stored_size(d)) is .Err(_) }
+
+test "other files are no pictures" {
+    assert refused([]) && refused(b"GIF") && refused(b"<svg/>") && refused(b"RIFF1234WEBPVP8?")
+    assert refused(b"\x89PNG\r\n\x1a\n") && refused(b"\xff\xd8\xff\xda\x00\x02") && refused(b"\xff\xd8\xff\xc0\x00\x11\x08")
+}

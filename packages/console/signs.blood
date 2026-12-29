@@ -1,0 +1,22 @@
+/// Characters that stand for Flodd's own icons, where 2 x 4 dots per cell would leave a blot. Other icons
+/// and those that are larger than a line are drawn with dots.
+namespace console
+
+priv fn signs() -> Vec<(u64, u32)> {
+    let out: Vec<(u64, u32)> = []
+    for (icon, sign) in [
+        (flodd.icons.ADD, "+"), (flodd.icons.ARROW_BACK, "←"), (flodd.icons.ARROW_FORWARD, "→"), (flodd.icons.CHECK, "✓")
+        (flodd.icons.CHEVRON_LEFT, "‹"), (flodd.icons.CHEVRON_RIGHT, "›"), (flodd.icons.CLOSE, "×"), (flodd.icons.DELETE, "✗")
+        (flodd.icons.DOWNLOAD, "↓"), (flodd.icons.DRAG_HANDLE, "="), (flodd.icons.EDIT, "✎"), (flodd.icons.EXPAND_LESS, "▴")
+        (flodd.icons.EXPAND_MORE, "▾"), (flodd.icons.FAVORITE, "♥"), (flodd.icons.HOME, "⌂"), (flodd.icons.IMAGE, "▣")
+        (flodd.icons.INFO, "i"), (flodd.icons.LOGOUT, "⇥"), (flodd.icons.MAIL, "✉"), (flodd.icons.MENU, "≡")
+        (flodd.icons.MORE_VERT, "⋮"), (flodd.icons.NOTIFICATIONS, "♪"), (flodd.icons.PAUSE, "‖"), (flodd.icons.PERSON, "☻")
+        (flodd.icons.PLAY_ARROW, "►"), (flodd.icons.REFRESH, "↻"), (flodd.icons.SEARCH, "⌕"), (flodd.icons.SETTINGS, "⚙")
+        (flodd.icons.SHARE, "↗"), (flodd.icons.STAR, "★"), (flodd.icons.TODAY, "▦"), (flodd.icons.UPLOAD, "↑")
+        (flodd.icons.VISIBILITY, "◉"), (flodd.icons.VISIBILITY_OFF, "◌"), (flodd.icons.WARNING, "!"), (flodd.icons.LOCK, "▪")
+    ] {
+        let c: u32 = std.text.decode_char(sign, 0).c
+        out.push((flodd.icon_key(icon), c))
+    }
+    out
+}

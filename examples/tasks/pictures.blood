@@ -1,0 +1,42 @@
+/// The page with pictures and icons.
+namespace tasks
+
+const ICONS: [flodd.Icon; 12] = [
+    flodd.icons.HOME, flodd.icons.SEARCH, flodd.icons.FAVORITE, flodd.icons.STAR, flodd.icons.SETTINGS
+    flodd.icons.PERSON, flodd.icons.MAIL, flodd.icons.LOCK, flodd.icons.SHARE, flodd.icons.REFRESH
+    flodd.icons.NOTIFICATIONS, flodd.icons.VISIBILITY_OFF
+]
+
+priv fn pictures_page(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let note = flodd.TextStyle { size: 14.0, color: th.muted }
+    let cover = flodd.ImageStyle { }
+    ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 14.0 }) { mut ui =>
+        zoom_part(s, th, mut ui)
+        turn_part(s, th, mut ui)
+        curve_part(th, mut ui)
+        ui.text("Rund, gerahmt, halb durchsichtig", note)
+        ui.row(flodd.Style { w: .Fill, main: .Between }) { mut ui =>
+            let round = flodd.Style { w: .Px(72.0), h: .Px(72.0), radius: 36.0 }
+            ui.image("valley.jpg", cover, round)
+            ui.image("valley.jpg", cover, flodd.Style { pad: flodd.Insets.all(4.0), bg: th.accent, ..round })
+            ui.image("valley.jpg", flodd.ImageStyle { opacity: 0.4 }, round)
+            ui.image("drop.png", cover, round)
+        }
+        ui.text("Ganz zeigen, strecken", note)
+        ui.row(flodd.Style { w: .Fill, gap: 12.0 }) { mut ui =>
+            let box = flodd.Style { grow: 1.0, h: .Px(90.0), radius: 10.0, bg: th.surface }
+            ui.image("drop.png", flodd.ImageStyle { fit: .Contain }, box)
+            ui.image("drop.png", flodd.ImageStyle { fit: .Stretch }, box)
+        }
+        ui.text("Icons sind Vektoren und in jeder Größe scharf", note)
+        for line in 0..2u64 {
+            ui.row(flodd.Style { w: .Fill, main: .Between, cross: .Center }) { mut ui =>
+                for i in 0..6u64 {
+                    let n = line * 6 + i
+                    ui.icon(ICONS[n], 20.0 + 4.0 * i.to_f32(), if n % 3 == 0 { th.accent } else { th.text })
+                }
+            }
+        }
+        ui.image("valley.jpg", cover, flodd.Style { w: .Fill, radius: 14.0 })
+    }
+}

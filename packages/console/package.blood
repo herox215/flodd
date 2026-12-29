@@ -1,0 +1,12 @@
+/// `console`: the host for terminals. It draws an app's display list in character cells and brings keys, the
+/// mouse, the storage and the network to it. `platform/terminal/build.sh` joins it with an app.
+Package {
+    name: "console"
+    caps: [.Env, .Fs, .Net]
+    deps: [
+        Dep { name: "flodd" }
+        Dep { name: "decoder" }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

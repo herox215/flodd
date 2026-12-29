@@ -1,0 +1,106 @@
+/// The programs of others that a build runs. Those that are not there are named before the build starts, each with the way
+/// to get it, because what a script says when it misses one helps nobody.
+namespace command
+
+/// What to install before `platform` can be built, a line each. A release looks for the parts an app uses in WebAssembly.
+fn missing(platform: str, release: bool, system: System = this_system()) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let mac = system is .Mac
+    if platform == "macos" && !mac { return ["Apps for macOS can only be built on a Mac."] }
+    if platform == "linux" && mac { return ["Apps for Linux can only be built on Linux."] }
+    let out: Vec<str> = []
+    // A new Mac has a python3 that only offers to install the real one.
+    if !answers("python3", "--version") {
+        out.push(if mac { "Python and the compiler are missing. Install them with: xcode-select --install" } else { "python3 is missing. Install it with: sudo apt install python3" })
+    }
+    if (platform == "web" || release) && !has_wasm_ld()? {
+        out.push("wasm-ld is missing. Install it with: ${if mac { "brew install lld" } else { "sudo apt install lld" }}")
+    }
+    if platform == "android" {
+        let sdk = android_home()?
+        if sdk.is_empty() {
+            out.push("The Android SDK is missing. Install Android Studio, https://developer.android.com/studio, or set ANDROID_HOME.")
+        } else {
+            for (folder, name) in [("ndk", "NDK (Side by side)"), ("build-tools", "Android SDK Build-Tools"), ("platforms", "Android SDK Platform")] {
+                if !holds_folder(std.path.join(sdk, folder))? && !(folder == "ndk" && !var("ANDROID_NDK_HOME").is_empty()) {
+                    out.push("The Android SDK in $sdk has no $name. Add it in Android Studio: Settings, Languages & Frameworks, Android SDK.")
+                }
+            }
+        }
+        if java_bin()? is .None { out.push("A Java JDK is missing. Install ${if mac { "Android Studio, which has one, or: brew install openjdk" } else { "one with: sudo apt install default-jdk" }}") }
+    }
+    if platform == "linux" && !answers("pkg-config", "--exists gtk4 libsoup-3.0 egl glesv2") {
+        out.push("The files of GTK are missing. Install them with: sudo apt install clang lld pkg-config libgtk-4-dev libsoup-3.0-dev libgles-dev libegl-dev")
+    }
+    out
+}
+
+@derive(Copy) enum System { Mac, Linux }
+
+fn this_system() -> System { if std.os.target() is .MacOs { .Mac } else { .Linux } }
+
+/// The same for several platforms, each line once.
+fn missing_for(wanted: Vec<str>, release: bool) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for platform in wanted { for line in missing(platform, release)? { if !out.contains(line) { out.push(line.clone()) } } }
+    out
+}
+
+/// Where Android Studio puts the SDK, unless the person says otherwise.
+fn android_home() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let said = var("ANDROID_HOME")
+    if !said.is_empty() { return said }
+    for path in ["${var("HOME")}/Library/Android/sdk", "${var("HOME")}/Android/Sdk"] { if std.sys.Fs.exists(path)? { return path.clone() } }
+    ""
+}
+
+/// The folder with `javac`, empty when the path has it. Android Studio and Homebrew keep theirs to themselves.
+fn java_bin() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    // A Mac without Java has a `javac` that only says so.
+    if answers("javac", "-version") { return .Some("") }
+    for home in [var("JAVA_HOME"), "/Applications/Android Studio.app/Contents/jbr/Contents/Home", "/opt/homebrew/opt/openjdk", "/usr/local/opt/openjdk"] {
+        if !home.is_empty() && std.sys.Fs.exists("$home/bin/javac")? { return .Some("$home/bin") }
+    }
+    .None
+}
+
+/// What the scripts for Android find their programs with, as `env` takes it. `adb` is part of the SDK.
+fn android_env() -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let sdk = android_home()?
+    let java = java_bin()? ?? ""
+    let path = "${var("PATH")}:$sdk/platform-tools"
+    ["ANDROID_HOME=$sdk", if java.is_empty() { "PATH=$path" } else { "PATH=$java:$path" }]
+}
+
+/// Looks where Blood does, see `link_wasm_ld_program` in its compiler.
+priv fn has_wasm_ld() -> bool needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    if !var("BLOOD_WASM_LD").is_empty() { return true }
+    let folders = var("PATH").split(":")
+    let kegs: Vec<str> = ["/opt/homebrew/opt/lld", "/usr/local/opt/lld"]
+    let names: Vec<str> = ["wasm-ld"]
+    for version in 16..24u64 {
+        names.push("wasm-ld-$version")
+        kegs.push("/opt/homebrew/opt/lld@$version")
+        kegs.push("/usr/local/opt/lld@$version")
+        kegs.push("/usr/lib/llvm-$version")
+    }
+    folders.push("/usr/bin")
+    folders.push("/bin")
+    for folder in folders { for name in names { if !folder.is_empty() && std.sys.Fs.exists("$folder/$name")? { return true } } }
+    for keg in kegs { if std.sys.Fs.exists("$keg/bin/wasm-ld")? { return true } }
+    false
+}
+
+/// Whether a program is there and does what it is asked.
+fn answers(program: str, words: str) -> bool needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    c.args = words.split(" ")
+    let done: Option<std.sys.Output> = try std.sys.Process.run(c)
+    done is .Some(_)
+}
+
+priv fn holds_folder(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.exists(path)? && std.sys.Fs.list(path)?.any { e => e.kind is .Dir }
+}
+
+/// A variable of the environment, empty when it is not set.
+priv fn var(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }

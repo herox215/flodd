@@ -1,0 +1,8 @@
+namespace decoder
+
+/// Decodes a file after `level` halvings into `out`, see `flodd.decode_into`. Answers 0 for a
+/// damaged file. It keeps nothing, so several threads can call it at once.
+@export("fl_decode")
+pub fn fl_decode(file: [u8], level: u32, mut out: [u32]) -> u32 {
+    if flodd.decode_into(file, level, mut out) { 1 } else { 0 }
+}

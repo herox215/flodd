@@ -1,0 +1,90 @@
+/// `flodd create`: makes an app from `examples/starter` in the current folder.
+namespace command
+
+fn create(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Tty } fails { Refused, std.sys.IoError } {
+    if !o.words.is_empty() { fail Refused { why: "create makes the app in the current folder. Give its name with --name.", usage: true } }
+    // What is wrong is said before anybody has to answer questions.
+    let here = std.sys.Fs.resolve(".")?
+    for file in [FILE, "package.blood", "app.blood", "app_tests.blood"] {
+        if std.sys.Fs.exists(file)? { fail Refused { why: "$file is already here. Make a new folder for a new app." } }
+    }
+    let given = if o.given.get_cloned("platforms") is .Some(text) { chosen(text)? } else { [] }
+    if o.given.get_cloned("id") is .Some(id) { if !valid_id(id) { fail Refused { why: wrong_id(id), usage: true } } }
+
+    let folder = try { std.path.file_name(here)? } catch { NotFound => "app" }
+    let title = o.given.get_cloned("name")
+    let description = o.given.get_cloned("description")
+    let typed = Typed { }
+    let person = is_person()
+    if person && (title is .None || description is .None || given.is_empty()) {
+        if has_color() { play_flood()? }
+        if title is .None { title = .Some(typed.ask("Name", folder)?) }
+        if description is .None { description = .Some(typed.ask("Short description", "")?) }
+        while given.is_empty() { given = typed.platforms()? }
+    }
+    if given.is_empty() { given = chosen(DEFAULTS)? }
+    let shown = (title ?? folder).trim()
+    if shown.is_empty() { fail Refused { why: "the name is empty", usage: true } }
+    let name = package_name(shown)
+    let p = Project {
+        name: name.clone(), title: shown, description: (description ?? "").trim()
+        id: o.given.get_cloned("id") ?? "com.example.$name", language: "en", platforms: given
+    }
+    p.write()?
+    // With it, the guide to the framework is there from the start.
+    let _ = stage(p, here, false)?
+    say("Made ${p.title} for ${std.text.join(p.platforms, ", ")}:")?
+    say("  app.blood        the app")?
+    say("  app_tests.blood  its tests")?
+    say("  flodd.json       name, description, id and platforms")?
+    say("  AGENTS.md        how to work on it")?
+    let lines = missing_for(p.platforms, false)?
+    if !lines.is_empty() { say("Before you can build it:\n  ${std.text.join(lines, "\n  ")}")? }
+    say("Next: flodd dev")?
+}
+
+/// Empty when the answer was no use, and then says why.
+priv fn Typed.platforms(mut t: Typed) -> Vec<str> needs { std.sys.Env, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    let all = platforms()
+    say("Platforms:")?
+    for i in 0..all.len() { say("  ${i + 1} ${all[i].name}, ${all[i].about}")? }
+    let answer = t.ask("Which ones", DEFAULTS)?
+    try { chosen(answer)? } catch { Refused { why, .. } => { say(why)?; [] } }
+}
+
+priv fn Project.write(p: Project) needs { std.sys.Env, std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let from = std.path.join(flodd_home()?, "examples/starter")
+    for file in ["package.blood", "app.blood", "app_tests.blood"] {
+        put(file, std.bytes.of_str(in_name_of(read_text(std.path.join(from, file))?, "starter", p.name)))?
+    }
+    let facts = try { std.json.format_pretty(std.json.encode(p))? } catch { std.json.Bad { .. } => std.json.encode(p) }
+    put(FILE, std.bytes.of_str("$facts\n"))?
+    // Both can be there already, in a folder that is under version control.
+    for (file, text) in [("AGENTS.md", GUIDE), (".gitignore", IGNORED)] {
+        if !std.sys.Fs.exists(file)? { put(file, std.bytes.of_str(text))? }
+    }
+}
+
+priv const IGNORED: str = "build/\n.flodd/\n"
+
+priv const GUIDE: str = """
+# Working on this app
+
+It is written in Blood with the framework Flodd. Read `.flodd/AGENTS.md` first: it explains both. The code is in `app.blood`: `State` is what the app knows, `on` changes it,
+`view` describes the screen. More files with the same `namespace` can lie beside it, pictures in `assets/`.
+
+```sh
+flodd run 'tap Add one'    # plays steps and prints the screen as text; `flodd run -h` lists them
+flodd run --save one 'tap Add one' 'expect Count: 1'    # keeps steps that work as the test `tests/one.steps`
+flodd test                 # plays these tests again, with `--on web` in the app that `flodd dev` shows
+flodd check                # everything at once, and what to fix; done when it ends with `ok`
+flodd api [WORD...]        # what an app can be made of
+flodd dev                  # opens it in the browser and shows every saved change; it runs until it is stopped
+flodd dev macos            # the same in a window, or `linux`, `terminal`, `android`; --device picks one of several phones
+flodd build debug          # into build/debug, or `release` for the small version
+```
+
+Build a feature, try it out with `flodd run` or `flodd use`, and keep the steps that showed it as a test.
+
+Each of these commands writes `.flodd/` again, so change nothing in there. If it is missing, `flodd run` brings it back.
+"""

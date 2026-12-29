@@ -1,0 +1,50 @@
+/// What the example keeps on the device between two runs.
+namespace tasks
+
+const KEY: str = "tasks"
+
+/// Nothing is saved before the last run's data is there, nor over data that could not be read.
+/// `Absent` is a host without storage, such as an embedded web page.
+@derive(Copy, Eq, flodd.Keep)
+pub enum Disk { Waiting, Ready, Broken, Absent }
+
+@derive(std.Json)
+priv struct Saved { next_id: u64, tasks: Vec<Task>, dark: bool }
+
+/// Whether a message changes something that is kept.
+fn Msg.keeps(m: Msg) -> bool { m is .Add | .Toggle(_) | .Remove(_) | .Rename(_, _) | .Note(_, _) | .Dark }
+
+fn State.save(s: State, mut w: flodd.Work<Msg>) {
+    if s.disk != .Ready { return }
+    let _ = w.save(KEY, std.bytes.of_str(std.json.encode(Saved { next_id: s.next_id, tasks: s.tasks.clone(), dark: s.dark })))
+}
+
+/// Takes over what the last run saved, or the sample on the first one. What the user did before
+/// it arrived stays: new tasks move to the end, and a switched theme is switched.
+fn State.restore(mut s: State, move got: Result<flodd.Reply, flodd.Trouble>, mut w: flodd.Work<Msg>) {
+    let old = Saved { next_id: 1, tasks: [], dark: false }
+    s.disk = .Ready
+    match move got {
+        .Err(.Missing) => old.tasks = State.sample().tasks
+        .Err(.Refused) => { old.tasks = State.sample().tasks; s.disk = .Absent }
+        .Err(_) => { s.disk = .Broken; return }
+        .Ok(r) => match move try std.json.decode<Saved>(r.text()) {
+            .Ok(saved) => old = saved
+            .Err(_) => { s.disk = .Broken; return }
+        }
+    }
+    let changed = !s.tasks.is_empty() || s.dark
+    let early = std.mem.replace(mut s.tasks, move old.tasks)
+    for t in s.tasks { old.next_id = std.num.max(old.next_id, t.id + 1) }
+    s.next_id = old.next_id
+    s.dark = s.dark != old.dark
+    if !changed { return }
+    for t in move early {
+        s.tasks.push(Task { id: s.next_id, ..move t })
+        s.next_id += 1
+    }
+    // An open screen or dialog may name a task by its old number.
+    s.routes.home()
+    s.doomed = .None
+    s.save(mut w)
+}

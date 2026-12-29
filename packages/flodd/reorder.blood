@@ -1,0 +1,161 @@
+/// A list whose rows change places: by a handle at the end of each row, or as a slider that a
+/// keyboard or a screen reader moves by one row at a time.
+namespace flodd
+
+/// `count` rows of `row_h` each. `key` names the item in a row and must stay with it, `name` is what
+/// a screen reader calls its handle. `send` gets the old and the new place of an item, which is what
+/// [[move_item]] takes. All rows exist, so this is for lists of up to a few hundred. Put it in a
+/// `ui.scroll`; a finger near the edge moves that on.
+@inline
+pub fn Ui.reorder<Msg>(
+    mut ui: Ui<Msg>, count: u64, row_h: f32, th: Theme, key: (u64) -> u64, name: (u64) -> str, send: (u64, u64) -> Msg
+    body: (mut Ui<Msg>, u64) -> ()
+) {
+    let place = open(mut ui, .Stack, Style { w: .Fill, h: .Px(count.to_f32() * row_h) })
+    let grip = grip_of(mut ui, place.node)
+    let from = count
+    let keys: Vec<u64> = []
+    for i in 0..count { keys.push(key(i)) }
+    for i in 0..count { if keyed_id(ui, keys[i], .Stack) == grip.row { from = i } }
+    let hold = carry(mut ui, place.node, grip, from, count, row_h)
+    if hold.done && hold.to != from { ui.out.push(send(from, hold.to)) }
+    // The carried row is the last child, so it lies over the others.
+    for n in 0..count + 1 {
+        let i = if n == count { hold.lifted } else { n }
+        let up = n == count
+        if i >= count || (i == hold.lifted && !up) { continue }
+        ui.key(keys[i])
+        let row = open_row(mut ui, if up { hold.y } else { slot_of(i, hold.lifted, hold.to).to_f32() * row_h }, row_h, up, th)
+        body(mut ui, i)
+        close_row(mut ui, row, i, count, name(i), th)
+    }
+    close(mut ui, place)
+}
+
+/// Moves the item at `from` so that it ends up at `to`.
+pub fn move_item<T>(mut items: Vec<T>, from: u64, to: u64) {
+    let at = from
+    while at < to { items.swap(at, at + 1); at += 1 }
+    while at > to { items.swap(at, at - 1); at -= 1 }
+}
+
+/// What reached a handle since the last build. `row` is the id of the row it is in, 0 for none.
+@derive(Copy)
+struct Grasp { row: u64 = 0, step: f32 = 0.0, y: Option<f32> = .None, left: bool = false, done: bool = false }
+
+/// Where the row `lifted` is carried. Without one `lifted` is the number of rows.
+@derive(Copy)
+struct Carry { lifted: u64, to: u64, y: f32 = 0.0, done: bool = false }
+
+/// The two nodes that a row adds around what the app builds.
+@derive(Copy)
+struct RowPlace { slot: Place, row: Place }
+
+// The list's own node remembers between builds, in fields that only other kinds use: `rev` is the
+// row that is carried, `arg` the finger's place in the window, `row_h` how far below the row's top it
+// holds, and `rows` when the last frame was.
+
+priv fn grip_of<Msg>(mut ui: Ui<Msg>, list: u32) -> Grasp {
+    let held = ui.tree.nodes[list.to_u64()].rev ?? 0
+    if ui.drag is .Some(d) {
+        let row = row_above(ui.tree, list, d.0)
+        if row != 0 { ui.drag = .None; return Grasp { row, step: d.1, y: d.2 } }
+    }
+    if ui.nudge is .Some(n) {
+        if row_above(ui.tree, list, n.id) != 0 { ui.nudge = .None; return Grasp { row: held, left: true, done: n.done } }
+    }
+    Grasp { row: held, y: if held == 0 { .None } else { .Some(ui.tree.nodes[list.to_u64()].arg) } }
+}
+
+/// The child of `list` that the node `id` lies in, by its id.
+priv fn row_above(t: Tree, list: u32, id: u64) -> u64 {
+    let at = t.find(id)
+    while at != NIL {
+        let up = t.nodes[at.to_u64()].parent
+        if up == list { return t.nodes[at.to_u64()].id }
+        at = up
+    }
+    0
+}
+
+priv fn carry<Msg>(mut ui: Ui<Msg>, list: u32, g: Grasp, from: u64, count: u64, row_h: f32) -> Carry {
+    let i = list.to_u64()
+    let none = Carry { lifted: count, to: from }
+    if from == count { ui.tree.nodes[i].rev = .None; return none }
+    let y = if g.y is .Some(at) { at } else { ui.tree.nodes[i].arg }
+    if g.y is .None && !g.left {
+        // A keyboard asks for a value, 1 for the first row, so that the arrow up moves a row up. However small its step is, it moves the row by one place.
+        let last = std.f32.max(count.to_f32() - 1.0, 1.0)
+        let by = (1.0 - g.step) * last - from.to_f32()
+        if by.abs() < 0.001 { return none }
+        let far = std.f32.max(std.f32.round(by.abs()), 1.0)
+        return Carry { to: clampf(from.to_f32() + (if by < 0.0 { -far } else { far }), 0.0, count.to_f32() - 1.0).to_u64(), done: true, ..none }
+    }
+    if ui.tree.nodes[i].rev is .None {
+        ui.tree.nodes[i].rev = .Some(g.row)
+        ui.tree.nodes[i].row_h = y - ui.tree.origin(list).1 - from.to_f32() * row_h
+    }
+    if !g.left { push_page(mut ui, list, y) }
+    ui.tree.nodes[i].arg = y
+    let at = clampf(y - ui.tree.origin(list).1 - ui.tree.nodes[i].row_h, 0.0, (count - 1).to_f32() * row_h)
+    let to = std.f32.round(at / row_h).to_u64()
+    if g.left {
+        ui.tree.nodes[i].rev = .None
+        return Carry { to: if g.done { to } else { from }, done: true, ..none }
+    }
+    Carry { lifted: from, to, y: at }
+}
+
+/// How near to the edge a finger moves the page on, and how fast in pixels per second.
+const EDGE: f32 = 56.0
+const PUSH: f32 = 420.0
+
+/// Scrolls the page around the list while the finger is near its upper or lower edge.
+priv fn push_page<Msg>(mut ui: Ui<Msg>, list: u32, y: f32) {
+    let page = ui.tree.nodes[list.to_u64()].parent
+    while page != NIL && !(ui.tree.nodes[page.to_u64()].kind is .Scroll) { page = ui.tree.nodes[page.to_u64()].parent }
+    if page == NIL { return }
+    let p = page.to_u64()
+    let seen = ui.tree.nodes[p].painted
+    let way: f32 = if y < seen.y + EDGE { -1.0 } else if y > seen.y + seen.h - EDGE { 1.0 } else { 0.0 }
+    let now = ui.now.to_u64()
+    let dt = if ui.in_frame { now - std.num.min(now, ui.tree.nodes[list.to_u64()].rows) } else { 0 }
+    if ui.in_frame { ui.tree.nodes[list.to_u64()].rows = now }
+    if way == 0.0 { return }
+    let most = std.f32.max(0.0, ui.tree.nodes[p].content - view_length(ui.tree.nodes[p]))
+    let old = ui.tree.nodes[p].scroll
+    // The first frame at the edge comes long after the last one.
+    let to = clampf(old + way * PUSH * std.num.min(dt, 32).to_f32() * 0.001, 0.0, most)
+    ui.tree.nodes[p].scroll = to
+    if (way < 0.0 && to > 0.0) || (way > 0.0 && to < most) { ui.animating = true }
+}
+
+/// The place of row `i` while the row `lifted` is over the place `to`.
+priv fn slot_of(i: u64, lifted: u64, to: u64) -> u64 {
+    if i > lifted && i <= to { i - 1 } else if i < lifted && i >= to { i + 1 } else { i }
+}
+
+priv fn open_row<Msg>(mut ui: Ui<Msg>, y: f32, row_h: f32, lifted: bool, th: Theme) -> RowPlace {
+    // The place is known only once the row is open. Until then it keeps the old one, so a list at rest is not laid out.
+    let old = ui.tree.find(slot_id(ui, .Stack))
+    let slot = open(mut ui, .Stack, if old == NIL { Style { w: .Fill, pad: Insets { t: y } } } else { ui.tree.nodes[old.to_u64()].style })
+    let at = ui.animate("y", y, if lifted { 0.0 } else { 180.0 })
+    // A finger is followed at once.
+    set_style(mut ui.tree, slot.node, Style { w: .Fill, pad: Insets { t: if lifted { y } else { at } } })
+    let look = Style { w: .Fill, h: .Px(row_h), cross: .Center, radius: th.panel_radius * 0.8 }
+    let row = open(mut ui, .Row, if lifted { Style { bg: th.surface, border: th.border + 1.0, border_color: th.accent, ..look } } else { look })
+    RowPlace { slot, row }
+}
+
+priv fn close_row<Msg>(mut ui: Ui<Msg>, r: RowPlace, i: u64, count: u64, name: str, th: Theme) {
+    ui.label(name)
+    ui.meaning(Meaning { role: .Slider, value: 1.0 - i.to_f32() / std.f32.max(count.to_f32() - 1.0, 1.0) })
+    let handle = open(mut ui, .Stack, Style { w: .Px(48.0), h: .Px(48.0), main: .Center, cross: .Center })
+    ui.tree.nodes[handle.node.to_u64()].drags = true
+    // It wants to know when the finger leaves.
+    ui.tree.nodes[handle.node.to_u64()].snaps = true
+    ui.icon(flodd.icons.DRAG_HANDLE, 24.0, th.muted)
+    close(mut ui, handle)
+    close(mut ui, r.row)
+    close(mut ui, r.slot)
+}

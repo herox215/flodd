@@ -1,0 +1,104 @@
+namespace flodd
+
+@derive(Copy, Eq)
+priv enum Errand { Share, File, Photo, Note, Later, Soon, Withdraw, Scan, Done }
+
+priv fn ask_on(mut s: str, move m: Errand, mut w: Work<Errand>) {
+    let note = Note { tag: "milk", title: "Buy\nmilk", text: "Two\nlitres", address: "notes/7" }
+    let _: u32 = match m {
+        .Share => w.share(Share { text: "a\nb", url: "#notes/7", title: "x\ny" }, .Done)
+        .File => w.share_file("a.txt", "text/plain", std.bytes.of_str("hi"), .Done)
+        .Photo => w.photo(.Library, .Done)
+        .Note => w.notify(note, .Done)
+        .Later => w.remind(note, .At(Day { year: 2027, month: 1, day: 2 }, Time { hour: 9, minute: 5 }), .Done)
+        .Soon => w.remind(note, .In(-1.0), .Done)
+        .Scan => w.scan(Scan { hint: "Hold it still" }, .Done)
+        .Withdraw => { w.withdraw("milk"); 0 }
+        .Done => { s = match move w.reply() { .Ok(r) => r.text(), .Err(e) => "$e" }; 0 }
+    }
+}
+
+test "orders for the device say all that the host needs" {
+    provide { std.sys.Host } {
+        let app = App.new<str, Errand>("", test_fonts()?, 100.0, 100.0)
+        // Only the text may have several lines, because it comes last.
+        app.send(.Share, ask_on)
+        assert app.next_order() is .Some(o) && o.job == .Share && o.head == "x y\n#notes/7\na\nb"
+        app.send(.File, ask_on)
+        assert app.next_order() is .Some(o) && o.job == .File && o.name == "a.txt" && o.head == "text/plain" && o.body.len() == 2
+        app.send(.Note, ask_on)
+        assert app.next_order() is .Some(o) && o.job == .Note && o.name == "notes/7" && o.head == "milk\n\nBuy milk\nTwo\nlitres"
+        app.send(.Later, ask_on)
+        assert app.next_order() is .Some(o) && o.head == "milk\n2027 1 2 9 5\nBuy milk\nTwo\nlitres"
+        app.send(.Soon, ask_on)
+        assert app.next_order() is .Some(o) && o.head == "milk\n0\nBuy milk\nTwo\nlitres"
+        app.send(.Withdraw, ask_on)
+        assert app.next_order() is .Some(o) && o.head == "milk\n\n\n" && !app.answer(o.id, .Ok(Reply { }), ask_on)
+    }
+}
+
+test "a photo comes back as bytes, and closing the camera is told" {
+    provide { std.sys.Host } {
+        let app = App.new<str, Errand>("", test_fonts()?, 100.0, 100.0)
+        app.send(.Photo, ask_on)
+        let .Some(o) = app.next_order() else { assert false; return }
+        assert o.job == .Photo && o.ms == 1
+        assert app.answer(o.id, .Ok(Reply { body: std.bytes.of_str("jpeg") }), ask_on)
+        assert app.state == "jpeg"
+        app.send(.Photo, ask_on)
+        let .Some(p) = app.next_order() else { assert false; return }
+        assert app.answer(p.id, .Err(.Dismissed), ask_on)
+        assert app.state == "Trouble.Dismissed"
+    }
+}
+
+priv fn place_on(mut s: Option<Position>, move exact: bool, mut w: Work<bool>) {
+    if move w.reply() is .Ok(r) { s = r.position(); return }
+    let _ = if exact { w.locate_exactly(true) } else { w.locate(false) }
+}
+
+priv fn now_on(mut s: Option<Moment>, move ask: bool, mut w: Work<bool>) {
+    if ask { let _ = w.now(false) } else if move w.reply() is .Ok(r) { s = r.moment() }
+}
+
+test "the date and time come back as five numbers" {
+    provide { std.sys.Host } {
+        let app = App.new<Option<Moment>, bool>(.None, test_fonts()?, 100.0, 100.0)
+        app.send(true, now_on)
+        let .Some(o) = app.next_order() else { assert false; return }
+        assert o.job == .Now
+        assert app.answer(o.id, .Ok(Reply { body: std.bytes.of_str("2026 12 28 21 5") }), now_on)
+        assert app.state == .Some(Moment { day: Day { year: 2026, month: 12, day: 28 }, time: Time { hour: 21, minute: 5 } })
+        assert Reply { body: std.bytes.of_str("2026 01 02 03 04") }.moment() is .Some(m) && m.time.minute == 4
+        for wrong in ["", "2026 12 28 21", "2026 13 1 0 0", "2026 2 29 0 0", "2026 1 1 24 0", "2026 1 1 0 x"] {
+            assert Reply { body: std.bytes.of_str(wrong) }.moment() is .None
+        }
+    }
+}
+
+test "a place comes back as three numbers" {
+    provide { std.sys.Host } {
+        let app = App.new<Option<Position>, bool>(.None, test_fonts()?, 100.0, 100.0)
+        app.send(true, place_on)
+        let .Some(o) = app.next_order() else { assert false; return }
+        assert o.job == .Place && o.ms == 1
+        let body: Vec<u8> = []
+        for v in [52.5200066f64, -13.25, 8.0] { for i in 0..8u32 { body.push((v.to_bits() >> (8 * i) & 255).to_u8()) } }
+        assert app.answer(o.id, .Ok(Reply { body }), place_on)
+        assert app.state == .Some(Position { lat: 52.5200066, lon: -13.25, error: 8.0 })
+        app.send(false, place_on)
+        assert app.next_order() is .Some(p) && p.ms == 0
+        assert Reply { body: std.bytes.of_str("short") }.position() is .None
+    }
+}
+
+test "a scan says what the camera screen shows" {
+    provide { std.sys.Host } {
+        let app = App.new<str, Errand>("", test_fonts()?, 100.0, 100.0)
+        app.send(.Scan, ask_on)
+        let .Some(o) = app.next_order() else { assert false; return }
+        assert o.job == .Scan && o.name == "Cancel" && o.head == "Hold it still"
+        assert app.answer(o.id, .Ok(Reply { body: std.bytes.of_str("4006381333931") }), ask_on)
+        assert app.state == "4006381333931"
+    }
+}

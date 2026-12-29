@@ -1,0 +1,53 @@
+namespace command
+
+/// A computer on which only the programs named in `there` answer.
+priv layer Programs(there: str): std.sys.Process {
+    fn run_status(c: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if !there.split(" ").contains(c.program) { fail std.sys.io(.NotFound, c.program) }
+        std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { fail std.sys.io(.NotFound, "") }
+    fn pid() -> u32 { 1 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { }
+    fn ignore_sigpipe() { }
+    fn exit(_code: u8) { }
+}
+
+priv layer Home: std.sys.Env {
+    fn var(name: str) -> Option<str> { match name { "HOME" => .Some("/Users/ada"), "PATH" => .Some("/usr/bin:/opt/homebrew/bin"), _ => .None } }
+    fn var_bytes(_name: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "ada" }
+}
+
+test "a new Mac learns at once what a website and an Android app need" {
+    provide { std.sys.MemFs, Home, Programs("python3") } {
+        assert missing("web", false, .Mac)? == ["wasm-ld is missing. Install it with: brew install lld"]
+        assert missing("terminal", false, .Mac)?.is_empty() && missing("macos", false, .Mac)?.is_empty()
+        assert missing("macos", true, .Mac)?.len() == 1
+        let android = missing("android", false, .Mac)?
+        assert android.len() == 2 && android[0].starts_with("The Android SDK is missing.") && android[1].starts_with("A Java JDK is missing.")
+    }
+}
+
+test "what Homebrew and Android Studio keep off the path is found" {
+    provide { std.sys.MemFs, Home, Programs("python3") } {
+        for file in ["/opt/homebrew/opt/lld/bin/wasm-ld", "/Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/javac"] { put_new(file, [])? }
+        for folder in ["build-tools/35.0.0", "platforms/android-35"] { std.sys.Fs.make_dir_all("/Users/ada/Library/Android/sdk/$folder")? }
+        assert missing("web", true, .Mac)?.is_empty()
+        // Android Studio installs no NDK by itself.
+        let android = missing("android", true, .Mac)?
+        assert android.len() == 1 && android[0].contains("has no NDK (Side by side)")
+        std.sys.Fs.make_dir_all("/Users/ada/Library/Android/sdk/ndk/27.2.1")?
+        assert missing("android", true, .Mac)?.is_empty()
+    }
+}
+
+test "each system is told which apps it cannot build" {
+    provide { std.sys.MemFs, Home, Programs("python3") } {
+        assert missing("linux", false, .Mac)? == ["Apps for Linux can only be built on Linux."]
+        assert missing("macos", false, .Linux)? == ["Apps for macOS can only be built on a Mac."]
+    }
+}

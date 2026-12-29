@@ -1,0 +1,83 @@
+/// Pictures: encoded files by name. Only the files stay for good. A renderer asks for the pixels
+/// when a picture is first visible, at about the size it is shown, and forgets them when its shelf
+/// is full. `decode.blood` turns a file into pixels, outside the app's module or thread.
+namespace flodd
+
+/// An encoded picture and its upright size in pixels.
+pub struct Picture {
+    priv bytes: Vec<u8>
+    w: u32
+    h: u32
+    /// Differs for every picture ever added, so a replaced one is not taken for the old.
+    priv stamp: u64
+}
+
+/// The files, by [[flodd.key_of]] their name.
+pub struct Pictures {
+    priv all: Table<Picture> = Table.new()
+    priv stamps: u64 = 0
+}
+
+/// Checks a PNG, JPEG, WebP, GIF (its first frame) or BMP file. Only its size is read, so a damaged
+/// file can pass; it then stays empty.
+fn Picture.read(move bytes: Vec<u8>) -> Picture fails { image.Error } {
+    let (across, down) = stored_size(bytes)?
+    let (w, h) = if orientation(bytes) > 4 { (down, across) } else { (across, down) }
+    if w == 0 || h == 0 { fail image.Error.Malformed }
+    if w.to_u64() * h.to_u64() > image.MAX_RASTER_PIXELS { fail image.Error.PixelLimit { w, h } }
+    Picture { bytes: move bytes, w, h, stamp: 0 }
+}
+
+fn Picture.size(p: Picture) -> Size { Size { w: p.w.to_f32(), h: p.h.to_f32() } }
+
+/// Stores a file that [[Picture.read]] accepts and answers its size.
+pub fn Pictures.add(mut p: Pictures, name: str, move bytes: Vec<u8>) -> Size fails { image.Error } {
+    let next = Picture.read(move bytes)?
+    let size = next.size()
+    p.put(key_of(name), move next)
+    size
+}
+
+fn Pictures.put(mut p: Pictures, key: u64, move next: Picture) {
+    p.stamps += 1
+    p.all.put(key, Picture { stamp: p.stamps, ..move next })
+}
+
+/// The file behind a key while it is still the one with this stamp, else nothing.
+fn Pictures.file(p: Pictures, key: u64, stamp: u64) -> [u8] {
+    match p.all.get(key) { .Some(x) => if x.stamp == stamp { x.bytes } else { [] }, .None => [] }
+}
+
+/// How many bytes the file has.
+fn Pictures.length(p: Pictures, key: u64) -> u64 { match p.all.get(key) { .Some(x) => x.bytes.len(), .None => 0 } }
+
+/// Answers false when there was none.
+fn Pictures.remove(mut p: Pictures, key: u64) -> bool { p.all.remove(key) }
+
+/// The longest side of a decoded picture, which every GPU in use accepts as a texture.
+const LONGEST: u32 = 4096
+
+/// How often to halve the picture so that it still has a pixel for each one of `b`.
+pub fn Picture.level(p: Picture, b: Box2, stretch: bool) -> u32 {
+    let kx = (b.x1 - b.x0).to_f32() / p.w.to_f32()
+    let ky = (b.y1 - b.y0).to_f32() / p.h.to_f32()
+    let k = std.f32.max(kx, ky)
+    let need_w = p.w.to_f32() * (if stretch { kx } else { k })
+    let need_h = p.h.to_f32() * (if stretch { ky } else { k })
+    let n: u32 = 0
+    // Half a pixel of tolerance absorbs the rounding of the division above.
+    while n < 15 && halved(p.w, n + 1).to_f32() + 0.5 > need_w && halved(p.h, n + 1).to_f32() + 0.5 > need_h { n += 1 }
+    while halved(std.num.max(p.w, p.h), n) > LONGEST { n += 1 }
+    n
+}
+
+/// A length after `n` halvings; an odd one rounds up.
+pub fn halved(v: u32, n: u32) -> u32 { ((v - 1) >> n) + 1 }
+
+/// Multiplies all four channels by `a` / 255, rounded.
+@inline
+pub fn weaken(c: u32, a: u32) -> u32 {
+    let rb = (c & 0xff00ff) * a + 0x800080
+    let ga = ((c >> 8) & 0xff00ff) * a + 0x800080
+    (((rb + ((rb >> 8) & 0xff00ff)) >> 8) & 0xff00ff) | ((ga + ((ga >> 8) & 0xff00ff)) & 0xff00ff00)
+}

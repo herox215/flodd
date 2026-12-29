@@ -1,0 +1,11 @@
+/// The reader of codes for Android, which only apps with `Work.scan` get. The web has it in a module of its own, `packages/scanner`.
+namespace APP
+
+/// Reads the code in a picture, see `flodd.scan.read`. Writes its text to `out` and answers the length, 0 when there is none.
+@export("fl_scan")
+pub fn fl_scan(gray: [u8], w: u32, h: u32, mut out: [u8]) -> u32 {
+    let text = flodd.scan.read(gray, w.to_i32(), h.to_i32())
+    if text.len() > out.len() { return 0 }
+    let _ = std.slice.copy_bytes(mut out[0..text.len()], text)
+    text.len().to_u32()
+}

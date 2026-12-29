@@ -1,0 +1,216 @@
+/// The whole app as bytes: its state, what it waits for, and where the person was on the screen. A new
+/// version of the code continues from them (hot reload), and so does a new process after the system ended
+/// the old one. An app that never calls this file does not contain it.
+///
+/// Kept: everything in the state, open screens, scroll positions, the focus with its selection, and
+/// pictures that the app added. Not kept: undo, a keyboard's preview, touches, and movement under way,
+/// which is at its end afterwards. A scroll position belongs to a place in the tree, so it is lost
+/// when the code around it moves; `ui.key` keeps it in place.
+namespace flodd
+
+/// Changes when the layout of the bytes does.
+priv const VERSION: u32 = 0x31534c46
+
+/// What became of a snapshot.
+@derive(Eq, Show)
+pub enum Restored {
+    /// The bytes are damaged or do not fit the app's types. The app is as it was.
+    No
+    Whole
+    /// Names of fields whose old value does not fit any more; they have their defaults.
+    Without(Vec<str>)
+}
+
+/// Writes the app. `given` names the pictures that the host adds itself at every start. Answers nothing
+/// while the app waits for its storage or has orders that the host did not take: try again after that.
+pub fn App.snapshot<S: Keep, Msg: Keep>(app: App<S, Msg>, given: [str]) -> Vec<u8> {
+    if !app.work.orders.is_empty() || !app.ui.out.is_empty() { return [] }
+    for w in app.work.waiting { if w.job is .Load | .Save { return [] } }
+    let out = std.bytes.Writer.new()
+    out.push_u32_le(VERSION)
+    put_chunk(mut out, kept<S>(app.state))
+    out.push_u32_le(app.work.last)
+    out.push_u32_le(app.work.waiting.len().to_u32())
+    for w in app.work.waiting {
+        out.push_u32_le(w.id)
+        out.push_u8(if w.job is .Timer { 1 } else { 0 })
+        put_chunk(mut out, kept<Msg>(w.msg))
+    }
+    out.push_u64_le(app.ui.focus)
+    out.push_u64_le(app.ui.sel.anchor)
+    out.push_u64_le(app.ui.sel.caret)
+    put_places(mut out, app.ui.tree, app.ui.focus)
+    let own: Vec<u64> = []
+    for k in app.list.pictures.all.keys {
+        // A picture from the web is loaded again.
+        let known = app.ui.tree.web.has(k)
+        for name in given { if key_of(name) == k { known = true } }
+        if !known { own.push(k) }
+    }
+    out.push_u32_le(own.len().to_u32())
+    for k in own {
+        out.push_u64_le(k)
+        if app.list.pictures.all.get(k) is .Some(p) { put_chunk(mut out, p.bytes) }
+    }
+    // Ends with a sum over all of it, so that damaged bytes are never read.
+    let sum = sum_of(out.view_of())
+    out.push_u64_le(sum)
+    out.into_vec()
+}
+
+@overflow(wrap)
+priv fn sum_of(bytes: [u8]) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for b in bytes { h = (h ^ b.to_u64()) * 0x100000001b3 }
+    h
+}
+
+/// Continues from a snapshot, also one that an older version of the code wrote. What the
+/// app held before is dropped, except for its pictures. With `alive` the host still carries out what the old
+/// app ordered and will answer under the same numbers. Without it, timers end at once and requests
+/// answer `.Offline`.
+pub fn App.restore<S: Keep + std.Storable, Msg: Keep + std.Storable + std.Clone>(mut app: App<S, Msg>, bytes: [u8], alive: bool, on: (mut S, move Msg, mut Work<Msg>) -> ()) -> Restored {
+    let lost: Vec<str> = []
+    if bytes.len() < 8 { return .No }
+    let end = bytes.len() - 8
+    let tail = std.bytes.Reader.new(bytes[end..])
+    if (tail.u64_le() ?? 0) != sum_of(bytes[0..end]) { return .No }
+    let from = std.bytes.Reader.new(bytes[0..end])
+    if (from.u32_le() ?? 0) != VERSION { return .No }
+    let .Some(kept) = chunk(mut from) else { return .No }
+    let .Some(state) = read<S>(kept, mut lost) else { return .No }
+    if !app.take_over(move state, from, alive, on) { return .No }
+    if lost.is_empty() { .Whole } else { .Without(move lost) }
+}
+
+priv fn App.take_over<S: std.Storable, Msg: Keep + std.Storable + std.Clone>(mut app: App<S, Msg>, move state: S, move from: std.bytes.Reader, alive: bool, on: (mut S, move Msg, mut Work<Msg>) -> ()) -> bool {
+    let work: Work<Msg> = Work { last: from.u32_le() ?? 0 }
+    let unknown: Vec<str> = []
+    for _ in 0..(from.u32_le() ?? 0) {
+        let id = from.u32_le() ?? 0
+        let timer = (from.u8() ?? 0) == 1
+        let .Some(msg) = chunk(mut from) else { return false }
+        // A message that the new code does not know is not sent.
+        if read<Msg>(msg, mut unknown) is .Some(m) {
+            work.waiting.push(Waiting { id, msg: m, job: if timer { .Timer } else { .Fetch } })
+        }
+    }
+    let focus = from.u64_le() ?? 0
+    let sel = Selection { anchor: from.u64_le() ?? 0, caret: from.u64_le() ?? 0 }
+    let .Some(tree) = places(mut from) else { return false }
+    let pictures: Vec<NewPicture> = []
+    let .Some(count) = from.u32_le() else { return false }
+    for _ in 0..count {
+        let key = from.u64_le() ?? 0
+        let .Some(file) = chunk(mut from) else { return false }
+        if (try Picture.read(file.to_vec())).ok() is .Some(p) { pictures.push(NewPicture { key, file: .Some(p) }) }
+    }
+    // Everything is read, so nothing below can fail halfway.
+    app.state = move state
+    app.work = move work
+    app.work.pictures = move pictures
+    app.ui.out.clear()
+    // The host may have shown the app for a moment already.
+    let sizes = std.mem.take(mut app.ui.tree.sizes)
+    app.cancel(Parts.none())
+    app.fling = .None
+    app.ui.tree = Tree { nodes: move tree, sizes: move sizes, damage: Rect { w: app.ui.window.w, h: app.ui.window.h } }
+    app.ui.taps.clear()
+    for i in 0..app.ui.tree.nodes.len() {
+        app.ui.tree.by_id.put(app.ui.tree.nodes[i].id, i.to_u32())
+        app.ui.taps.push(.None)
+    }
+    if !app.ui.tree.nodes.is_empty() { app.ui.tree.root = 0 }
+    app.ui.focus = focus
+    app.ui.sel = sel
+    app.take_pictures()
+    app.stale = true
+    if !alive {
+        for w in app.work.waiting.clone() {
+            let _ = app.answer(w.id, if w.job is .Timer { .Ok(Reply { }) } else { .Err(.Offline) }, on)
+        }
+    }
+    true
+}
+
+priv fn kept<T: Keep>(x: T) -> Vec<u8> {
+    let out: Vec<u8> = []
+    Keep.keep(x, mut out)
+    move out
+}
+
+priv fn put_chunk(mut out: std.bytes.Writer, bytes: [u8]) {
+    out.push_u32_le(bytes.len().to_u32())
+    out.push_bytes(bytes)
+}
+
+priv fn chunk(mut from: std.bytes.Reader) -> Option<[u8]> {
+    let .Some(n) = from.u32_le() else { return .None }
+    from.take(n.to_u64())
+}
+
+// The part of the tree that remembers something: scroll positions, layers and the focus, with the
+// nodes above them. The next build finds these nodes by their ids and fills in the rest.
+
+priv fn put_places(mut out: std.bytes.Writer, t: Tree, focus: u64) {
+    let keep = Vec.filled<bool>(t.nodes.len(), false)
+    if t.root != NIL { let _ = remembers(t, t.root, focus, mut keep) }
+    let count: u32 = 0
+    for k in keep { if k { count += 1 } }
+    out.push_u32_le(count)
+    let next: u32 = 0
+    if count > 0 { put_place(mut out, t, t.root, NIL, keep, mut next) }
+}
+
+/// Marks `n` and what is below it. A layer on its way out is already closed for the app.
+priv fn remembers(t: Tree, n: u32, focus: u64, mut keep: Vec<bool>) -> bool {
+    let i = n.to_u64()
+    if t.nodes[i].kind is .Layer && target_of(t.nodes[i]) == 0.0 { return false }
+    let any = t.nodes[i].kind is .Layer || t.nodes[i].scroll != 0.0 || t.nodes[i].id == focus
+    let child = t.nodes[i].first
+    while child != NIL {
+        if remembers(t, child, focus, mut keep) { any = true }
+        child = t.nodes[child.to_u64()].next
+    }
+    keep[i] = any
+    any
+}
+
+priv fn put_place(mut out: std.bytes.Writer, t: Tree, n: u32, parent: u32, keep: Vec<bool>, mut next: u32) {
+    let i = n.to_u64()
+    if !keep[i] { return }
+    let me = next
+    next += 1
+    out.push_u32_le(parent)
+    out.push_u64_le(t.nodes[i].id)
+    put_chunk(mut out, kept<Kind>(t.nodes[i].kind))
+    out.push_u32_le(t.nodes[i].scroll.to_bits())
+    out.push_u32_le(t.nodes[i].arg.to_bits())
+    // The route of a screen. That of a memo is left out, because its content has to be built.
+    out.push_u64_le(if t.nodes[i].kind is .Layer { t.nodes[i].rev ?? 0 } else { 0 })
+    let child = t.nodes[i].first
+    while child != NIL {
+        put_place(mut out, t, child, me, keep, mut next)
+        child = t.nodes[child.to_u64()].next
+    }
+}
+
+/// Parents come before their children, so every link points backwards.
+priv fn places(mut from: std.bytes.Reader) -> Option<Vec<Node>> {
+    let .Some(count) = from.u32_le() else { return .None }
+    let t = Tree { }
+    let unknown: Vec<str> = []
+    for n in 0..count {
+        let parent = from.u32_le() ?? 0
+        let id = from.u64_le() ?? 0
+        let .Some(name) = chunk(mut from) else { return .None }
+        let .Some(kind) = read<Kind>(name, mut unknown) else { return .None }
+        let scroll = std.f32.from_bits(from.u32_le() ?? 0)
+        let arg = std.f32.from_bits(from.u32_le() ?? 0)
+        let .Some(rev) = from.u64_le() else { return .None }
+        if (if n == 0 { parent != NIL } else { parent >= n }) { return .None }
+        t.nodes.push(Node { id, kind, scroll, arg, rev: if rev == 0 { .None } else { .Some(rev) } })
+        if n > 0 { link(mut t, parent, n, NIL) }
+    }
+    .Some(move t.nodes)
+}

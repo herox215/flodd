@@ -1,0 +1,100 @@
+/// From the bytes of a picture file to pixels. Nothing in the app's own path calls this, so an app
+/// that draws no pictures does not contain the decoders, and a host can decode on another thread.
+namespace flodd
+
+priv const CAPS: image.Caps = image.Caps { max_pixels: image.MAX_RASTER_PIXELS }
+
+/// Decodes a file as [[Picture.level]] asked for: upright pixels with premultiplied alpha after
+/// `level` halvings, packed like `Color.packed`. Answers width, height and pixels.
+pub fn decode_picture(bytes: [u8], level: u32) -> (u32, u32, Vec<u32>) fails { image.Error } {
+    // A JPEG can skip up to three halvings before it is decoded, which saves most of the work.
+    let early = if level > 0 && image.inspect(bytes, CAPS)?.format is .Jpeg { std.num.min(level, 3) } else { 0 }
+    let raw = if early > 0 {
+        image.jpeg_decode_with(bytes, CAPS, image.JpegOptions { scale: 8 >> early })?
+    } else {
+        image.decode(bytes, CAPS)?
+    }
+    let w = raw.w
+    let h = raw.h
+    let px = premultiplied(raw.pixels)
+    for _ in early..level {
+        halve(mut px, w.to_u64(), h.to_u64())
+        w = halved(w, 1)
+        h = halved(h, 1)
+    }
+    px.truncate(w.to_u64() * h.to_u64())
+    let turn = orientation(bytes)
+    if turn == 1 { return (w, h, move px) }
+    let turned = upright(px, w.to_u64(), h.to_u64(), turn)
+    if turn > 4 { (h, w, move turned) } else { (w, h, move turned) }
+}
+
+/// Fills `out` with the pixels of [[decode_picture]]. Answers false for a damaged file and when
+/// `out` has another size.
+pub fn decode_into(bytes: [u8], level: u32, mut out: [u32]) -> bool {
+    match move try decode_picture(bytes, level) {
+        .Ok((_, _, px)) => { if px.len() != out.len() { return false }; let _ = std.slice.copy_from(mut out, px); true }
+        .Err(_) => false
+    }
+}
+
+/// Decodes everything that a shelf waits for, on the spot. For tests and programs without a host.
+/// Answers the keys of the pictures that can now be drawn.
+pub fn decode_waiting(mut s: shelf.Shelf, p: Pictures) -> Vec<u64> {
+    let keys: Vec<u64> = []
+    while s.ask(0) is .Some(i) {
+        let px = match move try decode_picture(p.file(s.places[i].key, s.places[i].stamp), s.places[i].level) { .Ok((_, _, px)) => px, .Err(_) => [] }
+        if s.fill(0, move px) is .Some(key) { keys.push(key) }
+    }
+    keys
+}
+
+priv fn premultiplied(d: [u8]) -> Vec<u32> {
+    let n = d.len() / 4
+    let out: Vec<u32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let a = d[i * 4 + 3].to_u32()
+        let c = d[i * 4].to_u32() | (d[i * 4 + 1].to_u32() << 8) | (d[i * 4 + 2].to_u32() << 16) | (a << 24)
+        out.push(if a == 255 { c } else { weaken(c | 0xff000000, a) })
+    }
+    out
+}
+
+/// Averages squares of four pixels in place. A last odd row or column counts twice.
+priv fn halve(mut px: [u32], w: u64, h: u64) {
+    let to: u64 = 0
+    let y: u64 = 0
+    while y < h {
+        let a = y * w
+        let b = if y + 1 < h { a + w } else { a }
+        let x: u64 = 0
+        while x < w {
+            let r = if x + 1 < w { x + 1 } else { x }
+            let p = px[a + x]
+            let q = px[a + r]
+            let s = px[b + x]
+            let t = px[b + r]
+            let rb = (p & 0xff00ff) + (q & 0xff00ff) + (s & 0xff00ff) + (t & 0xff00ff) + 0x20002
+            let ga = ((p >> 8) & 0xff00ff) + ((q >> 8) & 0xff00ff) + ((s >> 8) & 0xff00ff) + ((t >> 8) & 0xff00ff) + 0x20002
+            px[to] = ((rb >> 2) & 0xff00ff) | (((ga >> 2) & 0xff00ff) << 8)
+            to += 1
+            x += 2
+        }
+        y += 2
+    }
+}
+
+priv fn upright(px: [u32], w: u64, h: u64, turn: u32) -> Vec<u32> {
+    let out: Vec<u32> = Vec.filled(px.len(), 0)
+    // Bit by bit: mirror left to right, mirror top to bottom, then swap the axes.
+    let flip_x = turn == 2 || turn == 3 || turn == 7 || turn == 8
+    let flip_y = turn == 3 || turn == 4 || turn == 6 || turn == 7
+    for y in 0..h {
+        let v = if flip_y { h - 1 - y } else { y }
+        for x in 0..w {
+            let u = if flip_x { w - 1 - x } else { x }
+            out[if turn > 4 { u * h + v } else { v * w + u }] = px[y * w + x]
+        }
+    }
+    out
+}

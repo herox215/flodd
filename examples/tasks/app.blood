@@ -1,0 +1,290 @@
+/// State, messages and screen of the example. Nothing here knows about a platform.
+namespace tasks
+
+@derive(Copy, Eq, flodd.Keep)
+pub enum Page { Tasks, Rows, Pictures, Net }
+
+@derive(Copy, Eq, flodd.Keep)
+pub enum Route { Home, Task(u64) }
+
+@derive(std.Json, flodd.Keep)
+pub struct Task { id: u64, title: str, done: bool, note: str = "" }
+
+/// `Start` comes once at the start, `Restored` with what the last run saved, and `Went` with an address that a person opened.
+@derive(Eq, flodd.Keep)
+pub enum Msg { Start, Went, Restored, Net(NetMsg), Draft(str), Add, Toggle(u64), Remove(u64), Show(Page), Dark, Size(f32), Pick(u64), Open(u64), Rename(u64, str), Note(u64, str), Back, Ask(u64), Cancel, Zoom(flodd.Zoom), Angle(f32) }
+
+@derive(flodd.Keep)
+pub struct State {
+    routes: flodd.Routes<Route> = flodd.Routes.new<Route>(.Home)
+    /// The task that a dialog asks to delete.
+    doomed: Option<u64> = .None
+    page: Page = .Tasks
+    draft: str = ""
+    next_id: u64 = 1
+    tasks: Vec<Task> = []
+    dark: bool = false
+    /// Text size as a slider position.
+    size: f32 = 0.3
+    picked: Option<u64> = .None
+    zoom: flodd.Zoom = flodd.Zoom { }
+    /// A turn of the card as a slider position.
+    angle: f32 = 0.08
+    net: Net = Net { }
+    disk: Disk = .Waiting
+}
+
+pub fn State.sample() -> State {
+    let s = State { }
+    s.fill()
+    s
+}
+
+fn State.fill(mut s: State) {
+    s.add("Element-Baum in Blood")
+    s.add("Layout: Constraints runter, Größen hoch")
+    s.add("Host für iOS und Android anschließen")
+    s.tasks[0].done = true
+}
+
+pub fn State.add(mut s: State, title: str) {
+    s.tasks.push(Task { id: s.next_id, title: title.clone(), done: false })
+    s.next_id += 1
+}
+
+pub fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    let keeps = m.keeps()
+    match move m {
+        .Start => { let _ = w.load(KEY, .Restored); w.visit(.Went) }
+        .Went => {
+            if w.reply() is .Ok(r) { s.go(r.text()) }
+            w.visit(.Went)
+        }
+        .Restored => {
+            let got = w.reply()
+            s.restore(move got, mut w)
+        }
+        .Net(n) => net_on(mut s.net, move n, mut w)
+        .Draft(t) => s.draft = t
+        .Add => {
+            let title = s.draft.trim()
+            if title.is_empty() { return }
+            s.add(title)
+            s.draft = ""
+        }
+        .Toggle(id) => for t in mut s.tasks { if t.id == id { t.done = !t.done } }
+        .Remove(id) => {
+            s.tasks.retain { t => t.id != id }
+            s.doomed = .None
+            s.routes.home()
+        }
+        .Open(id) => s.routes.push(.Task(id))
+        .Rename(id, title) => for t in mut s.tasks { if t.id == id { t.title = title.clone() } }
+        .Note(id, x) => for t in mut s.tasks { if t.id == id { t.note = x.clone() } }
+        .Back => { let _ = s.routes.pop() }
+        .Ask(id) => s.doomed = .Some(id)
+        .Cancel => s.doomed = .None
+        .Show(p) => s.page = p
+        .Dark => s.dark = !s.dark
+        .Size(v) => s.size = v
+        .Pick(row) => s.picked = .Some(row)
+        .Zoom(z) => s.zoom = z
+        .Angle(v) => s.angle = v
+    }
+    if keeps { s.save(mut w) }
+    let (address, title) = s.place()
+    w.address(address, title)
+}
+
+const PAGES: [(Page, str, str); 4] = [(.Tasks, "", "Aufgaben"), (.Rows, "zeilen", "Zeilen"), (.Pictures, "bilder", "Bilder"), (.Net, "netz", "Netz")]
+const TASK: str = "aufgabe/"
+
+/// The address of what is shown, and its title.
+fn State.place(s: State) -> (str, str) {
+    if s.routes.top() is .Task(id) {
+        for t in s.tasks { if t.id == id { return ("$TASK$id", t.title.clone()) } }
+    }
+    for (page, address, title) in PAGES { if page == s.page { return (address.clone(), title.clone()) } }
+    ("", "Aufgaben")
+}
+
+/// Shows what `address` names. An unknown one changes nothing.
+fn State.go(mut s: State, address: str) {
+    for (page, name, _) in PAGES { if name == address { s.routes.home(); s.page = page } }
+    if !address.starts_with(TASK) { return }
+    let id: Option<u64> = try std.text.parse_u64(address[TASK.len()..])
+    if id is .Some(id) { s.routes.home(); s.routes.push(.Task(id)) }
+}
+
+pub fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+        let shade = ui.animate("theme", if s.dark { 1.0 } else { 0.0 }, 220.0)
+        let th = flodd.Theme.light().lerp(flodd.Theme.dark(), shade)
+        ui.screens(s.routes, th.page, .Back) { mut ui, route =>
+            match route {
+                .Home => home(s, th, mut ui)
+                .Task(id) => task_screen(s, id, th, mut ui)
+            }
+        }
+        ui.dialog(s.doomed is .Some(_), th, .Cancel) { mut ui => delete_dialog(s, th, mut ui) }
+    }
+}
+
+priv fn page_style(safe: flodd.Insets) -> flodd.Style {
+    flodd.Style {
+        w: .Fill, h: .Fill, gap: 14.0
+        pad: flodd.Insets { l: 20.0 + safe.l, t: 20.0 + safe.t, r: 20.0 + safe.r, b: 12.0 + safe.b }
+    }
+}
+
+priv fn home(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let style = page_style(ui.insets)
+    ui.column(style) { mut ui =>
+        // A phone on its side has little height, so both share a line.
+        if ui.window().h < 480.0 && ui.window().w >= 680.0 {
+            ui.row(flodd.Style { w: .Fill, cross: .Center, gap: 20.0 }) { mut ui => header(s, th, mut ui); pages(s, th, mut ui) }
+        } else {
+            header(s, th, mut ui)
+            pages(s, th, mut ui)
+        }
+        match s.page {
+            .Tasks => tasks_page(s, th, mut ui)
+            .Rows => rows_page(s, th, mut ui)
+            .Pictures => pictures_page(s, th, mut ui)
+            .Net => net_page(s.net, th, mut ui)
+        }
+    }
+}
+
+priv fn pages(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.row(flodd.Style { w: .Fill, pad: flodd.Insets.all(3.0), gap: 3.0, radius: th.round(th.height - 2.0), bg: th.line }) { mut ui =>
+        ui.segment("Aufgaben", s.page is .Tasks, th, .Show(.Tasks))
+        ui.segment("Zeilen", s.page is .Rows, th, .Show(.Rows))
+        ui.segment("Bilder", s.page is .Pictures, th, .Show(.Pictures))
+        ui.segment("Netz", s.page is .Net, th, .Show(.Net))
+    }
+}
+
+/// One task on its own screen.
+priv fn task_screen(s: State, id: u64, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let style = page_style(ui.insets)
+    ui.column(style) { mut ui =>
+        text_button("Zurück", th, .Back, mut ui)
+        for t in s.tasks {
+            if t.id != id { continue }
+            ui.heading("Aufgabe", flodd.TextStyle { size: 30.0, color: th.text, bold: true })
+            ui.label("Titel")
+            ui.test_id("title")
+            ui.text_field(t.title, "Titel", th) { x => Msg.Rename(id, x.clone()) }
+            ui.label("Notiz")
+            ui.test_id("note")
+            ui.text_area(t.note, "Notiz", th, 3, 8) { x => Msg.Note(id, x.clone()) }
+            ui.row(flodd.Style { w: .Fill, cross: .Center }) { mut ui =>
+                ui.meaning(flodd.Meaning { role: .Hidden })
+                ui.text_box("Erledigt", flodd.TextStyle { color: th.text }, flodd.Style { grow: 1.0 })
+                ui.label("Erledigt")
+                ui.switch(t.done, th, .Toggle(id))
+            }
+            ui.button("Löschen", th, .Ask(id))
+        }
+    }
+}
+
+priv fn delete_dialog(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let .Some(id) = s.doomed else { return }
+    ui.heading("Aufgabe löschen?", flodd.TextStyle { size: 20.0, color: th.text, bold: true })
+    for t in s.tasks { if t.id == id { ui.selectable(t.title, flodd.TextStyle { color: th.muted, mark: th.accent }, flodd.Style { }) } }
+    ui.row(flodd.Style { w: .Fill, main: .End, cross: .Center, gap: 8.0 }) { mut ui =>
+        text_button("Abbrechen", th, .Cancel, mut ui)
+        ui.button("Löschen", th, .Remove(id))
+    }
+}
+
+priv fn text_button(label: str, th: flodd.Theme, move msg: Msg, mut ui: flodd.Ui<Msg>) {
+    let style = flodd.Style { h: .Least(th.height), pad: flodd.Insets.xy(10.0, 0.0), cross: .Center, radius: th.round(th.height) }
+    ui.tappable(style, move msg) { mut ui =>
+        ui.text(label, flodd.TextStyle { color: th.accent, bold: true })
+    }
+}
+
+priv fn header(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.row(flodd.Style { w: .Fill, cross: .Center, gap: 12.0 }) { mut ui =>
+        ui.mark(38.0, th)
+        ui.meaning(flodd.Meaning { role: .Heading })
+        ui.text_box("Flodd", flodd.TextStyle { size: 30.0, color: th.text, bold: true }, flodd.Style { grow: 1.0 })
+        ui.meaning(flodd.Meaning { role: .Hidden })
+        ui.text("Dunkel", flodd.TextStyle { size: 15.0, color: th.muted })
+        ui.label("Dunkles Design")
+        ui.switch(s.dark, th, .Dark)
+    }
+}
+
+priv fn tasks_page(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 14.0 }) { mut ui =>
+        ui.row(flodd.Style { w: .Fill, gap: 10.0 }) { mut ui =>
+            ui.column(flodd.Style { grow: 1.0 }) { mut ui =>
+                ui.test_id("new-task")
+                ui.text_field(s.draft, "Neue Aufgabe", th) { t => Msg.Draft(t.clone()) }
+                ui.on_enter(.Add)
+            }
+            ui.test_id("add-task")
+            ui.button("Anlegen", th, .Add)
+        }
+        progress(s, th, mut ui)
+        ui.column(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui => for t in s.tasks { ui.key(t.id); task_card(t, 14.0 + 10.0 * s.size, th, mut ui) } }
+        ui.row(flodd.Style { w: .Fill, cross: .Center, gap: 14.0 }) { mut ui =>
+            ui.meaning(flodd.Meaning { role: .Hidden })
+            ui.text("Schriftgröße", flodd.TextStyle { size: 14.0, color: th.muted, wrap: false })
+            ui.column(flodd.Style { grow: 1.0 }) { mut ui => ui.label("Schriftgröße"); ui.slider(s.size, th) { v => Msg.Size(v) } }
+        }
+    }
+}
+
+/// How many tasks are done, and a warning when they cannot be kept.
+priv fn progress(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let done: u64 = 0
+    for t in s.tasks { if t.done { done += 1 } }
+    ui.column(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+        ui.test_id("done-count")
+        ui.meaning(flodd.Meaning { role: .Status })
+        ui.text("$done von ${s.tasks.len()} erledigt", flodd.TextStyle { size: 14.0, color: th.muted })
+        ui.label("Erledigte Aufgaben")
+        ui.progress(if s.tasks.is_empty() { 0.0 } else { done.to_f32() / s.tasks.len().to_f32() }, th)
+        if s.disk is .Broken {
+            ui.text("Gespeicherte Aufgaben sind nicht lesbar. Änderungen gehen beim Schließen verloren.", flodd.TextStyle { size: 14.0, color: th.accent })
+        }
+    }
+}
+
+priv fn task_card(t: Task, size: f32, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let card = flodd.Style { w: .Fill, cross: .Center, gap: 4.0, pad: flodd.Insets.xy(6.0, 6.0), radius: th.panel_radius, bg: th.surface }
+    ui.row(card) { mut ui =>
+        ui.label("Erledigt: ${t.title}")
+        ui.test_id("done-${t.id}")
+        ui.checkbox(t.done, th, .Toggle(t.id))
+        let color = if t.done { th.muted } else { th.text }
+        ui.test_id("task-${t.id}")
+        ui.tappable(flodd.Style { h: .Least(flodd.TOUCH), grow: 1.0, cross: .Center, radius: th.panel_radius * 0.8 }, .Open(t.id)) { mut ui =>
+            ui.text(t.title, flodd.TextStyle { size, color })
+        }
+        ui.label("Löschen: ${t.title}")
+        ui.test_id("delete-${t.id}")
+        ui.icon_button(flodd.icons.DELETE, th.muted, .Ask(t.id))
+    }
+}
+
+priv fn rows_page(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.test_id("rows")
+    ui.list(10000, 52.0, flodd.Style { w: .Fill, h: .Fill, radius: th.panel_radius, bg: th.surface }) { mut ui, row =>
+        let on = if s.picked is .Some(p) { p == row } else { false }
+        let line = flodd.Style {
+            w: .Fill, h: .Fill, cross: .Center, main: .Between, pad: flodd.Insets.xy(16.0, 0.0)
+            bg: if on { th.accent.alpha(40) } else { flodd.CLEAR }
+        }
+        ui.meaning(flodd.Meaning { role: .Choice, on })
+        ui.tappable(line, .Pick(row)) { mut ui =>
+            ui.text("Zeile ${row + 1}", flodd.TextStyle { color: th.text, bold: on })
+            ui.text("${row * row % 997}", flodd.TextStyle { size: 14.0, color: th.muted })
+        }
+    }
+}

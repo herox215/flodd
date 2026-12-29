@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Runs Reader.java with Android's own classes on a desktop JVM (Robolectric) against the example app. See run.sh. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>dev.flodd</groupId>
+  <artifactId>android-tests</artifactId>
+  <version>1</version>
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency><groupId>org.robolectric</groupId><artifactId>robolectric</artifactId><version>4.14.1</version><scope>test</scope>
+      <!-- Android archives, which Maven cannot put on the class path; run.sh fetches the one that is needed. -->
+      <exclusions><exclusion><groupId>androidx.test</groupId><artifactId>*</artifactId></exclusion><exclusion><groupId>androidx.test.espresso</groupId><artifactId>*</artifactId></exclusion></exclusions>
+    </dependency>
+    <dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency>
+    <!-- The API to compile against; at run time Robolectric brings the real classes. -->
+    <dependency><groupId>org.robolectric</groupId><artifactId>android-all</artifactId><version>14-robolectric-10818077</version><scope>provided</scope></dependency>
+  </dependencies>
+  <build>
+    <directory>${out}</directory>
+    <testSourceDirectory>java</testSourceDirectory>
+    <plugins>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>build-helper-maven-plugin</artifactId>
+        <version>3.6.0</version>
+        <executions>
+          <execution>
+            <phase>generate-test-sources</phase>
+            <goals><goal>add-test-source</goal></goals>
+            <configuration><sources><source>${out}/reader</source></sources></configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.5.2</version>
+        <configuration>
+          <additionalClasspathElements><additionalClasspathElement>${out}/monitor/classes.jar</additionalClasspathElement></additionalClasspathElements>
+          <argLine>--add-opens java.base/java.io=ALL-UNNAMED -Djava.library.path=${out} -Dfonts=${fonts}</argLine>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

@@ -1,0 +1,20 @@
+/// Grain: an ordered dither that darkens a box towards its lower edge. Both renderers work it out
+/// in whole numbers, so they light the same pixels.
+namespace flodd
+
+/// Physical pixels per grain at `scale`; one grain is about two logical pixels.
+pub fn grain_cell(scale: f32) -> i32 { std.num.max(1, std.f32.round(2.0 * scale).to_i32()) }
+
+/// How many of the 16 grains of a tile are lit in row `row` of `rows`: none in the upper two fifths,
+/// then more and more. A pressed control is flooded to its upper edge.
+@inline
+pub fn grain_level(row: i32, rows: i32, flooded: bool) -> i32 {
+    if flooded { 6 * (2 * row + 1) / rows + 4 } else { std.num.max(0, 12 * (2 * row + 1) / rows - 10) }
+}
+
+/// The place of a grain in the order in which the 4 by 4 tile fills up, 0 to 15 (a Bayer matrix).
+@inline
+pub fn grain_rank(x: i32, y: i32) -> i32 {
+    let d = x ^ y
+    ((d & 1) << 3) | ((y & 1) << 2) | (d & 2) | ((y & 2) >> 1)
+}

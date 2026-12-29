@@ -1,0 +1,68 @@
+/// Everything of `flodd/device.blood`, one button each. The line at the top says what came of the last one.
+namespace device
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Went, Share, File, Camera, Library, Note, Remind, Withdraw, Near, Exact, Scan, Done, Photo, Place, Code }
+
+@derive(flodd.Keep) struct State { said: str = "Nothing yet", page: str = "", photo: bool = false }
+
+const PHOTO: str = "photo"
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    let note = flodd.Note { tag: "milk", title: "Buy milk", text: "The shop closes at eight.", address: "milk" }
+    match m {
+        .Start => w.visit(.Went)
+        .Went => { if w.reply() is .Ok(r) { s.page = r.text() }; w.visit(.Went) }
+        .Share => { let _ = w.share(flodd.Share { text: "Flodd is small.", url: "https://blood-lang.org" }, .Done) }
+        .File => { let _ = w.share_file("list.txt", "text/plain", std.bytes.of_str("Milk\nBread\n"), .Done) }
+        .Camera => { let _ = w.photo(.Camera, .Photo) }
+        .Library => { let _ = w.photo(.Library, .Photo) }
+        .Note => { let _ = w.notify(note, .Done) }
+        .Remind => { let _ = w.remind(note, .In(10000.0), .Done) }
+        .Withdraw => w.withdraw("milk")
+        .Near => { let _ = w.locate(.Place) }
+        .Exact => { let _ = w.locate_exactly(.Place) }
+        .Scan => { let _ = w.scan(flodd.Scan { hint: "Point the camera at a code" }, .Code) }
+        .Done => s.said = match move w.reply() {
+            .Ok(r) => match r.text() { "copied" => "Copied", "saved" => "Saved", _ => "Done" }
+            .Err(why) => told(why)
+        }
+        .Photo => match move w.reply() {
+            .Ok(r) => {
+                s.said = "Photo: ${r.body.len()} bytes"
+                s.photo = (try w.add_picture(PHOTO, r.body)).is_ok()
+            }
+            .Err(why) => s.said = told(why)
+        }
+        .Place => s.said = match move w.reply() {
+            .Ok(r) => if r.position() is .Some(p) { "${p.lat}, ${p.lon} within ${std.f64.round(p.error).to_u64()} m" } else { "" }
+            .Err(why) => told(why)
+        }
+        .Code => s.said = match move w.reply() { .Ok(r) => "Code: ${r.text()}", .Err(why) => told(why) }
+    }
+    w.address(s.page, "Device")
+}
+
+fn told(why: flodd.Trouble) -> str { if why is .Dismissed { "Refused or closed" } else { "Not possible here" } }
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.light()
+    let safe = ui.insets
+    ui.column(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { t: safe.t }, bg: th.page }) { mut ui =>
+        ui.scroll(flodd.Style { w: .Fill, grow: 1.0, gap: 12.0, pad: flodd.Insets { l: 24.0, t: 24.0, r: 24.0, b: safe.b + 24.0 } }) { mut ui =>
+            ui.meaning(flodd.Meaning { role: .Status })
+            ui.text(s.said, flodd.TextStyle { size: 24.0, color: th.text })
+            ui.text(if s.page == "" { "Start page" } else { "Page: ${s.page}" }, flodd.TextStyle { size: th.text_size, color: th.muted })
+            ui.button("Share", th, .Share)
+            ui.button("Share a file", th, .File)
+            ui.button("Take a photo", th, .Camera)
+            ui.button("Choose a photo", th, .Library)
+            ui.button("Notify", th, .Note)
+            ui.button("Remind in 10 seconds", th, .Remind)
+            ui.button("Take it back", th, .Withdraw)
+            ui.button("Where am I?", th, .Near)
+            ui.button("Where exactly?", th, .Exact)
+            ui.button("Scan a code", th, .Scan)
+            if s.photo { ui.image(PHOTO, flodd.ImageStyle { fit: .Contain }, flodd.Style { w: .Fill, h: .Px(300.0) }) }
+        }
+    }
+}

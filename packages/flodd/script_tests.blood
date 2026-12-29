@@ -1,0 +1,297 @@
+/// Text that needs the system, with a host that gives every character of a word 10 pixels.
+namespace flodd
+
+@derive(Copy, Eq)
+enum Look { Text, Field, Area }
+
+struct Page { text: str, w: f32 = 300.0, look: Look = .Text, bold: bool = false, lines: u32 = 0, align: Align = .Start }
+
+priv fn show(s: Page, mut ui: Ui<str>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        let style = Style { w: .Px(s.w) }
+        let font = TextStyle { lines: s.lines, align: s.align }
+        match s.look {
+            .Text => ui.text_box(s.text, font, style)
+            .Field => ui.field(s.text, "", font, style) { t => t.clone() }
+            .Area => ui.area(s.text, "", font, style, 1, 9) { t => t.clone() }
+        }
+    }
+}
+
+priv fn store(mut s: Page, move m: str, mut _w: Work<str>) { s.text = m }
+
+priv fn measured(text: str) -> Word {
+    let marks: Vec<Mark> = []
+    let x: f32 = 0.0
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        let next = letter_end(text, d.c, at + d.len)
+        // As if Thai had a word every two letters.
+        marks.push(Mark { at, x, cut: within(d.c, 0xe00, 0xe7f) && marks.len() % 2 == 0 && at > 0 })
+        x += 10.0
+        at = next
+    }
+    if marks.len() == 1 { marks.clear() }
+    Word { w: x, up: 12.0, down: 3.0, marks: move marks }
+}
+
+priv fn draw(mut app: App<Page, str>) -> Frame {
+    for _ in 0..6u64 {
+        let f = app.frame(0.0, show, store)
+        if !f.waits { return f }
+        let words = app.next_words()
+        for o in words { app.take_word(o.key, measured(o.text)) }
+        if !words.is_empty() { app.took_words() }
+        for o in app.next_pieces() { app.take_piece(o.key, Piece { w: 1, h: 1, dx: 0, dy: -1, colored: false, bytes: [255] }) }
+    }
+    Frame { waits: true }
+}
+
+priv fn page(text: str, w: f32, look: Look) -> App<Page, str> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    open_page(Page { text: text.clone(), w, look })?
+}
+
+priv fn open_page(move s: Page) -> App<Page, str> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Page, str>(move s, test_fonts()?, 400.0, 300.0)
+    app.use_system(1.0)
+    assert !draw(mut app).waits
+    app
+}
+
+priv fn text_of(app: App<Page, str>) -> view Node { app.ui.tree.nodes[node_with(app.ui.tree, app.state.text).to_u64()] }
+
+/// The lines of a text, each behind a bar.
+priv fn broken(app: App<Page, str>) -> str {
+    let out = ""
+    let n = node_with(app.ui.tree, app.state.text).to_u64()
+    for l in app.ui.tree.nodes[n].lines { out.push("|${app.state.text[l.from..l.to]}") }
+    out
+}
+
+/// What the parts of the only line show from left to right.
+priv fn seen(app: App<Page, str>) -> str {
+    let out = ""
+    let n = node_with(app.ui.tree, app.state.text).to_u64()
+    for p in visual(app.ui.tree.nodes[n], app.fonts, 0, app.state.text.len()) {
+        let part = app.state.text[p.from..p.to]
+        out.push("[${if p.back() { "-" } else { "" }}$part]")
+    }
+    out
+}
+
+test "text of the app's own font never asks the system" {
+    provide { std.sys.Host } {
+        let app = page("Grüße, Łódź — 12 €", 300.0, .Text)?
+        assert text_of(app).runs.is_empty()
+        assert app.fonts.system.words.len() == 0
+    }
+}
+
+test "an emoji is one word whatever it is made of" {
+    provide { std.sys.Host } {
+        let f = test_fonts()?
+        for s in ["😀", "👍🏽", "👩‍👩‍👧‍👦", "🇩🇪", "❤️", "1️⃣", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"] {
+            let text = "a$s$s b"
+            let runs = itemize(f.regular, text)
+            assert runs.len() == 4
+            assert runs[1].is_word() && text[runs[1].from..runs[1].to] == s
+            assert runs[2].is_word() && text[runs[2].from..runs[2].to] == s
+        }
+    }
+}
+
+test "a word of another alphabet stays in one font" {
+    provide { std.sys.Host } {
+        let runs = itemize(test_fonts()?.regular, "Κόσμε 5")
+        assert runs.len() == 2 && runs[0].is_word() && runs[0].to == 10
+    }
+}
+
+test "words of both directions stand in the order they are read" {
+    provide { std.sys.Host } {
+        assert seen(page("one שלום עולם two", 300.0, .Text)?) == "[one ][-עולם][- ][-שלום][ two]"
+        assert seen(page("שלום one two עולם", 300.0, .Text)?) == "[-עולם][- ][one two][- ][-שלום]"
+        // A number keeps its own direction, with the signs that belong to it.
+        assert seen(page("מחיר 12.50€ (שח)", 300.0, .Text)?) == "[-)][-שח][- (][12.50€][- ][-מחיר]"
+        assert seen(page("سنة ٢٠٢٤", 300.0, .Text)?) == "[٢٠٢٤][- ][-سنة]"
+        assert reversed("(a«b") == "b»a)"
+    }
+}
+
+test "a paragraph that reads from right to left ends on the left" {
+    provide { std.sys.Host } {
+        let app = page("אב\nab", 300.0, .Text)?
+        let n = text_of(app)
+        assert n.lines.len() == 2 && n.lines[0].back && !n.lines[1].back
+        assert line_start(n, 0) == 280.0 && line_start(n, 1) == 0.0
+    }
+}
+
+test "a cut line keeps whole letters and ends where reading ends" {
+    provide { std.sys.Host } {
+        let app = open_page(Page { text: "👍🏽👍🏽👍🏽👍🏽👍🏽", w: 45.0, lines: 1 })?
+        let n = text_of(app)
+        assert n.lines.len() == 1 && n.lines[0].w <= 45.0 && n.lines[0].to % 8 == 0 && n.lines[0].to > 8
+        let far = open_page(Page { text: "שלום עולם שלום", w: 75.0, lines: 1 })?
+        let m = text_of(far)
+        assert m.lines[0].back && m.lines[0].w <= 75.0
+        // The ellipsis is at the left end of the line, which ends at the right edge.
+        assert (line_start(m, 0) + m.lines[0].w - m.more - 75.0).abs() < 0.01
+        assert (caret_spot(m, far.fonts, 0).0 - 75.0).abs() < 0.01
+        let mid = open_page(Page { text: "אב", align: .Center })?
+        assert line_start(text_of(mid), 0) == 140.0
+        let end = open_page(Page { text: "אב", align: .End })?
+        assert line_start(text_of(end), 0) == 0.0
+    }
+}
+
+test "lines break between Chinese characters, emoji and Thai words, and keep signs together" {
+    provide { std.sys.Host } {
+        assert broken(page("中文排版测试", 35.0, .Text)?) == "|中文排|版测试"
+        assert broken(page("中文排。版测", 35.0, .Text)?) == "|中文|排。版|测"
+        assert broken(page("😀😀😀", 25.0, .Text)?) == "|😀😀|😀"
+        assert broken(page("กขคงจฉ", 45.0, .Text)?) == "|กขคง|จฉ"
+        // An Arabic word stays whole, except where typing must stay in sight.
+        assert broken(page("سلام سلام", 45.0, .Text)?) == "|سلام|سلام"
+        assert broken(page("سلامسلام", 45.0, .Area)?) == "|سلام|سلام"
+    }
+}
+
+test "every place on a mixed line leads back to its byte" {
+    provide { std.sys.Host } {
+        for text in ["one שלום two 😀 นี่", "שלום one 12 עולם", "नमस्ते दुनिया ok", "مرحبا"] {
+            let app = page(text, 400.0, .Text)?
+            let n = text_of(app)
+            let at: u64 = 0
+            while at < text.len() {
+                let next = caret_after(n, app.fonts, at)
+                assert next > at && caret_before(n, app.fonts, next) == at
+                // The middle of the letter, a little towards its beginning.
+                for b in bands(n, app.fonts, 0, text.len(), at, next) {
+                    let back = n.runs[run_at(n, at)].level % 2 == 1
+                    let x = b.0 + b.1 * (if back { 0.7 } else { 0.3 })
+                    assert byte_at_x(n, app.fonts, 0, text.len(), x) == at
+                }
+                at = next
+            }
+        }
+    }
+}
+
+test "a selection across two directions falls into two pieces" {
+    provide { std.sys.Host } {
+        let text = "ab אבגד"
+        let app = page(text, 300.0, .Text)?
+        let n = text_of(app)
+        // From the b to the second Hebrew letter.
+        let b = bands(n, app.fonts, 0, text.len(), 1, 7)
+        assert b.len() == 2
+        assert b[1].1 == 20.0 && (b[1].0 + b[1].1 - n.lines[0].w).abs() < 0.1
+    }
+}
+
+test "arrows step over whole emoji, and turn around in Hebrew" {
+    provide { std.sys.Host } {
+        let app = page("a👍🏽b", 300.0, .Field)?
+        let _ = app.event(.Down { x: 299.0, y: 5.0, t: 0.0, mouse: true }, show, store)
+        let _ = app.event(.Up { x: 299.0, y: 5.0, t: 9.0 }, show, store)
+        assert app.ui.sel.caret == app.state.text.len()
+        let _ = app.event(.Key(.Left), show, store)
+        let _ = app.event(.Key(.Left), show, store)
+        assert app.ui.sel.caret == 1
+        let _ = app.event(.Key(.Right), show, store)
+        let _ = app.event(.Key(.Backspace), show, store)
+        assert app.state.text == "ab"
+        app = page("אבג", 300.0, .Field)?
+        let _ = app.event(.Down { x: 1.0, y: 5.0, t: 0.0, mouse: true }, show, store)
+        let _ = app.event(.Up { x: 1.0, y: 5.0, t: 9.0 }, show, store)
+        assert app.ui.sel.caret == 6
+        let _ = app.event(.Key(.Right), show, store)
+        assert app.ui.sel.caret == 4
+        assert app.caret_rect().x == 300.0 - CARET - 20.0
+        // Backspace takes a vowel sign, not the letter below it.
+        app = page("कि", 300.0, .Field)?
+        let _ = app.event(.Down { x: 299.0, y: 5.0, t: 0.0, mouse: true }, show, store)
+        let _ = app.event(.Key(.Backspace), show, store)
+        assert app.state.text == "क"
+    }
+}
+
+test "a frame waits for words, and each is ordered once" {
+    provide { std.sys.Host } {
+        let app = App.new<Page, str>(Page { text: "a 😀 😀 שלום" }, test_fonts()?, 400.0, 300.0)
+        app.use_system(2.0)
+        assert app.frame(0.0, show, store).waits
+        let words = app.next_words()
+        assert words.len() == 2 && words[0].text == "😀" && words[0].size == 32.0 && words[1].look == BACK
+        assert app.next_words().is_empty()
+        for o in words { app.take_word(o.key, measured(o.text)) }
+        app.took_words()
+        assert app.frame(0.0, show, store).waits
+        let pieces = app.next_pieces()
+        assert pieces.len() == 2 && pieces[0].look == OPEN_LEFT | OPEN_RIGHT && pieces[0].x1 == 20
+        for o in pieces { app.take_piece(o.key, Piece { w: 1, h: 1, dx: 0, dy: -1, colored: false, bytes: [255] }) }
+        let f = app.frame(0.0, show, store)
+        assert !f.waits && f.changed && f.damage.w == 400.0
+        assert !app.frame(16.0, show, store).changed
+        app.refresh()
+        assert !app.frame(32.0, show, store).waits
+    }
+}
+
+test "a long word is drawn in parts that meet, and only where it is seen" {
+    provide { std.sys.Host } {
+        let text = ""
+        for _ in 0..400u64 { text.push("ก") }
+        let app = App.new<Page, str>(Page { text, look: .Field }, test_fonts()?, 400.0, 300.0)
+        app.use_system(1.0)
+        assert app.frame(0.0, show, store).waits
+        for o in app.next_words() { app.take_word(o.key, measured(o.text)) }
+        app.took_words()
+        let _ = app.frame(0.0, show, store)
+        let pieces = app.next_pieces()
+        assert pieces.len() == 1 && pieces[0].x0 == 0 && pieces[0].x1 == PIECE_W && pieces[0].look == OPEN_LEFT
+    }
+}
+
+test "a word with a letter that the font lacks comes from the system as a whole" {
+    provide { std.sys.Host } {
+        let fonts = test_fonts()?
+        let text = "Müller, Nguye\u{302}\u{303}n Nguyễn แก้วMax"
+        let words: Vec<str> = []
+        for r in itemize(fonts.regular, text) { if r.word != 0 { words.push(text[r.from..r.to].clone()) } }
+        assert words == ["Nguye\u{302}\u{303}n", "Nguyễn", "แก้ว"]
+    }
+}
+
+test "words of the system take the look of their part, in a text of several styles" {
+    provide { std.sys.Host } {
+        let app = App.new<Article, Follow>(Article { font: TextStyle { } }, test_fonts()?, 400.0, 300.0)
+        let plain = TextStyle { }
+        app.state.text.add("Hi 😀 ", plain)
+        app.state.text.link("קישור כאן", TextStyle { size: 32.0, bold: true, color: Color.hex(0x0000ff) }, 5)
+        app.state.text.add(" end", plain)
+        app.use_system(1.0)
+        assert app.frame(0.0, article, article_on).waits
+        let sizes: Vec<(f32, u32)> = []
+        let words = app.next_words()
+        for o in words { sizes.push((o.size, o.look)); app.take_word(o.key, measured(o.text)) }
+        assert sizes == [(16.0, 0), (32.0, BOLD | BACK), (32.0, BOLD | BACK)]
+        app.took_words()
+        let _ = app.frame(0.0, article, article_on)
+        for o in app.next_pieces() { app.take_piece(o.key, Piece { w: 1, h: 1, dx: 0, dy: -1, colored: false, bytes: [255] }) }
+        assert !app.frame(0.0, article, article_on).waits
+        let blue: u64 = 0
+        for c in app.list.cmds { if c is .Word { color, .. } && color == Color.hex(0x0000ff) { blue += 1 } }
+        assert blue == 2
+        // The link covers both of its words and the space between them, read from the right.
+        let found = links(mut app)
+        let space = app.fonts.bold.width(" ", 32.0)
+        assert found.len() == 1 && found[0].0 == "קישור כאן" && (found[0].1.w - 80.0 - space).abs() < 0.01
+        let x = found[0].1.x + 2.0
+        let _ = app.event(.Down { x, y: 20.0, t: 0.0 }, article, article_on)
+        let _ = app.event(.Up { x, y: 20.0, t: 9.0 }, article, article_on)
+        assert app.state.hits == [5]
+    }
+}

@@ -1,0 +1,331 @@
+namespace flodd
+
+priv fn boxes(s: Demo, mut ui: Ui<Say>) {
+    ui.row(Style { w: .Fill, h: .Fill, gap: 10.0, pad: Insets.all(5.0), cross: .Stretch }) { mut ui =>
+        ui.box(Style { w: .Px(40.0) })
+        ui.box(Style { grow: 1.0 })
+        ui.box(Style { grow: 3.0, h: .Px(20.0) })
+    }
+    let _ = s.on
+}
+
+test "a row shares free space by weight" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 270.0, 100.0)
+        let _ = app.frame(0.0, boxes, demo_on)
+        let root = app.ui.tree.root.to_u64()
+        let a = app.ui.tree.nodes[root].first.to_u64()
+        let b = app.ui.tree.nodes[a].next.to_u64()
+        let c = app.ui.tree.nodes[b].next.to_u64()
+        // 270 - 10 padding - 20 gaps - 40 fixed leaves 200.
+        assert app.ui.tree.nodes[a].size == Size { w: 40.0, h: 90.0 }
+        assert app.ui.tree.nodes[b].size == Size { w: 50.0, h: 90.0 }
+        assert app.ui.tree.nodes[c].size.w == 150.0
+        assert app.ui.tree.nodes[b].x == 55.0
+        assert app.ui.tree.nodes[c].x == 115.0
+    }
+}
+
+priv fn keyed(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill }) { mut ui =>
+        for k in s.order {
+            ui.key(k)
+            ui.tappable(Style { w: .Fill, h: .Px(20.0) }, .Hit(k)) { mut ui => ui.text("item $k", TextStyle { size: 12.0 }) }
+        }
+    }
+}
+
+test "keyed items keep their nodes when the order changes" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, keyed, demo_on)
+        let one = node_with(app.ui.tree, "item 1")
+        let live = app.ui.tree.live()
+        app.state.order = [3, 1]
+        app.refresh()
+        let _ = app.frame(1.0, keyed, demo_on)
+        assert node_with(app.ui.tree, "item 1") == one
+        assert app.ui.tree.origin(one).1 == 20.0
+        assert node_with(app.ui.tree, "item 2") == NIL
+        assert app.ui.tree.live() == live - 2
+        assert app.ui.duplicate_keys == 0
+    }
+}
+
+test "the same key twice is counted and still shows both" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { order: [4, 4] }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, keyed, demo_on)
+        assert app.ui.duplicate_keys == 1
+        assert app.ui.tree.live() == 5
+    }
+}
+
+test "an unchanged screen lays out and paints nothing" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        assert app.frame(0.0, keyed, demo_on).changed
+        app.refresh()
+        let again = app.frame(1.0, keyed, demo_on)
+        assert !again.changed
+        assert app.ui.tree.stats.laid_out == 0
+        let idle = app.frame(2.0, keyed, demo_on)
+        assert !idle.changed && !idle.animating
+        assert app.ui.tree.stats == Stats { }
+    }
+}
+
+test "an idle frame allocates nothing" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, keyed, demo_on)
+        let before = std.perf.heap_allocs()
+        for i in 1..50u64 { let _ = app.frame(i.to_f64(), keyed, demo_on) }
+        assert std.perf.heap_allocs() == before
+    }
+}
+
+test "a tap sends its message, a dragged or cancelled touch does not" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, keyed, demo_on)
+        let _ = app.event(.Down { x: 5.0, y: 25.0, t: 0.0 }, keyed, demo_on)
+        let _ = app.event(.Up { x: 6.0, y: 26.0, t: 50.0 }, keyed, demo_on)
+        assert app.state.hits == [2]
+        let _ = app.event(.Down { x: 5.0, y: 25.0, t: 0.0 }, keyed, demo_on)
+        let _ = app.event(.Move { x: 5.0, y: 45.0, t: 10.0 }, keyed, demo_on)
+        let _ = app.event(.Up { x: 5.0, y: 25.0, t: 50.0 }, keyed, demo_on)
+        let _ = app.event(.Down { x: 5.0, y: 25.0, t: 0.0 }, keyed, demo_on)
+        let _ = app.event(.Cancel, keyed, demo_on)
+        let _ = app.event(.Up { x: 5.0, y: 25.0, t: 50.0 }, keyed, demo_on)
+        assert app.state.hits.len() == 1
+    }
+}
+
+priv fn wrapped(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill }) { mut ui => ui.text(s.text, TextStyle { size: 16.0 }) }
+}
+
+test "text wraps at spaces and obeys line breaks" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { text: "eins zwei drei\nvier" }, test_fonts()?, 80.0, 200.0)
+        let _ = app.frame(0.0, wrapped, demo_on)
+        let n = node_with(app.ui.tree, "eins zwei drei\nvier").to_u64()
+        let words: Vec<str> = []
+        for l in app.ui.tree.nodes[n].lines {
+            assert l.w <= 80.0
+            let word = app.ui.tree.nodes[n].text[l.from..l.to].clone()
+            words.push(word)
+        }
+        assert std.text.join(words, "|") == "eins zwei|drei|vier"
+    }
+}
+
+priv fn long_list(s: Demo, mut ui: Ui<Say>) {
+    let _ = s.on
+    ui.list(100000, 20.0, Style { w: .Fill, h: .Fill }) { mut ui, row =>
+        ui.tappable(Style { w: .Fill, h: .Fill }, .Hit(row)) { mut ui => ui.text("r$row", TextStyle { size: 12.0 }) }
+    }
+}
+
+priv fn airy(s: Demo, mut ui: Ui<Say>) {
+    ui.text("a\nb", TextStyle { lead: if s.on { 9.0 } else { 0.0 } })
+}
+
+test "lead adds its space to every line and can change" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        let row = app.fonts.regular.line_height(16.0)
+        let _ = app.frame(0.0, airy, demo_on)
+        assert app.ui.tree.nodes[0].content == row * 2.0
+        app.state.on = true
+        app.stale = true
+        let _ = app.frame(10.0, airy, demo_on)
+        assert app.ui.tree.nodes[0].content == (row + 9.0) * 2.0
+    }
+}
+
+test "a long list builds only what is visible" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, long_list, demo_on)
+        assert app.ui.tree.live() < 25
+        // Far past the end stops at the last row.
+        let _ = app.event(.Wheel { x: 5.0, y: 5.0, dy: 1.0e9 }, long_list, demo_on)
+        let _ = app.frame(1.0, long_list, demo_on)
+        assert node_with(app.ui.tree, "r99999") != NIL
+        assert node_with(app.ui.tree, "r0") == NIL
+        assert app.ui.tree.live() < 25
+        // A taller window needs more rows in the same frame.
+        let _ = app.event(.Resize { w: 100.0, h: 400.0 }, long_list, demo_on)
+        let _ = app.frame(2.0, long_list, demo_on)
+        assert node_with(app.ui.tree, "r99980") != NIL
+    }
+}
+
+test "a thrown list coasts and comes to rest" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, long_list, demo_on)
+        let _ = app.event(.Down { x: 5.0, y: 90.0, t: 0.0 }, long_list, demo_on)
+        for i in 1..6u64 {
+            let _ = app.event(.Move { x: 5.0, y: 90.0 - i.to_f32() * 15.0, t: i.to_f64() * 16.0 }, long_list, demo_on)
+        }
+        // Until the finger leaves, only its next move needs a frame.
+        let f = app.frame(88.0, long_list, demo_on)
+        assert f.changed && !f.animating
+        let _ = app.event(.Up { x: 5.0, y: 15.0, t: 90.0 }, long_list, demo_on)
+        assert app.state.hits.is_empty()
+        let root = app.ui.tree.root.to_u64()
+        let held = app.ui.tree.nodes[root].scroll
+        let frames: u64 = 0
+        let now: f64 = 90.0
+        while frames < 1000 {
+            now += 16.0
+            frames += 1
+            if !app.frame(now, long_list, demo_on).animating { break }
+        }
+        assert app.ui.tree.nodes[root].scroll > held + 50.0
+        assert frames < 300
+    }
+}
+
+priv fn form(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill }) { mut ui =>
+        ui.field(s.text, "hint", TextStyle { }, Style { w: .Fill }) { t => Say.Typed(t.clone()) }
+        ui.drag_area(Style { w: .Fill, h: .Px(20.0) }, { v => Say.Slid(v) }) { mut ui => ui.box(Style { }) }
+    }
+}
+
+test "a field edits whole characters" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 200.0, 100.0)
+        let _ = app.frame(0.0, form, demo_on)
+        assert !app.event(.Text("lost"), form, demo_on)
+        let _ = app.event(.Down { x: 5.0, y: 5.0, t: 0.0 }, form, demo_on)
+        let _ = app.event(.Up { x: 5.0, y: 5.0, t: 50.0 }, form, demo_on)
+        assert app.event(.Text("aüb"), form, demo_on)
+        assert app.event(.Key(.Left), form, demo_on)
+        assert app.event(.Key(.Backspace), form, demo_on)
+        assert app.state.text == "ab"
+        assert app.event(.Text("é"), form, demo_on)
+        assert app.state.text == "aéb"
+        assert app.frame(1.0, form, demo_on).keyboard
+        assert app.event(.Key(.Back), form, demo_on)
+        assert !app.event(.Key(.Back), form, demo_on)
+        assert !app.frame(2.0, form, demo_on).keyboard
+    }
+}
+
+test "a slider follows the finger and stays in range" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 200.0, 100.0)
+        let _ = app.frame(0.0, form, demo_on)
+        let _ = app.event(.Down { x: 50.0, y: 25.0, t: 0.0 }, form, demo_on)
+        assert app.state.level == 0.25
+        let _ = app.event(.Move { x: 500.0, y: 25.0, t: 9.0 }, form, demo_on)
+        assert app.state.level == 1.0
+    }
+}
+
+priv fn memoed(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { }) { mut ui =>
+        ui.memo(s.rev, Style { }) { mut ui => ui.text(s.text, TextStyle { }) }
+    }
+}
+
+test "a memo keeps its content until the revision changes" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { text: "old" }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, memoed, demo_on)
+        app.state.text = "new"
+        app.refresh()
+        assert !app.frame(1.0, memoed, demo_on).changed
+        assert node_with(app.ui.tree, "old") != NIL
+        app.state.rev = 1
+        app.refresh()
+        assert app.frame(2.0, memoed, demo_on).changed
+        assert node_with(app.ui.tree, "new") != NIL
+    }
+}
+
+priv fn mixed(s: Demo, mut ui: Ui<Say>) {
+    let th = if s.level > 0.7 { Theme.dark() } else { Theme.light() }
+    ui.column(Style { w: .Fill, h: .Fill, bg: th.page, gap: 4.0, pad: Insets.all(6.0) }) { mut ui =>
+        ui.row(Style { gap: 6.0 }) { mut ui =>
+            ui.switch(s.on, th, .Hit(100))
+            ui.button("Swap", th, .Swap)
+        }
+        ui.text_field(s.text, "hint", th) { t => Say.Typed(t.clone()) }
+        ui.text_area(s.text, "hint", th, 1, 3) { t => Say.Typed(t.clone()) }
+        ui.slider(s.level, th) { v => Say.Slid(v) }
+        ui.scroll(Style { w: .Fill, h: .Fill, gap: 3.0 }) { mut ui =>
+            for k in s.order {
+                ui.key(k)
+                ui.row(Style { w: .Fill, radius: 9.0, border: 1.0, border_color: th.line, bg: th.surface.alpha(200) }) { mut ui =>
+                    ui.checkbox(s.hits.contains(k), th, .Hit(k))
+                    ui.text("Zeile $k ${s.text}", TextStyle { color: th.text })
+                }
+            }
+        }
+    }
+}
+
+test "redrawing only the damage gives the same picture as drawing everything" {
+    let random = Dice { state: 7 }
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { order: [1, 2, 3, 4, 5, 6, 7] }, test_fonts()?, 160.0, 240.0)
+        let canvas = raster.Canvas.new(160.0, 240.0, 1.5)
+        let px: Vec<u32> = Vec.filled(canvas.pixels(), 0)
+        let now: f64 = 0.0
+        for _ in 0..400u64 {
+            let x = roll(mut random, 160).to_f32()
+            let y = roll(mut random, 240).to_f32()
+            let what = roll(mut random, 6)
+            // Long pauses let a resting finger select a word.
+            now += if roll(mut random, 4) == 0 { 600.0 } else { 20.0 }
+            let e: Event = if what == 0 { .Down { x, y, t: now } }
+                else if what == 1 { .Move { x, y, t: now } }
+                else if what == 2 { .Up { x, y, t: now } }
+                else if what == 3 { .Wheel { x, y, dy: y - 120.0 } }
+                else if what == 4 { .Text("ä") }
+                else if y < 60.0 { .Key(.SelectAll) }
+                else if y < 80.0 { .Key(.Undo) }
+                else if y < 90.0 { .Text("q\nw") }
+                else if y < 100.0 { .Key(.Up) }
+                else if y < 120.0 { .Extend(.Left) }
+                else { .Edit { from: 0, to: 1, text: "éx", sel: Selection { anchor: 3, caret: 3, from: 0, to: 3 } } }
+            let _ = app.event(move e, mixed, demo_on)
+            if what == 5 {
+                let _ = app.event(.Cancel, mixed, demo_on)
+                let _ = app.event(.Down { x, y, t: now }, mixed, demo_on)
+                let _ = app.event(.Up { x, y, t: now }, mixed, demo_on)
+            }
+            let _ = app.frame(now, mixed, demo_on)
+            let _ = canvas.draw(app.list, app.fonts, mut px)
+            let full: Vec<u32> = Vec.filled(canvas.pixels(), 0)
+            app.list.damage = Rect { w: 160.0, h: 240.0 }
+            let _ = canvas.draw(app.list, app.fonts, mut full)
+            app.list.damage = Rect { }
+            assert px == full
+        }
+    }
+}
+
+test "the encoded list has one record per command" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, keyed, demo_on)
+        let wire = std.bytes.Bytes.new()
+        app.list.encode(mut wire)
+        assert wire.len() == app.list.cmds.len() * WIRE_WORDS * 4
+        assert app.list.text == "item 1item 2item 3"
+    }
+}
+
+test "a file that is not a font is refused" {
+    let refused = try Font.parse([1, 2, 3])
+    assert refused.is_err()
+    let empty = try Font.parse(Vec.filled(64, 0))
+    assert empty.is_err()
+}

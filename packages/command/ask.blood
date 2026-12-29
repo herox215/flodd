@@ -1,0 +1,37 @@
+/// Questions in a terminal, one line each.
+namespace command
+
+/// Questions and the animation need a person at both ends. An agent or a script has neither.
+fn is_person() -> bool needs { std.sys.Env, std.sys.Stdio } {
+    std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) && std.sys.Env.var("TERM") != .Some("dumb")
+}
+
+fn has_color() -> bool needs { std.sys.Env } { (std.sys.Env.var("NO_COLOR") ?? "").is_empty() }
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+
+/// What was typed and not read yet.
+struct Typed { bytes: std.bytes.Bytes = std.bytes.Bytes.new() }
+
+/// The next answer, or `fallback` for an empty one.
+fn Typed.ask(mut t: Typed, question: str, fallback: str) -> str needs { std.sys.Env, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    let hint = if fallback.is_empty() { "" } else { " [$fallback]" }
+    std.sys.Stdio.write_out(if has_color() { "\x1b[1m$question\x1b[0m\x1b[2m$hint\x1b[0m: " } else { "$question$hint: " })?
+    let line = t.line()?
+    if line.is_empty() { fallback.clone() } else { line }
+}
+
+priv fn Typed.line(mut t: Typed) -> str needs { std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    loop {
+        let all = t.bytes.view_of()
+        for i in 0..all.len() {
+            if all[i] != '\n' { continue }
+            let line = std.text.from_utf8_lossy(all[0..i]).trim()
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(all[i + 1..all.len()])
+            t.bytes = rest
+            return line
+        }
+        if std.sys.Stdio.read_in(mut t.bytes)? == 0 { fail Refused { why: "stopped, nothing was made" } }
+    }
+}

@@ -1,0 +1,102 @@
+/// Writes the code behind `@derive(flodd.Keep)`, see `keep.blood`. It runs in the compiler only.
+namespace flodd
+
+@budget(max_steps: 2000000)
+pub fn derive_keep(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { keep_plan(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}
+
+priv fn keep_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    std.meta.check_target_non_linear(s)?
+    let b = std.meta.builder(s)
+    let named = std.meta.declared_use(s, "flodd.is_named")?
+    let from = std.meta.param(mut b, 0)
+    let (keep, back) = match std.meta.def_info(s, s.target).shape {
+        .Struct { fields, .. } => {
+            let read = read_all(mut b, s, fields, .None)?
+            (write_all(mut b, s, "", std.meta.struct_ops(0, fields), fields)?, quote { if $(named)($from, "") { $read } else { std.Option.None {} } })
+        }
+        .Enum { variants, .. } => {
+            let arms: Vec<std.meta.MatchArm> = []
+            let back = quote { std.Option.None {} }
+            for v in variants {
+                let pat = std.meta.variant_bind_pat(mut b, s.target, v.name, "f_", v.fields)
+                let body = write_all(mut b, s, v.name, std.meta.local_ops("f_", v.fields), v.fields)?
+                arms.push(std.meta.arm(mut b, pat, body))
+                let read = read_all(mut b, s, v.fields, .Some(v.name.clone()))?
+                let name = std.meta.str_lit(mut b, v.name)
+                back = quote { if $(named)($from, $name) { $read } else { $back } }
+            }
+            let x = std.meta.param(mut b, 0)
+            (quote { match $x { ..$arms } }, back)
+        }
+        _ => fail std.meta.Refused { field: "", reason: "`flodd.Keep` can be derived for a struct or an enum" }
+    }
+    let mode = std.meta.OverflowMode.Default
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "keep", overflow: mode, body: keep }
+        std.meta.ImplFn { name: "back", overflow: mode, body: back }
+    ])
+}
+
+priv fn write_all(mut b: std.meta.Builder, s: std.meta.Schema, name: str, ops: Vec<std.meta.Operand>, fields: Vec<std.meta.Field>) -> std.meta.Expr fails { std.meta.Refused } {
+    let put = std.meta.declared_use(s, "flodd.put_name")?
+    let begin = std.meta.declared_use(s, "flodd.open_part")?
+    let end = std.meta.declared_use(s, "flodd.close_part")?
+    let codec = s.trait_def
+    let out = std.meta.param(mut b, 1)
+    let head = std.meta.str_lit(mut b, name)
+    let steps: Vec<std.meta.Expr> = [quote { $(put)(mut $out, true, $head) }]
+    for i in 0..ops.len() {
+        let value = std.meta.read_op(mut b, ops[i])
+        let label = std.meta.str_lit(mut b, fields[i].name)
+        steps.push(quote { $(put)(mut $out, false, $label) })
+        steps.push(quote { { let at: u64 = $(begin)(mut $out); $codec.keep($value, mut $out); $(end)(mut $out, at) } })
+    }
+    quote { ..$steps; }
+}
+
+/// Builds the value from the fields without a default, then puts the others in their place.
+priv fn read_all(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>, variant: Option<str>) -> std.meta.Expr fails { std.meta.Refused } {
+    let may = std.meta.declared_use(s, "flodd.field")?
+    let must = std.meta.declared_use(s, "flodd.field_or_note")?
+    let from = std.meta.param(mut b, 0)
+    let lost = std.meta.param(mut b, 1)
+    let target = s.target
+    let inits: Vec<std.meta.FieldInit> = []
+    let fill: Vec<std.meta.Expr> = []
+    for i in 0..fields.len() {
+        let name = std.meta.numbered("v_", i)
+        let value = std.meta.local(mut b, name)
+        // A variant is built in one piece.
+        if variant is .Some(_) || fields[i].default is .Required {
+            inits.push(std.meta.FieldInit { name: fields[i].name.clone(), value })
+            continue
+        }
+        let label = std.meta.str_lit(mut b, fields[i].name)
+        let pat = std.meta.bind_pat(mut b, name)
+        let whole = std.meta.local(mut b, "whole")
+        let place = std.meta.field_expr(mut b, whole, fields[i].name.clone())
+        let ty = fields[i].ty
+        fill.push(quote { match $(may)::<$(ty)>($from, $label, mut $lost) { std.Option.Some { value: $pat } => { $place = $value; }, std.Option.None => {} } })
+    }
+    let built = match variant {
+        .None => quote { $target { ..$inits } }
+        .Some(name) => if std.meta.is_positional(fields) { std.meta.positional_variant(mut b, target, name, inits) } else { quote { $target.$name { ..$inits } } }
+    }
+    let all = if fill.is_empty() { quote { std.Option.Some { value: $built } } } else {
+        let rest = quote { ..$fill; }
+        let own = std.meta.push_ty(mut b, std.meta.TyNode.SelfType)
+        let whole = std.meta.local(mut b, "whole")
+        std.meta.let_expr(mut b, "whole", own, built, quote { $rest; std.Option.Some { value: $whole } })
+    }
+    for k in 0..fields.len() {
+        let i = fields.len() - 1 - k
+        if !(variant is .Some(_) || fields[i].default is .Required) { continue }
+        let label = std.meta.str_lit(mut b, fields[i].name)
+        let pat = std.meta.bind_pat(mut b, std.meta.numbered("v_", i))
+        let ty = fields[i].ty
+        all = quote { match $(must)::<$(ty)>($from, $label, mut $lost) { std.Option.Some { value: $pat } => { $all }, std.Option.None => std.Option.None {} } }
+    }
+    all
+}

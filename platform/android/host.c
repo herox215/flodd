@@ -1,0 +1,226 @@
+// The native half of Core.java: puts the app's frames on the window. The GPU draws them; if
+// it can't, the core draws into our pixel buffer and we copy the damage.
+// Everything runs on the main thread.
+#include "../flodd_core.h"
+#include "flodd_gpu.h"
+#include <android/log.h>
+#include <android/native_window_jni.h>
+#include <jni.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define LOG(...) __android_log_print(ANDROID_LOG_ERROR, "Flodd", __VA_ARGS__)
+#define JAVA(result, name) JNIEXPORT result JNICALL Java_dev_flodd_Core_##name
+
+typedef struct {
+    uint64_t core;
+    ANativeWindow *window;
+    FloddGpu *gpu;  // NULL: pixels from the CPU
+    uint32_t *pixels; // only without `gpu`
+    int32_t width, height;
+    float w, h, scale; // as last told to the core
+    bool repaint;      // the window is new or missed a frame: show everything
+} Host;
+
+// For jobs.c and reader.c, which hold the same number as FloddView.
+uint64_t flodd_app(jlong raw) { return ((Host *)(intptr_t)raw)->core; }
+
+// For jobs.c: the pixels of a DECODE order, see flodd_gpu_load.
+bool flodd_load(jlong raw, uint32_t order, const uint32_t *pixels, uint32_t w, uint32_t h, void (*release)(void *owner), void *owner) {
+    FloddGpu *gpu = ((Host *)(intptr_t)raw)->gpu;
+    return gpu && flodd_gpu_load(gpu, order, pixels, w, h, release, owner);
+}
+
+static void check(const char *call) {
+    if (blood_last_trap_code()) LOG("%s: %s", call, blood_last_trap_msg());
+}
+
+static bool allocate(Host *h) {
+    uint64_t size = fl_size(h->core);
+    check("fl_size");
+    free(h->pixels);
+    h->width = (int32_t)(size >> 32);
+    h->height = (int32_t)(uint32_t)size;
+    h->pixels = calloc((size_t)h->width * h->height, 4);
+    if (!h->pixels) LOG("no memory for %d x %d pixels", h->width, h->height);
+    return h->pixels != NULL;
+}
+
+// Makes the core draw everything again, into a buffer of our own.
+static bool use_cpu(Host *h) {
+    fl_event(h->core, FL_RESIZE, 0, h->w, h->h, h->scale, 0);
+    check("fl_event");
+    return allocate(h);
+}
+
+static void leave_window(Host *h) {
+    flodd_gpu_close(h->gpu);
+    h->gpu = NULL;
+    if (h->window) ANativeWindow_release(h->window);
+    h->window = NULL;
+}
+
+static int32_t min(int32_t a, int32_t b) { return a < b ? a : b; }
+
+// Android may enlarge `dirty`, so rows come from our own complete picture.
+static void show(Host *h, ARect dirty) {
+    ANativeWindow_Buffer out;
+    if (ANativeWindow_lock(h->window, &out, &dirty) != 0) { h->repaint = true; return; }
+    int32_t left = dirty.left > 0 ? dirty.left : 0, right = min(dirty.right, min(h->width, out.width));
+    int32_t top = dirty.top > 0 ? dirty.top : 0, bottom = min(dirty.bottom, min(h->height, out.height));
+    for (int32_t y = top; y < bottom && left < right; y++)
+        memcpy((uint32_t *)out.bits + (size_t)y * out.stride + left, h->pixels + (size_t)y * h->width + left, (size_t)(right - left) * 4);
+    ANativeWindow_unlockAndPost(h->window);
+}
+
+JAVA(jlong, open)(JNIEnv *env, jclass type, jbyteArray regular, jbyteArray bold, jfloat w, jfloat h, jfloat scale) {
+    (void)type;
+    Host *host = calloc(1, sizeof *host);
+    if (!host) return 0;
+    jbyte *r = (*env)->GetByteArrayElements(env, regular, NULL), *b = (*env)->GetByteArrayElements(env, bold, NULL);
+    if (r && b)
+        host->core = fl_open(w, h, scale, (uint8_t *)r, (size_t)(*env)->GetArrayLength(env, regular), (uint8_t *)b, (size_t)(*env)->GetArrayLength(env, bold));
+    check("fl_open");
+    if (r) (*env)->ReleaseByteArrayElements(env, regular, r, JNI_ABORT);
+    if (b) (*env)->ReleaseByteArrayElements(env, bold, b, JNI_ABORT);
+    if (!host->core) { LOG("the app did not open"); free(host); return 0; }
+    host->w = w;
+    host->h = h;
+    host->scale = scale;
+    return (jlong)(intptr_t)host;
+}
+
+JAVA(void, close)(JNIEnv *env, jclass type, jlong raw) {
+    (void)env; (void)type;
+    Host *h = (Host *)(intptr_t)raw;
+    leave_window(h);
+    fl_close(h->core);
+    free(h->pixels);
+    free(h);
+}
+
+// `surface` is null when the window goes away. `gpu` is false to test the CPU path.
+JAVA(void, surface)(JNIEnv *env, jclass type, jlong raw, jobject surface, jboolean gpu) {
+    (void)type;
+    Host *h = (Host *)(intptr_t)raw;
+    leave_window(h);
+    if (!surface) return;
+    h->window = ANativeWindow_fromSurface(env, surface);
+    if (!h->window) { LOG("the surface has no window"); return; }
+    ANativeWindow_setBuffersGeometry(h->window, 0, 0, WINDOW_FORMAT_RGBA_8888);
+    h->repaint = true;
+    if (gpu) h->gpu = flodd_gpu_open(h->window);
+    __android_log_print(ANDROID_LOG_INFO, "Flodd", "renderer: %s", h->gpu ? "GPU" : "CPU");
+    if (!h->gpu) use_cpu(h);
+}
+
+JAVA(jint, event)(JNIEnv *env, jclass type, jlong raw, jint kind, jint id, jfloat a, jfloat b, jfloat c, jdouble time) {
+    (void)env; (void)type;
+    Host *h = (Host *)(intptr_t)raw;
+    uint32_t bits = fl_event(h->core, (uint32_t)kind, (uint32_t)id, a, b, c, time);
+    check("fl_event");
+    if (kind == FL_RESIZE) {
+        h->w = a;
+        h->h = b;
+        h->scale = c;
+        h->repaint = true;
+        if (!h->gpu) allocate(h);
+    }
+    return (jint)bits;
+}
+
+// The bytes of a Java array, until give_back.
+typedef struct { jbyteArray array; jbyte *bytes; size_t len; } Bytes;
+
+static Bytes borrow(JNIEnv *env, jbyteArray array) {
+    return (Bytes){array, (*env)->GetByteArrayElements(env, array, NULL), (size_t)(*env)->GetArrayLength(env, array)};
+}
+static void give_back(JNIEnv *env, Bytes b) {
+    if (b.bytes) (*env)->ReleaseByteArrayElements(env, b.array, b.bytes, JNI_ABORT);
+}
+
+JAVA(jboolean, picture)(JNIEnv *env, jclass type, jlong raw, jbyteArray name, jbyteArray picture) {
+    (void)type;
+    Bytes n = borrow(env, name), p = borrow(env, picture);
+    bool known = n.bytes && p.bytes && fl_picture(((Host *)(intptr_t)raw)->core, (uint8_t *)n.bytes, n.len, (uint8_t *)p.bytes, p.len);
+    check("fl_picture");
+    give_back(env, n);
+    give_back(env, p);
+    return known;
+}
+
+JAVA(void, edit)(JNIEnv *env, jclass type, jlong raw, jbyteArray utf8, jintArray numbers) {
+    (void)type;
+    jint at[FL_EDIT];
+    (*env)->GetIntArrayRegion(env, numbers, 0, FL_EDIT, at);
+    Bytes text = borrow(env, utf8);
+    if (text.bytes) fl_edit(((Host *)(intptr_t)raw)->core, (uint8_t *)text.bytes, text.len, at, FL_EDIT);
+    check("fl_edit");
+    give_back(env, text);
+}
+
+// Reads the field with `at`, the copied text without.
+static jbyteArray read_text(JNIEnv *env, uint64_t core, int32_t *at) {
+    uint8_t small[1024], *text = small;
+    uint64_t cap = sizeof small, len;
+    while ((len = at ? fl_field(core, text, cap, at, FL_FIELD) : fl_copied(core, text, cap)) > cap) {
+        if (text != small) free(text);
+        cap = len;
+        text = malloc(cap);
+        if (!text) { LOG("no memory for a text"); return NULL; }
+    }
+    check(at ? "fl_field" : "fl_copied");
+    jbyteArray out = (*env)->NewByteArray(env, (jsize)len);
+    if (out) (*env)->SetByteArrayRegion(env, out, 0, (jsize)len, (jbyte *)text);
+    if (text != small) free(text);
+    return out;
+}
+
+JAVA(jbyteArray, field)(JNIEnv *env, jclass type, jlong raw, jintArray numbers) {
+    (void)type;
+    int32_t at[FL_FIELD] = {0};
+    jbyteArray text = read_text(env, ((Host *)(intptr_t)raw)->core, at);
+    if (text) (*env)->SetIntArrayRegion(env, numbers, 0, FL_FIELD, at);
+    return text;
+}
+
+JAVA(jbyteArray, copied)(JNIEnv *env, jclass type, jlong raw) {
+    (void)type;
+    return read_text(env, ((Host *)(intptr_t)raw)->core, NULL);
+}
+
+// Answers the frame's bits; ANIMATING also when this frame has to be tried again. `show_at` is when it
+// shall be on the screen, 0 for as soon as possible. `again` shows the last picture if nothing changed.
+JAVA(jint, frame)(JNIEnv *env, jclass type, jlong raw, jdouble now, jlong show_at, jboolean again) {
+    (void)env; (void)type;
+    Host *h = (Host *)(intptr_t)raw;
+    if (!h->window) return 0;
+    if (h->gpu) {
+        bool loads = flodd_gpu_loads(h->gpu, h->core);
+        uint32_t bits = fl_frame(h->core, now, NULL, 0, NULL, 0) | (loads ? FL_ANIMATING : 0);
+        check("fl_frame");
+        if (bits & FL_AGAIN) return (jint)bits;
+        if (!h->repaint && !(bits & FL_CHANGED) && !again) return (jint)bits;
+        if (show_at) flodd_gpu_show_at(h->gpu, show_at);
+        h->repaint = !flodd_gpu_draw(h->gpu, h->core, ANativeWindow_getWidth(h->window), ANativeWindow_getHeight(h->window));
+        if (!h->repaint) return (jint)bits;
+        LOG("the GPU failed, going on with the CPU");
+        flodd_gpu_close(h->gpu);
+        h->gpu = NULL;
+        use_cpu(h);
+        return (jint)(bits | FL_ANIMATING);
+    }
+    if (!h->pixels) return 0;
+    int32_t at[4] = {0};
+    uint32_t bits = fl_frame(h->core, now, h->pixels, (size_t)h->width * h->height, at, 4);
+    check("fl_frame");
+    if (bits & FL_AGAIN) return (jint)bits;
+    if (h->repaint) {
+        h->repaint = false;
+        show(h, (ARect){0, 0, h->width, h->height});
+    } else if (bits & FL_CHANGED && at[2] > 0 && at[3] > 0) {
+        show(h, (ARect){at[0], at[1], at[0] + at[2], at[1] + at[3]});
+    }
+    return (jint)(h->repaint ? bits | FL_ANIMATING : bits);
+}

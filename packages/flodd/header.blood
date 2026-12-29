@@ -1,0 +1,62 @@
+/// The size that a picture file states in its first bytes. The pixels come from the platform's own
+/// decoder, so this is all that an app has to know about the formats.
+namespace flodd
+
+/// Width and height as stored, before a photo is turned. PNG, JPEG, WebP, GIF or BMP.
+priv fn stored_size(d: [u8]) -> (u32, u32) fails { image.Error } {
+    if starts(d, 0, b"\x89PNG\r\n\x1a\n") { return (big(d, 16, 4)?, big(d, 20, 4)?) }
+    if starts(d, 0, b"\xff\xd8") { return jpeg_size(d)? }
+    if starts(d, 0, b"GIF8") { return (little(d, 6, 2)?, little(d, 8, 2)?) }
+    if starts(d, 0, b"RIFF") && starts(d, 8, b"WEBP") { return webp_size(d)? }
+    if starts(d, 0, b"BM") {
+        // A negative height only says that the rows run downwards.
+        let h = little(d, 22, 4)?
+        return (little(d, 18, 4)?, if h > 0x7fffffff { h.wrapping_neg() } else { h })
+    }
+    fail image.Error.Unsupported
+}
+
+/// The size stands in the frame segment, after any number of others.
+priv fn jpeg_size(d: [u8]) -> (u32, u32) fails { image.Error } {
+    let at: u64 = 2
+    while at + 4 <= d.len() && d[at] == 0xff {
+        let kind = d[at + 1]
+        if kind == 0xff { at += 1; continue }
+        // 0xc4, 0xc8 and 0xcc are tables between the frame types.
+        if kind >= 0xc0 && kind <= 0xcf && kind & 3 != 0 || kind == 0xc0 { return (big(d, at + 7, 2)?, big(d, at + 5, 2)?) }
+        at += 2 + big(d, at + 2, 2)?.to_u64()
+    }
+    fail image.Error.Malformed
+}
+
+priv fn webp_size(d: [u8]) -> (u32, u32) fails { image.Error } {
+    if starts(d, 12, b"VP8X") { return (little(d, 24, 3)? + 1, little(d, 27, 3)? + 1) }
+    if starts(d, 12, b"VP8L") {
+        let both = little(d, 21, 4)?
+        return ((both & 0x3fff) + 1, ((both >> 14) & 0x3fff) + 1)
+    }
+    if starts(d, 12, b"VP8 ") { return (little(d, 26, 2)? & 0x3fff, little(d, 28, 2)? & 0x3fff) }
+    fail image.Error.Unsupported
+}
+
+priv fn starts(d: [u8], at: u64, with: [u8]) -> bool {
+    if at + with.len() > d.len() { return false }
+    for i in 0..with.len() { if d[at + i] != with[i] { return false } }
+    true
+}
+
+/// A number of `n` bytes, the highest first.
+priv fn big(d: [u8], at: u64, n: u64) -> u32 fails { image.Error } {
+    if at + n > d.len() { fail image.Error.Malformed }
+    let v: u32 = 0
+    for i in 0..n { v = (v << 8) | d[at + i].to_u32() }
+    v
+}
+
+/// The same with the lowest first.
+priv fn little(d: [u8], at: u64, n: u64) -> u32 fails { image.Error } {
+    if at + n > d.len() { fail image.Error.Malformed }
+    let v: u32 = 0
+    for i in 0..n { v = (v << 8) | d[at + n - 1 - i].to_u32() }
+    v
+}

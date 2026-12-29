@@ -1,0 +1,1 @@
+-keep public class dev.flodd.Notes { public <init>(); }

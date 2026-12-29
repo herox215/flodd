@@ -1,0 +1,33 @@
+/// One call for the ready-made first picture of a website, see `first.mjs`. Only the build that makes it has it.
+namespace APP
+
+/// The last frame as text, one command on each line: a letter, its numbers, and for texts and icons what they show.
+/// Colours are red, green, blue and opacity from 0 to 255. Answers the length, and copies when `out` has room.
+@export("fl_first")
+pub fn fl_first(raw: u64, mut out: [u8]) -> u64 {
+    let text = std.hot.try_with_box<Handle, str>(raw) { h => first_lines(h.host.app.list) } ?? ""
+    if text.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, std.bytes.of_str(text)) }
+    text.len()
+}
+
+priv fn first_lines(l: flodd.DisplayList) -> str {
+    let out = ""
+    for c in l.cmds {
+        match c {
+            .Fill { rect, color, radius, border, border_color } =>
+                out.push("F ${box_of(rect)} ${ink_of(color)} $radius $border ${ink_of(border_color)}\n")
+            .Text { x, y, size, color, bold, at, len } =>
+                out.push("T $x $y $size ${ink_of(color)} ${if bold { 1u32 } else { 0 }} ${l.text[at..at + len]}\n")
+            .Icon { x, y, size, color, unit, at, len, fade } if fade.dx == 0.0 && fade.dy == 0.0 =>
+                out.push("I $x $y $size ${ink_of(color)} $unit ${l.text[at..at + len]}\n")
+            .Clip { rect } => out.push("C ${box_of(rect)}\n")
+            // Pictures, turned layers and fades arrive with the app, and grain is too fine to be missed for a moment.
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn box_of(r: flodd.Rect) -> str { "${r.x} ${r.y} ${r.w} ${r.h}" }
+
+priv fn ink_of(c: flodd.Color) -> str { "${c.r} ${c.g} ${c.b} ${c.a}" }

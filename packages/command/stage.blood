@@ -1,0 +1,91 @@
+/// The folder `.flodd` in a project: a copy of the framework with its build scripts, in which the app is one of the
+/// examples. The scripts and tools therefore need to know nothing of projects, and Blood finds all packages.
+namespace command
+
+/// Where Flodd is, as the script `flodd` says.
+fn flodd_home() -> str needs { std.sys.Env } fails { Refused } {
+    std.sys.Env.var("FLODD_HOME") ?? fail Refused { why: "start it with the script `flodd` of the repository" }
+}
+
+/// What of Flodd a build needs.
+priv const SHARED: [str; 5] = ["packages", "platform", "tools", "assets", "examples/tasks/web"]
+priv const FILES: [str; 4] = ["workspace.blood", "package.lock", "docs/guide.md", "AGENTS.md"]
+/// The command itself is no part of an app.
+priv fn left_out(path: str) -> bool { match path { "packages/command" | "out" | "build" | "__pycache__" => true, _ => false } }
+
+/// Brings `.flodd` up to date and answers its path. `lean` leaves out the parts of Flodd that the app never shows.
+fn stage(p: Project, dir: str, lean: bool) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let home = flodd_home()?
+    let to = std.path.join(dir, ".flodd")
+    let app = "examples/${p.name}"
+    let shared = Way { from: home.clone(), to: to.clone() }
+    let own = Way { from: dir.clone(), to: to.clone() }
+    let kept: Set<str> = Set.new()
+    for file in FILES { mirror(shared, file, file, mut kept)? }
+    for part in SHARED { mirror(shared, part, part, mut kept)? }
+    for e in std.sys.Fs.list(dir)? {
+        // Pictures lie where the scripts look for them.
+        if e.name == "assets" { mirror(own, "assets", "assets", mut kept)?; continue }
+        if !e.name.starts_with(".") { mirror(own, e.name, "$app/${e.name}", mut kept)? }
+    }
+    let embed = "$app/embed.blood"
+    if !kept.contains(embed) {
+        let text = in_name_of(read_text(std.path.join(home, "examples/hello/embed.blood"))?, "hello", p.name)
+        put_new(std.path.join(to, embed), std.bytes.of_str(text.replace("flodd.Parts { ..flodd.Parts.none() }", "flodd.Parts { }")))?
+        let _ = kept.insert(embed)
+        if lean {
+            let fill = std.sys.command("python3")
+            fill.args = ["tools/parts.py", "--fill", p.name.clone()]
+            fill.cwd = to.clone()
+            quiet(fill, p, "")?
+        }
+    }
+    for part in ["packages", "platform", "tools", "assets", "examples"] { sweep(to, part, kept)? }
+    to
+}
+
+priv struct Way { from: str, to: str }
+
+/// Copies a file or a folder, but only what differs, so that builds stay fast.
+priv fn mirror(way: Way, path: str, as_path: str, mut kept: Set<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let source = std.path.join(way.from, path)
+    if std.sys.Fs.stat(source)?.kind is .Dir {
+        for e in std.sys.Fs.list(source)? {
+            let inner = "$path/${e.name}"
+            if e.name.starts_with(".") || left_out(e.name) || left_out(inner) { continue }
+            mirror(way, inner, "$as_path/${e.name}", mut kept)?
+        }
+        return
+    }
+    put_new(std.path.join(way.to, as_path), std.sys.Fs.read(source)?)?
+    let _ = kept.insert(as_path.clone())
+}
+
+/// Removes the files below `path` that no longer have a source.
+priv fn sweep(to: str, path: str, kept: Set<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list(std.path.join(to, path))? {
+        let inner = "$path/${e.name}"
+        if e.kind is .Dir { sweep(to, inner, kept)? } else if !kept.contains(inner) { std.sys.Fs.remove(std.path.join(to, inner))? }
+    }
+}
+
+/// The text of a package with another name.
+fn in_name_of(text: str, old: str, new: str) -> str {
+    text.replace("namespace $old\n", "namespace $new\n").replace("name: \"$old\"", "name: \"$new\"").replace("`$old`", "`$new`")
+}
+
+fn read_text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) }
+
+fn put_new(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? && std.sys.Fs.read(path)? == bytes { return }
+    let folder = try { std.path.parent(path)? } catch { NotFound => "." }
+    std.sys.Fs.make_dir_all(folder)?
+    put(path, bytes)?
+}
+
+/// Writes a file that others may read, unlike `Fs.write`.
+fn put(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    defer { let _ = try std.sys.Fs.close(move fd) }
+    std.sys.Fs.write_all(fd, bytes)?
+}

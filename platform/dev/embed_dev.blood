@@ -1,0 +1,63 @@
+/// Calls for hot reload and for the tools in `platform/agent`, see `platform/dev/dev.py`, and the reader of codes, which the next
+/// change may use. Only development builds contain them.
+namespace APP
+
+/// The app as bytes for the next version of its code, see `flodd.App.snapshot`. `given` holds the names
+/// of the pictures that the host adds itself, one on each line. Answers the length, and copies the bytes
+/// when `out` has room for them. 0 means that the app waits for its storage; try again after that.
+@export("fl_dev_save")
+pub fn fl_dev_save(raw: u64, given: [u8], mut out: [u8]) -> u64 {
+    let names = std.text.from_utf8_lossy(given).lines()
+    let bytes = std.hot.try_with_box<Handle, Vec<u8>>(raw) { h => h.host.app.snapshot(names) } ?? []
+    if bytes.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, bytes) }
+    bytes.len()
+}
+
+/// Continues from those bytes. `alive` is 1 when the same host still carries out the old app's orders.
+/// Answers 0 when the bytes are of no use, else 1 more than the length of the names of fields that did
+/// not fit, which `lost` receives with a space between them.
+@export("fl_dev_restore")
+pub fn fl_dev_restore(raw: u64, bytes: [u8], alive: u32, mut lost: [u8]) -> u64 {
+    let got = std.hot.try_with_box_mut<Handle, flodd.Restored>(raw) { h => h.host.app.restore(bytes, alive == 1, on) } ?? .No
+    let names = match got { .No => return 0, .Whole => "", .Without(all) => std.text.join(all, " ") }
+    if names.len() <= lost.len() { let _ = std.slice.copy_bytes(mut lost, std.bytes.of_str(names)) }
+    names.len() + 1
+}
+
+/// What is larger than its box in the last frame, one sentence on each line, see `flodd.App.overflows`.
+/// Answers the length, and copies the text when `out` has room for it.
+@export("fl_dev_overflows")
+pub fn fl_dev_overflows(raw: u64, mut out: [u8]) -> u64 {
+    let lines = std.hot.try_with_box<Handle, Vec<str>>(raw) { h => h.host.app.overflows().map { o => o.say() } } ?? []
+    let text = std.text.join(lines, "\n")
+    if text.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, std.bytes.of_str(text)) }
+    text.len()
+}
+
+/// How often a key was given twice under one parent since the app was opened, see `flodd.Ui.key`.
+@export("fl_dev_twins")
+pub fn fl_dev_twins(raw: u64) -> u32 { std.hot.try_with_box<Handle, u32>(raw) { h => h.host.app.ui.duplicate_keys } ?? 0 }
+
+/// Carries out a request of an agent, see `flodd.embed.Host.drive`. The answer is for `fl_dev_seen`.
+@export("fl_dev_drive")
+pub fn fl_dev_drive(raw: u64, ask: [u8], now: f64) -> u32 {
+    std.hot.try_with_box_mut<Handle, u32>(raw) { h => h.host.drive(ask, now, view, on, PARTS) } ?? 0
+}
+
+/// Writes what is on the screen after the last frame, see `flodd.embed.Host.seen`. Answers the length,
+/// and copies the bytes when `out` has room for them.
+@export("fl_dev_seen")
+pub fn fl_dev_seen(raw: u64, bits: u32, mut out: [u8]) -> u64 {
+    let bytes = std.hot.try_with_box_mut<Handle, Vec<u8>>(raw) { h => h.host.seen(bits, out.len(), PARTS) } ?? []
+    if bytes.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, bytes) }
+    bytes.len()
+}
+
+/// Reads the code in a picture, see `flodd.scan.read`. Writes its text to `out` and answers the length, 0 when there is none.
+@export("fl_scan")
+pub fn fl_scan(gray: [u8], w: u32, h: u32, mut out: [u8]) -> u32 {
+    let text = flodd.scan.read(gray, w.to_i32(), h.to_i32())
+    if text.len() > out.len() { return 0 }
+    let _ = std.slice.copy_bytes(mut out[0..text.len()], text)
+    text.len().to_u32()
+}

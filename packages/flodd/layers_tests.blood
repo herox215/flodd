@@ -1,0 +1,296 @@
+namespace flodd
+
+@derive(Eq)
+priv enum Go { Open(u64), Swap(u64), Back, Home, Ask, Shut, Hit(u64), Typed(str) }
+
+priv struct Site { routes: Routes<u64>, ask: bool = false, hits: Vec<u64> = [], text: str = "" }
+
+priv fn site_on(mut s: Site, move m: Go, mut _w: Work<Go>) {
+    match move m {
+        .Open(n) => s.routes.push(n)
+        .Swap(n) => s.routes.replace(n)
+        .Back => { let _ = s.routes.pop() }
+        .Home => s.routes.home()
+        .Ask => s.ask = true
+        .Shut => s.ask = false
+        .Hit(n) => s.hits.push(n)
+        .Typed(t) => s.text = t
+    }
+}
+
+/// Each screen is a field over a list; the dialog has one row to tap.
+priv fn site(s: Site, mut ui: Ui<Go>) {
+    let th = Theme.light()
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.screens(s.routes, th.page, .Back) { mut ui, route =>
+            ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+                ui.text("screen $route", TextStyle { size: 12.0, wrap: false })
+                ui.field(s.text, "", TextStyle { size: 14.0 }, Style { w: .Fill, h: .Px(20.0) }) { t => Go.Typed(t.clone()) }
+                ui.list(1000, 20.0, Style { w: .Fill, h: .Fill }) { mut ui, row =>
+                    ui.tappable(Style { w: .Fill, h: .Fill }, .Hit(row)) { mut ui => ui.text("$route/$row", TextStyle { size: 12.0 }) }
+                }
+            }
+        }
+        ui.dialog(s.ask, th, .Shut) { mut ui =>
+            ui.tappable(Style { w: .Fill, h: .Px(40.0) }, .Hit(5000)) { mut ui => ui.text("sure", TextStyle { }) }
+        }
+    }
+}
+
+priv struct Drive { app: App<Site, Go>, now: f64 = 0.0 }
+
+priv fn drive() -> Drive needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let d = Drive { app: App.new<Site, Go>(Site { routes: Routes.new<u64>(1) }, test_fonts()?, 200.0, 300.0) }
+    let _ = d.step(0.0)
+    d
+}
+
+priv fn Drive.step(mut d: Drive, ms: f64) -> Frame {
+    d.now += ms
+    d.app.frame(d.now, site, site_on)
+}
+
+priv fn Drive.go(mut d: Drive, move m: Go) {
+    d.app.send(move m, site_on)
+}
+
+priv fn Drive.tap(mut d: Drive, x: f32, y: f32) {
+    let _ = d.app.event(.Down { x, y, t: d.now }, site, site_on)
+    let _ = d.app.event(.Up { x, y, t: d.now }, site, site_on)
+}
+
+/// Left edge of a screen's title in the window, or 1000 when the screen is gone.
+priv fn Drive.at(d: Drive, text: str) -> f32 {
+    let n = node_with(d.app.ui.tree, text)
+    if n == NIL { 1000.0 } else { d.app.ui.tree.origin(n).0 }
+}
+
+test "routes keep their first entry" {
+    let r = Routes.new<u64>(1)
+    assert !r.pop()
+    r.push(2)
+    r.push(3)
+    r.replace(4)
+    assert r.len() == 3 && r.top() == 4
+    assert r.pop() && r.top() == 2
+    r.home()
+    assert r.len() == 1 && r.top() == 1
+}
+
+test "a new screen slides in, covers the old one and slides out again" {
+    provide { std.sys.Host } {
+        let d = drive()?
+        assert !d.step(1.0).animating
+        d.go(.Open(2))
+        assert d.step(10.0).animating
+        assert d.at("screen 2") == 200.0
+        let _ = d.step(100.0)
+        let mid = d.at("screen 2")
+        assert mid > 0.0 && mid < 200.0
+        assert d.at("screen 1") < 0.0
+        assert !d.step(300.0).animating
+        assert d.at("screen 2") == 0.0
+        // The covered screen is kept but not painted.
+        assert node_with(d.app.ui.tree, "screen 1") != NIL
+        assert !d.app.list.text.contains("screen 1")
+        assert d.app.event(.Key(.Back), site, site_on)
+        let _ = d.step(10.0)
+        let _ = d.step(100.0)
+        assert d.at("screen 2") > 0.0 && d.at("screen 2") < 200.0
+        assert !d.step(300.0).animating
+        assert node_with(d.app.ui.tree, "screen 2") == NIL
+        assert d.at("screen 1") == 0.0
+    }
+}
+
+test "going back restores the scroll position" {
+    provide { std.sys.Host } {
+        let d = drive()?
+        let _ = d.app.event(.Wheel { x: 50.0, y: 200.0, dy: 2000.0 }, site, site_on)
+        let _ = d.step(1.0)
+        assert node_with(d.app.ui.tree, "1/100") != NIL
+        d.go(.Open(2))
+        let _ = d.step(1.0)
+        let _ = d.step(400.0)
+        // The size changes while the first screen is hidden.
+        let _ = d.app.event(.Resize { w: 260.0, h: 400.0 }, site, site_on)
+        let _ = d.step(1.0)
+        d.go(.Back)
+        let _ = d.step(1.0)
+        let _ = d.step(400.0)
+        let _ = d.step(1.0)
+        let row = node_with(d.app.ui.tree, "1/100")
+        assert row != NIL && d.app.ui.tree.origin(row).1 < 60.0
+        assert d.app.ui.tree.nodes[d.app.ui.tree.nodes[row.to_u64()].parent.to_u64()].size.w == 260.0
+        assert node_with(d.app.ui.tree, "1/115") != NIL
+    }
+}
+
+test "replace and home leave no screens behind" {
+    provide { std.sys.Host } {
+        let d = drive()?
+        // The first build guesses the height of the list, the second one knows it.
+        d.app.refresh(); let _ = d.step(1.0)
+        let live = d.app.ui.tree.live()
+        d.go(.Open(2)); let _ = d.step(1.0); let _ = d.step(50.0)
+        d.go(.Swap(3)); let _ = d.step(1.0)
+        // The replaced screen stays in sight until it is covered.
+        assert node_with(d.app.ui.tree, "screen 2") != NIL
+        let _ = d.step(400.0); let _ = d.step(1.0)
+        assert node_with(d.app.ui.tree, "screen 2") == NIL || !d.app.list.text.contains("screen 2")
+        d.go(.Open(4)); let _ = d.step(1.0); let _ = d.step(400.0)
+        d.go(.Home); let _ = d.step(1.0)
+        assert node_with(d.app.ui.tree, "screen 4") != NIL
+        assert node_with(d.app.ui.tree, "screen 3") == NIL
+        let _ = d.step(400.0); let _ = d.step(1.0)
+        assert d.app.ui.tree.live() == live
+    }
+}
+
+test "a dialog takes all input and Back closes it before the screen" {
+    provide { std.sys.Host } {
+        let d = drive()?
+        d.go(.Open(2)); let _ = d.step(1.0); let _ = d.step(400.0)
+        assert d.step(1.0).backs == 1
+        d.tap(50.0, 25.0)
+        assert d.step(1.0).keyboard
+        d.go(.Ask)
+        let f = d.step(1.0)
+        // The field below loses the focus, so Back reaches the dialog.
+        assert f.animating && !f.keyboard && f.backs == 2
+        let _ = d.step(200.0)
+        d.tap(100.0, 150.0)
+        assert d.app.state.hits == [5000] && d.app.state.ask
+        let _ = d.app.event(.Wheel { x: 5.0, y: 200.0, dy: 500.0 }, site, site_on)
+        let _ = d.step(1.0)
+        assert node_with(d.app.ui.tree, "2/0") != NIL
+        assert d.app.event(.Key(.Back), site, site_on)
+        assert !d.app.state.ask && d.app.state.routes.len() == 2
+        assert d.step(1.0).backs == 1
+        // While it fades, touches already reach the screen.
+        d.tap(50.0, 45.0)
+        assert d.app.state.hits.len() == 2
+        let _ = d.step(400.0); let _ = d.step(1.0)
+        assert node_with(d.app.ui.tree, "sure") == NIL
+        // Escape closes dialogs only.
+        assert !d.app.event(.Key(.Escape), site, site_on)
+        assert d.app.event(.Key(.Back), site, site_on)
+        assert d.step(1.0).backs == 0
+        assert !d.app.event(.Key(.Back), site, site_on)
+    }
+}
+
+test "a tap beside the dialog closes it, one on its edge does not" {
+    provide { std.sys.Host } {
+        let d = drive()?
+        d.go(.Ask); let _ = d.step(1.0); let _ = d.step(400.0)
+        d.tap(40.0, 115.0)
+        assert d.app.state.ask && d.app.state.hits.is_empty()
+        d.tap(5.0, 5.0)
+        assert !d.app.state.ask && d.app.state.hits.is_empty()
+    }
+}
+
+test "a press ends when a screen covers it" {
+    provide { std.sys.Host } {
+        let d = drive()?
+        let _ = d.app.event(.Down { x: 50.0, y: 100.0, t: 0.0 }, site, site_on)
+        d.go(.Open(2))
+        let _ = d.step(1.0)
+        let _ = d.app.event(.Up { x: 50.0, y: 100.0, t: 9.0 }, site, site_on)
+        assert d.app.state.hits.is_empty()
+    }
+}
+
+test "an animation that starts between frames runs in full" {
+    provide { std.sys.Host } {
+        let d = drive()?
+        d.go(.Open(2))
+        // This event builds the screen long after the last frame.
+        let _ = d.app.event(.Move { x: 1.0, y: 1.0, t: 5000.0 }, site, site_on)
+        assert d.step(5000.0).animating
+        assert d.at("screen 2") == 200.0
+    }
+}
+
+test "screens and dialogs redraw everything they change" {
+    provide { std.sys.Host } { for seed in 1..9u64 {
+        let random = Dice { state: seed }
+        let d = drive()?
+        let canvas = raster.Canvas.new(200.0, 300.0, 1.0)
+        let px: Vec<u32> = Vec.filled(canvas.pixels(), 0)
+        d.app.ui.tree.damage = Rect { w: 200.0, h: 300.0 }
+        d.app.refresh()
+        for _ in 0..300u64 {
+            let what = roll(mut random, 14)
+            if what == 0 && d.app.state.routes.len() < 6 { d.go(.Open(roll(mut random, 50))) }
+                else if what == 1 { d.go(.Swap(roll(mut random, 50))) }
+                else if what == 2 { d.go(.Back) }
+                else if what == 3 { d.go(.Home) }
+                else if what == 4 { d.go(.Ask) }
+                else if what == 5 { d.go(.Shut) }
+                else if what == 6 { d.tap(roll(mut random, 200).to_f32(), roll(mut random, 300).to_f32()) }
+                else if what == 7 { let _ = d.app.event(.Wheel { x: 9.0, y: 200.0, dy: 70.0 }, site, site_on) }
+            let _ = d.step(roll(mut random, 90).to_f64())
+            let _ = canvas.draw(d.app.list, d.app.fonts, mut px)
+            let full: Vec<u32> = Vec.filled(canvas.pixels(), 0)
+            d.app.list.damage = Rect { w: 200.0, h: 300.0 }
+            let _ = canvas.draw(d.app.list, d.app.fonts, mut full)
+            d.app.list.damage = Rect { }
+            assert px == full
+            assert d.app.ui.duplicate_keys == 0
+        }
+    } }
+}
+
+test "going back describes the screen below at once" {
+    provide { std.sys.Host } {
+        let d = drive()?
+        d.app.state.routes.push(2)
+        d.app.refresh()
+        let _ = d.step(1000.0)
+        let _ = d.step(1000.0)
+        let _ = d.app.state.routes.pop()
+        d.app.refresh()
+        // The first frame, in which the closed screen has not moved yet.
+        let _ = d.step(16.0)
+        let list = Semantics { }
+        d.app.semantics(mut list)
+        assert list.items.len() > 3 && list.label(list.items[0]) == "screen 1"
+    }
+}
+
+test "a tap during a slide meets what comes to rest there" {
+    provide { std.sys.Host } {
+        let d = drive()?
+        d.go(.Open(2))
+        let _ = d.step(16.0)
+        let _ = d.step(30.0)
+        assert d.at("screen 2") > 50.0
+        // Near the left edge, which the new screen does not cover yet.
+        d.tap(10.0, 60.0)
+        assert d.app.state.hits.len() == 1 && d.at("screen 2") == 0.0
+        let f = d.step(16.0)
+        assert f.damage == Rect { w: 200.0, h: 300.0 }
+        // Before the first frame of a slide, too.
+        d.go(.Back)
+        d.tap(10.0, 60.0)
+        assert d.app.state.hits.len() == 2 && d.at("screen 1") == 0.0
+        // A screen that has arrived is painted once per change.
+        let _ = d.step(16.0)
+        assert !d.step(16.0).changed
+    }
+}
+
+test "another screen opened on the way back leaves no gap" {
+    provide { std.sys.Host } {
+        let d = drive()?
+        d.go(.Open(2))
+        for _ in 0..4u64 { let _ = d.step(100.0) }
+        d.go(.Home)
+        let _ = d.step(16.0)
+        d.go(.Swap(3))
+        let _ = d.step(100.0)
+        assert d.at("screen 2") > 0.0 && d.at("screen 3") > 0.0 && d.at("screen 1") <= 0.0
+    }
+}

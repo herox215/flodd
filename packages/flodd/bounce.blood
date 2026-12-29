@@ -1,0 +1,162 @@
+/// Pages that give way a little beyond their ends and spring back, as people know it from phones and Macs. An app
+/// asks for it with [[Ui.bounce]]; without that a page stops hard at its ends, and the program holds nothing of this.
+namespace flodd
+
+/// Lets every page and list that scrolls give way beyond its ends, the same on all platforms. It follows a finger and a
+/// touchpad; a wheel and the keys still stop at the end. Call it at the top of `view`. An app with this says so, see [[Parts]].
+pub fn Ui.bounce<Msg>(mut ui: Ui<Msg>, on: bool) { if on { needs_bounce(mut ui.tree) } }
+
+@inline(never)
+priv fn needs_bounce(mut t: Tree) { t.bounces = true }
+
+/// What two fingers on a touchpad do. A host that cannot tell sends `None`, as for a wheel.
+@derive(Copy, Eq, Show)
+pub enum Pad {
+    None
+    /// They rest on it or move.
+    Held
+    /// They left it, and the system lets the page roll on. The first of these can have no distance.
+    Rolls
+}
+
+/// The way back of the page `Tree.stretched`.
+@derive(Copy)
+struct Spring {
+    on: bool = false
+    /// Pixels per second, away from the start of the page.
+    speed: f32 = 0.0
+    t: f64 = NEXT_FRAME
+}
+
+/// What a touchpad did last.
+@derive(Copy)
+struct PadState {
+    held: bool = false
+    t: f64 = 0.0
+    /// The page has sprung back, so the rest of the roll is void: 1 when it did at its end, -1 at its start.
+    spent: f32 = 0.0
+}
+
+/// How fast a page springs back. Higher is stiffer.
+const SPRING: f32 = 13.0
+/// The share of a small pull that a page follows. It gets less from there on.
+const GIVE: f32 = 0.55
+
+/// How far a page of `length` gives way when it is pulled by `x` beyond its end, and the other way round.
+priv fn given(x: f32, length: f32) -> f32 { x * GIVE * length / (x * GIVE + length) }
+priv fn pull_for(d: f32, length: f32) -> f32 { d * length / (GIVE * std.f32.max(length - d, 1.0)) }
+
+/// The last offset of a page.
+fn scroll_end(n: Node) -> f32 { std.f32.max(0.0, n.content - view_length(n)) }
+
+/// How far the page is beyond its start, as a negative number, or beyond its end.
+fn beyond(n: Node) -> f32 { std.f32.min(n.scroll, 0.0) + std.f32.max(0.0, n.scroll - scroll_end(n)) }
+
+/// True for a page that is longer than its box and does not rest at places of its own.
+priv fn App.can_stretch<S, Msg>(app: App<S, Msg>, n: u32, by: f32) -> bool {
+    let i = n.to_u64()
+    if !app.ui.tree.bounces || app.ui.tree.nodes[i].snaps || app.ui.tree.nodes[i].kind is .Area { return false }
+    // Pulled down, a list that loads again has its own way.
+    if app.ui.tree.nodes[i].pulls && app.ui.tree.nodes[i].scroll + by < 0.0 { return false }
+    scroll_end(app.ui.tree.nodes[i]) > 0.0
+}
+
+/// Moves a page as a finger does, which can take it beyond its ends.
+fn App.pull_page<S, Msg>(mut app: App<S, Msg>, n: u32, by: f32) -> bool {
+    if !app.can_stretch(n, by) { return app.scroll_by(n, by) }
+    let i = n.to_u64()
+    let length = view_length(app.ui.tree.nodes[i])
+    let end = scroll_end(app.ui.tree.nodes[i])
+    let at = app.ui.tree.nodes[i].scroll
+    let out = beyond(app.ui.tree.nodes[i])
+    // Where the finger is, had the page followed it all the way.
+    let to = at - out + by + (if out < 0.0 { -pull_for(-out, length) } else { pull_for(out, length) })
+    let next = if to < 0.0 { -given(-to, length) } else if to > end { end + given(to - end, length) } else { to }
+    app.ui.tree.stretched = if next < 0.0 || next > end { app.ui.tree.nodes[i].id } else { 0 }
+    app.scroll_by(n, next - at)
+}
+
+/// Lets the stretched page go. `speed` is that of the finger.
+fn App.spring_back<S, Msg>(mut app: App<S, Msg>, speed: f32) {
+    let n = app.ui.tree.find(app.ui.tree.stretched)
+    if n == NIL { app.ui.tree.stretched = 0; return }
+    let i = n.to_u64()
+    let left = 1.0 - beyond(app.ui.tree.nodes[i]).abs() / std.f32.max(view_length(app.ui.tree.nodes[i]), 1.0)
+    app.fling = .None
+    app.spring = Spring { on: true, speed: speed * GIVE * left * left }
+}
+
+/// Takes a page that rolls at `speed` by `by`. At its end it goes on into a spring. Answers false when it cannot move.
+fn App.roll_page<S, Msg>(mut app: App<S, Msg>, n: u32, by: f32, speed: f32) -> bool {
+    let i = n.to_u64()
+    let to = app.ui.tree.nodes[i].scroll + by
+    let end = scroll_end(app.ui.tree.nodes[i])
+    if (to >= 0.0 && to <= end) || !app.can_stretch(n, by) { return app.scroll_by(n, by) }
+    let _ = app.scroll_by(n, clampf(to, 0.0, end) - app.ui.tree.nodes[i].scroll)
+    app.ui.tree.stretched = app.ui.tree.nodes[i].id
+    app.fling = .None
+    app.spring = Spring { on: true, speed }
+    true
+}
+
+/// Moves the page on its way back. Answers whether there was one.
+fn App.spring_on<S, Msg>(mut app: App<S, Msg>, now: f64) -> bool {
+    if !app.spring.on { return false }
+    let n = app.ui.tree.find(app.ui.tree.stretched)
+    let held = app.pad.held || (if app.touch is .Some(t) { t.moving && t.scroller == app.ui.tree.stretched } else { false })
+    if n == NIL || held { app.spring.on = false; if n == NIL { app.ui.tree.stretched = 0 }; return false }
+    let i = n.to_u64()
+    let dt = if app.spring.t == NEXT_FRAME { 0.0 } else { clampf((now - app.spring.t).to_f32() / 1000.0, 0.0, 0.1) }
+    app.spring.t = now
+    // The exact way of a spring that does not swing past its rest, so the frame rate does not matter.
+    let x = beyond(app.ui.tree.nodes[i])
+    let v = app.spring.speed
+    let keep = decay(SPRING * dt)
+    let push = v + SPRING * x
+    let next = (x + push * dt) * keep
+    let speed = (v - SPRING * push * dt) * keep
+    app.spring.speed = speed
+    let over = x * next < 0.0
+    let done = over || (next.abs() < 0.5 && speed.abs() < 20.0)
+    let _ = app.scroll_by(n, (if done { 0.0 } else { next }) - x)
+    if done {
+        let id = app.ui.tree.stretched
+        app.spring.on = false
+        app.ui.tree.stretched = 0
+        // Thrown back into the page, it rolls on there.
+        if over && speed.abs() > 50.0 { app.fling = .Some(Fling { id, speed, t: now }) }
+    }
+    true
+}
+
+/// The side on which a page is stretched, or 0.
+priv fn App.stretched_to<S, Msg>(app: App<S, Msg>) -> f32 {
+    let n = app.ui.tree.find(app.ui.tree.stretched)
+    if n == NIL { 0.0 } else if app.ui.tree.nodes[n.to_u64()].scroll < 0.0 { -1.0 } else { 1.0 }
+}
+
+/// A touchpad moves the page `n`, or `NIL`, by `by`.
+fn App.pad_page<S, Msg>(mut app: App<S, Msg>, n: u32, by: f32, pad: Pad, t: f64) {
+    let dt = clampf((t - app.pad.t).to_f32(), 4.0, 32.0) / 1000.0
+    app.pad.t = t
+    if pad is .Held {
+        app.pad.held = true
+        app.pad.spent = 0.0
+        app.spring.on = false
+        if n != NIL { let _ = app.pull_page(n, by) }
+        return
+    }
+    if app.pad.held {
+        app.pad.held = false
+        app.pad.spent = app.stretched_to()
+        if app.pad.spent != 0.0 { app.spring_back(0.0); app.repaint = true }
+    }
+    // Fingers that turn around, which some hosts cannot tell from a roll, move the page again.
+    if n == NIL || by == 0.0 || app.pad.spent * by > 0.0 { return }
+    app.pad.spent = 0.0
+    app.spring.on = false
+    let _ = if app.ui.tree.stretched != 0 { app.pull_page(n, by) } else { app.roll_page(n, by, by / dt) }
+    if app.ui.tree.stretched == 0 { return }
+    app.pad.spent = if by < 0.0 { -1.0 } else { 1.0 }
+    app.spring.on = true
+}

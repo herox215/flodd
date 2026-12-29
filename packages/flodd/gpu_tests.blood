@@ -1,0 +1,152 @@
+namespace flodd.gpu
+
+const VIEW: flodd.Box2 = flodd.Box2 { x0: 0, y0: 0, x1: 200, y1: 100 }
+
+priv fn fonts() -> flodd.Fonts needs { std.sys.Fs } fails { std.sys.IoError, flodd.BadFont } {
+    flodd.Fonts {
+        regular: flodd.Font.parse(std.sys.Fs.read("assets/WorkSans-Regular.ttf")?)?
+        bold: flodd.Font.parse(std.sys.Fs.read("assets/WorkSans-Bold.ttf")?)?
+    }
+}
+
+priv fn write(text: str, size: f32) -> flodd.DisplayList {
+    let l = flodd.DisplayList { }
+    l.cmds.push(.Text { x: 4.0, y: 60.0, size, color: flodd.Color { }, bold: false, at: 0, len: text.len() })
+    l.text.push(text)
+    l
+}
+
+test "clips cut the quad and leave the box as it is" {
+    provide { std.sys.Host } {
+        let l = flodd.DisplayList { }
+        l.cmds.push(.Clip { rect: flodd.Rect { x: 10.0, y: 0.0, w: 20.0, h: 50.0 } })
+        l.cmds.push(.Fill { rect: flodd.Rect { x: -5.0, y: 5.0, w: 100.0, h: 10.0 }, color: flodd.Color { r: 9 }, radius: 50.0, border: 0.2, border_color: flodd.Color { } })
+        l.cmds.push(.Fill { rect: flodd.Rect { x: 40.0, y: 5.0, w: 10.0, h: 10.0 }, color: flodd.Color { }, radius: 0.0, border: 0.0, border_color: flodd.CLEAR })
+        let boxes: [u32; 16] = [0; 16]
+        let atlas: [u8; 16] = [0; 16]
+        let b = Batch.new()
+        assert b.build(l, fonts()?, VIEW, 2.0, mut boxes, mut atlas, 4, true) == Built { count: 1 }
+        assert boxes[0] == pair(20, 10) && boxes[1] == pair(60, 30)
+        assert boxes[2] == pair(-10, 10) && boxes[3] == pair(190, 30)
+        assert boxes[6] == (10.0f32).to_bits()
+        assert boxes[7] == 1
+    }
+}
+
+test "a short box buffer loses neither boxes nor changed atlas rows" {
+    provide { std.sys.Host } {
+        let l = write("abc", 16.0)
+        let f = fonts()?
+        let atlas: Vec<u8> = Vec.filled(64 * 64, 0)
+        let small: [u32; 8] = [0; 8]
+        let large: [u32; 24] = [0; 24]
+        let b = Batch.new()
+        assert b.build(l, f, VIEW, 1.0, mut small, mut atlas, 64, true) == Built { need: .MoreBoxes, count: 3 }
+        let done = b.build(l, f, VIEW, 1.0, mut large, mut atlas, 64, false)
+        assert done.need == .Nothing && done.count == 3 && done.from == 0 && done.to > 0
+        let again = b.build(l, f, VIEW, 1.0, mut large, mut atlas, 64, false)
+        assert again.from == again.to
+    }
+}
+
+test "a full atlas starts over, and asks for more only when one frame does not fit" {
+    provide { std.sys.Host } {
+        let f = fonts()?
+        let atlas: Vec<u8> = Vec.filled(40 * 40, 0)
+        let boxes: [u32; 64] = [0; 64]
+        let b = Batch.new()
+        assert b.build(write("ab", 24.0), f, VIEW, 1.0, mut boxes, mut atlas, 40, true).need == .Nothing
+        let next = b.build(write("MW", 26.0), f, VIEW, 1.0, mut boxes, mut atlas, 40, false)
+        assert next.need == .Nothing && next.from == 0
+        assert b.build(write("MWGHKQ", 30.0), f, VIEW, 1.0, mut boxes, mut atlas, 40, false).need == .LargerAtlas
+        let wide: Vec<u8> = Vec.filled(128 * 128, 0)
+        assert b.build(write("MWGHKQ", 30.0), f, VIEW, 1.0, mut boxes, mut wide, 128, false).need == .Nothing
+    }
+}
+
+test "a repeated frame allocates nothing" {
+    provide { std.sys.Host } {
+        let l = write("Zeile 12", 16.0)
+        let f = fonts()?
+        let atlas: Vec<u8> = Vec.filled(128 * 128, 0)
+        let boxes: [u32; 128] = [0; 128]
+        let b = Batch.new()
+        let _ = b.build(l, f, VIEW, 1.0, mut boxes, mut atlas, 128, true)
+        let before = std.perf.heap_allocs()
+        let _ = b.build(l, f, VIEW, 1.0, mut boxes, mut atlas, 128, false)
+        assert std.perf.heap_allocs() == before
+    }
+}
+
+test "a glyph that reaches left of its pen is kept at the clip's edge" {
+    provide { std.sys.Host } {
+        let f = fonts()?
+        let l = write("j", 40.0)
+        l.cmds[0] = .Text { x: 200.0, y: 60.0, size: 40.0, color: flodd.Color { }, bold: false, at: 0, len: 1 }
+        let pen = flodd.coverage.Rasterizer.new()
+        assert pen.shape(f.regular, f.regular.glyph('j'), 40.0, 0).dx < 0
+        let boxes: [u32; 8] = [0; 8]
+        let atlas: Vec<u8> = Vec.filled(64 * 64, 0)
+        let b = Batch.new()
+        assert b.build(l, f, VIEW, 1.0, mut boxes, mut atlas, 64, true).count == 1
+    }
+}
+
+priv fn picture(name: str, x: f32) -> flodd.Cmd {
+    .Picture { rect: flodd.Rect { x, y: 0.0, w: 4.0, h: 4.0 }, key: flodd.key_of(name), radius: 0.0, alpha: 255, stretch: false }
+}
+
+test "textures are loaded once, bound where they change and freed when forgotten" {
+    provide { std.sys.Host } {
+        let l = flodd.DisplayList { }
+        for name in ["a", "b"] {
+            let _ = l.pictures.add(name, image.png_encode(image.Image { w: 4, h: 4, pixels: Vec.filled(64, 255) })?)?
+        }
+        l.cmds.push(.Fill { rect: flodd.Rect { w: 9.0, h: 9.0 }, color: flodd.Color { }, radius: 0.0, border: 0.0, border_color: flodd.CLEAR })
+        for c in [picture("a", 0.0), picture("a", 5.0), picture("b", 10.0)] { l.cmds.push(c) }
+        let f = fonts()?
+        let boxes: [u32; 64] = [0; 64]
+        let atlas: [u8; 16] = [0; 16]
+        let steps: [u32; 32] = [0; 32]
+        let b = Batch.new()
+        // Until its pixels are here, a picture takes no part in the frame.
+        assert b.build(l, f, VIEW, 1.0, mut boxes, mut atlas, 4, true).count == 1 && b.steps(mut steps) == 0
+        assert !flodd.decode_waiting(mut b.pictures, l.pictures).is_empty()
+        assert b.build(l, f, VIEW, 1.0, mut boxes, mut atlas, 4, false).count == 4
+        assert boxes[15] == COVERING
+        assert b.steps(mut steps[0..12]) == 16 && steps[2] == 0
+        assert b.steps(mut steps) == 16
+        assert steps[0..16] == [LOAD, 0, 4, 4, LOAD, 1, 4, 4, BIND, 0, 1, 0, BIND, 1, 3, 0]
+        let px: [u32; 16] = [0; 16]
+        assert !b.load(0, mut px[0..8]) && !b.load(7, mut px)
+        assert b.load(0, mut px) && px[15] == 0xffffffff && b.load(1, mut px) && !b.load(1, mut px)
+        let before = std.perf.heap_allocs()
+        let _ = b.build(l, f, VIEW, 1.0, mut boxes, mut atlas, 4, false)
+        assert b.steps(mut steps) == 8 && steps[0] == BIND && steps[4] == BIND
+        assert std.perf.heap_allocs() == before
+        // Without room for both, a picture that is out of sight goes when the other size is needed.
+        b.pictures.limit = 128
+        l.cmds.truncate(3)
+        l.cmds[2] = .Picture { rect: flodd.Rect { w: 2.0, h: 2.0 }, key: flodd.key_of("a"), radius: 0.0, alpha: 255, stretch: false }
+        let _ = b.build(l, f, VIEW, 1.0, mut boxes, mut atlas, 4, false)
+        // The size at hand stands in for the small one until that is there.
+        assert b.steps(mut steps) == 4 && steps[0..4] == [BIND, 0, 1, 0]
+        assert !flodd.decode_waiting(mut b.pictures, l.pictures).is_empty()
+        let _ = b.build(l, f, VIEW, 1.0, mut boxes, mut atlas, 4, false)
+        assert b.steps(mut steps) == 12 && steps[0..8] == [LOAD, 1, 2, 2, BIND, 0, 1, 0]
+        assert b.load(1, mut px[0..4])
+        // A host that filled the texture itself gets no `LOAD` for it.
+        l.cmds[2] = picture("b", 0.0)
+        let _ = b.build(l, f, VIEW, 1.0, mut boxes, mut atlas, 4, false)
+        let order = 77u32
+        let .Some(place) = b.pictures.ask(order) else { assert false; return }
+        assert b.pictures.loaded(order) == .Some(place)
+        let _ = b.build(l, f, VIEW, 1.0, mut boxes, mut atlas, 4, false)
+        assert b.steps(mut steps) == 8 && steps[0..8] == [BIND, 0, 1, 0, BIND, place.to_u32(), 2, 0]
+        // A new surface has no textures.
+        assert b.build(l, f, VIEW, 1.0, mut boxes, mut atlas, 4, true).count == 1
+        assert !flodd.decode_waiting(mut b.pictures, l.pictures).is_empty()
+        let _ = b.build(l, f, VIEW, 1.0, mut boxes, mut atlas, 4, false)
+        assert b.steps(mut steps) == 16 && steps[0] == LOAD && steps[4] == LOAD
+    }
+}

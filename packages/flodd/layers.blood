@@ -1,0 +1,301 @@
+/// Layers: full areas that slide or fade over each other, for screens and dialogs. A layer that
+/// leaves is not built again. Its nodes stay as they were until it is gone, so an app may drop the
+/// data behind a screen at once. Moving a layer needs no layout, only painting.
+namespace flodd
+
+/// How the painter and touch treat a `Kind.Layer` node.
+@derive(Copy, Eq)
+struct Layer {
+    /// Offset as a share of the layer's own size.
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+    /// Opacity of everything in the layer.
+    alpha: f32 = 1.0
+    /// Darkens the layer from 0 to 1.
+    shade: f32 = 0.0
+    /// Another layer covers it: no layout, painting or touch, but its state stays.
+    hidden: bool = false
+    /// On its way out or below another screen: visible, but touch passes through.
+    inert: bool = false
+}
+
+const SCREEN_MS: f64 = 280.0
+const DIALOG_MS: f64 = 180.0
+/// How far a screen moves aside for the one that covers it.
+const ASIDE: f32 = 0.25
+
+/// The screens an app has open, the first one at the bottom. It is never empty. Every entry has
+/// its own identity, so the same route can be open twice, each with its own scroll position.
+@derive(Keep)
+pub struct Routes<R> {
+    priv stack: Vec<R>
+    priv ids: Vec<u64>
+    priv next: u64
+}
+
+pub fn Routes.new<R>(move first: R) -> Routes<R> {
+    let stack: Vec<R> = []
+    stack.push(first)
+    Routes { stack: move stack, ids: [1], next: 2 }
+}
+
+pub fn Routes.len<R>(r: Routes<R>) -> u64 { r.stack.len() }
+
+pub fn Routes.top<R>(r: Routes<R>) -> view R { r.stack[r.stack.len() - 1] }
+
+/// Opens a screen above the current one.
+pub fn Routes.push<R>(mut r: Routes<R>, move route: R) {
+    r.stack.push(route)
+    r.ids.push(r.next)
+    r.next += 1
+}
+
+/// Goes back one screen. Answers false on the first one, which stays.
+pub fn Routes.pop<R>(mut r: Routes<R>) -> bool {
+    if r.stack.len() < 2 { return false }
+    r.stack.truncate(r.stack.len() - 1)
+    r.ids.truncate(r.ids.len() - 1)
+    true
+}
+
+/// Goes back to the first screen.
+pub fn Routes.home<R>(mut r: Routes<R>) { while r.pop() { } }
+
+/// Puts another screen in place of the current one, so Back skips the current one.
+pub fn Routes.replace<R>(mut r: Routes<R>, move route: R) {
+    let top = r.stack.len() - 1
+    r.stack[top] = route
+    r.ids[top] = r.next
+    r.next += 1
+}
+
+/// Names the message for Back while this part of the screen is shown. The last call in a build
+/// wins, so inner parts go first. Do not call it inside `ui.memo`, which skips its body.
+pub fn Ui.on_back<Msg>(mut ui: Ui<Msg>, move msg: Msg) {
+    ui.back = .Some(msg)
+    ui.back_escape = false
+    ui.backs += 1
+}
+
+/// Shows the top route and slides between routes when `routes` changes. `back` must make the app
+/// call `Routes.pop`; it is sent for Back. `body` runs for the top route only, and screens
+/// below keep their scroll positions. `page` is painted behind each screen and must be opaque.
+@inline
+pub fn Ui.screens<Msg, R>(mut ui: Ui<Msg>, routes: Routes<R>, page: Color, move back: Msg, body: (mut Ui<Msg>, R) -> ()) {
+    if routes.len() > 1 {
+        ui.on_back(back)
+        ui.backs += (routes.len() - 2).to_u32()
+    }
+    let place = open(mut ui, .Layer, screen_style(page))
+    let turn = below_top(mut ui, place.node, routes.ids)
+    ui.key(routes.ids[routes.len() - 1])
+    let screen = open(mut ui, .Layer, screen_style(page))
+    ui.tree.nodes[screen.node.to_u64()].rev = .Some(routes.ids[routes.len() - 1])
+    let _ = travel(mut ui, screen.node, if turn is .Forward { 0.0 } else { 1.0 }, 1.0, SCREEN_MS)
+    ui.swiper = if ui.swipes && routes.len() > 1 { ui.tree.nodes[screen.node.to_u64()].id } else { 0 }
+    body(mut ui, routes.top())
+    close(mut ui, screen)
+    above_top(mut ui, turn)
+    arrange(mut ui, place.node, screen.node)
+    close(mut ui, place)
+}
+
+/// A dialog in the middle of the window while `shown` is true. Call it on every build, after
+/// everything it covers, in a `ui.stack` that fills the window; `body` runs only while it is open.
+/// `close` is sent for Back, Escape and a tap beside the dialog.
+@inline
+pub fn Ui.dialog<Msg: std.Clone>(mut ui: Ui<Msg>, shown: bool, th: Theme, move close: Msg, body: (mut Ui<Msg>) -> ()) {
+    let look = Style {
+        w: .Px(std.f32.min(360.0, ui.window.w - ui.insets.l - ui.insets.r - 48.0)), pad: Insets.all(22.0), gap: 14.0
+        radius: th.panel_radius * 1.2, bg: th.surface
+    }
+    over(mut ui, shown, .Center, look, Layer { dy: 0.06 }, move close) { mut ui => body(mut ui) }
+}
+
+/// A sheet that comes up from the bottom edge. Otherwise like [[Ui.dialog]].
+@inline
+pub fn Ui.sheet<Msg: std.Clone>(mut ui: Ui<Msg>, shown: bool, th: Theme, move close: Msg, body: (mut Ui<Msg>) -> ()) {
+    let look = Style { w: .Fill, pad: Insets.all(22.0), gap: 14.0, radius: th.panel_radius * 1.2, bg: th.surface }
+    over(mut ui, shown, .End, look, Layer { dy: 1.0 }, move close) { mut ui => body(mut ui) }
+}
+
+/// A panel that comes in from the edge where a layout starts, for the places of an app that has too many for a bar.
+/// `body` scrolls, for example [[Ui.stops]]. Otherwise like [[Ui.dialog]].
+@inline
+pub fn Ui.drawer<Msg: std.Clone>(mut ui: Ui<Msg>, shown: bool, th: Theme, move close: Msg, body: (mut Ui<Msg>) -> ()) {
+    let look = Style { w: .Px(std.f32.min(320.0, ui.window.w - ui.insets.l - ui.insets.r - 64.0)), h: .Fill, radius: th.panel_radius * 1.2, bg: th.surface }
+    over(mut ui, shown, .Start, look, Layer { dx: -1.1 }, move close) { mut ui =>
+        ui.scroll(Style { w: .Fill, h: .Fill, pad: Insets.all(14.0), gap: 4.0 }) { mut ui => body(mut ui) }
+    }
+}
+
+/// The scrim with a panel on it. `away` says where the panel comes from, in shares of its size.
+@inline
+priv fn over<Msg: std.Clone>(mut ui: Ui<Msg>, shown: bool, at: Align, look: Style, away: Layer, move shut: Msg, body: (mut Ui<Msg>) -> ()) {
+    if shown {
+        let old = ui.tree.find(slot_id(ui, .Layer))
+        let safe = ui.insets
+        let edge: f32 = if at is .Center { 24.0 } else { 8.0 }
+        let scrim = open(mut ui, .Layer, Style {
+            w: .Fill, h: .Fill, main: if at is .Start { .Start } else { .Center }, cross: at, bg: Color { a: 115 }
+            pad: Insets { l: safe.l + edge, t: safe.t + edge, r: safe.r + edge, b: safe.b + edge }
+        })
+        let t = cover_with(mut ui, scrim.node, old == NIL, move shut)
+        let panel = open(mut ui, .Layer, Style { w: look.w, h: look.h, radius: look.radius })
+        set_layer(mut ui.tree, panel.node, Layer { dx: away.dx * (1.0 - t), dy: away.dy * (1.0 - t) })
+        let inner = open(mut ui, .Column, look)
+        body(mut ui)
+        close(mut ui, inner)
+        close(mut ui, panel)
+        close(mut ui, scrim)
+        set_layer(mut ui.tree, scrim.node, Layer { alpha: t })
+    } else {
+        fade_out(mut ui, away)
+    }
+}
+
+/// Lets the layer `n` take all input until `shut` is handled, and answers how far it has faded in.
+priv fn cover_with<Msg: std.Clone>(mut ui: Ui<Msg>, n: u32, fresh: bool, move shut: Msg) -> f32 {
+    ui.taps[n.to_u64()] = .Some(shut.clone())
+    ui.back = .Some(shut)
+    ui.back_escape = true
+    ui.backs += 1
+    ui.modal = ui.tree.nodes[n.to_u64()].id
+    travel(mut ui, n, if fresh { 0.0 } else { 1.0 }, 1.0, DIALOG_MS)
+}
+
+/// Moves a closed dialog on, or keeps its place among its siblings when there is none.
+priv fn fade_out<Msg>(mut ui: Ui<Msg>, away: Layer) {
+    let old = ui.tree.find(slot_id(ui, .Layer))
+    if old != NIL && travel(mut ui, old, 0.0, 0.0, DIALOG_MS) > 0.0 {
+        let n = touch(mut ui, .Layer)
+        let t = travel(mut ui, n, 0.0, 0.0, DIALOG_MS)
+        set_layer(mut ui.tree, n, Layer { alpha: t, inert: true })
+        let panel = ui.tree.nodes[n.to_u64()].first
+        if panel != NIL { set_layer(mut ui.tree, panel, Layer { dx: away.dx * (1.0 - t), dy: away.dy * (1.0 - t) }) }
+        return
+    }
+    ui.auto += 1
+    ui.next_key = .None
+    ui.forget_meaning()
+}
+
+@derive(Copy, Eq)
+enum Turn { Forward, Back, Same }
+
+priv fn screen_style(page: Color) -> Style { Style { w: .Fill, h: .Fill, bg: page } }
+
+/// How far a layer has come, from 0 (away) to 1 (in place).
+priv fn travel<Msg>(mut ui: Ui<Msg>, n: u32, first: f32, target: f32, ms: f64) -> f32 {
+    let t = animate_on(mut ui, n, 0, first, target, ms)
+    if ui.arriving {
+        for a in mut ui.tree.nodes[n.to_u64()].anims { if a.key == 0 { a.start = 0.0; a.ms = 0.0 } }
+        return target
+    }
+    if t != target { ui.sliding = true }
+    t
+}
+
+/// Declares the screens below the top one without building them, and those that a new screen
+/// is about to cover. `Node.rev` of a screen holds its route's id, that of the container the last top.
+priv fn below_top<Msg>(mut ui: Ui<Msg>, node: u32, ids: [u64]) -> Turn {
+    let i = node.to_u64()
+    let top = ids[ids.len() - 1]
+    let turn: Turn = .Same
+    if ui.tree.nodes[i].rev is .Some(last) {
+        if top > last { turn = .Forward } else if top < last { turn = .Back }
+    }
+    ui.tree.nodes[i].rev = .Some(top)
+    for id in ids[0..ids.len() - 1] {
+        // A screen that was never on top has no nodes yet.
+        if ui.tree.find(screen_id(ui, id)) != NIL { keep(mut ui, id) }
+    }
+    if turn is .Back { return turn }
+    let top_id = screen_id(ui, top)
+    let at = ui.cursor
+    while at != NIL && ui.tree.nodes[at.to_u64()].id != top_id {
+        let next = ui.tree.nodes[at.to_u64()].next
+        leave(mut ui, at, false)
+        at = next
+    }
+    turn
+}
+
+/// Declares the closed screens that still slide away above the top one.
+priv fn above_top<Msg>(mut ui: Ui<Msg>, turn: Turn) {
+    let at = ui.cursor
+    while at != NIL {
+        let next = ui.tree.nodes[at.to_u64()].next
+        leave(mut ui, at, turn is .Back)
+        at = next
+    }
+}
+
+/// Keeps a closed screen while it is still in sight. `away` sends it off, otherwise it goes on as before.
+priv fn leave<Msg>(mut ui: Ui<Msg>, n: u32, away: bool) {
+    let i = n.to_u64()
+    let over = ui.tree.nodes[i].next
+    // One that is still covered comes into sight when the one above it slides away.
+    if ui.tree.nodes[i].layer.hidden && (over == NIL || target_of(ui.tree.nodes[over.to_u64()]) > 0.0) { return }
+    let target = if away { 0.0 } else { target_of(ui.tree.nodes[i]) }
+    if travel(mut ui, n, 1.0, target, SCREEN_MS) <= 0.0 { return }
+    if ui.tree.nodes[i].rev is .Some(id) { keep(mut ui, id) }
+}
+
+priv fn keep<Msg>(mut ui: Ui<Msg>, id: u64) {
+    ui.key(id)
+    let _ = touch(mut ui, .Layer)
+}
+
+priv fn screen_id<Msg>(ui: Ui<Msg>, id: u64) -> u64 { keyed_id(ui, id, .Layer) }
+
+priv fn target_of(n: Node) -> f32 {
+    for a in n.anims { if a.key == 0 { return a.target } }
+    1.0
+}
+
+/// Places every screen by how far it and those above it have come.
+priv fn arrange<Msg>(mut ui: Ui<Msg>, node: u32, top: u32) {
+    let covered = false
+    let above: f32 = 0.0
+    let n = ui.tree.nodes[node.to_u64()].last
+    while n != NIL {
+        // One that was not kept is gone when this build ends, and covers nothing.
+        if ui.tree.nodes[n.to_u64()].epoch != ui.epoch { n = ui.tree.nodes[n.to_u64()].prev; continue }
+        let target = target_of(ui.tree.nodes[n.to_u64()])
+        let p = travel(mut ui, n, 1.0, target, SCREEN_MS) - (if n == top { ui.swiped } else { 0.0 })
+        let hidden = covered
+        set_layer(mut ui.tree, n, Layer {
+            dx: if hidden { 0.0 } else { 1.0 - p - ASIDE * above }, shade: if hidden { 0.0 } else { 0.2 * above }
+            hidden, inert: n != top
+        })
+        if p >= 1.0 { covered = true }
+        above = std.f32.max(above, p)
+        n = ui.tree.nodes[n.to_u64()].prev
+    }
+}
+
+priv fn set_layer(mut t: Tree, n: u32, asked: Layer) {
+    let i = n.to_u64()
+    let old = t.nodes[i].layer
+    let layer = Layer { dx: t.nodes[i].onward(asked.dx), ..asked }
+    if old == layer { return }
+    t.nodes[i].layer = layer
+    t.nodes[i].repaint = true
+    // Its layout may be out of date from the time it was hidden.
+    if old.hidden && !layer.hidden { mark(mut t, t.nodes[i].parent) }
+}
+
+/// False when the node is gone, on a layer that takes no input, or below an open dialog.
+priv fn reachable<Msg>(ui: Ui<Msg>, id: u64) -> bool {
+    let at = ui.tree.find(id)
+    if at == NIL { return false }
+    let inside = ui.modal == 0
+    while at != NIL {
+        let i = at.to_u64()
+        if ui.tree.nodes[i].layer.inert { return false }
+        if ui.tree.nodes[i].id == ui.modal { inside = true }
+        at = ui.tree.nodes[i].parent
+    }
+    inside
+}

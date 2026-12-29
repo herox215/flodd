@@ -1,0 +1,11 @@
+/// `gallery`: one screen per group of widgets, as a native program that writes PNG files and as a
+/// WebAssembly module.
+Package {
+    name: "gallery"
+    entry: "gallery.main"
+    deps: [
+        Dep { name: "flodd" }
+        Dep { name: "image", source: .Blood }
+    ]
+    ffi: Ffi { symbols: ["fl_*"] }
+}

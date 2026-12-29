@@ -1,0 +1,145 @@
+namespace flodd
+
+@derive(Copy, Eq)
+priv enum Tug { Bounces, Hits(u64) }
+
+@derive(Copy)
+priv struct Rope { bounces: bool = true, rows: u64 = 50, hits: u64 = 0 }
+
+priv fn rope_on(mut s: Rope, move m: Tug, mut _w: Work<Tug>) { match m { .Bounces => s.bounces = !s.bounces, .Hits(_) => s.hits += 1 } }
+
+/// Rows of 50 in a window of 200 by 300.
+priv fn rope(s: Rope, mut ui: Ui<Tug>) {
+    ui.bounce(s.bounces)
+    ui.list(s.rows, 50.0, Style { w: .Fill, h: .Fill }) { mut ui, i =>
+        ui.tappable(Style { w: .Fill, h: .Fill }, .Hits(i)) { mut ui => ui.text("r$i", TextStyle { }) }
+    }
+}
+
+priv struct Puller { app: App<Rope, Tug>, now: f64 = 1000.0 }
+
+priv fn puller(s: Rope) -> Puller needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let p = Puller { app: App.new<Rope, Tug>(s, test_fonts()?, 200.0, 300.0) }
+    let _ = p.app.frame(p.now, rope, rope_on)
+    p
+}
+
+priv fn Puller.send(mut p: Puller, move e: Event) { let _ = p.app.event(move e, rope, rope_on) }
+priv fn Puller.at(p: Puller) -> f32 { p.app.ui.tree.nodes[p.app.ui.tree.root.to_u64()].scroll }
+
+/// The finger moves by `dy` in ten steps of 8 ms and stays down.
+priv fn Puller.drag(mut p: Puller, dy: f32) {
+    p.send(.Down { x: 100.0, y: 150.0, t: p.now })
+    for i in 1..11u64 { p.now += 8.0; p.send(.Move { x: 100.0, y: 150.0 + dy * i.to_f32() / 10.0, t: p.now }) }
+}
+
+/// Frames until nothing moves. Answers the smallest and the largest offset on the way.
+priv fn Puller.rest(mut p: Puller) -> (f32, f32) {
+    let low = p.at()
+    let high = p.at()
+    for _ in 0..400u64 {
+        p.now += 16.0
+        let f = p.app.frame(p.now, rope, rope_on)
+        low = std.f32.min(low, p.at())
+        high = std.f32.max(high, p.at())
+        if !f.animating { return (low, high) }
+    }
+    (-9999.0, 9999.0)
+}
+
+test "a page gives way under a finger, less and less, and springs back" {
+    provide { std.sys.Host } {
+        let p = puller(Rope { })?
+        p.drag(100.0)
+        let near = p.at()
+        assert near < -30.0 && near > -60.0
+        p.send(.Move { x: 100.0, y: 350.0, t: p.now })
+        assert p.at() < near && p.at() > near * 2.0
+        let _ = p.app.frame(p.now, rope, rope_on)
+        // It stays while the finger does.
+        p.now += 500.0
+        let _ = p.app.frame(p.now, rope, rope_on)
+        assert p.at() < near
+        p.send(.Up { x: 100.0, y: 350.0, t: p.now })
+        let (_, high) = p.rest()
+        assert p.at() == 0.0 && high == 0.0
+    }
+}
+
+test "a thrown page runs a little over its end and comes back" {
+    provide { std.sys.Host } {
+        let p = puller(Rope { rows: 10 })?
+        p.drag(-140.0)
+        p.send(.Up { x: 100.0, y: 10.0, t: p.now })
+        let (_, high) = p.rest()
+        assert high > 205.0 && high < 320.0 && p.at() == 200.0
+    }
+}
+
+test "without the wish a page stops at its end, and a wheel always does" {
+    provide { std.sys.Host } {
+        let p = puller(Rope { bounces: false, rows: 10 })?
+        p.drag(100.0)
+        assert p.at() == 0.0
+        p.send(.Up { x: 100.0, y: 250.0, t: p.now })
+        p.drag(-140.0)
+        p.send(.Up { x: 100.0, y: 10.0, t: p.now })
+        assert p.rest().1 == 200.0
+        p.app.send(.Bounces, rope_on)
+        p.send(.Wheel { x: 100.0, y: 100.0, dy: 500.0 })
+        assert p.at() == 200.0
+        // Switched off on the way, it goes back all the same.
+        p.drag(-100.0)
+        assert p.at() > 200.0
+        p.app.send(.Bounces, rope_on)
+        p.send(.Up { x: 100.0, y: 50.0, t: p.now })
+        let _ = p.rest()
+        assert p.at() == 200.0
+    }
+}
+
+test "a page that fits does not move" {
+    provide { std.sys.Host } {
+        let p = puller(Rope { rows: 3 })?
+        p.drag(100.0)
+        assert p.at() == 0.0
+    }
+}
+
+test "fingers on a touchpad hold a stretched page, and what rolls on after them is void" {
+    provide { std.sys.Host } {
+        let p = puller(Rope { })?
+        for _ in 0..5u64 { p.now += 8.0; p.send(.Wheel { x: 100.0, y: 100.0, dy: -20.0, pad: .Held, t: p.now }) }
+        let out = p.at()
+        assert out < -30.0
+        assert !p.app.frame(p.now, rope, rope_on).animating && p.at() == out
+        p.send(.Wheel { x: 100.0, y: 100.0, dy: 0.0, pad: .Rolls, t: p.now })
+        for _ in 0..6u64 {
+            p.now += 16.0
+            p.send(.Wheel { x: 100.0, y: 100.0, dy: -15.0, pad: .Rolls, t: p.now })
+            let _ = p.app.frame(p.now, rope, rope_on)
+        }
+        assert p.at() > out * 0.8
+        let _ = p.rest()
+        assert p.at() == 0.0
+        // The next fingers count again.
+        p.send(.Wheel { x: 100.0, y: 100.0, dy: 60.0, pad: .Held, t: p.now })
+        assert p.at() == 60.0
+    }
+}
+
+test "a page that rolls to its end from a touchpad springs once" {
+    provide { std.sys.Host } {
+        let p = puller(Rope { rows: 10 })?
+        p.send(.Wheel { x: 100.0, y: 100.0, dy: 150.0, pad: .Held, t: p.now })
+        p.send(.Wheel { x: 100.0, y: 100.0, dy: 0.0, pad: .Rolls, t: p.now })
+        let high: f32 = 0.0
+        for _ in 0..60u64 {
+            p.now += 16.0
+            p.send(.Wheel { x: 100.0, y: 100.0, dy: 25.0, pad: .Rolls, t: p.now })
+            let _ = p.app.frame(p.now, rope, rope_on)
+            high = std.f32.max(high, p.at())
+        }
+        assert high > 210.0 && high < 300.0 && p.at() == 200.0
+    }
+}

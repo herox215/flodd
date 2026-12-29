@@ -1,0 +1,69 @@
+/// Hot reload, which only a development build has: `platform/dev/dev.py` builds the program again after a change. The old one
+/// then ends with [[RENEWED]], `platform/terminal/dev` keeps its state in a file, and the new one goes on from there.
+namespace console
+
+/// The exit code of an app that makes room for its next version.
+pub const RENEWED: u8 = 75
+
+pub service Changes {
+    /// Whether there is anybody to hear from. Without, nothing of this is left in the program.
+    fn watched() -> bool
+    /// The next version is there.
+    fn ready() -> bool
+    /// Why the last change does not run, empty when it does.
+    fn trouble() -> str
+    /// A request of an agent, for `flodd.embed.Host.drive`: its number and the rest. It is handed out once.
+    fn asked() -> Option<(u32, Vec<u8>)>
+    /// The screen after it, from `flodd.embed.Host.seen`. False when it could not be handed in, for another try.
+    fn answer(number: u32, screen: Vec<u8>) -> bool
+}
+
+pub layer Changes.None: Changes {
+    fn watched() -> bool { false }
+    fn ready() -> bool { false }
+    fn trouble() -> str { "" }
+    fn asked() -> Option<(u32, Vec<u8>)> { .None }
+    fn answer(_number: u32, _screen: Vec<u8>) -> bool { true }
+}
+
+/// Hears from `dev.py` through files in this folder.
+pub layer Changes.In(folder: str): Changes needs { std.sys.Fs } {
+    fn watched() -> bool { true }
+    fn ready() -> bool { try { std.sys.Fs.exists("$folder/next")? } catch { std.sys.IoError { .. } => false } }
+    fn trouble() -> str {
+        let text = try std.sys.Fs.read("$folder/trouble")
+        // Without the file there is none.
+        if text is .Ok(bytes) { std.text.from_utf8_lossy(bytes) } else { "" }
+    }
+    fn asked() -> Option<(u32, Vec<u8>)> {
+        let .Ok(ask) = try std.sys.Fs.read("$folder/ask") else { return .None }
+        // One that cannot be removed would be carried out again and again.
+        if (try std.sys.Fs.remove("$folder/ask")).is_err() || ask.len() < 4 { return .None }
+        .Some((ask[0].to_u32() | ask[1].to_u32() << 8 | ask[2].to_u32() << 16 | ask[3].to_u32() << 24, ask.slice(4, ask.len())))
+    }
+    fn answer(number: u32, screen: Vec<u8>) -> bool {
+        let bytes: Vec<u8> = []
+        for n in [number, 0] { bytes.push_u32_le(n) }
+        bytes.push_bytes(screen)
+        // Renamed when it is complete, because the agent may look at any time.
+        (try std.sys.Fs.write("$folder/answer-part", bytes)).is_ok() && (try std.sys.Fs.rename("$folder/answer-part", "$folder/answer")).is_ok()
+    }
+}
+
+/// Lines at the bottom of the screen, over the app.
+fn cover(mut grid: terminal.Grid, text: str, cols: u64, rows: u64) {
+    let style = terminal.style_fg_bg(terminal.rgb(255, 233, 230), terminal.rgb(75, 10, 18))
+    let lines = text.trim().lines()
+    let most = std.num.min(lines.len(), rows * 2 / 3)
+    for i in 0..most {
+        let row = rows - most + i
+        let col: u64 = 0
+        for c in lines[i].chars() {
+            let w = ui.tokens.scalar_width(c)
+            if w == 0 || col + w > cols { continue }
+            terminal.put_char(mut grid, col, row, std.text.Char(c), style)
+            col += w
+        }
+        while col < cols { terminal.put_char(mut grid, col, row, std.text.Char(32), style); col += 1 }
+    }
+}

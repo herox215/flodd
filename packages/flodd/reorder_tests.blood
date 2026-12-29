@@ -1,0 +1,214 @@
+/// Tests of the rows that change places, the large title and the drawer.
+namespace flodd
+
+@derive(Copy, Eq)
+priv enum Shuffle { Put(u64, u64), Drawer(bool), Go(u64) }
+
+@derive(Copy, Eq)
+priv enum Part { Rows, Bar, Drawer }
+
+priv struct Goods { part: Part, order: Vec<u64> = [], moves: u64 = 0, open: bool = false, at: u64 = 0 }
+
+priv fn sort_on(mut s: Goods, move m: Shuffle, mut _w: Work<Shuffle>) {
+    match m {
+        .Put(from, to) => { move_item(mut s.order, from, to); s.moves += 1 }
+        .Drawer(shown) => s.open = shown
+        .Go(i) => { s.at = i; s.open = false }
+    }
+}
+
+/// A window of 200 by 300 with rows of 50.
+priv fn sorted(s: Goods, mut ui: Ui<Shuffle>) {
+    let th = Theme.light()
+    match s.part {
+        .Rows => ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
+            ui.reorder(s.order.len(), 50.0, th, { i => s.order[i] }, { i => "move ${s.order[i]}" }, { a, b => Shuffle.Put(a, b) }) { mut ui, i =>
+                ui.text_box("r${s.order[i]}", TextStyle { }, Style { grow: 1.0 })
+            }
+        }
+        .Bar => ui.tall_bar("Inbox", .None, th, { mut _ui => () }) { mut ui, top =>
+            ui.list(50, 50.0, Style { w: .Fill, h: .Fill, pad: Insets { t: top } }) { mut ui, i => ui.text("m$i", TextStyle { }) }
+        }
+        .Drawer => ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+            let stops = [Stop { icon: flodd.icons.HOME, label: "Start" }, Stop { icon: flodd.icons.MAIL, label: "Post", count: 2 }]
+            ui.text("below", TextStyle { })
+            ui.drawer(s.open, th, .Drawer(false)) { mut ui => ui.stops(stops, s.at, th) { i => Shuffle.Go(i) } }
+        }
+    }
+}
+
+priv struct Sorter { app: App<Goods, Shuffle>, now: f64 = 1000.0 }
+
+priv fn sorter(part: Part, rows: u64) -> Sorter needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let s = Goods { part }
+    for i in 0..rows { s.order.push(i) }
+    let t = Sorter { app: App.new<Goods, Shuffle>(move s, test_fonts()?, 200.0, 300.0) }
+    let _ = t.app.frame(t.now, sorted, sort_on)
+    t
+}
+
+priv fn Sorter.send(mut t: Sorter, move e: Event) { let _ = t.app.event(move e, sorted, sort_on) }
+
+/// Runs frames for `ms` and answers whether another one is needed.
+priv fn Sorter.run(mut t: Sorter, ms: f64) -> bool {
+    let end = t.now + ms
+    let more = false
+    while t.now < end {
+        t.now += 16.0
+        more = t.app.frame(t.now, sorted, sort_on).animating
+    }
+    more
+}
+
+priv fn Sorter.y(t: Sorter, text: str) -> f32 {
+    let n = node_with(t.app.ui.tree, text)
+    if n == NIL { 9999.0 } else { std.f32.round(t.app.ui.tree.origin(n).1) }
+}
+
+/// The id of the handle that a screen reader calls `name`.
+priv fn Sorter.handle(mut t: Sorter, name: str) -> u64 {
+    let list = Semantics { }
+    t.app.semantics(mut list)
+    for s in list.items { if s.role is .Slider && list.label(s) == name { return s.id } }
+    0
+}
+
+test "a row follows the finger by its handle and stays where it is let go" {
+    provide { std.sys.Host } {
+        let t = sorter(.Rows, 4)?
+        let start = t.y("r0")
+        t.send(.Down { x: 180.0, y: 25.0, t: t.now })
+        t.send(.Move { x: 180.0, y: 90.0, t: t.now + 10.0 })
+        let _ = t.run(400.0)
+        // The row is under the finger, the next one took its place, and the app knows nothing yet.
+        assert t.y("r0") == start + 65.0 && t.y("r1") == start && t.y("r2") == start + 100.0
+        assert t.app.state.moves == 0
+        t.send(.Move { x: 180.0, y: 135.0, t: t.now })
+        t.send(.Up { x: 180.0, y: 135.0, t: t.now })
+        assert t.app.state.order == [1, 2, 0, 3] && t.app.state.moves == 1
+        assert !t.run(400.0)
+        assert t.y("r1") == start && t.y("r2") == start + 50.0 && t.y("r0") == start + 100.0
+    }
+}
+
+test "a row that returns to its place, or whose touch the system ends, changes nothing" {
+    provide { std.sys.Host } {
+        let t = sorter(.Rows, 4)?
+        let start = t.y("r2")
+        t.send(.Down { x: 180.0, y: 125.0, t: t.now })
+        t.send(.Move { x: 180.0, y: 140.0, t: t.now })
+        t.send(.Up { x: 180.0, y: 140.0, t: t.now })
+        assert t.app.state.moves == 0 && !t.run(400.0) && t.y("r2") == start
+        t.send(.Down { x: 180.0, y: 125.0, t: t.now })
+        t.send(.Move { x: 180.0, y: 20.0, t: t.now })
+        t.send(.Cancel)
+        assert t.app.state.moves == 0 && !t.run(400.0) && t.y("r2") == start
+    }
+}
+
+test "a finger beside the handle scrolls, one at the edge brings the next rows" {
+    provide { std.sys.Host } {
+        let t = sorter(.Rows, 20)?
+        let start = t.y("r0")
+        t.send(.Down { x: 40.0, y: 200.0, t: t.now })
+        t.send(.Move { x: 40.0, y: 150.0, t: t.now + 10.0 })
+        assert t.y("r0") < start
+        t.send(.Move { x: 40.0, y: 200.0, t: t.now + 200.0 })
+        t.send(.Up { x: 40.0, y: 200.0, t: t.now + 400.0 })
+        let _ = t.run(400.0)
+        assert t.y("r0") == start && t.app.state.moves == 0
+        t.send(.Down { x: 180.0, y: 25.0, t: t.now })
+        t.send(.Move { x: 180.0, y: 290.0, t: t.now })
+        // The finger rests, yet the page goes on until its end.
+        assert t.run(600.0)
+        assert t.y("r0") == start + 265.0
+        let _ = t.run(3000.0)
+        assert !t.run(400.0)
+        t.send(.Up { x: 180.0, y: 290.0, t: t.now })
+        assert t.app.state.order[19] == 0 && t.app.state.order[0] == 1
+    }
+}
+
+test "a keyboard moves a row by one place, however small its step is" {
+    provide { std.sys.Host } {
+        let t = sorter(.Rows, 5)?
+        let id = t.handle("move 1")
+        assert id != 0
+        t.send(.Act { id, act: .Set(0.7) })
+        assert t.app.state.order == [0, 2, 1, 3, 4]
+        let _ = t.run(400.0)
+        // The handle keeps its id, so the focus moves along.
+        assert t.handle("move 1") == id
+        t.send(.Act { id, act: .Set(0.51) })
+        assert t.app.state.order == [0, 1, 2, 3, 4]
+        t.send(.Act { id, act: .Set(0.0) })
+        assert t.app.state.order == [0, 2, 3, 4, 1]
+        t.send(.Act { id, act: .Set(0.0) })
+        assert t.app.state.moves == 3 && !t.run(400.0)
+    }
+}
+
+test "a list at rest is not laid out again" {
+    provide { std.sys.Host } {
+        let t = sorter(.Rows, 5)?
+        t.app.refresh()
+        let _ = t.app.frame(t.now + 16.0, sorted, sort_on)
+        assert t.app.ui.tree.stats.builds == 1 && t.app.ui.tree.stats.laid_out == 0
+    }
+}
+
+/// How opaque each title is.
+priv fn titles(t: Sorter) -> Vec<u8> {
+    let seen: Vec<u8> = []
+    for n in t.app.ui.tree.nodes { if n.id != 0 && n.text == "Inbox" { seen.push(n.font.color.a) } }
+    seen
+}
+
+test "the large title leaves as the page scrolls and the small one takes over" {
+    provide { std.sys.Host } {
+        let t = sorter(.Bar, 0)?
+        assert titles(t) == [0, 255] || titles(t) == [255, 0]
+        let first = t.y("m0")
+        t.send(.Wheel { x: 100.0, y: 200.0, dy: 60.0 })
+        let _ = t.run(16.0)
+        assert titles(t) == [255] && t.y("m0") == first - 60.0
+        // Further down the page moves without a build of its own.
+        t.app.ui.tree.stats = Stats { }
+        t.send(.Wheel { x: 100.0, y: 200.0, dy: 10.0 })
+        assert t.app.ui.tree.stats.builds == 0
+        t.send(.Wheel { x: 100.0, y: 200.0, dy: -500.0 })
+        let _ = t.run(16.0)
+        assert titles(t).len() == 2 && t.y("m0") == first
+        let list = Semantics { }
+        t.app.semantics(mut list)
+        let heads: u64 = 0
+        for s in list.items { if list.label(s) == "Inbox" { heads += 1 } }
+        assert heads == 1
+    }
+}
+
+test "a drawer comes from the left, closes beside it and names its places" {
+    provide { std.sys.Host } {
+        let t = sorter(.Drawer, 0)?
+        t.app.send(.Drawer(true), sort_on)
+        let _ = t.run(32.0)
+        let n = node_with(t.app.ui.tree, "Post")
+        let early = t.app.ui.tree.origin(n).0
+        assert !t.run(400.0)
+        assert t.app.ui.tree.origin(node_with(t.app.ui.tree, "Post")).0 > early
+        let list = Semantics { }
+        t.app.semantics(mut list)
+        let named = false
+        for s in list.items { if list.label(s) == "Post, 2" && s.role is .Choice && s.taps { named = true } }
+        assert named && list.unnamed == 0
+        t.send(.Down { x: 190.0, y: 150.0, t: t.now })
+        t.send(.Up { x: 190.0, y: 150.0, t: t.now })
+        assert !t.app.state.open && !t.run(400.0)
+        t.app.send(.Drawer(true), sort_on)
+        let _ = t.run(400.0)
+        let y = t.y("Post") + 5.0
+        t.send(.Down { x: 80.0, y, t: t.now })
+        t.send(.Up { x: 80.0, y, t: t.now })
+        assert t.app.state.at == 1 && !t.app.state.open
+    }
+}

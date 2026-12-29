@@ -1,0 +1,22 @@
+/// Lets a host keep the app while the system ends it, see `flodd.App.snapshot`. A build adds this file
+/// to an app only when it is asked to (`platform/overlay.py`), so nobody else pays for it.
+namespace APP
+
+/// The app as bytes. `given` holds the names of the pictures that the host adds at every start, one on
+/// each line. Answers the length, and copies the bytes when `out` has room for them. 0 means that the
+/// app waits for its storage; try again after that.
+@export("fl_snapshot")
+pub fn fl_snapshot(raw: u64, given: [u8], mut out: [u8]) -> u64 {
+    let names = std.text.from_utf8_lossy(given).lines()
+    let bytes = std.hot.try_with_box<Handle, Vec<u8>>(raw) { h => h.host.app.snapshot(names) } ?? []
+    if bytes.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, bytes) }
+    bytes.len()
+}
+
+/// Continues from a snapshot of an app that has ended, also of an older version. Call it before the first
+/// frame. Answers 0 when the bytes are of no use; the app then goes on as if it had just started.
+@export("fl_restore")
+pub fn fl_restore(raw: u64, bytes: [u8]) -> u32 {
+    let got = std.hot.try_with_box_mut<Handle, flodd.Restored>(raw) { h => h.host.app.restore(bytes, false, on) }
+    if (got ?? .No) is .No { 0 } else { 1 }
+}

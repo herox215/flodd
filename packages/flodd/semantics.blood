@@ -1,0 +1,437 @@
+/// What screen readers and test tools are told about the screen: a flat list of controls, texts and
+/// regions, read from the element tree. It is made only when a host asks for it: the web host always
+/// does, Android's only while a reader or a test tool runs. Requests that come back, such as a tap, are an [[Event.Act]].
+namespace flodd
+
+@derive(Copy, Eq, Show)
+pub enum Role {
+    /// Decided by the widget: text is text, a tappable is a button, and boxes are left out.
+    Auto
+    /// Left out together with everything inside, for decoration or text that a label repeats.
+    Hidden
+    Text
+    Heading
+    /// Text that is read out when it changes.
+    Status
+    Button
+    Checkbox
+    Switch
+    /// One of several choices, such as a segment or a row to pick.
+    Choice
+    Slider
+    Progress
+    Field
+    Image
+    /// A named part of the screen.
+    Group
+    Scroll
+    List
+    /// One row of a list.
+    Row
+    Dialog
+    /// Leads to a web address, see [[Ui.url]].
+    Link
+}
+
+/// What the next widget is for a screen reader. `on` belongs to checkboxes, switches and choices,
+/// `value` from 0 to 1 to sliders and progress bars.
+@derive(Copy, Eq, Show)
+pub struct Meaning { role: Role = .Auto, on: bool = false, value: f32 = 0.0 }
+
+/// Names the next widget for screen readers. A control without text inside needs this.
+pub fn Ui.label<Msg>(mut ui: Ui<Msg>, text: str) {
+    ui.next_label = text.clone()
+    ui.told = true
+}
+
+/// Gives the next widget a fixed id that test tools find it by, whatever language its texts are in.
+/// Nobody sees or hears it. In a list it needs something of the row, such as `"delete-$id"`. What
+/// lies inside a control belongs to the control and has no id of its own, unless it is a control too.
+pub fn Ui.test_id<Msg>(mut ui: Ui<Msg>, id: str) {
+    ui.next_test_id = id.clone()
+    ui.told = true
+}
+
+/// Makes the next tappable a link to a web address. A tap still sends its message, which should open the
+/// address. `#notes/2` is the app's own address `notes/2`, see [[Work.address]]. A browser adds what it does with links: a new tab, the middle mouse button, copying the address.
+pub fn Ui.url<Msg>(mut ui: Ui<Msg>, address: str) {
+    ui.next_url = address.clone()
+    ui.told = true
+}
+
+/// Says what the next widget is, for controls an app builds itself.
+pub fn Ui.meaning<Msg>(mut ui: Ui<Msg>, m: Meaning) {
+    ui.next_meaning = m
+    ui.told = true
+}
+
+pub fn Ui.heading<Msg>(mut ui: Ui<Msg>, text: str, font: TextStyle) {
+    ui.meaning(Meaning { role: .Heading })
+    ui.text(text, font)
+}
+
+/// Gives the node what `label`, `meaning`, `test_id` and `url` said, or takes back what an earlier build said.
+@inline
+fn Ui.explain<Msg>(mut ui: Ui<Msg>, n: u32) {
+    if ui.told || ui.tree.nodes[n.to_u64()].told { ui.explain_changed(n) }
+}
+
+fn Ui.explain_changed<Msg>(mut ui: Ui<Msg>, n: u32) {
+    let i = n.to_u64()
+    let label = std.mem.take(mut ui.next_label)
+    let test_id = std.mem.take(mut ui.next_test_id)
+    let url = std.mem.take(mut ui.next_url)
+    if !ui.tree.nodes[i].kind.edits() && ui.tree.nodes[i].hint != url {
+        ui.reworded = true
+        ui.tree.nodes[i].hint = move url
+    }
+    if ui.tree.nodes[i].meaning != ui.next_meaning || ui.tree.nodes[i].label != label || ui.tree.nodes[i].test_id != test_id {
+        ui.reworded = true
+        // Dots are as wide as other dots, not as the letters they stand for.
+        if ui.tree.nodes[i].kind is .Field && ui.tree.nodes[i].meaning.value != ui.next_meaning.value { ui.tree.nodes[i].repaint = true; mark(mut ui.tree, n) }
+        ui.tree.nodes[i].meaning = ui.next_meaning
+        ui.tree.nodes[i].label = move label
+        ui.tree.nodes[i].test_id = move test_id
+    }
+    ui.tree.nodes[i].told = ui.told
+    ui.forget_meaning()
+}
+
+/// What was said about the next widget, for a block that builds others around the one it is meant for.
+priv struct Held { meaning: Meaning, label: str, test_id: str }
+
+fn Ui.hold_said<Msg>(mut ui: Ui<Msg>) -> Held {
+    let said = Held { meaning: ui.next_meaning, label: std.mem.take(mut ui.next_label), test_id: std.mem.take(mut ui.next_test_id) }
+    ui.forget_meaning()
+    said
+}
+
+fn Ui.say_held<Msg>(mut ui: Ui<Msg>, move s: Held) {
+    ui.next_meaning = s.meaning
+    ui.next_label = s.label.clone()
+    ui.next_test_id = s.test_id.clone()
+    ui.told = true
+}
+
+/// Drops what was said about a widget that is not built.
+fn Ui.forget_meaning<Msg>(mut ui: Ui<Msg>) {
+    if !ui.told { return }
+    ui.told = false
+    ui.next_label = ""
+    ui.next_test_id = ""
+    ui.next_url = ""
+    ui.next_meaning = Meaning { }
+}
+
+/// One entry of the list. Texts are byte ranges of [[Semantics.text]].
+@derive(Eq, Show)
+pub struct Sense {
+    /// The id of the element, the same as long as it lives.
+    id: u64
+    role: Role
+    on: bool = false
+    /// Can be activated with `Act.Tap`.
+    taps: bool = false
+    /// Has a second message, for `Act.Hold`.
+    holds: bool = false
+    /// The app named it with [[Ui.label]].
+    named: bool = false
+    /// The field that the keyboard is typing into.
+    focused: bool = false
+    /// A field with several lines.
+    lines: bool = false
+    /// Scrolled out of sight.
+    away: bool = false
+    /// Laid out from right to left, so the left arrow key raises a slider.
+    back: bool = false
+    /// The entry this one lies in, `NIL` at the top. Parents come first.
+    parent: u32 = NIL
+    /// Place in the window, not cut to what is visible.
+    rect: Rect = Rect { }
+    /// A slider's or progress bar's value, how far a region is scrolled, the font size of a text, or the number of what a
+    /// field is for (5 for a password).
+    value: f32 = 0.0
+    /// How far a region can scroll.
+    reach: f32 = 0.0
+    label_at: u64 = 0
+    label_len: u64 = 0
+    /// The content of a field, or the address of a link.
+    text_at: u64 = 0
+    text_len: u64 = 0
+    /// What `Ui.test_id` said.
+    id_at: u64 = 0
+    id_len: u64 = 0
+    /// Number of a row from 0, or the number of rows of a list.
+    row: u64 = 0
+}
+
+pub struct Semantics {
+    items: Vec<Sense> = []
+    text: str = ""
+    /// Controls without a name, which a screen reader can only call "button". An app's tests
+    /// should expect 0.
+    unnamed: u32 = 0
+}
+
+pub fn Semantics.label(s: Semantics, i: Sense) -> str { s.part(i.label_at, i.label_len) }
+
+pub fn Semantics.test_id(s: Semantics, i: Sense) -> str { s.part(i.id_at, i.id_len) }
+
+pub fn Semantics.content(s: Semantics, i: Sense) -> str { s.part(i.text_at, i.text_len) }
+
+priv fn Semantics.part(s: Semantics, at: u64, len: u64) -> str {
+    s.text[at..at + len].clone()
+}
+
+/// The place in the list while the tree is walked.
+@derive(Copy)
+struct Spot {
+    parent: u32
+    ox: f32
+    oy: f32
+    /// What is in sight, and that with one more view height above and below in scrolling regions,
+    /// so that a reader can move on to what comes next.
+    clip: Rect
+    near: Rect
+    /// The number of the row that the node is, for the children of a list.
+    row: u64 = 0
+    is_row: bool = false
+}
+
+/// Describes the screen as the last frame left it. An open dialog hides everything below it.
+pub fn App.semantics<S, Msg>(mut app: App<S, Msg>, mut out: Semantics, parts: Parts = Parts { }) {
+    out.items.clear()
+    out.text.clear()
+    out.unnamed = 0
+    // From now on lists keep a row ready on each side, or a reader would stop at the edge.
+    if !app.ui.readers { app.ui.readers = true; app.stale = true }
+    let top = if app.ui.modal == 0 { app.ui.tree.root } else { app.ui.tree.find(app.ui.modal) }
+    if top == NIL { return }
+    let (x, y) = app.ui.tree.origin(top)
+    let own = app.ui.tree.nodes[top.to_u64()]
+    let window = Rect { w: app.ui.window.w, h: app.ui.window.h }
+    // `describe` adds the node's own position again, and shows a sliding layer where it will rest.
+    let ox = x - own.x - own.layer.dx * own.size.w
+    let oy = y - own.y - own.layer.dy * own.size.h
+    describe(app.ui, top, Spot { parent: NIL, ox, oy, clip: window, near: window }, mut out, parts)
+}
+
+priv fn describe<Msg>(ui: Ui<Msg>, n: u32, spot: Spot, mut out: Semantics, parts: Parts) {
+    let i = n.to_u64()
+    let role = role_of(ui, n, spot.is_row)
+    // The top screen counts even while one that leaves still covers it.
+    if ui.tree.nodes[i].layer.inert || role is .Hidden { return }
+    let size = ui.tree.nodes[i].size
+    let r = Rect {
+        x: spot.ox + ui.tree.nodes[i].x, y: spot.oy + ui.tree.nodes[i].y, w: size.w, h: size.h
+    }
+    if r.intersect(spot.near).is_empty() { return }
+    let inner = Spot { ox: r.x, oy: r.y, is_row: false, row: 0, ..spot }
+    let kind = ui.tree.nodes[i].kind
+    let (sx, sy) = shift(ui.tree.nodes[i])
+    inner.ox -= sx
+    inner.oy -= sy
+    if kind is .Scroll | .Side | .List {
+        inner.clip = r.intersect(spot.clip)
+        inner.near = if kind is .Side { Rect { x: r.x - r.w, y: r.y, w: r.w * 3.0, h: r.h } } else { Rect { x: r.x, y: r.y - r.h, w: r.w, h: r.h * 3.0 } }
+    }
+    let closed = false
+    if !(role is .Auto) {
+        let item = Sense { id: ui.tree.nodes[i].id, role, parent: spot.parent, rect: ui.tree.outward(n, r, parts), away: r.intersect(spot.clip).is_empty() }
+        item.taps = ui.taps[i] is .Some(_) && !(role is .Dialog)
+        item.holds = ui.tree.nodes[i].holds
+        item.back = ui.tree.nodes[i].back
+        item.named = !ui.tree.nodes[i].label.is_empty()
+        closed = item.taps || role is .Slider | .Progress | .Text | .Heading | .Status | .Field | .Image
+        name(ui, n, mut item, mut out)
+        if item.label_len == 0 && role is .Text | .Heading | .Status { return }
+        let m = ui.tree.nodes[i].meaning
+        item.on = m.on
+        item.value = clampf(m.value, 0.0, 1.0)
+        if kind is .Text { item.value = ui.tree.nodes[i].font.size }
+        if kind.edits() {
+            item.focused = ui.focus == item.id
+            item.value = m.value
+            item.lines = kind is .Area
+        }
+        if kind is .Scroll | .List {
+            item.value = ui.tree.nodes[i].scroll
+            item.reach = std.f32.max(0.0, ui.tree.nodes[i].content - view_length(ui.tree.nodes[i]))
+        }
+        item.row = if spot.is_row { spot.row } else { ui.tree.nodes[i].rows }
+        item.id_at = out.text.len()
+        item.id_len = ui.tree.nodes[i].test_id.len()
+        out.text.push(ui.tree.nodes[i].test_id)
+        out.items.push(item)
+        if !closed { inner.parent = (out.items.len() - 1).to_u32() }
+    }
+    let row = ui.tree.nodes[i].row_at
+    if parts.warps() && ui.tree.warp_of(n) < ui.tree.warps.len() { inner.clip = r; inner.near = r }
+    let child = ui.tree.nodes[i].first
+    while child != NIL {
+        if kind is .List { inner.is_row = true; inner.row = row; row += 1 }
+        if closed { describe_controls(ui, child, inner, mut out, parts) } else { describe(ui, child, inner, mut out, parts) }
+        child = ui.tree.nodes[child.to_u64()].next
+    }
+}
+
+/// Inside a control only other controls are described, as its neighbours; its texts are already in its name.
+priv fn describe_controls<Msg>(ui: Ui<Msg>, n: u32, spot: Spot, mut out: Semantics, parts: Parts) {
+    if is_control(ui, n) { describe(ui, n, spot, mut out, parts); return }
+    let i = n.to_u64()
+    let inner = Spot { ox: spot.ox + ui.tree.nodes[i].x, oy: spot.oy + ui.tree.nodes[i].y, ..spot }
+    let child = ui.tree.nodes[i].first
+    while child != NIL {
+        describe_controls(ui, child, inner, mut out, parts)
+        child = ui.tree.nodes[child.to_u64()].next
+    }
+}
+
+priv fn role_of<Msg>(ui: Ui<Msg>, n: u32, is_row: bool) -> Role {
+    let i = n.to_u64()
+    let said = ui.tree.nodes[i].meaning.role
+    if !(said is .Auto) { return said }
+    let named = !ui.tree.nodes[i].label.is_empty() || !ui.tree.nodes[i].test_id.is_empty()
+    match ui.tree.nodes[i].kind {
+        .Text => .Text
+        .Field | .Area => .Field
+        .List => .List
+        .Scroll => .Scroll
+        .Layer => if ui.modal != 0 && ui.tree.nodes[i].id == ui.modal { .Dialog } else { .Auto }
+        .Icon | .Image => if named { .Image } else { .Auto }
+        .Row | .Column | .Stack | .Side | .Wrap | .Ratio | .Narrow | .Spot => {
+            if is_row { return .Row }
+            if ui.taps[i] is .Some(_) { return if ui.tree.nodes[i].hint.is_empty() { .Button } else { .Link } }
+            if ui.tree.nodes[i].drags { return .Slider }
+            if named { .Group } else { .Auto }
+        }
+    }
+}
+
+priv fn is_control<Msg>(ui: Ui<Msg>, n: u32) -> bool {
+    let i = n.to_u64()
+    ui.taps[i] is .Some(_) || ui.tree.nodes[i].drags || ui.tree.nodes[i].kind is .Field | .Area | .Scroll | .List
+}
+
+/// Finds the name: what the app said, else the texts inside.
+priv fn name<Msg>(ui: Ui<Msg>, n: u32, mut item: Sense, mut out: Semantics) {
+    let i = n.to_u64()
+    item.label_at = out.text.len()
+    if !ui.tree.nodes[i].label.is_empty() {
+        out.text.push(ui.tree.nodes[i].label)
+    } else if ui.tree.nodes[i].kind is .Text {
+        out.text.push(ui.tree.nodes[i].text)
+    } else if ui.tree.nodes[i].kind.edits() {
+        out.text.push(ui.tree.nodes[i].hint)
+    } else if item.role is .Dialog {
+        let _ = gather(ui, n, item.label_at, true, mut out.text)
+    } else if item.taps || item.role is .Slider {
+        let _ = gather(ui, n, item.label_at, false, mut out.text)
+    }
+    item.label_len = out.text.len() - item.label_at
+    if item.label_len == 0 && (item.taps || item.role is .Slider | .Field) { out.unnamed += 1 }
+    if ui.tree.nodes[i].kind.edits() && !ui.tree.nodes[i].secret() {
+        item.text_at = out.text.len()
+        item.text_len = ui.tree.nodes[i].text.len()
+        out.text.push(ui.tree.nodes[i].text)
+    }
+    if item.role is .Link {
+        item.text_at = out.text.len()
+        item.text_len = ui.tree.nodes[i].hint.len()
+        out.text.push(ui.tree.nodes[i].hint)
+    }
+}
+
+/// Appends the texts inside `n`, or only the first one. `from` is where the name starts.
+priv fn gather<Msg>(ui: Ui<Msg>, n: u32, from: u64, one: bool, mut out: str) -> bool {
+    let child = ui.tree.nodes[n.to_u64()].first
+    while child != NIL {
+        let k = child.to_u64()
+        let skip = is_control(ui, child) || ui.tree.nodes[k].meaning.role is .Hidden || ui.tree.nodes[k].layer.hidden
+        if !skip {
+            let own: view str = if !ui.tree.nodes[k].label.is_empty() { ui.tree.nodes[k].label } else if ui.tree.nodes[k].kind is .Text { ui.tree.nodes[k].text } else { "" }
+            if !own.is_empty() {
+                if out.len() > from { out.push(", ") }
+                out.push(own)
+                if one { return true }
+            } else if gather(ui, child, from, one, mut out) && one { return true }
+        }
+        child = ui.tree.nodes[k].next
+    }
+    false
+}
+
+/// What a screen reader or the keyboard asks an element to do.
+@derive(Copy, Eq, Show)
+pub enum Act {
+    Tap
+    /// What a resting finger does.
+    Hold
+    /// Moves a slider to this value from 0 to 1.
+    Set(f32)
+    /// Scrolls a region to this offset.
+    Scroll(f32)
+    /// Scrolls every region around the element until it is in sight.
+    Show
+    /// Puts the caret at the end of a field.
+    Focus
+}
+
+/// Answers false when the element is gone, covered, or cannot do this.
+fn App.act<S, Msg: std.Clone>(mut app: App<S, Msg>, id: u64, act: Act, parts: Parts) -> bool {
+    if !reachable(app.ui, id) { return false }
+    let n = app.ui.tree.find(id)
+    let i = n.to_u64()
+    app.fling = .None
+    match act {
+        .Tap => return app.send_tap(n)
+        .Hold => {
+            if !app.ui.tree.nodes[i].holds { return false }
+            app.ui.tapped = app.ui.tree.nodes[i].painted
+            app.nudge(id, 0.0, true)
+        }
+        .Set(v) => {
+            if !app.ui.tree.nodes[i].drags { return false }
+            app.ui.drag = .Some((id, clampf(v, 0.0, 1.0), .None))
+        }
+        .Scroll(to) => {
+            if !(app.ui.tree.nodes[i].kind is .Scroll | .List) { return false }
+            let _ = app.scroll_by(n, to - app.ui.tree.nodes[i].scroll)
+        }
+        .Show => app.show(n)
+        .Focus => {
+            if !parts.texts || !app.ui.tree.nodes[i].kind.edits() { return false }
+            app.show(n)
+            if app.ui.focus == id { return true }
+            app.by_finger = false
+            app.show_menu(false)
+            app.focus_on(id, Selection.at(app.ui.tree.nodes[i].text.len()))
+            app.reveal = true
+        }
+    }
+    true
+}
+
+priv fn App.show<S, Msg>(mut app: App<S, Msg>, n: u32) {
+    let at = app.ui.tree.nodes[n.to_u64()].parent
+    while at != NIL {
+        let i = at.to_u64()
+        if app.ui.tree.nodes[i].kind is .Scroll | .Side | .List {
+            let pad = app.ui.tree.nodes[i].style.pad
+            let side = app.ui.tree.nodes[i].kind is .Side
+            let (x, y) = app.ui.tree.origin(n)
+            let (left, up) = app.ui.tree.origin(at)
+            let size = app.ui.tree.nodes[n.to_u64()].size
+            let edge = if app.ui.tree.nodes[i].back { left + app.ui.tree.nodes[i].size.w - pad.r - x - size.w } else { x - left - pad.l }
+            let top = if side { edge } else { y - up - pad.t }
+            let below = top + (if side { size.w } else { size.h }) - view_length(app.ui.tree.nodes[i])
+            // The start wins when the element is taller than the view.
+            let by = if top < 0.0 { top } else if below > 0.0 { std.f32.min(below, top) } else { 0.0 }
+            if by != 0.0 {
+                let _ = app.scroll_by(at, by)
+                app.nudge(app.ui.tree.nodes[i].id, 0.0, true)
+            }
+        }
+        at = app.ui.tree.nodes[i].parent
+    }
+}

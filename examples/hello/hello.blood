@@ -1,0 +1,16 @@
+/// The smallest useful app: a text and a button. The size check builds it to see what every app carries.
+namespace hello
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Add }
+
+@derive(Copy, flodd.Keep) struct State { count: u64 = 0 }
+
+fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) { match m { .Start => { }, .Add => s.count += 1 } }
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.light()
+    ui.column(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: flodd.Insets.all(24.0), bg: th.page }) { mut ui =>
+        ui.text("Count: ${s.count}", flodd.TextStyle { size: 24.0, color: th.text })
+        ui.button("Add one", th, .Add)
+    }
+}

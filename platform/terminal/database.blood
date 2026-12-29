@@ -1,0 +1,26 @@
+/// Databases of an app in a terminal, with the SQLite of the system. `platform/database/worker.c` runs it beside the app.
+namespace console
+
+pub extern service Sqlite {
+    fn ask(id: u32, @ptr path: [u8], steps: [u8], change: bool, count: u32, body: [u8]) = "flodd_worker_ask";
+    fn done(mut id: u32, mut code: u32, mut len: u64) -> bool = "flodd_worker_done";
+    fn take(mut out: [u8]) = "flodd_worker_take";
+    fn stop() = "flodd_worker_stop";
+}
+
+pub layer Databases.System: Databases needs { Sqlite } {
+    fn ask(path: str, o: flodd.Order) -> bool {
+        Sqlite.ask(o.id, std.bytes.of_str("$path.db\0"), std.bytes.of_str(o.head), o.job is .Change, o.ms, o.body)
+        true
+    }
+    fn answer() -> Option<Arrival> {
+        let id: u32 = 0
+        let code: u32 = 0
+        let len: u64 = 0
+        if !Sqlite.done(mut id, mut code, mut len) { return .None }
+        let body: Vec<u8> = Vec.filled(len, 0u8)
+        Sqlite.take(mut body)
+        .Some(Arrival { id, code, body: move body })
+    }
+    fn close() { Sqlite.stop() }
+}

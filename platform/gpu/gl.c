@@ -1,0 +1,197 @@
+#include "gl.h"
+#include "batch.h"
+#include "loader.h"
+#include "shaders.h" // made from box.vert and box.frag by shaders.sh
+#include <GLES3/gl3.h>
+#include <stdlib.h>
+
+// Exported by the app, see examples/tasks/embed.blood.
+uint32_t fl_loaded(uint64_t app, uint32_t order);
+
+struct FloddGl {
+    FloddBatch batch;
+    GLuint program, layout, boxes, atlas;
+    GLint view;
+    uint32_t atlas_side; // size of the texture
+    GLuint *pictures;    // textures by the number the core gives them, 0 where there is none
+    uint32_t picture_room;
+    FloddLoader *loader; // from the first picture on; NULL when the driver can't
+    bool tried;            // whether there was a first picture
+};
+
+static GLuint compile(GLenum kind, const char *source) {
+    GLuint shader = glCreateShader(kind);
+    glShaderSource(shader, 1, &source, NULL);
+    glCompileShader(shader);
+    return shader;
+}
+
+static GLuint link_program(void) {
+    GLuint vert = compile(GL_VERTEX_SHADER, BOX_VERT), frag = compile(GL_FRAGMENT_SHADER, BOX_FRAG);
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vert);
+    glAttachShader(program, frag);
+    glLinkProgram(program); // also fails when a shader did not compile
+    glDeleteShader(vert);
+    glDeleteShader(frag);
+    GLint ok = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &ok);
+    if (ok) return program;
+    glDeleteProgram(program);
+    return 0;
+}
+
+static void field(GLuint at, GLint size, GLenum type, GLboolean normal, uintptr_t offset) {
+    glEnableVertexAttribArray(at);
+    glVertexAttribPointer(at, size, type, normal, FLODD_BOX, (const void *)offset);
+    glVertexAttribDivisor(at, 1);
+}
+
+// Lets the next draw call start at the box `first`; OpenGL ES 3.0 has no call that does.
+static void aim(uint32_t first) {
+    uintptr_t at = (uintptr_t)first * FLODD_BOX;
+    field(0, 4, GL_UNSIGNED_SHORT, GL_FALSE, at);
+    field(1, 4, GL_SHORT, GL_FALSE, at + 8);
+    field(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, at + 16);
+    field(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, at + 20);
+    field(4, 1, GL_FLOAT, GL_FALSE, at + 24);
+    field(5, 2, GL_UNSIGNED_SHORT, GL_FALSE, at + 28);
+}
+
+FloddGl *flodd_gl_open(void) {
+    FloddGl *gl = calloc(1, sizeof *gl);
+    if (!gl) return NULL;
+    GLint max_side = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_side);
+    gl->program = link_program();
+    if (!gl->program || !flodd_batch_open(&gl->batch, (uint32_t)max_side)) {
+        flodd_gl_close(gl);
+        return NULL;
+    }
+    gl->view = glGetUniformLocation(gl->program, "u_view");
+    glGenVertexArrays(1, &gl->layout);
+    glGenBuffers(1, &gl->boxes);
+    glGenTextures(1, &gl->atlas);
+
+    glBindVertexArray(gl->layout);
+    glBindBuffer(GL_ARRAY_BUFFER, gl->boxes);
+
+    glUseProgram(gl->program); // the atlas is on texture unit 0, the default, and a picture on unit 1
+    glUniform1i(glGetUniformLocation(gl->program, "u_picture"), 1);
+    glBindTexture(GL_TEXTURE_2D, gl->atlas);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glClearColor(1, 1, 1, 1);
+    return gl;
+}
+
+static void upload_atlas(FloddGl *gl) {
+    glBindTexture(GL_TEXTURE_2D, gl->atlas); // GTK binds others between frames
+    const FloddBatch *b = &gl->batch;
+    GLsizei side = (GLsizei)b->side;
+    if (gl->atlas_side != b->side) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, side, side, 0, GL_RED, GL_UNSIGNED_BYTE, NULL);
+        gl->atlas_side = b->side;
+    }
+    if (b->to > b->from) {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, (GLint)b->from, side, (GLsizei)(b->to - b->from), GL_RED,
+                        GL_UNSIGNED_BYTE, b->atlas + (size_t)b->from * b->side);
+    }
+}
+
+// The core knows this texture, or none, by the number `place` from now on.
+static bool keep(FloddGl *gl, uint32_t place, GLuint texture) {
+    if (place >= gl->picture_room) {
+        uint32_t room = place * 2 + 8;
+        GLuint *pictures = realloc(gl->pictures, room * sizeof *pictures);
+        if (!pictures) return false;
+        for (uint32_t i = gl->picture_room; i < room; i++) pictures[i] = 0;
+        gl->pictures = pictures;
+        gl->picture_room = room;
+    }
+    glDeleteTextures(1, &gl->pictures[place]);
+    gl->pictures[place] = texture;
+    return true;
+}
+
+static bool load_picture(FloddGl *gl, uint64_t app, const FloddStep *step) {
+    uint32_t *pixels = flodd_batch_pixels(app, step);
+    if (!pixels) return false;
+    GLuint texture;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    flodd_fill_texture(pixels, step->a, step->b);
+    free(pixels);
+    return keep(gl, step->texture, texture);
+}
+
+static void draw_boxes(uint32_t from, uint32_t to) {
+    if (to <= from) return;
+    aim(from);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, (GLsizei)(to - from));
+}
+
+// Performs the steps on texture unit 1 and draws in between.
+static bool draw_steps(FloddGl *gl, uint64_t app) {
+    uint32_t drawn = 0;
+    bool ok = true;
+    glActiveTexture(GL_TEXTURE1);
+    for (uint32_t i = 0; ok && i < gl->batch.step_count; i++) {
+        const FloddStep *step = &gl->batch.steps[i];
+        if (step->op == FLODD_LOAD) {
+            ok = load_picture(gl, app, step);
+        } else if (step->op == FLODD_DROP) {
+            keep(gl, step->texture, 0);
+        } else {
+            draw_boxes(drawn, step->a);
+            glBindTexture(GL_TEXTURE_2D, gl->pictures[step->texture]);
+            drawn = step->a;
+        }
+    }
+    draw_boxes(drawn, gl->batch.count);
+    glActiveTexture(GL_TEXTURE0);
+    return ok;
+}
+
+bool flodd_gl_draw(FloddGl *gl, uint64_t app, int32_t width, int32_t height) {
+    if (!flodd_batch_fetch(&gl->batch, app)) return false;
+    upload_atlas(gl);
+    glViewport(0, 0, width, height);
+    glUniform2f(gl->view, (float)width, (float)height);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)gl->batch.count * FLODD_BOX, gl->batch.boxes, GL_STREAM_DRAW);
+    if (!draw_steps(gl, app)) return false;
+    return glGetError() == GL_NO_ERROR;
+}
+
+bool flodd_gl_load(FloddGl *gl, uint32_t order, const uint32_t *pixels, uint32_t w, uint32_t h, void (*release)(void *owner), void *owner) {
+    if (!gl->tried) gl->loader = flodd_loader_open();
+    gl->tried = true;
+    return gl->loader && flodd_loader_start(gl->loader, order, pixels, w, h, release, owner);
+}
+
+bool flodd_gl_loads(FloddGl *gl, uint64_t app) {
+    if (!gl->loader) return false;
+    uint32_t order;
+    for (GLuint texture; (texture = flodd_loader_next(gl->loader, &order)); ) {
+        uint32_t place = fl_loaded(app, order);
+        if (!place || !keep(gl, place - 1, texture)) glDeleteTextures(1, &texture);
+    }
+    return flodd_loader_waits(gl->loader);
+}
+
+void flodd_gl_close(FloddGl *gl) {
+    if (!gl) return;
+    glDeleteTextures(1, &gl->atlas);
+    glDeleteTextures((GLsizei)gl->picture_room, gl->pictures);
+    free(gl->pictures);
+    flodd_loader_close(gl->loader);
+    glDeleteBuffers(1, &gl->boxes);
+    glDeleteVertexArrays(1, &gl->layout);
+    glDeleteProgram(gl->program);
+    flodd_batch_close(&gl->batch);
+    free(gl);
+}

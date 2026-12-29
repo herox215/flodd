@@ -1,0 +1,215 @@
+/// The frame around a screen's content: bars, tabs, cards and rows.
+namespace flodd
+
+/// A box for things that belong together.
+@inline
+pub fn Ui.card<Msg>(mut ui: Ui<Msg>, th: Theme, body: (mut Ui<Msg>) -> ()) {
+    ui.column(Style { w: .Fill, pad: Insets.all(16.0), gap: 10.0, radius: th.panel_radius, bg: th.surface }) { mut ui => body(mut ui) }
+}
+
+/// A thin line across a column.
+pub fn Ui.divider<Msg>(mut ui: Ui<Msg>, th: Theme) { ui.box(Style { w: .Fill, h: .Px(th.border), bg: th.line }) }
+
+/// What a [[Ui.tile]] says. An empty `detail` leaves the second line out.
+pub struct Tile { title: str, detail: str = "", icon: Option<Icon> = .None }
+
+/// A row with an icon, a title and a second line that sends `msg` when tapped. `body` adds what
+/// stands at its end, such as a chevron. Call `ui.meaning` before it to make it a choice.
+@inline
+pub fn Ui.tile<Msg>(mut ui: Ui<Msg>, tile: Tile, th: Theme, move msg: Msg, body: (mut Ui<Msg>) -> ()) {
+    ui.tappable(Style { w: .Fill, pad: Insets.xy(12.0, th.part(10.0)), gap: th.part(14.0), cross: .Center, radius: th.panel_radius * 0.8 }, move msg) { mut ui =>
+        tile_words(mut ui, tile, th)
+        body(mut ui)
+    }
+}
+
+priv fn tile_words<Msg>(mut ui: Ui<Msg>, tile: Tile, th: Theme) {
+    if tile.icon is .Some(icon) { ui.icon(icon, th.part(24.0), th.accent) }
+    ui.column(Style { grow: 1.0, gap: 2.0 }) { mut ui =>
+        ui.text(tile.title, TextStyle { size: th.text_size, color: th.text })
+        if !tile.detail.is_empty() { ui.text(tile.detail, TextStyle { size: th.text_size * 0.875, color: th.muted }) }
+    }
+}
+
+/// A title that opens and closes what `body` builds below it. The app keeps `shown`.
+@inline
+pub fn Ui.expander<Msg>(mut ui: Ui<Msg>, title: str, shown: bool, th: Theme, move msg: Msg, body: (mut Ui<Msg>) -> ()) {
+    ui.column(Style { w: .Fill, gap: 6.0 }) { mut ui =>
+        ui.meaning(Meaning { role: .Switch, on: shown })
+        ui.tile(Tile { title: title.clone() }, th, move msg) { mut ui =>
+            ui.icon(if shown { flodd.icons.EXPAND_LESS } else { flodd.icons.EXPAND_MORE }, th.part(24.0), th.muted)
+        }
+        if shown { body(mut ui) }
+    }
+}
+
+/// The bar at the top of a screen. With `back` it starts with a button that sends it; `body` adds
+/// buttons at the end. It keeps clear of the status bar.
+@inline
+pub fn Ui.app_bar<Msg>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: Theme, body: (mut Ui<Msg>) -> ()) {
+    let safe = ui.insets
+    let style = Style { w: .Fill, h: .Least(th.part(56.0) + safe.t), pad: Insets { l: 6.0 + safe.l, t: safe.t, r: 6.0 + safe.r }, gap: 4.0, cross: .Center }
+    ui.row(style) { mut ui =>
+        bar_start(mut ui, title, move back, th, 1.0)
+        body(mut ui)
+    }
+}
+
+/// An app bar with a large title below it that makes room when the page scrolls. `body` starts with
+/// the `ui.scroll` or `ui.list` of the page and gives it the number it receives as `pad.t`.
+@inline
+pub fn Ui.tall_bar<Msg>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: Theme, actions: (mut Ui<Msg>) -> (), body: (mut Ui<Msg>, f32) -> ()) {
+    let all = open(mut ui, .Column, Style { w: .Fill, h: .Fill })
+    let gone = page_scroll(ui.tree, ui.tree.nodes[all.node.to_u64()].last)
+    let safe = ui.insets
+    let bar = open(mut ui, .Row, Style { w: .Fill, h: .Least(th.part(56.0) + safe.t), pad: Insets { l: 6.0 + safe.l, t: safe.t, r: 6.0 + safe.r }, gap: 4.0, cross: .Center })
+    bar_start(mut ui, title, move back, th, clampf(gone / title_height(th) * 2.0 - 1.0, 0.0, 1.0))
+    actions(mut ui)
+    close(mut ui, bar)
+    let rest = open(mut ui, .Stack, Style { w: .Fill, h: .Fill })
+    large_title(mut ui, title, gone, th)
+    body(mut ui, title_height(th))
+    watch_page(mut ui, rest.node, gone, title_height(th))
+    close(mut ui, rest)
+    close(mut ui, all)
+}
+
+/// Height of the large title.
+@inline
+priv fn title_height(th: Theme) -> f32 { 30.0 + th.text_size * 1.875 }
+
+/// How far the page in `rest`, which follows the large title, is scrolled.
+priv fn page_scroll(t: Tree, rest: u32) -> f32 {
+    let page = page_below(t, rest)
+    if page == NIL { 0.0 } else { t.nodes[page.to_u64()].scroll }
+}
+
+priv fn page_below(t: Tree, rest: u32) -> u32 {
+    if rest == NIL || t.nodes[rest.to_u64()].first == NIL { return NIL }
+    t.nodes[t.nodes[rest.to_u64()].first.to_u64()].next
+}
+
+priv fn large_title<Msg>(mut ui: Ui<Msg>, title: str, gone: f32, th: Theme) {
+    // The bar says it already.
+    ui.meaning(Meaning { role: .Hidden })
+    let left = 18.0 + ui.insets.l
+    ui.stack(Style { w: .Fill, h: .Px(std.f32.max(0.0, title_height(th) - gone)), pad: Insets { l: left, r: left, b: 10.0 }, cross: .End }) { mut ui =>
+        let t = clampf(1.0 - gone / title_height(th) * 2.0, 0.0, 1.0)
+        if t > 0.0 { ui.text(title, TextStyle { size: th.text_size * 1.875, color: th.text.dim(t), bold: true, lines: 1 }) }
+    }
+}
+
+/// Asks for a build whenever the page moves while the large title is in sight.
+priv fn watch_page<Msg>(mut ui: Ui<Msg>, rest: u32, gone: f32, high: f32) {
+    let page = page_below(ui.tree, rest)
+    if page == NIL { return }
+    ui.tree.nodes[page.to_u64()].arg = high
+    // Another page took the place of the one that was measured.
+    if ui.tree.nodes[page.to_u64()].scroll != gone { ui.animating = true }
+}
+
+/// `shown` is how much of the title can be seen.
+priv fn bar_start<Msg>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: Theme, shown: f32) {
+    let left: f32 = 12.0
+    if move back is .Some(msg) {
+        let name = ui.labels.back.clone()
+        ui.label(name)
+        ui.icon_button(flodd.icons.ARROW_BACK, th.text, move msg, th.touch)
+        left = 0.0
+    }
+    ui.meaning(Meaning { role: .Heading })
+    ui.text_box(title, TextStyle { size: th.text_size * 1.375, color: th.text.dim(shown), bold: true, lines: 1 }, Style { grow: 1.0, pad: Insets { l: left } })
+}
+
+/// One destination of a navigation bar or rail. `count` shows as a badge.
+pub struct Stop { icon: Icon, label: str, count: u64 = 0 }
+
+/// Height of [[Ui.nav_bar]] without the space for the system bar.
+pub const NAV_BAR: f32 = 68.0
+/// No bar of a system is as high as this, and every keyboard at the bottom is higher.
+priv const KEYBOARD: f32 = 120.0
+
+/// The main destinations of an app along the bottom edge, three to five of them. `send` turns the
+/// index of the tapped one into a message. An open keyboard covers the bar, which leaves the room to the page.
+@inline
+pub fn Ui.nav_bar<Msg>(mut ui: Ui<Msg>, stops: [Stop], at: u64, th: Theme, send: (u64) -> Msg) {
+    let safe = ui.insets
+    if safe.b >= KEYBOARD { ui.box(Style { w: .Fill, h: .Px(safe.b) }); return }
+    let style = Style { w: .Fill, h: .Least(NAV_BAR + safe.b), pad: Insets { l: 6.0 + safe.l, t: 6.0, r: 6.0 + safe.r, b: 6.0 + safe.b }, bg: th.surface }
+    ui.row(style) { mut ui =>
+        for i in 0..stops.len() { stop(mut ui, stops[i], i == at, Style { h: .Least(NAV_BAR - 12.0), grow: 1.0 }, th, send(i)) }
+    }
+}
+
+/// The same destinations down the edge where a layout starts, for windows wider than about 600 pixels.
+@inline
+pub fn Ui.nav_rail<Msg>(mut ui: Ui<Msg>, stops: [Stop], at: u64, th: Theme, send: (u64) -> Msg) {
+    let safe = ui.insets
+    let style = Style { w: .Px(84.0 + safe.l), h: .Fill, pad: Insets { l: 6.0 + safe.l, t: 12.0 + safe.t, r: 6.0, b: 12.0 + safe.b }, gap: 8.0, bg: th.surface }
+    ui.column(style) { mut ui =>
+        for i in 0..stops.len() { stop(mut ui, stops[i], i == at, Style { w: .Fill, h: .Least(60.0) }, th, send(i)) }
+    }
+}
+
+/// The same destinations below each other as rows, for a [[Ui.drawer]].
+@inline
+pub fn Ui.stops<Msg>(mut ui: Ui<Msg>, stops: [Stop], at: u64, th: Theme, send: (u64) -> Msg) {
+    for i in 0..stops.len() { stop_row(mut ui, stops[i], i == at, th, send(i)) }
+}
+
+priv fn stop_row<Msg>(mut ui: Ui<Msg>, s: Stop, on: bool, th: Theme, move msg: Msg) {
+    if s.count > 0 { ui.label("${s.label}, ${s.count}") }
+    ui.meaning(Meaning { role: .Choice, on })
+    let ink = if on { th.on_accent } else { th.text }
+    let look = Style { w: .Fill, h: .Least(th.height + 8.0), pad: Insets.xy(16.0, 0.0), gap: 14.0, cross: .Center, radius: th.round(th.height + 8.0) }
+    ui.tappable(if on { Style { bg: th.accent, grain: th.grain, ..look } } else { look }, move msg) { mut ui =>
+        ui.icon(s.icon, th.part(24.0), if on { ink } else { th.muted })
+        ui.text_box(s.label, TextStyle { size: th.text_size, color: ink, bold: on, lines: 1 }, Style { grow: 1.0 })
+        if s.count > 0 { ui.text("${s.count}", TextStyle { size: th.text_size * 0.875, color: ink }) }
+    }
+}
+
+priv fn stop<Msg>(mut ui: Ui<Msg>, s: Stop, on: bool, place: Style, th: Theme, move msg: Msg) {
+    if s.count > 0 { ui.label("${s.label}, ${s.count}") }
+    ui.meaning(Meaning { role: .Choice, on })
+    ui.tappable(Style { main: .Center, cross: .Center, radius: th.panel_radius * 0.8, ..place }, move msg) { mut ui =>
+        ui.column(Style { gap: 3.0, cross: .Center }) { mut ui =>
+            let t = ui.animate("on", if on { 1.0 } else { 0.0 }, 180.0)
+            let pill = Style { w: .Px(56.0), h: .Px(30.0), main: .Center, cross: .Center, radius: th.round(30.0), bg: th.accent.dim(t), grain: th.grain.dim(t) }
+            ui.stack(Style { w: .Px(56.0), h: .Px(30.0) }) { mut ui =>
+                ui.stack(pill) { mut ui => ui.icon(s.icon, 24.0, th.muted.lerp(th.on_accent, t)) }
+                if s.count > 0 { ui.stack(Style { w: .Fill, h: .Fill, main: .End }) { mut ui => count_pill(mut ui, s.count, 1.5, th) } }
+            }
+            ui.text(s.label, TextStyle { size: th.text_size * 0.75, color: if on { th.text } else { th.muted }, bold: on, lines: 1 })
+        }
+    }
+}
+
+/// Tabs with a line under the current one. `send` turns the index of the tapped one into a message.
+@inline
+pub fn Ui.tabs<Msg>(mut ui: Ui<Msg>, labels: [str], at: u64, th: Theme, send: (u64) -> Msg) {
+    ui.column(Style { w: .Fill }) { mut ui =>
+        ui.row(Style { w: .Fill }) { mut ui =>
+            for i in 0..labels.len() { tab(mut ui, labels[i], i == at, th, send(i)) }
+        }
+        tab_line(mut ui, at, labels.len(), th)
+    }
+}
+
+priv fn tab<Msg>(mut ui: Ui<Msg>, label: str, on: bool, th: Theme, move msg: Msg) {
+    ui.meaning(Meaning { role: .Choice, on })
+    ui.tappable(Style { h: .Least(th.height), grow: 1.0, main: .Center, cross: .Center, radius: th.panel_radius * 0.6 }, move msg) { mut ui =>
+        ui.text(label, TextStyle { size: th.text_size * 0.9375, color: if on { th.accent } else { th.muted }, bold: on, lines: 1 })
+    }
+}
+
+/// The line slides to the current tab.
+priv fn tab_line<Msg>(mut ui: Ui<Msg>, at: u64, count: u64, th: Theme) {
+    ui.row(Style { w: .Fill, h: .Px(3.0), radius: th.round(3.0), bg: th.line }) { mut ui =>
+        let t = ui.animate("at", at.to_f32(), 200.0)
+        let rest = count.to_f32() - 1.0 - t
+        ui.box(Style { grow: std.f32.max(t, 0.0001) })
+        ui.box(Style { h: .Fill, grow: 1.0, radius: th.round(3.0), bg: th.accent })
+        ui.box(Style { grow: std.f32.max(rest, 0.0001) })
+    }
+}

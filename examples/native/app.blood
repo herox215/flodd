@@ -1,0 +1,108 @@
+/// Mail with a sidebar in which each option for a native feel is a switch, to compare the app with and without it.
+namespace native
+
+@derive(Copy, Eq, flodd.Keep) enum Route { Inbox, Letter(u64) }
+@derive(Copy, Eq, flodd.Keep) enum Wish { Bounce, SwipeBack, SystemFont, Accent, Compact, Glass, Dark }
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Open(u64), Back, Turn(Wish) }
+
+@derive(flodd.Keep)
+struct State {
+    routes: flodd.Routes<Route> = flodd.Routes.new<Route>(.Inbox)
+    /// The options that are on.
+    on: Vec<Wish> = [.Bounce, .SwipeBack, .Accent, .Compact, .Glass]
+}
+
+const OPTIONS: [(Wish, str, str); 7] = [
+    (.Bounce, "Bounce", "Lists give way at their ends")
+    (.SwipeBack, "Swipe back", "Two fingers, or one from the edge")
+    (.Accent, "System accent", "The colour chosen in the settings")
+    (.Compact, "Compact", "Smaller controls for a mouse")
+    (.Glass, "Glass", "The desktop shines through here")
+    (.SystemFont, "System font", "Differs from system to system")
+    (.Dark, "Dark", "The other theme, for a look at the glass")
+]
+const SENDERS: [str; 5] = ["Ada", "Grace", "Alan", "Hedy", "Linus"]
+const SUBJECTS: [str; 7] = ["Lunch on Friday?", "The new drafts", "Photos from the lake", "Your ticket", "Minutes of Monday", "A small question", "Welcome aboard"]
+
+fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
+    match m {
+        .Start => { }
+        .Open(i) => s.routes.push(.Letter(i))
+        .Back => { let _ = s.routes.pop() }
+        .Turn(o) => if s.has(o) { s.on.retain { x => x != o } } else { s.on.push(o) }
+    }
+}
+
+fn State.has(s: State, o: Wish) -> bool { s.on.contains(o) }
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    ui.bounce(s.has(.Bounce))
+    ui.swipe_back(s.has(.SwipeBack))
+    ui.system_font(s.has(.SystemFont))
+    let th = if s.has(.Dark) { flodd.Theme.dark() } else { flodd.Theme.light() }
+    if s.has(.Accent) { th = th.with_accent(ui.system_accent()) }
+    if s.has(.Compact) && ui.has_mouse() { th = th.compact() }
+    let wide = ui.window().w >= 640.0
+    ui.row(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+        if wide { sidebar(s, th, mut ui) }
+        ui.stack(flodd.Style { grow: 1.0, h: .Fill }) { mut ui =>
+            ui.screens(s.routes, th.page, .Back) { mut ui, route =>
+                match route {
+                    .Inbox => inbox(s, wide, th, mut ui)
+                    .Letter(i) => letter(i, th, mut ui)
+                }
+            }
+        }
+    }
+}
+
+priv fn sidebar(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let safe = ui.insets
+    let side = flodd.Style {
+        w: .Px(280.0 + safe.l), h: .Fill, gap: 2.0, pad: flodd.Insets { l: 14.0 + safe.l, t: 14.0 + safe.t, r: 14.0, b: 14.0 + safe.b }
+        bg: if s.has(.Glass) { ui.glass(th.surface) } else { th.surface }
+    }
+    ui.scroll(side) { mut ui => options(s, th, mut ui) }
+}
+
+priv fn options(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.heading("Native feel", flodd.TextStyle { size: th.text_size * 1.25, color: th.text, bold: true })
+    for (o, name, detail) in OPTIONS {
+        ui.row(flodd.Style { w: .Fill, h: .Least(th.height + 18.0), cross: .Center, gap: 10.0 }) { mut ui =>
+            ui.column(flodd.Style { grow: 1.0 }) { mut ui =>
+                ui.text(name, flodd.TextStyle { size: th.text_size, color: th.text })
+                ui.text(detail, flodd.TextStyle { size: th.text_size * 0.8, color: th.muted })
+            }
+            ui.label(name)
+            ui.switch(s.has(o), th, .Turn(o))
+        }
+    }
+}
+
+priv fn inbox(s: State, wide: bool, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.column(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.app_bar("Inbox", .None, th) { mut _ui => }
+        let edge = 12.0 + ui.insets.r
+        ui.scroll(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { l: edge, r: edge, b: 12.0 + ui.insets.b } }) { mut ui =>
+            if !wide { options(s, th, mut ui) }
+            for i in 0..40u64 {
+                ui.key(i)
+                ui.tile(flodd.Tile { title: SENDERS[i % 5].clone(), detail: SUBJECTS[i % 7].clone() }, th, .Open(i)) { mut _ui => }
+                ui.divider(th)
+            }
+        }
+    }
+}
+
+priv fn letter(i: u64, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.column(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.app_bar(SUBJECTS[i % 7], .Some(.Back), th) { mut _ui => }
+        ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 14.0, pad: flodd.Insets.all(20.0) }) { mut ui =>
+            ui.text("From ${SENDERS[i % 5]}", flodd.TextStyle { size: th.text_size, color: th.muted })
+            for _ in 0..12u64 {
+                ui.text("Swipe with two fingers to the right, or from the left edge with one, and the inbox comes back into sight before you let go. Pull this page beyond its end and it springs back.", flodd.TextStyle { size: th.text_size, color: th.text })
+            }
+            ui.button("Reply", th, .Back)
+        }
+    }
+}

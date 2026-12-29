@@ -1,0 +1,273 @@
+namespace flodd
+
+@derive(Eq)
+priv enum Ask { Hit(u64), Typed(str), Slid(f32), Open, Shut }
+
+priv struct Sheet { hits: Vec<u64> = [], text: str = "", level: f32 = 0.5, ask: bool = false, named: bool = true, rows: u64 = 100 }
+
+priv fn form_on(mut s: Sheet, move m: Ask, mut _w: Work<Ask>) {
+    match move m {
+        .Hit(n) => s.hits.push(n)
+        .Typed(t) => s.text = t
+        .Slid(v) => s.level = v
+        .Open => s.ask = true
+        .Shut => s.ask = false
+    }
+}
+
+priv fn sheet_of(s: Sheet, mut ui: Ui<Ask>) {
+    let th = Theme.light()
+    let small = TextStyle { size: 12.0 }
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+            ui.test_id("head")
+            ui.heading("Form", small)
+            ui.meaning(Meaning { role: .Hidden })
+            ui.text("Dark", small)
+            if s.named { ui.label("Dark mode") }
+            ui.switch(s.hits.len() % 2 == 1, th, .Hit(1))
+            ui.label("Size")
+            ui.slider(s.level, th) { v => Ask.Slid(v) }
+            ui.text_field(s.text, "Name", th) { t => Ask.Typed(t.clone()) }
+            // A card that opens something and holds a button of its own.
+            ui.test_id("card")
+            ui.tappable(Style { w: .Fill, h: .Px(44.0) }, .Open) { mut ui =>
+                ui.text("Open", small)
+                ui.column(Style { }) { mut ui => ui.text("now", small) }
+                ui.stack(Style { pad: Insets.all(2.0) }) { mut ui => ui.button("Other", th, .Hit(2)) }
+            }
+            ui.list(s.rows, 20.0, Style { w: .Fill, h: .Fill }) { mut ui, row =>
+                ui.tappable(Style { w: .Fill, h: .Fill }, .Hit(100 + row)) { mut ui => ui.text("row $row", small) }
+            }
+        }
+        ui.dialog(s.ask, th, .Shut) { mut ui =>
+            ui.text("Sure?", small)
+            ui.button("Yes", th, .Shut)
+        }
+    }
+}
+
+priv struct Reading { app: App<Sheet, Ask>, list: Semantics = Semantics { }, now: f64 = 0.0 }
+
+/// 300 x 332 leaves 100 pixels for the list, which are exactly 5 rows.
+priv fn reading(move s: Sheet) -> Reading needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let fonts = test_fonts()?
+    let line = fonts.regular.line_height(12.0)
+    let r = Reading { app: App.new<Sheet, Ask>(move s, move fonts, 300.0, 276.0 + line * 2.0) }
+    r.read()
+    r.read()
+    r
+}
+
+priv fn Reading.read(mut r: Reading) {
+    r.now += 1000.0
+    let _ = r.app.frame(r.now, sheet_of, form_on)
+    r.now += 1000.0
+    let _ = r.app.frame(r.now, sheet_of, form_on)
+    r.app.semantics(mut r.list)
+}
+
+priv fn Reading.ask(mut r: Reading, id: u64, act: Act) -> bool {
+    let done = r.app.event(.Act { id, act }, sheet_of, form_on)
+    r.read()
+    done
+}
+
+priv fn Reading.of(r: Reading, role: Role, name: str) -> Sense fails { std.NotFound } {
+    for s in r.list.items { if s.role == role && r.list.label(s) == name { return s.clone() } }
+    fail std.NotFound { }
+}
+
+test "controls have a role, a name and a state" {
+    provide { std.sys.Host } {
+        let r = reading(Sheet { text: "Ada" })?
+        assert r.list.unnamed == 0
+        assert r.of(.Heading, "Form")?.parent == NIL
+        assert r.of(.Switch, "Dark mode")?.taps && !r.of(.Switch, "Dark mode")?.on
+        assert r.of(.Slider, "Size")?.value == 0.5
+        let field = r.of(.Field, "Name")?
+        assert r.list.content(field) == "Ada" && !field.focused
+        // The hidden text is nowhere, not even under another role.
+        for s in r.list.items { assert r.list.label(s) != "Dark" }
+    }
+}
+
+test "a test id finds a widget and is not part of its name" {
+    provide { std.sys.Host } {
+        let r = reading(Sheet { })?
+        assert r.list.test_id(r.of(.Heading, "Form")?) == "head"
+        assert r.list.test_id(r.of(.Button, "Open, now")?) == "card"
+        assert r.list.test_id(r.of(.Button, "Other")?) == ""
+        assert r.of(.Heading, "Form")?.value == 12.0
+    }
+}
+
+priv fn linked(s: Sheet, mut ui: Ui<Ask>) {
+    let words = Rich.new()
+    words.add("Read ", TextStyle { })
+    words.link_to("the rules", TextStyle { }, 1, "https://example.org/rules")
+    ui.column(Style { }) { mut ui =>
+        ui.rich(words, TextStyle { }, Style { }) { id => Ask.Hit(id) }
+        if s.named { ui.url("https://example.org") }
+        ui.tappable(Style { }, .Hit(2)) { mut ui => ui.text("Site", TextStyle { }) }
+    }
+}
+
+test "a link tells its address and still sends its message" {
+    provide { std.sys.Host } {
+        let app = App.new<Sheet, Ask>(Sheet { }, test_fonts()?, 300.0, 200.0)
+        let list = Semantics { }
+        for t in 1..4 { let _ = app.frame(t.to_f64() * 1000.0, linked, form_on) }
+        app.semantics(mut list)
+        let links: Vec<Sense> = []
+        for s in list.items { if s.role is .Link { links.push(s.clone()) } }
+        assert links.len() == 2
+        assert list.label(links[0]) == "the rules" && list.content(links[0]) == "https://example.org/rules"
+        assert list.label(links[1]) == "Site" && list.content(links[1]) == "https://example.org"
+        assert app.event(.Act { id: links[0].id, act: .Tap }, linked, form_on)
+        // Without an address it is a button again.
+        app.state.named = false
+        app.refresh()
+        let f = app.frame(5000.0, linked, form_on)
+        assert f.reworded && app.state.hits == [1]
+        app.semantics(mut list)
+        assert list.items[list.items.len() - 1].role == .Button
+    }
+}
+
+test "a control inside a control stands next to it" {
+    provide { std.sys.Host } {
+        let r = reading(Sheet { })?
+        let card = r.of(.Button, "Open, now")?
+        let inner = r.of(.Button, "Other")?
+        assert inner.parent == card.parent
+        let n = r.app.ui.tree.find(inner.id)
+        let (x, y) = r.app.ui.tree.origin(n)
+        assert inner.rect.x == x && inner.rect.y == y
+    }
+}
+
+test "a control without a name is counted" {
+    provide { std.sys.Host } {
+        let r = reading(Sheet { named: false })?
+        assert r.list.unnamed == 1
+        r.app.state.named = true
+        r.app.refresh()
+        r.now += 1000.0
+        // A new name draws nothing, but the host must read the list again.
+        let f = r.app.frame(r.now, sheet_of, form_on)
+        assert f.reworded && !f.changed
+        r.read()
+        assert r.list.unnamed == 0
+    }
+}
+
+test "a list tells its rows and keeps one ready beyond each edge" {
+    provide { std.sys.Host } {
+        let r = reading(Sheet { })?
+        let list = r.of(.List, "")?
+        assert list.row == 100 && list.value == 0.0 && list.reach == 1900.0
+        let last = r.of(.Button, "row 5")?
+        let row = r.list.items[last.parent.to_u64()]
+        assert row.role == .Row && row.row == 5 && row.away
+        assert r.list.items[row.parent.to_u64()].id == list.id
+        // Moving on to it brings the next one.
+        assert r.ask(last.id, .Show)
+        assert !r.of(.Button, "row 5")?.away
+        assert r.of(.Button, "row 6")?.away
+        assert r.of(.Button, "row 0")?.away
+        assert r.ask(list.id, .Scroll(1.0e9))
+        assert r.of(.List, "")?.value == 1900.0
+        assert r.of(.Button, "row 99")?.taps
+    }
+}
+
+test "a reader taps, sets and types" {
+    provide { std.sys.Host } {
+        let r = reading(Sheet { text: "Ada" })?
+        assert r.ask(r.of(.Switch, "Dark mode")?.id, .Tap)
+        assert r.app.state.hits == [1]
+        assert r.of(.Switch, "Dark mode")?.on
+        assert r.ask(r.of(.Slider, "Size")?.id, .Set(0.75))
+        assert r.app.state.level == 0.75 && r.of(.Slider, "Size")?.value == 0.75
+        let field = r.of(.Field, "Name")?.id
+        assert r.ask(field, .Focus)
+        assert r.of(.Field, "Name")?.focused
+        let _ = r.app.event(.Text("!"), sheet_of, form_on)
+        assert r.app.state.text == "Ada!"
+        // What an element cannot do is refused.
+        assert !r.ask(field, .Tap) && !r.ask(field, .Set(1.0)) && !r.ask(field, .Scroll(5.0))
+        assert !r.ask(r.of(.Heading, "Form")?.id, .Focus)
+        assert !r.ask(12345, .Tap)
+    }
+}
+
+test "an open dialog hides the screen below it" {
+    provide { std.sys.Host } {
+        let r = reading(Sheet { })?
+        let below = r.of(.Switch, "Dark mode")?.id
+        assert r.ask(r.of(.Button, "Open, now")?.id, .Tap)
+        assert r.list.items[0].role == .Dialog && r.list.label(r.list.items[0]) == "Sure?"
+        assert !r.list.items[0].taps
+        assert r.list.items.len() == 3
+        assert !r.ask(below, .Tap)
+        assert r.ask(r.of(.Button, "Yes")?.id, .Tap)
+        assert r.of(.Switch, "Dark mode")?.id == below
+    }
+}
+
+test "without a reader nothing is prepared, and reading again allocates nothing" {
+    provide { std.sys.Host } {
+        let app = App.new<Sheet, Ask>(Sheet { }, test_fonts()?, 300.0, 330.0)
+        let _ = app.frame(0.0, sheet_of, form_on)
+        // The first build does not know the list's height yet and makes too many rows.
+        app.refresh()
+        let _ = app.frame(1.0, sheet_of, form_on)
+        let shown = app.ui.tree.live()
+        let list = Semantics { }
+        app.semantics(mut list)
+        let _ = app.frame(2.0, sheet_of, form_on)
+        // One row more, which is three elements.
+        assert app.ui.tree.live() == shown + 3
+        let r = reading(Sheet { })?
+        let before = std.perf.heap_allocs()
+        for _ in 0..20u64 { r.app.semantics(mut r.list) }
+        assert std.perf.heap_allocs() == before
+    }
+}
+
+test "a label for a closed dialog does not reach the next widget" {
+    provide { std.sys.Host } {
+        let app = App.new<Sheet, Ask>(Sheet { }, test_fonts()?, 300.0, 330.0)
+        let _ = app.frame(0.0, labelled, form_on)
+        let list = Semantics { }
+        app.semantics(mut list)
+        assert list.items.len() == 1 && list.label(list.items[0]) == "after"
+    }
+}
+
+priv fn labelled(s: Sheet, mut ui: Ui<Ask>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.label("the dialog")
+        ui.dialog(s.ask, Theme.light(), .Shut) { mut ui => ui.text("in it", TextStyle { }) }
+        ui.text("after", TextStyle { })
+    }
+}
+
+test "a field with several lines says so" {
+    provide { std.sys.Host } {
+        let app = App.new<Sheet, Ask>(Sheet { text: "a\nb" }, test_fonts()?, 300.0, 200.0)
+        let _ = app.frame(0.0, notes, form_on)
+        let list = Semantics { }
+        app.semantics(mut list)
+        assert list.items.len() == 1 && list.items[0].role == .Field && list.items[0].lines
+        assert list.label(list.items[0]) == "Note" && list.content(list.items[0]) == "a\nb"
+        assert app.event(.Act { id: list.items[0].id, act: .Focus }, notes, form_on)
+        let _ = app.event(.Text("c"), notes, form_on)
+        assert app.state.text == "a\nbc"
+    }
+}
+
+priv fn notes(s: Sheet, mut ui: Ui<Ask>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui => ui.text_area(s.text, "Note", Theme.light(), 2, 4) { t => Ask.Typed(t.clone()) } }
+}

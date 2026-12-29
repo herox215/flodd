@@ -1,0 +1,245 @@
+/// Finds a QR code by its three corner marks and lays a grid over it.
+namespace flodd.scan
+
+/// The middle of what may be a corner mark, the width of its modules, and how many rows found it.
+@derive(Copy)
+priv struct Mark { at: Point, module: f32, rows: f32 }
+
+/// Marks that are tried at most. A text can look like many.
+const MARKS: u64 = 12
+/// Triples of marks that are tried.
+const TRIES: u64 = 8
+
+fn find(page: Page) -> Option<Vec<u8>> {
+    let marks = marks_of(page)
+    marks.sort_by { (a: Mark, b: Mark) -> std.Ordering => b.rows.to_u32().cmp(a.rows.to_u32()) }
+    marks.truncate(MARKS)
+    let corners: Vec<Corners> = []
+    let n = marks.len()
+    for i in 0..n { for j in i + 1..n { for k in j + 1..n { if Corners.of(marks[i], marks[j], marks[k]) is .Some(c) { corners.push(c) } } } }
+    corners.sort_by { (a: Corners, b: Corners) -> std.Ordering => a.fault.cmp(b.fault) }
+    for i in 0..std.num.min(corners.len(), TRIES) { if corners[i].read(page) is .Some(text) { return .Some(text) } }
+    .None
+}
+
+/// Whether five runs are dark, light, dark, light and dark with 1, 1, 3, 1 and 1 modules.
+priv fn is_mark(runs: [i32; 5]) -> bool {
+    let sum = runs[0] + runs[1] + runs[2] + runs[3] + runs[4]
+    if sum < 7 { return false }
+    for i in 0..5u64 {
+        let modules = if i == 2 { 3i32 } else { 1 }
+        // Up to half a module more or less for each.
+        if size(runs[i] * 7 - sum * modules) * 2 >= sum * modules { return false }
+    }
+    true
+}
+
+priv fn marks_of(page: Page) -> Vec<Mark> {
+    let marks: Vec<Mark> = []
+    let y = 1i32
+    while y < page.h {
+        let runs: [i32; 5] = [0; 5]
+        let was = false
+        for x in 0..page.w + 1 {
+            let dark = page.dark(x, y)
+            if dark == was { runs[4] += 1; continue }
+            if was && is_mark(runs) { add_mark(page, mut marks, x - runs[4] - runs[3] - (runs[2] + 1) / 2, y) }
+            runs = [runs[1], runs[2], runs[3], runs[4], 1]
+            was = dark
+        }
+        y += 2
+    }
+    marks
+}
+
+/// Keeps it only when the column and then the row through its middle look the same.
+priv fn add_mark(page: Page, mut marks: Vec<Mark>, x: i32, seen: i32) {
+    let .Some((down, tall)) = middle(page, x, seen, 0, 1) else { return }
+    let y = seen + std.f32.round(down).to_i32()
+    let .Some((right, wide)) = middle(page, x, y, 1, 0) else { return }
+    if std.num.max(tall, wide) > 2 * std.num.min(tall, wide) { return }
+    let new = Mark { at: Point { x: x.to_f32() + right + 0.5, y: y.to_f32() + 0.5 }, module: (tall + wide).to_f32() / 14.0, rows: 1.0 }
+    for m in mut marks {
+        if m.at.to(new.at).length() < 2.0 * m.module {
+            let part = 1.0 / (m.rows + 1.0)
+            m = Mark { at: m.at.plus(m.at.to(new.at), part), module: m.module + (new.module - m.module) * part, rows: m.rows + 1.0 }
+            return
+        }
+    }
+    marks.push(new)
+}
+
+/// How far the middle of the mark around a pixel is away along a line, and the length of the whole mark.
+priv fn middle(page: Page, x: i32, y: i32, dx: i32, dy: i32) -> Option<(f32, i32)> {
+    if !page.dark(x, y) { return .None }
+    let runs: [i32; 5] = [0; 5]
+    let ends: [i32; 2] = [0; 2]
+    for side in 0..2u64 {
+        let way = if side == 0 { -1i32 } else { 1 }
+        let step = 1i32
+        for ring in 0..3u64 {
+            let place = if side == 0 { 2 - ring } else { 2 + ring }
+            while page.dark(x + dx * way * step, y + dy * way * step) == (ring != 1) {
+                step += 1
+                runs[place] += 1
+                if step > page.w + page.h { return .None }
+            }
+            if ring == 0 { ends[side] = step - 1 }
+        }
+    }
+    runs[2] += 1
+    if !is_mark(runs) { return .None }
+    .Some(((ends[1] - ends[0]).to_f32() / 2.0, runs[0] + runs[1] + runs[2] + runs[3] + runs[4]))
+}
+
+/// Three marks that may belong together: the top left one, its right and its lower neighbour.
+@derive(Copy)
+priv struct Corners { top: Point, right: Point, low: Point, fault: u32 }
+
+/// `.None` when they are far from two equal sides with a right angle.
+priv fn Corners.of(a: Mark, b: Mark, c: Mark) -> Option<Corners> {
+    let ab = a.at.to(b.at).length()
+    let bc = b.at.to(c.at).length()
+    let ca = c.at.to(a.at).length()
+    // The top left one lies across from the longest side.
+    let (top, one, two) = if bc >= ab && bc >= ca { (a, b, c) } else if ca >= ab { (b, c, a) } else { (c, a, b) }
+    let p = top.at.to(one.at)
+    let q = top.at.to(two.at)
+    let (lp, lq) = (p.length(), q.length())
+    let small = std.f32.min(a.module, std.f32.min(b.module, c.module))
+    let large = std.f32.max(a.module, std.f32.max(b.module, c.module))
+    // The smallest code has 14 modules between two marks.
+    if std.f32.min(lp, lq) < 10.0 * small || large > 2.0 * small { return .None }
+    let skew = (p.x * q.x + p.y * q.y).abs() / (lp * lq)
+    let uneven = (lp - lq).abs() / std.f32.max(lp, lq)
+    if skew > 0.5 || uneven > 0.4 { return .None }
+    let clockwise = p.x * q.y - p.y * q.x > 0.0
+    let (right, low) = if clockwise { (one.at, two.at) } else { (two.at, one.at) }
+    .Some(Corners { top: top.at, right, low, fault: ((skew + uneven + (large - small) / large) * 1000.0).to_u32() })
+}
+
+/// How far the outer edge of the mark around `from` is away on the way to `to`, as a part of that way. It is 3.5 modules.
+priv fn edge(page: Page, from: Point, to: Point) -> f32 {
+    let way = from.to(to)
+    let step = 0.25 / way.length()
+    let at = 0.0f32
+    for ring in 0..3u32 { while at < 1.0 && page.dark_at(from.plus(way, at)) == (ring != 1) { at += step } }
+    at
+}
+
+/// The number of modules between two marks.
+priv fn modules(page: Page, a: Point, b: Point) -> f32 {
+    let back = Point { x: 2.0 * a.x - b.x, y: 2.0 * a.y - b.y }
+    let on = Point { x: 2.0 * b.x - a.x, y: 2.0 * b.y - a.y }
+    14.0 / (edge(page, a, b) + edge(page, a, back) + edge(page, b, a) + edge(page, b, on))
+}
+
+/// Two points on the outer edge of the mark at `from` that lies in the direction `out`, near its ends in the direction `along`.
+priv fn side_of(page: Page, from: Point, along: Point, out: Point) -> (Point, Point) {
+    let ends = [from, from]
+    for i in 0..2u64 {
+        let way = if i == 0 { along } else { Point { x: -along.x, y: -along.y } }
+        // In the middle of the dark ring, which is one module wide.
+        let at = from.plus(way, edge(page, from, from.plus(way, 1.0)) * 6.0 / 7.0)
+        let step = 0.25 / out.length()
+        let far = 0.0f32
+        while far < 1.0 && page.dark_at(at.plus(out, far)) { far += step }
+        ends[i] = at.plus(out, far)
+    }
+    (ends[0], ends[1])
+}
+
+/// Where the edges on the right of one mark and below the other meet, which is the fourth corner of the code.
+priv fn Corners.last(c: Corners, page: Page) -> Option<Point> {
+    let across = c.top.to(c.right)
+    let down = c.top.to(c.low)
+    let (a, b) = side_of(page, c.right, down, across)
+    let (d, e) = side_of(page, c.low, across, down)
+    let p = a.to(b)
+    let q = d.to(e)
+    let r = a.to(d)
+    let det = p.x * q.y - p.y * q.x
+    if det.abs() < 1.0 { return .None }
+    .Some(a.plus(p, (r.x * q.y - r.y * q.x) / det))
+}
+
+priv fn Corners.read(c: Corners, page: Page) -> Option<Vec<u8>> {
+    let last = c.last(page)?
+    // A code of version v has 17 + 4 v modules on a side, and the middles of its marks are 7 less apart.
+    let guess = std.f32.round(((modules(page, c.top, c.right) + modules(page, c.top, c.low)) / 2.0 - 10.0) / 4.0).to_i32()
+    for off in [0i32, -1, 1, -2, 2] {
+        let version = guess + off
+        if version < 1 || version > 40 { continue }
+        if Grid.lay(page, c, last, version).text() is .Some(text) { return .Some(text) }
+    }
+    .None
+}
+
+/// The modules of a code, row by row.
+struct Grid { version: i32, side: i32, dots: Vec<bool> }
+
+priv fn Grid.lay(page: Page, c: Corners, last: Point, version: i32) -> Grid {
+    let side = 17 + 4 * version
+    let apart = (side - 7).to_f32()
+    let warp = Warp.new(c.top, c.right, last, c.low, 1.0 + 3.5 / apart)
+    // The small mark near the fourth corner is more exact, if there is one.
+    if version > 1 {
+        let far = 1.0 - 3.0 / apart
+        let near = warp.at(far, far)
+        let a = near.to(warp.at(far + 1.0 / apart, far))
+        let d = near.to(warp.at(far, far + 1.0 / apart))
+        if small_mark(page, near, a, d, 3.0 + apart / 20.0) is .Some(at) { warp = Warp.new(c.top, c.right, at, c.low, far) }
+    }
+    let dots: Vec<bool> = Vec.with_capacity((side * side).to_u64())
+    for y in 0..side { for x in 0..side { dots.push(page.dark_at(warp.at((x - 3).to_f32() / apart, (y - 3).to_f32() / apart))) } }
+    Grid { version, side, dots }
+}
+
+/// The middle of the best 5 by 5 modules with a dark edge and a dark middle, up to `reach` modules away from `near`.
+/// `a` and `d` lead one module to the right and down.
+priv fn small_mark(page: Page, near: Point, a: Point, d: Point, reach: f32) -> Option<Point> {
+    let best = 22u32
+    let sum = Point { x: 0.0, y: 0.0 }
+    let count = 0.0f32
+    let steps = (reach * 3.0).to_i32()
+    for j in -steps..steps + 1 {
+        for i in -steps..steps + 1 {
+            let at = near.plus(a, i.to_f32() / 3.0).plus(d, j.to_f32() / 3.0)
+            let hits = 0u32
+            for v in -2..3i32 {
+                for u in -2..3i32 {
+                    let ring = std.num.max(size(u), size(v))
+                    if page.dark_at(at.plus(a, u.to_f32()).plus(d, v.to_f32())) == (ring != 1) { hits += 1 }
+                }
+            }
+            if hits < best { continue }
+            // Several places next to each other fit as well, and the middle of them is the best.
+            let mean = Point { x: sum.x / std.f32.max(count, 1.0), y: sum.y / std.f32.max(count, 1.0) }
+            if hits > best || count == 0.0 { best = hits; sum = at; count = 1.0 }
+            else if mean.to(at).length() < 1.5 * a.length() { sum = sum.plus(at, 1.0); count += 1.0 }
+            else if near.to(at).length() < near.to(mean).length() { sum = at; count = 1.0 }
+        }
+    }
+    if count == 0.0 { .None } else { .Some(Point { x: sum.x / count, y: sum.y / count }) }
+}
+
+/// Leads from the unit square to four points of the picture, as a camera sees a flat square from the side.
+@derive(Copy)
+priv struct Warp { from: Point, u: Point, v: Point, gu: f32, gv: f32 }
+
+/// The corners (0, 0), (1, 0), (`far`, `far`) and (0, 1).
+priv fn Warp.new(o: Point, r: Point, f: Point, l: Point, far: f32) -> Warp {
+    // f (1 + far gu + far gv) = o + far (r (1 + gu) - o) + far (l (1 + gv) - o), for x and y: two equations for gu and gv.
+    let a = Point { x: far * (f.x - r.x), y: far * (f.y - r.y) }
+    let b = Point { x: far * (f.x - l.x), y: far * (f.y - l.y) }
+    let e = Point { x: o.x + far * (r.x + l.x - 2.0 * o.x) - f.x, y: o.y + far * (r.y + l.y - 2.0 * o.y) - f.y }
+    let det = a.x * b.y - a.y * b.x
+    let (gu, gv) = if det.abs() < 0.001 { (0.0f32, 0.0f32) } else { ((e.x * b.y - e.y * b.x) / det, (a.x * e.y - a.y * e.x) / det) }
+    Warp { from: o, u: o.to(r).plus(r, gu), v: o.to(l).plus(l, gv), gu, gv }
+}
+
+priv fn Warp.at(w: Warp, u: f32, v: f32) -> Point {
+    let far = 1.0 + w.gu * u + w.gv * v
+    let p = w.from.plus(w.u, u).plus(w.v, v)
+    Point { x: p.x / far, y: p.y / far }
+}

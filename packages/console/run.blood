@@ -1,0 +1,137 @@
+/// The loop of an app in a terminal: input goes in, orders are carried out, and a frame comes out when
+/// something changed. It sleeps while nothing happens.
+namespace console
+
+/// Milliseconds between two frames of a movement, and between two looks at a running request.
+priv const FRAME: u64 = 33
+
+/// Milliseconds between two looks for a new version, in a development build.
+priv const LOOK: u64 = 20
+
+/// Rows that a notch of the wheel or an arrow key moves.
+priv const NOTCH: f32 = 3.0
+
+/// The keyboard's place among the controls: the element, and where it was last seen.
+@derive(Copy)
+struct Ring { id: u64 = 0, rect: flodd.Rect = flodd.Rect { } }
+
+/// What the loop keeps besides the app.
+struct Desk {
+    ring: Ring = Ring { }
+    sense: flodd.Semantics = flodd.Semantics { }
+    /// The mouse, in points.
+    x: f32 = -1.0
+    y: f32 = -1.0
+    /// Its button is down.
+    held: bool = false
+    now: f64 = 0.0
+    /// What the app copied last, for a system without a clipboard to read.
+    clip: str = ""
+    /// Bits of the last event.
+    bits: u32 = 0
+    quit: bool = false
+    /// What [[Changes]] said last.
+    trouble: str = ""
+}
+
+/// Shows an app until the person leaves it, and answers the exit code.
+pub fn run<S, Msg: std.Storable + std.Clone>(name: str, mut host: flodd.embed.Host<S, Msg>, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts) -> u8 needs { Changes, std.sys.Clock, Databases, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let tty = terminal.Host.open()
+    if !tty.is_tty() {
+        let _ = terminal.Host.close(move tty)
+        std.sys.Stdio.eprintln("$name needs a terminal")
+        return 2
+    }
+    let caps = terminal.caps_from_env()
+    let size = tty.size()
+    let screen = terminal.Screen.from_caps(caps, .Dark, size.ws_col, size.ws_row)
+    let painter = Painter.new()
+    fit(mut painter, screen, mut host, view, on, parts)
+    let desk = Desk { }
+    let jobs = Jobs.new(name)
+    let start = tty.now()
+    let drawn: u64 = 0
+    let got: [u8; 4096] = [0; 4096]
+    let none: Vec<u32> = []
+    let nowhere: Vec<i32> = []
+    let code: u8 = 0
+    // The request that waits for its answer, and what `drive` said to it.
+    let asked: Option<(u32, u32)> = .None
+    loop {
+        desk.now = (tty.now() - start).to_f64() / 1.0e6
+        jobs.run(mut host, mut tty, caps.mux, desk.now, on, parts)
+        if Changes.watched() {
+            if Changes.ready() { code = RENEWED; break }
+            let trouble = Changes.trouble()
+            if trouble != desk.trouble { desk.trouble = trouble; desk.bits |= NEW_RING }
+            if asked is .None && Changes.asked() is .Some((number, ask)) { asked = .Some((number, host.drive(ask, desk.now, view, on, parts))) }
+        }
+        let f = host.frame(desk.now, mut none, mut nowhere, view, on, parts)
+        // A frame can order something, such as the picture it lacks.
+        jobs.run(mut host, mut tty, caps.mux, desk.now, on, parts)
+        if Changes.watched() && f & flodd.embed.AGAIN == 0 && asked is .Some((number, bits)) {
+            if Changes.answer(number, host.seen(bits, std.u64.MAX, parts)) { asked = .None }
+        }
+        let changed = f & flodd.embed.CHANGED != 0
+        if desk.ring.id != 0 && (changed || f & flodd.embed.REWORDED != 0) {
+            let old = desk.ring.rect
+            desk.find(mut host, parts)
+            if desk.ring.rect != old { changed = true }
+        }
+        if changed || drawn == 0 || desk.bits & NEW_RING != 0 {
+            desk.bits = 0
+            let caret = if f & flodd.embed.KEYBOARD != 0 { host.app.caret_rect(parts) } else { flodd.Rect { } }
+            painter.draw(mut host.canvas, mut host.app.list, host.app.fonts, caret, desk.ring.rect, mut screen.grid, parts)
+            if Changes.watched() { cover(mut screen.grid, desk.trouble, painter.cols, painter.rows) }
+            drawn += 1
+            if parts.pictures && host.decode_waiting() { continue }
+            if !desk.held && desk.x >= 0.0 { desk.bits |= host.event(flodd.embed.HOVER, 0, desk.x, desk.y, 0.0, desk.now, view, on, parts) }
+        }
+        let bytes = screen.present(drawn)
+        if !tty.show(mut screen, bytes) { code = 1; break }
+        let wait: u64 = 0
+        let due: Option<f64> = if f & flodd.embed.ANIMATING != 0 || desk.bits & flodd.embed.USED != 0 { .Some(desk.now + FRAME.to_f64()) } else { jobs.due(desk.now) }
+        if due is .Some(t) { wait = start + (t * 1.0e6).to_u64() }
+        if Changes.watched() {
+            let look = tty.now() + LOOK * 1000000
+            if wait == 0 || look < wait { wait = look }
+        }
+        desk.bits = 0
+        let n = tty.read(screen.wait_deadline(wait), mut got)
+        if n < 0 { break }
+        screen.keys_from_host(tty)
+        desk.now = (tty.now() - start).to_f64() / 1.0e6
+        loop {
+            let e = screen.read_event(got[0..n.to_u64()])
+            if e is .None { break }
+            if e is .Resize { .. } {
+                fit(mut painter, screen, mut host, view, on, parts)
+                drawn = 0
+                continue
+            }
+            if e is .Paste { span } {
+                let text = flodd.text_from(screen.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()])
+                let _ = host.app.event(.Text(text), view, on, parts)
+                continue
+            }
+            desk.take(e, mut host, view, on, parts)
+            let used = desk.bits
+            if used & flodd.embed.COPY != 0 {
+                desk.clip = host.app.copied.clone() ?? ""
+                copy(desk.clip, mut tty, caps.mux)
+            }
+            if used & flodd.embed.PASTE != 0 { let _ = host.app.event(.Text(pasted(desk.clip)), view, on, parts) }
+        }
+        if desk.quit { break }
+    }
+    Jobs.stop(move jobs)
+    let _ = terminal.Host.close(move tty)
+    code
+}
+
+/// The app gets the size of the terminal, in points.
+priv fn fit<S, Msg: std.Storable + std.Clone>(mut p: Painter, screen: terminal.Screen, mut host: flodd.embed.Host<S, Msg>, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts) {
+    let (cols, rows) = (screen.cols.to_u64(), screen.rows.to_u64())
+    p.fit(cols, rows)
+    let _ = host.event(flodd.embed.RESIZE, 0, cols.to_f32() * flodd.CELL_W, rows.to_f32() * flodd.CELL_H, dot_scale(), 0.0, view, on, parts)
+}

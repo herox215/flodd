@@ -1,0 +1,340 @@
+/// GPU backend, the part all platforms share: turns a display list into one instance per box or
+/// glyph and keeps the glyph atlas. What remains for a platform is a single instanced draw call
+/// (see `platform/gpu` and `examples/tasks/web/screen.js`), split where another picture's texture
+/// is needed.
+///
+/// Clips are applied here by cutting the quads, so the whole frame needs one pipeline state.
+namespace flodd.gpu
+
+/// Words per instance, all little-endian:
+/// 0, 1  the pixels to draw as four `u16`: left, top, right, bottom
+/// 2, 3  a box: its uncut edges as four `i16`; a glyph: the atlas column and row of the first pixel
+///       a picture or grain: like a box
+/// 4, 5  fill and border colour, RGBA bytes with straight alpha; of a picture only the first alpha counts
+/// 6     corner radius in pixels, `f32`
+/// 7     border width in pixels as `u16`, then as `u16` 0 for a box, 1 for a glyph or an icon, 2 for
+///       a picture cut to cover its box, 3 for one stretched to it, 4 for grain and 5 for
+///       flooded grain, whose first half is the pixels per grain, and 6 for a coloured glyph such as an emoji.
+///       Each of its pixels takes four bytes of the atlas in a row, premultiplied RGBA, and of the
+///       colours only the first alpha counts. 7 is a turned part of the page: words 2 and 3 are its middle
+///       in half pixels and what a step to the right and a step down on the screen are across its
+///       texture, in 4096ths; word 5 is the same down the texture, as two big-endian numbers plus 32768.
+///       8 and 9 are icons that fade from the first colour to the second. 8 does so along a line: word 6 is how
+///       far it is at the upper left corner, 0 to 1, and word 3 how much further it gets along the upper and along the left
+///       side, as two `i16`, 32767 being the first half of this word. 9 does so around a point: word 3 is
+///       that point from the upper left corner in half pixels, and word 6 is 1 by the radius
+pub const WORDS: u64 = 8
+
+const GLYPH: u32 = 1 << 16
+const COVERING: u32 = 2 << 16
+const STRETCHED: u32 = 3 << 16
+const GRAIN: u32 = 4 << 16
+const COLORED: u32 = 6 << 16
+const FLOODED: u32 = 5 << 16
+pub const LEAF: u32 = 7 << 16
+pub const FADE: u32 = 8 << 16
+pub const ROUND: u32 = 9 << 16
+
+/// What [[Batch.steps]] asks for, four words each, in this order:
+/// `DROP`, texture, 0, 0: free this texture.
+pub const DROP: u32 = 0
+/// `LOAD`, texture, width, height: fill this texture with the RGBA pixels of [[Batch.load]] before
+/// this frame. They are premultiplied. The texture may have had another size before.
+pub const LOAD: u32 = 1
+/// `BIND`, texture, instance, 0: use this texture from that instance on.
+pub const BIND: u32 = 2
+pub const STEP_WORDS: u64 = 4
+
+/// Instances from `first` on that need the texture `place`.
+@derive(Copy)
+struct Run { place: u64, first: u64 }
+
+/// What the host has to do before it draws.
+@derive(Copy, Eq, Show)
+pub enum Need { Nothing, MoreBoxes, LargerAtlas }
+
+/// `count` instances were needed. Atlas rows `from` to `to` changed and must be uploaded; when
+/// `from` is 0 they hold every glyph in use.
+@derive(Copy, Eq, Show)
+pub struct Built { need: Need = .Nothing, count: u64 = 0, from: u32 = 0, to: u32 = 0 }
+
+/// A glyph in the atlas.
+@derive(Copy)
+struct Slot { u: u32, v: u32, shape: flodd.coverage.Shape }
+
+/// The atlas is filled in shelves: left to right, then a new shelf below the tallest glyph.
+pub struct Batch {
+    priv glyphs: flodd.Table<Slot> = flodd.Table.new()
+    priv pen: flodd.coverage.Rasterizer = flodd.coverage.Rasterizer.new()
+    priv side: u32 = 0
+    priv x: u32 = 0
+    priv y: u32 = 0
+    priv shelf: u32 = 0
+    /// Rows written since the host last got a complete answer.
+    priv from: u32 = 0
+    priv to: u32 = 0
+    priv full: bool = false
+    priv count: u64 = 0
+    /// Its places are the numbers of the textures.
+    pictures: flodd.shelf.Shelf = flodd.shelf.Shelf.new()
+    priv runs: Vec<Run> = []
+}
+
+pub fn Batch.new() -> Batch { Batch { } }
+
+/// Writes the frame. The host owns `boxes` and `atlas` (`side` times `side` coverage bytes) and
+/// keeps the atlas between calls; `fresh` says that it is a new one and that there are no textures
+/// of pictures. On any other answer than `Need.Nothing` the host enlarges that buffer and calls
+/// again. An atlas with another `side` is filled anew, and the textures stay.
+pub fn Batch.build(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, view: flodd.Box2, scale: f32, mut boxes: [u32], mut atlas: [u8], side: u32, fresh: bool, parts: flodd.Parts = flodd.Parts { }) -> Built {
+    if atlas.len() < side.to_u64() * side.to_u64() { return Built { need: .LargerAtlas } }
+    if fresh || side != b.side { b.side = side; b.forget() }
+    if fresh { b.pictures = flodd.shelf.Shelf.new() }
+    b.pictures.frame += 1
+    b.pass(list, fonts, view, scale, mut boxes, mut atlas, parts)
+    if b.full {
+        // Glyphs of earlier frames may fill the atlas, so start over with this frame's alone.
+        b.forget()
+        b.pass(list, fonts, view, scale, mut boxes, mut atlas, parts)
+        if b.full { return Built { need: .LargerAtlas, count: b.count } }
+    }
+    if b.count * WORDS > boxes.len() { return Built { need: .MoreBoxes, count: b.count } }
+    let done = Built { count: b.count, from: b.from, to: b.to }
+    b.from = b.y
+    b.to = b.y
+    done
+}
+
+/// Writes what to do with textures for the last built frame and answers the number of words; when
+/// `out` is shorter, nothing is written and the host calls again.
+pub fn Batch.steps(mut b: Batch, mut out: [u32]) -> u64 {
+    let count = b.runs.len()
+    for p in b.pictures.places { if p.state is .Gone | .Here { count += 1 } }
+    if count * STEP_WORDS > out.len() { return count * STEP_WORDS }
+    let at: u64 = 0
+    for i in 0..b.pictures.places.len() {
+        if !(b.pictures.places[i].state is .Gone) { continue }
+        b.pictures.places[i].state = .Empty
+        step(mut out, mut at, DROP, i, 0, 0)
+    }
+    for i in 0..b.pictures.places.len() {
+        let p = b.pictures.places[i]
+        if p.state is .Here { step(mut out, mut at, LOAD, i, p.w, p.h) }
+    }
+    for r in b.runs { step(mut out, mut at, BIND, r.place, r.first.to_u32(), 0) }
+    at
+}
+
+priv fn step(mut out: [u32], mut at: u64, op: u32, place: u64, a: u32, c: u32) {
+    out[at] = op
+    out[at + 1] = place.to_u32()
+    out[at + 2] = a
+    out[at + 3] = c
+    at += STEP_WORDS
+}
+
+/// The pixels for a `LOAD` step, handed over once. Answers false when `out` has another size than
+/// the step said.
+pub fn Batch.load(mut b: Batch, texture: u64, mut out: [u32]) -> bool {
+    if texture >= b.pictures.places.len() || !(b.pictures.places[texture].state is .Here) { return false }
+    if out.len() != b.pictures.places[texture].px.len() { return false }
+    let px = std.mem.take(mut b.pictures.places[texture].px)
+    b.pictures.places[texture].state = .Loaded
+    let _ = std.slice.copy_from(mut out, px)
+    true
+}
+
+priv fn Batch.forget(mut b: Batch) {
+    b.glyphs = flodd.Table.new()
+    b.x = 0; b.y = 0; b.shelf = 0
+    b.from = 0; b.to = 0
+    b.full = false
+}
+
+priv fn Batch.pass(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, view: flodd.Box2, scale: f32, mut boxes: [u32], mut atlas: [u8], parts: flodd.Parts) {
+    b.count = 0
+    b.runs.clear()
+    let clip = view
+    for cmd in list.cmds {
+        match cmd {
+            .Clip { rect } => clip = rect.outer(scale).cut(view)
+            .Fill { rect, color, radius, border, border_color } => {
+                let edged = border > 0.0 && border_color.a > 0
+                if color.a == 0 && !edged { continue }
+                let box = rect.snap(scale)
+                let seen = box.cut(clip)
+                if seen.is_empty() { continue }
+                let width = if edged { flodd.border_px(border, scale).to_u32() } else { 0 }
+                let r = box.fit_radius(radius * scale)
+                b.push(mut boxes, seen, pair(near(box.x0), near(box.y0)), pair(near(box.x1), near(box.y1)), color, border_color, r, width)
+            }
+            .Grain { rect, color, radius, flooded } => {
+                let box = rect.snap(scale)
+                let seen = box.cut(clip)
+                if seen.is_empty() || color.a == 0 { continue }
+                let r = box.fit_radius(radius * scale)
+                let kind = (if flooded { FLOODED } else { GRAIN }) | flodd.grain_cell(scale).to_u32()
+                b.push(mut boxes, seen, pair(near(box.x0), near(box.y0)), pair(near(box.x1), near(box.y1)), color, flodd.CLEAR, r, kind)
+            }
+            .Icon { x, y, size, color, unit, key, at, len, fade } => {
+                assert parts.icons
+                if color.a == 0 && fade.to.a == 0 { continue }
+                let left = std.f32.round(x * scale).to_i32()
+                let top = std.f32.round(y * scale).to_i32()
+                let side = std.f32.ceil(size * scale).to_i32()
+                let box = flodd.Box2 { x0: left, y0: top, x1: left + side, y1: top + side }
+                if box.cut(clip).is_empty() { continue }
+                let s = b.icon_slot(list.text[at..at + len], unit, key, size * scale, mut atlas)
+                if b.full { return }
+                if !parts.drawing || fade.is_none() { b.push_slot(mut boxes, s, left, top, clip, color); continue }
+                b.push_fade(mut boxes, s, left, top, clip, color, fade.scaled(scale))
+            }
+            .Word { x, y, color, key } => {
+                if color.a == 0 { continue }
+                let .Some(p) = fonts.system.piece(key) else { continue }
+                let left = std.f32.round(x * scale).to_i32() + p.dx
+                let top = std.f32.round(y * scale).to_i32() + p.dy
+                let seen = flodd.Box2 { x0: left, y0: top, x1: left + p.w.to_i32(), y1: top + p.h.to_i32() }.cut(clip)
+                if seen.is_empty() { continue }
+                let s = b.word_slot(p, key, mut atlas)
+                if b.full { return }
+                let wide: i32 = if p.colored { 4 } else { 1 }
+                let first = pair(s.u.to_i32() + (seen.x0 - left) * wide, s.v.to_i32() + seen.y0 - top)
+                b.push(mut boxes, seen, first, 0, color, flodd.CLEAR, 0.0, if p.colored { COLORED } else { GLYPH })
+            }
+            .Picture { rect, key, radius, alpha, stretch } => {
+                assert parts.pictures
+                let box = rect.snap(scale)
+                let seen = box.cut(clip)
+                if seen.is_empty() { continue }
+                let .Some(p) = list.pictures.all.get(key) else { continue }
+                let .Some(place) = b.pictures.place(p, key, box, stretch) else { continue }
+                b.bind(place)
+                let r = box.fit_radius(radius * scale)
+                let kind = if stretch { STRETCHED } else { COVERING }
+                b.push(mut boxes, seen, pair(near(box.x0), near(box.y0)), pair(near(box.x1), near(box.y1)), flodd.CLEAR.alpha(alpha), flodd.CLEAR, r, kind)
+            }
+            .Leaf { id, m, alpha } => {
+                if parts.turn { flodd.place_leaf(mut b, mut boxes, clip, list, id, m, alpha, scale) }
+            }
+            .Text { x, y, size, color, bold, at, len } => {
+                if color.a == 0 { continue }
+                let text = list.text[at..at + len]
+                let face = fonts.pick(bold)
+                let px_size = size * scale
+                let pen = x * scale
+                let base = std.f32.round(y * scale).to_i32()
+                let before: std.text.Char = 0
+                for ch in text.chars() {
+                    let g = face.glyph(ch)
+                    pen += face.kern(before, ch) * px_size
+                    before = ch
+                    let (column, quarter) = flodd.coverage.quarters(pen)
+                    pen += face.advance(g) * px_size
+                    // A glyph such as `j` can reach left of its pen, though never by a whole em.
+                    if column >= clip.x1 + px_size.to_i32() { break }
+                    let s = b.slot(face, bold, g, px_size, quarter, mut atlas)
+                    if b.full { return }
+                    b.push_slot(mut boxes, s, column, base, clip, color)
+                }
+            }
+        }
+    }
+}
+
+/// The next instance needs this texture.
+fn Batch.bind(mut b: Batch, place: u64) {
+    if b.runs.is_empty() || b.runs[b.runs.len() - 1].place != place { b.runs.push(Run { place, first: b.count }) }
+}
+
+/// Draws a part of the atlas whose shape is placed relative to `x`, `y`.
+priv fn Batch.push_slot(mut b: Batch, mut out: [u32], s: Slot, x: i32, y: i32, clip: flodd.Box2, color: flodd.Color) {
+    let (seen, first) = s.cut(x, y, clip)
+    if !seen.is_empty() { b.push(mut out, seen, first, 0, color, flodd.CLEAR, 0.0, GLYPH) }
+}
+
+/// The same for a shape that fades.
+priv fn Batch.push_fade(mut b: Batch, mut out: [u32], s: Slot, x: i32, y: i32, clip: flodd.Box2, color: flodd.Color, fade: flodd.Fade) {
+    let (seen, first) = s.cut(x, y, clip)
+    if seen.is_empty() { return }
+    let (along, number, kind) = fade.words(seen, x, y)
+    b.push(mut out, seen, first, along, color, fade.to, number, kind)
+}
+
+/// The pixels of it that `clip` leaves, and where the first of them is in the atlas.
+priv fn Slot.cut(s: Slot, x: i32, y: i32, clip: flodd.Box2) -> (flodd.Box2, u32) {
+    let left = x + s.shape.dx
+    let top = y + s.shape.dy
+    let seen = flodd.Box2 { x0: left, y0: top, x1: left + s.shape.w.to_i32(), y1: top + s.shape.h.to_i32() }.cut(clip)
+    (seen, pair(s.u.to_i32() + seen.x0 - left, s.v.to_i32() + seen.y0 - top))
+}
+
+/// Counts every instance and stores those that fit.
+fn Batch.push(mut b: Batch, mut out: [u32], seen: flodd.Box2, a: u32, c: u32, color: flodd.Color, edge: flodd.Color, radius: f32, kind: u32) {
+    let at = b.count * WORDS
+    b.count += 1
+    if at + WORDS > out.len() { return }
+    out[at] = pair(seen.x0, seen.y0)
+    out[at + 1] = pair(seen.x1, seen.y1)
+    out[at + 2] = a
+    out[at + 3] = c
+    out[at + 4] = color.packed()
+    out[at + 5] = edge.packed()
+    out[at + 6] = radius.to_bits()
+    out[at + 7] = kind
+}
+
+fn pair(lo: i32, hi: i32) -> u32 { (lo.to_u32() & 0xffff) | (hi.to_u32() << 16) }
+
+/// Fits an edge into 16 bits. Only edges far outside the window move, where nobody sees them.
+priv fn near(v: i32) -> i32 { std.num.clamp(v, -32000, 32000) }
+
+/// The glyph's place in the atlas, drawn there on first use. Sets `full` when it does not fit.
+priv fn Batch.slot(mut b: Batch, face: flodd.Font, bold: bool, glyph: u32, size: f32, quarter: u32, mut atlas: [u8]) -> Slot {
+    let key = flodd.coverage.key(bold, glyph, size, quarter)
+    if b.glyphs.get(key) is .Some(s) { return s.to_owned() }
+    let shape = b.pen.shape(face, glyph, size, quarter)
+    b.keep(key, shape, mut atlas)
+}
+
+priv fn Batch.icon_slot(mut b: Batch, path: str, unit: f32, icon: u64, size: f32, mut atlas: [u8]) -> Slot {
+    let key = flodd.coverage.icon_key(icon, size)
+    if b.glyphs.get(key) is .Some(s) { return s.to_owned() }
+    let shape = b.pen.icon(path, unit, size)
+    b.keep(key, shape, mut atlas)
+}
+
+/// The place of a word that the system drew, copied there on first use.
+priv fn Batch.word_slot(mut b: Batch, p: flodd.Piece, word: u64, mut atlas: [u8]) -> Slot {
+    let key = word | (1u64 << 63)
+    if b.glyphs.get(key) is .Some(s) { return s.to_owned() }
+    let pitch = p.w.to_u64() * (if p.colored { 4u64 } else { 1u64 })
+    let s = b.reserve(key, flodd.coverage.Shape { w: pitch.to_u32(), h: p.h })
+    if b.full { return s }
+    let side = b.side.to_u64()
+    for y in 0..p.h.to_u64() {
+        let to = (s.v.to_u64() + y) * side + s.u.to_u64()
+        let _ = std.slice.copy_bytes(mut atlas[to..to + pitch], p.bytes.view_of()[y * pitch..(y + 1) * pitch])
+    }
+    s
+}
+
+/// Draws the shape that the pen prepared into the atlas.
+priv fn Batch.keep(mut b: Batch, key: u64, shape: flodd.coverage.Shape, mut atlas: [u8]) -> Slot {
+    let s = b.reserve(key, shape)
+    let side = b.side.to_u64()
+    if !b.full { b.pen.write(shape, mut atlas, s.v.to_u64() * side + s.u.to_u64(), side) }
+    s
+}
+
+/// Finds a place for a shape. Sets `full` when there is none.
+priv fn Batch.reserve(mut b: Batch, key: u64, shape: flodd.coverage.Shape) -> Slot {
+    if shape.w > b.side - b.x { b.y += b.shelf; b.x = 0; b.shelf = 0 }
+    let s = Slot { u: b.x, v: b.y, shape }
+    if shape.w > b.side || shape.h > b.side - b.y { b.full = true; return s }
+    b.x += shape.w
+    b.shelf = std.num.max(b.shelf, shape.h)
+    b.to = std.num.max(b.to, b.y + b.shelf)
+    b.glyphs.put(key, s)
+    s
+}

@@ -1,0 +1,54 @@
+// Makes an app with `flodd create`, opens it with `flodd dev` in a browser and changes it: a change shows with the state kept, and a
+// mistake shows with its place in the person's own file while the app goes on. Needs playwright:
+//   NODE_PATH=$(npm root -g) node platform/dev/dev_test.mjs
+import assert from "node:assert/strict"
+import { execFileSync, spawn } from "node:child_process"
+import { once } from "node:events"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+const { chromium } = createRequire(import.meta.url)("playwright")
+
+const flodd = fileURLToPath(new URL("../../flodd", import.meta.url))
+const dir = await mkdtemp(join(tmpdir(), "flodd-dev-"))
+execFileSync(flodd, ["create", "--name", "Counter", "--platforms", "web"], { cwd: dir })
+const dev = spawn(flodd, ["dev"], { cwd: dir, stdio: ["ignore", "pipe", "inherit"] })
+const browser = await chromium.launch()
+try {
+  const address = await new Promise(done => dev.stdout.on("data", text => { const at = /http\S+/.exec(text); if (at) done(at[0]) }))
+  const page = await browser.newPage()
+  await page.goto(address)
+  const app = page.frameLocator("iframe:not(.next)")
+  const said = text => page.locator("#say", { hasText: text }).waitFor({ timeout: 60_000 })
+  const shows = text => app.getByText(text, { exact: true }).first().waitFor({ state: "attached", timeout: 10_000 })
+
+  await said("Running")
+  for (let n = 1; n < 3; n++) {
+    await app.getByRole("button", { name: "Add one" }).click({ force: true })
+    await shows(`Count: ${n}`)
+  }
+
+  const file = join(dir, "app.blood"), source = await readFile(file, "utf8")
+  await writeFile(file, source.replace("Add one", "Add more"))
+  await said("Reloaded")
+  await shows("Add more")
+  await shows("Count: 2")
+
+  await writeFile(file, `${source}\nfn broken( {`)
+  await said("Not reloaded")
+  assert.match(await page.locator("#error").innerText(), / app\.blood:\d+/)
+  await shows("Count: 2")
+
+  await writeFile(file, source)
+  await said("Reloaded")
+  await shows("Add one")
+  assert.equal(await page.locator("#error").innerText(), "")
+  console.log("ok")
+} finally {
+  await browser.close()
+  dev.kill()
+  await once(dev, "exit")
+  await rm(dir, { recursive: true, force: true })
+}

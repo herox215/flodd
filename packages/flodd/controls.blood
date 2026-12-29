@@ -1,0 +1,109 @@
+/// Quieter buttons, choices and small signs. Like `widgets.blood`, all are built from the
+/// primitives, and an app contains only those it calls.
+namespace flodd
+
+priv fn quiet_button<Msg>(mut ui: Ui<Msg>, label: str, color: Color, look: Style, th: Theme, move msg: Msg) {
+    let style = Style { h: .Least(th.height), main: .Center, cross: .Center, radius: th.round(th.height), ..look }
+    ui.tappable(style, move msg) { mut ui => ui.text(label, TextStyle { size: th.text_size, color, bold: true, align: .Center }) }
+}
+
+/// A button for the second most important action, next to a filled [[Ui.button]].
+pub fn Ui.tonal_button<Msg>(mut ui: Ui<Msg>, label: str, th: Theme, move msg: Msg) {
+    quiet_button(mut ui, label, th.text, Style { pad: Insets.xy(20.0, 0.0), bg: th.line, grain: th.grain.dim(0.5) }, th, move msg)
+}
+
+pub fn Ui.outlined_button<Msg>(mut ui: Ui<Msg>, label: str, th: Theme, move msg: Msg) {
+    quiet_button(mut ui, label, th.accent, Style { pad: Insets.xy(20.0, 0.0), border: th.border, border_color: th.muted }, th, move msg)
+}
+
+/// A button without a box, for dialogs and the least important action.
+pub fn Ui.text_button<Msg>(mut ui: Ui<Msg>, label: str, th: Theme, move msg: Msg) {
+    quiet_button(mut ui, label, th.accent, Style { pad: Insets.xy(12.0, 0.0) }, th, move msg)
+}
+
+/// A button that cannot be pressed now. Show it in place of the one that can.
+pub fn Ui.disabled_button<Msg>(mut ui: Ui<Msg>, label: str, th: Theme) {
+    ui.meaning(Meaning { role: .Button })
+    let style = Style { h: .Least(th.height), pad: Insets.xy(20.0, 0.0), main: .Center, cross: .Center, radius: th.round(th.height), bg: th.line.dim(0.6) }
+    ui.label(label)
+    ui.row(style) { mut ui => ui.text(label, TextStyle { size: th.text_size, color: th.muted.dim(0.7), bold: true, align: .Center }) }
+}
+
+/// The large button for the main action of a screen. [[Ui.corner]] floats it over the content.
+/// `label` is its name for screen readers.
+pub fn Ui.fab<Msg>(mut ui: Ui<Msg>, icon: Icon, label: str, th: Theme, move msg: Msg) {
+    ui.label(label)
+    let style = Style { w: .Px(56.0), h: .Px(56.0), main: .Center, cross: .Center, radius: th.round(56.0), bg: th.accent, grain: th.grain }
+    ui.tappable(style, move msg) { mut ui => ui.icon(icon, 26.0, th.on_accent) }
+}
+
+/// Places `body` in the lower right corner of a stack, or the left one in a layout from right to left, above what the stack has so far.
+@inline
+pub fn Ui.corner<Msg>(mut ui: Ui<Msg>, gap: f32, body: (mut Ui<Msg>) -> ()) {
+    ui.stack(Style { w: .Fill, h: .Fill, main: .End, cross: .End, pad: Insets.all(gap) }) { mut ui => body(mut ui) }
+}
+
+/// The ring of a radio button on its own, for a row that is tapped as a whole.
+pub fn Ui.radio_mark<Msg>(mut ui: Ui<Msg>, on: bool, th: Theme) {
+    ui.stack(Style { w: .Px(24.0), h: .Px(24.0) }) { mut ui =>
+        let t = ui.animate("dot", if on { 1.0 } else { 0.0 }, 140.0)
+        let ring = Style {
+            w: .Fill, h: .Fill, main: .Center, cross: .Center, radius: 12.0, border: th.border + 1.0, border_color: th.muted.lerp(th.accent, t)
+        }
+        ui.stack(ring) { mut ui =>
+            let side = 12.0 * t
+            ui.box(Style { w: .Px(side), h: .Px(side), radius: side * 0.5, bg: th.accent })
+        }
+    }
+}
+
+/// One of several choices of which exactly one is on.
+pub fn Ui.radio<Msg>(mut ui: Ui<Msg>, on: bool, th: Theme, move msg: Msg) {
+    ui.meaning(Meaning { role: .Choice, on })
+    ui.tappable(Style { w: .Px(TOUCH), h: .Px(TOUCH), main: .Center, cross: .Center, radius: th.round(TOUCH) }, move msg) { mut ui => ui.radio_mark(on, th) }
+}
+
+/// A small choice such as a filter; several can be on.
+pub fn Ui.chip<Msg>(mut ui: Ui<Msg>, label: str, on: bool, th: Theme, move msg: Msg) {
+    ui.meaning(Meaning { role: .Checkbox, on })
+    let h = th.height - 8.0
+    let style = Style {
+        h: .Least(h), pad: Insets.xy(14.0, 0.0), gap: 6.0, cross: .Center, radius: th.round(h), bg: if on { th.accent } else { CLEAR }
+        border: if on { 0.0 } else { th.border }, border_color: th.muted, grain: if on { th.grain } else { CLEAR }
+    }
+    let color = if on { th.on_accent } else { th.text }
+    ui.tappable(style, move msg) { mut ui =>
+        if on { ui.icon(flodd.icons.CHECK, 16.0, color) }
+        ui.text(label, TextStyle { size: th.text_size * 0.9375, color, lines: 1 })
+    }
+}
+
+/// A count on a coloured pill, `99+` above 99. Shows nothing for 0.
+pub fn Ui.badge<Msg>(mut ui: Ui<Msg>, count: u64, th: Theme) { count_pill(mut ui, count, 0.0, th) }
+
+/// `edge` is the width of a line that sets the pill off from what it lies on.
+priv fn count_pill<Msg>(mut ui: Ui<Msg>, count: u64, edge: f32, th: Theme) {
+    let shown = if count == 0 { 0.0 } else { th.text_size * 1.125 }
+    ui.row(Style { h: .Px(shown), pad: Insets.xy(if count == 0 { 0.0 } else { 6.0 }, 0.0), cross: .Center, radius: th.round(shown), bg: th.accent, border: edge, border_color: th.surface }) { mut ui =>
+        if count > 0 { ui.text(if count > 99 { "99+" } else { "$count" }, TextStyle { size: th.text_size * 0.75, color: th.on_accent, bold: true, wrap: false }) }
+    }
+}
+
+/// Three drops that swell in turn while something loads. It keeps the frames coming, so show it only
+/// while waiting. Say what loads with `ui.label` before it.
+pub fn Ui.spinner<Msg>(mut ui: Ui<Msg>, th: Theme) {
+    ui.animating = true
+    let turn = (ui.now / 1200.0 - std.f64.floor(ui.now / 1200.0)).to_f32()
+    ui.row(Style { h: .Px(16.0), gap: 6.0, cross: .Center }) { mut ui =>
+        for i in 0..3u64 {
+            let t = turn - i.to_f32() * 0.16
+            if t < 0.0 { t += 1.0 }
+            // Up and down again in the first half of its turn, then at rest.
+            let up = if t < 0.5 { 1.0 - (t * 4.0 - 1.0).abs() } else { 0.0 }
+            let side = 8.0 + 6.0 * up
+            ui.stack(Style { w: .Px(14.0), h: .Px(14.0), main: .Center, cross: .Center }) { mut ui =>
+                ui.box(Style { w: .Px(side), h: .Px(side), radius: side * 0.5, bg: th.accent.dim(0.45 + 0.55 * up) })
+            }
+        }
+    }
+}

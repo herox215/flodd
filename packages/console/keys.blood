@@ -1,0 +1,213 @@
+/// Keys and mouse for the app. Without a field to type into, Tab and the arrows move between the controls that
+/// the app describes for screen readers, so an app needs nothing of its own to be used without a mouse.
+namespace console
+
+/// Places in [[flodd.embed]]'s list of keys.
+priv const BACKSPACE: u32 = 0
+priv const DELETE: u32 = 1
+priv const LEFT: u32 = 2
+priv const RIGHT: u32 = 3
+priv const HOME: u32 = 4
+priv const END: u32 = 5
+priv const ENTER: u32 = 6
+priv const ESCAPE: u32 = 7
+priv const BACK: u32 = 8
+priv const ALL: u32 = 9
+priv const COPY_KEY: u32 = 10
+priv const CUT: u32 = 11
+priv const PASTE_KEY: u32 = 12
+priv const WORD_LEFT: u32 = 13
+priv const WORD_RIGHT: u32 = 14
+priv const UP: u32 = 15
+priv const DOWN: u32 = 16
+priv const TOP: u32 = 17
+priv const BOTTOM: u32 = 18
+priv const UNDO: u32 = 19
+priv const REDO: u32 = 20
+
+/// Beside the bits of an event: the ring moved.
+const NEW_RING: u32 = 1 << 31
+
+fn Desk.take<S, Msg: std.Storable + std.Clone>(mut d: Desk, e: terminal.Event, mut host: flodd.embed.Host<S, Msg>, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts) {
+    match e {
+        .Mouse { kind, button, col, row, sub_x, sub_y, mods } => {
+            d.x = (col.to_f32() + (sub_x.to_f32() + 0.5) / 256.0) * flodd.CELL_W
+            d.y = (row.to_f32() + (sub_y.to_f32() + 0.5) / 256.0) * flodd.CELL_H
+            let id: u32 = 0
+            let c: f32 = 1.0
+            let what = flodd.embed.HOVER
+            if kind == terminal.MOUSE_PRESS || kind == terminal.MOUSE_RELEASE {
+                if button != 0 { return }
+                d.held = kind == terminal.MOUSE_PRESS
+                d.set_ring(Ring { })
+                what = if d.held { flodd.embed.DOWN } else { flodd.embed.UP }
+            } else if kind == terminal.MOUSE_DRAG || (kind == terminal.MOUSE_MOVE && d.held) {
+                what = flodd.embed.MOVE
+            } else if kind >= terminal.MOUSE_SCROLL_UP && kind <= terminal.MOUSE_SCROLL_RIGHT {
+                what = flodd.embed.WHEEL
+                let back = kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_LEFT
+                c = if back { -NOTCH * flodd.CELL_H } else { NOTCH * flodd.CELL_H }
+                if kind >= terminal.MOUSE_SCROLL_LEFT || mods & terminal.MOD_SHIFT != 0 { id = 1 }
+            } else if kind == terminal.MOUSE_LEAVE { d.x = -1.0; d.y = -1.0 }
+            d.bits |= host.event(what, id, d.x, d.y, c, d.now, view, on, parts)
+        }
+        .Key { code, mods, kind, .. } => if kind != terminal.KEY_RELEASE { d.key(code, mods, mut host, view, on, parts) }
+        _ => {}
+    }
+}
+
+priv fn Desk.set_ring(mut d: Desk, r: Ring) {
+    if r.id != d.ring.id { d.bits |= NEW_RING }
+    d.ring = r
+}
+
+priv fn Desk.key<S, Msg: std.Storable + std.Clone>(mut d: Desk, code: u32, mods: u8, mut host: flodd.embed.Host<S, Msg>, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts) {
+    let shift = mods & terminal.MOD_SHIFT != 0
+    let ctrl = mods & terminal.MOD_CTRL != 0
+    let word = ctrl || mods & terminal.MOD_ALT != 0
+    if code == terminal.KEY_TAB { d.step(shift, mut host, view, on, parts); return }
+    if ctrl && code == 'q' { d.quit = true; return }
+    let typing = host.app.focus() != 0
+    // A selection can also lie in a text that nobody types into.
+    let k: u32 = std.u32.MAX
+    if code == terminal.KEY_BACKSPACE { k = BACKSPACE }
+    else if code == terminal.KEY_DELETE { k = DELETE }
+    else if code == terminal.KEY_LEFT { k = if word { WORD_LEFT } else { LEFT } }
+    else if code == terminal.KEY_RIGHT { k = if word { WORD_RIGHT } else { RIGHT } }
+    else if code == terminal.KEY_HOME { k = if ctrl { TOP } else { HOME } }
+    else if code == terminal.KEY_END { k = if ctrl { BOTTOM } else { END } }
+    else if code == terminal.KEY_ENTER { k = ENTER }
+    else if code == terminal.KEY_ESCAPE { k = ESCAPE }
+    else if code == terminal.KEY_UP { k = UP }
+    else if code == terminal.KEY_DOWN { k = DOWN }
+    else if ctrl && code == 'a' { k = ALL }
+    else if ctrl && code == 'c' { k = COPY_KEY }
+    else if ctrl && code == 'x' { k = CUT }
+    else if ctrl && code == 'v' { k = PASTE_KEY }
+    else if ctrl && code == 'z' { k = if shift { REDO } else { UNDO } }
+    else if ctrl && code == 'y' { k = REDO }
+    let far: f32 = if shift { 1.0 } else { 0.0 }
+    if k == COPY_KEY {
+        let bits = host.event(flodd.embed.KEY, 0, k.to_f32(), far, 0.0, d.now, view, on, parts)
+        d.bits |= bits
+        // With nothing to copy it means what it means to every program in a terminal.
+        if bits & flodd.embed.COPY == 0 { d.quit = true }
+        return
+    }
+    if k == ESCAPE {
+        if host.event(flodd.embed.KEY, 0, ESCAPE.to_f32(), far, 0.0, d.now, view, on, parts) & flodd.embed.USED == 0 && host.event(flodd.embed.KEY, 0, BACK.to_f32(), far, 0.0, d.now, view, on, parts) & flodd.embed.USED == 0 { d.set_ring(Ring { }) }
+        return
+    }
+    if typing {
+        if k != std.u32.MAX { d.bits |= host.event(flodd.embed.KEY, 0, k.to_f32(), far, 0.0, d.now, view, on, parts) }
+        else if code >= 32 && !is_named(code) && mods & (terminal.MOD_CTRL | terminal.MOD_SUPER) == 0 && std.text.Char.check(code) is .Some(c) {
+            let _ = host.app.event(.Text(std.text.from_scalar(c)), view, on, parts)
+        }
+        return
+    }
+    if k == ENTER || code == ' ' {
+        if d.ring.id != 0 { d.bits |= host.act(d.ring.id, flodd.embed.TAP, 0.0, view, on, parts) }
+        return
+    }
+    let (wide, high) = (host.canvas.w.to_f32() / host.canvas.scale, host.canvas.h.to_f32() / host.canvas.scale)
+    let page = high - 2.0 * flodd.CELL_H
+    let by: f32 = if k == TOP || k == HOME { -1.0e6 } else if k == BOTTOM || k == END { 1.0e6 } else if code == terminal.KEY_PAGE_UP { -page } else if code == terminal.KEY_PAGE_DOWN { page } else { 0.0 }
+    if by == 0.0 {
+        if !(k == LEFT || k == RIGHT || k == UP || k == DOWN) { return }
+        host.app.semantics(mut d.sense, parts)
+        if d.slide(k, mut host, view, on, parts) || d.move_to(k) { return }
+        if k == LEFT || k == RIGHT { return }
+        by = if k == UP { -NOTCH * flodd.CELL_H } else { NOTCH * flodd.CELL_H }
+    }
+    host.app.semantics(mut d.sense, parts)
+    let (x, y) = d.scrolled(wide, high)
+    d.bits |= host.event(flodd.embed.WHEEL, 0, x, y, by, d.now, view, on, parts)
+}
+
+/// Where the keys scroll: around the ring, or else in the largest region.
+priv fn Desk.scrolled(d: Desk, wide: f32, high: f32) -> (f32, f32) {
+    let (x, y) = middle(d.ring.rect)
+    let best = (wide * 0.5, high * 0.5)
+    let most: f32 = 0.0
+    for s in d.sense.items {
+        if !(s.role is .Scroll | .List) || s.away { continue }
+        if d.ring.id != 0 && s.rect.contains(x, y) { return (x, y) }
+        if s.rect.w * s.rect.h > most { most = s.rect.w * s.rect.h; best = middle(s.rect) }
+    }
+    best
+}
+
+/// Keys without a character lie in this private range of Unicode.
+priv fn is_named(code: u32) -> bool { code == 127 || (code >= 57344 && code < 63744) }
+
+priv fn middle(r: flodd.Rect) -> (f32, f32) { (r.x + r.w * 0.5, r.y + r.h * 0.5) }
+
+priv fn is_control(s: flodd.Sense) -> bool { s.taps || s.role is .Field | .Slider }
+
+/// Looks for the ring's element after a frame. When it is gone, the ring is hidden, but its place still counts.
+fn Desk.find<S, Msg>(mut d: Desk, mut host: flodd.embed.Host<S, Msg>, parts: flodd.Parts) {
+    host.app.semantics(mut d.sense, parts)
+    let rect = flodd.Rect { }
+    for s in d.sense.items { if s.id == d.ring.id && !s.away { rect = s.rect } }
+    d.ring.rect = rect
+}
+
+/// Tab: the next control in reading order, or the first one.
+priv fn Desk.step<S, Msg: std.Storable + std.Clone>(mut d: Desk, back: bool, mut host: flodd.embed.Host<S, Msg>, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts) {
+    host.app.semantics(mut d.sense, parts)
+    let here = if host.app.focus() != 0 { host.app.focus() } else { d.ring.id }
+    let all: Vec<u64> = []
+    let at: Option<u64> = .None
+    for i in 0..d.sense.items.len() {
+        if !is_control(d.sense.items[i]) { continue }
+        if d.sense.items[i].id == here { at = .Some(all.len()) }
+        all.push(i)
+    }
+    let n = all.len()
+    if n == 0 { return }
+    let next = if at is .Some(i) { (i + (if back { n - 1 } else { 1 })) % n } else if back { n - 1 } else { 0 }
+    let s = d.sense.items[all[next]]
+    let _ = host.act(s.id, flodd.embed.SHOW, 0.0, view, on, parts)
+    if s.role is .Field {
+        d.set_ring(Ring { })
+        let _ = host.act(s.id, flodd.embed.FOCUS, 0.0, view, on, parts)
+    } else {
+        host.app.blur()
+        d.set_ring(Ring { id: s.id, rect: s.rect })
+    }
+}
+
+/// An arrow: the nearest control in sight in that direction.
+priv fn Desk.move_to(mut d: Desk, k: u32) -> bool {
+    let from = d.ring.rect
+    let best: Option<Ring> = .None
+    let least: f32 = 1.0e9
+    for s in d.sense.items {
+        if !s.taps && !(s.role is .Slider) || s.away || s.id == d.ring.id || s.rect.is_empty() { continue }
+        if d.ring.id == 0 { d.set_ring(Ring { id: s.id, rect: s.rect }); return true }
+        let r = s.rect
+        // How far it is ahead, and how far aside.
+        let (ahead, aside) = if k == RIGHT { (r.x - from.x - from.w, apart(r.y, r.h, from.y, from.h)) }
+            else if k == LEFT { (from.x - r.x - r.w, apart(r.y, r.h, from.y, from.h)) }
+            else if k == DOWN { (r.y - from.y - from.h, apart(r.x, r.w, from.x, from.w)) }
+            else { (from.y - r.y - r.h, apart(r.x, r.w, from.x, from.w)) }
+        if ahead < -flodd.CELL_H * 0.5 || ((k == LEFT || k == RIGHT) && aside > 0.0) { continue }
+        let far = std.f32.max(ahead, 0.0) + aside * 2.0
+        if far < least { least = far; best = .Some(Ring { id: s.id, rect: r }) }
+    }
+    if best is .Some(r) { d.set_ring(r); true } else { false }
+}
+
+/// The gap between two stretches, 0 when they overlap.
+priv fn apart(a: f32, la: f32, b: f32, lb: f32) -> f32 { std.f32.max(0.0, std.f32.max(a - b - lb, b - a - la)) }
+
+/// Moves the slider under the ring by a twentieth.
+priv fn Desk.slide<S, Msg: std.Storable + std.Clone>(mut d: Desk, k: u32, mut host: flodd.embed.Host<S, Msg>, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts) -> bool {
+    if k != LEFT && k != RIGHT { return false }
+    for s in d.sense.items {
+        if s.id != d.ring.id || !(s.role is .Slider) { continue }
+        d.bits |= host.act(s.id, flodd.embed.SET, s.value + (if (k == LEFT) != s.back { -0.05 } else { 0.05 }), view, on, parts)
+        return true
+    }
+    false
+}

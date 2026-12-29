@@ -1,0 +1,51 @@
+namespace flodd
+
+priv fn plate(all: bool, mut ui: Ui<bool>) {
+    ui.system_font(all)
+    ui.text("Hello, 3rd world", TextStyle { size: 16.0 })
+}
+
+priv fn plate_on(mut s: bool, move m: bool, mut _w: Work<bool>) { s = m }
+
+test "what the system says builds the screen anew, and only then" {
+    provide { std.sys.Host } {
+        let app = App.new<bool, bool>(false, test_fonts()?, 200.0, 100.0)
+        let _ = app.frame(0.0, plate, plate_on)
+        assert app.ui.system_accent() is .None && !app.ui.has_mouse()
+        app.look_around(Around { accent: .Some(Color.hex(0x3366ff)), glass: true, mouse: true })
+        let page = Color.hex(0xffffff)
+        assert app.ui.system_accent() == .Some(Color.hex(0x3366ff)) && app.ui.has_mouse() && app.ui.glass(page).a < 200
+        let before = app.ui.tree.stats.builds
+        let _ = app.frame(1.0, plate, plate_on)
+        app.look_around(Around { accent: .Some(Color.hex(0x3366ff)), glass: true, mouse: true })
+        let _ = app.frame(2.0, plate, plate_on)
+        assert app.ui.tree.stats.builds == 0 && before <= 1
+        app.look_around(Around { })
+        assert app.ui.system_accent() is .None && app.ui.glass(page) == page
+    }
+}
+
+test "the font of the system draws all words, for a host that can" {
+    provide { std.sys.Host } {
+        let app = App.new<bool, bool>(true, test_fonts()?, 200.0, 100.0)
+        assert !app.frame(0.0, plate, plate_on).waits
+        app.use_system(2.0)
+        assert app.frame(1.0, plate, plate_on).waits
+        let words = app.next_words()
+        assert words.len() == 5 && words[0].text == "Hello" && words[1].text == ","
+        for w in words { app.take_word(w.key, Word { w: 30.0, up: 10.0, down: 2.0 }) }
+        app.took_words()
+        let _ = app.frame(2.0, plate, plate_on)
+        app.state = false
+        app.refresh()
+        assert !app.frame(3.0, plate, plate_on).waits
+    }
+}
+
+test "an accent keeps its text readable, and a theme for a mouse is smaller" {
+    let th = Theme.light()
+    assert th.with_accent(.None) == th
+    assert th.with_accent(.Some(Color.hex(0xffc600))).on_accent == Color { } && th.with_accent(.Some(Color.hex(0x007aff))).on_accent == Color.hex(0xffffff)
+    let small = th.compact()
+    assert small.height < th.height && th.part(24.0) == 24.0 && small.part(24.0) == 17.0
+}

@@ -1,0 +1,73 @@
+/// Numbers by key, for the ids and hashes that Flodd works with. [[Map]] takes any key and value,
+/// but brings 6 KB of code into every app; this takes 1 KB.
+namespace flodd
+
+/// What [[Index.get]] answers for a key that is not there. It cannot be stored.
+const ABSENT: u32 = 0xffffffff
+
+/// Open addressing: a key lies at its place or behind it, with no gap between.
+struct Index {
+    priv keys: Vec<u64> = []
+    priv values: Vec<u32> = []
+    priv len: u64 = 0
+}
+
+@overflow(wrap)
+priv fn Index.home(x: Index, key: u64) -> u64 { ((key * 0x9e3779b97f4a7c15) >> 32) & (x.keys.len() - 1) }
+
+/// The slot of `key`, or the free one where it belongs. There must be a free one.
+priv fn Index.slot(x: Index, key: u64) -> u64 {
+    let at = x.home(key)
+    while x.values[at] != ABSENT && x.keys[at] != key { at = (at + 1) & (x.keys.len() - 1) }
+    at
+}
+
+fn Index.get(x: Index, key: u64) -> u32 { if x.len == 0 { ABSENT } else { x.values[x.slot(key)] } }
+
+fn Index.put(mut x: Index, key: u64, value: u32) {
+    if x.len * 2 >= x.keys.len() {
+        let keys = std.mem.take(mut x.keys)
+        let values = std.mem.take(mut x.values)
+        let room = std.num.max(16, keys.len() * 2)
+        x.keys = Vec.filled(room, 0)
+        x.values = Vec.filled(room, ABSENT)
+        for i in 0..keys.len() { if values[i] != ABSENT { x.set(keys[i], values[i]) } }
+    }
+    let at = x.slot(key)
+    if x.values[at] == ABSENT { x.len += 1 }
+    x.set(key, value)
+}
+
+priv fn Index.set(mut x: Index, key: u64, value: u32) {
+    let at = x.slot(key)
+    x.keys[at] = key
+    x.values[at] = value
+}
+
+/// Answers what the key had.
+fn Index.remove(mut x: Index, key: u64) -> u32 {
+    if x.len == 0 { return ABSENT }
+    let gap = x.slot(key)
+    let old = x.values[gap]
+    if old == ABSENT { return old }
+    x.len -= 1
+    // Keys behind the gap move up, unless that would put one before its place.
+    let last = x.keys.len() - 1
+    let at = gap
+    while true {
+        at = (at + 1) & last
+        if x.values[at] == ABSENT { break }
+        let far = (at + last + 1 - x.home(x.keys[at])) & last
+        if far < ((at + last + 1 - gap) & last) { continue }
+        x.keys[gap] = x.keys[at]
+        x.values[gap] = x.values[at]
+        gap = at
+    }
+    x.values[gap] = ABSENT
+    old
+}
+
+fn Index.clear(mut x: Index) {
+    x.len = 0
+    for i in 0..x.values.len() { x.values[i] = ABSENT }
+}

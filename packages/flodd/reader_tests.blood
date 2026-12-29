@@ -1,0 +1,43 @@
+namespace flodd.embed
+
+priv fn switches(s: str, mut ui: flodd.Ui<str>) {
+    ui.column(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.label("Größe")
+        ui.test_id("size")
+        ui.switch(s == "on", flodd.Theme.light(), "on")
+    }
+}
+
+priv fn switch_on(mut s: str, move m: str, mut _w: flodd.Work<str>) { s = m }
+
+priv fn next_frame(mut h: Host<str, str>, now: f64) {
+    let px: [u32; 0] = []
+    let damage: [i32; 0] = []
+    let _ = h.frame(now, mut px, mut damage, switches, switch_on)
+}
+
+test "the list crosses as numbers, once per change" {
+    provide { std.sys.Host } {
+        let h = Host.open<str, str>("", 200.0, 100.0, 2.0, std.sys.Fs.read("assets/WorkSans-Regular.ttf")?, std.sys.Fs.read("assets/WorkSans-Bold.ttf")?)?
+        next_frame(mut h, 0.0)
+        let none: [u32; 0] = []
+        let words: [u32; 18] = [0; 18]
+        let text: [u8; 12] = [0; 12]
+        let info: [u32; 2] = [0; 2]
+        assert h.semantics(mut none, mut text, mut info) == TOO_SMALL
+        assert info[0] == 1 && info[1] == 11
+        assert h.semantics(mut words, mut text, mut info) == NEW
+        assert h.semantics(mut words, mut text, mut info) == SAME
+        assert words[2] == 7 && words[3] == (TAPS | NAMED) && words[4] == flodd.NIL
+        assert std.f32.from_bits(words[7]) == 52.0
+        assert std.text.from_utf8_lossy(text[0..words[12].to_u64()]) == "Größe"
+        assert std.text.from_utf8_lossy(text[words[16].to_u64()..(words[16] + words[17]).to_u64()]) == "size"
+        let id = (words[1].to_u64() << 32) | words[0].to_u64()
+        assert h.act(id, 99, 0.0, switches, switch_on) == 0
+        assert h.act(id, TAP, 0.0, switches, switch_on) == USED
+        assert h.app.state == "on"
+        next_frame(mut h, 1000.0)
+        assert h.semantics(mut words, mut text, mut info) == NEW
+        assert words[3] == TAPS | ON | NAMED
+    }
+}

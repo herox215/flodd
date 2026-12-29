@@ -1,0 +1,151 @@
+namespace flodd
+
+@derive(Eq)
+priv enum Do { Get(u64), Got(u64), Wait, Stop, Rang, Keep(str), Kept, Read, Drop }
+
+priv struct Desk { last: u32 = 0, log: Vec<str> = [] }
+
+priv fn desk_on(mut s: Desk, move m: Do, mut w: Work<Do>) {
+    match move m {
+        .Get(n) => s.last = w.fetch(Request { url: "https://a.b/$n", headers: [Header { name: "X-Bad\nHost", value: "1\r\n2" }] }, .Got(n))
+        .Got(n) => s.log.push(match move w.reply() { .Ok(r) => "$n: ${r.status} ${r.text()}", .Err(e) => "$n: $e" })
+        .Wait => s.last = w.after(10.2, .Rang)
+        .Stop => w.cancel(s.last)
+        .Rang => s.log.push("rang")
+        .Keep(t) => s.last = w.save_then("note", std.bytes.of_str(t), .Kept)
+        .Kept => s.log.push(if w.reply() is .Ok(_) { "kept" } else { "not kept" })
+        .Read => s.last = w.load("note", .Got(0))
+        .Drop => { let _ = w.remove("note") }
+    }
+}
+
+priv fn desk_view(s: Desk, mut ui: Ui<Do>) {
+    ui.tappable(Style { w: .Px(50.0), h: .Px(50.0) }, .Wait) { mut ui => ui.text("${s.log.len()}", TextStyle { }) }
+}
+
+priv fn desk() -> App<Desk, Do> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    App.new<Desk, Do>(Desk { }, test_fonts()?, 100.0, 100.0)
+}
+
+test "a request reaches the host and its reply comes back with the message" {
+    provide { std.sys.Host } {
+        let app = desk()?
+        app.send(.Get(1), desk_on)
+        app.send(.Get(2), desk_on)
+        let .Some(a) = app.next_order() else { assert false; return }
+        let .Some(b) = app.next_order() else { assert false; return }
+        assert app.next_order() is .None
+        assert a.job == .Fetch && a.name == "https://a.b/1" && a.ms == 30000 && a.id != b.id
+        // Line breaks cannot smuggle in another header.
+        assert a.head == "GET\nX-Bad Host: 1 2"
+        // Replies may come in any order.
+        assert app.answer(b.id, .Ok(Reply { status: 404, body: std.bytes.of_str("no") }), desk_on)
+        assert app.answer(a.id, .Err(.Offline), desk_on)
+        assert app.state.log == ["2: 404 no", "1: Trouble.Offline"]
+        assert !app.answer(a.id, .Ok(Reply { }), desk_on)
+    }
+}
+
+test "only the message of an order finds a reply" {
+    provide { std.sys.Host } {
+        let app = desk()?
+        app.send(.Got(7), desk_on)
+        assert app.state.log == ["7: Trouble.Missing"]
+        app.send(.Read, desk_on)
+        app.send(.Got(8), desk_on)
+        assert app.answer(app.state.last, .Ok(Reply { body: std.bytes.of_str("hi") }), desk_on)
+        assert app.state.log[2] == "0: 200 hi"
+        assert app.work.reply() is .Err(.Missing)
+    }
+}
+
+test "a tap orders a timer and its answer builds the screen again" {
+    provide { std.sys.Host } {
+        let app = desk()?
+        let _ = app.frame(0.0, desk_view, desk_on)
+        let _ = app.event(.Down { x: 5.0, y: 5.0, t: 0.0 }, desk_view, desk_on)
+        let _ = app.event(.Up { x: 5.0, y: 5.0, t: 9.0 }, desk_view, desk_on)
+        let .Some(o) = app.next_order() else { assert false; return }
+        assert o.job == .Timer && o.ms == 11
+        let _ = app.frame(16.0, desk_view, desk_on)
+        assert !app.frame(32.0, desk_view, desk_on).changed
+        assert app.answer(o.id, .Ok(Reply { }), desk_on)
+        assert app.frame(48.0, desk_view, desk_on).changed
+        assert node_with(app.ui.tree, "1") != NIL
+    }
+}
+
+test "a cancelled order sends no message" {
+    provide { std.sys.Host } {
+        let app = desk()?
+        // Before the host saw it, nothing remains of it.
+        app.send(.Wait, desk_on)
+        app.send(.Stop, desk_on)
+        assert app.next_order() is .None
+        // Afterwards the host is told.
+        app.send(.Wait, desk_on)
+        let .Some(o) = app.next_order() else { assert false; return }
+        app.send(.Stop, desk_on)
+        app.send(.Stop, desk_on)
+        let .Some(c) = app.next_order() else { assert false; return }
+        assert c.job == .Cancel && c.id == o.id && app.next_order() is .None
+        assert !app.answer(o.id, .Ok(Reply { }), desk_on)
+        assert app.state.log.is_empty()
+    }
+}
+
+test "a cancelled save is still carried out" {
+    provide { std.sys.Host } {
+        let app = desk()?
+        app.send(.Keep("x"), desk_on)
+        app.send(.Stop, desk_on)
+        app.send(.Drop, desk_on)
+        let .Some(o) = app.next_order() else { assert false; return }
+        assert o.job == .Save && o.name == "note" && o.body == std.bytes.of_str("x")
+        let .Some(r) = app.next_order() else { assert false; return }
+        assert r.job == .Remove && app.next_order() is .None
+        assert !app.answer(o.id, .Ok(Reply { }), desk_on)
+        app.send(.Keep("y"), desk_on)
+        assert app.answer(app.state.last, .Err(.Storage), desk_on)
+        assert app.state.log == ["not kept"]
+    }
+}
+
+test "headers are found in any case and odd delays are held in range" {
+    let r = Reply { status: 299, headers: [Header { name: "Content-Type", value: "a" }] }
+    assert r.is_ok() && !Reply { status: 304 }.is_ok()
+    assert (r.header("content-type") ?? "") == "a" && r.header("content") is .None
+    assert whole_ms(-5.0) == 0 && whole_ms(0.0 / 0.0) == 0 && whole_ms(1.0e18) == 2147483647
+}
+
+@derive(Eq)
+priv enum Trip { Start, Went, To(str), Out }
+
+priv fn trip_on(mut s: str, move m: Trip, mut w: Work<Trip>) {
+    match move m {
+        .Start => w.visit(.Went)
+        .Went => { if w.reply() is .Ok(r) { s = r.text() }; w.visit(.Went) }
+        .To(t) => s = t
+        .Out => w.open("https://a.b")
+    }
+    w.address(s, "Page $s")
+}
+
+test "an address is told once, and an opened one arrives" {
+    provide { std.sys.Host } {
+        let app = App.new<str, Trip>("", test_fonts()?, 100.0, 100.0)
+        app.send(.Start, trip_on)
+        let .Some(visit) = app.next_order() else { assert false; return }
+        assert visit.job == .Visit
+        assert app.next_order() is .Some(o) && o.job == .Address && o.name == ""
+        assert app.answer(visit.id, .Ok(Reply { body: std.bytes.of_str("notes/7") }), trip_on)
+        assert app.state == "notes/7"
+        assert app.next_order() is .Some(o) && o.job == .Visit && o.id != visit.id
+        assert app.next_order() is .Some(o) && o.name == "notes/7" && o.head == "Page notes/7"
+        app.send(.To("notes/7"), trip_on)
+        assert app.next_order() is .None
+        app.send(.Out, trip_on)
+        assert app.next_order() is .Some(o) && o.job == .Open && o.name == "https://a.b"
+        assert app.next_order() is .None
+    }
+}

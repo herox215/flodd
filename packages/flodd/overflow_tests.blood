@@ -1,0 +1,67 @@
+namespace flodd
+
+/// Texts in boxes of 100 pixels.
+@derive(Copy, Eq)
+priv enum Tight { Fixed, Grows, Word, Closed, Scrolls, Below }
+
+priv fn tight(s: Tight, mut ui: Ui<Say>) {
+    let font = TextStyle { size: 20.0 }
+    ui.column(Style { w: .Fill, h: .Fill, pad: Insets.all(20.0) }) { mut ui =>
+        match s {
+            .Fixed => ui.tappable(Style { w: .Px(100.0), h: .Px(30.0) }, .Swap) { mut ui => ui.text("one two three four", font) }
+            .Grows => ui.tappable(Style { w: .Px(100.0), h: .Least(30.0) }, .Swap) { mut ui => ui.text("one two three four", font) }
+            .Word => ui.text_box("Donaudampfschifffahrt", font, Style { w: .Px(100.0) })
+            .Closed => ui.box(Style { w: .Px(100.0), h: .Px(0.0) })
+            .Scrolls => ui.scroll(Style { w: .Px(100.0), h: .Px(30.0) }) { mut ui => ui.text("one two three four", font) }
+            .Below => ui.scroll(Style { w: .Px(100.0), h: .Px(50.0) }) { mut ui =>
+                ui.box(Style { h: .Px(200.0) })
+                ui.text_box("one two", font, Style { h: .Px(10.0) })
+            }
+        }
+    }
+}
+
+priv fn tight_on(mut _s: Tight, move _m: Say, mut _w: Work<Say>) { }
+
+priv fn tight_app(s: Tight, parts: Parts) -> App<Tight, Say> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Tight, Say>(s, test_fonts()?, 200.0, 200.0)
+    let _ = app.frame(0.0, tight, tight_on, parts)
+    app
+}
+
+test "a text that is too tall for a fixed box is found and named" {
+    provide { std.sys.Host } {
+        let found = tight_app(.Fixed, Parts { })?.overflows()
+        assert found.len() == 1
+        assert found[0].right == 0.0 && found[0].down > 10.0
+        assert found[0].rect.x == 20.0 && found[0].rect.y == 20.0 && found[0].rect.h == 30.0
+        assert found[0].say() == "\"one two three four\" is ${std.f32.ceil(found[0].down).to_u32()} px too tall for its box"
+    }
+}
+
+test "a box with a least height grows, a long word breaks, and what scrolls or is closed does not overflow" {
+    provide { std.sys.Host } {
+        for s in [Tight.Grows, .Word, .Closed, .Scrolls, .Below] { assert tight_app(s, Parts { })?.overflows().is_empty() }
+        let app = tight_app(.Grows, Parts { })?
+        let n = app.ui.tree.nodes[node_with(app.ui.tree, "one two three four").to_u64()]
+        assert n.lines.len() > 1 && app.ui.tree.nodes[n.parent.to_u64()].size.h == n.size.h
+        // It is still as high as it says when there is room.
+        let short = App.new<Tight, Say>(.Grows, test_fonts()?, 200.0, 200.0)
+        let _ = short.frame(0.0, { _s, mut ui => ui.row(Style { }) { mut ui => ui.row(Style { h: .Least(90.0) }) { mut ui => ui.text("a", TextStyle { }) } } }, tight_on)
+        let row = short.ui.tree.nodes[node_with(short.ui.tree, "a").to_u64()].parent
+        assert short.ui.tree.nodes[row.to_u64()].size.h == 90.0
+    }
+}
+
+test "marks are drawn only when they are asked for, and leave without a trace" {
+    provide { std.sys.Host } {
+        let plain = tight_app(.Fixed, Parts { })?
+        let app = tight_app(.Fixed, Parts { checks: true })?
+        assert app.list.cmds.len() > plain.list.cmds.len() + 50
+        app.state = .Grows
+        app.refresh()
+        let f = app.frame(16.0, tight, tight_on, Parts { checks: true })
+        assert f.changed && f.damage == Rect { w: 200.0, h: 200.0 } && app.list.cmds.len() < plain.list.cmds.len() + 5
+        assert !app.frame(32.0, tight, tight_on, Parts { checks: true }).changed
+    }
+}

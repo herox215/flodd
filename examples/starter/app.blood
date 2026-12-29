@@ -1,0 +1,24 @@
+/// The app: what it knows, what can happen, and what it shows.
+namespace starter
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Add }
+
+@derive(Copy, flodd.Keep) struct State { count: u64 = 0 }
+
+/// Changes the state. `Start` comes once, before the first frame.
+fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
+    match m {
+        .Start => { }
+        .Add => s.count += 1
+    }
+}
+
+/// Describes the screen. It runs again after every change.
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.light()
+    let safe = ui.insets
+    ui.column(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: flodd.Insets { l: 24.0, t: safe.t + 24.0, r: 24.0, b: safe.b + 24.0 }, bg: th.page }) { mut ui =>
+        ui.text("Count: ${s.count}", flodd.TextStyle { size: 24.0, color: th.text })
+        ui.button("Add one", th, .Add)
+    }
+}

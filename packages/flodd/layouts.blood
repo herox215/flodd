@@ -1,0 +1,149 @@
+/// Layouts beyond rows, columns and stacks.
+namespace flodd
+
+/// Children side by side that go on in a new line when a line is full. `Style.gap` lies between
+/// them in both directions, `main` places a line and `cross` a child in its line.
+@inline
+pub fn Ui.wrap<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Wrap, style)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// Keeps `body` at `ratio` times as wide as high, as wide as the parent allows.
+@inline
+pub fn Ui.ratio<Msg>(mut ui: Ui<Msg>, ratio: f32, style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = with_arg(mut ui, .Ratio, style, ratio)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// Lets `body` fill the space up to a width of `most`, so that text stays readable on a wide window.
+/// Put it in a column with `cross: .Center`.
+@inline
+pub fn Ui.at_most<Msg>(mut ui: Ui<Msg>, most: f32, body: (mut Ui<Msg>) -> ()) {
+    let place = with_arg(mut ui, .Narrow, Style { }, most)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// `count` equal cells in `columns` columns. All of them exist, so use [[Ui.grid_list]] for many.
+@inline
+pub fn Ui.grid<Msg>(mut ui: Ui<Msg>, count: u64, columns: u64, gap: f32, body: (mut Ui<Msg>, u64) -> ()) {
+    let all = open(mut ui, .Column, Style { w: .Fill, gap })
+    for row in 0..rows_of(count, columns) {
+        let line = open(mut ui, .Row, Style { w: .Fill, gap })
+        for i in row * columns..(row + 1) * columns {
+            let cell = open(mut ui, .Stack, Style { grow: 1.0 })
+            if i < count { body(mut ui, i) }
+            close(mut ui, cell)
+        }
+        close(mut ui, line)
+    }
+    close(mut ui, all)
+}
+
+/// A scrolling grid of which only the visible rows exist. Rows are `row_h` high.
+@inline
+pub fn Ui.grid_list<Msg>(mut ui: Ui<Msg>, count: u64, columns: u64, row_h: f32, gap: f32, style: Style, body: (mut Ui<Msg>, u64) -> ()) {
+    ui.list(rows_of(count, columns), row_h + gap, style) { mut ui, row =>
+        let line = open(mut ui, .Row, Style { w: .Fill, h: .Px(row_h), gap })
+        for i in row * columns..(row + 1) * columns {
+            let cell = open(mut ui, .Stack, Style { h: .Fill, grow: 1.0 })
+            if i < count { body(mut ui, i) }
+            close(mut ui, cell)
+        }
+        close(mut ui, line)
+    }
+}
+
+/// How many columns of at least `least` pixels fit into `width`, never fewer than one.
+pub fn columns(width: f32, least: f32) -> u64 { std.num.max((width / std.f32.max(least, 1.0)).to_u64(), 1) }
+
+priv fn rows_of(count: u64, columns: u64) -> u64 { if columns == 0 { 0 } else { (count + columns - 1) / columns } }
+
+priv fn with_arg<Msg>(mut ui: Ui<Msg>, kind: Kind, style: Style, arg: f32) -> Place {
+    let place = open(mut ui, kind, style)
+    let i = place.node.to_u64()
+    if ui.tree.nodes[i].arg != arg {
+        ui.tree.nodes[i].arg = arg
+        mark(mut ui.tree, place.node)
+    }
+    place
+}
+
+priv fn wrap_lines(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
+    let i = n.to_u64()
+    let s = t.nodes[i].style
+    let gap = gap_of(s, true)
+    let below = gap_of(s, false)
+    let loose = Constraints { max_w: c.max_w, max_h: c.max_h }
+    let child = t.nodes[i].first
+    let widest: f32 = 0.0
+    let w: f32 = 0.0
+    while child != NIL {
+        let z = measure(mut t, fonts, child, loose)
+        w = if w > 0.0 && w + gap + slot(z.w, true) <= c.max_w { w + gap + slot(z.w, true) } else { slot(z.w, true) }
+        widest = std.f32.max(widest, w)
+        child = t.nodes[child.to_u64()].next
+    }
+    let width = clampf(widest, c.min_w, c.max_w)
+    let y: f32 = 0.0
+    child = t.nodes[i].first
+    while child != NIL {
+        if y > 0.0 { y += below }
+        let (after, line) = line_from(t, child, width, gap)
+        let free = std.f32.max(0.0, width - line.w)
+        let x = match s.main { .Start | .Between => 0.0, .Center => free * 0.5, .End => free }
+        while child != after {
+            let z = t.nodes[child.to_u64()].size
+            place(mut t, child, s.pad.l + x, s.pad.t + y + align(s.cross, line.h - z.h))
+            x += slot(z.w, true) + gap
+            child = t.nodes[child.to_u64()].next
+        }
+        y += slot(line.h, false)
+    }
+    c.clamp(Size { w: widest, h: y })
+}
+
+/// The children from `first` that share a line: the one after them, and the size of the line.
+priv fn line_from(t: Tree, first: u32, width: f32, gap: f32) -> (u32, Size) {
+    let line = t.nodes[first.to_u64()].size
+    line.w = slot(line.w, true)
+    let child = t.nodes[first.to_u64()].next
+    while child != NIL {
+        let z = t.nodes[child.to_u64()].size
+        if line.w + gap + slot(z.w, true) > width { break }
+        line = Size { w: line.w + gap + slot(z.w, true), h: std.f32.max(line.h, z.h) }
+        child = t.nodes[child.to_u64()].next
+    }
+    (child, line)
+}
+
+/// Lays every child out with `inner` in the upper left corner and answers the largest size.
+priv fn all_in(mut t: Tree, fonts: Fonts, n: u32, inner: Constraints) -> Size {
+    let pad = t.nodes[n.to_u64()].style.pad
+    let most = Size { }
+    let child = t.nodes[n.to_u64()].first
+    while child != NIL {
+        let z = measure(mut t, fonts, child, inner)
+        place(mut t, child, pad.l, pad.t)
+        most = Size { w: std.f32.max(most.w, z.w), h: std.f32.max(most.h, z.h) }
+        child = t.nodes[child.to_u64()].next
+    }
+    most
+}
+
+priv fn keep_ratio(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
+    let ratio = std.f32.max(t.nodes[n.to_u64()].arg, 0.001)
+    let w = std.f32.min(c.max_w, c.max_h * ratio)
+    // Without a limit on either side there is nothing to fill.
+    let size = if w < UNBOUNDED { c.clamp(Size { w, h: w / ratio }) } else { Size { w: c.min_w, h: c.min_w / ratio } }
+    let _ = all_in(mut t, fonts, n, Constraints.tight(size.w, size.h))
+    size
+}
+
+priv fn keep_narrow(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
+    let w = std.f32.min(c.max_w, t.nodes[n.to_u64()].arg)
+    all_in(mut t, fonts, n, Constraints { min_w: w, max_w: w, ..c })
+}

@@ -1,0 +1,50 @@
+namespace flodd
+
+@derive(Copy)
+priv enum Bar { Stop(u64) }
+
+priv fn with_bar(s: u64, mut ui: Ui<Bar>) {
+    let th = Theme.light()
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.test_id("page")
+        ui.scroll(Style { w: .Fill, grow: 1.0 }) { mut ui =>
+            ui.text("words", TextStyle { })
+            // For a widget that is not there now.
+            ui.meaning(Meaning { role: .Status })
+        }
+        ui.nav_bar([Stop { icon: icons.ADD, label: "One" }, Stop { icon: icons.MENU, label: "Two" }], s, th) { i => Bar.Stop(i) }
+    }
+}
+
+priv fn with_bar_on(mut s: u64, move m: Bar, mut _w: Work<Bar>) { match m { .Stop(i) => s = i } }
+
+/// How high the page is, and how many stops a reader hears of.
+priv fn page_and_stops(mut app: App<u64, Bar>, now: f64) -> (f32, u64) {
+    let _ = app.frame(now, with_bar, with_bar_on)
+    let list = Semantics { }
+    app.semantics(mut list)
+    let found = (0.0f32, 0u64)
+    for i in list.items { if i.role is .Choice { found.1 += 1 } }
+    for n in app.ui.tree.nodes { if n.kind is .Scroll { found.0 = n.drawn.h } }
+    found
+}
+
+test "an open keyboard covers the bar at the bottom, and the page gets its room" {
+    provide { std.sys.Host } {
+        let app = App.new<u64, Bar>(0, test_fonts()?, 400.0, 800.0)
+        let _ = app.event(.Insets(Insets { t: 30.0, b: 24.0 }), with_bar, with_bar_on)
+        assert page_and_stops(mut app, 0.0) == (800.0 - NAV_BAR - 24.0, 2)
+        let _ = app.event(.Insets(Insets { t: 30.0, b: 300.0 }), with_bar, with_bar_on)
+        assert page_and_stops(mut app, 1000.0) == (500.0, 0)
+        let _ = app.event(.Insets(Insets { t: 30.0, b: 24.0 }), with_bar, with_bar_on)
+        assert page_and_stops(mut app, 2000.0) == (800.0 - NAV_BAR - 24.0, 2)
+    }
+}
+
+test "what is said about a widget that does not come is not for the next one outside of the box" {
+    provide { std.sys.Host } {
+        let app = App.new<u64, Bar>(0, test_fonts()?, 400.0, 800.0)
+        assert page_and_stops(mut app, 0.0).1 == 2
+        for n in app.ui.tree.nodes { assert !(n.meaning.role is .Status) }
+    }
+}

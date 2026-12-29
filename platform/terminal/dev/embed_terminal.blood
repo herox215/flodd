@@ -1,0 +1,23 @@
+/// The program for a terminal with hot reload, see `platform/dev/dev.py`: it leaves its state in the folder FLODD_DEV for the
+/// next version, and goes on from what the last one left there.
+namespace APP.terminal
+
+pub fn main() -> u8 {
+    let font = console.cell_font()
+    let raw = APP.fl_open(640.0, 384.0, console.dot_scale(), font, font)
+    let .Some(taken) = std.hot.try_box_take<APP.Handle>(raw) else { return 1 }
+    let APP.Handle { host } = move taken
+    PICTURES
+    let given: Vec<str> = [NAMES]
+    provide { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, console.Databases.None } {
+        let folder = std.sys.Env.var("FLODD_DEV") ?? "."
+        let state = "$folder/state"
+        let before: Vec<u8> = try { std.sys.Fs.read(state)? } catch { _ => Vec.new() }
+        let _ = host.app.restore(before, false, APP.on)
+        provide { console.Changes.In(folder) } {
+            let code = console.run<APP.State, APP.Msg>("APP", mut host, APP.view, APP.on, APP.PARTS)
+            if code == console.RENEWED { let _ = try std.sys.Fs.write(state, host.app.snapshot(given)) }
+            code
+        }
+    }
+}

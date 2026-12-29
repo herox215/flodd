@@ -1,0 +1,17 @@
+#!/bin/sh
+# The command `flodd`, see packages/command. It builds itself again when its code changed. To call it from anywhere:
+#   ln -s "$PWD/flodd" ~/.local/bin/flodd
+set -eu
+FLODD_HOME=$(dirname "$(readlink -f "$0")"); export FLODD_HOME
+# The tools run in other folders, but the files that somebody names are here.
+FLODD_HERE=$PWD; export FLODD_HERE
+# Where the installer of Blood puts it, which is often not on the path.
+PATH=$PATH:$HOME/.blood/bin; export PATH
+tool=$FLODD_HOME/out/flodd
+if [ ! -x "$tool" ] || [ -n "$(find "$FLODD_HOME/packages/command" "$FLODD_HOME/workspace.blood" -newer "$tool")" ]; then
+  command -v blood >/dev/null || { echo "flodd: needs Blood, https://blood-lang.org" >&2; exit 1; }
+  mkdir -p "$FLODD_HOME/out"
+  (cd "$FLODD_HOME" && blood build command.main -o "$tool" >&2)
+  touch "$tool"
+fi
+exec "$tool" "$@"

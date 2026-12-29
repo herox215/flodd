@@ -1,0 +1,37 @@
+/// The parts of Flodd that an app can do without.
+namespace flodd
+
+/// What an app has, given to every function of the host as one constant. The compiler then leaves
+/// out the code of what is `false`. An app without a word on it has everything but `checks`. `Parts.none()` is a
+/// page of texts and buttons, and `Parts { icons: true, ..Parts.none() }` adds one part.
+///
+/// A block gets to a part through a function `needs_NAME`, which is never inlined. `tools/parts.py` finds
+/// those that the finished app holds, so a build with a part missing stops with its name.
+@derive(Copy, Eq)
+pub struct Parts {
+    /// Text to write in or to select: fields, areas and `Ui.selectable`.
+    texts: bool = true
+    /// Icons, controls that show one, and `Ui.draw`.
+    icons: bool = true
+    /// `Ui.draw`, which needs `icons` as well.
+    drawing: bool = true
+    pictures: bool = true
+    /// `Ui.web_image`, which needs `pictures` as well.
+    web: bool = true
+    /// `Ui.turn`.
+    turn: bool = true
+    /// `Ui.zoom`.
+    zoom: bool = true
+    /// `Ui.bounce`.
+    bounce: bool = true
+    /// `Ui.swipe_back`.
+    swipe: bool = true
+    /// The texts in the language that a browser translates the page to, about 1 KB. Nothing in `view` asks for it.
+    translate: bool = true
+    /// Marks what is larger than its box, see `overflow.blood`. Only development builds switch it on.
+    checks: bool = false
+}
+
+pub fn Parts.none() -> Parts { Parts { texts: false, icons: false, drawing: false, pictures: false, web: false, turn: false, zoom: false, bounce: false, swipe: false, translate: false } }
+
+fn Parts.warps(p: Parts) -> bool { p.turn || p.zoom }

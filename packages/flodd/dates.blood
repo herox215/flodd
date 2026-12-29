@@ -1,0 +1,174 @@
+/// Choosing a day or a time. The app keeps what is chosen and what is shown, as with every control,
+/// and puts the picker into a [[Ui.dialog]], a [[Ui.sheet]] or a card.
+namespace flodd
+
+/// A day of the Gregorian calendar. Month and day start at 1.
+@derive(Copy, Eq, Show, Keep)
+pub struct Day { year: u32, month: u32, day: u32 }
+
+/// Orders days: a later one has a larger number.
+pub fn Day.number(d: Day) -> u32 { d.year * 10000 + d.month * 100 + d.day }
+
+pub fn days_in_month(year: u32, month: u32) -> u32 {
+    if month == 2 { return if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) { 29 } else { 28 } }
+    if month == 4 || month == 6 || month == 9 || month == 11 { 30 } else { 31 }
+}
+
+/// 0 for Monday to 6 for Sunday.
+pub fn Day.weekday(d: Day) -> u32 {
+    let shift: [u32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
+    let y = if d.month < 3 { d.year - 1 } else { d.year }
+    // Counts from Sunday.
+    (y + y / 4 - y / 100 + y / 400 + shift[(d.month - 1).to_u64()] + d.day + 6) % 7
+}
+
+/// The same day in another month, or its last day when the month is shorter.
+fn Day.in_month(d: Day, year: u32, month: u32) -> Day { Day { year, month, day: std.num.min(d.day, days_in_month(year, month)) } }
+
+/// The words of a date picker, for an app in another language.
+pub struct DateWords {
+    months: [str; 12]
+    /// Short names from Monday on.
+    days: [str; 7]
+    before: str
+    after: str
+    /// The week starts with Sunday.
+    sunday_first: bool = false
+}
+
+pub fn DateWords.english() -> DateWords {
+    DateWords {
+        months: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+        days: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"], before: "Previous month", after: "Next month"
+    }
+}
+
+/// What a [[Ui.date_picker]] shows. Days before `first` and after `last` cannot be chosen.
+@derive(Copy, Eq, Keep)
+pub struct Dates {
+    /// A day of the month in view.
+    shown: Day
+    picked: Option<Day> = .None
+    first: Day = Day { year: 1900, month: 1, day: 1 }
+    last: Day = Day { year: 2100, month: 12, day: 31 }
+    /// Shows the years instead of a month.
+    years: bool = false
+}
+
+@derive(Copy, Eq, Show, Keep)
+pub enum DateStep { Show(Day), Pick(Day), Years }
+
+/// Takes over what the picker sent.
+pub fn Dates.go(mut d: Dates, step: DateStep) {
+    match step {
+        .Show(day) => { d.shown = day; d.years = false }
+        .Pick(day) => { d.shown = day; d.picked = .Some(day) }
+        .Years => d.years = !d.years
+    }
+}
+
+/// A month to choose a day from. The title opens a list of years.
+pub fn Ui.date_picker<Msg>(mut ui: Ui<Msg>, d: Dates, words: DateWords, th: Theme, send: (DateStep) -> Msg) {
+    ui.column(Style { w: .Fill, gap: 4.0 }) { mut ui =>
+        let s = d.shown
+        ui.row(Style { w: .Fill, cross: .Center }) { mut ui =>
+            let before = if s.month == 1 { s.in_month(s.year - 1, 12) } else { s.in_month(s.year, s.month - 1) }
+            let after = if s.month == 12 { s.in_month(s.year + 1, 1) } else { s.in_month(s.year, s.month + 1) }
+            month_button(mut ui, flodd.icons.CHEVRON_LEFT, words.before, before.month_number() >= d.first.month_number(), th, send(.Show(before)))
+            ui.tappable(Style { h: .Least(TOUCH), grow: 1.0, main: .Center, cross: .Center, radius: th.round(TOUCH) }, send(.Years)) { mut ui =>
+                ui.text("${words.months[(s.month - 1).to_u64()]} ${s.year}", TextStyle { size: th.text_size, color: th.text, bold: true })
+            }
+            month_button(mut ui, flodd.icons.CHEVRON_RIGHT, words.after, after.month_number() <= d.last.month_number(), th, send(.Show(after)))
+        }
+        if d.years {
+            let fresh = ui.tree.find(slot_id(ui, .List)) == NIL
+            let id = slot_id(ui, .List)
+            ui.grid_list((d.last.year - d.first.year + 1).to_u64(), 3, CELL, 4.0, Style { w: .Fill, h: .Px(CELL * 7.0 + 20.0) }) { mut ui, i =>
+                let year = d.first.year + i.to_u32()
+                pick_cell(mut ui, "$year", "", year == s.year, true, th, send(.Show(s.in_month(year, s.month))))
+            }
+            if fresh { start_at(mut ui, id, ((s.year - d.first.year) / 3).to_f32() * (CELL + 4.0) - CELL * 2.0) }
+        } else {
+            ui.row(Style { w: .Fill }) { mut ui => for i in 0..7u64 { day_name(mut ui, words.days[if words.sunday_first { (i + 6) % 7 } else { i }], th) } }
+            let lead = Day { day: 1, ..s }.weekday()
+            if words.sunday_first { lead = (lead + 1) % 7 }
+            // Six rows always, so the picker keeps its height.
+            ui.grid(42, 7, 2.0) { mut ui, i =>
+                let day = i.to_u32() + 1
+                if day <= lead || day - lead > days_in_month(s.year, s.month) {
+                    ui.box(Style { h: .Px(CELL) })
+                } else {
+                    let at = Day { day: day - lead, ..s }
+                    let on = if d.picked is .Some(p) { p == at } else { false }
+                    let open = at.number() >= d.first.number() && at.number() <= d.last.number()
+                    pick_cell(mut ui, "${at.day}", "${at.day} ${words.months[(at.month - 1).to_u64()]} ${at.year}", on, open, th, send(.Pick(at)))
+                }
+            }
+        }
+    }
+}
+
+const CELL: f32 = 40.0
+
+priv fn Day.month_number(d: Day) -> u32 { d.year * 100 + d.month }
+
+priv fn month_button<Msg>(mut ui: Ui<Msg>, icon: Icon, name: str, open: bool, th: Theme, move msg: Msg) {
+    if open {
+        ui.label(name)
+        ui.icon_button(icon, th.text, move msg)
+    } else {
+        ui.box(Style { w: .Px(TOUCH), h: .Px(TOUCH) })
+    }
+}
+
+priv fn day_name<Msg>(mut ui: Ui<Msg>, name: str, th: Theme) {
+    ui.meaning(Meaning { role: .Hidden })
+    ui.text_box(name, TextStyle { size: th.text_size * 0.8, color: th.muted, align: .Center, wrap: false }, Style { grow: 1.0 })
+}
+
+/// One of the many choices of a picker. `name` is for screen readers when `text` says too little.
+priv fn pick_cell<Msg>(mut ui: Ui<Msg>, text: str, name: str, on: bool, open: bool, th: Theme, move msg: Msg) {
+    if !name.is_empty() { ui.label(name) }
+    let style = Style { w: .Fill, h: .Least(CELL), main: .Center, cross: .Center, radius: th.round(CELL), bg: if on { th.accent } else { CLEAR } }
+    let color = if on { th.on_accent } else if open { th.text } else { th.muted.dim(0.5) }
+    let font = TextStyle { size: th.text_size * 0.94, color, bold: on, wrap: false }
+    if open {
+        ui.meaning(Meaning { role: .Choice, on })
+        ui.tappable(style, move msg) { mut ui => ui.text(text, font) }
+    } else {
+        ui.meaning(Meaning { role: .Button })
+        ui.row(style) { mut ui => ui.text(text, font) }
+    }
+}
+
+/// Scrolls a list that was just built. It then builds again for the rows in view.
+priv fn start_at<Msg>(mut ui: Ui<Msg>, id: u64, scroll: f32) {
+    let n = ui.tree.find(id)
+    if n != NIL { ui.tree.nodes[n.to_u64()].scroll = std.f32.max(0.0, scroll) }
+}
+
+@derive(Copy, Eq, Show, Keep)
+pub struct Time { hour: u32 = 0, minute: u32 = 0 }
+
+/// The time as `09:05`.
+pub fn Time.text(t: Time) -> str { "${two(t.hour)}:${two(t.minute)}" }
+
+priv fn two(n: u32) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Hours from 0 to 23 and minutes in steps of `step`. `hour` and `minute` are the words above them.
+pub fn Ui.time_picker<Msg>(mut ui: Ui<Msg>, t: Time, step: u32, hour: str, minute: str, th: Theme, send: (Time) -> Msg) {
+    ui.column(Style { w: .Fill, gap: 6.0 }) { mut ui =>
+        ui.text_box(t.text(), TextStyle { size: th.text_size * 2.1, color: th.text, bold: true, align: .Center }, Style { w: .Fill })
+        ui.text(hour, TextStyle { size: th.text_size * 0.8, color: th.muted })
+        ui.grid(24, 6, 2.0) { mut ui, i =>
+            let h = i.to_u32()
+            pick_cell(mut ui, "$h", "$hour $h", h == t.hour, true, th, send(Time { hour: h, ..t }))
+        }
+        ui.text(minute, TextStyle { size: th.text_size * 0.8, color: th.muted })
+        let by = std.num.clamp(step, 1, 30)
+        ui.grid((60 / by).to_u64(), 6, 2.0) { mut ui, i =>
+            let m = i.to_u32() * by
+            pick_cell(mut ui, two(m), "$minute $m", m == t.minute, true, th, send(Time { minute: m, ..t }))
+        }
+    }
+}

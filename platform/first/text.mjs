@@ -1,0 +1,45 @@
+// The texts of a screen as plain HTML, for search engines and for people without JavaScript. It comes from what the app
+// tells a screen reader, in a window so high that nothing has to be scrolled.
+const ROLE = { text: 2, heading: 3, status: 4, row: 16, link: 18 }
+const WIDTH = 1000, HEIGHT = 16000
+const ABOUT = 155 // letters that search engines show below a title
+
+export const safe = text => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;")
+
+// `href` turns an address of the app into one of the page. Answers the HTML, the title, a description, what the app says that the page is
+// about, and the addresses of the app that it links to.
+export function pageText(open, address, href) {
+  const app = open(address, WIDTH, HEIGHT), entries = app.entries(), links = new Set()
+  const target = to => {
+    if (!to.startsWith("#")) return /^(https?|mailto|tel):/i.test(to) ? to : null
+    links.add(to.slice(1))
+    return href(to.slice(1))
+  }
+  const link = (to, name) => { const url = target(to); return url === null ? safe(name) : `<a href="${safe(url)}">${safe(name)}</a>` }
+  const holds = (a, b) => a !== b && a.role === ROLE.text && b.role === ROLE.link && a.inside === b.inside && b.y >= a.y - 1 && b.y <= a.y + a.h && a.label.includes(b.label)
+
+  let html = "", about = "", top = null, titles = 0
+  for (const e of entries) {
+    if (!e.label) continue
+    if (e.role === ROLE.heading) html += titles++ ? `\n<h2>${safe(e.label)}</h2>` : `\n<h1>${safe(e.label)}</h1>`
+    else if (e.role === ROLE.text || e.role === ROLE.status) {
+      // The links of a paragraph follow it as entries of their own.
+      let rest = e.label, words = ""
+      for (const l of entries.filter(l => holds(e, l))) {
+        const at = rest.indexOf(l.label)
+        if (at < 0) continue
+        words += safe(rest.slice(0, at)) + link(l.content, l.label)
+        rest = rest.slice(at + l.label.length)
+      }
+      words += safe(rest)
+      // Texts beside each other are one line.
+      if (top && top.role === ROLE.text && top.inside === e.inside && Math.abs(top.y - e.y) < 1) html = html.replace(/<\/p>$/, () => ` ${words}</p>`)
+      else html += `\n<p>${words}</p>`
+      if (!about && titles && e.label.length > 40) about = e.label
+    }
+    else if (e.role === ROLE.link && !entries.some(p => holds(p, e))) html += `\n<p>${link(e.content, e.label)}</p>`
+    top = e
+  }
+  if (about.length > ABOUT) about = about.slice(0, about.lastIndexOf(" ", ABOUT)) + " …"
+  return { html: html.trim(), title: app.title ?? "", about, data: app.about(), links: [...links] }
+}

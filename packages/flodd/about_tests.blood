@@ -1,0 +1,9 @@
+namespace flodd.about
+
+test "a page says what it is, and leaves out what is not known" {
+    assert json(.Plain) == "{\"@type\":\"WebPage\"}"
+    assert json(.Article(Article { published: "2026-12-28", author: "A \"B\"" })) == "{\"@type\":\"Article\",\"datePublished\":\"2026-12-28\",\"author\":{\"@type\":\"Person\",\"name\":\"A \\\"B\\\"\"}}"
+    assert json(.Product(Product { price: "12.90", currency: "EUR", available: false })) == "{\"@type\":\"Product\",\"offers\":{\"@type\":\"Offer\",\"price\":\"12.90\",\"priceCurrency\":\"EUR\",\"availability\":\"https://schema.org/OutOfStock\"}}"
+    assert json(.Event(Event { start: "2027-01-02", place: "Hall", address: "Main Street 1" })) == "{\"@type\":\"Event\",\"startDate\":\"2027-01-02\",\"location\":{\"@type\":\"Place\",\"name\":\"Hall\",\"address\":\"Main Street 1\"}}"
+    assert json(.Own("[]")) == "[]"
+}

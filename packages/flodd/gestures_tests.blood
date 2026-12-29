@@ -1,0 +1,282 @@
+namespace flodd
+
+@derive(Copy, Eq, Keep)
+priv enum Move { Tap(u64), Hold(u64), Page(u64), Load, Loaded }
+
+@derive(Copy, Eq, Keep)
+priv enum Scene { Holds, Swipes, Pages, Twins, Pulls }
+
+@derive(Keep)
+priv struct Hand { scene: Scene, page: u64 = 0, busy: bool = false, taps: Vec<u64> = [], holds: Vec<u64> = [], loads: u64 = 0 }
+
+priv fn hand_on(mut s: Hand, move m: Move, mut _w: Work<Move>) {
+    match m {
+        .Tap(n) => s.taps.push(n)
+        .Hold(n) => s.holds.push(n)
+        .Page(n) => s.page = n
+        .Load => { s.loads += 1; s.busy = true }
+        .Loaded => s.busy = false
+    }
+}
+
+/// A window of 200 by 300.
+priv fn handled(s: Hand, mut ui: Ui<Move>) {
+    let th = Theme.light()
+    let row = Style { w: .Fill, h: .Px(50.0) }
+    match s.scene {
+        .Holds => ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
+            for i in 0..20u64 { ui.holdable(row, .Tap(i), .Hold(i)) { mut ui => ui.text("h$i", TextStyle { }) } }
+        }
+        .Swipes => ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+            ui.swipe_row({ mut ui => ui.tappable(row, .Tap(1)) { mut ui => ui.text("front", TextStyle { }) } }) { mut ui =>
+                ui.tappable(Style { w: .Px(72.0), h: .Px(50.0) }, .Tap(2)) { mut ui => ui.text("gone", TextStyle { }) }
+            }
+        }
+        .Pages => ui.pager(5, s.page, Style { w: .Fill, h: .Fill }, { i => Move.Page(i) }) { mut ui, i => ui.text("page $i", TextStyle { }) }
+        .Twins => ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+            for k in 0..2u64 {
+                ui.pager(5, s.page, Style { w: .Fill, h: .Px(100.0) }, { i => Move.Page(i) }) { mut ui, i => ui.text("p$k $i", TextStyle { }) }
+            }
+            ui.list(50, 50.0, Style { w: .Fill, grow: 1.0 }) { mut ui, i => ui.text("r$i", TextStyle { }) }
+        }
+        .Pulls => ui.refresh(s.busy, th, .Load) { mut ui =>
+            ui.list(50, 50.0, Style { w: .Fill, h: .Fill }) { mut ui, i => ui.tappable(row, .Tap(i)) { mut ui => ui.text("r$i", TextStyle { }) } }
+        }
+    }
+}
+
+priv struct Finger { app: App<Hand, Move>, now: f64 = 1000.0 }
+
+priv fn finger(scene: Scene) -> Finger needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let f = Finger { app: App.new<Hand, Move>(Hand { scene }, test_fonts()?, 200.0, 300.0) }
+    let _ = f.app.frame(f.now, handled, hand_on)
+    f
+}
+
+priv fn Finger.send(mut f: Finger, move e: Event) -> bool { f.app.event(move e, handled, hand_on) }
+
+/// Moves the finger in ten steps of 8 ms. It stays down.
+priv fn Finger.drag(mut f: Finger, x: f32, y: f32, dx: f32, dy: f32) {
+    let _ = f.send(.Down { x, y, t: f.now })
+    for i in 1..11u64 {
+        f.now += 8.0
+        let k = i.to_f32() * 0.1
+        let _ = f.send(.Move { x: x + dx * k, y: y + dy * k, t: f.now })
+        let _ = f.app.frame(f.now, handled, hand_on)
+    }
+}
+
+priv fn Finger.lift(mut f: Finger, wait: f64) {
+    f.now += wait
+    let _ = f.send(.Up { x: 100.0, y: 100.0, t: f.now })
+    f.rest()
+}
+
+/// Runs frames until nothing moves, at most four seconds.
+priv fn Finger.rest(mut f: Finger) {
+    for _ in 0..250u64 {
+        let more = f.app.frame(f.now, handled, hand_on).animating
+        f.now += 16.0
+        if !more { break }
+    }
+}
+
+priv fn Finger.at(f: Finger, text: str) -> (f32, f32) {
+    let n = node_with(f.app.ui.tree, text)
+    if n == NIL { (1000.0, 1000.0) } else { f.app.ui.tree.origin(n) }
+}
+
+test "a finger that rests holds, one that leaves early taps, one that moves does neither" {
+    provide { std.sys.Host } {
+        let f = finger(.Holds)?
+        let _ = f.send(.Down { x: 20.0, y: 60.0, t: f.now })
+        // The host must keep asking for frames, or the time would never be noticed.
+        assert f.app.frame(f.now + 400.0, handled, hand_on).animating && f.app.state.holds.is_empty()
+        assert !f.app.frame(f.now + 510.0, handled, hand_on).animating
+        let _ = f.send(.Up { x: 20.0, y: 60.0, t: f.now + 600.0 })
+        assert f.app.state.holds == [1] && f.app.state.taps.is_empty()
+        f.now += 1000.0
+        let _ = f.send(.Down { x: 20.0, y: 60.0, t: f.now })
+        let _ = f.send(.Up { x: 20.0, y: 60.0, t: f.now + 100.0 })
+        assert f.app.state.taps == [1]
+        f.drag(20.0, 60.0, 0.0, -30.0)
+        let _ = f.app.frame(f.now + 900.0, handled, hand_on)
+        f.lift(1000.0)
+        assert f.app.state.holds.len() == 1 && f.app.state.taps.len() == 1
+    }
+}
+
+test "a screen reader can hold what a finger can" {
+    provide { std.sys.Host } {
+        let f = finger(.Holds)?
+        let list = Semantics { }
+        f.app.semantics(mut list)
+        let id: u64 = 0
+        for s in list.items { if list.label(s) == "h2" { assert s.holds && s.taps; id = s.id } }
+        assert f.send(.Act { id, act: .Hold }) && f.app.state.holds == [2]
+    }
+}
+
+test "a control loses its second message when it is built without one" {
+    provide { std.sys.Host } {
+        let f = finger(.Holds)?
+        f.app.state.scene = .Swipes
+        f.app.refresh()
+        let _ = f.app.frame(f.now, handled, hand_on)
+        for i in 0..f.app.ui.tree.nodes.len() { assert !f.app.ui.tree.nodes[i].holds }
+    }
+}
+
+test "a swiped row stays open or shut, never between" {
+    provide { std.sys.Host } {
+        let f = finger(.Swipes)?
+        assert f.at("gone").0 == 208.0
+        f.drag(150.0, 20.0, -30.0, 0.0)
+        f.lift(200.0)
+        assert f.at("front").0 == 0.0
+        f.drag(150.0, 20.0, -60.0, 0.0)
+        f.lift(200.0)
+        assert f.at("gone").0 == 128.0
+        let _ = f.send(.Down { x: 160.0, y: 20.0, t: f.now })
+        let _ = f.send(.Up { x: 160.0, y: 20.0, t: f.now + 20.0 })
+        assert f.app.state.taps == [2]
+        // A touch that the system takes away does not leave it half open either.
+        f.drag(20.0, 20.0, 50.0, 0.0)
+        let _ = f.send(.Cancel)
+        f.rest()
+        assert f.at("front").0 == 0.0 || f.at("gone").0 == 128.0
+    }
+}
+
+test "a swiped row stays open and a pager on its page in a restored app" {
+    provide { std.sys.Host } {
+        for scene in [Scene.Swipes, .Pages] {
+            let f = finger(scene)?
+            f.drag(150.0, 20.0, -120.0, 0.0)
+            f.lift(0.0)
+            f.rest()
+            let g = finger(scene)?
+            assert g.app.restore(f.app.snapshot([]), true, hand_on) is .Whole
+            assert !g.app.frame(5000.0, handled, hand_on).animating
+            assert !scrolls_of(f.app.ui.tree).is_empty() && scrolls_of(g.app.ui.tree) == scrolls_of(f.app.ui.tree)
+        }
+    }
+}
+
+test "a swipe turns one page, a short one returns" {
+    provide { std.sys.Host } {
+        let f = finger(.Pages)?
+        f.drag(150.0, 100.0, -60.0, 0.0)
+        f.lift(0.0)
+        assert f.app.state.page == 1 && f.at("page 1") == (0.0, 0.0)
+        // Slow and short.
+        f.drag(150.0, 100.0, -60.0, 0.0)
+        f.lift(300.0)
+        assert f.app.state.page == 1 && f.at("page 1") == (0.0, 0.0)
+        // Only the neighbours exist.
+        assert node_with(f.app.ui.tree, "page 2") != NIL && node_with(f.app.ui.tree, "page 3") == NIL
+    }
+}
+
+test "a pager follows the app and a window that turns" {
+    provide { std.sys.Host } {
+        let f = finger(.Pages)?
+        f.app.send(.Page(3), hand_on)
+        let _ = f.app.frame(f.now, handled, hand_on)
+        f.now += 50.0
+        let _ = f.app.frame(f.now, handled, hand_on)
+        let on_its_way = f.at("page 3").0
+        assert on_its_way > 0.0 && on_its_way < 600.0
+        f.rest()
+        assert f.at("page 3") == (0.0, 0.0)
+        let _ = f.send(.Resize { w: 300.0, h: 200.0 })
+        let _ = f.app.frame(f.now, handled, hand_on)
+        assert f.at("page 3") == (0.0, 0.0) && f.at("page 4").0 == 300.0
+    }
+}
+
+test "a pager that starts on a later page shows it at once" {
+    provide { std.sys.Host } {
+        let app = App.new<Hand, Move>(Hand { scene: .Pages, page: 2 }, test_fonts()?, 200.0, 300.0)
+        let _ = app.frame(0.0, handled, hand_on)
+        assert app.ui.tree.origin(node_with(app.ui.tree, "page 2")).0 == 0.0
+        assert !app.frame(1.0, handled, hand_on).animating
+    }
+}
+
+test "a list pulled far enough loads again and returns to its start" {
+    provide { std.sys.Host } {
+        let f = finger(.Pulls)?
+        f.drag(100.0, 50.0, 0.0, 60.0)
+        f.lift(10.0)
+        assert f.app.state.loads == 0 && f.at("r0").1 == 0.0
+        f.drag(100.0, 50.0, 0.0, 170.0)
+        assert f.at("r0").1 > PULLED && f.at("r0").1 <= PULL_MOST
+        f.lift(10.0)
+        assert f.app.state.loads == 1 && f.app.state.busy && f.at("r0").1 > 50.0
+        f.app.send(.Loaded, hand_on)
+        f.rest()
+        assert f.at("r0").1 == 0.0
+        // Neither a wheel nor a throw pulls.
+        let _ = f.send(.Wheel { x: 100.0, y: 100.0, dy: -500.0 })
+        let _ = f.app.frame(f.now, handled, hand_on)
+        assert f.at("r0").1 == 0.0
+        let _ = f.send(.Wheel { x: 100.0, y: 100.0, dy: 200.0 })
+        f.drag(100.0, 50.0, 0.0, 150.0)
+        f.lift(0.0)
+        assert f.at("r0").1 == 0.0 && f.app.state.loads == 1
+    }
+}
+
+test "a pull that the system ends loads nothing" {
+    provide { std.sys.Host } {
+        let f = finger(.Pulls)?
+        f.drag(100.0, 50.0, 0.0, 170.0)
+        let _ = f.send(.Cancel)
+        f.rest()
+        assert f.app.state.loads == 0 && f.at("r0").1 == 0.0
+    }
+}
+
+test "a wheel leaves a pager on a page a moment after its last turn" {
+    provide { std.sys.Host } {
+        let f = finger(.Pages)?
+        for _ in 0..3u64 {
+            let _ = f.send(.Wheel { x: 100.0, y: 100.0, dy: 0.0, dx: 40.0 })
+            assert f.app.frame(f.now, handled, hand_on).animating
+            f.now += 60.0
+        }
+        // Between two turns it follows the wheel only.
+        assert f.at("page 0").0 == -120.0
+        f.rest()
+        assert f.app.state.page == 1 && f.at("page 1").0 == 0.0
+        let _ = f.send(.Wheel { x: 100.0, y: 100.0, dy: 0.0, dx: 60.0 })
+        f.rest()
+        assert f.app.state.page == 1 && f.at("page 1").0 == 0.0
+    }
+}
+
+test "pagers reach their page together, whatever a finger or a wheel does elsewhere" {
+    provide { std.sys.Host } {
+        let f = finger(.Twins)?
+        f.app.send(.Page(1), hand_on)
+        let _ = f.app.frame(f.now, handled, hand_on)
+        f.now += 32.0
+        let _ = f.app.frame(f.now, handled, hand_on)
+        assert f.at("p0 1").0 > 0.0 && f.at("p0 1").0 < 200.0
+        let _ = f.send(.Wheel { x: 100.0, y: 250.0, dy: 30.0 })
+        f.rest()
+        assert f.at("p0 1").0 == 0.0 && f.at("p1 1").0 == 0.0
+        // A finger rests on the list while a timer turns the page.
+        let _ = f.send(.Down { x: 100.0, y: 250.0, t: f.now })
+        f.app.send(.Page(2), hand_on)
+        f.rest()
+        assert f.at("p0 2").0 == 0.0 && f.at("p1 2").0 == 0.0
+        let _ = f.send(.Up { x: 100.0, y: 250.0, t: f.now })
+        // One that a finger holds waits for it.
+        f.drag(150.0, 50.0, -20.0, 0.0)
+        f.app.send(.Page(3), hand_on)
+        for _ in 0..60u64 { let _ = f.app.frame(f.now, handled, hand_on); f.now += 16.0 }
+        assert f.at("p0 2").0 == -20.0 && f.at("p1 3").0 == 0.0
+    }
+}

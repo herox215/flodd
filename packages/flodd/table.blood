@@ -1,0 +1,37 @@
+/// Values by key.
+namespace flodd
+
+pub struct Table<T> {
+    priv at: Index = Index { }
+    priv keys: Vec<u64> = []
+    priv all: Vec<T> = []
+}
+
+pub fn Table.new<T>() -> Table<T> { Table { } }
+
+impl<T> std.Default for Table<T> { fn default() -> Table<T> { Table { } } }
+
+pub fn Table.get<T>(t: Table<T>, key: u64) -> Option<view T> {
+    let i = t.at.get(key).to_u64()
+    if i < t.all.len() { .Some(t.all[i]) } else { .None }
+}
+
+/// Stores `value` and drops what the key had before.
+pub fn Table.put<T>(mut t: Table<T>, key: u64, move value: T) {
+    let i = t.at.get(key).to_u64()
+    if i < t.all.len() { t.all[i] = move value; return }
+    t.at.put(key, t.all.len().to_u32())
+    t.keys.push(key)
+    t.all.push(move value)
+}
+
+/// Answers false when there was none.
+pub fn Table.remove<T>(mut t: Table<T>, key: u64) -> bool {
+    let i = t.at.remove(key)
+    if i == ABSENT { return false }
+    let _ = t.all.swap_remove(i.to_u64()) catch { NotFound => return false }
+    let _ = t.keys.swap_remove(i.to_u64()) catch { NotFound => return false }
+    // The last value took the free place.
+    if i.to_u64() < t.keys.len() { t.at.put(t.keys[i.to_u64()], i) }
+    true
+}

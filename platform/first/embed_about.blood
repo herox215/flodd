@@ -1,0 +1,10 @@
+/// What the page is about, see `flodd.about`. Only the build that makes a website has it, and only for an app with `about.blood`.
+namespace APP
+
+/// JSON as UTF-8. Answers the length, and copies when `out` has room.
+@export("fl_about")
+pub fn fl_about(raw: u64, mut out: [u8]) -> u64 {
+    let text = std.hot.try_with_box<Handle, str>(raw) { h => flodd.about.json(about(h.host.app.state)) } ?? ""
+    if text.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, std.bytes.of_str(text)) }
+    text.len()
+}

@@ -1,0 +1,84 @@
+/// An app's own facts, which `flodd.json` in its folder keeps. The build scripts read the title, the id and the
+/// language from the same file, see `tools/about.py`.
+namespace command
+
+const FILE: str = "flodd.json"
+
+/// Wishes for the window on a computer. A system without the thing leaves it out, and the app needs no other code.
+@derive(std.Json, Copy, Eq, Show)
+pub struct Window {
+    /// The app reaches up below the title bar, which has no colour of its own. `ui.insets.t` is its height.
+    under_title_bar: bool = false
+    /// The desktop shines through where the app paints with `ui.glass`.
+    glass: bool = false
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Project {
+    /// The Blood package and the files in build/.
+    name: str
+    title: str
+    description: str
+    /// What Android and stores know the app by. It cannot change after the app is published.
+    id: str
+    /// Of the texts, such as `en`.
+    language: str
+    platforms: Vec<str>
+    window: Window = Window { }
+}
+
+/// The project in `dir` or in a folder above it, and where that is.
+fn find_project(dir: str) -> (Project, str) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let at = dir.clone()
+    loop {
+        let file = std.path.join(at, FILE)
+        if std.sys.Fs.exists(file)? {
+            let bad = Refused { why: "$file is not complete or not valid JSON" }
+            let text = try { std.sys.Fs.read_text(file)? } catch { std.Malformed { .. } => fail bad, _ => ? }
+            let p = try { std.json.decode<Project>(text)? } catch { std.json.Bad { .. } => fail bad }
+            // It becomes part of paths and of code.
+            if p.name != package_name(p.title) && p.name != package_name(p.name) { fail Refused { why: "$file: the name \"${p.name}\" may only have small letters, digits and _" } }
+            if !valid_id(p.id) { fail Refused { why: "$file: ${wrong_id(p.id)}" } }
+            return (p, at)
+        }
+        let up = try { std.path.parent(at)? } catch { NotFound => at.clone() }
+        if up == at || up.is_empty() { fail Refused { why: "there is no app here. `flodd create` makes one." } }
+        at = up
+    }
+}
+
+/// Names that packages of the workspace or of Blood have, or that Blood reads as something else.
+priv fn is_taken(name: str) -> bool {
+    match name { "app" | "command" | "console" | "decoder" | "flodd" | "image" | "std" | "tasks" | "terminal" | "test" | "ui" => true, _ => false }
+}
+
+/// The name of the Blood package for an app: "Größe & Maß" becomes `groesse_mass`.
+fn package_name(title: str) -> str {
+    let out = ""
+    let gap = false
+    for c in title.chars() {
+        let part = match c {
+            'ä' | 'Ä' => "ae", 'ö' | 'Ö' => "oe", 'ü' | 'Ü' => "ue", 'ß' => "ss"
+            _ if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') => std.text.from_scalar(c)
+            _ if c >= 'A' && c <= 'Z' => std.text.from_scalar(c + 32)
+            _ => ""
+        }
+        if part.is_empty() { gap = true; continue }
+        if gap && !out.is_empty() { out.push("_") }
+        gap = false
+        out.push(part)
+    }
+    if out.is_empty() || (out.byte(0) >= '0' && out.byte(0) <= '9') { out = "app_$out" }
+    if out.ends_with("_") { out = out[0..out.len() - 1].clone() }
+    if is_taken(out) { "${out}_app" } else { out }
+}
+
+/// Two or more parts with dots between them, each a letter and then letters, digits or `_`, as Android wants it.
+fn valid_id(id: str) -> bool {
+    let parts = id.split(".")
+    parts.len() >= 2 && parts.all { p => !p.is_empty() && is_letter(p.byte(0)) && std.bytes.of_str(p).all { b => is_letter(b) || (b >= '0' && b <= '9') || b == '_' } }
+}
+
+priv fn is_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+fn wrong_id(id: str) -> str { "\"$id\" is not an id. Write one like com.example.notes." }

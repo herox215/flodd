@@ -1,0 +1,8 @@
+# maestro -p web test --headless --screen-size 500x900 -e URL=http://127.0.0.1:8123/tasks.html examples/tasks/maestro/web.yaml
+# after examples/tasks/web/build.sh and: python3 -m http.server 8123 --directory out
+url: ${URL}
+---
+- launchApp:
+    clearState: true
+- runFlow: steps/tasks.yaml
+- runFlow: steps/rows.yaml

@@ -1,0 +1,167 @@
+/// Ready-made controls. Each one is built from the primitives in `build.blood` and takes its
+/// colours, shapes and sizes from a [[Theme]], so an app can write its own the same way.
+namespace flodd
+
+@derive(Copy, Eq)
+pub struct Theme {
+    page: Color
+    surface: Color
+    text: Color
+    muted: Color
+    line: Color
+    accent: Color
+    on_accent: Color
+    /// Laid over buttons and switches as `Style.grain`; clear switches it off. Smaller parts stay plain.
+    grain: Color
+    /// Height of buttons, fields, tabs and menu items. Below [[TOUCH]] they are hard to hit with a finger.
+    height: f32 = TOUCH
+    /// Side of the area that takes a tap on a switch, a check box and the like. Their parts keep their share of it.
+    touch: f32 = TOUCH
+    /// Corner radius of controls, a pill by default. Use it through [[Theme.round]].
+    radius: f32 = PILL
+    /// Corner radius of cards, menus and messages. Rows inside them and dialogs take a share of it.
+    panel_radius: f32 = 20.0
+    /// Text size of controls and rows. Titles and small text are multiples of it.
+    text_size: f32 = 16.0
+    /// Width of borders and dividers.
+    border: f32 = 1.0
+}
+
+/// More than half the height of any control, so [[Theme.round]] makes it a pill.
+pub const PILL: f32 = 1000.0
+
+/// The corner radius of a control that is `h` high.
+pub fn Theme.round(th: Theme, h: f32) -> f32 { std.f32.min(th.radius, h * 0.5) }
+
+/// Padding of a text field, which centres one line in `height`.
+priv fn field_pad(th: Theme) -> Insets { Insets.xy(18.0, std.f32.max(0.0, (th.height - th.text_size * 1.375) * 0.5)) }
+
+/// Dark blood. It is weaker on dark themes, where the text on it is dark too.
+const GRAIN: Color = Color { r: 60, g: 0, b: 12, a: 85 }
+
+pub fn Theme.light() -> Theme {
+    Theme {
+        page: Color.hex(0xfbf6f5), surface: Color.hex(0xffffff), text: Color.hex(0x2a0b11)
+        muted: Color.hex(0x7b555b), line: Color.hex(0xeadad9), accent: Color.hex(0xc31432), on_accent: Color.hex(0xffffff), grain: GRAIN
+    }
+}
+
+pub fn Theme.dark() -> Theme {
+    Theme {
+        page: Color.hex(0x1b0a0d), surface: Color.hex(0x2a1217), text: Color.hex(0xf9edeb)
+        muted: Color.hex(0xc39ca0), line: Color.hex(0x4b252c), accent: Color.hex(0xee5266), on_accent: Color.hex(0x22050a), grain: GRAIN.alpha(62)
+    }
+}
+
+/// Blends two themes, for an animated switch between light and dark.
+pub fn Theme.lerp(a: Theme, b: Theme, t: f32) -> Theme {
+    Theme {
+        page: a.page.lerp(b.page, t), surface: a.surface.lerp(b.surface, t), text: a.text.lerp(b.text, t)
+        muted: a.muted.lerp(b.muted, t), line: a.line.lerp(b.line, t), accent: a.accent.lerp(b.accent, t)
+        on_accent: a.on_accent.lerp(b.on_accent, t), grain: a.grain.lerp(b.grain, t)
+        height: between(a.height, b.height, t), touch: between(a.touch, b.touch, t), radius: between(a.radius, b.radius, t), panel_radius: between(a.panel_radius, b.panel_radius, t)
+        text_size: between(a.text_size, b.text_size, t), border: between(a.border, b.border, t)
+    }
+}
+
+priv fn between(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// Smallest comfortable touch height.
+pub const TOUCH: f32 = 44.0
+
+/// A filled button.
+pub fn Ui.button<Msg>(mut ui: Ui<Msg>, label: str, th: Theme, move msg: Msg) {
+    let style = Style { h: .Least(th.height), pad: Insets.xy(20.0, 0.0), main: .Center, cross: .Center, radius: th.round(th.height), bg: th.accent, grain: th.grain }
+    ui.tappable(style, move msg) { mut ui =>
+        ui.text(label, TextStyle { size: th.text_size, color: th.on_accent, bold: true, align: .Center })
+    }
+}
+
+/// One choice of a segmented control; put several in a row.
+pub fn Ui.segment<Msg>(mut ui: Ui<Msg>, label: str, on: bool, th: Theme, move msg: Msg) {
+    ui.meaning(Meaning { role: .Choice, on })
+    let h = th.height - 8.0
+    let style = Style {
+        h: .Least(h), grow: 1.0, main: .Center, cross: .Center, radius: th.round(h), bg: if on { th.surface } else { CLEAR }
+    }
+    ui.tappable(style, move msg) { mut ui =>
+        ui.text(label, TextStyle { size: th.text_size * 0.9375, color: if on { th.text } else { th.muted }, bold: on, lines: 1 })
+    }
+}
+
+/// An on/off switch with a sliding knob.
+pub fn Ui.switch<Msg>(mut ui: Ui<Msg>, on: bool, th: Theme, move msg: Msg) {
+    ui.meaning(Meaning { role: .Switch, on })
+    let (w, h, knob) = (th.part(52.0), th.part(30.0), th.part(24.0))
+    let edge = (h - knob) * 0.5
+    let area = Style { w: .Px(w), h: .Px(th.touch), cross: .Center, radius: th.round(th.touch) }
+    ui.tappable(area, move msg) { mut ui =>
+        let t = ui.animate("knob", if on { 1.0 } else { 0.0 }, 160.0)
+        let track = Style {
+            w: .Px(w), h: .Px(h), radius: th.round(h), bg: th.muted.lerp(th.accent, t), pad: Insets { l: edge + (w - knob - edge * 2.0) * t, t: edge }
+            grain: th.grain.dim(t)
+        }
+        ui.stack(track) { mut ui =>
+            ui.box(Style { w: .Px(knob), h: .Px(knob), radius: std.f32.max(0.0, th.round(h) - edge), bg: Color.hex(0xffffff) })
+        }
+    }
+}
+
+/// A box for a check mark.
+pub fn Ui.checkbox<Msg>(mut ui: Ui<Msg>, on: bool, th: Theme, move msg: Msg) {
+    ui.meaning(Meaning { role: .Checkbox, on })
+    let side = th.part(24.0)
+    let area = Style { w: .Px(th.touch), h: .Px(th.touch), main: .Center, cross: .Center, radius: th.round(th.touch) }
+    ui.tappable(area, move msg) { mut ui =>
+        let t = ui.animate("fill", if on { 1.0 } else { 0.0 }, 140.0)
+        let ring = Style {
+            w: .Px(side), h: .Px(side), radius: th.round(side), main: .Center, cross: .Center, border: th.border + 1.0
+            border_color: th.muted.lerp(th.accent, t), bg: th.accent.dim(t)
+        }
+        ui.stack(ring) { mut ui =>
+            if t > 0.0 { ui.icon(flodd.icons.CHECK, th.part(18.0), th.on_accent.dim(t)) }
+        }
+    }
+}
+
+/// A slider for a value from 0 to 1.
+@inline
+pub fn Ui.slider<Msg>(mut ui: Ui<Msg>, value: f32, th: Theme, send: (f32) -> Msg) {
+    let v = clampf(value, 0.0, 1.0)
+    ui.meaning(Meaning { role: .Slider, value: v })
+    ui.drag_area(Style { w: .Fill, h: .Px(th.touch), cross: .Center }, { x => send(x) }) { mut ui =>
+        ui.box(Style { w: .Fill, h: .Px(6.0), radius: th.round(6.0), bg: th.line })
+        ui.row(Style { w: .Fill, cross: .Center }) { mut ui =>
+            if v > 0.0 { ui.box(Style { h: .Px(6.0), grow: v, radius: th.round(6.0), bg: th.accent }) }
+            ui.box(Style { w: .Px(th.part(24.0)), h: .Px(th.part(24.0)), radius: th.round(th.part(24.0)), bg: th.accent })
+            if v < 1.0 { ui.box(Style { grow: 1.0 - v }) }
+        }
+    }
+}
+
+/// A bar filled from 0 to 1 that moves smoothly to a new value.
+pub fn Ui.progress<Msg>(mut ui: Ui<Msg>, value: f32, th: Theme) {
+    let goal = clampf(value, 0.0, 1.0)
+    ui.meaning(Meaning { role: .Progress, value: goal })
+    ui.row(Style { w: .Fill, h: .Px(8.0), radius: th.round(8.0), bg: th.line }) { mut ui =>
+        let v = ui.animate("value", goal, 260.0)
+        if v > 0.0 { ui.box(Style { h: .Fill, grow: v, radius: th.round(8.0), bg: th.accent }) }
+        if v < 1.0 { ui.box(Style { grow: 1.0 - v }) }
+    }
+}
+
+/// A single-line text field with a border.
+@inline
+pub fn Ui.text_field<Msg>(mut ui: Ui<Msg>, value: str, hint: str, th: Theme, send: (str) -> Msg) {
+    let style = Style {
+        w: .Fill, h: .Least(th.height), pad: field_pad(th), radius: th.round(th.height), bg: th.surface, border: th.border, border_color: th.muted
+    }
+    ui.field(value, hint, TextStyle { size: th.text_size, color: th.text, mark: th.accent }, style) { x => send(x) }
+}
+
+/// A text field with several lines and a border. It grows from `least` to `most` rows.
+@inline
+pub fn Ui.text_area<Msg>(mut ui: Ui<Msg>, value: str, hint: str, th: Theme, least: u32, most: u32, send: (str) -> Msg) {
+    let style = Style { w: .Fill, pad: field_pad(th), radius: th.round(th.height), bg: th.surface, border: th.border, border_color: th.muted }
+    ui.area(value, hint, TextStyle { size: th.text_size, color: th.text, mark: th.accent }, style, least, most) { x => send(x) }
+}

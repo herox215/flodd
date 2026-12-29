@@ -1,0 +1,8 @@
+/// `flodd`: the platform-independent core. No capabilities and no native code, so the same
+/// source runs on desktop, WebAssembly, iOS and Android; a host only moves events in and pixels out.
+Package {
+    name: "flodd"
+    caps: []
+    deps: [Dep { name: "image", source: .Blood }]
+    test_caps: [.Env, .Fs]
+}

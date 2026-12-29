@@ -1,0 +1,36 @@
+namespace flodd
+
+priv fn foreign(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { }) { mut ui =>
+        ui.text("Guten Tag", TextStyle { })
+        ui.field(s.text, "Name", TextStyle { }, Style { w: .Fill, h: .Px(30.0) }) { t => Say.Typed(t.clone()) }
+        let words = Rich.new()
+        words.add("Lies ", TextStyle { })
+        words.link("mehr", TextStyle { }, 7)
+        ui.rich(words, TextStyle { }, Style { }) { _i => Say.Typed("") }
+    }
+}
+
+test "a translation takes the place of the app's texts, but not of what was typed" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { text: "Name" }, test_fonts()?, 300.0, 200.0)
+        let _ = app.frame(0.0, foreign, demo_on)
+        assert needs_translate(app.ui.tree) == "Guten Tag\u{1e}Name\u{1e}Lies \u{1e}mehr\u{1e}"
+        for pair in [("Guten Tag", "Good day"), ("Name", "First name"), ("mehr", "a lot more")] { app.say(pair.0, pair.1) }
+        let _ = app.frame(20.0, foreign, demo_on)
+        assert needs_translate(app.ui.tree) == "Good day\u{1e}First name\u{1e}Lies \u{1e}a lot more\u{1e}"
+        assert app.state.text == "Name" && app.list.text.contains("Name") && app.list.text.contains("Good day")
+        // The link lies where its new words are.
+        let out = Semantics { }
+        app.semantics(mut out)
+        let links: u64 = 0
+        for s in out.items { if out.label(s) == "a lot more" { links += 1; assert s.rect.w > 50.0 } }
+        assert links == 1
+        app.say("Name", "Surname")
+        let _ = app.frame(30.0, foreign, demo_on)
+        assert needs_translate(app.ui.tree).contains("Surname")
+        app.say("", "")
+        let _ = app.frame(40.0, foreign, demo_on)
+        assert needs_translate(app.ui.tree) == "Guten Tag\u{1e}Name\u{1e}Lies \u{1e}mehr\u{1e}"
+    }
+}

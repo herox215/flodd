@@ -1,0 +1,9 @@
+/// `scanner`: reads the code in a camera picture, in a module of its own. A web page loads it when the first scan starts in a
+/// browser that cannot do it by itself.
+Package {
+    name: "scanner"
+    entry: "scanner"
+    caps: []
+    deps: [Dep { name: "flodd" }]
+    ffi: Ffi { symbols: ["fl_*"] }
+}

@@ -1,0 +1,90 @@
+/// Small layers over a screen: menus and short messages. See `layers.blood` for dialogs and sheets.
+namespace flodd
+
+/// A menu beside the control that was tapped last, while `shown` is true. Like [[Ui.dialog]] it is
+/// called on every build after everything it covers, and `shut` is sent for Back, Escape and a
+/// tap beside it. The message of an item should close it too.
+@inline
+pub fn Ui.menu<Msg: std.Clone>(mut ui: Ui<Msg>, shown: bool, th: Theme, move shut: Msg, body: (mut Ui<Msg>) -> ()) {
+    if shown {
+        let old = ui.tree.find(slot_id(ui, .Layer))
+        if old == NIL { ui.menu_at = ui.tapped }
+        let at = ui.menu_at
+        if ui.turned { at.x = ui.window.w - at.x - at.w }
+        let look = menu_place(at, ui.window, ui.insets)
+        let cover = open(mut ui, .Layer, look)
+        let t = cover_with(mut ui, cover.node, old == NIL, move shut)
+        ui.scroll(Style { w: .Px(240.0), pad: Insets.all(6.0), radius: th.panel_radius, border: th.border, border_color: th.line, bg: th.surface }) { mut ui => body(mut ui) }
+        close(mut ui, cover)
+        set_layer(mut ui.tree, cover.node, Layer { alpha: t })
+    } else {
+        fade_out(mut ui, Layer { })
+    }
+}
+
+/// One line of a [[Ui.menu]].
+pub fn Ui.menu_item<Msg>(mut ui: Ui<Msg>, label: str, icon: Option<Icon>, th: Theme, move msg: Msg) {
+    ui.tappable(Style { w: .Fill, h: .Least(th.height), pad: Insets.xy(14.0, 0.0), gap: 14.0, cross: .Center, radius: std.f32.max(0.0, th.panel_radius - 6.0) }, move msg) { mut ui =>
+        if icon is .Some(i) { ui.icon(i, 22.0, th.muted) }
+        ui.text(label, TextStyle { size: th.text_size, color: th.text })
+    }
+}
+
+/// A line of a [[Ui.menu]] that is one of several choices, with a check mark when it is on.
+pub fn Ui.menu_choice<Msg>(mut ui: Ui<Msg>, label: str, on: bool, th: Theme, move msg: Msg) {
+    ui.meaning(Meaning { role: .Choice, on })
+    ui.menu_item(label, .Some(if on { flodd.icons.CHECK } else { Icon { path: "" } }), th, move msg)
+}
+
+/// Padding that puts a menu below or above `at`, on whichever side has more room. `at.x` counts from where the layout starts.
+priv fn menu_place(at: Rect, window: Size, safe: Insets) -> Style {
+    let gap: f32 = 6.0
+    let style = Style { w: .Fill, h: .Fill, pad: Insets { l: safe.l + gap, t: safe.t + gap, r: safe.r + gap, b: safe.b + gap } }
+    if at.x + at.w * 0.5 > window.w * 0.5 {
+        style.main = .End
+        style.pad.r = std.f32.max(style.pad.r, window.w - at.x - at.w)
+    } else {
+        style.pad.l = std.f32.max(style.pad.l, at.x)
+    }
+    if at.y + at.h * 0.5 > window.h * 0.5 {
+        style.cross = .End
+        style.pad.b = std.f32.max(style.pad.b, window.h - at.y + gap)
+    } else {
+        style.pad.t = std.f32.max(style.pad.t, at.y + at.h + gap)
+    }
+    style
+}
+
+/// A short message at the bottom while `shown` is true. It covers nothing else and takes no Back
+/// press. Call it on every build after the screen, in a `ui.stack` that fills the window, and end
+/// it with `w.after(4000.0, ..)`. `lift` keeps it above a bar, such as [[NAV_BAR]], and `body` can
+/// add a [[Ui.snackbar_action]].
+@inline
+pub fn Ui.snackbar<Msg>(mut ui: Ui<Msg>, shown: bool, text: str, lift: f32, th: Theme, body: (mut Ui<Msg>) -> ()) {
+    let safe = ui.insets
+    let place = Style { w: .Fill, h: .Fill, main: .Center, cross: .End, pad: Insets { l: safe.l + 12.0, r: safe.r + 12.0, b: safe.b + 12.0 + lift } }
+    ui.stack(place) { mut ui =>
+        if shown {
+            let fresh = ui.tree.find(slot_id(ui, .Layer)) == NIL
+            let layer = open(mut ui, .Layer, Style { w: .Fill, radius: th.panel_radius * 0.8 })
+            let t = travel(mut ui, layer.node, if fresh { 0.0 } else { 1.0 }, 1.0, DIALOG_MS)
+            let row = open(mut ui, .Row, Style { w: .Fill, pad: Insets { l: 18.0, t: 4.0, r: 8.0, b: 4.0 }, gap: 8.0, cross: .Center, radius: th.panel_radius * 0.8, bg: th.text })
+            ui.meaning(Meaning { role: .Status })
+            ui.text_box(text, TextStyle { size: th.text_size * 0.9375, color: th.page }, Style { grow: 1.0, pad: Insets.xy(0.0, 12.0) })
+            body(mut ui)
+            close(mut ui, row)
+            close(mut ui, layer)
+            set_layer(mut ui.tree, layer.node, Layer { alpha: t })
+            set_layer(mut ui.tree, row.node, Layer { dy: 1.0 - t })
+        } else {
+            fade_out(mut ui, Layer { dy: 1.0 })
+        }
+    }
+}
+
+/// The button of a [[Ui.snackbar]], such as "Undo".
+pub fn Ui.snackbar_action<Msg>(mut ui: Ui<Msg>, label: str, th: Theme, move msg: Msg) {
+    ui.tappable(Style { h: .Least(th.height), pad: Insets.xy(12.0, 0.0), cross: .Center, radius: th.panel_radius * 0.6 }, move msg) { mut ui =>
+        ui.text(label, TextStyle { size: th.text_size * 0.9375, color: th.page, bold: true })
+    }
+}

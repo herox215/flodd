@@ -1,0 +1,134 @@
+/// Glyph coverage: draws one outline into 8-bit pixels. Both renderers cache its results, the
+/// software one next to its canvas and the GPU one in an atlas.
+namespace flodd.coverage
+
+/// Where a glyph's pixels lie next to the pen. A glyph without ink has no width.
+@derive(Copy, Eq, Show)
+pub struct Shape { w: u32 = 0, h: u32 = 0, dx: i32 = 0, dy: i32 = 0 }
+
+/// Working memory, reused from glyph to glyph.
+pub struct Rasterizer {
+    priv edges: Vec<flodd.Edge> = []
+    priv sums: Vec<f32> = []
+}
+
+pub fn Rasterizer.new() -> Rasterizer { Rasterizer { } }
+
+/// The pixel column of a pen position and the quarter-pixels left over. A quarter-pixel grid
+/// keeps spacing even at small sizes.
+pub fn quarters(pen: f32) -> (i32, u32) {
+    let quarter = std.f32.floor(pen * 4.0 + 0.5)
+    let whole = std.f32.floor(quarter / 4.0)
+    (whole.to_i32(), (quarter - whole * 4.0).to_u32())
+}
+
+/// Names one drawn glyph in a cache.
+pub fn key(bold: bool, glyph: u32, size: f32, quarter: u32) -> u64 {
+    (size.to_bits().to_u64() << 32) | (glyph.to_u64() << 3) | (quarter.to_u64() << 1) | (if bold { 1u64 } else { 0u64 })
+}
+
+/// The same for an icon, given the hash of its path. A glyph's key never has the highest bit.
+@overflow(wrap)
+pub fn icon_key(path: u64, size: f32) -> u64 {
+    let x = (path ^ size.to_bits().to_u64()) * 0x9e3779b97f4a7c15
+    x ^ (x >> 29) | (1u64 << 63)
+}
+
+/// Prepares a glyph at `size` pixels per em, `quarter` quarter-pixels right of the pen.
+/// [[Rasterizer.write]] then stores its pixels.
+pub fn Rasterizer.shape(mut r: Rasterizer, face: flodd.Font, glyph: u32, size: f32, quarter: u32) -> Shape {
+    r.edges.clear()
+    face.outline(glyph, if size < 24.0 { 4 } else { 8 }, mut r.edges)
+    r.accumulate_all(size, quarter.to_f32() * 0.25)
+}
+
+/// Prepares an icon of `size` pixels. The shape's place is relative to the icon's top left corner.
+pub fn Rasterizer.icon(mut r: Rasterizer, path: str, unit: f32, size: f32) -> Shape {
+    r.edges.clear()
+    flodd.icon_outline(path, unit, std.num.clamp((size / 8.0).to_u32(), 4, 24), false, mut r.edges)
+    r.accumulate_all(size, 0.0)
+}
+
+priv fn Rasterizer.accumulate_all(mut r: Rasterizer, size: f32, shift: f32) -> Shape {
+    if r.edges.is_empty() { return Shape { } }
+    let lo_x: f32 = flodd.UNBOUNDED
+    let lo_y: f32 = flodd.UNBOUNDED
+    let hi_x: f32 = -flodd.UNBOUNDED
+    let hi_y: f32 = -flodd.UNBOUNDED
+    for e in r.edges {
+        lo_x = std.f32.min(lo_x, std.f32.min(e.x0, e.x1)); hi_x = std.f32.max(hi_x, std.f32.max(e.x0, e.x1))
+        lo_y = std.f32.min(lo_y, std.f32.min(e.y0, e.y1)); hi_y = std.f32.max(hi_y, std.f32.max(e.y0, e.y1))
+    }
+    let left = std.f32.floor(lo_x * size + shift)
+    let top = std.f32.floor(lo_y * size)
+    let w = (std.f32.ceil(hi_x * size + shift) - left).to_u64() + 1
+    let h = (std.f32.ceil(hi_y * size) - top).to_u64() + 1
+    let stride = w + 2
+    r.sums.clear()
+    for _ in 0..stride * h { r.sums.push(0.0) }
+    for e in r.edges {
+        accumulate(mut r.sums, stride, h, e.x0 * size + shift - left, e.y0 * size - top, e.x1 * size + shift - left, e.y1 * size - top)
+    }
+    Shape { w: w.to_u32(), h: h.to_u32(), dx: left.to_i32(), dy: top.to_i32() }
+}
+
+/// Stores the pixels of the glyph that `shape` prepared, top left at `at`, rows `pitch` apart.
+pub fn Rasterizer.write(r: Rasterizer, s: Shape, mut out: [u8], at: u64, pitch: u64) {
+    let w = s.w.to_u64()
+    for y in 0..s.h.to_u64() {
+        let sum: f32 = 0.0
+        for x in 0..w {
+            sum += r.sums[y * (w + 2) + x]
+            out[at + y * pitch + x] = (std.f32.min(sum.abs(), 1.0) * 255.0 + 0.5).to_u8()
+        }
+    }
+}
+
+/// Adds the signed area of an edge to the pixels it crosses. A running sum along the row then
+/// yields how much of each pixel is inside.
+priv fn accumulate(mut sums: Vec<f32>, stride: u64, h: u64, ax: f32, ay: f32, bx: f32, by: f32) {
+    if ay == by { return }
+    let down = ay < by
+    let dir: f32 = if down { 1.0 } else { -1.0 }
+    let y0 = if down { ay } else { by }
+    let y1 = if down { by } else { ay }
+    let x = if down { ax } else { bx }
+    let slope = (bx - ax) / (by - ay)
+    for y in y0.to_u64()..std.num.min(h, std.f32.ceil(y1).to_u64()) {
+        let row = y * stride
+        let top = y.to_f32()
+        let dy = std.f32.min(top + 1.0, y1) - std.f32.max(top, y0)
+        let next = x + slope * dy
+        let d = dy * dir
+        let lo = std.f32.max(0.0, std.f32.min(x, next))
+        let hi = std.f32.max(0.0, std.f32.max(x, next))
+        let first = std.f32.floor(lo)
+        let i = first.to_u64()
+        let end = std.f32.ceil(hi)
+        let j = end.to_u64()
+        if j <= i + 1 {
+            // The edge stays in one pixel column.
+            let mid = 0.5 * (lo + hi) - first
+            sums[row + i] += d - d * mid
+            sums[row + i + 1] += d * mid
+        } else {
+            let s = 1.0 / (hi - lo)
+            let f0 = lo - first
+            let a0 = 0.5 * s * (1.0 - f0) * (1.0 - f0)
+            let f1 = hi - end + 1.0
+            let am = 0.5 * s * f1 * f1
+            sums[row + i] += d * a0
+            if j == i + 2 {
+                sums[row + i + 1] += d * (1.0 - a0 - am)
+            } else {
+                let a1 = s * (1.5 - f0)
+                sums[row + i + 1] += d * (a1 - a0)
+                for k in i + 2..j - 1 { sums[row + k] += d * s }
+                let a2 = a1 + (j - i - 3).to_f32() * s
+                sums[row + j - 1] += d * (1.0 - a2 - am)
+            }
+            sums[row + j] += d * am
+        }
+        x = next
+    }
+}

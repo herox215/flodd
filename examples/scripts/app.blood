@@ -1,0 +1,65 @@
+/// A chat in many scripts: text that the app's own font cannot draw and the system adds.
+namespace scripts
+
+@derive(Eq, flodd.Keep)
+pub enum Msg { Typed(str), Send, Note(str), Dark }
+
+@derive(flodd.Keep)
+pub struct State {
+    draft: str = ""
+    note: str = "مرحبا بالعالم 👋 Flodd 2026\nशब्द, the caret and 选择文字 😀"
+    sent: Vec<str> = []
+    dark: bool = false
+}
+
+priv const SAID: [str; 13] = [
+    "Emoji 😀 👍🏽 👩‍👩‍👧‍👦 🇩🇪 ❤️ 1️⃣"
+    "مرحبا! كيف حالك اليوم؟ أراك الساعة 10:30 في المقهى."
+    "שלום, המחיר הוא 12.50€ (כולל מע״מ) ב-Flodd."
+    "नमस्ते दुनिया, यह हिन्दी में लिखा गया है।"
+    "สวัสดีชาวโลก นี่คือข้อความภาษาไทยที่ไม่มีช่องว่างระหว่างคำ"
+    "你好，世界！这是一段没有空格的中文文字，用来测试换行。"
+    "こんにちは世界。これは日本語の文章です。"
+    "안녕하세요 세계, 한국어 문장입니다."
+    "Γειά σου Κόσμε, Привет, мир!"
+    "বাংলা, தமிழ், తెలుగు, ქართული, አማርኛ"
+    "Übergänge, naïve, Łódź und e\u{301} aus zwei Zeichen"
+    "Tiếng Việt: Xin chào Nguyễn! Ǎ und ⅔ gehören nicht zur App-Schrift."
+    "In English with عربي inside, and עברית too."
+]
+
+pub fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
+    match move m {
+        .Typed(t) => s.draft = t
+        .Note(t) => s.note = t
+        .Dark => s.dark = !s.dark
+        .Send => if !s.draft.is_empty() { s.sent.push(std.mem.take(mut s.draft)) }
+    }
+}
+
+priv fn bubble(text: str, mine: bool, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.column(flodd.Style { w: .Fill, pad: flodd.Insets.xy(14.0, 10.0), radius: 16.0, bg: if mine { th.accent } else { th.surface } }) { mut ui =>
+        ui.selectable(text, flodd.TextStyle { color: if mine { th.on_accent } else { th.text } }, flodd.Style { w: .Fill })
+    }
+}
+
+pub fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = if s.dark { flodd.Theme.dark() } else { flodd.Theme.light() }
+    let safe = ui.insets
+    ui.column(flodd.Style { w: .Fill, h: .Fill, bg: th.page, gap: 10.0, pad: flodd.Insets { l: 14.0 + safe.l, t: 14.0 + safe.t, r: 14.0 + safe.r, b: 14.0 + safe.b } }) { mut ui =>
+        ui.row(flodd.Style { w: .Fill, cross: .Center, main: .Between }) { mut ui =>
+            ui.heading("Schriften 🌍", flodd.TextStyle { size: 24.0, bold: true, color: th.text })
+            ui.label("Dunkles Design")
+            ui.switch(s.dark, th, .Dark)
+        }
+        ui.scroll(flodd.Style { w: .Fill, grow: 1.0, gap: 8.0 }) { mut ui =>
+            for t in SAID { bubble(t, false, th, mut ui) }
+            for t in s.sent { bubble(t, true, th, mut ui) }
+        }
+        ui.text_area(s.note, "Notiz", th, 2, 4) { t => Msg.Note(t.clone()) }
+        ui.row(flodd.Style { w: .Fill, gap: 8.0, cross: .Center }) { mut ui =>
+            ui.row(flodd.Style { grow: 1.0 }) { mut ui => ui.text_field(s.draft, "اكتب رسالة 😀", th) { t => Msg.Typed(t.clone()) } }
+            ui.button("Senden", th, .Send)
+        }
+    }
+}

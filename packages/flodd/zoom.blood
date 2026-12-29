@@ -1,0 +1,78 @@
+/// Looking closer at something with two fingers, as at a map or a picture.
+namespace flodd
+
+/// How close `Ui.zoom` looks. The app keeps it, so its own buttons can change it as well.
+@derive(Copy, Eq, Show, Keep)
+pub struct Zoom {
+    /// 1 shows all.
+    scale: f32 = 1.0
+    /// The point in the middle of the view, from 0 to 1 across and down.
+    x: f32 = 0.5
+    y: f32 = 0.5
+}
+
+/// Closer by the factor `by`, or further away below 1, about the middle of the view. For buttons,
+/// which people need who cannot use two fingers.
+pub fn Zoom.step(z: Zoom, by: f32, most: f32) -> Zoom { Zoom { scale: clampf(z.scale * by, 1.0, most), ..z } }
+
+/// A window onto what is inside. Two fingers, or Ctrl and the wheel, bring it up to `most` times
+/// closer; then one finger moves it. `send` turns what they did into a message, and the app hands the
+/// new value back as `z`. An app with this says so, see [[Parts]].
+@inline
+pub fn Ui.zoom<Msg>(mut ui: Ui<Msg>, z: Zoom, most: f32, style: Style, send: (Zoom) -> Msg, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Stack, style)
+    if ui.nudged(place.node) is .Some(_) {
+        let m = ui.tree.warps[ui.tree.warp_of(place.node)].m
+        ui.out.push(send(Zoom { scale: m.a, x: m.x, y: m.y }))
+    } else {
+        needs_zoom(mut ui.tree, place.node, z, most)
+    }
+    body(mut ui)
+    close(mut ui, place)
+}
+
+@inline(never)
+priv fn needs_zoom(mut t: Tree, n: u32, z: Zoom, most: f32) {
+    set_warp(mut t, n, Warp { m: Affine { a: z.scale, d: z.scale, x: z.x, y: z.y }, most })
+}
+
+/// The id of the innermost view under a point that can be zoomed and is closer than `above`, or 0.
+fn App.zoom_at<S, Msg>(app: App<S, Msg>, x: f32, y: f32, above: f32) -> u64 {
+    let found: u64 = 0
+    for w in app.ui.tree.warps {
+        if w.most == 0.0 || w.m.a <= above || !reachable(app.ui, w.id) { continue }
+        let n = app.ui.tree.find(w.id)
+        if app.ui.tree.under(n, x, y) { found = w.id }
+    }
+    found
+}
+
+/// False while the finger moves a slider or a selection.
+fn App.can_pan<S, Msg>(app: App<S, Msg>) -> bool { if app.touch is .Some(t) { t.slider == 0 } else { false } }
+
+/// Brings the view `id` closer by the factor `by` and moves what was under `from` to `to`. The next
+/// build tells the app.
+fn App.zoom_by<S, Msg>(mut app: App<S, Msg>, id: u64, from: (f32, f32), to: (f32, f32), by: f32) {
+    let k = app.ui.tree.warp(id)
+    let n = app.ui.tree.find(id)
+    if n == NIL || k == app.ui.tree.warps.len() { return }
+    let size = app.ui.tree.nodes[n.to_u64()].size
+    if size.w <= 0.0 || size.h <= 0.0 { return }
+    let (left, top) = app.ui.tree.origin(n)
+    let (x, y) = app.ui.tree.local(n, from.0, from.1, Parts { })
+    let (to_x, to_y) = app.ui.tree.local(n, to.0, to.1, Parts { })
+    let old = app.ui.tree.warps[k].map(size)
+    let (at_x, at_y) = old.back().at(x - left, y - top)
+    let s = clampf(old.a * by, 1.0, app.ui.tree.warps[k].most)
+    app.ui.tree.warps[k].m = Affine {
+        a: s, d: s
+        x: middle((to_x - left - at_x * s) / size.w, s)
+        y: middle((to_y - top - at_y * s) / size.h, s)
+    }
+    app.ui.tree.nodes[n.to_u64()].repaint = true
+    app.ui.nudge = .Some(Nudge { id })
+    app.stale = true
+}
+
+/// The point in the middle when the content starts at `from`, in lengths of the view, and no edge comes inside.
+priv fn middle(from: f32, s: f32) -> f32 { (0.5 - clampf(from, 1.0 - s, 0.0)) / s }

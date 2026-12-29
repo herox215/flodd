@@ -1,0 +1,29 @@
+# Adds, renames and deletes a task, by text and by test id.
+appId: any
+---
+- assertVisible: "Flodd"
+- tapOn: "Neue Aufgabe"
+- inputText: "Brot"
+- hideKeyboard
+- tapOn: "Anlegen"
+- assertVisible: "1 von 4 erledigt"
+- tapOn: "Erledigt: Brot"
+- assertVisible: "2 von 4 erledigt"
+- tapOn: "Brot"
+- assertVisible: "Aufgabe"
+- tapOn:
+    id: "title"
+- eraseText
+- inputText: "Milch"
+- hideKeyboard
+- tapOn: "Zurück"
+- assertVisible:
+    id: "task-4"
+    text: "Milch"
+- assertNotVisible: "Brot"
+- tapOn:
+    id: "delete-4"
+- assertVisible: "Aufgabe löschen?"
+- tapOn: "Löschen"
+- assertVisible: "1 von 3 erledigt"
+- assertNotVisible: "Milch"

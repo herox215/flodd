@@ -1,0 +1,14 @@
+/// The program for a terminal. Only the build that makes it has this file, see `build.sh`.
+namespace APP.terminal
+
+/// Opens the app like every other host, and takes it over from there.
+pub fn main() -> u8 {
+    let font = console.cell_font()
+    let raw = APP.fl_open(640.0, 384.0, console.dot_scale(), font, font)
+    let .Some(taken) = std.hot.try_box_take<APP.Handle>(raw) else { return 1 }
+    let APP.Handle { host } = move taken
+    PICTURES
+    provide { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, console.Databases.None, console.Changes.None } {
+        console.run<APP.State, APP.Msg>("APP", mut host, APP.view, APP.on, APP.PARTS)
+    }
+}

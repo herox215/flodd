@@ -1,0 +1,84 @@
+namespace flodd
+
+priv fn put(mut s: shelf.Shelf, p: Pictures, name: str) -> u64 {
+    let .Some(x) = p.all.get(key_of(name)) else { return 99 }
+    s.claim(x, key_of(name), x.level(sized(10, 10), false))
+}
+
+test "a shelf forgets the picture that was not seen for longest" {
+    let p = Pictures { }
+    for name in ["a", "b", "c"] { let _ = p.add(name, plain(10, 10, RED)?)? }
+    let s = shelf.Shelf { limit: 800 }
+    s.frame = 1
+    assert put(mut s, p, "a") == 0 && put(mut s, p, "b") == 1
+    s.frame = 2
+    assert put(mut s, p, "a") == 0
+    s.frame = 3
+    assert put(mut s, p, "c") == 1 && s.bytes == 800
+    // Pictures of the same frame all stay, even over the limit.
+    assert put(mut s, p, "a") == 0 && put(mut s, p, "b") == 2 && s.bytes == 1200
+}
+
+/// Draws `name` in a box of this side and answers the level of what is shown.
+priv fn shown(mut s: shelf.Shelf, p: Pictures, name: str, side: i32) -> Option<u32> {
+    let .Some(x) = p.all.get(key_of(name)) else { return .None }
+    if s.place(x, key_of(name), sized(side, side), false) is .Some(i) { .Some(s.places[i].level) } else { .None }
+}
+
+test "what was drawn last is decoded first, two at a time" {
+    let p = Pictures { }
+    for name in ["a", "b", "c", "d"] { let _ = p.add(name, plain(8, 8, RED)?)? }
+    let s = shelf.Shelf.new()
+    for name in ["a", "b", "c"] { s.frame += 1; assert shown(mut s, p, name, 8) is .None }
+    assert s.can_ask() && s.ask(5) == .Some(2) && s.ask(6) == .Some(1)
+    assert !s.can_ask() && s.ask(7) is .None
+    s.frame += 1
+    assert shown(mut s, p, "d", 8) is .None
+    assert s.fill(6, Vec.filled(64, 1)) == .Some(key_of("b")) && s.fill(6, Vec.filled(64, 1)) is .None
+    assert s.ask(7) == .Some(3)
+    // A damaged file is not asked for again and does not hold up the others.
+    assert s.fill(5, []) is .None && shown(mut s, p, "c", 8) is .None && s.ask(8) == .Some(0)
+    assert s.fill(8, Vec.filled(64, 1)) == .Some(key_of("a")) && !s.can_ask()
+}
+
+test "another size of a picture shows until the right one is here" {
+    let p = Pictures { }
+    let _ = p.add("a", plain(8, 8, RED)?)?
+    let s = shelf.Shelf.new()
+    assert shown(mut s, p, "a", 2) is .None && !decode_waiting(mut s, p).is_empty()
+    assert shown(mut s, p, "a", 8) == .Some(2)
+    assert !decode_waiting(mut s, p).is_empty() && shown(mut s, p, "a", 8) == .Some(0)
+    assert shown(mut s, p, "a", 4) == .Some(0)
+    // Not after the picture was replaced.
+    let _ = p.add("a", plain(8, 8, RED)?)?
+    assert shown(mut s, p, "a", 8) is .None
+}
+
+test "pixels for a forgotten place are dropped" {
+    let p = Pictures { }
+    for name in ["a", "b"] { let _ = p.add(name, plain(8, 8, RED)?)? }
+    let s = shelf.Shelf { limit: 256 }
+    s.frame = 1
+    assert shown(mut s, p, "a", 8) is .None && s.ask(1) == .Some(0)
+    s.frame = 2
+    assert shown(mut s, p, "b", 8) is .None && s.waiting(1) is .None
+    assert s.fill(1, Vec.filled(64, 1)) is .None && s.ask(2) == .Some(0)
+}
+
+test "another size shows until the right one is in a texture" {
+    let p = Pictures { }
+    for name in ["a", "b"] { let _ = p.add(name, plain(8, 8, RED)?)? }
+    let s = shelf.Shelf { limit: 300 }
+    s.frame = 1
+    assert shown(mut s, p, "a", 2) is .None && s.ask(1) == .Some(0) && s.loaded(1) == .Some(0)
+    assert shown(mut s, p, "a", 8) == .Some(2) && s.ask(2) == .Some(1)
+    // Decoded and on its way to the GPU: the shelf does not know that and goes on as before.
+    assert shown(mut s, p, "a", 8) == .Some(2) && s.places[1].px.is_empty()
+    assert s.loaded(2) == .Some(1) && s.loaded(2) is .None && shown(mut s, p, "a", 8) == .Some(0)
+    // Forgotten on the way: the texture has no place, and the picture is asked for again.
+    s.frame = 2
+    assert shown(mut s, p, "a", 2) == .Some(2) && shown(mut s, p, "b", 8) is .None && s.ask(3) == .Some(1)
+    s.frame = 3
+    assert shown(mut s, p, "a", 2) == .Some(2) && shown(mut s, p, "a", 8) == .Some(2)
+    assert s.loaded(3) is .None && s.ask(4) == .Some(1)
+}

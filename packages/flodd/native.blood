@@ -1,0 +1,52 @@
+/// What the system around the app is like, for an app that wants to fit in. Everything here is a wish of the app: it asks in
+/// `view`, and one that does not ask looks and works the same everywhere. Where a system has no answer, the app's own look stays.
+///
+/// The other options of this kind are [[Ui.bounce]] and [[Ui.swipe_back]], and `window` in `flodd.json`.
+namespace flodd
+
+/// What a host says of its system. It may change while the app runs.
+@derive(Copy, Eq)
+struct Around { accent: Option<Color> = .None, glass: bool = false, mouse: bool = false }
+
+/// The accent colour that the person chose for the whole system, if there is one: `th.with_accent(ui.system_accent())`.
+pub fn Ui.system_accent<Msg>(ui: Ui<Msg>) -> Option<Color> { ui.around.accent }
+
+/// True on a computer with a mouse or touchpad. For `if ui.has_mouse() { th = th.compact() }`.
+pub fn Ui.has_mouse<Msg>(ui: Ui<Msg>) -> bool { ui.around.mouse }
+
+/// `color` for a sidebar that lets the desktop shine through where the window can, and `color` itself elsewhere. Nothing
+/// opaque may lie below it. The window needs `"glass": true`, see `window` in `flodd.json`.
+pub fn Ui.glass<Msg>(ui: Ui<Msg>, color: Color) -> Color { if ui.around.glass { color.dim(0.6) } else { color } }
+
+/// Draws all letters with the font of the system instead of the app's own. Texts then have other widths on each system,
+/// so the app looks a little different on each. Call it at the top of `view`.
+pub fn Ui.system_font<Msg>(mut ui: Ui<Msg>, on: bool) { ui.tree.system_font = on }
+
+/// Takes over the font that the last build asked for.
+fn App.choose_font<S, Msg>(mut app: App<S, Msg>) {
+    if app.fonts.system.all == app.ui.tree.system_font { return }
+    app.fonts.system.all = app.ui.tree.system_font
+    app.remeasure()
+}
+
+/// What the host says of its system.
+fn App.look_around<S, Msg>(mut app: App<S, Msg>, now: Around) {
+    if now != app.ui.around { app.ui.around = now; app.stale = true }
+}
+
+/// How light a colour looks, from 0 to 1.
+priv fn lightness(c: Color) -> f32 { (c.r.to_f32() * 0.299 + c.g.to_f32() * 0.587 + c.b.to_f32() * 0.114) / 255.0 }
+
+/// The theme with another accent colour, and black or white on it, whichever reads better. `None` changes nothing.
+pub fn Theme.with_accent(th: Theme, accent: Option<Color>) -> Theme {
+    let .Some(c) = accent else { return th }
+    Theme { accent: c, on_accent: if lightness(c) > 0.65 { Color { } } else { Color.hex(0xffffff) }, grain: CLEAR, ..th }
+}
+
+/// The theme in the sizes that a mouse needs, about three quarters of those for a finger.
+pub fn Theme.compact(th: Theme) -> Theme {
+    Theme { height: 30.0, touch: 32.0, text_size: 14.0, radius: std.f32.min(th.radius, 8.0), panel_radius: std.f32.min(th.panel_radius, 12.0), ..th }
+}
+
+/// A size of a part of a control, which is `size` in controls for a finger.
+fn Theme.part(th: Theme, size: f32) -> f32 { if th.touch == TOUCH { size } else { std.f32.round(size * th.touch / TOUCH) } }

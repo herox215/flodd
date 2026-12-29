@@ -1,0 +1,150 @@
+namespace flodd.embed
+
+priv fn view(s: str, mut ui: flodd.Ui<str>) {
+    ui.column(flodd.Style { w: .Fill }) { mut ui =>
+        ui.field(s, "", flodd.TextStyle { }, flodd.Style { w: .Fill, h: .Px(30.0) }) { t => t.clone() }
+        ui.field(s, "", flodd.TextStyle { }, flodd.Style { w: .Fill, h: .Px(30.0) }) { t => t.clone() }
+        ui.area(s, "", flodd.TextStyle { }, flodd.Style { w: .Fill }, 2, 4) { t => t.clone() }
+    }
+}
+
+priv fn on(mut s: str, move m: str, mut w: flodd.Work<str>) {
+    if m == "go" { let _ = w.fetch(flodd.Request { url: "u:/é", body: [7, 8], timeout: 258.0 }, "back") }
+    s = m
+}
+
+priv fn opened() -> Host<str, str> needs { std.sys.Fs } fails { std.sys.IoError, flodd.BadFont } {
+    Host.open<str, str>("", 200.0, 100.0, 2.0, std.sys.Fs.read("assets/WorkSans-Regular.ttf")?, std.sys.Fs.read("assets/WorkSans-Bold.ttf")?)?
+}
+
+priv fn frame(mut h: Host<str, str>) -> u32 {
+    let px: [u32; 0] = []
+    let damage: [i32; 0] = []
+    h.frame(0.0, mut px, mut damage, view, on)
+}
+
+priv fn tap(mut h: Host<str, str>, y: f32) {
+    let _ = h.event(DOWN, 0, 5.0, y, 0.0, 0.0, view, on)
+    let _ = h.event(UP, 0, 5.0, y, 0.0, 10.0, view, on)
+}
+
+test "a host edits its copy of the field in UTF-16 units" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        let at: [i32; 8] = [0; 8]
+        assert frame(mut h) & EDITED == 0
+        assert h.field(mut at) == "" && at[7] == 0
+        tap(mut h, 5.0)
+        assert frame(mut h) & (EDITED | KEYBOARD) == EDITED | KEYBOARD
+        assert frame(mut h) & EDITED == 0
+        let _ = h.field(mut at)
+        let field = at[7]
+        assert field != 0
+        assert h.edit("😀ü", [0, 0, 3, 3, 2, 3, field], view, on)
+        assert h.app.state == "😀ü"
+        assert frame(mut h) & EDITED != 0
+        assert h.field(mut at) == "😀ü"
+        assert at[0] == 3 && at[1] == 3 && at[2] == 2 && at[3] == 3 && at[4] > 0
+        // Stale positions move to the end of the text.
+        assert h.edit("!", [90, 95, 99, 99, -4, 0, field], view, on)
+        assert h.app.state == "😀ü!"
+    }
+}
+
+test "an edit for another field is dropped and reported" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        let at: [i32; 8] = [0; 8]
+        tap(mut h, 5.0)
+        let _ = frame(mut h)
+        let _ = h.field(mut at)
+        let first = at[7]
+        tap(mut h, 35.0)
+        assert frame(mut h) & EDITED != 0
+        let _ = h.field(mut at)
+        assert at[7] != first
+        assert !h.edit("late", [0, 0, 4, 4, 0, 0, first], view, on)
+        assert h.app.state == ""
+        assert frame(mut h) & EDITED != 0
+    }
+}
+
+test "the answer to an event names what the clipboard needs" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        let _ = frame(mut h)
+        tap(mut h, 5.0)
+        let _ = h.app.event(.Text("ab"), view, on)
+        assert h.event(KEY, 0, 9.0, 0.0, 0.0, 0.0, view, on) == USED
+        assert h.event(KEY, 0, 10.0, 0.0, 0.0, 0.0, view, on) == USED | COPY
+        assert h.event(KEY, 0, 12.0, 0.0, 0.0, 0.0, view, on) == USED | PASTE
+        assert h.event(KEY, 0, 8.0, 0.0, 0.0, 0.0, view, on) == USED
+        assert h.event(KEY, 0, 8.0, 0.0, 0.0, 0.0, view, on) == 0
+    }
+}
+
+test "an order crosses to the host as bytes, and its answer comes back" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        let out: [u8; 64] = [0; 64]
+        assert h.order(mut out) == 0
+        h.app.send("go", on)
+        assert h.order(mut out[0..33]) == 34
+        assert h.order(mut out) == 34
+        assert out[0] == 1 && out[4] == 1 && out[8] == 2 && out[9] == 1 && out[12] == 5
+        assert std.text.from_utf8_lossy(out[16..21]) == "u:/é" && out[21] == 3 && std.text.from_utf8_lossy(out[25..28]) == "GET"
+        assert out[28] == 2 && out[32] == 7 && out[33] == 8
+        assert h.order(mut out) == 0
+        assert h.answer(1, 200, std.bytes.of_str("A: b:c\nbroken\n"), [1], on)
+        assert h.app.state == "back"
+        assert !h.answer(1, 200, [], [], on)
+        let .Ok(r) = result(201, std.bytes.of_str("A: b:c\r\nbroken\n"), [1]) else { assert false; return }
+        assert r.status == 201 && r.headers == [flodd.Header { name: "A", value: "b:c" }] && r.body == [1u8]
+        assert result(DONE, [], []) is .Ok(_) && result(TIMEOUT, [], []) is .Err(.Timeout) && result(77, [], []) is .Err(.Refused)
+    }
+}
+
+test "a host learns whether the field has several lines" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        let _ = frame(mut h)
+        tap(mut h, 5.0)
+        let at: [i32; 9] = [7; 9]
+        let _ = h.field(mut at)
+        assert at[8] == 0
+        tap(mut h, 65.0)
+        let _ = h.field(mut at)
+        assert at[8] == 1
+        assert h.event(KEY, 0, 6.0, 0.0, 0.0, 0.0, view, on) == USED
+        assert h.app.state == "\n"
+        assert h.event(KEY, 0, 19.0, 0.0, 0.0, 0.0, view, on) == USED
+        assert h.app.state == ""
+        assert h.event(KEY, 0, 20.0, 0.0, 0.0, 0.0, view, on) == USED
+        assert h.app.state == "\n"
+    }
+}
+
+priv fn login(s: str, mut ui: flodd.Ui<str>) {
+    ui.entry(if s == "show" { .Address } else { .Password })
+    ui.field(s, "", flodd.TextStyle { }, flodd.Style { w: .Fill, h: .Px(30.0) }) { t => t.clone() }
+}
+
+test "a host learns what a field is for, also when that changes" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        let px: [u32; 0] = []
+        let damage: [i32; 0] = []
+        let _ = h.frame(0.0, mut px, mut damage, login, on)
+        let _ = h.event(DOWN, 0, 5.0, 5.0, 0.0, 0.0, login, on)
+        let _ = h.event(UP, 0, 5.0, 5.0, 0.0, 10.0, login, on)
+        assert h.frame(0.0, mut px, mut damage, login, on) & EDITED != 0
+        let at: [i32; 10] = [0; 10]
+        let _ = h.field(mut at)
+        assert at[9] == 5
+        assert h.frame(0.0, mut px, mut damage, login, on) & EDITED == 0
+        h.app.state = "show"
+        h.app.refresh()
+        assert h.frame(0.0, mut px, mut damage, login, on) & EDITED != 0
+        assert h.field(mut at) == "show" && at[9] == 1
+    }
+}

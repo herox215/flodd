@@ -1,0 +1,192 @@
+/// SQLite databases. The host runs the SQL beside the app and nothing waits for it: an order goes out with
+/// [[Work.query]] or [[Work.change]], its message comes back when it is done, and `on` finds the rows with [[Work.rows]].
+///
+/// An app gets the host's code for this only when it can reach `device_database`, see `device.blood`.
+namespace flodd
+
+/// A database of the app. The device keeps it under its name.
+///
+/// `steps` are the SQL statements that make its tables, one each. The host remembers how many have run and runs only the new ones,
+/// all or none, before anything else. So an update of the app adds steps at the end, and never changes a released one.
+pub struct Database { name: str, steps: Vec<str> }
+
+/// What a cell holds, and what stands for a `?`. SQLite has no other types: a bool is an `.Int` of 0 or 1.
+@derive(Eq, Show)
+pub enum Value { Null, Int(i64), Real(f64), Text(str), Blob(Vec<u8>) }
+
+/// Statements that take effect together or not at all.
+pub struct Changes {
+    /// As they go to the host, see `embed_work.blood`.
+    priv bytes: Vec<u8> = []
+    priv count: u32 = 0
+    /// The last statement, and where the number of its runs stands.
+    priv sql: str = ""
+    priv width: u64 = 0
+    priv runs: u64 = 0
+}
+
+pub fn Changes.new() -> Changes { Changes { } }
+
+/// Adds a statement with a value for each `?`. The same SQL again and again is prepared only once, so this is also the
+/// fast way to add many rows.
+pub fn Changes.run(mut c: Changes, sql: str, values: [Value]) {
+    if c.count == 0 || c.sql != sql || c.width != values.len() {
+        c.count += 1
+        c.sql = sql.clone()
+        c.width = values.len()
+        put_text(mut c.bytes, sql)
+        // SQLite wants a zero behind it.
+        c.bytes.push(0)
+        c.bytes.push_u32_le(values.len().to_u32())
+        c.runs = c.bytes.len()
+        c.bytes.push_u32_le(0)
+    }
+    let n = std.bytes.load_u32_le(c.bytes, c.runs) + 1
+    for i in 0..4u64 { c.bytes[c.runs + i] = (n >> (8 * i.to_u32())).to_u8() }
+    for v in values {
+        match v {
+            .Null => c.bytes.push(IS_NULL)
+            .Int(n) => { c.bytes.push(IS_INT); c.bytes.push_u64_le(n.to_u64()) }
+            .Real(x) => { c.bytes.push(IS_REAL); c.bytes.push_u64_le(x.to_bits()) }
+            .Text(t) => { c.bytes.push(IS_TEXT); put_text(mut c.bytes, t) }
+            .Blob(b) => { c.bytes.push(IS_BLOB); c.bytes.push_u32_le(b.len().to_u32()); c.bytes.push_bytes(b) }
+        }
+    }
+}
+
+priv const IS_NULL: u8 = 0
+priv const IS_INT: u8 = 1
+priv const IS_REAL: u8 = 2
+priv const IS_TEXT: u8 = 3
+priv const IS_BLOB: u8 = 4
+
+/// Reads rows with one statement, such as `SELECT title FROM task WHERE done = ?`. Values never go into the text of the
+/// SQL, because a quote in one would end it.
+pub fn Work.query<Msg>(mut w: Work<Msg>, db: Database, sql: str, values: [Value], move then: Msg) -> u32 {
+    let c = Changes { }
+    c.run(sql, values)
+    w.ask(device_database(.Query, db, move c), move then)
+}
+
+/// Carries out statements that change something, as one transaction. [[Rows.changed]] and [[Rows.last_id]] tell what came of it.
+pub fn Work.change<Msg>(mut w: Work<Msg>, db: Database, move c: Changes, move then: Msg) -> u32 {
+    w.ask(device_database(.Change, db, move c), move then)
+}
+
+@inline(never)
+priv fn device_database(job: Job, db: Database, move c: Changes) -> Order {
+    let steps = ""
+    for s in db.steps { steps.push(s); steps.push("\0") }
+    let Changes { bytes, count, .. } = move c
+    Order { job, ms: count, name: db.name.clone(), head: move steps, body: move bytes }
+}
+
+/// The result of a query or change. It keeps the bytes of the host and reads a cell when it is asked for.
+pub struct Rows {
+    priv bytes: Vec<u8> = []
+    priv columns: u64 = 0
+    priv count: u64 = 0
+}
+
+/// Bytes before the cells: columns, rows, changed rows, nothing; the last id.
+priv const ROWS_HEAD: u64 = 24
+/// A cell: its kind in the lowest three bits and above them its length; then the number, or where its bytes start behind the cells.
+priv const CELL_BYTES: u64 = 12
+
+/// The rows that the current message brings, instead of [[Work.reply]]. `.Err(.Conflict)` when a rule of the database such as
+/// `UNIQUE` forbids the change, and `.Err(.Refused)` for wrong SQL, whose reason is in the host's log.
+pub fn Work.rows<Msg>(mut w: Work<Msg>) -> Result<Rows, Trouble> {
+    let r = match move w.reply() { .Ok(r) => r, .Err(why) => return .Err(why) }
+    let Reply { body, .. } = move r
+    if body.len() < ROWS_HEAD { return .Err(.Missing) }
+    let (columns, count) = (std.bytes.load_u32_le(body, 0).to_u64(), std.bytes.load_u32_le(body, 4).to_u64())
+    if columns * count > (body.len() - ROWS_HEAD) / CELL_BYTES { return .Err(.Missing) }
+    .Ok(Rows { bytes: move body, columns, count })
+}
+
+/// How many rows a query found.
+pub fn Rows.len(r: Rows) -> u64 { r.count }
+
+/// How many rows a change added, changed or removed.
+pub fn Rows.changed(r: Rows) -> u64 { std.bytes.load_u32_le(r.bytes, 8).to_u64() }
+
+/// The `INTEGER PRIMARY KEY` of the row that was added last.
+pub fn Rows.last_id(r: Rows) -> i64 { std.bytes.load_u64_le(r.bytes, 16).to_i64() }
+
+/// Where a cell starts. Both numbers count from 0.
+priv fn Rows.cell(r: Rows, row: u64, column: u64) -> Option<u64> {
+    if row >= r.count || column >= r.columns { .None } else { .Some(ROWS_HEAD + (row * r.columns + column) * CELL_BYTES) }
+}
+
+priv fn Rows.kind(r: Rows, at: u64) -> u8 { r.bytes[at] & 7 }
+
+/// A whole number, and 0 for `NULL` and for everything that is no number.
+pub fn Rows.int(r: Rows, row: u64, column: u64) -> i64 {
+    let .Some(at) = r.cell(row, column) else { return 0 }
+    let bits = std.bytes.load_u64_le(r.bytes, at + 4)
+    match r.kind(at) { IS_INT => bits.to_i64(), IS_REAL => std.f64.from_bits(bits).to_i64(), _ => 0 }
+}
+
+pub fn Rows.real(r: Rows, row: u64, column: u64) -> f64 {
+    let .Some(at) = r.cell(row, column) else { return 0.0 }
+    let bits = std.bytes.load_u64_le(r.bytes, at + 4)
+    match r.kind(at) { IS_INT => bits.to_i64().to_f64(), IS_REAL => std.f64.from_bits(bits), _ => 0.0 }
+}
+
+/// Whether a cell holds a number other than 0.
+pub fn Rows.is(r: Rows, row: u64, column: u64) -> bool { r.real(row, column) != 0.0 }
+
+pub fn Rows.is_null(r: Rows, row: u64, column: u64) -> bool {
+    let .Some(at) = r.cell(row, column) else { return true }
+    r.kind(at) == IS_NULL
+}
+
+/// A text, empty for `NULL`, and a number as SQLite writes it down only when the query says `CAST(n AS TEXT)`.
+pub fn Rows.text(r: Rows, row: u64, column: u64) -> str {
+    let (from, to) = r.span(row, column)
+    text_from(r.bytes[from..to])
+}
+
+pub fn Rows.blob(r: Rows, row: u64, column: u64) -> Vec<u8> {
+    let (from, to) = r.span(row, column)
+    r.bytes[from..to].to_vec()
+}
+
+priv fn Rows.span(r: Rows, row: u64, column: u64) -> (u64, u64) {
+    let .Some(at) = r.cell(row, column) else { return (0, 0) }
+    if r.kind(at) < IS_TEXT { return (0, 0) }
+    let from = ROWS_HEAD + r.columns * r.count * CELL_BYTES + std.bytes.load_u32_le(r.bytes, at + 4).to_u64()
+    let to = from + (std.bytes.load_u32_le(r.bytes, at) >> 3).to_u64()
+    if to > r.bytes.len() { (0, 0) } else { (from, to) }
+}
+
+/// Makes a value of the app from each row: `rows.map { r, i => Task { id: r.int(i, 0), title: r.text(i, 1) } }`.
+pub fn Rows.map<T>(r: Rows, make: (Rows, u64) -> T) -> Vec<T> {
+    let out: Vec<T> = []
+    for i in 0..r.count { out.push(make(r, i)) }
+    out
+}
+
+priv fn put_text(mut out: Vec<u8>, s: str) { out.push_u32_le(s.len().to_u32()); out.push_str(s) }
+
+/// Results for a test that plays the host: rows as a query would bring them, and what a change did.
+pub fn rows_reply(rows: Vec<Vec<Value>>, changed: u32, last_id: i64) -> Reply {
+    let columns = if rows.is_empty() { 0 } else { rows[0].len() }
+    let out: Vec<u8> = []
+    let heap: Vec<u8> = []
+    for n in [columns.to_u32(), rows.len().to_u32(), changed, 0] { out.push_u32_le(n) }
+    out.push_u64_le(last_id.to_u64())
+    for row in rows { for v in row {
+        let (kind, len, bits): (u8, u64, u64) = match v {
+            .Null => (IS_NULL, 0, 0)
+            .Int(n) => (IS_INT, 0, n.to_u64())
+            .Real(x) => (IS_REAL, 0, x.to_bits())
+            .Text(t) => { let at = heap.len(); heap.push_str(t); (IS_TEXT, t.len(), at) }
+            .Blob(b) => { let at = heap.len(); heap.push_bytes(b); (IS_BLOB, b.len(), at) }
+        }
+        out.push_u32_le(kind.to_u32() | (len.to_u32() << 3))
+        out.push_u64_le(bits)
+    } }
+    out.push_bytes(heap)
+    Reply { body: move out }
+}

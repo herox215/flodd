@@ -1,0 +1,136 @@
+namespace flodd
+
+priv fn gate(s: Demo, mut ui: Ui<Say>) {
+    if !s.on { ui.entry(.Password) } else { ui.entry(.Shown) }
+    ui.label("Passwort")
+    ui.field(s.text, "", TextStyle { }, Style { w: .Fill, h: .Px(30.0) }) { t => Say.Typed(t.clone()) }
+}
+
+priv fn locked(text: str) -> App<Demo, Say> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Demo, Say>(Demo { text: text.clone() }, test_fonts()?, 200.0, 60.0)
+    let _ = app.frame(0.0, gate, demo_on)
+    poke(mut app, 1.0)
+    let _ = app.frame(20.0, gate, demo_on)
+    app
+}
+
+priv fn poke(mut app: App<Demo, Say>, x: f32) {
+    let _ = app.event(.Down { x, y: 5.0, t: 0.0, mouse: true }, gate, demo_on)
+    let _ = app.event(.Up { x, y: 5.0, t: 1.0 }, gate, demo_on)
+}
+
+priv fn push_key(mut app: App<Demo, Say>, k: Key) -> bool { app.event(.Key(k), gate, demo_on) }
+
+test "a password is drawn as dots, and the caret and a tap land between them" {
+    provide { std.sys.Host } {
+        let app = locked("Wi é😀")?
+        let round: u64 = 0
+        for c in app.list.cmds { if c is .Fill { radius, .. } && radius == 16.0 { round += 1 } }
+        assert app.list.text.is_empty() && round == 5
+        let i = app.typing().to_u64()
+        let step = DOT * 16.0
+        let at: u64 = 0
+        for k in 0..6u64 {
+            let x = caret_spot(app.ui.tree.nodes[i], app.fonts, at).0
+            assert (x - k.to_f32() * step).abs() < 0.01
+            assert offset_at(app.ui.tree.nodes[i], app.fonts, x + 1.0, 5.0) == at
+            at = after(app.state.text, at)
+        }
+        // A tap between the third and the fourth dot, and what is typed there.
+        app.taps = Taps { }
+        poke(mut app, step * 3.0 + 1.0)
+        let _ = app.event(.Text("x"), gate, demo_on)
+        assert app.state.text == "Wi xé😀"
+        assert push_key(mut app, .Backspace) && push_key(mut app, .Left) && push_key(mut app, .Delete)
+        assert app.state.text == "Wié😀"
+    }
+}
+
+test "a password cannot be copied and does not show where its words end" {
+    provide { std.sys.Host } {
+        let app = locked("eins zwei")?
+        assert push_key(mut app, .End) && push_key(mut app, .WordLeft) && app.ui.sel.caret == 0
+        assert push_key(mut app, .WordRight) && app.ui.sel.caret == 9
+        app.taps = Taps { }
+        poke(mut app, 12.0)
+        poke(mut app, 12.0)
+        assert app.ui.sel == Selection { anchor: 0, caret: 9 }
+        assert !push_key(mut app, .Copy) && !push_key(mut app, .Cut)
+        assert app.copied is .None && app.state.text == "eins zwei"
+        app.by_finger = true
+        app.show_menu(true)
+        let _ = app.frame(40.0, gate, demo_on)
+        // The menu offers to paste, and nothing else.
+        assert app.tools.x0 == app.tools.x2 && app.tools.x3 > app.tools.x2 && app.tools.x4 == app.tools.x3
+    }
+}
+
+test "neither a screen reader nor the system's text hears a password" {
+    provide { std.sys.Host } {
+        let app = locked("geheim שלום")?
+        app.use_system(2.0)
+        let _ = app.frame(20.0, gate, demo_on)
+        assert app.next_words().is_empty() && app.next_pieces().is_empty()
+        let out = Semantics { }
+        app.semantics(mut out)
+        assert std.text.from_utf8_lossy(out.text) == "Passwort"
+        assert out.items[0].role is .Field && out.items[0].text_len == 0
+        // Once the app shows it, it is a text like any other.
+        assert app.entry() == 5
+        app.state.on = true
+        app.refresh()
+        let _ = app.frame(40.0, gate, demo_on)
+        assert app.entry() == 6 && !app.next_words().is_empty()
+        app.semantics(mut out)
+        assert out.items[0].text_len == "geheim שלום".len()
+    }
+}
+
+@derive(Keep)
+priv struct Login { name: str = "", password: Secret = Secret { } }
+
+@derive(Keep)
+priv enum Enter { Name(str), Password(str) }
+
+priv fn login(s: Login, mut ui: Ui<Enter>) {
+    ui.entry(.Password)
+    ui.field(s.password.text, "", TextStyle { }, Style { w: .Fill, h: .Px(30.0) }) { t => Enter.Password(t.clone()) }
+}
+
+priv fn chosen(_s: Login, mut ui: Ui<Enter>) {
+    ui.entry(.NewPassword)
+    ui.field("geheim", "", TextStyle { }, Style { w: .Fill, h: .Px(30.0) }) { t => Enter.Password(t.clone()) }
+}
+
+test "a new password is as hidden as a known one" {
+    provide { std.sys.Host } {
+        let app = App.new<Login, Enter>(Login { }, test_fonts()?, 200.0, 60.0)
+        let _ = app.frame(0.0, chosen, entered)
+        let out = Semantics { }
+        app.semantics(mut out)
+        assert out.items[0].role is .Field && out.items[0].text_len == 0
+    }
+}
+
+priv fn entered(mut s: Login, move m: Enter, mut _w: Work<Enter>) { match move m { .Name(t) => s.name = t, .Password(t) => s.password.text = t } }
+
+test "a snapshot does not contain a secret, and the field goes on empty" {
+    provide { std.sys.Host } {
+        let app = App.new<Login, Enter>(Login { name: "Ada" }, test_fonts()?, 200.0, 60.0)
+        let _ = app.frame(0.0, login, entered)
+        let _ = app.event(.Down { x: 1.0, y: 5.0, t: 0.0 }, login, entered)
+        let _ = app.event(.Up { x: 1.0, y: 5.0, t: 1.0 }, login, entered)
+        let _ = app.event(.Text("geheim"), login, entered)
+        let _ = app.frame(20.0, login, entered)
+        assert app.state.password.text == "geheim"
+        let bytes = app.snapshot([])
+        assert !bytes.is_empty() && !std.text.from_utf8_lossy(bytes).contains("geheim")
+        let next = App.new<Login, Enter>(Login { }, test_fonts()?, 200.0, 60.0)
+        assert next.restore(bytes, true, entered) == .Whole
+        assert next.state.name == "Ada" && next.state.password.text.is_empty()
+        // The caret stood behind six letters that are gone now.
+        let _ = next.frame(0.0, login, entered)
+        let _ = next.event(.Text("neu"), login, entered)
+        assert next.state.password.text == "neu"
+    }
+}

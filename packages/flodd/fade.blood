@@ -1,0 +1,75 @@
+/// Colour gradients of drawings, see [[Ui.draw]]: which colour a part has at each of its pixels.
+namespace flodd
+
+/// How a part of a drawing changes its colour. It begins with the colour of the part, and `to` is the other
+/// end; before and behind that the colour stays. `CLEAR` lets the part vanish. All lengths are in the units of the
+/// drawing. Make one with [[Fade.line]] or [[Fade.round]].
+@derive(Copy, Eq, Show)
+pub struct Fade {
+    to: Color = CLEAR
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// From the start to the end of a straight one. A round one has its radius in `dx`.
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+    round: bool = false
+}
+
+/// From one point straight to another.
+pub fn Fade.line(x0: f32, y0: f32, x1: f32, y1: f32, to: Color) -> Fade { Fade { to, x: x0, y: y0, dx: x1 - x0, dy: y1 - y0 } }
+
+/// From a middle to all sides.
+pub fn Fade.round(x: f32, y: f32, radius: f32, to: Color) -> Fade { Fade { to, x, y, dx: radius, round: true } }
+
+fn Fade.is_none(f: Fade) -> bool { f.dx == 0.0 && f.dy == 0.0 }
+
+fn Fade.scaled(f: Fade, k: f32) -> Fade { Fade { x: f.x * k, y: f.y * k, dx: f.dx * k, dy: f.dy * k, ..f } }
+
+/// How far along a point lies, from 0 at the start to 1 at the end.
+fn Fade.at(f: Fade, x: f32, y: f32) -> f32 {
+    let u = x - f.x
+    let v = y - f.y
+    if f.round { (u * u + v * v).sqrt() / f.dx } else { (u * f.dx + v * f.dy) / (f.dx * f.dx + f.dy * f.dy) }
+}
+
+/// The CPU's way: draws a mask `w` pixels wide in the colours of `f`, which counts from `left`, `top`, the corner of the drawing in `px`.
+fn lay_fade(mut px: [u32], pitch: u64, v: Box2, mask: [u8], w: i32, x: i32, y: i32, color: Color, f: Fade, left: i32, top: i32) {
+    if v.is_empty() { return }
+    // Premultiplied, so that a clear end has no colour of its own.
+    let inks: Vec<u32> = []
+    for i in 0..256u32 { inks.push(blended(color, f.to, i)) }
+    for py in v.y0..v.y1 {
+        for x_at in v.x0..v.x1 {
+            let cover = mask[((py - y) * w + x_at - x).to_u64()].to_u32()
+            if cover == 0 { continue }
+            let t = clampf(f.at((x_at - left).to_f32() + 0.5, (py - top).to_f32() + 0.5), 0.0, 1.0)
+            let ink = weaken(inks[(t * 255.0 + 0.5).to_u64()], cover)
+            let at = py.to_u64() * pitch + x_at.to_u64()
+            px[at] = ink + weaken(px[at], 255 - (ink >> 24))
+        }
+    }
+}
+
+/// The premultiplied colour at `t` of 255.
+priv fn blended(a: Color, b: Color, t: u32) -> u32 {
+    let from = a.a.to_u32() * (255 - t)
+    let to = b.a.to_u32() * t
+    share_of(a.r, from, b.r, to) | (share_of(a.g, from, b.g, to) << 8) | (share_of(a.b, from, b.b, to) << 16) | (share_of(255, from, 255, to) << 24)
+}
+
+priv fn share_of(a: u8, from: u32, b: u8, to: u32) -> u32 { (a.to_u32() * from + b.to_u32() * to + 32512) / 65025 }
+
+/// The GPU's way: what an instance needs besides its colours, for the pixels `seen` of a drawing whose corner is at `left`, `top`.
+/// These are words 3, 6 and 7 of an instance, see `gpu.blood`.
+fn Fade.words(f: Fade, seen: Box2, left: i32, top: i32) -> (u32, f32, u32) {
+    let x = (seen.x0 - left).to_f32()
+    let y = (seen.y0 - top).to_f32()
+    if f.round { return (flodd.gpu.pair(half(f.x - x), half(f.y - y)), 1.0 / f.dx, flodd.gpu.ROUND) }
+    let from = f.at(x, y)
+    let right = f.at((seen.x1 - left).to_f32(), y) - from
+    let down = f.at(x, (seen.y1 - top).to_f32()) - from
+    // Sixteen bits each for how far it gets along the two sides, as shares of this whole number.
+    let most = clampf(std.f32.ceil(std.f32.max(right.abs(), down.abs())), 1.0, 65535.0)
+    let k = 32767.0 / most
+    (flodd.gpu.pair(std.f32.round(right * k).to_i32(), std.f32.round(down * k).to_i32()), from, flodd.gpu.FADE | most.to_u32())
+}

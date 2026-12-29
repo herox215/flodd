@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flodd Demo</title>
+<meta name="claude:search" content="Running demo of Flodd, a UI framework in the Flutter style written in Blood and compiled to WebAssembly. A phone-sized task list with a text field, check boxes, a dark mode switch, a slider, a list of 10,000 rows and a page of pictures and icons, drawn on one canvas in blood red with a faint dithered grain. Below it, the CPU time per frame.">
+<style>
+  :root { color-scheme: light dark; --page: #eadad9; --ink: #6b464c }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme=light]) { --page: #100406; --ink: #c39ca0 } }
+  :root[data-theme=dark] { --page: #100406; --ink: #c39ca0 }
+  html, body { margin: 0; height: 100%; background: var(--page); color: var(--ink); font: 14px/1.4 system-ui, sans-serif }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; overflow: hidden }
+  #app { width: min(100%, 420px); flex: 0 1 780px; min-height: 0; border-radius: 18px; touch-action: pinch-zoom; outline: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
+  #input, #secret { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; resize: none; overflow: hidden; white-space: pre }
+  #info { min-height: 1.4em; padding: 0 16px 8px; text-align: center; font-variant-numeric: tabular-nums }
+  @media (max-width: 480px) { #app { flex: 1; border-radius: 0 } }
+</style>
+</head>
+<body>
+<canvas id="app" aria-label="Flodd Beispiel-App"></canvas>
+<div id="info">Lädt</div>
+<textarea id="input" autocomplete="off" autocapitalize="sentences" aria-label="Text input" tabindex="-1"></textarea>
+<script type="module">
+/*HOST*/
+const bytes = id => Uint8Array.from(atob(document.getElementById(id).textContent.trim()), c => c.charCodeAt(0))
+const text = id => document.getElementById(id).textContent
+const info = document.getElementById("info")
+const times = []
+try {
+  window.flodd = await start({
+    wasm: bytes("wasm"), regular: bytes("regular"), bold: bytes("bold"),
+    pictures: Object.fromEntries([["valley.jpg", bytes("valley")], ["drop.png", bytes("drop")]].filter(p => p[1].length)),
+    shaders: location.hash === "#cpu" ? null : { vert: text("vert"), frag: text("frag") },
+    canvas: document.getElementById("app"), input: document.getElementById("input"),
+    onFrame({ core }) {
+      times.push(core)
+      if (times.length > 60) times.shift()
+      const mid = [...times].sort((a, b) => a - b)[times.length >> 1]
+      info.textContent = `CPU-Zeit pro Bild: ${mid.toFixed(1)} ms (Median, ${times.length} Bilder)`
+    },
+  })
+} catch (err) { info.textContent = "It could not start: " + err.message }
+</script>
+<script type="text/plain" id="vert">/*VERT*/</script>
+<script type="text/plain" id="frag">/*FRAG*/</script>
+<script type="text/plain" id="wasm">/*WASM*/</script>
+<script type="text/plain" id="regular">/*REGULAR*/</script>
+<script type="text/plain" id="bold">/*BOLD*/</script>
+<script type="text/plain" id="valley">/*VALLEY*/</script>
+<script type="text/plain" id="drop">/*DROP*/</script>
+</body>
+</html>

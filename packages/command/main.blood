@@ -1,0 +1,89 @@
+/// Finds the command that was asked for and runs it. Exit codes: 0 done, 1 failed, 2 called in a wrong way.
+namespace command
+
+priv const USAGE: str = """
+flodd creates and builds apps.
+
+  flodd create [--name NAME] [--description TEXT] [--platforms LIST] [--id ID]
+      Makes a new app in the current folder.
+  flodd dev [PLATFORM] [--port N] [--device NAME]
+      Opens the app and shows every change that is saved: in the browser, or on another platform.
+      --port      of the page in the browser
+      --device    which phone or emulator to use when several are connected: its serial, or a part of its name
+  flodd build [release|debug] [--platforms LIST]
+      Builds the app of the current folder for its platforms, into build/.
+      release    as small as possible
+      debug      finds mistakes: marks what does not fit its box, and says where a crash happened
+  flodd run [STEP...]     plays steps such as 'tap Add one' in the app and prints its screen; `flodd run -h` lists them
+  flodd use [STEP...]     plays them in the app that `flodd dev` shows right now, on any platform; `flodd use -h` tells more
+  flodd test [NAME...]    plays the tests that `flodd run --save` made, --on PLATFORM in the running app; `flodd test -h` tells more
+  flodd check             compiles, tests and tries out the app, and prints what to fix
+  flodd api [WORD...]     looks up what an app can be made of
+  flodd help
+
+PLATFORM is one of: PLATFORMS. LIST is one or more of them, with commas between them.
+In a terminal, flodd asks for what is missing. Without one it never asks: create takes the name of the
+folder and the platforms DEFAULTS, and build needs release or debug.
+"""
+
+/// Something the person can put right, already worded for them. `usage` is set when the call itself was wrong.
+@derive(Eq, Show)
+pub struct Refused { why: str, usage: bool = false }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            run(std.os.args())?
+        } catch {
+            Refused { why, usage } => { std.sys.Stdio.eprintln("flodd: $why"); if usage { 2 } else { 1 } }
+            std.sys.IoError { path, kind, .. } => { std.sys.Stdio.eprintln("flodd: $path: ${kind.message()}"); 1 }
+        }
+    }
+}
+
+/// Answers the exit code.
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Tty } fails { Refused, std.sys.IoError } {
+    let command = if args.is_empty() { "help" } else { args[0].clone() }
+    match command {
+        "create" => create(Options.read(args, ["name", "description", "platforms", "id"])?)?
+        "build" => build(Options.read(args, ["platforms"])?)?
+        "dev" => return dev(Options.read(args, ["port", "device"])?)?
+        // Not for people: dev.py calls it after a change.
+        "stage" => { let (p, dir) = find_project(std.sys.Fs.resolve(".")?)?; let _ = stage(p, dir, false)? }
+        "run" | "use" | "test" | "check" | "api" => return look(command, args.slice(1, args.len()))?
+        "help" | "--help" | "-h" => std.sys.Stdio.write_out(help_text())?
+        _ => fail Refused { why: "there is no command $command. `flodd help` lists them.", usage: true }
+    }
+    0
+}
+
+fn help_text() -> str { USAGE.replace("PLATFORMS", names(platforms())).replace("DEFAULTS", DEFAULTS) }
+
+/// What follows a command: words, and options with a value.
+struct Options { words: Vec<str> = [], given: Map<str, str> = Map.new() }
+
+/// Reads `--name value` and `--name=value`. The first of `args` is the command.
+fn Options.read(args: Vec<str>, known: Vec<str>) -> Options fails { Refused } {
+    let o = Options { }
+    let i: u64 = 1
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if !arg.starts_with("--") { o.words.push(arg); continue }
+        let name = arg[2..arg.len()].clone()
+        let value: Option<str> = .None
+        let cut: Option<u64> = try { .Some(name.find("=")?) } catch { NotFound => .None }
+        if cut is .Some(at) {
+            value = .Some(name[at + 1..name.len()].clone())
+            name = name[0..at].clone()
+        }
+        if !known.contains(name) { fail Refused { why: "${args[0]} has no option --$name. `flodd help` lists them.", usage: true } }
+        if value is .None && i < args.len() {
+            value = .Some(args[i].clone())
+            i += 1
+        }
+        let .Some(text) = value else { fail Refused { why: "--$name needs a value", usage: true } }
+        o.given.insert(name, text)
+    }
+    o
+}

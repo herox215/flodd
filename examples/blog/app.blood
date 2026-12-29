@@ -1,0 +1,51 @@
+/// State, messages and addresses of the blog. The texts are in `posts.blood`, the look in `view.blood`.
+namespace blog
+
+@derive(Copy, Eq, flodd.Keep)
+pub enum Route { Home, Post(u64) }
+
+/// `Restored` brings what the last visit chose, `Went` an address that a person opened.
+@derive(Copy, Eq, flodd.Keep)
+pub enum Msg { Start, Restored, Went, Open(u64), Home, Back, Dark, Grain(f32), Race }
+
+@derive(flodd.Keep)
+pub struct State {
+    routes: flodd.Routes<Route> = flodd.Routes.new<Route>(.Home)
+    dark: bool = false
+    /// Strength of the grain in the entry about it.
+    grain: f32 = 0.4
+    /// The two loading bars are filled or on their way.
+    racing: bool = false
+}
+
+const DARK: str = "dark"
+const TITLE: str = "Flodd-Blog"
+
+pub fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { let _ = w.load(DARK, .Restored); w.visit(.Went) }
+        .Restored => if w.reply() is .Ok(r) { s.dark = r.text() == "1" }
+        .Went => {
+            if w.reply() is .Ok(r) { s.go(r.text()) }
+            w.visit(.Went)
+        }
+        .Open(i) => { s.racing = false; s.routes.push(.Post(i)) }
+        .Home => s.routes.home()
+        .Back => { let _ = s.routes.pop() }
+        .Dark => { s.dark = !s.dark; let _ = w.save(DARK, std.bytes.of_str(if s.dark { "1" } else { "0" })) }
+        .Grain(v) => s.grain = v
+        .Race => s.racing = !s.racing
+    }
+    match s.routes.top() {
+        .Home => w.address("", TITLE)
+        .Post(i) => w.address(POSTS[i].slug, POSTS[i].title)
+    }
+}
+
+/// Shows what `address` names. An unknown one changes nothing.
+fn State.go(mut s: State, address: str) {
+    if address.is_empty() { s.routes.home() }
+    for i in 0..POSTS.len() {
+        if POSTS[i].slug == address { s.routes.home(); s.routes.push(.Post(i)) }
+    }
+}

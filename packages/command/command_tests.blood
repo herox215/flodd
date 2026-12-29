@@ -1,0 +1,54 @@
+namespace command
+
+test "a name for people becomes one for Blood" {
+    assert package_name("Shopping List") == "shopping_list"
+    assert package_name("Größe & Maß!") == "groesse_mass"
+    assert package_name("2048") == "app_2048"
+    assert package_name("日本") == "app_app"
+    assert package_name("Tasks") == "tasks_app"
+}
+
+test "an id is what Android takes" {
+    assert valid_id("com.example.notes_2")
+    assert !valid_id("notes") && !valid_id("com..notes") && !valid_id("com.2nd") && !valid_id("com.my-app") && !valid_id("com.größe")
+}
+
+test "platforms come as names or numbers, each once" {
+    assert chosen("web, android,web")? == ["web", "android"]
+    assert chosen("2 1")? == ["web", "android"]
+    assert (try chosen("ios")).is_err() && (try chosen(" , ")).is_err()
+}
+
+test "options come with a space or an equals sign, and unknown ones are refused" {
+    let o = Options.read(["build", "release", "--platforms", "web", "--id=a=b"], ["platforms", "id"])?
+    assert o.words == ["release"] && o.given.get("platforms")? == "web" && o.given.get("id")? == "a=b"
+    assert (try Options.read(["build", "--fast"], ["platforms"])).is_err()
+    assert (try Options.read(["build", "--platforms"], ["platforms"])).is_err()
+}
+
+test "every picture of the flood has the size of the terminal's part, and the name comes out of the water" {
+    for t in [0.0f32, 0.3, 0.6, 1.0] {
+        for (w, h) in [(45i64, 10i64), (200, 20)] { assert frame(w, h, 0, t).lines().len() == h.to_u64() }
+    }
+    assert !frame(80, 20, 0, 0.0).contains("█████")
+    assert frame(80, 20, 0, 1.0).contains("█████")
+}
+
+test "an app from before there were wishes for the window still builds" {
+    let old = "{\"name\":\"a\",\"title\":\"A\",\"description\":\"\",\"id\":\"b.a\",\"language\":\"en\",\"platforms\":[]"
+    let p = std.json.decode<Project>("$old}")?
+    assert p.window == Window { }
+    let q = std.json.decode<Project>("$old,\"window\":{\"glass\":true}}")?
+    assert q.window == Window { glass: true }
+}
+
+test "a project can lie inside Flodd's own folder" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/flodd/out/shop/src")?
+        std.sys.Fs.make_dir_all("/flodd/examples/tasks")?
+        std.sys.Fs.write("/flodd/out/shop/$FILE", std.bytes.of_str("{}"))?
+        assert in_flodd("/flodd", "/flodd")? && in_flodd("/flodd/examples/tasks", "/flodd")?
+        assert !in_flodd("/flodd/out/shop", "/flodd")? && !in_flodd("/flodd/out/shop/src", "/flodd")?
+        assert !in_flodd("/flodder/notes", "/flodd")? && !in_flodd("/home", "/flodd")?
+    }
+}

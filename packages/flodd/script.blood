@@ -1,0 +1,283 @@
+/// Tells the text that the app's own font can draw from the words it needs the system for, and finds
+/// the reading direction of both. Text in plain Latin letters never gets past [[plain_text]].
+///
+/// The direction follows the Unicode Bidirectional Algorithm without its invisible embedding marks
+/// and without its rule for pairs of brackets.
+namespace flodd
+
+/// Text that lies in one piece on the screen as long as no line breaks inside it, in the order of the text.
+@derive(Copy, Eq, Show)
+pub struct Run {
+    from: u64
+    to: u64
+    /// Odd when it reads from right to left, and higher the deeper it is nested.
+    level: u8 = 0
+    /// The level of the whole paragraph.
+    base: u8 = 0
+    /// Its key in [[System]], 0 for text in the app's own font, 1 for characters nobody sees, 2 for a password.
+    word: u64 = 0
+    w: f32 = 0.0
+    /// One more than its place in `Node.spans`, 0 for the look of the whole text.
+    span: u16 = 0
+}
+
+const UNSEEN: u64 = 1
+const DOTS: u64 = 2
+
+fn Run.is_word(r: Run) -> bool { r.word > DOTS }
+fn Run.back(r: Run) -> bool { r.level % 2 == 1 }
+
+/// What a character means for the direction, named as in the Unicode standard.
+@derive(Copy, Eq)
+enum Class { L, R, AL, EN, ES, ET, AN, CS, WS, ON, B }
+
+@derive(Copy)
+struct Unit { from: u64, to: u64, class: Class, level: u8 = 0, word: bool = false, unseen: bool = false }
+
+priv fn within(c: u32, from: u32, to: u32) -> bool { c >= from && c <= to }
+
+priv fn meaning_of(c: u32) -> Class {
+    if c < 0x80 {
+        if within(c, 'a', 'z') || within(c, 'A', 'Z') { return .L }
+        if within(c, '0', '9') { return .EN }
+        if c == '\n' { return .B }
+        if c <= ' ' { return .WS }
+        if c == '+' || c == '-' { return .ES }
+        if within(c, '#', '%') { return .ET }
+        return if c == ',' || c == '.' || c == '/' || c == ':' { .CS } else { .ON }
+    }
+    if c < 0x590 {
+        if c == 0xa0 { return .CS }
+        if within(c, 0xa2, 0xa5) || c == 0xb0 || c == 0xb1 { return .ET }
+        let symbol = (c < 0xc0 && c != 0xaa && c != 0xb5 && c != 0xba) || c == 0xd7 || c == 0xf7
+        return if symbol { .ON } else { .L }
+    }
+    if c < 0x900 {
+        if c < 0x600 || within(c, 0x7c0, 0x85f) { return .R }
+        if within(c, 0x660, 0x669) || c == 0x66b || c == 0x66c { return .AN }
+        return if within(c, 0x6f0, 0x6f9) { .EN } else { .AL }
+    }
+    if within(c, 0x2000, 0x2bff) {
+        if c == 0x200e { return .L }
+        if c == 0x200f { return .R }
+        if c <= 0x200a { return .WS }
+        return if within(c, 0x20a0, 0x20cf) { .ET } else { .ON }
+    }
+    if within(c, 0xfb1d, 0xfb4f) || within(c, 0x10800, 0x10fff) || within(c, 0x1e800, 0x1eeff) { return .R }
+    if within(c, 0xfb50, 0xfdff) || within(c, 0xfe70, 0xfefe) { return .AL }
+    let mark = within(c, 0x2e00, 0x2e7f) || within(c, 0x3000, 0x3004) || within(c, 0x3008, 0x3020) || within(c, 0xfe10, 0xfe6f)
+    if mark || within(c, 0xff01, 0xff20) || within(c, 0x1f000, 0x1fbff) { .ON } else { .L }
+}
+
+priv fn right_to_left(c: u32) -> bool { c >= 0x590 && meaning_of(c) is .R | .AL | .AN }
+
+/// Belongs to the character before it: accents, the parts of an emoji and what chooses its look.
+priv fn glued(c: u32) -> bool {
+    if c < 0x300 { return false }
+    within(c, 0x300, 0x36f) || c == 0x200d || within(c, 0x20d0, 0x20f0) || within(c, 0xfe00, 0xfe0f)
+        || within(c, 0x1f3fb, 0x1f3ff) || within(c, 0xe0020, 0xe007f)
+}
+
+/// Controls direction or line breaks and has no picture.
+priv fn unseen(c: u32) -> bool {
+    within(c, 0x200b, 0x200f) && c != 0x200d || within(c, 0x202a, 0x202e) || within(c, 0x2060, 0x2069) || c == 0xfeff
+}
+
+priv fn pictured(c: u32) -> bool { within(c, 0x2190, 0x2bff) || within(c, 0x1f000, 0x1fbff) }
+priv fn half_flag(c: u32) -> bool { within(c, 0x1f1e6, 0x1f1ff) }
+
+/// Letters of the many alphabets that extend the Latin one, Vietnamese for example.
+priv fn latin(c: u32) -> bool {
+    within(c, 'a', 'z') || within(c, 'A', 'Z') || within(c, 0xc0, 0x24f) && c != 0xd7 && c != 0xf7 || within(c, 0x1e00, 0x1eff)
+}
+
+/// Chinese, Japanese and Korean characters, between which a line may break.
+priv fn ideographic(c: u32) -> bool {
+    within(c, 0x2e80, 0xa4cf) || within(c, 0xac00, 0xd7a3) || within(c, 0xf900, 0xfaff) || within(c, 0xfe30, 0xfe4f)
+        || within(c, 0xff00, 0xffef) || within(c, 0x20000, 0x3ffff)
+}
+
+/// Whether `face` has a glyph that fits its other letters. A font with a few Greek ones for formulas has no Greek.
+priv fn owns(face: Font, c: u32) -> bool { face.glyph(c) != 0 && !(within(c, 0x370, 0x3ff) && face.glyph(0x3b1) == 0) }
+
+/// True when `face` draws all of `text` from left to right, one glyph for each character.
+fn plain_text(face: Font, text: str) -> bool {
+    let at: u64 = 0
+    while at < text.len() && text.byte(at) < 0x80 { at += 1 }
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        if d.c >= 0x80 && (!owns(face, d.c) || glued(d.c) || unseen(d.c) || right_to_left(d.c)) { return false }
+        at += d.len
+    }
+    true
+}
+
+/// The end of the character that starts with `c` in front of `at`, with everything glued to it.
+priv fn letter_end(text: str, c: u32, at: u64) -> u64 {
+    let end = at
+    let flag = half_flag(c)
+    while end < text.len() {
+        let d = std.text.decode_char(text, end)
+        if flag && half_flag(d.c) { flag = false; end += d.len; continue }
+        if !glued(d.c) { break }
+        end += d.len
+        if d.c == 0x200d && pictured(c) && end < text.len() {
+            let next = std.text.decode_char(text, end)
+            if pictured(next.c) { end += next.len }
+        }
+    }
+    end
+}
+
+/// The unit that starts at `at`: a Latin word, another character of the app's own font, or a word for the system. A
+/// Chinese character or an emoji is a word of its own. With `all` the system gets everything but the spaces.
+priv fn unit_at(face: Font, text: str, at: u64, all: bool) -> Unit {
+    let d = std.text.decode_char(text, at)
+    let next = at + d.len
+    let class = meaning_of(d.c)
+    if d.c < ' ' { return Unit { from: at, to: next, class } }
+    if unseen(d.c) { return Unit { from: at, to: next, class, unseen: true } }
+    if latin(d.c) {
+        // One letter that the app's font lacks takes its whole word to the system, which keeps it in one look.
+        let own = !all && owns(face, d.c)
+        while next < text.len() {
+            let e = std.text.decode_char(text, next)
+            if !latin(e.c) && !glued(e.c) { break }
+            if glued(e.c) || !owns(face, e.c) { own = false }
+            next += e.len
+        }
+        return Unit { from: at, to: next, class, word: !own }
+    }
+    let end = letter_end(text, d.c, next)
+    let back = right_to_left(d.c)
+    let own = owns(face, d.c) && !back && (!all || d.c == ' ')
+    if own && end == next { return Unit { from: at, to: next, class } }
+    if own || ideographic(d.c) || pictured(d.c) { return Unit { from: at, to: end, class, word: true } }
+    while end < text.len() {
+        let e = std.text.decode_char(text, end)
+        let joins = e.c > ' ' && (!unseen(e.c) || e.c == 0x200c) && !ideographic(e.c) && !pictured(e.c)
+        // Digits run from left to right even inside Arabic.
+        if !joins || right_to_left(e.c) != back || (meaning_of(e.c) is .AN) != (class is .AN) { break }
+        if !back && (if all { latin(e.c) } else { owns(face, e.c) }) { break }
+        end = letter_end(text, e.c, end + e.len)
+    }
+    Unit { from: at, to: end, class, word: true }
+}
+
+/// How to split a text: a paragraph without a letter reads from right to left with `back`, and the system draws all words with `all`.
+@derive(Copy)
+struct Manner { back: bool = false, all: bool = false }
+
+/// Splits `text` into runs without their widths and keys. A word has 2 for its key.
+fn itemize(face: Font, text: str, how: Manner = Manner { }) -> Vec<Run> {
+    let units: Vec<Unit> = Vec.with_capacity(text.len())
+    let runs: Vec<Run> = []
+    let at: u64 = 0
+    while at < text.len() {
+        units.clear()
+        let turns = false
+        let first: Option<Class> = .None
+        while at < text.len() {
+            let u = unit_at(face, text, at, how.all)
+            at = u.to
+            if u.class is .B { units.push(Unit { class: .WS, ..u }); break }
+            if u.class is .R | .AL | .AN { turns = true }
+            if first is .None && u.class is .L | .R | .AL { first = .Some(u.class) }
+            units.push(u)
+        }
+        let base: u8 = if first is .Some(.R) || first is .Some(.AL) || (first is .None && how.back) { 1 } else { 0 }
+        if turns || base == 1 { find_levels(mut units, base) }
+        for u in units {
+            let level = if text.byte(u.from) == '\n' { base } else { u.level }
+            let last = runs.len()
+            let joins = last > 0 && !u.word && !u.unseen && runs[last - 1].word == 0 && runs[last - 1].level == level
+                && text.byte(u.from) != '\n' && text.byte(runs[last - 1].from) != '\n'
+            if joins { runs[last - 1].to = u.to; continue }
+            runs.push(Run { from: u.from, to: u.to, level, base, word: if u.word { 4 } else if u.unseen { UNSEEN } else { 0 } })
+        }
+    }
+    runs
+}
+
+/// Rules W2 to W7, N1, N2, I1 and I2 of the algorithm for one paragraph.
+priv fn find_levels(mut units: Vec<Unit>, base: u8) {
+    let outer: Class = if base == 1 { .R } else { .L }
+    let n = units.len()
+    let strong = outer
+    for i in 0..n {
+        let c = units[i].class
+        if c is .L | .R | .AL { strong = c }
+        if c is .EN && strong is .AL { units[i].class = .AN }
+    }
+    for i in 1..n {
+        if i + 1 >= n { break }
+        let a = units[i - 1].class
+        if a != units[i + 1].class { continue }
+        if a is .EN && units[i].class is .ES | .CS { units[i].class = .EN }
+        if a is .AN && units[i].class is .CS { units[i].class = .AN }
+    }
+    // Signs such as % and € go with the number beside them.
+    for i in 1..n { if units[i].class is .ET && units[i - 1].class is .EN { units[i].class = .EN } }
+    for k in 1..n {
+        let i = n - 1 - k
+        if units[i].class is .ET && units[i + 1].class is .EN { units[i].class = .EN }
+    }
+    strong = outer
+    for i in 0..n {
+        match units[i].class {
+            .AL => { units[i].class = .R; strong = .R }
+            .L | .R => strong = units[i].class
+            .EN => if strong is .L { units[i].class = .L }
+            .AN => ()
+            .ES | .ET | .CS | .WS | .ON | .B => units[i].class = .ON
+        }
+    }
+    let i: u64 = 0
+    let before = outer
+    while i < n {
+        if !(units[i].class is .ON) { before = side(units[i].class); i += 1; continue }
+        let end = i
+        while end < n && units[end].class is .ON { end += 1 }
+        let after = if end < n { side(units[end].class) } else { outer }
+        for k in i..end { units[k].class = if before == after { before } else { outer } }
+        i = end
+    }
+    for k in 0..n {
+        units[k].level = match units[k].class {
+            .L => if base == 1 { 2 } else { 0 }
+            .R => 1
+            _ => 2
+        }
+    }
+}
+
+/// The direction that a number or a letter gives to the signs beside it.
+priv fn side(c: Class) -> Class { if c is .L { .L } else { .R } }
+
+/// A line must not begin with these, the last of which are the small kana.
+const CLOSING: str = "!%),.:;?]}»’”…、。々・ー〉》」』】〕！％），．：；？］ぁぃぅぇぉっゃゅょァィゥェォッャュョ"
+/// A line must not end with these.
+const OPENING: str = "([{«‘“〈《「『【〔（［"
+
+priv fn is_one_of(c: u32, signs: str) -> bool {
+    let at: u64 = 0
+    while at < signs.len() {
+        let d = std.text.decode_char(signs, at)
+        if d.c == c { return true }
+        at += d.len
+    }
+    false
+}
+
+/// True when a line may break between `a` and `b` although there is no space.
+priv fn breaks_between(a: u32, b: u32) -> bool {
+    let apart = ideographic(a) || ideographic(b) || pictured(a) || pictured(b)
+    apart && a > ' ' && b > ' ' && a != 0xa0 && b != 0xa0 && !is_one_of(b, CLOSING) && !is_one_of(a, OPENING)
+}
+
+/// What a character looks like when it reads from right to left.
+priv fn mirrored(c: u32) -> u32 {
+    if c == '(' { ')' } else if c == ')' { '(' } else if c == '[' { ']' } else if c == ']' { '[' }
+    else if c == '{' { '}' } else if c == '}' { '{' } else if c == '<' { '>' } else if c == '>' { '<' }
+    else if c == 0xab { 0xbb } else if c == 0xbb { 0xab } else { c }
+}

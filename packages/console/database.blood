@@ -1,0 +1,18 @@
+/// Databases, which most apps have none of. A build of one that has adds `platform/terminal/database.blood`, so no other
+/// app needs SQLite on the computer.
+namespace console
+
+pub service Databases {
+    /// Whether a database takes the order. Its file is `path` with an ending.
+    fn ask(path: str, o: flodd.Order) -> bool
+    /// The next result.
+    fn answer() -> Option<Arrival>
+    /// Finishes what is ordered.
+    fn close()
+}
+
+pub layer Databases.None: Databases {
+    fn ask(_path: str, _o: flodd.Order) -> bool { false }
+    fn answer() -> Option<Arrival> { .None }
+    fn close() { }
+}

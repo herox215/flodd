@@ -1,0 +1,12 @@
+/// What search engines are told about each page. Only the build of the website asks, see `flodd.about`.
+namespace blog
+
+/// All entries are from one day.
+const DAY: str = "2026-12-28"
+
+pub fn about(s: State) -> flodd.about.Page {
+    match s.routes.top() {
+        .Home => .Plain
+        .Post(i) => .Article(flodd.about.Article { published: "${DAY}T${POSTS[i].time}+01:00" })
+    }
+}

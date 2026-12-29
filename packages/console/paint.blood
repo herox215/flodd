@@ -1,0 +1,246 @@
+/// The third renderer beside `raster.blood` and `gpu.blood`: it draws a display list into character cells.
+/// Texts become characters. All the rest goes through the software renderer at 2 x 4 dots per cell, and each
+/// cell then shows its dots in the two colours that fit best.
+namespace console
+
+pub const DOTS_W: u64 = 2
+pub const DOTS_H: u64 = 4
+
+/// A character on its way to a cell.
+@derive(Copy)
+priv struct Ink { char: u32 = 0, color: flodd.Color = flodd.CLEAR, bold: bool = false, line: bool = false }
+
+/// What is behind a wide character in the next cell.
+priv const TAIL: u32 = 1
+
+pub struct Painter {
+    priv px: Vec<u32> = []
+    priv inks: Vec<Ink> = []
+    priv signs: Vec<(u64, u32)> = []
+    cols: u64 = 0
+    rows: u64 = 0
+}
+
+pub fn Painter.new() -> Painter { Painter { signs: signs() } }
+
+/// Everything has to be drawn again, on a grid of this size.
+pub fn Painter.fit(mut p: Painter, cols: u64, rows: u64) {
+    p.cols = cols
+    p.rows = rows
+    p.px = Vec.filled(cols * DOTS_W * rows * DOTS_H, 0xffffffff)
+}
+
+/// The scale of the canvas for the software renderer. A dot is as wide as high.
+pub fn dot_scale() -> f32 { DOTS_W.to_f32() / flodd.CELL_W }
+
+/// Draws `list` into `grid`. `ring` is what the keyboard points at, and `caret` the place where text goes.
+pub fn Painter.draw(mut p: Painter, mut canvas: flodd.raster.Canvas, mut list: flodd.DisplayList, fonts: flodd.Fonts, caret: flodd.Rect, ring: flodd.Rect, mut grid: terminal.Grid, parts: flodd.Parts) {
+    p.inks = Vec.filled(p.cols * p.rows, Ink { })
+    let all = std.mem.take(mut list.cmds)
+    let shapes: Vec<flodd.Cmd> = []
+    p.sort(all, list, caret, flodd.Affine { }, mut shapes)
+    let damage = list.damage
+    if !ring.is_empty() {
+        // Dark on light and light on dark.
+        list.cmds = move shapes
+        let dark = list.dark_at(ring.x + ring.w * 0.5, ring.y + 1.0)
+        shapes = std.mem.take(mut list.cmds)
+        let color = if dark { flodd.Color.hex(0xffffff) } else { flodd.Color.hex(0x000000) }
+        shapes.push(.Clip { rect: flodd.Rect { w: 1.0e6, h: 1.0e6 } })
+        shapes.push(.Fill { rect: ring, color: flodd.CLEAR, radius: 6.0, border: 4.0, border_color: color.alpha(150) })
+    }
+    list.cmds = move shapes
+    list.damage = flodd.Rect { w: 1.0e6, h: 1.0e6 }
+    let _ = canvas.draw(list, fonts, mut p.px, parts)
+    list.cmds = move all
+    list.damage = damage
+    grid.cursor_visible = false
+    if !caret.is_empty() {
+        let col = std.f32.round(caret.x / flodd.CELL_W)
+        let row = std.f32.round(caret.y / flodd.CELL_H)
+        if col >= 0.0 && row >= 0.0 && col < p.cols.to_f32() && row < p.rows.to_f32() { terminal.set_cursor(mut grid, col.to_u64(), row.to_u64(), true) }
+    }
+    p.show(mut grid)
+}
+
+/// Texts go to the cells, shapes to `shapes`. A shape over a text hides it or tints it.
+priv fn Painter.sort(mut p: Painter, cmds: [flodd.Cmd], list: flodd.DisplayList, caret: flodd.Rect, m: flodd.Affine, mut shapes: Vec<flodd.Cmd>) {
+    let clip = flodd.Rect { w: 1.0e6, h: 1.0e6 }
+    let turned = m != flodd.Affine { }
+    for c in cmds {
+        match c {
+            .Clip { rect } => { clip = if turned { m.around(rect) } else { rect }; if !turned { shapes.push(c) } }
+            .Text { x, y, size, color, bold, at, len } => {
+                // In a turned part the text stays upright, around the same middle.
+                let text = list.text[at..at + len]
+                let half = if turned { width_of(text) * 0.5 } else { 0.0 }
+                let (x, y) = m.at(x + half, y - size * 0.25)
+                p.write(text, x - half, y - flodd.CELL_H * 0.5, color, bold, clip)
+            }
+            .Icon { x, y, size, color, key } => {
+                let sign: u32 = 0
+                for s in p.signs { if s.0 == key { sign = s.1 } }
+                if sign == 0 || size >= flodd.CELL_H * 2.0 { if !turned { shapes.push(c) }; continue }
+                let (mx, my) = m.at(x + size * 0.5, y + size * 0.5)
+                p.write(std.text.from_scalar(sign), mx - flodd.CELL_W * 0.5, my - flodd.CELL_H * 0.5, color, true, clip)
+            }
+            .Fill { rect, color, radius, border, border_color } => {
+                if turned { continue }
+                // The terminal has a caret of its own.
+                if !caret.is_empty() && rect == caret { continue }
+                if rect.h <= flodd.CELL_H * 0.2 && p.underline(rect.intersect(clip)) { continue }
+                if border <= 0.0 && color.a > 0 && rect.w <= flodd.CELL_W * 2.0 && rect.h <= flodd.CELL_H && radius * 2.0 >= rect.h {
+                    // A dot, such as that of a chosen radio button.
+                    p.write("●", rect.x + (rect.w - flodd.CELL_W) * 0.5, rect.y + (rect.h - flodd.CELL_H) * 0.5, color, false, clip)
+                    continue
+                }
+                p.cover(rect.intersect(clip), color)
+                if border > 0.0 && rect.h < flodd.CELL_H * 2.0 && rect.w >= flodd.CELL_W * 3.0 {
+                    // A frame that is one line high, such as a checkbox, has only its ends.
+                    if color.a > 0 { shapes.push(.Fill { rect, color, radius, border: 0.0, border_color: flodd.CLEAR }) }
+                    p.write("[", rect.x, rect.y, border_color, true, clip)
+                    p.write("]", rect.x + rect.w - flodd.CELL_W, rect.y, border_color, true, clip)
+                    continue
+                }
+                shapes.push(c)
+            }
+            // Too fine for a terminal. Only that it is pressed must show.
+            .Grain { rect, color, radius, flooded } => if flooded && !turned { shapes.push(.Fill { rect, color, radius, border: 0.0, border_color: flodd.CLEAR }) }
+            .Word { .. } => {}
+            .Picture { rect, alpha } => if !turned { p.cover(rect.intersect(clip), flodd.Color { a: alpha }); shapes.push(c) }
+            .Leaf { id, m: turn } => {
+                shapes.push(c)
+                for l in list.leaves { if l.id == id { p.sort(l.cmds, list, flodd.Rect { }, turn, mut shapes) } }
+            }
+        }
+    }
+}
+
+priv fn width_of(text: str) -> f32 {
+    let n: u64 = 0
+    for c in text.chars() { n += ui.tokens.scalar_width(c) }
+    n.to_f32() * flodd.CELL_W
+}
+
+/// The cells whose middle lies in `r`, as columns and rows.
+priv fn Painter.cells(p: Painter, r: flodd.Rect) -> (u64, u64, u64, u64) {
+    (edge(r.x / flodd.CELL_W, p.cols), edge(r.y / flodd.CELL_H, p.rows), edge((r.x + r.w) / flodd.CELL_W, p.cols), edge((r.y + r.h) / flodd.CELL_H, p.rows))
+}
+
+priv fn edge(v: f32, most: u64) -> u64 { flodd.clampf(std.f32.ceil(v - 0.5), 0.0, most.to_f32()).to_u64() }
+
+/// Text starts in the nearest cell. The line of letters always gets a row of its own.
+priv fn Painter.write(mut p: Painter, text: str, x: f32, y: f32, color: flodd.Color, bold: bool, clip: flodd.Rect) {
+    let (left, top, right, bottom) = p.cells(clip)
+    let row = std.f32.round(y / flodd.CELL_H)
+    if row < top.to_f32() || row >= bottom.to_f32() || color.a == 0 { return }
+    let line = row.to_u64() * p.cols
+    let col = std.f32.round(x / flodd.CELL_W).to_i64()
+    for c in text.chars() {
+        let scalar: u32 = c
+        let char: u32 = if scalar < 32 { 32 } else { scalar }
+        let w = ui.tokens.scalar_width(char).to_i64()
+        if w == 0 { continue }
+        if col >= left.to_i64() && col + w <= right.to_i64() {
+            let at = line + col.to_u64()
+            p.inks[at] = Ink { char, color, bold }
+            if w == 2 { p.inks[at + 1] = Ink { char: TAIL } }
+        }
+        col += w
+    }
+}
+
+/// Draws a thin line as an underline where there is text above it.
+priv fn Painter.underline(mut p: Painter, r: flodd.Rect) -> bool {
+    let row = std.f32.floor((r.y - 1.0) / flodd.CELL_H)
+    if row < 0.0 || row >= p.rows.to_f32() { return false }
+    let (left, _, right, _) = p.cells(r)
+    let found = false
+    for col in left..right {
+        let at = row.to_u64() * p.cols + col
+        if p.inks[at].char != 0 { p.inks[at].line = true; found = true }
+    }
+    found
+}
+
+/// Something of this colour lies over the texts so far.
+priv fn Painter.cover(mut p: Painter, r: flodd.Rect, color: flodd.Color) {
+    if color.a == 0 { return }
+    let (left, top, right, bottom) = p.cells(r)
+    for row in top..bottom {
+        for col in left..right {
+            let at = row * p.cols + col
+            if color.a > 200 { p.inks[at] = Ink { } } else { p.inks[at].color = p.inks[at].color.lerp(color.alpha(p.inks[at].color.a), color.a.to_f32() / 255.0) }
+        }
+    }
+}
+
+priv fn Painter.show(p: Painter, mut grid: terminal.Grid) {
+    let fine = grid.glyphs is .Octant
+    let wide = p.cols * DOTS_W
+    let dots: [u32; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    for row in 0..p.rows {
+        for col in 0..p.cols {
+            for i in 0..8u64 { dots[i] = p.px[(row * DOTS_H + i / 2) * wide + col * DOTS_W + i % 2] & 0xffffff }
+            let ink = p.inks[row * p.cols + col]
+            if ink.char == TAIL { continue }
+            if ink.char == 0 {
+                let (mask, on, off) = two_colors(dots, fine)
+                terminal.put_octant(mut grid, col, row, mask, terminal.style_fg_bg(paint_of(on), paint_of(off)))
+                continue
+            }
+            let under = mean(dots, 0xff)
+            let color = mix(under, ink.color)
+            let attr = terminal.Attr { bits: (if ink.bold { terminal.ATTR_BOLD.bits } else { 0 }) | (if ink.line { terminal.ATTR_UNDERLINE.bits } else { 0 }) }
+            terminal.put_char(mut grid, col, row, std.text.Char(ink.char), terminal.style_full(paint_of(color), paint_of(under), attr))
+        }
+    }
+}
+
+priv fn paint_of(c: u32) -> terminal.Color { terminal.rgb((c & 255).to_u8(), ((c >> 8) & 255).to_u8(), ((c >> 16) & 255).to_u8()) }
+
+priv fn mix(under: u32, over: flodd.Color) -> u32 {
+    let base = flodd.Color { r: (under & 255).to_u8(), g: ((under >> 8) & 255).to_u8(), b: ((under >> 16) & 255).to_u8() }
+    base.lerp(over.alpha(255), over.a.to_f32() / 255.0).packed() & 0xffffff
+}
+
+/// The mean of the dots in `mask`.
+priv fn mean(dots: [u32; 8], mask: u32) -> u32 {
+    let n: u32 = 0
+    let r: u32 = 0
+    let g: u32 = 0
+    let b: u32 = 0
+    for i in 0..8u64 {
+        if (mask >> i.to_u32()) & 1 == 0 { continue }
+        n += 1
+        r += dots[i] & 255
+        g += (dots[i] >> 8) & 255
+        b += (dots[i] >> 16) & 255
+    }
+    if n == 0 { return 0 }
+    ((r + n / 2) / n) | (((g + n / 2) / n) << 8) | (((b + n / 2) / n) << 16)
+}
+
+priv fn light(c: u32) -> u32 { (c & 255) * 3 + ((c >> 8) & 255) * 6 + ((c >> 16) & 255) }
+
+/// Differences in [[light]] that nobody sees.
+priv const SAME: u32 = 60
+
+/// Shares the dots between two colours. Without `fine` a terminal has only quarters of a cell.
+priv fn two_colors(asked: [u32; 8], fine: bool) -> (u8, u32, u32) {
+    let dots = asked
+    if !fine { for i in [0u64, 1, 4, 5] { let v = mean(asked, 5 << i.to_u32()); dots[i] = v; dots[i + 2] = v } }
+    let low = light(dots[0])
+    let high = low
+    let odd = false
+    for d in dots {
+        low = std.num.min(low, light(d))
+        high = std.num.max(high, light(d))
+        if d != dots[0] { odd = true }
+    }
+    if !odd { return (0, dots[0], dots[0]) }
+    if high - low < SAME { let v = mean(dots, 0xff); return (0, v, v) }
+    let mask: u32 = 0
+    for i in 0..8u64 { if light(dots[i]) * 2 > low + high { mask |= 1 << i.to_u32() } }
+    (mask.to_u8(), mean(dots, mask), mean(dots, mask ^ 0xff))
+}

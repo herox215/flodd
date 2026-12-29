@@ -1,0 +1,73 @@
+/// Draws a decoded picture on the CPU. The shaders in `platform/gpu` do the same: the picture is
+/// centred on its box and filtered between its four nearest pixels.
+namespace flodd.sample
+
+/// One pixel of the picture in 32.32 fixed point.
+const ONE: i64 = 4294967296
+
+/// Where one axis of the picture is read: at pixel 0 of the window, and how far each pixel moves on.
+@derive(Copy)
+struct Axis { from: i64, step: i64, last: i64 }
+
+priv fn axis(lo: i32, hi: i32, len: u32, k: f64) -> Axis {
+    let mid = (lo + hi).to_f64() * 0.5
+    let from = (0.5 - mid) / k + len.to_f64() * 0.5 - 0.5
+    Axis { from: (from * ONE.to_f64()).to_i64(), step: (ONE.to_f64() / k).to_i64(), last: len.to_i64() - 1 }
+}
+
+/// The two neighbouring pixels at `i` and the share of the second, 0 to 256.
+@inline
+priv fn Axis.at(a: Axis, i: i32) -> (u64, u64, u64) {
+    let p = a.from + a.step * i.to_i64() + (ONE >> 9)
+    let n = p >> 32
+    (std.num.clamp(n, 0, a.last).to_u64(), std.num.clamp(n + 1, 0, a.last).to_u64(), ((p >> 24) & 255).to_u64())
+}
+
+/// Red and blue, or green and alpha, as two 32-bit lanes.
+@inline
+priv fn lanes(c: u32) -> u64 { (c & 0xff).to_u64() | ((c & 0xff0000).to_u64() << 16) }
+
+/// Draws `p` into the part `v` of the box `b`. `px` is a window of `pitch` pixels per row.
+pub fn draw(mut px: [u32], pitch: u64, p: flodd.shelf.Shown, b: flodd.Box2, v: flodd.Box2, radius: f32, alpha: u8, stretch: bool) {
+    let kx = (b.x1 - b.x0).to_f64() / p.w.to_f64()
+    let ky = (b.y1 - b.y0).to_f64() / p.h.to_f64()
+    if !stretch { kx = std.f64.max(kx, ky); ky = kx }
+    let across = axis(b.x0, b.x1, p.w, kx)
+    let down = axis(b.y0, b.y1, p.h, ky)
+    let w = p.w.to_u64()
+    let round = std.f32.ceil(radius).to_i32()
+    let src = p.px.view_of()
+    for y in v.y0..v.y1 {
+        let (y0, y1, fy) = down.at(y)
+        let corner = y < b.y0 + round || y >= b.y1 - round
+        let row = y.to_u64() * pitch
+        let edge = flodd.raster.Row.of(b, radius, y)
+        for x in v.x0..v.x1 {
+            let (x0, x1, fx) = across.at(x)
+            let c = src[y0 * w + x0]
+            if fx != 0 || fy != 0 { c = between(c, src[y0 * w + x1], src[y1 * w + x0], src[y1 * w + x1], fx, fy) }
+            let a = alpha.to_u32()
+            if corner && (x < b.x0 + round || x >= b.x1 - round) {
+                a = (edge.cover(x) * alpha.to_f32() + 0.5).to_u32()
+            }
+            if a != 255 { c = flodd.weaken(c, a) }
+            let at = row + x.to_u64()
+            let keep = 255 - (c >> 24)
+            px[at] = if keep == 0 { c } else { c + flodd.weaken(px[at], keep) }
+        }
+    }
+}
+
+/// Weighs four pixels, all channels in one step of rounding.
+@inline
+fn between(a: u32, b: u32, c: u32, d: u32, fx: u64, fy: u64) -> u32 {
+    let wd = fx * fy
+    let wb = fx * 256 - wd
+    let wc = fy * 256 - wd
+    let wa = 65536 - wb - wc - wd
+    let rb = lanes(a) * wa + lanes(b) * wb + lanes(c) * wc + lanes(d) * wd + 0x0000800000008000
+    let ga = lanes(a >> 8) * wa + lanes(b >> 8) * wb + lanes(c >> 8) * wc + lanes(d >> 8) * wd + 0x0000800000008000
+    let rb8 = (((rb >> 16) & 0xff) | ((rb >> 32) & 0xff0000)).to_u32()
+    let ga8 = (((ga >> 16) & 0xff) | ((ga >> 32) & 0xff0000)).to_u32()
+    rb8 | (ga8 << 8)
+}

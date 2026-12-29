@@ -1,0 +1,30 @@
+namespace notes
+
+priv fn test_app() -> flodd.App<State, Msg> needs { std.sys.Fs } fails { std.sys.IoError, flodd.BadFont } {
+    let fonts = flodd.Fonts {
+        regular: flodd.Font.parse(std.sys.Fs.read("assets/WorkSans-Regular.ttf")?)?
+        bold: flodd.Font.parse(std.sys.Fs.read("assets/WorkSans-Bold.ttf")?)?
+    }
+    flodd.App.new<State, Msg>(State { }, move fonts, 390.0, 720.0)
+}
+
+test "a new note is looked up again, and only the last search counts" {
+    provide { std.sys.Host } {
+        let app = test_app()?
+        app.send(.Draft(" it's "), on)
+        app.send(.Add, on)
+        let .Some(add) = app.next_order() else { assert false; return }
+        assert add.job == .Change && add.name == "notes" && app.state.draft == ""
+        assert app.answer(add.id, .Ok(flodd.rows_reply([], 1, 1)), on)
+        let .Some(old) = app.next_order() else { assert false; return }
+        let _ = app.next_order()
+        app.send(.Search("it"), on)
+        assert !app.answer(old.id, .Ok(flodd.rows_reply([], 0, 0)), on)
+        assert app.answer(app.state.asked, .Ok(flodd.rows_reply([[.Int(1), .Text("it's")]], 0, 0)), on)
+        assert app.state.found.len() == 1 && app.state.found[0].text == "it's"
+        let _ = app.frame(0.0, view, on, PARTS)
+        let list = flodd.Semantics { }
+        app.semantics(mut list)
+        assert list.items.len() > 5 && list.unnamed == 0
+    }
+}

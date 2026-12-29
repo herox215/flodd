@@ -1,0 +1,131 @@
+/// Leaves on the way to the screen: their pixels, and how both renderers lay them down. See `warp.blood`.
+namespace flodd
+
+/// Draws the leaves that changed and forgets those of the picture before. Call it after each
+/// [[App.frame]], also when nothing changed.
+fn render_leaves(mut c: flodd.raster.Canvas, mut list: DisplayList, fonts: Fonts, parts: Parts) {
+    let old = std.mem.take(mut list.leaves)
+    let gone = list.old_leaves
+    list.old_leaves = 0
+    for s in move old {
+        if gone > 0 { gone -= 1; continue }
+        let next = move s
+        if next.px.is_empty() { next.draw(mut c, mut list, fonts, parts) }
+        list.leaves.push(move next)
+    }
+}
+
+/// Once on white and once on black: where both differ, one sees through it.
+priv fn Leaf.draw(mut s: Leaf, mut c: flodd.raster.Canvas, mut list: DisplayList, fonts: Fonts, parts: Parts) {
+    let old = (c.w, c.h, c.scale)
+    let fine = std.f32.min(c.scale * s.fine, LONGEST.to_f32() / std.f32.max(1.0, std.f32.max(s.size.w, s.size.h)))
+    let damage = list.damage
+    std.mem.swap(mut s.cmds, mut list.cmds)
+    c.scale = fine
+    c.w = std.num.max(std.f32.ceil(s.size.w * fine).to_u32(), 1)
+    c.h = std.num.max(std.f32.ceil(s.size.h * fine).to_u32(), 1)
+    s.w = c.w
+    s.h = c.h
+    list.damage = Rect { w: s.size.w, h: s.size.h }
+    let white: Vec<u32> = Vec.filled(c.pixels(), 0xffffffff)
+    s.px = Vec.filled(c.pixels(), 0xff000000)
+    let _ = c.draw(list, fonts, mut white, parts)
+    c.paper = 0xff000000
+    let _ = c.draw(list, fonts, mut s.px, parts)
+    c.paper = 0xffffffff
+    for i in 0..s.px.len() {
+        let clear = ((white[i] >> 8) & 255) - std.num.min((s.px[i] >> 8) & 255, (white[i] >> 8) & 255)
+        s.px[i] = (s.px[i] & 0xffffff) | ((255 - clear) << 24)
+    }
+    std.mem.swap(mut s.cmds, mut list.cmds)
+    list.damage = damage
+    c.w = old.0
+    c.h = old.1
+    c.scale = old.2
+    list.pictures.stamps += 1
+    s.stamp = list.pictures.stamps
+}
+
+/// What a shelf needs to know about it.
+fn Leaf.picture(s: Leaf) -> Picture { Picture { bytes: [], w: s.w, h: s.h, stamp: s.stamp } }
+
+/// How a renderer reads a leaf, in the numbers that a GPU gets: the middle on the screen in half
+/// pixels, and for a step right and a step down on the screen the steps on the leaf, in 4096ths.
+@derive(Copy)
+struct Gauge { x: i32, y: i32, ux: i32, uy: i32, vx: i32, vy: i32 }
+
+priv fn Leaf.reading(s: Leaf, m: Affine, scale: f32) -> Gauge {
+    let (x, y) = m.at(s.size.w * 0.5, s.size.h * 0.5)
+    let b = m.back()
+    let k = s.w.to_f32() / std.f32.max(s.size.w, 0.01) / scale
+    let l = s.h.to_f32() / std.f32.max(s.size.h, 0.01) / scale
+    Gauge { x: half(x * scale), y: half(y * scale), ux: share(b.a * k), uy: share(b.c * k), vx: share(b.b * l), vy: share(b.d * l) }
+}
+
+/// The pixels it touches on the screen.
+priv fn Leaf.seen(s: Leaf, m: Affine, scale: f32, clip: Box2) -> Box2 {
+    grow(m.around(Rect { w: s.size.w, h: s.size.h }), 1.0).outer(scale).cut(clip)
+}
+
+/// Its place in the list, once it has pixels.
+priv fn DisplayList.leaf(l: DisplayList, id: u64) -> Option<u64> {
+    for i in 0..l.leaves.len() { if l.leaves[i].id == id && !l.leaves[i].px.is_empty() { return .Some(i) } }
+    .None
+}
+
+priv fn half(v: f32) -> i32 { std.num.clamp(std.f32.round(v * 2.0).to_i32(), -32000, 32000) }
+priv fn share(v: f32) -> i32 { std.num.clamp(std.f32.round(v * 4096.0).to_i32(), -32767, 32767) }
+
+/// The CPU's way, the same formula as in the shaders.
+fn lay_leaf(c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, id: u64, m: Affine, alpha: u8) {
+    if list.leaf(id) is .Some(at) { list.leaves[at].lay(c, mut px, clip, m, alpha) }
+}
+
+priv fn Leaf.lay(s: Leaf, c: flodd.raster.Canvas, mut px: [u32], clip: Box2, m: Affine, alpha: u8) {
+    let v = s.seen(m, c.scale, clip)
+    let r = s.reading(m, c.scale)
+    let w = s.w.to_f32()
+    let h = s.h.to_f32()
+    for y in v.y0..v.y1 {
+        let dy = y.to_f32() + 0.5 - r.y.to_f32() * 0.5
+        for x in v.x0..v.x1 {
+            let dx = x.to_f32() + 0.5 - r.x.to_f32() * 0.5
+            let sx = (dx * r.ux.to_f32() + dy * r.uy.to_f32()) / 4096.0
+            let sy = (dx * r.vx.to_f32() + dy * r.vy.to_f32()) / 4096.0
+            let cover = clampf(w * 0.5 - sx.abs() + 0.5, 0.0, 1.0) * clampf(h * 0.5 - sy.abs() + 0.5, 0.0, 1.0)
+            if cover <= 0.0 { continue }
+            let color = weaken(s.read(sx + w * 0.5 - 0.5, sy + h * 0.5 - 0.5), (cover * alpha.to_f32() + 0.5).to_u32())
+            let at = y.to_u64() * c.w.to_u64() + x.to_u64()
+            px[at] = color + weaken(px[at], 255 - (color >> 24))
+        }
+    }
+}
+
+/// The colour between four pixels.
+priv fn Leaf.read(s: Leaf, x: f32, y: f32) -> u32 {
+    let left = std.f32.floor(x)
+    let top = std.f32.floor(y)
+    let x0 = std.num.clamp(left.to_i32(), 0, s.w.to_i32() - 1).to_u64()
+    let x1 = std.num.clamp(left.to_i32() + 1, 0, s.w.to_i32() - 1).to_u64()
+    let w = s.w.to_u64()
+    let y0 = std.num.clamp(top.to_i32(), 0, s.h.to_i32() - 1).to_u64() * w
+    let y1 = std.num.clamp(top.to_i32() + 1, 0, s.h.to_i32() - 1).to_u64() * w
+    flodd.sample.between(s.px[y0 + x0], s.px[y0 + x1], s.px[y1 + x0], s.px[y1 + x1], ((x - left) * 256.0).to_u64(), ((y - top) * 256.0).to_u64())
+}
+
+/// The GPU's way: one instance that reads the leaf from a texture.
+fn place_leaf(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: DisplayList, id: u64, m: Affine, alpha: u8, scale: f32) {
+    if list.leaf(id) is .Some(at) { list.leaves[at].place(mut b, mut boxes, clip, m, alpha, scale) }
+}
+
+priv fn Leaf.place(s: Leaf, mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, m: Affine, alpha: u8, scale: f32) {
+    let v = s.seen(m, scale, clip)
+    if v.is_empty() { return }
+    let r = s.reading(m, scale)
+    let place = b.pictures.hold(s)
+    b.bind(place)
+    let u = (r.vx + 32768).to_u32()
+    let w = (r.vy + 32768).to_u32()
+    let edge = Color { r: (u >> 8).to_u8(), g: (u & 255).to_u8(), b: (w >> 8).to_u8(), a: (w & 255).to_u8() }
+    b.push(mut boxes, v, flodd.gpu.pair(r.x, r.y), flodd.gpu.pair(r.ux, r.uy), CLEAR.alpha(alpha), edge, 0.0, flodd.gpu.LEAF)
+}

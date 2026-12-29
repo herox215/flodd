@@ -1,0 +1,294 @@
+namespace flodd
+
+priv fn note(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill, h: .Fill, pad: Insets { t: 60.0 } }) { mut ui =>
+        ui.field(s.text, "hint", TextStyle { }, Style { w: .Px(200.0) }) { t => Say.Typed(if s.on { "" } else { t.clone() }) }
+        ui.selectable("eins zwei drei vier", TextStyle { }, Style { w: .Px(90.0) })
+    }
+}
+
+priv fn opened(text: str) -> App<Demo, Say> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Demo, Say>(Demo { text: text.clone() }, test_fonts()?, 400.0, 300.0)
+    let _ = app.frame(0.0, note, demo_on)
+    app
+}
+
+/// Presses and lifts at the same place.
+priv fn click(mut app: App<Demo, Say>, x: f32, y: f32, t: f64, mouse: bool) {
+    let _ = app.event(.Down { x, y, t, mouse }, note, demo_on)
+    let _ = app.event(.Up { x, y, t: t + 20.0 }, note, demo_on)
+    let _ = app.frame(t + 30.0, note, demo_on)
+}
+
+/// The left part of the letter at byte `at` of the focused text.
+priv fn letter(app: App<Demo, Say>, at: u64) -> (f32, f32) {
+    let r = app.spot(app.focused(), at)
+    (r.x + 1.0, r.y + 5.0)
+}
+
+priv fn selected(app: App<Demo, Say>) -> (u64, u64) { (app.ui.sel.start(), app.ui.sel.end()) }
+
+priv fn press(mut app: App<Demo, Say>, k: Key) -> bool { app.event(.Key(k), note, demo_on) }
+priv fn stretch(mut app: App<Demo, Say>, k: Key) { let _ = app.event(.Extend(k), note, demo_on) }
+
+test "words follow letters of every script" {
+    let s = "ein Übergang, naïve 日本 x"
+    assert word_at(s, 6) == (4, 13)
+    assert word_at(s, 13) == (4, 13) || word_at(s, 13) == (13, 14)
+    assert word_at("a  b", 2) == (2, 2)
+    assert word_at("ab", 2) == (0, 2)
+    assert word_at("", 0) == (0, 0)
+    assert word_left("ein Übergang", 13) == 4
+    assert word_left("ein  ", 5) == 0
+    assert word_right("ein Übergang", 3) == 13
+}
+
+test "positions convert to UTF-16 and back" {
+    let s = "aü😀b"
+    assert units_of(s, 7) == 4
+    assert bytes_of(s, 4) == 7
+    assert bytes_of(s, 99) == s.len()
+    // Between the halves of a surrogate pair the whole character counts.
+    assert bytes_of(s, 3) == 7
+}
+
+test "a mouse selects by dragging, words by a double click and all by a third" {
+    provide { std.sys.Host } {
+        let app = opened("eins zwei drei")?
+        click(mut app, 5.0, 65.0, 0.0, true)
+        let (x0, y) = letter(app, 5)
+        let (x1, _) = letter(app, 9)
+        let _ = app.event(.Down { x: x0, y, t: 1000.0, mouse: true }, note, demo_on)
+        let _ = app.event(.Move { x: x1, y, t: 1100.0 }, note, demo_on)
+        let _ = app.event(.Up { x: x1, y, t: 1200.0 }, note, demo_on)
+        assert selected(app) == (5, 9)
+        assert app.event(.Text("2"), note, demo_on)
+        assert app.state.text == "eins 2 drei"
+        let (x2, _) = letter(app, 8)
+        click(mut app, x2, y, 3000.0, true)
+        click(mut app, x2, y, 3100.0, true)
+        assert selected(app) == (7, 11)
+        click(mut app, x2, y, 3200.0, true)
+        assert selected(app) == (0, 11)
+        // A mouse has shortcuts and needs neither handles nor a menu.
+        assert app.tools.area().is_empty()
+    }
+}
+
+test "shift extends, and an arrow without it leaves the selection" {
+    provide { std.sys.Host } {
+        let app = opened("eins zwei")?
+        click(mut app, 5.0, 65.0, 0.0, true)
+        assert press(mut app, .End)
+        stretch(mut app, .WordLeft)
+        assert selected(app) == (5, 9)
+        stretch(mut app, .Left)
+        assert selected(app) == (4, 9)
+        assert press(mut app, .Left)
+        assert app.ui.sel == Selection.at(4)
+        stretch(mut app, .Home)
+        assert press(mut app, .Backspace)
+        assert app.state.text == " zwei"
+    }
+}
+
+test "copy, cut and paste go through the host" {
+    provide { std.sys.Host } {
+        let app = opened("eins zwei")?
+        click(mut app, 5.0, 65.0, 0.0, true)
+        assert !press(mut app, .Copy)
+        let _ = press(mut app, .End)
+        stretch(mut app, .WordLeft)
+        assert press(mut app, .Copy)
+        assert (app.copied.clone() ?? "") == "zwei"
+        assert app.state.text == "eins zwei"
+        assert press(mut app, .Cut)
+        assert (app.copied.clone() ?? "") == "zwei"
+        assert app.state.text == "eins "
+        assert press(mut app, .Paste)
+        assert app.wants_paste && app.copied is .None
+        assert app.event(.Text("a\r\nb"), note, demo_on)
+        assert !app.wants_paste
+        assert app.state.text == "eins a b"
+    }
+}
+
+test "holding a finger selects a word and opens the menu" {
+    provide { std.sys.Host } {
+        let app = opened("eins zwei drei")?
+        click(mut app, 5.0, 65.0, 0.0, false)
+        let (x, y) = letter(app, 6)
+        let _ = app.event(.Down { x, y, t: 1000.0 }, note, demo_on)
+        assert app.frame(1100.0, note, demo_on).animating
+        assert app.ui.sel.is_empty()
+        let held = app.frame(1500.0, note, demo_on)
+        assert held.changed && !held.animating
+        assert selected(app) == (5, 9)
+        assert app.tools.bar.is_empty() && !app.tools.start.is_empty()
+        let _ = app.event(.Up { x, y, t: 1600.0 }, note, demo_on)
+        let _ = app.frame(1610.0, note, demo_on)
+        let bar = app.tools.bar
+        assert !bar.is_empty() && bar.y + bar.h < app.spot(app.focused(), 5).y
+        // The menu takes the tap, so the text below does not.
+        click(mut app, app.tools.x0 + 5.0, bar.y + 10.0, 2000.0, false)
+        assert (app.copied.clone() ?? "") == "zwei" && app.state.text == "eins  drei"
+        assert app.tools.area().is_empty()
+    }
+}
+
+test "a second tap on the caret opens the menu and a third closes it" {
+    provide { std.sys.Host } {
+        let app = opened("eins")?
+        click(mut app, 150.0, 65.0, 0.0, false)
+        assert app.tools.bar.is_empty()
+        click(mut app, 150.0, 65.0, 1000.0, false)
+        // Nothing is selected, so there is only paste and select all.
+        assert !app.tools.bar.is_empty() && app.tools.x0 == app.tools.x2
+        click(mut app, 150.0, 65.0, 2000.0, false)
+        assert app.tools.bar.is_empty()
+    }
+}
+
+priv fn vanishing(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill }) { mut ui =>
+        if !s.on { ui.field(s.text, "", TextStyle { }, Style { w: .Fill }) { t => Say.Typed(t.clone()) } }
+    }
+}
+
+test "a finger resting on a field that goes away asks for no more frames" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, vanishing, demo_on)
+        let _ = app.event(.Down { x: 5.0, y: 5.0, t: 0.0 }, vanishing, demo_on)
+        assert app.frame(10.0, vanishing, demo_on).animating
+        app.state.on = true
+        app.refresh()
+        assert !app.frame(20.0, vanishing, demo_on).animating
+    }
+}
+
+test "a handle moves its end and never passes the other" {
+    provide { std.sys.Host } {
+        let app = opened("eins zwei drei")?
+        let (x, y) = (45.0f32, 65.0f32)
+        click(mut app, x, y, 0.0, false)
+        click(mut app, x, y, 100.0, false)
+        assert selected(app) == (5, 9)
+        let knob = app.tools.end
+        let from = Rect { x: knob.x + 10.0, y: knob.y + 10.0 }
+        let _ = app.event(.Down { x: from.x, y: from.y, t: 2000.0 }, note, demo_on)
+        let _ = app.event(.Move { x: 390.0, y: from.y, t: 2100.0 }, note, demo_on)
+        assert selected(app) == (5, 14)
+        let _ = app.event(.Move { x: app.spot(app.focused(), 5).x + 10.0, y: from.y, t: 2200.0 }, note, demo_on)
+        assert !app.ui.sel.is_empty()
+        let _ = app.event(.Up { x: from.x, y: from.y, t: 2300.0 }, note, demo_on)
+        let _ = app.frame(2310.0, note, demo_on)
+        assert !app.tools.bar.is_empty()
+        let _ = app.event(.Down { x: 390.0, y: 290.0, t: 3000.0 }, note, demo_on)
+        let _ = app.frame(3010.0, note, demo_on)
+        assert app.tools.area().is_empty()
+    }
+}
+
+test "text outside a field can be selected and copied but not changed" {
+    provide { std.sys.Host } {
+        let app = opened("")?
+        let n = node_with(app.ui.tree, "eins zwei drei vier")
+        let top = app.ui.tree.origin(n).1
+        // Pull from the first line into the second.
+        let _ = app.event(.Down { x: 1.0, y: top + 5.0, t: 0.0, mouse: true }, note, demo_on)
+        let _ = app.event(.Move { x: 300.0, y: top + 25.0, t: 50.0 }, note, demo_on)
+        let _ = app.event(.Up { x: 300.0, y: top + 25.0, t: 60.0 }, note, demo_on)
+        let second = app.ui.tree.nodes[n.to_u64()].lines[1].to
+        assert selected(app) == (0, second)
+        assert !app.frame(70.0, note, demo_on).keyboard
+        assert !press(mut app, .Backspace) && !press(mut app, .Cut) && !press(mut app, .Paste)
+        assert !app.event(.Text("x"), note, demo_on)
+        assert press(mut app, .Copy)
+        assert (app.copied.clone() ?? "").starts_with("eins zwei")
+    }
+}
+
+test "a preview is part of the text until it is finished" {
+    provide { std.sys.Host } {
+        let app = opened("ab")?
+        click(mut app, 150.0, 65.0, 0.0, false)
+        let preview = Selection { anchor: 4, caret: 4, from: 2, to: 4 }
+        assert app.event(.Edit { from: 2, to: 2, text: "ha", sel: preview }, note, demo_on)
+        assert app.state.text == "abha"
+        assert app.ui.sel == preview
+        let done = Selection.at(7)
+        assert app.event(.Edit { from: 2, to: 4, text: "hallo", sel: done }, note, demo_on)
+        assert app.state.text == "abhallo"
+        assert app.ui.sel == done
+    }
+}
+
+test "text and keys keep the word in preview" {
+    provide { std.sys.Host } {
+        let preview = Selection { anchor: 4, caret: 4, from: 2, to: 4 }
+        for (event, want) in [
+            (Event.Text("!"), "abha!"), (Event.Text("eins zwei"), "abhaeins zwei"), (Event.Key(.Backspace), "abh"), (Event.Key(.Left), "abha"),
+            (Event.Key(.Enter), "abha"),
+        ] {
+            let app = opened("ab")?
+            click(mut app, 150.0, 65.0, 0.0, false)
+            let _ = app.event(.Edit { from: 2, to: 2, text: "ha", sel: preview }, note, demo_on)
+            assert app.event(event.clone(), note, demo_on)
+            assert app.state.text == want
+            assert !app.ui.sel.composing()
+        }
+    }
+}
+
+test "the menu keeps its distance from the edges of a narrow screen" {
+    provide { std.sys.Host } {
+        for (w, all) in [(360.0f32, "Alles"), (320.0f32, "Alles auswählen"), (400.0f32, "Alles")] {
+            let app = opened("eins zwei")?
+            app.ui.labels = Labels { cut: "Ausschneiden", copy: "Kopieren", paste: "Einfügen", all: all.clone() }
+            let _ = app.event(.Resize { w, h: 300.0 }, note, demo_on)
+            let _ = app.frame(0.0, note, demo_on)
+            let _ = app.event(.Down { x: 5.0, y: 65.0, t: 0.0, mouse: false }, note, demo_on)
+            let _ = app.frame(600.0, note, demo_on)
+            let _ = app.event(.Up { x: 5.0, y: 65.0, t: 700.0 }, note, demo_on)
+            let _ = app.frame(710.0, note, demo_on)
+            let bar = app.tools.bar
+            assert bar.w > 200.0 && bar.x >= 8.0 && bar.x + bar.w <= w - 7.9
+            assert (app.tools.x4 - bar.x - bar.w).abs() < 0.01
+        }
+    }
+}
+
+test "a preview ends when the app clears its field" {
+    provide { std.sys.Host } {
+        let app = opened("")?
+        click(mut app, 5.0, 65.0, 0.0, false)
+        let preview = Selection { anchor: 2, caret: 2, from: 0, to: 2 }
+        assert app.event(.Edit { from: 0, to: 0, text: "ha", sel: preview }, note, demo_on)
+        app.state.text = ""
+        app.refresh()
+        let _ = app.frame(10.0, note, demo_on)
+        assert app.ui.sel == Selection { }
+        // The app may also refuse an edit.
+        app.state.on = true
+        assert app.event(.Edit { from: 0, to: 0, text: "x", sel: Selection { anchor: 1, caret: 1, from: 0, to: 1 } }, note, demo_on)
+        assert app.state.text == "" && app.ui.sel == Selection { }
+    }
+}
+
+test "long text scrolls with the caret and a tap finds the letter it shows" {
+    provide { std.sys.Host } {
+        let text = "Ein langer Satz, der nicht in das kleine Feld passt"
+        let app = opened(text)?
+        click(mut app, 5.0, 65.0, 0.0, true)
+        let _ = press(mut app, .End)
+        let _ = app.frame(100.0, note, demo_on)
+        let r = app.caret_rect()
+        assert r.x > 150.0 && r.x <= 200.0
+        let (x, y) = letter(app, 45)
+        click(mut app, x, y, 2000.0, true)
+        assert app.ui.sel.caret == 45
+        // The view stays while the caret is in sight.
+        assert (letter(app, 45).0 - x).abs() < 0.01
+    }
+}

@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flodd, hot reload</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #100406 }
+  iframe { position: fixed; top: 32px; left: 0; width: 100%; height: calc(100% - 32px); border: 0 }
+  iframe.next { opacity: 0; pointer-events: none }
+  #bar { height: 32px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px 0 12px; font: 13px system-ui, sans-serif; color: #f4d9d6; background: #3a0d12 }
+  #say { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  #bar button { font: inherit; color: inherit; background: #7d1620; border: 0; border-radius: 12px; padding: 4px 12px }
+  #large { flex: none; max-width: 60%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #ffb3bd }
+  #error { position: fixed; inset: auto 0 0 0; max-height: 60%; overflow: auto; margin: 0; padding: 16px; white-space: pre-wrap; font: 13px/1.5 ui-monospace, monospace; color: #ffe9e6; background: #4b0a12f2 }
+  #error:empty { display: none }
+</style>
+</head>
+<body>
+<div id="bar"><span id="say">Building</span><span id="large" role="status"></span><button id="restart" title="Starts the app again without its state">Restart</button></div>
+<pre id="error" role="alert"></pre>
+<script>
+// Each version of the app runs in a frame of its own. A new one starts unseen behind the running one, takes
+// over its state between two frames and then its place. So nothing of the old code stays behind, and a
+// version that fails to start never shows.
+const PATIENCE = 15000 // ms for a version to start
+const say = text => { document.getElementById("say").textContent = text }
+const fail = text => { document.getElementById("error").textContent = text }
+const wait = ms => new Promise(done => setTimeout(done, ms))
+let shown = null // { frame, window, app } of the version on the screen
+let next = null
+let last = null // the snapshot that the version on the screen began with
+
+// Copies bytes into the module's memory for the call `use`.
+function lend(e, bytes, use) {
+  const size = Math.max(1, bytes.length), at = e.blood_alloc(size, 16) >>> 0
+  if (!at) throw new Error("out of memory")
+  new Uint8Array(e.memory.buffer, at, bytes.length).set(bytes)
+  try { return use(at, bytes.length) } finally { e.blood_free(at, size) }
+}
+
+function save({ exports: e, app: handle }) {
+  const size = Number(e.fl_dev_save(handle, 0, 0, 0, 0))
+  return size && lend(e, new Uint8Array(size), (at, len) => {
+    e.fl_dev_save(handle, 0, 0, at, len)
+    return new Uint8Array(e.memory.buffer, at, len).slice()
+  })
+}
+
+// Answers the names of fields that did not fit, or null when nothing could be kept.
+function restore({ exports: e, app }, bytes) {
+  return lend(e, bytes, (b, bn) => lend(e, new Uint8Array(4096), (at, len) => {
+    // The old frame's requests and timers end with it, so they count as interrupted.
+    const got = Number(e.fl_dev_restore(app, b, bn, 0, at, len))
+    return got ? new TextDecoder().decode(new Uint8Array(e.memory.buffer, at, Math.min(got - 1, len)).slice()) : null
+  }))
+}
+
+// What is larger than its box, see packages/flodd/overflow.blood. The page marks the same places.
+function overflows({ exports: e, app }) {
+  const size = Number(e.fl_dev_overflows(app, 0, 0))
+  return size ? lend(e, new Uint8Array(size), (at, len) => {
+    e.fl_dev_overflows(app, at, len)
+    return new TextDecoder().decode(new Uint8Array(e.memory.buffer, at, len).slice()).split("\n")
+  }) : []
+}
+setInterval(() => {
+  if (!shown || shown.broken) return
+  const all = overflows(shown.app), place = document.getElementById("large")
+  const text = all.length > 1 ? `${all[0]}, and ${all.length - 1} more` : all.join("")
+  if (place.textContent === text) return
+  place.textContent = text
+  place.title = all.join("\n")
+}, 500)
+
+// Where the module stopped. It leaves the kind of the trap and the name of the function in its memory.
+function place(app) {
+  const e = app?.exports
+  if (!e?.__blood_last_trap_ptr) return ""
+  const [kind, , name, length] = new Uint32Array(e.memory.buffer, e.__blood_last_trap_ptr() >>> 0, 4)
+  return kind && length ? ` in ${new TextDecoder().decode(new Uint8Array(e.memory.buffer, name, length).slice())}` : ""
+}
+
+// The version on the screen failed. It stays there until the next change.
+function stopped(why) {
+  shown.broken = true
+  fail(`The app stopped: ${why}`)
+}
+
+window.floddDev = {
+  // The page of the app calls this before anything else.
+  watch(w) {
+    let app
+    if (home === "/test/") {
+      const open = w.indexedDB.open.bind(w.indexedDB)
+      w.indexedDB.open = (name, version) => open(TEST + name, version)
+    }
+    // A page that nobody sees gets no frames, but an agent uses it all the same.
+    const { requestAnimationFrame: ask } = w
+    w.requestAnimationFrame = draw => document.hidden ? w.setTimeout(() => draw(w.performance.now())) : ask.call(w, draw)
+    // The host sets it right after its first frame.
+    Object.defineProperty(w, "flodd", { get: () => app, set(value) { app = value; next?.opened(w, value) } })
+    const broken = message => {
+      const why = message + place(app)
+      if (next?.frame.contentWindow === w) next.failed(why); else if (shown?.window === w) stopped(why) }
+    w.addEventListener("error", ev => broken(ev.message))
+    w.addEventListener("unhandledrejection", ev => broken(String(ev.reason?.message ?? ev.reason)))
+  },
+}
+
+// Where the app is: /test/ keeps what it saves apart, for `flodd test`.
+const TEST = "flodd-test "
+let home = "/app/"
+
+// Closes the app and forgets what tests have saved.
+async function forget() {
+  if (shown) {
+    const { frame, app } = shown
+    app.exports.fl_close(app.app)
+    // What the app of the person saves is still finished.
+    if (home === "/app/") { frame.className = "next"; setTimeout(() => frame.remove(), 1000) } else frame.remove()
+  }
+  shown = null
+  const { indexedDB, navigator: { storage } } = window
+  for (const { name } of await indexedDB.databases()) {
+    if (name.startsWith(TEST)) await new Promise(done => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = done })
+  }
+  const folder = await storage?.getDirectory().catch(() => null)
+  for (let n = 0; folder && n < 40; n++) {
+    // The worker of the app may still be ending.
+    try { await folder.removeEntry("flodd-test", { recursive: true }); break } catch (err) { if (err.name === "NotFoundError") break }
+    await wait(50)
+  }
+}
+
+// Starts the newest version. Answers what became of the state, or "busy" when the app waits for its storage.
+async function show(keep) {
+  const frame = document.createElement("iframe")
+  frame.className = "next"
+  const old = shown
+  let late
+  const outcome = await new Promise((done, refuse) => {
+    const failed = why => refuse(new Error(why))
+    late = setTimeout(() => failed(frame.contentDocument?.body?.innerText.trim() || "The app did not start."), PATIENCE)
+    next = {
+      frame, failed,
+      opened(w, app) {
+        try {
+          // An app that stopped with an error cannot be read any more; its last snapshot can.
+          const bytes = !keep || !old ? null : old.broken ? last : save(old.app)
+          if (bytes === 0) { done("busy"); return }
+          last = bytes
+          const lost = bytes && restore(app, bytes)
+          app.draw()
+          next.window = w
+          next.app = app
+          // The second frame starts after the one with the old state was drawn.
+          w.requestAnimationFrame(() => w.requestAnimationFrame(() => done(!bytes ? "new" : lost === null ? "lost" : lost)))
+        } catch (err) { failed(err.message) }
+      },
+    }
+    frame.src = home
+    document.body.prepend(frame)
+  }).finally(() => clearTimeout(late)).catch(err => { frame.remove(); next = null; throw err })
+  if (outcome === "busy") { frame.remove(); next = null; return outcome }
+  shown = { frame, window: next.window, app: next.app }
+  next = null
+  frame.className = ""
+  if (old) {
+    // From here on the old app does nothing any more. What it saves is still finished.
+    old.app.exports.fl_close(old.app.app)
+    old.frame.className = "next"
+    setTimeout(() => old.frame.remove(), 1000)
+  }
+  shown.window.focus()
+  return outcome
+}
+
+let queue = Promise.resolve()
+function reload(took, keep) {
+  queue = queue.then(async () => {
+    const start = performance.now()
+    let what = "busy"
+    for (let n = 0; n < 40 && what === "busy"; n++) {
+      if (n) await wait(50)
+      what = await show(keep)
+    }
+    const ms = Math.round(took + performance.now() - start)
+    fail("")
+    if (what === "busy") say("Not reloaded: the app waits for its storage")
+    else if (what === "new") say("Running")
+    else if (what === "lost") say(`Reloaded in ${ms} ms, without the old state`)
+    else say(`Reloaded in ${ms} ms${what ? `, back to the default: ${what}` : ""}`)
+  }).catch(err => { say("Not reloaded"); fail(err.message) })
+}
+
+// The next frame of the app is over, with all that it asked for again.
+const drawn = w => new Promise(done => w.requestAnimationFrame(() => w.requestAnimationFrame(done)))
+
+// What the app drew, taken in the frame that draws it, because a canvas of the GPU is empty after that.
+function picture({ window: w, app: { exports: e, app, draw } }) {
+  const canvas = w.document.querySelector("canvas"), { width, height } = canvas.getBoundingClientRect()
+  // A size makes the app draw everything again, even the same one.
+  e.fl_event(app, 7, 0, width, height, Math.min(3, w.devicePixelRatio || 1), w.performance.now())
+  draw()
+  return new Promise(done => w.requestAnimationFrame(() => canvas.toBlob(async b => done(new Uint8Array(await b.arrayBuffer())))))
+}
+
+// Carries out a request of `flodd use`: its number, and then what packages/flodd/drive.blood reads. 5 wants a picture instead.
+async function use(ask, key) {
+  const bytes = Uint8Array.from(atob(ask), c => c.charCodeAt(0)), number = bytes.slice(0, 4)
+  const { window: w, app, broken } = shown
+  const { exports: e, app: handle } = app
+  let body, failed = 0
+  try {
+    if (broken) throw new Error(document.getElementById("error").textContent)
+    if (bytes[4] === 5) body = await picture(shown)
+    else {
+      const bits = lend(e, bytes.slice(4), (at, len) => e.fl_dev_drive(handle, at, len, w.performance.now()))
+      app.draw()
+      await drawn(w)
+      for (let size = 1 << 16; !body;) lend(e, new Uint8Array(size), (at, room) => {
+        const len = Number(e.fl_dev_seen(handle, bits, at, room))
+        if (len > room) size = len
+        else body = new Uint8Array(e.memory.buffer, at, len).slice()
+      })
+    }
+  } catch (err) {
+    failed = 1
+    if (!broken && err instanceof w.WebAssembly.RuntimeError) stopped(err.message + place(app))
+    body = new TextEncoder().encode(shown.broken ? document.getElementById("error").textContent : err.message)
+  }
+  await fetch("/answer", { method: "POST", headers: { "X-Key": key }, body: new Blob([number, new Uint8Array([failed, 0, 0, 0]), body]) })
+}
+
+let version = 0
+const news = new EventSource("/news")
+news.onmessage = ({ data }) => {
+  const { version: v, took = 0, error, ask, key, restart, store } = JSON.parse(data)
+  if (restart) {
+    if (store) queue = queue.then(forget).catch(err => fail(err.message)).then(() => { home = store === "test" ? "/test/" : "/app/" })
+    reload(0, false)
+    return
+  }
+  // After what is still being started.
+  if (ask) { queue = queue.then(() => use(ask, key)).catch(err => console.error(err)); return }
+  if (error) { say("Not reloaded"); fail(error); return }
+  if (!v) return
+  // After the server was started again, its versions count from the start.
+  if (v !== version) { version = v; reload(took, true) }
+}
+news.onerror = () => say("The server has stopped")
+document.getElementById("restart").onclick = () => reload(0, false)
+</script>
+</body>
+</html>

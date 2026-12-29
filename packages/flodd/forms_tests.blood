@@ -1,0 +1,137 @@
+namespace flodd
+
+@derive(Eq)
+priv enum Fill { Find(str), Pick(u64), Mail(str), Sent(u64) }
+
+priv struct Form { find: str = "", mail: str = "", wrong: str = "", picked: u64 = 99, sent: Vec<u64> = [] }
+
+priv const TOWNS: [str; 4] = ["Bern", "Oberbergen", "Berlin", "Ålesund"]
+
+priv fn entry_on(mut s: Form, move m: Fill, mut _w: Work<Fill>) {
+    match move m {
+        .Find(t) => s.find = t
+        .Pick(i) => { s.picked = i; let found = matches(TOWNS, s.find, 9); s.find = found[i].clone() }
+        .Mail(t) => s.mail = t
+        .Sent(n) => s.sent.push(n)
+    }
+}
+
+priv fn entry(s: Form, mut ui: Ui<Fill>) {
+    let th = Theme.light()
+    ui.column(Style { w: .Fill, gap: 10.0 }) { mut ui =>
+        ui.search_field(s.find, "Town", "Clear", th) { t => Fill.Find(t.clone()) }
+        ui.on_enter(.Sent(1))
+        ui.suggestions(matches(TOWNS, s.find, 9), th) { i => Fill.Pick(i) }
+        ui.checked_field(s.mail, "Mail", s.wrong, th) { t => Fill.Mail(t.clone()) }
+        ui.on_enter(.Sent(2))
+    }
+}
+
+priv fn listed(mut app: App<Form, Fill>, role: Role, name: str) -> Option<u64> {
+    let list = Semantics { }
+    app.semantics(mut list)
+    for s in list.items { if s.role == role && list.label(s) == name { return .Some(s.id) } }
+    .None
+}
+
+test "words that start with the text come first, in any case" {
+    assert matches(TOWNS, "ber", 9) == ["Bern", "Berlin", "Oberbergen"]
+    assert matches(TOWNS, "BER", 1) == ["Bern"]
+    assert matches(TOWNS, "ål", 9) == ["Ålesund"]
+    assert matches(TOWNS, "", 9).is_empty() && matches(TOWNS, "x", 9).is_empty() && matches(TOWNS, "bern", 9).is_empty()
+}
+
+test "a word is searched, chosen and emptied again" {
+    provide { std.sys.Host } {
+        let app = App.new<Form, Fill>(Form { }, test_fonts()?, 300.0, 500.0)
+        let _ = app.frame(0.0, entry, entry_on)
+        assert listed(mut app, .Button, "Clear") is .None
+        let .Some(field) = listed(mut app, .Field, "Town") else { assert false; return }
+        let _ = app.event(.Act { id: field, act: .Focus }, entry, entry_on)
+        let _ = app.event(.Text("be"), entry, entry_on)
+        let _ = app.frame(16.0, entry, entry_on)
+        assert app.state.find == "be"
+        let .Some(town) = listed(mut app, .Button, "Berlin") else { assert false; return }
+        let _ = app.event(.Act { id: town, act: .Tap }, entry, entry_on)
+        let _ = app.frame(32.0, entry, entry_on)
+        // The list closes, since the word is there in full.
+        assert app.state.find == "Berlin" && app.state.picked == 1 && listed(mut app, .Button, "Bern") is .None
+        let .Some(clear) = listed(mut app, .Button, "Clear") else { assert false; return }
+        let _ = app.event(.Act { id: clear, act: .Tap }, entry, entry_on)
+        assert app.state.find == ""
+    }
+}
+
+test "a wrong field says so in its name and below it, and keeps the focus" {
+    provide { std.sys.Host } {
+        let app = App.new<Form, Fill>(Form { }, test_fonts()?, 300.0, 500.0)
+        let _ = app.frame(0.0, entry, entry_on)
+        let .Some(field) = listed(mut app, .Field, "Mail") else { assert false; return }
+        let _ = app.event(.Act { id: field, act: .Focus }, entry, entry_on)
+        app.state.wrong = "An @ is missing"
+        app.refresh()
+        assert app.frame(16.0, entry, entry_on).keyboard
+        assert listed(mut app, .Field, "Mail, An @ is missing") == .Some(field)
+        assert listed(mut app, .Status, "An @ is missing") is .Some(_)
+        let _ = app.event(.Text("a@b"), entry, entry_on)
+        app.state.wrong = ""
+        app.refresh()
+        let _ = app.frame(32.0, entry, entry_on)
+        assert app.state.mail == "a@b" && listed(mut app, .Status, "An @ is missing") is .None
+    }
+}
+
+test "Enter sends the message of its own field once" {
+    provide { std.sys.Host } {
+        let app = App.new<Form, Fill>(Form { }, test_fonts()?, 300.0, 500.0)
+        let _ = app.frame(0.0, entry, entry_on)
+        let _ = app.event(.Key(.Enter), entry, entry_on)
+        assert app.state.sent.is_empty()
+        for name in ["Mail", "Town"] {
+            let .Some(field) = listed(mut app, .Field, name) else { assert false; return }
+            let _ = app.event(.Act { id: field, act: .Focus }, entry, entry_on)
+            let _ = app.event(.Text("be"), entry, entry_on)
+            assert app.event(.Key(.Enter), entry, entry_on)
+            assert !app.frame(16.0, entry, entry_on).keyboard
+        }
+        assert app.state.sent == [2, 1] && app.state.mail == "be" && app.state.find == "be"
+        let _ = app.event(.Act { id: 1, act: .Focus }, entry, entry_on)
+        assert app.state.sent.len() == 2
+    }
+}
+
+test "capitals of the Latin, Greek and Cyrillic alphabets" {
+    let differ: Vec<u32> = []
+    // The stretches of living alphabets; between them lie phonetic and historic letters.
+    let known: [(u32, u32); 7] = [(0, 0xb5), (0xb6, 0x17f), (0x1f8, 0x220), (0x386, 0x3a2), (0x3a3, 0x3cf), (0x400, 0x4c0), (0x4d0, 0x530)]
+    for span in known { for c in span.0..span.1 { if small_letter(c) != std.text.fold_char(std.text.Char(c)) { differ.push(c) } } }
+    for c in 0x1ea0..0x1f00u32 { if small_letter(c) != std.text.fold_char(std.text.Char(c)) { differ.push(c) } }
+    for c in "ĂÂĐÊÔƠƯƏ".chars() { if small_letter(c) != std.text.fold_char(c) { differ.push(small_letter(c)) } }
+    assert differ == []
+}
+
+test "a label and an id before a field with parts around it belong to the field" {
+    provide { std.sys.Host } {
+        for wrong in ["", "Too short"] {
+            let app = App.new<Demo, Say>(Demo { text: wrong.clone() }, test_fonts()?, 300.0, 300.0)
+            let _ = app.frame(0.0, named_fields, demo_on)
+            let list = Semantics { }
+            app.semantics(mut list)
+            let ids: Vec<str> = []
+            for i in list.items { if i.role is .Field { ids.push("${list.test_id(i)}: ${list.label(i)}") } else { assert i.id_len == 0 } }
+            // Only the search field says what it is for.
+            for n in app.ui.tree.nodes { if n.kind is .Field { assert (n.meaning.value == 9.0) == (n.hint == "Search") } }
+            assert ids == [if wrong.is_empty() { "name: Name" } else { "name: Name, Too short" }, "find: Search"]
+        }
+    }
+}
+
+priv fn named_fields(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill }) { mut ui =>
+        ui.label("Name")
+        ui.test_id("name")
+        ui.checked_field("", "Your name", s.text, Theme.light()) { t => Say.Typed(t.clone()) }
+        ui.test_id("find")
+        ui.search_field("", "Search", "Clear", Theme.light()) { t => Say.Typed(t.clone()) }
+    }
+}

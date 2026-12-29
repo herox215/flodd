@@ -1,0 +1,78 @@
+namespace flodd
+
+priv enum StoreMsg { Add(str), Added, List, Listed }
+
+@derive(Eq, Show)
+priv struct Ware { id: i64, title: str, price: f64, sold: bool }
+
+priv struct Store { items: Vec<Ware> = [], problem: Option<Trouble> = .None, last: u32 = 0, new: i64 = 0 }
+
+priv fn store_db() -> Database { Database { name: "shop", steps: ["CREATE TABLE item (id INTEGER PRIMARY KEY, title TEXT)", "ALTER TABLE item ADD COLUMN price REAL"] } }
+
+priv fn store_on(mut s: Store, move m: StoreMsg, mut w: Work<StoreMsg>) {
+    match move m {
+        .Add(title) => {
+            let c = Changes { }
+            c.run("INSERT INTO item (title) VALUES (?)", [.Text(title)])
+            c.run("INSERT INTO item (title) VALUES (?)", [.Text("two")])
+            c.run("DELETE FROM item WHERE id = ? OR price > ?", [.Int(-2), .Real(1.5)])
+            s.last = w.change(store_db(), move c, .Added)
+        }
+        .Added => match move w.rows() { .Ok(r) => s.new = r.last_id(), .Err(why) => s.problem = .Some(why) }
+        .List => s.last = w.query(store_db(), "SELECT id, title, price, sold FROM item", [], .Listed)
+        .Listed => if w.rows() is .Ok(r) {
+            s.items = r.map { r, i => Ware { id: r.int(i, 0), title: r.text(i, 1), price: r.real(i, 2), sold: r.is(i, 3) } }
+        }
+    }
+}
+
+test "changes go out as bytes, and the same SQL only once" {
+    provide { std.sys.Host } {
+        let app = App.new<Store, StoreMsg>(Store { }, test_fonts()?, 100.0, 100.0)
+        app.send(.Add("it's"), store_on)
+        // A cancelled change is still carried out.
+        app.work.cancel(app.state.last)
+        let .Some(o) = app.next_order() else { assert false; return }
+        assert o.job == .Change && o.name == "shop" && o.ms == 2
+        assert o.head == "CREATE TABLE item (id INTEGER PRIMARY KEY, title TEXT)\0ALTER TABLE item ADD COLUMN price REAL\0"
+        let sql = "INSERT INTO item (title) VALUES (?)"
+        let want: Vec<u8> = []
+        want.push_u32_le(sql.len().to_u32()); want.push_str(sql); want.push(0)
+        want.push_u32_le(1); want.push_u32_le(2)
+        want.push(3); want.push_u32_le(4); want.push_str("it's")
+        want.push(3); want.push_u32_le(3); want.push_str("two")
+        assert o.body[0..want.len()] == want[..]
+        let n = o.body.len()
+        assert o.body[n - 18] == 1 && o.body[n - 17] == 254 && o.body[n - 10] == 255 && o.body[n - 9] == 2
+        assert app.next_order() is .None
+        app.send(.Add("x"), store_on)
+        assert app.answer(app.state.last, .Ok(rows_reply([], 2, -7)), store_on)
+        assert app.state.new == -7
+        app.send(.Add("x"), store_on)
+        assert app.answer(app.state.last, .Err(.Conflict), store_on)
+        assert app.state.problem == .Some(.Conflict)
+    }
+}
+
+test "rows become values of the app" {
+    provide { std.sys.Host } {
+        let app = App.new<Store, StoreMsg>(Store { }, test_fonts()?, 100.0, 100.0)
+        app.send(.List, store_on)
+        let rows = rows_reply([[.Int(-1), .Text("Käse"), .Real(2.5), .Int(1)], [.Int(9), .Null, .Int(3), .Null]], 0, 0)
+        assert app.answer(app.state.last, .Ok(rows), store_on)
+        assert app.state.items == [Ware { id: -1, title: "Käse", price: 2.5, sold: true }, Ware { id: 9, title: "", price: 3.0, sold: false }]
+    }
+}
+
+test "a result that is cut off or read past its end is harmless" {
+    let w = Work<StoreMsg> { }
+    let whole = rows_reply([[.Text("abc"), .Blob([1, 2])]], 5, 0)
+    for n in 0..whole.body.len() {
+        w.got = .Ok(Reply { body: whole.body[0..n].to_vec() })
+        if w.rows() is .Ok(r) { let _ = r.text(0, 0); let _ = r.blob(0, 1); assert r.changed() == 5 }
+    }
+    w.got = .Ok(move whole)
+    let .Ok(r) = w.rows() else { assert false; return }
+    assert r.text(0, 0) == "abc" && r.blob(0, 1) == [1, 2] && r.int(0, 0) == 0 && !r.is_null(0, 0)
+    assert r.text(0, 2) == "" && r.int(1, 0) == 0 && r.is_null(1, 0) && r.len() == 1
+}

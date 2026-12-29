@@ -1,0 +1,118 @@
+/// The semantics list and its requests as plain numbers, for a host that talks to screen readers and
+/// test tools.
+namespace flodd.embed
+
+/// What [[Host.semantics]] answers.
+pub const SAME: u32 = 0
+pub const NEW: u32 = 1
+pub const TOO_SMALL: u32 = 2
+
+/// Words per entry in [[Host.semantics]].
+pub const SENSE_WORDS: u64 = 18
+
+/// Bits of an entry's flags.
+pub const ON: u32 = 1
+pub const TAPS: u32 = 2
+pub const FOCUSED: u32 = 4
+pub const AWAY: u32 = 8
+/// A field with several lines.
+pub const LINES: u32 = 16
+/// Answers to `HOLD`, which is what a resting finger does.
+pub const HOLDS: u32 = 32
+/// Its name comes from `Ui.label` and may not be seen, so a mouse over it can show it.
+pub const NAMED: u32 = 64
+/// Laid out from right to left, so the left arrow key raises a slider.
+pub const BACK: u32 = 128
+
+/// Requests for [[Host.act]]. `value` is a slider's new value or the offset to scroll to.
+pub const TAP: u32 = 1
+pub const SET: u32 = 2
+pub const SCROLL: u32 = 3
+pub const SHOW: u32 = 4
+pub const FOCUS: u32 = 5
+pub const HOLD: u32 = 6
+
+/// The list as the host last took it, and room for the next one.
+priv struct Reader {
+    list: flodd.Semantics = flodd.Semantics { }
+    words: Vec<u32> = []
+    told: Vec<u32> = []
+    told_text: str = ""
+}
+
+/// The number of a role on the wire.
+priv fn role_number(r: flodd.Role) -> u32 {
+    match r {
+        .Auto => 0, .Hidden => 1, .Text => 2, .Heading => 3, .Status => 4, .Button => 5, .Checkbox => 6, .Switch => 7
+        .Choice => 8, .Slider => 9, .Progress => 10, .Field => 11, .Image => 12, .Group => 13, .Scroll => 14, .List => 15
+        .Row => 16, .Dialog => 17, .Link => 18
+    }
+}
+
+/// Writes [[flodd.App.semantics]] for the last frame. An entry has 18 words: the id's lower and
+/// upper half, role, flags, number of the entry it lies in (or `NIL`), x, y, w, h in logical
+/// pixels, value, reach, start and length of the name, start and length of a field's content or a link's address, row,
+/// start and length of the test id. Places, value and reach are `f32`; names, contents and test ids are byte ranges of `text`. `info`
+/// receives the number of entries and of text bytes.
+///
+/// Answers `SAME` and writes nothing when the list is what the host has already, and `TOO_SMALL`
+/// when `words` or `text` has no room for what `info` says.
+pub fn Host.semantics<S, Msg>(mut host: Host<S, Msg>, mut words: [u32], mut text: [u8], mut info: [u32], parts: flodd.Parts = flodd.Parts { }) -> u32 {
+    host.app.semantics(mut host.reader.list, parts)
+    host.reader.words.clear()
+    for s in host.reader.list.items { push(mut host.reader.words, s) }
+    if info.len() >= 2 {
+        info[0] = host.reader.list.items.len().to_u32()
+        info[1] = host.reader.list.text.len().to_u32()
+    }
+    if host.reader.words == host.reader.told && host.reader.list.text == host.reader.told_text { return SAME }
+    if host.reader.words.len() > words.len() || host.reader.list.text.len() > text.len() { return TOO_SMALL }
+    for i in 0..host.reader.words.len() { words[i] = host.reader.words[i] }
+    let _ = std.slice.copy_bytes(mut text, std.bytes.of_str(host.reader.list.text))
+    std.mem.swap(mut host.reader.words, mut host.reader.told)
+    std.mem.swap(mut host.reader.list.text, mut host.reader.told_text)
+    NEW
+}
+
+priv fn push(mut out: Vec<u32>, s: flodd.Sense) {
+    let flags: u32 = 0
+    if s.on { flags |= ON }
+    if s.taps { flags |= TAPS }
+    if s.focused { flags |= FOCUSED }
+    if s.away { flags |= AWAY }
+    if s.lines { flags |= LINES }
+    if s.holds { flags |= HOLDS }
+    if s.named { flags |= NAMED }
+    if s.back { flags |= BACK }
+    out.push(s.id.to_u32())
+    out.push((s.id >> 32).to_u32())
+    out.push(role_number(s.role))
+    out.push(flags)
+    out.push(s.parent)
+    out.push(s.rect.x.to_bits())
+    out.push(s.rect.y.to_bits())
+    out.push(s.rect.w.to_bits())
+    out.push(s.rect.h.to_bits())
+    out.push(s.value.to_bits())
+    out.push(s.reach.to_bits())
+    out.push(s.label_at.to_u32())
+    out.push(s.label_len.to_u32())
+    out.push(s.text_at.to_u32())
+    out.push(s.text_len.to_u32())
+    out.push(s.row.to_u32())
+    out.push(s.id_at.to_u32())
+    out.push(s.id_len.to_u32())
+}
+
+/// Passes on a request for the element `id`. The answer has the bits of [[Host.event]] and lacks
+/// `USED` when the element is gone or cannot do this.
+pub fn Host.act<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, id: u64, kind: u32, value: f32, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts = flodd.Parts { }) -> u32 {
+    let act: flodd.Act = .Tap
+    if kind == SET { act = .Set(value) }
+    else if kind == SCROLL { act = .Scroll(value) }
+    else if kind == SHOW { act = .Show }
+    else if kind == FOCUS { act = .Focus }
+    else if kind == HOLD { act = .Hold }
+    else if kind != TAP { return 0 }
+    if host.app.event(.Act { id, act }, view, on, parts) { USED } else { 0 }
+}

@@ -1,0 +1,173 @@
+/// The decoded pictures of one renderer, forgotten in the order they were last seen once they take
+/// too much memory. A place keeps its number while the picture is in it, so a GPU can have a
+/// texture per place.
+///
+/// The renderer never waits for pixels: [[Shelf.ask]] hands out what to decode, and
+/// [[Shelf.fill]] takes the result whenever it is there. A renderer that puts it into a texture
+/// itself calls [[Shelf.loaded]] once it can draw that.
+namespace flodd.shelf
+
+@derive(Copy, Eq)
+pub enum State {
+    Empty
+    /// Forgotten, and the renderer still has to free what it keeps for it.
+    Gone
+    /// Nobody was asked for the pixels yet.
+    Fresh
+    Asked
+    /// Its pixels are here.
+    Here
+    /// Its pixels are in a texture.
+    Loaded
+    /// The file is damaged. It is not tried again until the place is forgotten.
+    Broken
+}
+
+/// One decoded size of a picture.
+pub struct Shown {
+    key: u64
+    stamp: u64
+    level: u32
+    w: u32
+    h: u32
+    /// The frame that last drew it.
+    used: u64
+    state: State
+    /// Which answer belongs here while the state is `Asked`.
+    order: u32 = 0
+    px: Vec<u32> = []
+}
+
+/// Decoded bytes kept while pictures of earlier frames are among them.
+const LIMIT: u64 = 100663296
+
+/// Pictures being decoded at the same time. The rest waits here, where what is on the screen goes
+/// first even when it came last.
+const AT_ONCE: u64 = 2
+
+pub struct Shelf {
+    places: Vec<Shown> = []
+    frame: u64 = 0
+    bytes: u64 = 0
+    limit: u64 = LIMIT
+}
+
+pub fn Shelf.new() -> Shelf { Shelf { } }
+
+priv fn shown_bytes(w: u32, h: u32) -> u64 { w.to_u64() * h.to_u64() * 4 }
+
+/// The place to draw `p` from in the box `b`. While its pixels are not here another size of the
+/// same picture steps in; without one the answer is none.
+pub fn Shelf.place(mut s: Shelf, p: flodd.Picture, key: u64, b: flodd.Box2, stretch: bool) -> Option<u64> {
+    let i = s.claim(p, key, p.level(b, stretch))
+    if s.places[i].state is .Here | .Loaded { return .Some(i) }
+    let found: Option<u64> = .None
+    for j in 0..s.places.len() {
+        if s.places[j].stamp != p.stamp || !(s.places[j].state is .Here | .Loaded) { continue }
+        if found is .Some(best) && s.places[best].level <= s.places[j].level { continue }
+        found = .Some(j)
+    }
+    if found is .Some(j) { s.places[j].used = s.frame }
+    found
+}
+
+/// The place for this size of a picture, a new one if need be.
+fn Shelf.claim(mut s: Shelf, p: flodd.Picture, key: u64, level: u32) -> u64 {
+    let free = s.places.len()
+    for i in 0..s.places.len() {
+        let state = s.places[i].state
+        if state is .Empty | .Gone { free = i; continue }
+        if s.places[i].stamp == p.stamp && s.places[i].level == level { s.places[i].used = s.frame; return i }
+    }
+    let w = flodd.halved(p.w, level)
+    let h = flodd.halved(p.h, level)
+    let need = shown_bytes(w, h)
+    while s.bytes + need > s.limit {
+        let old = s.oldest()
+        if old == s.places.len() { break }
+        s.forget(old)
+        free = old
+    }
+    s.bytes += need
+    let next = Shown { key, stamp: p.stamp, level, w, h, used: s.frame, state: .Fresh }
+    if free == s.places.len() { s.places.push(move next) } else { s.places[free] = move next }
+    free
+}
+
+/// The picture leaves the place, and with it goes the order it may wait for.
+fn Shelf.forget(mut s: Shelf, i: u64) {
+    s.bytes -= shown_bytes(s.places[i].w, s.places[i].h)
+    s.places[i].px = []
+    s.places[i].state = .Gone
+}
+
+/// The place for a turned part of the page, whose pixels are here already. What it showed before goes.
+fn Shelf.hold(mut s: Shelf, t: flodd.Leaf) -> u64 {
+    let i = s.places.len()
+    for k in 0..s.places.len() { if s.places[k].key == t.id && !(s.places[k].state is .Empty | .Gone) { i = k } }
+    if i < s.places.len() {
+        s.places[i].used = s.frame
+        if s.places[i].stamp == t.stamp { return i }
+        s.forget(i)
+    }
+    i = s.claim(t.picture(), t.id, 0)
+    s.places[i].px = t.px.clone()
+    s.places[i].state = .Here
+    i
+}
+
+/// The next place that needs pixels, the most recently drawn first, or none while enough are being
+/// decoded. The answer to `order` must come, also when the file cannot be read.
+pub fn Shelf.ask(mut s: Shelf, order: u32) -> Option<u64> {
+    if !s.can_ask() { return .None }
+    let found: Option<u64> = .None
+    for i in 0..s.places.len() {
+        if !(s.places[i].state is .Fresh) { continue }
+        if found is .Some(best) && s.places[best].used >= s.places[i].used { continue }
+        found = .Some(i)
+    }
+    if found is .Some(i) { s.places[i].state = .Asked; s.places[i].order = order }
+    found
+}
+
+/// Whether [[Shelf.ask]] would answer a place.
+pub fn Shelf.can_ask(s: Shelf) -> bool {
+    let busy: u64 = 0
+    let any = false
+    for p in s.places { if p.state is .Asked { busy += 1 } else if p.state is .Fresh { any = true } }
+    any && busy < AT_ONCE
+}
+
+/// The place that waits for the answer to `order`. None when it was forgotten meanwhile.
+pub fn Shelf.waiting(s: Shelf, order: u32) -> Option<u64> {
+    for i in 0..s.places.len() { if s.places[i].state is .Asked && s.places[i].order == order { return .Some(i) } }
+    .None
+}
+
+/// Hands in the pixels for `order`; any other number of them than asked for means that the file is
+/// damaged. Answers the key of the picture when there is something new to draw.
+pub fn Shelf.fill(mut s: Shelf, order: u32, move px: Vec<u32>) -> Option<u64> {
+    let .Some(i) = s.waiting(order) else { return .None }
+    if px.len() != s.places[i].w.to_u64() * s.places[i].h.to_u64() { s.places[i].state = .Broken; return .None }
+    s.places[i].px = move px
+    s.places[i].state = .Here
+    .Some(s.places[i].key)
+}
+
+/// The pixels for `order` are in a texture, and the shelf never sees them. Answers their place, or
+/// none when it was forgotten meanwhile. Until now another size of the picture stepped in.
+pub fn Shelf.loaded(mut s: Shelf, order: u32) -> Option<u64> {
+    let place = s.waiting(order)
+    if place is .Some(i) { s.places[i].state = .Loaded }
+    place
+}
+
+/// The place that was not drawn for the longest time, never one of this frame.
+priv fn Shelf.oldest(s: Shelf) -> u64 {
+    let found = s.places.len()
+    let used = s.frame
+    for i in 0..s.places.len() {
+        if !(s.places[i].state is .Empty | .Gone) && s.places[i].used < used { found = i; used = s.places[i].used }
+    }
+    found
+}

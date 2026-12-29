@@ -1,0 +1,148 @@
+/// Selections and edits of plain text. Nothing here knows about the screen.
+namespace flodd
+
+/// What is selected in the focused text, as byte offsets between characters.
+@derive(Copy, Eq, Show)
+pub struct Selection {
+    /// The end that stays while the selection grows, and the end that moves. Equal for a bare caret.
+    anchor: u64 = 0
+    caret: u64 = 0
+    /// Preview text that the keyboard may still change. Nothing when `from` is `to`.
+    from: u64 = 0
+    to: u64 = 0
+}
+
+pub fn Selection.at(caret: u64) -> Selection { Selection { anchor: caret, caret } }
+pub fn Selection.start(s: Selection) -> u64 { std.num.min(s.anchor, s.caret) }
+pub fn Selection.end(s: Selection) -> u64 { std.num.max(s.anchor, s.caret) }
+pub fn Selection.is_empty(s: Selection) -> bool { s.anchor == s.caret }
+pub fn Selection.composing(s: Selection) -> bool { s.from < s.to }
+
+/// The nearest selection that is valid for `text`.
+fn Selection.fit(s: Selection, text: str) -> Selection {
+    Selection { anchor: fit(text, s.anchor), caret: fit(text, s.caret), from: fit(text, s.from), to: fit(text, s.to) }
+}
+
+priv fn fit(text: str, at: u64) -> u64 { text.floor_char_boundary(std.num.min(at, text.len())) }
+
+priv fn before(text: str, at: u64) -> u64 { if at == 0 { 0 } else { text.floor_char_boundary(at - 1) } }
+
+priv fn after(text: str, at: u64) -> u64 {
+    if at >= text.len() { return text.len() }
+    at + std.text.decode_char(text, at).len
+}
+
+/// `text` with the bytes `from..to` replaced.
+priv fn splice(text: str, from: u64, to: u64, with: str) -> str { "${text[0..from]}${with}${text[to..]}" }
+
+/// Text from a host. Bytes that are not UTF-8 become replacement characters. For long texts,
+/// `std.text.from_utf8_lossy` is faster, but brings 3 KB of code into every app.
+pub fn text_from(bytes: [u8]) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < bytes.len() {
+        let first = bytes[at].to_u32()
+        let more: u64 = if first < 0x80 { 0 } else if first < 0xc2 { 9 } else if first < 0xe0 { 1 } else if first < 0xf0 { 2 } else if first < 0xf5 { 3 } else { 9 }
+        let c = if more == 0 { first } else { first & (0x3f >> more.to_u32()) }
+        let n: u64 = 1
+        while n <= more && at + n < bytes.len() && bytes[at + n] & 0xc0 == 0x80 { c = c << 6 | (bytes[at + n].to_u32() & 0x3f); n += 1 }
+        // Too short, longer than needed, half of a pair, or past the last character.
+        let bad = n <= more || (more == 2 && c < 0x800) || (more == 3 && c < 0x10000) || (c >= 0xd800 && c < 0xe000) || c > 0x10ffff
+        if bad { out.push("\u{fffd}"); at += if more > 3 { 1 } else { n }; continue }
+        out.push_scalar(c)
+        at += n
+    }
+    out
+}
+
+/// Pasted text with plain line breaks, or with none for a field that has a single line.
+priv fn tidy(text: str, lines: bool) -> str {
+    let out = ""
+    let last: std.text.Char = 0
+    for c in text.chars() {
+        if c == '\t' {
+            out.push(if lines { "    " } else { " " })
+        } else if c != '\r' && c != '\n' {
+            out.push_char(c)
+        } else if c == '\r' || last != '\r' {
+            out.push(if lines { "\n" } else { " " })
+        }
+        last = c
+    }
+    out
+}
+
+/// The text with a space for each byte of a line break, so every place in it stays where it was.
+priv fn one_line(text: str) -> str {
+    let out = ""
+    for c in text.chars() { if c == '\r' || c == '\n' { out.push(" ") } else { out.push_char(c) } }
+    out
+}
+
+/// The text between the line breaks around `at`.
+priv fn paragraph_at(text: str, at: u64) -> (u64, u64) {
+    let from = at
+    while from > 0 && text.byte(from - 1) != '\n' { from -= 1 }
+    let to = at
+    while to < text.len() && text.byte(to) != '\n' { to += 1 }
+    (from, to)
+}
+
+@derive(Copy, Eq)
+priv enum Sort { Space, Word, Mark }
+
+/// Letters of every script count as a word; only ASCII and general punctuation separate.
+priv fn sort_at(text: str, at: u64) -> Sort {
+    let c: u32 = std.text.decode_char(text, at).c
+    if c <= 32 || c == 0xa0 || c == 0x3000 { return .Space }
+    let letter = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
+    let symbol = c < 0xaa || c == 0xab || c == 0xbb || c == 0xbf || (c >= 0x2010 && c <= 0x206f) || (c >= 0x3001 && c <= 0x3003)
+    if letter || !symbol { .Word } else { .Mark }
+}
+
+/// The word around `at`, or the word that ends there. Empty between two spaces.
+priv fn word_at(text: str, at: u64) -> (u64, u64) {
+    let from = at
+    if at == text.len() || sort_at(text, at) == .Space {
+        from = before(text, at)
+        if at == 0 || sort_at(text, from) == .Space { return (at, at) }
+    }
+    let sort = sort_at(text, from)
+    let to = from
+    while from > 0 && sort_at(text, before(text, from)) == sort { from = before(text, from) }
+    while to < text.len() && sort_at(text, to) == sort { to = after(text, to) }
+    (from, to)
+}
+
+/// Where Ctrl and an arrow key lead: the start of this or the last word.
+priv fn word_left(text: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 && sort_at(text, before(text, i)) == .Space { i = before(text, i) }
+    if i == 0 { 0 } else { word_at(text, before(text, i)).0 }
+}
+
+/// The end of this or the next word.
+priv fn word_right(text: str, at: u64) -> u64 {
+    let i = at
+    while i < text.len() && sort_at(text, i) == .Space { i = after(text, i) }
+    if i == text.len() { i } else { word_at(text, i).1 }
+}
+
+/// Bytes for a position counted in UTF-16 units, as Android, browsers and iOS count.
+pub fn bytes_of(text: str, units: u64) -> u64 {
+    let at: u64 = 0
+    let seen: u64 = 0
+    while at < text.len() && seen < units {
+        let d = std.text.decode_char(text, at)
+        seen += if d.c > 0xffff { 2 } else { 1 }
+        at += d.len
+    }
+    at
+}
+
+/// UTF-16 units in front of the byte `at`.
+pub fn units_of(text: str, at: u64) -> u64 {
+    let units: u64 = 0
+    for c in text[0..at].chars() { units += if c > 0xffff { 2 } else { 1 } }
+    units
+}

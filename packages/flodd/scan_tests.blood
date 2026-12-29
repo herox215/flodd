@@ -1,0 +1,98 @@
+namespace flodd.scan
+
+/// "Grüße aus Flodd 123" as version 2 with level M.
+const CODE: [str; 25] = [
+    "#######.#...#..##.#######",
+    "#.....#..##..#.#..#.....#",
+    "#.###.#.#.##....#.#.###.#",
+    "#.###.#.##..#..##.#.###.#",
+    "#.###.#...#..#.#..#.###.#",
+    "#.....#.#.....##..#.....#",
+    "#######.#.#.#.#.#.#######",
+    "........#.##..###........",
+    ".#.#.####.##....####.##.#",
+    "...#.#..###..#...###..#.#",
+    "#######.##.#.##...#....#.",
+    "....#..#..#..####..##.#.#",
+    "...#.##...#.#.#.####.##.#",
+    "..#....##..#.#...#.#....#",
+    "#..##.#####.#.#.#.##.#..#",
+    ".##....###...######.....#",
+    "##..######..#.#.#####.###",
+    "........####..###...#....",
+    "#######.#.#.#####.#.#####",
+    "#.....#.###...#.#...###.#",
+    "#.###.#..#...#..#####..##",
+    "#.###.#.#.###.#.#...##...",
+    "#.###.#..##.#####...#...#",
+    "#.....#.####.######.#....",
+    "#######..##..#.##.#.#..##",
+]
+/// The bars of 4006381333931, one character for each module.
+const GOODS: str = "#.#...##.#.#..###.#.####.####.#...#..#.##..##.#.#.#....#.#....#.#....#.###.#..#....#.##..##.#.#"
+
+/// A light picture of 300 by 300 pixels.
+priv fn paper() -> Vec<u8> { Vec.filled(90000, 220) }
+
+/// The picture of [[CODE]] seen from below: each row of pixels is a bit wider than the one above. `wrong` flips that many modules
+/// of one row.
+priv fn photo(turned: bool, wrong: u64) -> Vec<u8> {
+    let px = paper()
+    for y in 0..200u64 {
+        let wide = 170.0 + y.to_f32() * 0.2
+        // What is further away is smaller in height, too.
+        let row = (y.to_f32() * 210.0 / 200.0 * 25.0 / wide).to_u64()
+        for x in 0..wide.to_u64() {
+            let col = (x.to_f32() * 25.0 / wide).to_u64()
+            let flip = row == 12 && col >= 10 && col < 10 + wrong
+            let at = if turned { (x + 40) * 300 + 250 - y } else { (y + 50) * 300 + x + 40 }
+            if (CODE[row].byte(col) == '#') != flip { px[at] = 40 }
+        }
+    }
+    px
+}
+
+priv fn told(px: [u8]) -> str { std.text.from_utf8_lossy(read(px, 300, 300)) }
+
+test "a code is read from the side, turned and damaged" {
+    assert told(photo(false, 0)) == "Grüße aus Flodd 123"
+    assert told(photo(true, 0)) == "Grüße aus Flodd 123"
+    assert told(photo(false, 9)) == "Grüße aus Flodd 123"
+}
+
+test "light on dark is read as well" {
+    let px = photo(false, 0)
+    for p in mut px { p = 255 - p }
+    assert told(px) == "Grüße aus Flodd 123"
+}
+
+test "goods are read upside down as well, and with a wrong digit not at all" {
+    for way in 0..3u64 {
+        let px = paper()
+        for y in 100..200u64 {
+            for x in 0..190u64 {
+                // The last way takes the bars of another digit.
+                let i = if way == 2 && x / 2 >= 85 && x / 2 < 92 { x / 2 - 7 } else { x / 2 }
+                if GOODS.byte(i) == '#' { px[y * 300 + (if way == 1 { 240 - x } else { 50 + x })] = 40 }
+            }
+        }
+        assert told(px) == (if way == 2 { "" } else { "4006381333931" })
+    }
+}
+
+test "noise is no code, and no picture is too small" {
+    let seed = 7u32
+    for size in [0i32, 1, 39, 40, 41, 48, 97, 300] {
+        for coarse in [1i32, 3, 7] {
+            let px: Vec<u8> = Vec.filled((size * size).to_u64(), 0)
+            for y in 0..size {
+                for x in 0..size {
+                    if x % coarse == 0 { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5 }
+                    px[(y * size + x).to_u64()] = (seed >> 8 & 255).to_u8()
+                }
+            }
+            assert read(px, size, size).is_empty()
+        }
+    }
+    assert read([], 300, 300).is_empty()
+}

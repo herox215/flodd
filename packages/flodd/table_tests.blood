@@ -1,0 +1,14 @@
+namespace flodd
+
+test "a table finds its values after some were replaced and removed" {
+    let t: Table<str> = Table.new()
+    for i in 0u64..9 { t.put(i * 1000, "${i}") }
+    t.put(3000, "three")
+    assert t.remove(0) && t.remove(8000) && !t.remove(8000)
+    for i in 0u64..9 {
+        let want = if i == 3 { "three" } else { "${i}" }
+        match t.get(i * 1000) { .Some(v) => { assert v == want }, .None => { assert i == 0 || i == 8 } }
+    }
+    for i in 1u64..8 { assert t.remove(i * 1000) }
+    assert t.get(3000) is .None
+}

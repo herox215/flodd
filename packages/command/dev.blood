@@ -1,0 +1,35 @@
+/// `flodd dev`: shows the app and every saved change of it, with platform/dev/dev.py.
+namespace command
+
+fn dev(o: Options) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    let where = if o.words.is_empty() { "web" } else { o.words[0].clone() }
+    let android = where == "android"
+    let way = match where {
+        "web" => ""
+        "android" => "--android"
+        "macos" | "linux" => "--window"
+        "terminal" => "--terminal"
+        _ => fail Refused { why: "there is no platform $where. Known are ${names(platforms())}.", usage: true }
+    }
+    if where != "web" && o.given.contains("port") { fail Refused { why: "--port is only for the browser", usage: true } }
+    if !android && o.given.contains("device") { fail Refused { why: "--device is only for android", usage: true } }
+    if where == "terminal" && !is_person() { fail Refused { why: "`flodd dev terminal` needs a terminal to show the app in" } }
+    let (p, dir) = find_project(std.sys.Fs.resolve(".")?)?
+    let lines = missing(where, false)?
+    if android && !answers("adb", "version") && !std.sys.Fs.exists("${android_home()?}/platform-tools/adb")? {
+        lines.push("adb is missing. Add Android SDK Platform-Tools in Android Studio: Settings, Languages & Frameworks, Android SDK.")
+    }
+    if !lines.is_empty() { fail Refused { why: std.text.join(lines, "\n") } }
+    let words: Vec<str> = ["env"]
+    if android { for pair in android_env()? { words.push(pair.clone()) } }
+    for word in ["python3", "platform/dev/dev.py", p.name.clone(), "--source", dir.clone()] { words.push(word.clone()) }
+    if !way.is_empty() { words.push(way) }
+    if o.given.get_cloned("port") is .Some(port) { words.push("--port"); words.push(port) }
+    if o.given.get_cloned("device") is .Some(device) { words.push("--device"); words.push(device) }
+    if is_person() { if where == "web" { words.push("--open") }; say("Every change that you save shows at once. Ctrl-C ends it.")? }
+    let c = std.sys.RawCommand.new(words.map { w => std.bytes.Bytes.from_vec(std.bytes.of_str(w)) })
+    c.cwd = stage(p, dir, false)?
+    // It runs until the person ends it, and speaks for itself.
+    let ended = std.sys.run_raw_inherit(c, std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: false })?
+    if ended is .Code { code } { code } else { 1 }
+}

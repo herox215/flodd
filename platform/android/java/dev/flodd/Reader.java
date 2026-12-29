@@ -1,0 +1,465 @@
+package dev.flodd;
+
+import android.graphics.Rect;
+import android.os.Bundle;
+import android.util.SparseArray;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewParent;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityManager;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
+import android.view.accessibility.AccessibilityNodeInfo.CollectionInfo;
+import android.view.accessibility.AccessibilityNodeInfo.CollectionItemInfo;
+import android.view.accessibility.AccessibilityNodeInfo.RangeInfo;
+import android.view.accessibility.AccessibilityNodeProvider;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Tells TalkBack and other accessibility services what the app shows, from the core's semantics list. Without such a
+ * service it does nothing. All methods belong to the main thread.
+ */
+final class Reader extends AccessibilityNodeProvider {
+    // Numbers of packages/flodd/embed.blood and reader.blood.
+    private static final int CHANGED = 1, REWORDED = 128;
+    private static final int NEW = 1, TOO_SMALL = 2, WORDS = 18;
+    private static final int ON = 1, TAPS = 2, FOCUSED = 4, AWAY = 8, LINES = 16, HOLDS = 32;
+    private static final int TAP = 1, SET = 2, SCROLL = 3, SHOW = 4, FOCUS = 5, HOLD = 6;
+    private static final int TEXT = 2, HEADING = 3, STATUS = 4, BUTTON = 5, CHECKBOX = 6, SWITCH = 7, CHOICE = 8, SLIDER = 9,
+            PROGRESS = 10, FIELD = 11, IMAGE = 12, GROUP = 13, REGION = 14, LIST = 15, ROW = 16, DIALOG = 17, LINK = 18;
+    /** While the picture moves, services hear of it at most this often, in milliseconds. */
+    private static final long PAUSE = 100;
+    /** The value of a field for a password, whose text the core keeps to itself. */
+    private static final int PASSWORD = 5, NEW_PASSWORD = 8;
+    /** What one step on a slider changes. */
+    private static final float STEP = 0.05f;
+    private static final int NOBODY = Integer.MIN_VALUE;
+
+    /** One entry of the list. */
+    private static final class Entry {
+        long id;
+        /** The number Android knows it by. */
+        int number;
+        int role, flags, row;
+        Entry parent;
+        final List<Entry> children = new ArrayList<>();
+        /** In pixels of the view. */
+        final Rect box = new Rect();
+        float value, reach, height;
+        String label = "", content = "", testId = "";
+
+        boolean is(int flag) { return (flags & flag) != 0; }
+        boolean scrolls() { return role == REGION || role == LIST; }
+        /** Has nothing to say itself. */
+        boolean silent() { return label.isEmpty() && (scrolls() || role == ROW || role == GROUP || role == IMAGE); }
+    }
+
+    private final View view;
+    private final long host;
+    private final float scale;
+    private final Runnable acted;
+    private final AccessibilityManager manager;
+    private final AccessibilityManager.AccessibilityStateChangeListener listener;
+    private final int[] info = new int[2];
+    private ByteBuffer words = room(64 * WORDS * 4), text = room(4096);
+    private List<Entry> entries = new ArrayList<>();
+    private SparseArray<Entry> byNumber = new SparseArray<>();
+    private Map<Long, Entry> byId = new HashMap<>();
+    /** The numbers given so far. What comes back from below a dialog has its old one, so a service finds its place again. */
+    private final Map<Long, Integer> numbers = new LinkedHashMap<>(64, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Long, Integer> eldest) { return size() > 2000; }
+    };
+    private int next = 1, reading = NOBODY, hovered = NOBODY;
+    private boolean dirty = true, waiting, closed;
+    private long last;
+    private final Runnable later = () -> { waiting = false; refresh(); };
+
+    /** scale is physical pixels per logical pixel. acted runs after a request changed the app and asks for a frame. */
+    Reader(View view, long host, float scale, Runnable acted) {
+        this.view = view;
+        this.host = host;
+        this.scale = scale;
+        this.acted = acted;
+        manager = view.getContext().getSystemService(AccessibilityManager.class);
+        listener = on -> { if (on) { dirty = true; refresh(); } };
+        manager.addAccessibilityStateChangeListener(listener);
+    }
+
+    /** Call it before the app is closed. */
+    void close() {
+        closed = true;
+        view.removeCallbacks(later);
+        manager.removeAccessibilityStateChangeListener(listener);
+    }
+
+    /** Call it with the answer of every frame. */
+    void frame(int bits) {
+        if ((bits & (CHANGED | REWORDED)) != 0) dirty = true;
+        if (!dirty || waiting || closed || !manager.isEnabled()) return;
+        long wait = last + PAUSE - android.os.SystemClock.uptimeMillis();
+        if (wait <= 0) refresh();
+        else { waiting = true; view.postDelayed(later, wait); }
+    }
+
+    /** Exploring by touch: call it first in dispatchHoverEvent. Answers true when an element is under the finger. */
+    boolean hover(MotionEvent e) {
+        if (!manager.isEnabled() || !manager.isTouchExplorationEnabled()) return false;
+        int at = e.getActionMasked() == MotionEvent.ACTION_HOVER_EXIT ? NOBODY : find((int) e.getX(), (int) e.getY());
+        if (at != hovered) {
+            int before = hovered;
+            hovered = at;
+            if (at != NOBODY) send(at, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER);
+            if (before != NOBODY) send(before, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT);
+            return true;
+        }
+        return at != NOBODY;
+    }
+
+    private int find(int x, int y) {
+        read();
+        // Later entries lie above or inside earlier ones.
+        for (int i = entries.size() - 1; i >= 0; i--) {
+            Entry e = entries.get(i);
+            if (!e.is(AWAY) && !e.silent() && seen(e).contains(x, y)) return e.number;
+        }
+        return NOBODY;
+    }
+
+    // The list
+
+    private static ByteBuffer room(int bytes) { return ByteBuffer.allocateDirect(bytes).order(ByteOrder.LITTLE_ENDIAN); }
+
+    /** Brings the entries up to date. Answers false when nothing changed. */
+    private boolean read() {
+        if (!dirty || closed) return false;
+        dirty = false;
+        int answer;
+        while ((answer = nativeRead(host, words, text, info)) == TOO_SMALL) {
+            words = room(Math.max(words.capacity(), info[0] * WORDS * 8));
+            text = room(Math.max(text.capacity(), info[1] * 2));
+        }
+        if (answer != NEW) return false;
+        List<Entry> list = new ArrayList<>(info[0]);
+        SparseArray<Entry> known = new SparseArray<>(info[0]);
+        Map<Long, Entry> ids = new HashMap<>();
+        for (int i = 0, at = 0; i < info[0]; i++, at += WORDS * 4) {
+            Entry e = new Entry();
+            e.id = words.getLong(at);
+            Integer number = numbers.get(e.id);
+            if (number == null) numbers.put(e.id, number = next++);
+            e.number = number;
+            e.role = words.getInt(at + 8);
+            e.flags = words.getInt(at + 12);
+            int parent = words.getInt(at + 16);
+            if (parent >= 0) {
+                e.parent = list.get(parent);
+                e.parent.children.add(e);
+            }
+            float x = words.getFloat(at + 20), y = words.getFloat(at + 24);
+            e.height = words.getFloat(at + 32);
+            e.box.set(Math.round(x * scale), Math.round(y * scale), Math.round((x + words.getFloat(at + 28)) * scale), Math.round((y + e.height) * scale));
+            e.value = words.getFloat(at + 36);
+            e.reach = words.getFloat(at + 40);
+            e.label = part(words.getInt(at + 44), words.getInt(at + 48));
+            e.content = part(words.getInt(at + 52), words.getInt(at + 56));
+            e.row = words.getInt(at + 60);
+            e.testId = part(words.getInt(at + 64), words.getInt(at + 68));
+            list.add(e);
+            known.put(e.number, e);
+            ids.put(e.id, e);
+        }
+        entries = list;
+        byNumber = known;
+        byId = ids;
+        return true;
+    }
+
+    private String part(int at, int length) {
+        if (length == 0) return "";
+        byte[] bytes = new byte[length];
+        for (int i = 0; i < length; i++) bytes[i] = text.get(at + i);
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /** Reads the list again and tells the services what became different. */
+    private void refresh() {
+        if (closed || !manager.isEnabled()) return;
+        last = android.os.SystemClock.uptimeMillis();
+        Map<Long, Entry> before = byId;
+        if (!read()) return;
+        if (reading != NOBODY && byNumber.get(reading) == null) reading = NOBODY;
+        if (hovered != NOBODY && byNumber.get(hovered) == null) hovered = NOBODY;
+        AccessibilityEvent all = event(View.NO_ID, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+        all.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
+        send(all);
+        for (Entry e : entries) {
+            Entry old = before.get(e.id);
+            if (old == null) {
+                if (e.role == DIALOG) announce(e, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED);
+                continue;
+            }
+            if (e.role == STATUS && !e.label.equals(old.label))
+                announce(e, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT);
+            if (e.scrolls() && e.value != old.value) scrolled(e);
+            if (e.is(FOCUSED) && !old.is(FOCUSED)) send(e.number, AccessibilityEvent.TYPE_VIEW_FOCUSED);
+            if (e.role == FIELD && e.is(FOCUSED) && !e.content.equals(old.content)) typed(e, old.content);
+        }
+    }
+
+    private void announce(Entry e, int type, int change) {
+        AccessibilityEvent event = event(e.number, type);
+        event.setContentChangeTypes(change);
+        event.getText().add(e.label);
+        send(event);
+    }
+
+    private void scrolled(Entry e) {
+        AccessibilityEvent event = event(e.number, AccessibilityEvent.TYPE_VIEW_SCROLLED);
+        event.setScrollable(true);
+        event.setScrollY(Math.round(e.value * scale));
+        event.setMaxScrollY(Math.round(e.reach * scale));
+        if (e.role == LIST && !e.children.isEmpty()) {
+            event.setItemCount(e.row);
+            int from = -1, to = -1;
+            for (Entry row : e.children) if (!row.is(AWAY)) { if (from < 0) from = row.row; to = row.row; }
+            event.setFromIndex(from);
+            event.setToIndex(to);
+        }
+        send(event);
+    }
+
+    /** Lets a service read out what was typed or deleted. */
+    private void typed(Entry e, String old) {
+        int from = 0, tail = 0, most = Math.min(old.length(), e.content.length());
+        while (from < most && old.charAt(from) == e.content.charAt(from)) from++;
+        while (tail < most - from && old.charAt(old.length() - 1 - tail) == e.content.charAt(e.content.length() - 1 - tail)) tail++;
+        AccessibilityEvent event = event(e.number, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED);
+        event.setBeforeText(old);
+        event.getText().add(e.content);
+        event.setFromIndex(from);
+        event.setRemovedCount(old.length() - from - tail);
+        event.setAddedCount(e.content.length() - from - tail);
+        send(event);
+    }
+
+    // Events
+
+    private void send(int number, int type) { send(event(number, type)); }
+
+    @SuppressWarnings("deprecation") // the constructor needs API 30
+    private AccessibilityEvent event(int number, int type) {
+        AccessibilityEvent event = AccessibilityEvent.obtain(type);
+        event.setPackageName(view.getContext().getPackageName());
+        Entry e = byNumber.get(number);
+        if (e == null) event.setSource(view);
+        else {
+            event.setSource(view, number);
+            event.setClassName(kind(e));
+        }
+        return event;
+    }
+
+    private void send(AccessibilityEvent event) {
+        ViewParent parent = view.getParent();
+        if (parent != null && manager.isEnabled()) parent.requestSendAccessibilityEvent(view, event);
+    }
+
+    // What services ask
+
+    private static String kind(Entry e) {
+        switch (e.role) {
+            case BUTTON: case CHOICE: case LINK: return "android.widget.Button";
+            case CHECKBOX: return "android.widget.CheckBox";
+            case SWITCH: return "android.widget.Switch";
+            case SLIDER: return "android.widget.SeekBar";
+            case PROGRESS: return "android.widget.ProgressBar";
+            case FIELD: return "android.widget.EditText";
+            case IMAGE: return "android.widget.ImageView";
+            case REGION: return "android.widget.ScrollView";
+            case LIST: return "android.widget.ListView";
+            case TEXT: case HEADING: case STATUS: return "android.widget.TextView";
+            default: return "android.view.ViewGroup";
+        }
+    }
+
+    /** The part of an entry that is not scrolled out of sight. */
+    private Rect seen(Entry e) {
+        Rect r = new Rect(e.box);
+        if (!r.intersect(0, 0, view.getWidth(), view.getHeight())) r.setEmpty();
+        for (Entry up = e.parent; up != null; up = up.parent) if (up.scrolls() && !r.intersect(up.box)) r.setEmpty();
+        return r;
+    }
+
+    @Override
+    @SuppressWarnings("deprecation") // the constructors need API 30
+    public AccessibilityNodeInfo createAccessibilityNodeInfo(int number) {
+        read();
+        if (number == View.NO_ID) {
+            AccessibilityNodeInfo info = AccessibilityNodeInfo.obtain(view);
+            view.onInitializeAccessibilityNodeInfo(info);
+            // The view needs the input focus for keys, but TalkBack skips the texts in a focusable parent.
+            info.setFocusable(false);
+            info.setFocused(false);
+            info.removeAction(AccessibilityAction.ACTION_FOCUS);
+            info.removeAction(AccessibilityAction.ACTION_CLEAR_FOCUS);
+            for (Entry e : entries) if (e.parent == null) info.addChild(view, e.number);
+            return info;
+        }
+        Entry e = byNumber.get(number);
+        if (e == null) return null;
+        AccessibilityNodeInfo info = AccessibilityNodeInfo.obtain(view, number);
+        info.setPackageName(view.getContext().getPackageName());
+        info.setClassName(kind(e));
+        if (!e.testId.isEmpty()) info.setViewIdResourceName(e.testId);
+        info.setImportantForAccessibility(true);
+        info.setEnabled(e.role != BUTTON || e.is(TAPS));
+        if (e.parent == null) info.setParent(view); else info.setParent(view, e.parent.number);
+        for (Entry child : e.children) info.addChild(view, child.number);
+
+        Rect box = seen(e);
+        info.setVisibleToUser(!e.is(AWAY) && !box.isEmpty() && view.isShown());
+        int[] corner = new int[2];
+        view.getLocationOnScreen(corner);
+        box.offset(corner[0], corner[1]);
+        info.setBoundsInScreen(box);
+
+        boolean words = e.role == TEXT || e.role == HEADING || e.role == STATUS;
+        if (words) info.setText(e.label);
+        else if (e.role != FIELD && !e.label.isEmpty()) info.setContentDescription(e.label);
+        if (e.is(TAPS)) {
+            info.setClickable(true);
+            info.setFocusable(true);
+            info.addAction(AccessibilityAction.ACTION_CLICK);
+        }
+        if (e.is(HOLDS)) {
+            info.setLongClickable(true);
+            info.addAction(AccessibilityAction.ACTION_LONG_CLICK);
+        }
+        switch (e.role) {
+            case HEADING: info.setHeading(true); break;
+            case STATUS: info.setLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); break;
+            case CHECKBOX: case SWITCH: info.setCheckable(true); info.setChecked(e.is(ON)); break;
+            case CHOICE: info.setSelected(e.is(ON)); break;
+            case DIALOG: info.setPaneTitle(e.label); break;
+            case ROW: info.setCollectionItemInfo(CollectionItemInfo.obtain(e.row, 1, 0, 1, false)); break;
+            case SLIDER:
+                info.setFocusable(true);
+                info.addAction(AccessibilityAction.ACTION_SET_PROGRESS);
+                if (e.value < 1) info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD);
+                if (e.value > 0) info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD);
+                info.setRangeInfo(percent(e));
+                break;
+            case PROGRESS: info.setRangeInfo(percent(e)); break;
+            case FIELD:
+                info.setText(e.content.isEmpty() ? e.label : e.content);
+                info.setHintText(e.label);
+                info.setShowingHintText(e.content.isEmpty());
+                info.setEditable(true);
+                info.setPassword(e.value == PASSWORD || e.value == NEW_PASSWORD);
+                info.setMultiLine(e.is(LINES));
+                info.setFocusable(true);
+                info.setFocused(e.is(FOCUSED));
+                info.setClickable(true);
+                info.addAction(AccessibilityAction.ACTION_CLICK);
+                info.addAction(AccessibilityAction.ACTION_FOCUS);
+                break;
+            case REGION: case LIST:
+                info.setScrollable(e.reach > 0);
+                if (e.value < e.reach) { info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD); info.addAction(AccessibilityAction.ACTION_SCROLL_DOWN); }
+                if (e.value > 0) { info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD); info.addAction(AccessibilityAction.ACTION_SCROLL_UP); }
+                if (e.role == LIST) info.setCollectionInfo(CollectionInfo.obtain(e.row, 1, false));
+                break;
+            default: break;
+        }
+        info.addAction(AccessibilityAction.ACTION_SHOW_ON_SCREEN);
+        info.setAccessibilityFocused(reading == number);
+        info.addAction(reading == number ? AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS : AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS);
+        return info;
+    }
+
+    @SuppressWarnings("deprecation") // the constructor needs API 30
+    private static RangeInfo percent(Entry e) { return RangeInfo.obtain(RangeInfo.RANGE_TYPE_PERCENT, 0, 100, Math.round(e.value * 100)); }
+
+    @Override
+    public AccessibilityNodeInfo findFocus(int focus) {
+        read();
+        if (focus == AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) return reading == NOBODY ? null : createAccessibilityNodeInfo(reading);
+        for (Entry e : entries) if (e.is(FOCUSED)) return createAccessibilityNodeInfo(e.number);
+        return null;
+    }
+
+    @Override
+    public List<AccessibilityNodeInfo> findAccessibilityNodeInfosByText(String wanted, int number) {
+        read();
+        List<AccessibilityNodeInfo> found = new ArrayList<>();
+        String low = wanted.toLowerCase();
+        Entry within = byNumber.get(number);
+        for (Entry e : entries) {
+            boolean inside = number == View.NO_ID;
+            for (Entry up = e; up != null && !inside; up = up.parent) inside = up == within;
+            if (inside && (e.label.toLowerCase().contains(low) || e.content.toLowerCase().contains(low))) found.add(createAccessibilityNodeInfo(e.number));
+        }
+        return found;
+    }
+
+    @Override
+    public boolean performAction(int number, int action, Bundle arguments) {
+        if (number == View.NO_ID) return view.performAccessibilityAction(action, arguments);
+        read();
+        Entry e = byNumber.get(number);
+        if (e == null) return false;
+        if (action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS) {
+            if (reading == number) return false;
+            reading = number;
+            if (e.is(AWAY)) act(e, SHOW, 0);
+            view.invalidate();
+            send(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED);
+            return true;
+        }
+        if (action == AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS) {
+            if (reading != number) return false;
+            reading = NOBODY;
+            view.invalidate();
+            send(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED);
+            return true;
+        }
+        if (action == AccessibilityNodeInfo.ACTION_CLICK) {
+            if (!act(e, e.role == FIELD ? FOCUS : TAP, 0)) return false;
+            send(number, AccessibilityEvent.TYPE_VIEW_CLICKED);
+            return true;
+        }
+        if (action == AccessibilityNodeInfo.ACTION_LONG_CLICK) return e.is(HOLDS) && act(e, HOLD, 0);
+        if (action == AccessibilityNodeInfo.ACTION_FOCUS) return e.role == FIELD && act(e, FOCUS, 0);
+        if (action == AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId()) return act(e, SHOW, 0);
+        if (action == AccessibilityAction.ACTION_SET_PROGRESS.getId()) {
+            if (e.role != SLIDER || arguments == null || !arguments.containsKey(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE)) return false;
+            return act(e, SET, arguments.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE) / 100);
+        }
+        boolean on = action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || action == AccessibilityAction.ACTION_SCROLL_DOWN.getId();
+        boolean back = action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD || action == AccessibilityAction.ACTION_SCROLL_UP.getId();
+        if (!on && !back) return false;
+        // The end answers false, so that a service goes on to what follows.
+        if (on ? e.value >= (e.role == SLIDER ? 1 : e.reach) : e.value <= 0) return false;
+        float way = on ? 1 : -1;
+        if (e.role == SLIDER) return act(e, SET, e.value + way * STEP);
+        return e.scrolls() && act(e, SCROLL, Math.max(0, Math.min(e.reach, e.value + way * e.height)));
+    }
+
+    private boolean act(Entry e, int kind, float value) {
+        boolean done = (nativeAct(host, e.id, kind, value) & 1) != 0;
+        dirty = true;
+        acted.run();
+        return done;
+    }
+
+    private static native int nativeRead(long host, ByteBuffer words, ByteBuffer text, int[] info);
+    private static native int nativeAct(long host, long id, int kind, float value);
+}

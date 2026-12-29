@@ -1,0 +1,115 @@
+namespace flodd
+
+priv fn sketch(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { bg: Color.hex(0xffffff), w: .Fill, h: .Fill }) { mut ui =>
+        ui.label("Kurve")
+        ui.draw(40.0, 20.0) { mut d =>
+            d.area([(0.0, 0.0), (40.0, 0.0), (40.0, 5.0), (0.0, 5.0)], Color.hex(0xff0000))
+            // Crosses itself, and its joints overlap.
+            d.line([(4.0, 10.0), (20.0, 10.0), (20.0, 18.0), (12.0, 18.0), (12.0, 8.0)], 2.0, Color { })
+            d.circle(32.0, 12.0, 6.0, Color.hex(0x0000ff))
+        }
+        ui.draw(20.0, 40.0) { mut d =>
+            d.stroke("M2 2 V38 H18", 2.0, Color { })
+            d.fill("M10 10 h8 v8 h-8 z", Color.hex(0x00ff00))
+        }
+    }
+}
+
+priv fn dot_at(px: [u32], x: u64, y: u64) -> u32 { px[y * 50 + x] }
+
+test "lines, areas and circles are drawn where they were said" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 50.0, 70.0)
+        let _ = app.frame(0.0, sketch, demo_on)
+        let c = flodd.raster.Canvas.new(50.0, 70.0, 1.0)
+        let px: Vec<u32> = Vec.filled(c.pixels(), 0)
+        let _ = c.draw(app.list, app.fonts, mut px)
+        let red: u32 = 0xff0000ff
+        let ink: u32 = 0xff000000
+        let paper: u32 = 0xffffffff
+        assert dot_at(px, 0, 0) == red && dot_at(px, 39, 4) == red && dot_at(px, 39, 5) == paper && dot_at(px, 40, 2) == paper
+        assert dot_at(px, 4, 9) == ink && dot_at(px, 19, 10) == ink && dot_at(px, 12, 10) == ink && dot_at(px, 12, 14) == ink && dot_at(px, 16, 14) == paper
+        assert dot_at(px, 32, 12) == 0xffff0000 && dot_at(px, 27, 12) == 0xffff0000 && dot_at(px, 26, 6) == paper
+        // The second drawing starts at 20. An open path is not closed.
+        assert dot_at(px, 2, 40) == ink && dot_at(px, 17, 58) == ink && dot_at(px, 6, 35) == paper
+        assert dot_at(px, 10, 30) == 0xff00ff00 && dot_at(px, 17, 37) == 0xff00ff00 && dot_at(px, 18, 37) == paper
+        let out = Semantics { }
+        app.semantics(mut out)
+        assert out.items.len() == 1 && out.items[0].role is .Image && out.label(out.items[0]) == "Kurve"
+        // The same drawing again costs no pixels.
+        app.refresh()
+        assert !app.frame(1.0, sketch, demo_on).changed
+    }
+}
+
+priv fn faded(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { bg: Color.hex(0xffffff), w: .Fill, h: .Fill }) { mut ui =>
+        ui.draw(40.0, 20.0) { mut d =>
+            // From a red to a green that both cover half, and then green.
+            d.area([(0.0, 0.0), (40.0, 0.0), (40.0, 5.0), (0.0, 5.0)], Color.hex(0xff0000).alpha(128), Fade.line(10.0, 0.0, 30.0, 0.0, Color.hex(0x00ff00).alpha(128)))
+            // A clear end leaves no grey.
+            d.area([(0.0, 10.0), (40.0, 10.0), (40.0, 20.0), (0.0, 20.0)], Color.hex(0xff0000), Fade.line(0.0, 10.0, 0.0, 20.0, CLEAR))
+        }
+        ui.draw(20.0, 40.0) { mut d => d.circle(10.0, 20.0, 10.0, Color { }, Fade.round(10.0, 20.0, 10.0, Color.hex(0xffffff))) }
+    }
+}
+
+test "a part of a drawing fades along a line or around a point" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 50.0, 70.0)
+        let _ = app.frame(0.0, faded, demo_on)
+        let c = flodd.raster.Canvas.new(50.0, 70.0, 1.0)
+        let px: Vec<u32> = Vec.filled(c.pixels(), 0)
+        let _ = c.draw(app.list, app.fonts, mut px)
+        assert dot_at(px, 2, 2) == 0xff7f7fff && dot_at(px, 35, 2) == 0xff7fff7f
+        let mid = dot_at(px, 20, 2)
+        assert (mid & 255) > 185 && (mid & 255) < 195 && ((mid >> 8) & 255) > 185 && ((mid >> 8) & 255) < 200 && (mid >> 16) & 255 == 127
+        for y in 10..20u64 { assert dot_at(px, 5, y) & 255 == 255 && dot_at(px, 5, y) == dot_at(px, 39, y) }
+        assert (dot_at(px, 5, 10) >> 8) & 255 < 20 && (dot_at(px, 5, 19) >> 8) & 255 > 235
+        // Dark in the middle and light at the edge, on all sides.
+        assert dot_at(px, 10, 40) & 255 < 30 && dot_at(px, 17, 40) & 255 > 180 && dot_at(px, 2, 40) & 255 > 180 && dot_at(px, 10, 47) & 255 > 180
+        assert app.overflows().is_empty()
+    }
+}
+
+priv fn lettered(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { bg: Color.hex(0xffffff), w: .Fill, h: .Fill, pad: Insets.all(10.0) }) { mut ui =>
+        ui.draw(100.0, 60.0) { mut d =>
+            for a in [Align.Start, .Center, .End] { d.text("Mittwoch", 0.0, 30.0, TextStyle { size: 12.0, align: a }) }
+            d.area([(0.0, 0.0), (9.0, 0.0), (9.0, 9.0)], Color { })
+            d.text("Eins\nZwei", 50.0, 60.0, TextStyle { size: 12.0 })
+        }
+        if s.on { ui.label("Woche") }
+        ui.draw(20.0, 10.0) { mut d => d.text("Mo", 10.0, 5.0, TextStyle { align: .Center }) }
+    }
+}
+
+test "texts of a drawing hang at their point and lie in the order they were said" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 120.0, 100.0)
+        let _ = app.frame(0.0, lettered, demo_on)
+        let xs: Vec<f32> = []
+        let ys: Vec<f32> = []
+        for c in app.list.cmds {
+            match c {
+                .Text { x, y } => { xs.push(x); ys.push(y) }
+                .Icon { } => assert xs.len() == 3
+                _ => {}
+            }
+        }
+        // The first one starts there, the second has its middle there and the third ends there, though that is outside.
+        let w = xs[0] - xs[2]
+        assert xs.len() == 6 && xs[0] == 10.0 && w > 40.0 && (xs[0] - xs[1] - w * 0.5).abs() < 0.01
+        assert ys[0] > 40.0 && ys[0] < 48.0 && ys[3] < 70.0 && ys[4] > 70.0
+        assert app.overflows().is_empty()
+        // Without a name a drawing is heard as its texts.
+        let out = Semantics { }
+        app.semantics(mut out)
+        assert out.items.len() == 5 && out.items[4].role is .Text && out.label(out.items[4]) == "Mo"
+        let named = App.new<Demo, Say>(Demo { on: true }, test_fonts()?, 120.0, 100.0)
+        let _ = named.frame(0.0, lettered, demo_on)
+        named.semantics(mut out)
+        assert out.items.len() == 5 && out.items[4].role is .Image && out.label(out.items[4]) == "Woche"
+    }
+}

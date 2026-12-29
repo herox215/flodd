@@ -1,0 +1,29 @@
+/// What does not depend on the size of a cell, which only a terminal build has.
+namespace console
+
+test "two colours keep the edge between them, and flat cells have none" {
+    let white: u32 = 0xffffff
+    assert two_colors([0, white, 0, white, 0, white, 0, white], true) == (0xaa, white, 0)
+    assert two_colors([white, white, white, white, white, white, white, white], true).0 == 0
+    // Quarters of a cell average two dots each.
+    assert two_colors([white, white, 0, 0, 0, 0, 0, 0], false) == (0x0f, 0x808080, 0)
+}
+
+test "a storage key becomes a file name that cannot leave its folder" {
+    assert file_name("tasks") == "tasks"
+    assert file_name("../a b") == "%46.%46.%47.a%32.b"
+    assert file_name("Tasks") != file_name("tasks")
+}
+
+test "a value cannot end its line in a file for curl" {
+    assert quoted("a\"b\\\nc") == "\"a\\\"b\\\\\\nc\""
+}
+
+test "only web addresses are fetched" {
+    assert is_web("https://a.b") && is_web("http://a.b")
+    assert !is_web("file:///etc/passwd") && !is_web("-K x")
+}
+
+test "control characters in a text have no width, so none reaches the terminal" {
+    for c in [0x7fu32, 0x80u32, 0x9bu32, 0x9fu32] { assert ui.tokens.scalar_width(c) == 0 }
+}

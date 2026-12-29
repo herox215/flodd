@@ -1,0 +1,27 @@
+#!/bin/sh
+# Tests Reader.java, reader.c, Words.java and the blocks for the device against the example apps. Needs blood, clang, a JDK and maven; no Android SDK.
+set -eu
+cd "$(dirname "$0")/../../.."
+out="$PWD/out/android-tests"
+jdk="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+mkdir -p "$out/reader/dev/flodd"
+cp platform/android/java/dev/flodd/*.java "$out/reader/dev/flodd/"
+sh platform/android/has.sh share file photo note reminder place exact scan now database swipe > "$out/reader/dev/flodd/Has.java"
+blood build tasks --emit cdylib -o "$out/libtasks.so"
+blood build scripts --emit cdylib -o "$out/libscripts.so"
+clang -std=c17 -Wall -Wextra -Werror -shared -fPIC -I"$jdk/include" -I"$jdk/include/linux" \
+  platform/android/reader.c platform/android/tests/host.c -L"$out" -ltasks -Wl,-rpath,"$out" -o "$out/libreader_test.so"
+clang -std=c17 -Wall -Wextra -Werror -shared -fPIC -I"$jdk/include" -I"$jdk/include/linux" \
+  platform/android/tests/words.c -L"$out" -lscripts -Wl,-rpath,"$out" -o "$out/libwords_test.so"
+if [ ! -f "$out/monitor/classes.jar" ]; then
+  mkdir -p "$out/monitor"
+  curl -fsSL -o "$out/monitor/monitor.aar" https://maven.google.com/androidx/test/monitor/1.7.2/monitor-1.7.2.aar
+  unzip -q -o "$out/monitor/monitor.aar" classes.jar -d "$out/monitor"
+fi
+# Robolectric's own download is often refused, so Maven fetches Android's classes first.
+for version in 14-robolectric-10818077-i7 15-robolectric-12650502-i7; do
+  [ -d "$HOME/.m2/repository/org/robolectric/android-all-instrumented/$version" ] ||
+    mvn -q dependency:get -Dartifact=org.robolectric:android-all-instrumented:$version -Dtransitive=false
+done
+mvn -q -f platform/android/tests/pom.xml -Dout="$out" -Dfonts="$PWD/assets" test "$@"
+echo "ok: Reader.java, Words.java and the blocks for the device"

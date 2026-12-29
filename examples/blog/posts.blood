@@ -1,0 +1,114 @@
+/// The entries, the newest first.
+namespace blog
+
+pub enum Block {
+    /// A paragraph that can be selected.
+    P(str)
+    /// A paragraph up to a link, the link's text, the entry it leads to, and the rest.
+    Link(str, str, u64, str)
+    H(str)
+    Code(str)
+    /// Two bars: what is compared, then Flodd's value and Flutter's, each with how it is written.
+    Bars(str, f32, str, f32, str)
+    /// Small print below figures.
+    Note(str)
+    /// The parts of an entry that a reader can play with.
+    Grain
+    Race
+}
+
+pub struct Post { slug: str, time: str, title: str, lead: str }
+
+pub const POSTS: [Post; 6] = [
+    Post {
+        slug: "luecken", time: "13:05", title: "Was dieser Blog verraten hat"
+        lead: "Wer mit dem eigenen Werkzeug baut, findet die Lücken schnell. Hier haben sechs kurze Texte gereicht."
+    }
+    Post {
+        slug: "web", time: "12:36", title: "Zehn Sekunden sind lang"
+        lead: "Flutter-Websites laden langsam. Das war die Schwachstelle, die wir unbedingt vermeiden wollten."
+    }
+    Post {
+        slug: "groesse", time: "11:33", title: "Vierzigmal kleiner, mit Fußnote"
+        lead: "Dieselbe Android-App wiegt mit Flodd 346 KB und mit Flutter 13,8 MB. Die Zahl stimmt, aber sie gilt nicht für jede App."
+    }
+    Post {
+        slug: "telefon", time: "11:18", title: "Der erste Vergleich auf einem Telefon"
+        lead: "Gegen Flutter gemessen hatten wir bisher nur auf einem Server. Jetzt laufen beide Apps auf demselben Android-Gerät."
+    }
+    Post {
+        slug: "rot", time: "10:20", title: "Flutter, nur in Rot"
+        lead: "Flutter ist blau und glatt. Die Idee war, beides umzudrehen."
+    }
+    Post {
+        slug: "anfang", time: "08:36", title: "Vierzehn Minuten bis zum ersten Bild"
+        lead: "Um 08:22 Uhr stand der Auftrag im Chat: Flutter in Blood neu bauen, schneller und gut wartbar. Um 08:36 Uhr lag der erste Kern vor."
+    }
+]
+
+/// What entry `i` says.
+pub fn body(i: u64) -> Vec<Block> {
+    match i {
+        0 => [
+            .P("Die bisherigen Beispiele waren Listen, Knöpfe, Dialoge und Bilder. Dieser Blog ist der erste mit langen Texten, und dafür fehlte etwas Grundlegendes: ein Zeilenabstand. Ohne ihn kleben die Zeilen aneinander.")
+            .P("Den gibt es jetzt. Es ist ein Feld im Textstil, und jeder Absatz hier benutzt es.")
+            .H("Was dazugekommen ist")
+            .P("Zuerst reagierte nichts auf den Mauszeiger, und markieren ließ sich immer nur ein Absatz. Beides geht jetzt, auch über mehrere Absätze und Links hinweg.")
+            .P("Der Text stand anfangs nur im Programm. Suchmaschinen hätten eine leere Seite gesehen, für einen Blog die größte Lücke. Inzwischen schreibt der Build für jeden Eintrag eine eigene Seite, die sich auch ohne JavaScript lesen lässt. Die Vorschau in einer einzelnen Datei hat das nicht.")
+            .H("Was noch fehlt")
+            .P("Es gibt genau zwei Schriften, normal und fett. Eine für Code ist nicht dabei.")
+            .P("Ob dein System auf Dunkel steht, erfährt die Seite nicht. Deshalb gibt es oben den Schalter.")
+            .H("Was schon stimmt")
+            .P("Jeder Eintrag hat eine eigene Adresse, und Links dorthin sind echte Links, auch für die mittlere Maustaste. Zurück und Vorwärts im Browser führen dorthin, wo man es erwartet, und die Übersicht merkt sich, wie weit du gescrollt hattest.")
+        ]
+        1 => [
+            .P("Wir haben dieselbe App zweimal gebaut, einmal mit Flodd und einmal mit Flutter für WebAssembly: eine Liste mit 10.000 Zeilen. Dann haben wir gemessen, wie lange ein erster Besuch bis zum ersten Bild braucht.")
+            .P("Unten laufen beide Zeiten für ein langsames Mobilfunknetz und ein langsames Handy, so lang wie gemessen.")
+            .Race
+            .Note("Netz und Handy sind simuliert, der Testrechner hat keine Grafikkarte. Auf echten Geräten ist das Laden noch nicht gemessen.")
+            .H("In einem guten Netz")
+            .Bars("Gutes Mobilfunknetz, langsames Handy", 0.52, "0,52 s", 2.6, "2,6 s")
+            .Bars("Schnelles Netz, schneller Rechner", 0.24, "0,24 s", 0.74, "0,74 s")
+            .Bars("Übertragene Daten", 121.0, "121 KB", 1720.0, "1.720 KB")
+            .H("Woran es liegt")
+            .P("Ein guter Teil dürfte die Größe sein, denn es kommt viel weniger an. Dazu kommt die Reihenfolge: Der Browser übersetzt das Programm, während es noch ankommt, die Grafik bereitet sich in derselben Zeit vor, und Bilder warten bis nach dem ersten Bild.")
+            .Link("Warum das Programm so klein ist, steht im Eintrag ", "Vierzigmal kleiner, mit Fußnote", 2, ".")
+        ]
+        2 => [
+            .Bars("Vergleichs-App für Android, ohne ihre Fotos", 0.346, "0,35 MB", 13.8, "13,8 MB")
+            .P("Flutter legt in jede App seine komplette Engine. Allein diese Datei ist 11,3 MB groß. Bei Flodd kommt nur in die App, was ihre Oberfläche wirklich aufruft.")
+            .P("Am Vormittag war unsere Demo-App noch 1,6 MB groß, gegen 10:47 Uhr rund ein halbes Megabyte. Schriften ohne ungenutzte Zeichen, die Bilddecoder des Geräts statt eigener und ein Build, der auf Größe achtet, haben dabei geholfen.")
+            .H("Die Fußnote")
+            .P("Vierzigmal gilt für kleine Apps ohne Bilder. Je mehr eigene Fotos und eigener Code dazukommen, desto kleiner wird der Faktor. Gespart bleiben rund 13 MB.")
+            .P("Beim Herunterladen ist der Abstand geringer, weil sich Flutter gut komprimieren lässt. Wir schätzen ihn auf das Dreißigfache.")
+            .P("Und Flodd kann weniger. Neue Bausteine kosten bisher allerdings nur wenige Kilobyte.")
+        ]
+        3 => [
+            .P("Die Testapps zeigen dieselben Bildschirme, und ein Skript wischt in beiden auf die gleiche Weise. Gemessen haben wir, wie viel Arbeit der Prozessor pro Bild hat und wie viel Speicher die App belegt.")
+            .Bars("Rechenzeit pro Bild, lange Liste", 2.5, "2,5 ms", 6.6, "6,6 ms")
+            .Bars("Rechenzeit pro Bild, Bilderseite", 2.4, "2,4 ms", 4.5, "4,5 ms")
+            .Bars("Speicher", 59.0, "59 MB", 88.0, "87 bis 89 MB")
+            .Bars("Start", 172.0, "172 ms", 184.0, "184 ms")
+            .Note("Ein Gerät mit 120 Hz, Stand 11:18 Uhr. Die Zeit der Grafikeinheit ist nicht enthalten.")
+            .H("Wo Flutter vorn liegt")
+            .P("Weniger Rechenzeit heißt nicht automatisch, dass es ruhiger läuft. Auf der Bilderseite kam bei Flutter in diesem Test kein Bild zu spät, bei Flodd waren es 13 bis 22 pro Durchgang.")
+            .P("Daran arbeiten wir. Die Messungen dazu laufen noch, deshalb steht hier kein Endergebnis.")
+        ]
+        4 => [
+            .P("Blood heißt die Sprache, Flodd das Framework, also wurde das Zeichen ein Tropfen und die Farbe Rot. Statt glatter Flächen gibt es ein Raster aus einzelnen Punkten, wie bei alten Bildschirmen mit wenigen Farben.")
+            .P("Der erste Versuch war so vorsichtig, dass man das Raster kaum sah. Im zweiten sind die Körner doppelt so groß. Sie sammeln sich unten wie ein Bodensatz, und wenn du einen Knopf gedrückt hältst, steigen sie bis zum Rand.")
+            .Grain
+            .P("Das Raster ist kein Bild. Eine kurze Formel entscheidet für jeden Punkt, ob er dunkler wird, und die Grafikeinheit rechnet sie nebenbei aus.")
+            .H("Nur eine Vorlage")
+            .P("So sieht eine App aus, die nichts anderes sagt. Farben, Rundungen, Größen und das Raster stehen in einem Theme und lassen sich überschreiben.")
+        ]
+        _ => [
+            .P("Blood ist eine junge Sprache, noch in einer frühen Pre-Alpha. Sie kommt ohne Garbage Collector aus und wird direkt zu Maschinencode oder zu WebAssembly. Es gibt also keine Laufzeitumgebung, die jede App mitschleppen muss.")
+            .P("Der erste Kern konnte Zeilen und Spalten anordnen, Text setzen, auf Berührungen reagieren und das Ergebnis Pixel für Pixel in einen Browser malen. Eine kleine Aufgabenliste reichte als Beweis.")
+            .H("So sieht eine App aus")
+            .Code("ui.column(style) { mut ui =>\n    ui.text(\"Count: $${s.count}\", big)\n    ui.button(\"Add one\", theme, .Add)\n}")
+            .P("Wer Flutter kennt, findet sich zurecht. Der Unterschied steckt darunter: Flutter führt drei Bäume, für Widgets, Elemente und Darstellung. Flodd kommt mit einem aus.")
+            .P("Zustand gibt es an genau einer Stelle, und genau eine Funktion ändert ihn. Das ist weniger bequem als Flutters viele Wege, aber man muss nie suchen.")
+        ]
+    }
+}

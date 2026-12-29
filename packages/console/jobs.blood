@@ -1,0 +1,254 @@
+/// The orders of an app in a terminal: timers, storage in files, requests through the `curl` that macOS and
+/// Linux have, links, the title of the window and the clipboard.
+namespace console
+
+@derive(Copy)
+priv struct Timer { id: u32, at: f64 }
+
+/// A request that `curl` runs. Its files lie in a folder that only this user can read.
+priv struct Request { id: u32, child: std.sys.ReadPipeChild, dir: str, said: std.bytes.Bytes }
+
+struct Jobs {
+    priv name: str
+    priv store: str
+    priv timers: Vec<Timer> = []
+    priv requests: Vec<Request> = []
+    /// Orders to databases that have no answer yet.
+    priv asked: u32 = 0
+    /// The address to open with was handed out.
+    priv visited: bool = false
+}
+
+fn Jobs.new(name: str) -> Jobs needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "."
+    let data = if std.os.target() is .MacOs { "$home/Library/Application Support" } else { std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share" }
+    Jobs { name: name.clone(), store: "$data/flodd/$name" }
+}
+
+/// When to look again, none for not before the next input.
+fn Jobs.due(j: Jobs, now: f64) -> Option<f64> {
+    // A database is much faster than the network, and nobody should wait for the next frame.
+    if j.asked > 0 { return .Some(now + 1.0) }
+    let at: Option<f64> = if j.requests.is_empty() { .None } else { .Some(now + FRAME.to_f64()) }
+    for t in j.timers { if at is .Some(a) && a <= t.at { continue }; at = .Some(t.at) }
+    at
+}
+
+/// Carries out what is ordered or due, and what follows from that.
+fn Jobs.run<S, Msg: std.Storable + std.Clone>(mut j: Jobs, mut host: flodd.embed.Host<S, Msg>, mut tty: terminal.Host, mux: terminal.Mux, now: f64, on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts) needs { Databases, std.sys.Clock, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    loop {
+        if host.app.next_order() is .Some(o) {
+            match o.job {
+                .Timer => j.timers.push(Timer { id: o.id, at: now + o.ms.to_f64() })
+                .Fetch => match move try fetch(o) {
+                    .Ok(r) => j.requests.push(move r)
+                    .Err(_) => { let _ = host.answer(o.id, flodd.embed.REFUSED, [], [], on, parts) }
+                }
+                .Load | .Save | .Remove => {
+                    let body: Vec<u8> = []
+                    let code = j.keep(o, mut body)
+                    let _ = host.answer(o.id, code, [], body, on, parts)
+                }
+                .Cancel => j.cancel(o.id)
+                .Open => open_outside(o.name)
+                .Address => {
+                    let out = std.bytes.Bytes.new()
+                    terminal.write_title(mut out, if o.head.is_empty() { j.name } else { o.head })
+                    let _ = tty.write(out.view_of())
+                }
+                .Visit => if !j.visited {
+                    j.visited = true
+                    let args = std.os.args()
+                    let address = if args.is_empty() { "" } else { args[0].clone() }
+                    let _ = host.answer(o.id, flodd.embed.DONE, [], std.bytes.of_str(address), on, parts)
+                }
+                .Texts => {}
+                .Query | .Change => {
+                    if (try std.sys.Fs.make_dir_all(j.store)).is_ok() && Databases.ask("${j.store}/${file_name(o.name)}", o) { j.asked += 1 }
+                    else { let _ = host.answer(o.id, flodd.embed.REFUSED, [], [], on, parts) }
+                }
+                .Now => {
+                    let t = (try std.time.local(std.sys.Clock.wall())).ok()
+                    let text = if t is .Some(t) { std.time.format_civil(t, "%Y %m %d %H %M") } else { "" }
+                    let _ = host.answer(o.id, if text == "" { flodd.embed.REFUSED } else { flodd.embed.DONE }, [], std.bytes.of_str(text), on, parts)
+                }
+                // A terminal has none of them.
+                .Share | .File | .Photo | .Note | .Place | .Scan => { let _ = host.answer(o.id, flodd.embed.REFUSED, [], [], on, parts) }
+            }
+            continue
+        }
+        if j.ripe(now) is .Some(id) { let _ = host.answer(id, flodd.embed.DONE, [], [], on, parts); continue }
+        if Databases.answer() is .Some(r) {
+            j.asked -= 1
+            let _ = host.answer(r.id, r.code, r.head, r.body, on, parts)
+            continue
+        }
+        if j.arrived() is .Some(r) {
+            let _ = host.answer(r.id, r.code, r.head, r.body, on, parts)
+            continue
+        }
+        return
+    }
+}
+
+priv fn Jobs.ripe(mut j: Jobs, now: f64) -> Option<u32> {
+    for i in 0..j.timers.len() { if j.timers[i].at <= now { let id = j.timers[i].id; let _ = j.timers.try_remove(i); return .Some(id) } }
+    .None
+}
+
+priv fn Jobs.cancel(mut j: Jobs, id: u32) needs { std.sys.Fs, std.sys.Process } {
+    for i in 0..j.timers.len() { if j.timers[i].id == id { let _ = j.timers.try_remove(i); return } }
+    for i in 0..j.requests.len() { if j.requests[i].id == id { if j.requests.try_remove(i) is .Some(r) { hang_up(move r) }; return } }
+}
+
+fn Jobs.stop(move j: Jobs) needs { Databases, std.sys.Fs, std.sys.Process } {
+    let Jobs { requests, .. } = move j
+    Databases.close()
+    for r in move requests { hang_up(move r) }
+}
+
+priv fn hang_up(move r: Request) needs { std.sys.Fs, std.sys.Process } {
+    let Request { child, dir, .. } = move r
+    std.sys.ReadPipeChild.abort(move child)
+    let _ = (try std.sys.Fs.remove_tree(dir)).is_ok()
+}
+
+/// A key can hold any character, a file name cannot.
+priv fn file_name(key: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(key) {
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_' { out.push(std.text.from_scalar(std.text.Char(b.to_u32()))) } else { out.push("%${b}.") }
+    }
+    out
+}
+
+/// Loads, saves or removes, and answers a code of [[flodd.embed]].
+priv fn Jobs.keep(j: Jobs, o: flodd.Order, mut body: Vec<u8>) -> u32 needs { std.sys.Fs } {
+    let path = "${j.store}/${file_name(o.name)}"
+    try {
+        if o.job is .Load { body = std.sys.Fs.read(path)? }
+        else if o.job is .Remove { std.sys.Fs.remove(path)? }
+        else {
+            std.sys.Fs.make_dir_all(j.store)?
+            // A crash leaves the old file or the new one.
+            std.sys.Fs.write("$path.new", o.body)?
+            std.sys.Fs.rename("$path.new", path)?
+        }
+        flodd.embed.DONE
+    } catch { std.sys.IoError { kind, .. } => if !(kind is .NotFound) { flodd.embed.STORAGE } else if o.job is .Remove { flodd.embed.DONE } else { flodd.embed.MISSING } }
+}
+
+priv fn is_web(url: str) -> bool { url.starts_with("https://") || url.starts_with("http://") }
+
+/// A value in the words of curl's own files. They keep it out of the list of processes.
+priv fn quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")}\"" }
+
+priv fn fetch(o: flodd.Order) -> Request needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if !is_web(o.name) { fail std.sys.io(.Invalid, o.name) }
+    let dir = folder()?
+    let lines = o.head.split("\n")
+    let method = lines[0].clone()
+    let ask = "url = ${quoted(o.name)}\ngloboff\nlocation\nproto = \"=http,https\"\nproto-redir = \"=http,https\"\nsilent\ncompressed\nheader = \"Expect:\"\nmax-time = ${o.ms.to_f64() / 1000.0}\ndump-header = ${quoted("$dir/head")}\noutput = ${quoted("$dir/body")}\nwrite-out = \"%{exitcode} %{http_code}\"\n"
+    if method == "HEAD" { ask.push("head\n") } else if method != "GET" || !o.body.is_empty() { ask.push("request = ${quoted(method)}\n") }
+    let typed = false
+    for i in 1..lines.len() {
+        if lines[i].is_empty() { continue }
+        if lines[i].lower().starts_with("content-type:") { typed = true }
+        ask.push("header = ${quoted(lines[i])}\n")
+    }
+    if !o.body.is_empty() {
+        if !typed { ask.push("header = \"Content-Type:\"\n") }
+        ask.push("data-binary = ${quoted("@$dir/sent")}\n")
+        std.sys.Fs.write("$dir/sent", o.body)?
+    }
+    std.sys.Fs.write("$dir/ask", std.bytes.of_str(ask))?
+    let argv: Vec<std.bytes.Bytes> = []
+    for word in ["curl", "-q", "-K", "$dir/ask"] { let one = std.bytes.Bytes.new(); one.push_str(word); argv.push(move one) }
+    let child = std.sys.spawn_stdout_raw(std.sys.RawCommand.new(move argv), std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    Request { id: o.id, child: move child, dir, said: std.bytes.Bytes.new() }
+}
+
+/// A new folder that nobody else can look into. An existing one is an error, so nobody can put one there before.
+priv fn folder() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let (pid, seed) = std.sys.Fs.temp_seed("flodd")
+    let dir = "$base/flodd-$pid-$seed"
+    std.sys.Fs.create_dir_mode(dir, 0o700)?
+    dir
+}
+
+pub struct Arrival { id: u32, code: u32, head: Vec<u8> = [], body: Vec<u8> = [] }
+
+/// The first request that is finished.
+priv fn Jobs.arrived(mut j: Jobs) -> Option<Arrival> needs { std.sys.Fs, std.sys.Process } {
+    for i in 0..j.requests.len() {
+        let done = loop {
+            let n: Option<u64> = try { .Some(j.requests[i].child.read_within(mut j.requests[i].said, 0)?) } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { .None } else { .Some(0) } }
+            match n { .None => break false, .Some(0) => break true, .Some(_) => {} }
+        }
+        if !done { continue }
+        let a = arrival(j.requests[i])
+        if j.requests.try_remove(i) is .Some(r) { hang_up(move r) }
+        return .Some(move a)
+    }
+    .None
+}
+
+priv fn arrival(r: Request) -> Arrival needs { std.sys.Fs } {
+    let said = flodd.text_from(r.said.view_of()).split(" ")
+    let a = Arrival { id: r.id, code: flodd.embed.OFFLINE }
+    if said.len() < 2 { return a }
+    if said[0] == "28" { a.code = flodd.embed.TIMEOUT }
+    // An address that is none, and certificates that do not hold.
+    else if said[0] == "1" || said[0] == "3" || said[0] == "35" || said[0] == "51" || said[0] == "60" { a.code = flodd.embed.REFUSED }
+    else if said[0] == "0" {
+        let status = std.num.parse_u32(said[1]) ?? 0
+        if status >= 100 { a.code = status }
+        a.head = (try std.sys.Fs.read("${r.dir}/head")).ok() ?? []
+        a.body = (try std.sys.Fs.read("${r.dir}/body")).ok() ?? []
+        // Each redirect has headers of its own. Those of the last answer count.
+        let text = flodd.text_from(a.head)
+        let last: Option<u64> = try text.rfind("HTTP/")
+        if last is .Some(at) { a.head = std.bytes.of_str(text[at..]) }
+    }
+    a
+}
+
+/// Links leave the terminal only for the browser, mail and telephone.
+priv fn open_outside(url: str) needs { std.sys.Process } {
+    if !(is_web(url) || url.starts_with("mailto:") || url.starts_with("tel:")) { return }
+    let cmd = std.sys.command(if std.os.target() is .MacOs { "open" } else { "xdg-open" })
+    std.sys.arg(mut cmd, url)
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+    match move try std.sys.spawn_io(cmd, options) {
+        .Ok(child) => match move std.sys.IoChild.detach(move child) {
+            .Ok(_) => {}
+            .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; std.sys.IoChild.abort(move child) }
+        }
+        .Err(_) => {}
+    }
+}
+
+/// The terminal passes a text on, also from another computer. Apple's own one does not.
+fn copy(text: str, mut tty: terminal.Host, mux: terminal.Mux) needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Process } {
+    if text.is_empty() { return }
+    let _ = tty.write(std.bytes.of_str(terminal.clip_seq_for(text, mux)))
+    if !(std.os.target() is .MacOs) { return }
+    match move try std.sys.spawn_stdin(std.sys.command("pbcopy")) {
+        .Ok(child) => {
+            // Without a clipboard there is nothing to copy to.
+            let _ = (try child.write_all(std.bytes.of_str(text))).is_ok()
+            let _ = (try std.sys.PipeChild.close_exit(move child)).is_ok()
+        }
+        .Err(_) => {}
+    }
+}
+
+/// What to paste. A terminal does not say what is on the clipboard, but its own command for pasting always works.
+fn pasted(own: str) -> str needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return own.clone() }
+    let out: Option<std.sys.Output> = try std.sys.Process.run(std.sys.command("pbpaste"))
+    if out is .Some(o) { o.stdout } else { own.clone() }
+}

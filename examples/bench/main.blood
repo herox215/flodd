@@ -1,0 +1,123 @@
+/// `out/bench FONT BOLD` prints the median and 95th percentile per case in microseconds.
+/// `core` is build, layout and painting to a display list. `boxes` turns that list into what the GPU
+/// draws, and `pixels` is the software renderer; a host uses one of the two.
+namespace bench
+
+const W: f32 = 390.0
+const H: f32 = 844.0
+/// 390 x 844 at this scale is 1080 x 2338 pixels.
+const SCALE: f32 = 2.77
+const ROUNDS: u64 = 300
+
+@derive(Copy, Eq) enum Case { Idle, Rebuild, OneRow, OneRowMemo, Scroll, FullScreen }
+
+@derive(Copy, Eq) enum Msg { Tap(u64) }
+
+@derive(Copy)
+struct State { which: Case, marked: u64 = 0, dark: bool = false }
+
+fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) { match m { .Tap(n) => s.marked = n } }
+
+fn row(on: bool, n: u64, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.row(flodd.Style { w: .Fill, h: .Px(48.0), cross: .Center, gap: 8.0, pad: flodd.Insets.xy(12.0, 0.0), radius: 10.0, bg: th.surface }) { mut ui =>
+        ui.checkbox(on, th, .Tap(n))
+        ui.text_box("Eintrag $n", flodd.TextStyle { color: th.text }, flodd.Style { grow: 1.0 })
+        ui.text("Details", flodd.TextStyle { size: 13.0, color: th.muted })
+    }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = if s.dark { flodd.Theme.dark() } else { flodd.Theme.light() }
+    let page = flodd.Style { w: .Fill, h: .Fill, bg: th.page, gap: 4.0 }
+    if s.which is .Scroll | .FullScreen {
+        ui.list(100000, 52.0, page) { mut ui, n => row(false, n, th, mut ui) }
+        return
+    }
+    ui.scroll(page) { mut ui =>
+        for n in 0..1000u64 {
+            let on = n == s.marked
+            ui.key(n)
+            if s.which is .OneRowMemo {
+                ui.memo(if on { 1 } else { 0 }, flodd.Style { w: .Fill }) { mut ui => row(on, n, th, mut ui) }
+            } else {
+                row(on, n, th, mut ui)
+            }
+        }
+    }
+}
+
+fn at(times: [u64], part: u64) -> str {
+    let tenth = times[(times.len() - 1) * part / 100] / 100
+    "${tenth / 10}.${tenth % 10}"
+}
+
+fn measure(which: Case, name: str, reading: bool, regular: [u8], bold: [u8]) -> str fails { flodd.BadFont } {
+    let host = flodd.embed.Host.open<State, Msg>(State { which }, W, H, SCALE, regular, bold)?
+    // As every host with system fonts does. The texts here need none.
+    host.app.use_system(SCALE)
+    let canvas = flodd.raster.Canvas.new(W, H, SCALE)
+    let px: Vec<u32> = Vec.filled(canvas.pixels(), 0)
+    let batch = flodd.gpu.Batch.new()
+    let area = flodd.Box2 { x0: 0, y0: 0, x1: canvas.w.to_i32(), y1: canvas.h.to_i32() }
+    let list: Vec<u32> = Vec.filled(4096 * flodd.gpu.WORDS, 0)
+    let atlas: Vec<u8> = Vec.filled(1024 * 1024, 0)
+    let most: u64 = 0
+    let core: Vec<u64> = []
+    let boxes: Vec<u64> = []
+    let pixels: Vec<u64> = []
+    let words: Vec<u32> = Vec.filled(1024 * flodd.embed.SENSE_WORDS, 0)
+    let text: Vec<u8> = Vec.filled(65536, 0)
+    let info: [u32; 2] = [0; 2]
+    let reader: Vec<u64> = []
+    let now: f64 = 0.0
+    // The first rounds fill caches and let animations end.
+    for i in 0..ROUNDS + 60 {
+        match which {
+            .Idle => ()
+            .Rebuild => host.app.refresh()
+            .OneRow | .OneRowMemo => { host.app.state.marked = i % 8; host.app.refresh() }
+            .Scroll => { let _ = host.app.event(.Wheel { x: 50.0, y: 50.0, dy: 7.0 }, view, on) }
+            .FullScreen => { host.app.state.dark = !host.app.state.dark; host.app.refresh() }
+        }
+        now += 1000.0
+        let t0 = std.perf.now_ns()
+        let f = host.app.frame(now, view, on)
+        let t1 = std.perf.now_ns()
+        if f.changed { let _ = canvas.draw(host.app.list, host.app.fonts, mut px) }
+        let t2 = std.perf.now_ns()
+        if f.changed {
+            let b = batch.build(host.app.list, host.app.fonts, area, SCALE, mut list, mut atlas, 1024, false)
+            assert b.need == .Nothing
+            most = std.num.max(most, b.count)
+        }
+        let t3 = std.perf.now_ns()
+        if reading && f.changed { assert host.semantics(mut words, mut text, mut info) == flodd.embed.NEW }
+        let t4 = std.perf.now_ns()
+        if i >= 60 { reader.push(t4 - t3) }
+        if i >= 60 { core.push(t1 - t0); pixels.push(t2 - t1); boxes.push(t3 - t2) }
+    }
+    core.sort()
+    boxes.sort()
+    pixels.sort()
+    reader.sort()
+    "$name\tnodes ${host.app.ui.tree.live()}\tcore ${at(core, 50)} / ${at(core, 95)}\tboxes ${at(boxes, 50)} / ${at(boxes, 95)} (up to $most)\tpixels ${at(pixels, 50)} / ${at(pixels, 95)}${if reading { "\tsemantics ${at(reader, 50)} / ${at(reader, 95)} (${info[0]} entries)" } else { "" }}\n"
+}
+
+pub fn main() fails { std.sys.IoError, flodd.BadFont } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 2 { std.sys.Stdio.eprintln("usage: bench FONT BOLD"); return }
+        let a = std.sys.Fs.read(args[0])?
+        let b = std.sys.Fs.read(args[1])?
+        std.sys.Stdio.write_out("microseconds, median / 95th percentile\n")?
+        std.sys.Stdio.write_out(measure(.Idle, "idle, 1000 rows", false, a, b)?)?
+        std.sys.Stdio.write_out(measure(.Rebuild, "rebuild, nothing changed", false, a, b)?)?
+        std.sys.Stdio.write_out(measure(.OneRow, "one checkbox of 1000 rows", false, a, b)?)?
+        std.sys.Stdio.write_out(measure(.OneRowMemo, "the same with memo", false, a, b)?)?
+        std.sys.Stdio.write_out(measure(.Scroll, "scroll a list of 100000", false, a, b)?)?
+        std.sys.Stdio.write_out(measure(.FullScreen, "every pixel changes", false, a, b)?)?
+        std.sys.Stdio.write_out("with a screen reader or keyboard user\n")?
+        std.sys.Stdio.write_out(measure(.OneRow, "one checkbox of 1000 rows", true, a, b)?)?
+        std.sys.Stdio.write_out(measure(.Scroll, "scroll a list of 100000", true, a, b)?)?
+    }
+}

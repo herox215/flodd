@@ -1,0 +1,9 @@
+namespace starter
+
+test "the button counts" {
+    let s = State { }
+    let w = flodd.Work.new<Msg>()
+    on(mut s, .Add, mut w)
+    on(mut s, .Add, mut w)
+    assert s.count == 2
+}

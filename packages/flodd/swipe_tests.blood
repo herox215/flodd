@@ -1,0 +1,204 @@
+namespace flodd
+
+@derive(Copy, Eq)
+priv enum Pass { Open, Back, Ask }
+
+priv struct Hall { routes: Routes<u64>, swipes: bool = true, stays: bool = false, ask: bool = false, back: bool = false, sidebar: f32 = 0.0 }
+
+priv fn hall_on(mut s: Hall, move m: Pass, mut _w: Work<Pass>) {
+    match m {
+        .Open => s.routes.push(s.routes.len() + 1)
+        .Back => if s.ask { s.ask = false } else if !s.stays { let _ = s.routes.pop() }
+        .Ask => s.ask = true
+    }
+}
+
+priv fn hall(s: Hall, mut ui: Ui<Pass>) {
+    let th = Theme.light()
+    ui.right_to_left(s.back)
+    ui.swipe_back(s.swipes)
+    ui.stack(Style { w: .Fill, h: .Fill, pad: Insets { l: s.sidebar } }) { mut ui =>
+        ui.screens(s.routes, th.page, .Back) { mut ui, route =>
+            ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+                ui.text("s$route", TextStyle { })
+                ui.list(50, 50.0, Style { w: .Fill, h: .Fill }) { mut ui, i => ui.text("r$i", TextStyle { }) }
+            }
+        }
+        ui.dialog(s.ask, th, .Back) { mut ui => ui.text("sure", TextStyle { }) }
+    }
+}
+
+priv struct Guest { app: App<Hall, Pass>, now: f64 = 1000.0 }
+
+/// Two screens are open in a window of 200 by 300.
+priv fn guest() -> Guest needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let g = Guest { app: App.new<Hall, Pass>(Hall { routes: Routes.new<u64>(1) }, test_fonts()?, 200.0, 300.0) }
+    let _ = g.app.frame(g.now, hall, hall_on)
+    g.app.send(.Open, hall_on)
+    g.rest()
+    g
+}
+
+priv fn Guest.rest(mut g: Guest) {
+    for _ in 0..100u64 { g.now += 16.0; if !g.app.frame(g.now, hall, hall_on).animating { break } }
+}
+
+priv fn Guest.send(mut g: Guest, move e: Event) { let _ = g.app.event(move e, hall, hall_on) }
+
+priv fn Guest.drag(mut g: Guest, x: f32, dx: f32) {
+    g.send(.Down { x, y: 150.0, t: g.now })
+    for i in 1..11u64 { g.now += 16.0; g.send(.Move { x: x + dx * i.to_f32() / 10.0, y: 150.0, t: g.now }); let _ = g.app.frame(g.now, hall, hall_on) }
+}
+
+/// Left edge of a screen, or 1000 when it is not there.
+priv fn Guest.at(g: Guest, text: str) -> f32 {
+    let n = node_with(g.app.ui.tree, text)
+    if n == NIL { 1000.0 } else { g.app.ui.tree.origin(n).0 }
+}
+
+test "a finger from the edge moves the screen, and the one below shows" {
+    provide { std.sys.Host } {
+        let g = guest()?
+        g.drag(5.0, 60.0)
+        assert g.at("s2") > 45.0 && g.at("s2") < 60.0
+        assert g.at("s1") > -50.0 && g.at("s1") < 0.0
+        // It rests before it leaves, so the screen comes back.
+        g.now += 200.0
+        g.send(.Move { x: 65.0, y: 150.0, t: g.now })
+        g.send(.Up { x: 65.0, y: 150.0, t: g.now })
+        g.rest()
+        assert g.at("s2") == 0.0 && g.app.state.routes.len() == 2
+        g.drag(5.0, 150.0)
+        let far = g.at("s2")
+        g.send(.Up { x: 155.0, y: 150.0, t: g.now })
+        let _ = g.app.frame(g.now, hall, hall_on)
+        // It goes on from where the finger left it.
+        assert (g.at("s2") - far).abs() < 2.0
+        g.rest()
+        assert g.at("s2") == 1000.0 && g.at("s1") == 0.0 && g.app.state.routes.len() == 1
+    }
+}
+
+test "only a wish, a screen below and the edge make a swipe" {
+    provide { std.sys.Host } {
+        let g = guest()?
+        g.drag(60.0, 100.0)
+        assert g.at("s2") == 0.0
+        g.send(.Up { x: 160.0, y: 150.0, t: g.now })
+        g.app.state.ask = true
+        g.app.refresh()
+        g.rest()
+        g.drag(5.0, 100.0)
+        assert g.at("s2") == 0.0
+        g.send(.Cancel)
+        g.app.state.ask = false
+        g.app.state.swipes = false
+        g.app.refresh()
+        g.rest()
+        g.drag(5.0, 100.0)
+        assert g.at("s2") == 0.0
+        g.send(.Up { x: 105.0, y: 150.0, t: g.now })
+        g.app.state.swipes = true
+        g.app.state.routes.home()
+        g.app.refresh()
+        g.rest()
+        g.drag(5.0, 100.0)
+        assert g.at("s1") == 0.0
+    }
+}
+
+test "an app that stays gets its screen back" {
+    provide { std.sys.Host } {
+        let g = guest()?
+        g.app.state.stays = true
+        g.drag(5.0, 180.0)
+        g.send(.Up { x: 185.0, y: 150.0, t: g.now })
+        g.rest()
+        assert g.at("s2") == 0.0 && g.app.state.routes.len() == 2
+    }
+}
+
+test "two fingers on a touchpad swipe or scroll, not both" {
+    provide { std.sys.Host } {
+        let g = guest()?
+        for _ in 0..10u64 { g.now += 16.0; g.send(.Wheel { x: 100.0, y: 150.0, dy: 0.0, dx: -15.0, pad: .Held, t: g.now }) }
+        let _ = g.app.frame(g.now, hall, hall_on)
+        assert g.at("s2") > 100.0
+        g.send(.Wheel { x: 100.0, y: 150.0, dy: 0.0, pad: .Rolls, t: g.now })
+        g.send(.Wheel { x: 100.0, y: 150.0, dy: 0.0, dx: -15.0, pad: .Rolls, t: g.now })
+        g.rest()
+        assert g.app.state.routes.len() == 1 && g.at("s1") == 0.0
+        g.app.send(.Open, hall_on)
+        g.rest()
+        g.send(.Wheel { x: 100.0, y: 150.0, dy: 40.0, pad: .Held, t: g.now })
+        for _ in 0..10u64 { g.now += 16.0; g.send(.Wheel { x: 100.0, y: 150.0, dy: 0.0, dx: -15.0, pad: .Held, t: g.now }) }
+        let _ = g.app.frame(g.now, hall, hall_on)
+        assert g.at("s2") == 0.0
+        g.send(.Wheel { x: 100.0, y: 150.0, dy: 0.0, pad: .Rolls, t: g.now })
+    }
+}
+
+test "the Back gesture of a system leads the screen" {
+    provide { std.sys.Host } {
+        let g = guest()?
+        assert g.app.back_swipe(0, 0.3, g.now, hall, hall_on, Parts { })
+        let _ = g.app.frame(g.now, hall, hall_on)
+        assert (g.at("s2") - 60.0).abs() < 0.1
+        assert g.app.back_swipe(2, 0.0, g.now, hall, hall_on, Parts { })
+        g.rest()
+        assert g.at("s2") == 0.0
+        assert g.app.back_swipe(0, 0.2, g.now, hall, hall_on, Parts { }) && g.app.back_swipe(1, 0.2, g.now, hall, hall_on, Parts { })
+        g.rest()
+        assert g.app.state.routes.len() == 1
+        assert !g.app.back_swipe(0, 0.2, g.now, hall, hall_on, Parts { })
+    }
+}
+
+test "the system takes the finger away and the screen still follows its gesture" {
+    provide { std.sys.Host } {
+        let g = guest()?
+        g.send(.Down { x: 5.0, y: 150.0, t: g.now })
+        assert g.app.back_swipe(0, 0.1, g.now, hall, hall_on, Parts { })
+        g.send(.Move { x: 90.0, y: 150.0, t: g.now })
+        g.send(.Cancel)
+        assert g.app.back_swipe(0, 0.4, g.now, hall, hall_on, Parts { })
+        let _ = g.app.frame(g.now, hall, hall_on)
+        assert (g.at("s2") - 80.0).abs() < 0.1
+        assert g.app.back_swipe(1, 0.4, g.now, hall, hall_on, Parts { })
+        g.rest()
+        assert g.app.state.routes.len() == 1
+    }
+}
+
+test "a layout from right to left is swiped the other way" {
+    provide { std.sys.Host } {
+        let g = guest()?
+        g.app.state.back = true
+        g.app.refresh()
+        g.rest()
+        g.drag(5.0, 150.0)
+        let still = g.app.ui.swiped
+        g.send(.Up { x: 155.0, y: 150.0, t: g.now })
+        g.drag(195.0, -150.0)
+        assert still == 0.0 && g.app.ui.swiped > 0.6
+        g.send(.Up { x: 45.0, y: 150.0, t: g.now })
+        g.rest()
+        assert g.app.state.routes.len() == 1
+    }
+}
+
+test "beside a sidebar the screen keeps up with the fingers" {
+    provide { std.sys.Host } {
+        let g = guest()?
+        g.app.state.sidebar = 80.0
+        g.app.refresh()
+        g.rest()
+        assert g.at("s2") == 80.0
+        g.drag(5.0, 60.0)
+        let start = g.at("s2")
+        g.now += 16.0
+        g.send(.Move { x: 95.0, y: 150.0, t: g.now })
+        let _ = g.app.frame(g.now, hall, hall_on)
+        assert (g.at("s2") - start - 30.0).abs() < 0.1
+    }
+}

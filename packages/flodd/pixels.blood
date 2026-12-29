@@ -1,0 +1,39 @@
+/// Whole-pixel boxes: how both renderers turn logical rectangles into physical pixels.
+namespace flodd
+
+/// Half-open rectangle in physical pixels.
+@derive(Copy, Eq, Show)
+pub struct Box2 { x0: i32, y0: i32, x1: i32, y1: i32 }
+
+pub fn Box2.is_empty(b: Box2) -> bool { b.x1 <= b.x0 || b.y1 <= b.y0 }
+
+pub fn Box2.cut(a: Box2, b: Box2) -> Box2 {
+    Box2 {
+        x0: std.num.max(a.x0, b.x0), y0: std.num.max(a.y0, b.y0)
+        x1: std.num.min(a.x1, b.x1), y1: std.num.min(a.y1, b.y1)
+    }
+}
+
+/// The largest corner radius that fits.
+pub fn Box2.fit_radius(b: Box2, r: f32) -> f32 {
+    std.f32.min(r, std.f32.min((b.x1 - b.x0).to_f32(), (b.y1 - b.y0).to_f32()) * 0.5)
+}
+
+/// Every pixel the rectangle touches. Clips and damage use it.
+pub fn Rect.outer(r: Rect, scale: f32) -> Box2 {
+    Box2 {
+        x0: std.f32.floor(r.x * scale).to_i32(), y0: std.f32.floor(r.y * scale).to_i32()
+        x1: std.f32.ceil((r.x + r.w) * scale).to_i32(), y1: std.f32.ceil((r.y + r.h) * scale).to_i32()
+    }
+}
+
+/// Edges move to whole pixels so boxes and hairlines stay sharp.
+pub fn Rect.snap(r: Rect, scale: f32) -> Box2 {
+    Box2 {
+        x0: std.f32.round(r.x * scale).to_i32(), y0: std.f32.round(r.y * scale).to_i32()
+        x1: std.f32.round((r.x + r.w) * scale).to_i32(), y1: std.f32.round((r.y + r.h) * scale).to_i32()
+    }
+}
+
+/// The width of a border in physical pixels, at least one.
+pub fn border_px(border: f32, scale: f32) -> f32 { std.f32.max(1.0, std.f32.round(border * scale)) }

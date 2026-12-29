@@ -1,0 +1,34 @@
+namespace flodd.embed
+
+/// The page's shade, and a dark box at the bottom edge.
+@derive(Copy)
+struct Look { dark: bool = false, bar: bool = false }
+
+priv fn shaded(s: Look, mut ui: flodd.Ui<u32>) {
+    let page = flodd.Color.hex(if s.dark { 0x1a0508 } else { 0xfdf5f5 })
+    ui.column(flodd.Style { w: .Fill, h: .Fill, main: .End, bg: page }) { mut ui =>
+        ui.column(flodd.Style { w: .Fill, h: .Px(20.0), bg: if s.bar { flodd.Color { } } else { flodd.CLEAR } }) { _ => }
+    }
+}
+
+priv fn stay(mut s: Look, move m: u32, mut w: flodd.Work<u32>) {}
+
+priv fn dark(look: Look) -> u32 needs { std.sys.Fs } fails { std.sys.IoError, flodd.BadFont } {
+    let h = Host.open<Look, u32>(move look, 200.0, 100.0, 2.0, std.sys.Fs.read("assets/WorkSans-Regular.ttf")?, std.sys.Fs.read("assets/WorkSans-Bold.ttf")?)?
+    let px: [u32; 0] = []
+    let damage: [i32; 0] = []
+    let first = h.frame(0.0, mut px, mut damage, shaded, stay)
+    // An idle frame repeats the answer.
+    let second = h.frame(16.0, mut px, mut damage, shaded, stay)
+    assert first & CHANGED != 0 && second & CHANGED == 0
+    assert first & (DARK_TOP | DARK_BOTTOM) == second & (DARK_TOP | DARK_BOTTOM)
+    second & (DARK_TOP | DARK_BOTTOM)
+}
+
+test "a host hears which edges of the window are dark" {
+    provide { std.sys.Host } {
+        assert dark(Look { })? == 0
+        assert dark(Look { bar: true })? == DARK_BOTTOM
+        assert dark(Look { dark: true })? == DARK_TOP | DARK_BOTTOM
+    }
+}

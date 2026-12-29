@@ -1,0 +1,58 @@
+namespace flodd
+
+test "a tile lights each of its grains once" {
+    let seen: [u32; 16] = [0; 16]
+    for y in 0..4i32 { for x in 0..4i32 { seen[grain_rank(x, y).to_u64()] += 1 } }
+    for n in seen { assert n == 1 }
+    // Neighbours are far apart in the order, or it would show as stripes.
+    assert (grain_rank(0, 0) - grain_rank(1, 0)).abs() == 8
+}
+
+test "grain starts below the upper two fifths, grows, and is always less than when flooded" {
+    for rows in [1i32, 6, 44, 900] {
+        let last: i32 = 0
+        for row in 0..rows {
+            let level = grain_level(row, rows, false)
+            assert level >= last && level <= 14
+            if row * 5 < rows * 2 - 5 { assert level == 0 }
+            assert grain_level(row, rows, true) > level && grain_level(row, rows, true) <= 16
+            last = level
+        }
+    }
+}
+
+priv fn drawn(rect: Rect, clip: Rect) -> Vec<u32> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let fonts = Fonts {
+        regular: Font.parse(std.sys.Fs.read("assets/WorkSans-Regular.ttf")?)?
+        bold: Font.parse(std.sys.Fs.read("assets/WorkSans-Bold.ttf")?)?
+    }
+    let l = DisplayList { damage: Rect { w: 60.0, h: 60.0 } }
+    l.cmds.push(.Clip { rect: clip })
+    l.cmds.push(.Grain { rect, color: Color { }, radius: 20.0, flooded: false })
+    let c = flodd.raster.Canvas.new(60.0, 60.0, 1.0)
+    let px: Vec<u32> = Vec.filled(c.pixels(), 0)
+    let _ = c.draw(l, fonts, mut px)
+    px
+}
+
+test "grain moves with its box, and round corners and clips cut it" {
+    provide { std.sys.Host } {
+        let all = Rect { w: 60.0, h: 60.0 }
+        let white: u32 = 0xffffffff
+        let whole = drawn(Rect { w: 57.0, h: 50.0 }, all)?
+        let moved = drawn(Rect { x: 3.0, y: 7.0, w: 57.0, h: 50.0 }, all)?
+        let cut = drawn(Rect { w: 57.0, h: 50.0 }, Rect { x: 20.0, y: 30.0, w: 9.0, h: 40.0 })?
+        let lit: u64 = 0
+        for y in 0..50u64 {
+            for x in 0..57u64 {
+                let p = whole[y * 60 + x]
+                if p != white { lit += 1 }
+                assert moved[(y + 7) * 60 + x + 3] == p
+                assert cut[y * 60 + x] == if x >= 20 && x < 29 && y >= 30 { p } else { white }
+            }
+        }
+        assert lit > 500 && lit < 1000
+        for x in 0..57u64 { assert whole[5 * 60 + x] == white }
+        assert whole[49 * 60] == white && whole[49 * 60 + 56] == white
+    }
+}

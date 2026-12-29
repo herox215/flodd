@@ -1,0 +1,45 @@
+namespace flodd
+
+/// The next of a row of numbers without a pattern.
+@overflow(wrap)
+priv fn scramble(n: u64) -> u64 { n * 6364136223846793005 + 1442695040888963407 }
+
+test "an index answers like a map through many changes" {
+    let x = Index { }
+    let m: Map<u64, u32> = Map.new()
+    let seed: u64 = 7
+    for i in 0u32..6000 {
+        seed = scramble(seed)
+        // Few different keys, so that they are replaced and removed often.
+        let key = (seed >> 40) % 300
+        if (seed >> 33) % 5 < 2 {
+            assert x.remove(key) == (m.remove(key) ?? ABSENT)
+        } else {
+            x.put(key, i)
+            m.insert(key, i)
+        }
+        if i % 50 == 0 { for k in 0u64..300 { assert x.get(k) == (m.lookup(k) ?? ABSENT) } }
+    }
+    x.clear()
+    for k in 0u64..300 { assert x.get(k) == ABSENT }
+    x.put(5, 1)
+    assert x.get(5) == 1 && x.remove(6) == ABSENT
+}
+
+test "text from a host keeps every character and replaces what is not one" {
+    let good = "aé€😀\u{7ff}\u{800}\u{ffff}\u{10000}\u{10ffff}ß"
+    assert text_from(std.bytes.of_str(good)) == good
+    let wrong: [str; 8] = ["80", "c0 af", "e2 82", "ed a0 80", "f0 9f 98", "f4 90 80 80", "ff", "e0 80 80"]
+    for w in wrong {
+        let bytes: Vec<u8> = ['a']
+        for h in w.split(" ") { bytes.push((std.enc.hex_nibble(h.byte(0)) ?? 0) << 4 | (std.enc.hex_nibble(h.byte(1)) ?? 0)) }
+        bytes.push('b')
+        let s = text_from(bytes)
+        assert s.starts_with("a\u{fffd}") && s.ends_with("b")
+    }
+    assert text_from(b"\xe2\x82") == "\u{fffd}" && text_from([]) == ""
+}
+
+test "a line break in a single line keeps every place" {
+    assert one_line("a\r\nb\nü") == "a  b ü"
+}

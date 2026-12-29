@@ -1,0 +1,180 @@
+namespace flodd
+
+@derive(Copy)
+priv enum Essay { Go(u64) }
+@derive(Copy)
+priv struct Read { hits: u64 = 0 }
+priv fn essay_on(mut s: Read, move m: Essay, mut _w: Work<Essay>) { match m { .Go(_) => s.hits += 1 } }
+
+/// Two paragraphs side by side of a heading, a link and a button, on a page that scrolls.
+priv fn essay(_s: Read, mut ui: Ui<Essay>) {
+    ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.selection(Style { w: .Fill, gap: 20.0, pad: Insets { t: 10.0 } }) { mut ui =>
+            ui.text("Titel", TextStyle { size: 24.0 })
+            let words = Rich.new()
+            words.add("Ein Satz mit ", TextStyle { })
+            words.link("Link", TextStyle { }, 1)
+            words.add(" darin", TextStyle { })
+            ui.rich(words, TextStyle { }, Style { w: .Fill }) { i => Essay.Go(i) }
+            ui.button("Knopf", Theme.light(), .Go(2))
+            ui.row(Style { gap: 10.0 }) { mut ui => ui.text("links", TextStyle { }); ui.text("rechts", TextStyle { }) }
+            ui.text("nah", TextStyle { })
+        }
+        ui.box(Style { h: .Px(600.0) })
+    }
+}
+
+priv fn open_essay() -> App<Read, Essay> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Read, Essay>(Read { }, test_fonts()?, 400.0, 300.0)
+    let _ = app.frame(0.0, essay, essay_on)
+    app
+}
+
+/// The node of the text that holds `part`, and the place of its letter at byte `at`.
+priv fn found(app: App<Read, Essay>, part: str, at: u64) -> (f32, f32) {
+    for i in 0..app.ui.tree.nodes.len() {
+        if app.ui.tree.nodes[i].kind is .Text && app.ui.tree.nodes[i].text.contains(part) {
+            let r = app.spot(i.to_u32(), at)
+            return (r.x + 1.0, r.y + 8.0)
+        }
+    }
+    assert false
+    (0.0, 0.0)
+}
+
+priv fn drag(mut app: App<Read, Essay>, from: (f32, f32), to: (f32, f32), t: f64) {
+    let _ = app.event(.Down { x: from.0, y: from.1, t, mouse: true }, essay, essay_on)
+    let _ = app.event(.Move { x: to.0, y: to.1, t: t + 10.0 }, essay, essay_on)
+    let _ = app.event(.Up { x: to.0, y: to.1, t: t + 20.0 }, essay, essay_on)
+    let _ = app.frame(t + 30.0, essay, essay_on)
+}
+
+priv fn copy(mut app: App<Read, Essay>) -> str {
+    if !app.event(.Key(.Copy), essay, essay_on) { return "" }
+    app.copied.clone() ?? ""
+}
+
+/// How many bands of selected text the last frame holds.
+priv fn bands_drawn(app: App<Read, Essay>) -> u64 {
+    let color = TextStyle { }.mark.alpha(80)
+    let n: u64 = 0
+    for c in app.list.cmds { if c is .Fill { color: seen, .. } && seen == color { n += 1 } }
+    n
+}
+
+test "a mouse selects over headings, links and paragraphs, and copies them without the buttons" {
+    provide { std.sys.Host } {
+        let app = open_essay()?
+        let title = found(app, "Titel", 2)
+        let last = found(app, "nah", 2)
+        drag(mut app, title, last, 0.0)
+        assert copy(mut app) == "tel\n\nEin Satz mit Link darin\n\nlinks rechts\n\nna"
+        assert bands_drawn(app) == 5
+        // The same from below, and then shorter.
+        drag(mut app, last, title, 2000.0)
+        assert copy(mut app) == "tel\n\nEin Satz mit Link darin\n\nlinks rechts\n\nna"
+        drag(mut app, found(app, "rechts", 3), found(app, "links", 1), 4000.0)
+        assert copy(mut app) == "inks rec"
+        assert bands_drawn(app) == 2
+        // Within one text everything is as before.
+        drag(mut app, found(app, "nah", 0), last, 6000.0)
+        assert copy(mut app) == "na" && bands_drawn(app) == 1
+        assert app.state.hits == 0
+    }
+}
+
+test "all is the whole page, a click ends it, and the arrows and Back stay with the page" {
+    provide { std.sys.Host } {
+        let app = open_essay()?
+        let at = found(app, "links", 1)
+        drag(mut app, at, at, 0.0)
+        assert app.event(.Key(.SelectAll), essay, essay_on)
+        assert copy(mut app) == "Titel\n\nEin Satz mit Link darin\n\nlinks rechts\n\nnah"
+        assert !app.event(.Key(.Down), essay, essay_on)
+        assert !app.event(.Extend(.Down), essay, essay_on)
+        assert copy(mut app).len() > 40
+        assert !app.event(.Key(.Back), essay, essay_on)
+        assert copy(mut app) == ""
+        let _ = app.event(.Key(.SelectAll), essay, essay_on)
+        drag(mut app, at, at, 3000.0)
+        assert copy(mut app) == "" && bands_drawn(app) == 0
+    }
+}
+
+test "a press beside a text starts at the nearest one, and one on a link or button does not" {
+    provide { std.sys.Host } {
+        let app = open_essay()?
+        let (_, y) = found(app, "nah", 0)
+        drag(mut app, (300.0, y), found(app, "links", 0), 0.0)
+        assert copy(mut app) == "links rechts\n\nnah"
+        let link = found(app, "Satz", 14)
+        drag(mut app, link, link, 2000.0)
+        assert app.state.hits == 1 && app.ui.focus == 0
+    }
+}
+
+test "a pulled selection takes the page along" {
+    provide { std.sys.Host } {
+        let app = open_essay()?
+        let from = found(app, "Titel", 0)
+        let _ = app.event(.Down { x: from.0, y: from.1, t: 0.0, mouse: true }, essay, essay_on)
+        let _ = app.event(.Move { x: 50.0, y: 330.0, t: 10.0 }, essay, essay_on)
+        for i in 0..30u64 { assert app.frame(20.0 + i.to_f64() * 16.0, essay, essay_on).animating }
+        let (_, y) = found(app, "Titel", 0)
+        assert y < from.1 - 50.0
+        let _ = app.event(.Up { x: 50.0, y: 330.0, t: 600.0 }, essay, essay_on)
+        let _ = app.frame(620.0, essay, essay_on)
+        assert !app.frame(640.0, essay, essay_on).animating
+        assert copy(mut app).starts_with("Titel\n\nEin")
+    }
+}
+
+test "a finger holds a word and pulls a handle into the next paragraph" {
+    provide { std.sys.Host } {
+        let app = open_essay()?
+        let (x, y) = found(app, "Satz", 1)
+        let _ = app.event(.Down { x, y, t: 0.0, mouse: false }, essay, essay_on)
+        let _ = app.frame(10.0, essay, essay_on)
+        let _ = app.frame(600.0, essay, essay_on)
+        let _ = app.event(.Up { x, y, t: 610.0 }, essay, essay_on)
+        let _ = app.frame(620.0, essay, essay_on)
+        assert copy(mut app) == "Ein" && !app.tools.end.is_empty()
+        let knob = app.tools.end
+        let _ = app.event(.Down { x: knob.x + 10.0, y: knob.y + 10.0, t: 1000.0, mouse: false }, essay, essay_on)
+        let (to_x, to_y) = found(app, "nah", 1)
+        let _ = app.event(.Move { x: to_x + 10.0, y: to_y + 20.0, t: 1100.0 }, essay, essay_on)
+        let _ = app.event(.Up { x: to_x + 10.0, y: to_y + 20.0, t: 1200.0 }, essay, essay_on)
+        let _ = app.frame(1210.0, essay, essay_on)
+        assert copy(mut app).starts_with("Ein Satz mit Link darin\n\nlinks rechts\n\nn")
+        // The other handle now holds the start, and the end stays where it was put.
+        let start = app.tools.start
+        assert !start.is_empty() && app.tools.end.y > start.y + 50.0
+        let _ = app.event(.Down { x: start.x + 10.0, y: start.y + 10.0, t: 2000.0, mouse: false }, essay, essay_on)
+        let (up_x, up_y) = found(app, "Titel", 0)
+        let _ = app.event(.Move { x: up_x - 5.0, y: up_y + 20.0, t: 2100.0 }, essay, essay_on)
+        let _ = app.event(.Up { x: up_x - 5.0, y: up_y + 20.0, t: 2200.0 }, essay, essay_on)
+        assert copy(mut app).starts_with("Titel\n\nEin Satz")
+    }
+}
+
+test "the mouse colours what can be tapped, and the pointer says what lies there" {
+    provide { std.sys.Host } {
+        let app = open_essay()?
+        let button = found(app, "Knopf", 2)
+        assert app.hover(button.0, button.1) == .Hand
+        let f = app.frame(10.0, essay, essay_on)
+        assert f.changed && f.damage.h < 60.0
+        assert !app.frame(20.0, essay, essay_on).changed
+        let grey = app.ui.hover
+        let seen: u64 = 0
+        for c in app.list.cmds { if c is .Fill { color, .. } && color == grey { seen += 1 } }
+        assert seen == 1
+        let link = found(app, "Satz", 14)
+        assert app.hover(link.0, link.1) == .Hand
+        let word = found(app, "Satz", 1)
+        assert app.hover(word.0, word.1) == .Text
+        assert app.hover(390.0, 200.0) == .Arrow
+        assert app.hover(-1.0, -1.0) == .Arrow && app.hovered == 0
+        assert app.frame(30.0, essay, essay_on).changed
+    }
+}

@@ -1,0 +1,46 @@
+/// Cameras store a photo as the sensor saw it and note in the EXIF block how to turn it.
+namespace flodd
+
+/// The orientation tag of a JPEG file, 1 to 8. 1, upright, is also the answer when there is none.
+/// Values above 4 swap width and height.
+priv fn orientation(d: [u8]) -> u32 {
+    if d.len() < 4 || d[0] != 0xff || d[1] != 0xd8 { return 1 }
+    let at: u64 = 2
+    // Segments come one after the other until the picture data (0xda) starts.
+    while at + 4 <= d.len() && d[at] == 0xff && d[at + 1] != 0xda {
+        let len = pair_be(d, at + 2)
+        let from = at + 4
+        let end = at + 2 + len
+        if len < 2 || end > d.len() { return 1 }
+        if d[at + 1] == 0xe1 && len >= 16 && d[from] == 'E' && d[from + 1] == 'x' && d[from + 2] == 'i' && d[from + 3] == 'f' {
+            return tiff_orientation(d[from + 6..end])
+        }
+        at = end
+    }
+    1
+}
+
+priv fn pair_be(d: [u8], at: u64) -> u64 { (d[at].to_u64() << 8) | d[at + 1].to_u64() }
+
+priv fn tiff_orientation(d: [u8]) -> u32 {
+    if d.len() < 8 { return 1 }
+    let little = d[0] == 'I'
+    let dir = tiff(d, 4, 4, little)
+    if dir + 2 > d.len() { return 1 }
+    for i in 0..tiff(d, dir, 2, little) {
+        let at = dir + 2 + i * 12
+        if at + 12 > d.len() { break }
+        if tiff(d, at, 2, little) == 0x112 {
+            let v = tiff(d, at + 8, 2, little)
+            return if v >= 1 && v <= 8 { v.to_u32() } else { 1 }
+        }
+    }
+    1
+}
+
+/// A number of `n` bytes in the byte order of the block.
+priv fn tiff(d: [u8], at: u64, n: u64, little: bool) -> u64 {
+    let v: u64 = 0
+    for i in 0..n { v = (v << 8) | d[if little { at + n - 1 - i } else { at + i }].to_u64() }
+    v
+}

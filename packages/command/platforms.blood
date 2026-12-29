@@ -1,0 +1,44 @@
+/// The platforms that apps are built for. A new one is one more entry here.
+namespace command
+
+pub struct Platform {
+    name: str
+    about: str
+    /// Builds an app of a workspace: SCRIPT APP, with DEV=1 in the environment for a debug build.
+    script: str
+    /// Where the script leaves its result and what that is called in build/. APP stands for the app's name.
+    from: str
+    to: str
+    /// How to see the result. PATH stands for where it is.
+    open: str
+}
+
+const DEFAULTS: str = "android,web"
+
+fn platforms() -> Vec<Platform> {
+    [
+        Platform { name: "android", about: "an APK for phones and tablets", script: "platform/android/build.sh", from: "out/android/flodd.apk", to: "APP.apk", open: "adb install -r PATH" }
+        Platform { name: "web", about: "a website", script: "examples/tasks/web/build.sh", from: "out/APP", to: "web", open: "python3 -m http.server 8000 -d PATH, then http://localhost:8000" }
+        Platform { name: "terminal", about: "one program for a terminal", script: "platform/terminal/build.sh", from: "out/terminal/APP", to: "APP", open: "./PATH" }
+        Platform { name: "linux", about: "a program with a window for Linux", script: "platform/linux/build.sh", from: "out/linux/APP", to: "linux", open: "./PATH/APP" }
+        Platform { name: "macos", about: "a program with a window for Macs", script: "platform/macos/build.sh", from: "out/macos/APP", to: "macos", open: "open PATH/*.app" }
+    ]
+}
+
+/// Their names in a line.
+fn names(all: Vec<Platform>) -> str { std.text.join(all.map { p => p.name.clone() }, ", ") }
+
+/// Reads names, or numbers as the question shows them, with commas or spaces between them.
+fn chosen(text: str) -> Vec<str> fails { Refused } {
+    let all = platforms()
+    let found: Vec<str> = []
+    for word in text.replace(",", " ").split(" ") {
+        if word.is_empty() { continue }
+        let name = word.clone()
+        for i in 0..all.len() { if "${i + 1}" == word { name = all[i].name.clone() } }
+        if !all.any({ p => p.name == name }) { fail Refused { why: "there is no platform $word. Known are ${names(all)}.", usage: true } }
+        if !found.contains(name) { found.push(name) }
+    }
+    if found.is_empty() { fail Refused { why: "name at least one platform of ${names(all)}", usage: true } }
+    found
+}

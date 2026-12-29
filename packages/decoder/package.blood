@@ -1,0 +1,9 @@
+/// `decoder`: turns picture files into pixels, in a module of its own. A web page loads it when the
+/// first picture is shown, and it runs beside the app instead of in it.
+Package {
+    name: "decoder"
+    entry: "decoder"
+    caps: []
+    deps: [Dep { name: "flodd" }]
+    ffi: Ffi { symbols: ["fl_*"] }
+}

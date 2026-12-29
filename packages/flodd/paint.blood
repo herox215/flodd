@@ -1,0 +1,266 @@
+/// Painting: one walk over the visible nodes writes a display list and the area that changed.
+/// Backends (software today, a GPU later) read only the display list.
+namespace flodd
+
+@derive(Copy, Eq, Show)
+pub enum Cmd {
+    /// A filled box with an optional inner border.
+    Fill { rect: Rect, color: Color, radius: f32, border: f32, border_color: Color }
+    /// A pixel pattern over a rounded box, denser towards its lower edge. See `grain.blood`.
+    Grain { rect: Rect, color: Color, radius: f32, flooded: bool }
+    /// `len` bytes at `at` in `DisplayList.text`; `y` is the baseline.
+    Text { x: f32, y: f32, size: f32, color: Color, bold: bool, at: u64, len: u64 }
+    /// A piece of a word that the system drew, [[System.piece]]; `x` and `y` are the left end of the whole word's baseline.
+    Word { x: f32, y: f32, color: Color, key: u64 }
+    /// A square icon of `len` bytes of path data at `at` in `DisplayList.text`; `key` is their hash. `fade` counts from its corner.
+    Icon { x: f32, y: f32, size: f32, color: Color, unit: f32, key: u64, at: u64, len: u64, fade: Fade }
+    /// The picture with this key from `DisplayList.pictures`, cut to cover `rect` or stretched to it.
+    Picture { rect: Rect, key: u64, radius: f32, alpha: u8, stretch: bool }
+    /// A turned part of the page from `DisplayList.leaves`; `m` leads from its corner to the window.
+    Leaf { id: u64, m: Affine, alpha: u8 }
+    /// Everything after this is cut to `rect`, which replaces the clip before it.
+    Clip { rect: Rect }
+}
+
+pub struct DisplayList {
+    cmds: Vec<Cmd> = []
+    text: str = ""
+    /// The part of the window that differs from the last frame. Empty when nothing changed.
+    damage: Rect = Rect { }
+    pictures: Pictures = Pictures { }
+    /// Turned parts, and how to draw them, see `leaf.blood`.
+    leaves: Vec<Leaf> = []
+    /// How many of them come first and are from the picture before.
+    old_leaves: u64 = 0
+    /// How much larger than usual the page is painted right now.
+    zoom: f32 = 1.0
+    /// Pieces of words that the host should draw.
+    wanted: Vec<WordOrder> = []
+}
+
+/// Whether the filled boxes at a point add up to a dark colour. Text and pictures do not count.
+pub fn DisplayList.dark_at(l: DisplayList, x: f32, y: f32) -> bool {
+    let light: f32 = 255.0
+    let clip = Rect { }
+    for c in l.cmds {
+        match c {
+            .Clip { rect } => clip = rect
+            .Fill { rect, color, .. } if rect.intersect(clip).contains(x, y) => {
+                let own = color.r.to_f32() * 0.299 + color.g.to_f32() * 0.587 + color.b.to_f32() * 0.114
+                light += (own - light) * color.a.to_f32() / 255.0
+            }
+            _ => {}
+        }
+    }
+    light < 128.0
+}
+
+/// Words per command in [[DisplayList.encode]].
+pub const WIRE_WORDS: u64 = 12
+
+/// Writes the list for a renderer outside Blood: 12 little-endian words per command, namely op
+/// (0 fill, 1 text, 2 clip, 3 icon, 4 picture, 5 grain, 6 word), x, y, w, h, radius, border or text size, colour, border colour,
+/// bold, text offset, text length. An icon has its side in w and h and its unit in place of the
+/// radius. A picture has its opacity in the colour's alpha, 1 for bold when it is stretched, and
+/// the two halves of its key in the last words, as has a word. Grain has 1 for bold when it is flooded. Lengths
+/// are `f32`, colours are RGBA bytes. A turned part is left out, and so is the fade of a drawing.
+pub fn DisplayList.encode(l: DisplayList, mut out: std.bytes.Bytes) {
+    out.clear()
+    for c in l.cmds {
+        match c {
+            .Fill { rect, color, radius, border, border_color } =>
+                wire(mut out, 0, rect, radius, border, color, border_color, 0, 0, 0)
+            .Text { x, y, size, color, bold, at, len } =>
+                wire(mut out, 1, Rect { x, y }, 0.0, size, color, CLEAR, if bold { 1 } else { 0 }, at, len)
+            .Icon { x, y, size, color, unit, at, len, .. } =>
+                wire(mut out, 3, Rect { x, y, w: size, h: size }, unit, 0.0, color, CLEAR, 0, at, len)
+            .Picture { rect, key, radius, alpha, stretch } =>
+                wire(mut out, 4, rect, radius, 0.0, CLEAR.alpha(alpha), CLEAR, if stretch { 1 } else { 0 }, key & 0xffffffff, key >> 32)
+            .Grain { rect, color, radius, flooded } =>
+                wire(mut out, 5, rect, radius, 0.0, color, CLEAR, if flooded { 1 } else { 0 }, 0, 0)
+            .Word { x, y, color, key } => wire(mut out, 6, Rect { x, y }, 0.0, 0.0, color, CLEAR, 0, key & 0xffffffff, key >> 32)
+            .Leaf { .. } => {}
+            .Clip { rect } => wire(mut out, 2, rect, 0.0, 0.0, CLEAR, CLEAR, 0, 0, 0)
+        }
+    }
+}
+
+priv fn wire(mut out: std.bytes.Bytes, op: u32, r: Rect, radius: f32, size: f32, color: Color, edge: Color, bold: u32, at: u64, len: u64) {
+    out.push_u32_le(op)
+    out.push_u32_le(r.x.to_bits())
+    out.push_u32_le(r.y.to_bits())
+    out.push_u32_le(r.w.to_bits())
+    out.push_u32_le(r.h.to_bits())
+    out.push_u32_le(radius.to_bits())
+    out.push_u32_le(size.to_bits())
+    out.push_u32_le(color.packed())
+    out.push_u32_le(edge.packed())
+    out.push_u32_le(bold)
+    out.push_u32_le(at.to_u32())
+    out.push_u32_le(len.to_u32())
+}
+
+/// R, G, B, A from the lowest byte up, the order of an RGBA8 texture.
+pub fn Color.packed(c: Color) -> u32 {
+    c.r.to_u32() | (c.g.to_u32() << 8) | (c.b.to_u32() << 16) | (c.a.to_u32() << 24)
+}
+
+/// What the painter draws on top of the tree: which node is held down or under the mouse, and what is selected.
+@derive(Copy)
+struct Overlay { pressed: u64 = 0, hovered: u64 = 0, focus: u64 = 0, sel: Selection = Selection { }, alpha: f32 = 1.0 }
+
+priv fn paint(mut t: Tree, fonts: Fonts, over: Overlay, window: Size, mut out: DisplayList, parts: Parts) {
+    assert parts.warps() || t.warps.is_empty()
+    if parts.turn { out.old_leaves = out.leaves.len() }
+    out.cmds.clear()
+    out.text.clear()
+    if t.root != NIL {
+        let clip = Rect { w: window.w, h: window.h }
+        out.cmds.push(.Clip { rect: clip })
+        paint_node(mut t, fonts, over, t.root, 0.0, 0.0, clip, mut out, parts)
+    }
+    out.damage = t.damage.intersect(Rect { w: window.w, h: window.h })
+    t.damage = Rect { }
+}
+
+priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, oy: f32, clip: Rect, mut out: DisplayList, parts: Parts) {
+    let i = n.to_u64()
+    let layer = t.nodes[i].layer
+    if layer.hidden { return }
+    let size = t.nodes[i].size
+    let r = Rect { x: ox + t.nodes[i].x + layer.dx * size.w, y: oy + t.nodes[i].y + layer.dy * size.h, w: size.w, h: size.h }
+    if parts.warps() {
+        let k = t.warp(t.nodes[i].id)
+        if k < t.warps.len() { paint_warped(mut t, fonts, above, i, k, r, clip, mut out, parts); return }
+    }
+    let seen = r.intersect(clip)
+    if t.nodes[i].repaint || t.nodes[i].drawn != r || t.nodes[i].painted != seen {
+        t.damage = t.damage.union(t.nodes[i].painted).union(seen)
+        // The system's glyphs may reach a little out of their line.
+        if !t.nodes[i].runs.is_empty() { t.damage = t.damage.union(grow(t.nodes[i].painted, 2.0)).union(grow(seen, 2.0)) }
+        t.nodes[i].drawn = r
+        t.nodes[i].painted = seen
+        t.nodes[i].repaint = false
+    }
+    if seen.is_empty() { return }
+    t.stats.painted += 1
+    let over = Overlay { alpha: above.alpha * layer.alpha, ..above }
+    let s = t.nodes[i].style
+    if s.bg.a > 0 || s.border > 0.0 {
+        out.cmds.push(.Fill { rect: r, color: s.bg.dim(over.alpha), radius: s.radius, border: s.border, border_color: s.border_color.dim(over.alpha) })
+    }
+    let pressed = over.pressed != 0 && over.pressed == t.nodes[i].id && !(t.nodes[i].kind is .Layer)
+    if s.grain.a > 0 {
+        out.cmds.push(.Grain { rect: r, color: s.grain.dim(over.alpha), radius: s.radius, flooded: pressed })
+    } else if pressed {
+        out.fill(r, Color { a: 28 }.dim(over.alpha), s.radius)
+    }
+    if over.hovered != 0 && over.hovered == t.nodes[i].id && !pressed { out.fill(r, t.nodes[i].hover.dim(over.alpha), s.radius) }
+    let kind = t.nodes[i].kind
+    assert parts.texts || !t.nodes[i].selects
+    if kind is .Text | .Field | .Area {
+        let sel: Option<Selection> = if parts.texts { t.nodes[i].marked(over) } else { .None }
+        if kind is .Field { t.nodes[i].scroll = field_scroll(t.nodes[i], fonts, sel) }
+        paint_text(t.nodes[i], fonts, over, sel, r, clip, mut out)
+        return
+    }
+    if kind is .Icon | .Image {
+        paint_media(t.nodes[i], t.sizes, over.alpha, r, mut out)
+        return
+    }
+    let inner = clip
+    let (sx, sy) = shift(t.nodes[i])
+    if kind is .Scroll | .Side | .List | .Layer {
+        inner = seen
+        out.cmds.push(.Clip { rect: inner })
+    }
+    let child = t.nodes[i].first
+    while child != NIL {
+        paint_node(mut t, fonts, over, child, r.x - sx, r.y - sy, inner, mut out, parts)
+        child = t.nodes[child.to_u64()].next
+    }
+    if layer.shade > 0.0 {
+        out.fill(r, Color { }.dim(layer.shade * over.alpha), 0.0)
+    }
+    if kind is .Scroll | .Side | .List | .Layer { out.cmds.push(.Clip { rect: clip }) }
+}
+
+priv fn paint_text(n: Node, fonts: Fonts, over: Overlay, sel: Option<Selection>, r: Rect, clip: Rect, mut out: DisplayList) {
+    let face = fonts.pick(n.font.bold)
+    let size = n.font.size
+    let step = row_height(n, face)
+    let x = r.x + n.style.pad.l
+    let y = r.y + n.style.pad.t
+    let base = y + n.up + std.f32.round(face.ascent * size)
+    if n.kind is .Field {
+        let area = r.intersect(clip)
+        out.cmds.push(.Clip { rect: area })
+        let left = x + line_start(n, 0) - n.scroll
+        if sel is .Some(s) { paint_marks(n, fonts, s, 0, n.text.len(), left, y, over.alpha, mut out) }
+        if n.text.is_empty() {
+            paint_line(n, fonts, 0, n.hint.len(), hint_start(n, fonts, x), base, area, n.font.color.alpha(110).dim(over.alpha), mut out)
+        } else {
+            paint_line(n, fonts, 0, n.text.len(), left, base, area, n.font.color.dim(over.alpha), mut out)
+        }
+        if sel is .Some(s) && s.is_empty() {
+            let bar = Rect { x: r.x + caret_spot(n, fonts, s.caret).0, y, w: CARET, h: step }
+            out.fill(bar, n.font.color.dim(over.alpha), 0.0)
+        }
+        out.cmds.push(.Clip { rect: clip })
+        return
+    }
+    let view = clip
+    if n.kind is .Area {
+        view = Rect { x: r.x, y, w: r.w, h: view_length(n) }.intersect(clip)
+        y -= n.scroll
+        base -= n.scroll
+        out.cmds.push(.Clip { rect: view })
+        if n.text.is_empty() { paint_line(n, fonts, 0, n.hint.len(), hint_start(n, fonts, x), base, view, n.font.color.alpha(110).dim(over.alpha), mut out) }
+    }
+    let row: f32 = 0.0
+    for at in 0..n.lines.len() {
+        let l = n.lines[at]
+        let x = x + line_start(n, at)
+        let top = y + row * step
+        if top < view.y + view.h && top + step > view.y {
+            if sel is .Some(s) { paint_marks(n, fonts, s, l.from, l.to, x, top, over.alpha, mut out) }
+            paint_line(n, fonts, l.from, l.to, x, base + row * step, view, n.font.color.dim(over.alpha), mut out)
+            if n.more > 0.0 && at + 1 == n.lines.len() {
+                push_text(mut out, MORE, if l.back { x - n.more } else { x + l.w - n.more }, base + row * step, n.font, n.font.color.dim(over.alpha))
+            }
+        }
+        row += 1.0
+    }
+    if n.kind is .Area {
+        if sel is .Some(s) && s.is_empty() {
+            let (left, top) = caret_spot(n, fonts, s.caret)
+            let bar = Rect { x: r.x + left, y: r.y + top, w: CARET, h: step }
+            out.fill(bar, n.font.color.dim(over.alpha), 0.0)
+        }
+        out.cmds.push(.Clip { rect: clip })
+    }
+}
+
+/// Draws the bytes `from..to` of the text of `n`, or of its hint while it is empty.
+priv fn paint_line(n: Node, fonts: Fonts, from: u64, to: u64, x: f32, y: f32, view: Rect, color: Color, mut out: DisplayList) {
+    if n.runs.is_empty() { push_text(mut out, n.shown()[from..to], x, y, n.font, color) } else { paint_runs(n, fonts, from, to, x, y, view, color, mut out) }
+}
+
+/// Where the hint of an empty field starts.
+priv fn hint_start(n: Node, fonts: Fonts, x: f32) -> f32 {
+    if !n.back && !reads_back(n, 0) { return x }
+    let w = if n.runs.is_empty() { fonts.pick(n.font.bold).width(n.hint, n.font.size) } else { 0.0 }
+    for r in n.runs { w += r.w }
+    x + std.f32.max(0.0, n.size.w - n.style.pad.l - n.style.pad.r - w)
+}
+
+/// A box without a border.
+fn DisplayList.fill(mut l: DisplayList, rect: Rect, color: Color, radius: f32) {
+    l.cmds.push(.Fill { rect, color, radius, border: 0.0, border_color: CLEAR })
+}
+
+priv fn push_text(mut out: DisplayList, text: str, x: f32, y: f32, font: TextStyle, color: Color) {
+    if text.is_empty() { return }
+    out.cmds.push(.Text { x, y, size: font.size, color, bold: font.bold, at: out.text.len(), len: text.len() })
+    out.text.push(text)
+}

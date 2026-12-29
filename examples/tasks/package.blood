@@ -1,0 +1,11 @@
+/// `tasks`: a small task list that shows the core working, as a native program that writes PNG
+/// files and as a WebAssembly module driven by `web/index.html`.
+Package {
+    name: "tasks"
+    entry: "tasks.main"
+    deps: [
+        Dep { name: "flodd" }
+        Dep { name: "image", source: .Blood }
+    ]
+    ffi: Ffi { symbols: ["fl_*"] }
+}

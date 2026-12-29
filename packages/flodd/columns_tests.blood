@@ -1,0 +1,23 @@
+namespace flodd
+
+priv fn towns(s: u64, mut ui: Ui<u64>) {
+    let names = ["Bern", "A town with a name that needs two lines"]
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.table(["Town", "Size"], [3.0, 1.0], 2, Theme.light()) { mut ui, row, col =>
+            if col == 0 { ui.text(names[row], TextStyle { }) } else { ui.text("n${row + s}", TextStyle { }) }
+        }
+    }
+}
+
+test "cells of a column stand below each other, in the shares of the width" {
+    provide { std.sys.Host } {
+        let app = App.new<u64, u64>(5, test_fonts()?, 200.0, 300.0)
+        let _ = app.frame(0.0, towns, { mut _s: u64, move _m: u64, mut _w: Work<u64> => () })
+        assert app.ui.tree.origin(node_with(app.ui.tree, "Bern")).0 == 8.0
+        for text in ["Size", "n5", "n6"] { assert app.ui.tree.origin(node_with(app.ui.tree, text)).0 == 158.0 }
+        // The long name breaks and its row grows, with the number in the middle.
+        let long = node_with(app.ui.tree, "A town with a name that needs two lines")
+        assert app.ui.tree.nodes[long.to_u64()].lines.len() > 1
+        assert app.ui.tree.origin(node_with(app.ui.tree, "n6")).1 > app.ui.tree.origin(long).1
+    }
+}

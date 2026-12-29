@@ -1,0 +1,249 @@
+namespace flodd
+
+/// Signed area of an outline, 1 for the whole square.
+priv fn area(path: str, unit: f32) -> f32 {
+    let edges: Vec<Edge> = []
+    icon_outline(path, unit, 24, false, mut edges)
+    let sum: f32 = 0.0
+    for e in edges { sum += (e.x0 + e.x1) * 0.5 * (e.y1 - e.y0) }
+    sum.abs()
+}
+
+priv fn close_to(a: f32, b: f32) -> bool { (a - b).abs() < 0.004 }
+
+test "every path command draws its shape" {
+    assert close_to(area("M2 2 H8 V8 H2 Z", 10.0), 0.36)
+    assert close_to(area("m2 2h6v6h-6z", 10.0), 0.36)
+    assert close_to(area("M2,2 8,2 8,8 2,8", 10.0), 0.36)
+    assert close_to(area("m2 2 6 0 0 6-6 0", 10.0), 0.36)
+    // Circles from arcs, with flags written apart and run together.
+    assert close_to(area("M0 5 A5 5 0 1 0 10 5 A5 5 0 1 0 0 5", 10.0), 0.7854)
+    assert close_to(area("M0 5a5 5 0 1010 0a5 5 0 10-10 0", 10.0), 0.7854)
+    // Radii that are too short grow to reach the end point.
+    assert close_to(area("M0 5a1 1 0 0110 0z", 10.0), 0.3927)
+    assert close_to(area("M0 0Q5 10 10 0z", 10.0), 0.3333)
+    assert close_to(area("M0 5Q2.5 0 5 5T10 5V10H0z", 10.0), 0.5)
+    assert close_to(area("M0 5C0 2 5 2 5 5S10 8 10 5V10H0z", 10.0), 0.5)
+    assert close_to(area("M1e1 0L.0.0 0 10 1.0E+1 1e1z", 10.0), 1.0)
+}
+
+test "arcs of every kind" {
+    // A quarter of a circle and the other three, which turn the other way.
+    assert close_to(area("M9 5A4 4 0 0 1 5 9z", 10.0), 0.0457)
+    assert close_to(area("M9 5A4 4 0 1 0 5 9z", 10.0), 0.4570)
+    // Almost a whole circle, as many icons draw one.
+    assert close_to(area("M5 0A5 5 0 1 1 4.999 0z", 10.0), 0.7854)
+    assert close_to(area("M5 0A5 5 0 1 0 5.001 0z", 10.0), 0.7854)
+    // An ellipse on its side, also with more than a full turn.
+    for turn in ["30", "390", "-330"] {
+        assert close_to(area("M1.5359 3A4 2 $turn 0 1 8.4641 7A4 2 $turn 0 1 1.5359 3", 10.0), 0.2513)
+    }
+}
+
+test "a hole stays open" { assert close_to(area("M0 0h10v10H0zM2 2v6h6V2z", 10.0), 0.64) }
+
+test "path data with mistakes keeps what came before" {
+    assert close_to(area("M0 0h10v10H0zM2 2 L x", 10.0), 1.0)
+    for bad in ["", "12 4", "M", "M1", "Z", "M0 0 A1 1 0 5 5 1 1", "M0 0 L 1e", "#", "M0 0 z 5"] { assert area(bad, 10.0) == 0.0 }
+}
+
+test "the icon set is readable and lies in its square" {
+    for icon in [icons.DELETE, icons.SETTINGS, icons.VISIBILITY_OFF, icons.LOCK, icons.SHARE] {
+        let edges: Vec<Edge> = []
+        icon_outline(icon.path, icon.unit, 8, false, mut edges)
+        assert edges.len() > 8
+        for e in edges { assert e.x0 >= 0.0 && e.x0 <= 1.0 && e.y0 >= 0.0 && e.y0 <= 1.0 }
+    }
+}
+
+/// `w` by `h` pixels, each with its column in red and its row in green, 10 apart.
+priv fn grid(w: u32, h: u32) -> image.Image {
+    let pixels: Vec<u8> = []
+    for y in 0..h { for x in 0..w { for v in [x.to_u8() * 10, y.to_u8() * 10, 0, 255] { pixels.push(v) } } }
+    image.Image { w, h, pixels: move pixels }
+}
+
+priv fn plain(w: u32, h: u32, color: Color) -> Vec<u8> fails { image.Error } {
+    let pixels: Vec<u8> = []
+    for _ in 0..w * h { for v in [color.r, color.g, color.b, color.a] { pixels.push(v) } }
+    image.png_encode(image.Image { w, h, pixels: move pixels })?
+}
+
+priv const RED: Color = Color { r: 200, g: 0, b: 0, a: 255 }
+
+test "halving averages, also at odd edges" {
+    let file = image.png_encode(grid(5, 3))?
+    assert decode_picture(file, 0)?.2.len() == 15
+    let (w, h, px) = decode_picture(file, 1)?
+    assert w == 3 && h == 2 && px == [0xff000505, 0xff000519, 0xff000528, 0xff001405, 0xff001419, 0xff001428]
+    assert decode_picture(file, 2)?.2.len() == 2
+}
+
+test "transparent pixels do not bleed into their neighbours" {
+    let file = image.png_encode(image.Image { w: 2, h: 1, pixels: [255, 0, 0, 0, 0, 0, 200, 255] })?
+    assert decode_picture(file, 0)?.2 == [0, 0xffc80000]
+    assert decode_picture(file, 1)?.2 == [0x80640000]
+}
+
+priv fn sized(w: i32, h: i32) -> Box2 { Box2 { x0: 0, y0: 0, x1: w, y1: h } }
+
+test "a picture is decoded at the smallest size that is sharp" {
+    let p = Pictures { }
+    let _ = p.add("a", plain(800, 400, RED)?)?
+    let .Some(a) = p.all.get(key_of("a")) else { assert false; return }
+    assert a.level(sized(800, 400), false) == 0
+    assert a.level(sized(401, 100), false) == 0
+    assert a.level(sized(400, 200), false) == 1
+    // Covering a square needs the height, so more than half of the picture's width is outside.
+    assert a.level(sized(200, 200), false) == 1
+    assert a.level(sized(200, 100), true) == 2
+    assert a.level(sized(3000, 3000), false) == 0
+}
+
+/// A JPEG of four coloured quarters whose EXIF block has this orientation.
+priv fn quarters(turn: u8) -> Vec<u8> fails { image.Error } {
+    let pixels: Vec<u8> = []
+    for y in 0..16u32 { for x in 0..32u32 { for v in [if x < 16 { 0u8 } else { 200 }, if y < 8 { 0u8 } else { 200 }, 0, 255] { pixels.push(v) } } }
+    let file = image.jpeg_encode(image.Image { w: 32, h: 16, pixels: move pixels }, 95)?
+    let out: Vec<u8> = [0xff, 0xd8, 0xff, 0xe1, 0, 34, 'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1
+        1, 0x12, 0, 3, 0, 0, 0, 1, 0, turn, 0, 0, 0, 0, 0, 0]
+    for b in file[2..] { out.push(b) }
+    out
+}
+
+test "photos stand upright" {
+    // The corners of the file, by column and row, that end up at the top left and top right.
+    let want: [(bool, bool, bool, bool); 8] = [
+        (false, false, true, false), (true, false, false, false), (true, true, false, true), (false, true, true, true)
+        (false, false, false, true), (false, true, false, false), (true, true, true, false), (true, false, true, true)
+    ]
+    for i in 0..8u64 {
+        let p = Pictures { }
+        let file = quarters(i.to_u8() + 1)?
+        let size = p.add("a", file.clone())?
+        assert size == if i < 4 { Size { w: 32.0, h: 16.0 } } else { Size { w: 16.0, h: 32.0 } }
+        for level in 0..2u32 {
+            let (wide, high, px) = decode_picture(file, level)?
+            assert wide.to_f32() * (1 << level).to_f32() == size.w && high.to_f32() * (1 << level).to_f32() == size.h
+            let w = wide.to_u64()
+            let left = px[w + 1]
+            let right = px[w + w - 2]
+            let (lx, ly, rx, ry) = want[i]
+            assert (left & 0xff > 100) == lx && ((left >> 8) & 0xff > 100) == ly
+            assert (right & 0xff > 100) == rx && ((right >> 8) & 0xff > 100) == ry
+        }
+    }
+}
+
+test "broken files are refused or stay empty, without a trap" {
+    let file = quarters(6)?
+    for n in 0..file.len() {
+        let _ = try Picture.read(file[0..n].to_vec())
+        let _ = try decode_picture(file[0..n], 0)
+    }
+}
+
+priv fn album(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.image("red", ImageStyle { }, Style { w: .Px(40.0) })
+        if s.on { ui.icon(icons.CHECK, 24.0, Color { }) }
+    }
+}
+
+priv fn screen(px: [u32], x: u64, y: u64) -> u32 { px[y * 100 + x] }
+
+test "an image keeps its proportions and appears once its picture is there" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        let canvas = raster.Canvas.new(100.0, 100.0, 1.0)
+        let px: Vec<u32> = Vec.filled(10000, 0)
+        let f = app.frame(0.0, album, demo_on)
+        let _ = canvas.draw(app.list, app.fonts, mut px)
+        assert screen(px, 20, 5) == 0xffffffff
+        app.add_picture("red", plain(80, 20, RED)?)?
+        f = app.frame(1.0, album, demo_on)
+        assert f.changed && f.damage == Rect { w: 40.0, h: 10.0 }
+        let _ = canvas.draw(app.list, app.fonts, mut px)
+        // The background shows until the pixels are here; then only the picture's part changes.
+        assert screen(px, 39, 9) == 0xffffffff && !app.frame(1.0, album, demo_on).changed
+        assert !decode_waiting(mut canvas.shelf, app.list.pictures).is_empty()
+        app.repaint_picture(key_of("red"))
+        assert app.frame(1.0, album, demo_on).damage == Rect { w: 40.0, h: 10.0 }
+        let _ = canvas.draw(app.list, app.fonts, mut px)
+        assert screen(px, 39, 9) == 0xff0000c8 && screen(px, 40, 9) == 0xffffffff && screen(px, 39, 10) == 0xffffffff
+        // Another file under the same name takes its place.
+        app.add_picture("red", plain(20, 20, Color { r: 0, g: 9, b: 0 })?)?
+        let _ = app.frame(2.0, album, demo_on)
+        let _ = canvas.draw(app.list, app.fonts, mut px)
+        assert !decode_waiting(mut canvas.shelf, app.list.pictures).is_empty()
+        let _ = canvas.draw(app.list, app.fonts, mut px)
+        assert screen(px, 39, 39) == 0xff000900
+        app.remove_picture("red")
+        assert app.frame(3.0, album, demo_on).changed
+        let _ = canvas.draw(app.list, app.fonts, mut px)
+        assert screen(px, 20, 5) == 0xffffffff
+        assert !app.frame(4.0, album, demo_on).changed
+    }
+}
+
+test "opacity, rounded corners and clips cut a picture" {
+    let l = DisplayList { damage: Rect { w: 100.0, h: 100.0 } }
+    let _ = l.pictures.add("red", plain(8, 8, RED)?)?
+    let rect = Rect { x: 10.0, y: 10.0, w: 40.0, h: 40.0 }
+    l.cmds.push(.Clip { rect: Rect { w: 30.0, h: 100.0 } })
+    l.cmds.push(.Picture { rect, key: key_of("red"), radius: 20.0, alpha: 128, stretch: false })
+    provide { std.sys.Host } {
+        let canvas = raster.Canvas.new(100.0, 100.0, 1.0)
+        let px: Vec<u32> = Vec.filled(10000, 0)
+        let fonts = test_fonts()?
+        let _ = canvas.draw(l, fonts, mut px)
+        assert !decode_waiting(mut canvas.shelf, l.pictures).is_empty()
+        let _ = canvas.draw(l, fonts, mut px)
+        assert screen(px, 11, 11) == 0xffffffff
+        assert screen(px, 29, 30) == 0xff7f7fe3
+        assert screen(px, 30, 30) == 0xffffffff
+    }
+}
+
+test "icons change colour without a layout and are drawn in it" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { on: true }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, album, demo_on)
+        let n = node_with(app.ui.tree, icons.CHECK.path)
+        assert app.ui.tree.nodes[n.to_u64()].size == Size { w: 24.0, h: 24.0 }
+        let canvas = raster.Canvas.new(100.0, 100.0, 1.0)
+        let px: Vec<u32> = Vec.filled(10000, 0)
+        let _ = canvas.draw(app.list, app.fonts, mut px)
+        assert screen(px, 9, 17) == 0xff000000 && screen(px, 2, 2) == 0xffffffff
+    }
+}
+
+priv fn asking(s: Demo, mut ui: Ui<Say>) {
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.dialog(s.on, Theme.light(), .Swap) { mut ui =>
+            ui.image("red", ImageStyle { }, Style { w: .Px(20.0) })
+            ui.icon(icons.CHECK, 24.0, Color { })
+        }
+    }
+}
+
+test "pictures and icons fade with their dialog" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 200.0, 200.0)
+        app.add_picture("red", plain(8, 8, RED)?)?
+        let _ = app.frame(0.0, asking, demo_on)
+        app.state.on = true
+        app.refresh()
+        let _ = app.frame(16.0, asking, demo_on)
+        let _ = app.frame(60.0, asking, demo_on)
+        let seen: u64 = 0
+        for c in app.list.cmds {
+            match c {
+                .Picture { alpha, .. } => { seen += 1; assert alpha > 0 && alpha < 255 }
+                .Icon { color, .. } => { seen += 1; assert color.a > 0 && color.a < 255 }
+                _ => ()
+            }
+        }
+        assert seen == 2
+    }
+}

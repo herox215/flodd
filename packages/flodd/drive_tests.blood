@@ -1,0 +1,67 @@
+namespace flodd.embed
+
+priv fn form(s: str, mut ui: flodd.Ui<str>) {
+    ui.column(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.label("Name")
+        ui.field(s, "", flodd.TextStyle { }, flodd.Style { w: .Fill, h: .Px(30.0) }) { t => t.clone() }
+        ui.label("Clear")
+        ui.button("X", flodd.Theme.light(), "")
+    }
+}
+
+priv fn write(mut s: str, move m: str, mut _w: flodd.Work<str>) { s = m }
+
+priv fn draw(mut h: Host<str, str>) {
+    let px: [u32; 0] = []
+    let damage: [i32; 0] = []
+    let _ = h.frame(0.0, mut px, mut damage, form, write)
+}
+
+priv fn asks(kind: u32, id: u64, a: f32, b: f32, text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for n in [kind, id.to_u32(), (id >> 32).to_u32(), a.to_bits(), b.to_bits(), 0] { out.push_u32_le(n) }
+    out.push_str(text)
+    out
+}
+
+/// The number at a place of what [[Host.seen]] wrote.
+priv fn at(bytes: Vec<u8>, place: u64) -> u32 {
+    let n: u32 = 0
+    for i in 0..4u64 { n |= bytes[place * 4 + i].to_u32() << (i * 8).to_u32() }
+    n
+}
+
+test "an agent touches, types and copies in a running app, and the host's own reader hears of it all the same" {
+    provide { std.sys.Host } {
+        let h = Host.open<str, str>("", 200.0, 100.0, 2.0, std.sys.Fs.read("assets/WorkSans-Regular.ttf")?, std.sys.Fs.read("assets/WorkSans-Bold.ttf")?)?
+        draw(mut h)
+        assert h.drive(asks(TOUCH, 0, 5.0, 5.0, ""), 0.0, form, write) & USED != 0
+        draw(mut h)
+        assert h.drive(asks(TYPE, 0, 0.0, 0.0, "Grün"), 0.0, form, write) == USED
+        draw(mut h)
+        assert h.app.state == "Grün"
+
+        let seen = h.seen(USED, 1 << 16)
+        assert at(seen, 0) == USED && std.f32.from_bits(at(seen, 2)) == 200.0 && at(seen, 5) == 2
+        assert seen.len() == (9 + 2 * SENSE_WORDS) * 4 + at(seen, 6).to_u64()
+        let words: [u32; 36] = [0; 36]
+        let text: [u8; 99] = [0; 99]
+        let info: [u32; 2] = [0; 2]
+        assert h.semantics(mut words, mut text, mut info) == NEW
+
+        let _ = h.drive(asks(EVENT, KEY.to_u64(), 9.0, 0.0, ""), 0.0, form, write)
+        let bits = h.drive(asks(EVENT, KEY.to_u64(), 10.0, 0.0, ""), 0.0, form, write)
+        assert bits & COPY != 0
+        // Without room the text stays for the next try.
+        let _ = h.seen(bits, 0)
+        let copied = h.seen(bits, 1 << 16)
+        assert std.text.from_utf8_lossy(copied[copied.len() - 5..copied.len()]) == "Grün"
+        assert h.app.copied is .None
+
+        // The second entry is the button.
+        let id = at(seen, 27).to_u64() | at(seen, 28).to_u64() << 32
+        assert h.drive(asks(ACTION, id, TAP.to_f32(), 0.0, ""), 0.0, form, write) == USED
+        assert h.app.state == ""
+        assert h.drive([1, 2], 0.0, form, write) == 0
+    }
+}

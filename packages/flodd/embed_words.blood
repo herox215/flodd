@@ -1,0 +1,109 @@
+/// Words that the system draws, on the host's side. A host that can do this sends the event
+/// `SYSTEM_TEXT` once, and again after each change of the scale. A frame then answers `AGAIN` when
+/// it needs words: the host takes the orders, answers them at once and asks for the same frame again
+/// before it shows anything.
+///
+/// The number of such an order has its highest bit set, and [[Host.answer]] takes the result with
+/// the code `DONE`. Its body holds several entries, one after the other, and the answer has one for
+/// each. All numbers have four bytes, the lowest first; `f` marks an `f32` and `i` an `i32`. Lengths
+/// are physical pixels.
+///
+/// An entry is size `f`, look, first and last column `i` counted from the left end of the word, and
+/// length and bytes of the text in UTF-8. The look is a sum of `flodd.BOLD`, `BACK`, `OPEN_LEFT` and `OPEN_RIGHT`.
+///
+/// `WORDS`, measure; the columns are 0. The answer: width `f`, ink above `f` and below `f` the
+/// baseline, the number of letters, and for each letter its first byte, plus `CUT` where a line may
+/// break in front of it, and its distance `f` from where reading starts. A letter is what the caret
+/// does not stop inside of. An emoji needs none.
+///
+/// `PIECES`, draw. The answer: width, height, column `i` and row `i` of the first pixel relative to
+/// the left end of the baseline, 1 for a coloured picture or 0, and the pixels: premultiplied RGBA
+/// or one byte of coverage. Nothing may lie outside of the columns at an end that is not open.
+namespace flodd.embed
+
+pub const WORDS: u32 = 8
+pub const PIECES: u32 = 9
+
+pub const CUT: u32 = 0x80000000
+
+const WORD_ORDER: u32 = 0x80000000
+
+/// Writes the order for words that wait, like [[Host.order]].
+fn Host.word_order<S, Msg>(mut host: Host<S, Msg>, mut out: [u8]) -> u64 {
+    if host.words.is_empty() {
+        host.words = host.app.next_words()
+        host.drawing = host.words.is_empty()
+        if host.drawing { host.words = host.app.next_pieces() }
+        if host.words.is_empty() { return 0 }
+        host.word_id = (host.word_id + 1) & 0xffff
+    }
+    let body: u64 = 0
+    for o in host.words { body += 20 + o.text.len() }
+    if ORDER_HEAD + body > out.len() { return ORDER_HEAD + body }
+    let at: u64 = 0
+    for n in [if host.drawing { PIECES } else { WORDS }, WORD_ORDER | host.word_id, 0, 0, 0, body.to_u32()] { number_to(mut out, mut at, n) }
+    for o in host.words {
+        for n in [o.size.to_bits(), o.look, o.x0.to_u32(), o.x1.to_u32()] { number_to(mut out, mut at, n) }
+        chunk_to(mut out, mut at, std.bytes.of_str(o.text))
+    }
+    host.word_taken = true
+    ORDER_HEAD + body
+}
+
+/// A place in an answer. Past its end every number is 0.
+@derive(Copy)
+struct Entries { at: u64 = 0 }
+
+priv fn Entries.number(mut e: Entries, from: [u8]) -> u32 {
+    if e.at + 4 > from.len() { e.at = from.len(); return 0 }
+    let n: u32 = 0
+    for i in 0..4u64 { n = n | (from[e.at + i].to_u32() << (8 * i.to_u32())) }
+    e.at += 4
+    n
+}
+
+priv fn Entries.length(mut e: Entries, from: [u8]) -> f32 {
+    let v = std.f32.from_bits(e.number(from))
+    if v > -1.0e6 && v < 1.0e6 { v } else { 0.0 }
+}
+
+/// Takes the answer to the order `id`. An answer that is cut short leaves the rest of its words without ink.
+fn Host.words_done<S, Msg>(mut host: Host<S, Msg>, id: u32, from: [u8]) -> bool {
+    if !host.word_taken || id != WORD_ORDER | host.word_id { return false }
+    host.word_taken = false
+    let e = Entries { }
+    let words = std.mem.take(mut host.words)
+    let scale = host.app.fonts.system.scale
+    for o in words {
+        if host.drawing { host.app.take_piece(o.key, e.piece(from)); continue }
+        let w = std.f32.max(0.0, e.length(from) / scale)
+        let up = e.length(from) / scale
+        let down = e.length(from) / scale
+        let count = std.num.min(e.number(from).to_u64(), o.text.len())
+        let marks: Vec<flodd.Mark> = []
+        for _ in 0..count {
+            let first = e.number(from)
+            let x = flodd.clampf(e.length(from) / scale, 0.0, w)
+            let at = (first & (CUT - 1)).to_u64()
+            // Only places between characters, in the order of the text and starting with its first.
+            let fits = if marks.is_empty() { at == 0 } else { at > marks[marks.len() - 1].at && at < o.text.len() && o.text.is_char_boundary(at) }
+            if fits { marks.push(flodd.Mark { at, x, cut: first & CUT != 0 }) }
+        }
+        host.app.take_word(o.key, flodd.Word { w, up, down, marks: move marks })
+    }
+    if !host.drawing { host.app.took_words() }
+    true
+}
+
+priv fn Entries.piece(mut e: Entries, from: [u8]) -> flodd.Piece {
+    let w = e.number(from)
+    let h = e.number(from)
+    let dx = e.number(from).to_i32()
+    let dy = e.number(from).to_i32()
+    let colored = e.number(from) == 1
+    let size = if w > 16384 || h > 16384 { 0u64 } else { w.to_u64() * h.to_u64() * (if colored { 4u64 } else { 1u64 }) }
+    if e.at + size > from.len() { e.at = from.len(); size = 0 }
+    let bytes = from[e.at..e.at + size].to_vec()
+    e.at += size
+    if size == 0 { flodd.Piece { w: 0, h: 0, dx, dy, colored, bytes: move bytes } } else { flodd.Piece { w, h, dx, dy, colored, bytes: move bytes } }
+}

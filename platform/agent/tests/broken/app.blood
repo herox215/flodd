@@ -1,0 +1,41 @@
+/// An app with one mistake of each kind that `flodd check` finds. `tests/run.py` copies it to examples/ for a moment.
+namespace broken
+
+@derive(Copy, Eq, flodd.Keep) enum Route { Home, Detail }
+
+@derive(Eq, flodd.Keep) enum Msg { Start, Open, Back, Drop, Crash, Draft(str), Add }
+
+@derive(flodd.Keep) struct State { routes: flodd.Routes<Route> = flodd.Routes.new<Route>(.Home), rows: Vec<str> = [], draft: str = "" }
+
+fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
+    match move m {
+        .Start => { }
+        .Open => s.routes.push(.Detail)
+        .Back => { let _ = s.routes.pop() }
+        .Drop => { let _ = s.rows.try_pop() }
+        .Crash => { let row = s.rows[7].clone(); s.rows.push(row) }
+        .Draft(t) => s.draft = t
+        .Add => { s.rows.push(s.draft.clone()); s.draft = "" }
+    }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.light()
+    ui.screens(s.routes, th.page, .Back) { mut ui, route =>
+        ui.column(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: flodd.Insets.all(24.0) }) { mut ui =>
+            match route {
+                .Home => {
+                    ui.text_field(s.draft, "New item", th) { t => Msg.Draft(t.clone()) }
+                    ui.on_enter(.Add)
+                    for r in s.rows {
+                        ui.key(1)
+                        ui.row(flodd.Style { w: .Fill, h: .Px(30.0) }) { mut ui => ui.text("Item $r", flodd.TextStyle { }) }
+                    }
+                    ui.icon_button(flodd.icons.DELETE, th.muted, .Drop)
+                    ui.button("Details", th, .Open)
+                }
+                .Detail => ui.button("Crash", th, .Crash)
+            }
+        }
+    }
+}

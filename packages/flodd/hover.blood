@@ -1,0 +1,34 @@
+/// The mouse without a pressed button: what lies under it, and how the pointer looks there. A finger never gets here.
+namespace flodd
+
+@derive(Copy, Eq, Show)
+pub enum Pointer { Arrow, Hand, Text }
+
+/// The mouse is at a point, or left the window when that lies outside. Answers the pointer to show. The next frame
+/// draws what changed.
+pub fn App.hover<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, parts: Parts = Parts { }) -> Pointer {
+    let at = hit_test(app.ui, app.ui.tree.root, x, y, parts)
+    let look: Pointer = .Arrow
+    // Beside its texts, a column that selects them is no text.
+    if at != NIL && app.ui.tree.nodes[at.to_u64()].kind is .Text && app.area_of(at) != NIL { look = .Text }
+    let id: u64 = 0
+    while at != NIL {
+        let i = at.to_u64()
+        let kind = app.ui.tree.nodes[i].kind
+        if kind is .Layer { break }
+        if kind is .Text | .Field | .Area && app.ui.tree.nodes[i].selects { look = .Text }
+        if app.ui.tree.nodes[i].drags { look = .Hand }
+        if app.ui.taps[i] is .Some(_) {
+            id = app.ui.tree.nodes[i].id
+            look = .Hand
+            break
+        }
+        at = app.ui.tree.nodes[i].parent
+    }
+    if id != app.hovered {
+        app.touch_up_pixels(app.hovered)
+        app.touch_up_pixels(id)
+        app.hovered = id
+    }
+    look
+}

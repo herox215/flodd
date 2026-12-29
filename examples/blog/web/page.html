@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flodd-Blog</title>
+<meta name="claude:search" content="Demo blog in German about the first day of Flodd, a UI framework in the Flutter style written in Blood. Six short entries on its start, look, size, speed on a phone and loading time, with bars and a loading race. Drawn on one canvas in blood red with a dithered grain, with a dark mode switch.">
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #fbf6f5 }
+  #app { display: block; width: 100%; height: 100%; touch-action: pinch-zoom; outline: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
+  #input, #secret { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; resize: none; overflow: hidden; white-space: pre }
+</style>
+</head>
+<body>
+<canvas id="app" aria-label="Flodd-Blog"></canvas>
+<textarea id="input" autocomplete="off" autocapitalize="sentences" aria-label="Text input" tabindex="-1"></textarea>
+<script type="text/plain" id="vert">/*VERT*/</script>
+<script type="text/plain" id="frag">/*FRAG*/</script>
+<script type="text/plain" id="wasm">/*WASM*/</script>
+<script type="text/plain" id="regular">/*REGULAR*/</script>
+<script type="text/plain" id="bold">/*BOLD*/</script>
+<script type="module">
+/*HOST*/
+const bytes = id => Uint8Array.from(atob(document.getElementById(id).textContent.trim()), c => c.charCodeAt(0))
+const text = id => document.getElementById(id).textContent
+start({
+  wasm: bytes("wasm"), regular: bytes("regular"), bold: bytes("bold"),
+  shaders: location.hash === "#cpu" ? null : { vert: text("vert"), frag: text("frag") },
+  canvas: document.getElementById("app"), input: document.getElementById("input"),
+}).then(app => { window.flodd = app }, err => { document.body.textContent = "It could not start: " + err.message })
+</script>
+</body>
+</html>

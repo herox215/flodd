@@ -1,0 +1,675 @@
+#include "desk.h"
+#ifdef DATABASE
+#include "../database/worker.h"
+#endif
+#include <errno.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+// Kinds of orders, see packages/flodd/embed_work.blood and embed_words.blood.
+enum { FETCH = 1, TIMER, LOAD, SAVE, REMOVE, FORGET, DECODE, WORDS, PIECES, OPEN, ADDRESS, VISIT, TEXTS, SHARE, SHARE_FILE, PHOTO, NOTE, QUERY, CHANGE, PLACE, SCAN, NOW };
+
+// A line of text in logical pixels, for the arrow keys, and how long a step of the keys glides, as on the web.
+enum { LINE = 40, GLIDE = 45 };
+
+typedef struct { uint32_t id; double at; } Timer;
+
+uint64_t desk_app;
+float desk_scale;
+
+static struct {
+    float w, h, insets[4];
+    const char *address; // for the next VISIT
+    uint32_t visit;      // the one that waits for an address
+    Bytes order;
+    Timer *timers;
+    size_t timer_count, timer_room;
+    // The field as the core last told it, and whether the change came from the input method.
+    Field field;
+    Bytes text;
+    bool typing;
+    // The way that is left to scroll.
+    float rest, rest_x, rest_y, tau;
+    uint32_t rest_pad;
+    double glided;
+    float mouse_x, mouse_y;
+    bool mouse;
+    // The list for screen readers. `stale`: a frame changed it; `news`: desk_senses has not told of it.
+    Bytes senses, names;
+    uint32_t sense_count;
+    bool stale, news;
+    uint64_t ring; // the control that the keys are on, 0 for none
+    float ring_box[4];
+} desk;
+
+// Bytes
+
+static void *checked(void *memory) {
+    if (memory) return memory;
+    fputs("out of memory\n", stderr);
+    abort();
+}
+
+static void grow(Bytes *b, size_t room) {
+    if (room <= b->room) return;
+    b->room = room * 2 + 64;
+    b->at = checked(realloc(b->at, b->room));
+}
+
+void add_bytes(Bytes *b, const void *from, size_t len) {
+    grow(b, b->len + len);
+    if (len) memcpy(b->at + b->len, from, len);
+    b->len += len;
+}
+
+// All systems that this runs on keep the lowest byte first.
+void add_number(Bytes *b, uint32_t n) { add_bytes(b, &n, 4); }
+void add_length(Bytes *b, float n) { add_bytes(b, &n, 4); }
+uint32_t take_number(const uint8_t **from) { uint32_t n; memcpy(&n, *from, 4); *from += 4; return n; }
+float take_length(const uint8_t **from) { float n; memcpy(&n, *from, 4); *from += 4; return n; }
+
+uint32_t units_of(const char *text, size_t len) {
+    uint32_t n = 0;
+    for (size_t i = 0; i < len; i++) n += ((uint8_t)text[i] & 0xc0) != 0x80, n += (uint8_t)text[i] >= 0xf0;
+    return n;
+}
+
+size_t bytes_of(const char *text, size_t len, int32_t units) {
+    size_t i = 0;
+    while (i < len && units > 0) {
+        units -= (uint8_t)text[i] >= 0xf0 ? 2 : 1;
+        do i++; while (i < len && ((uint8_t)text[i] & 0xc0) == 0x80);
+    }
+    return i;
+}
+
+static void check(const char *call) {
+    if (blood_last_trap_code()) fprintf(stderr, "%s: %s\n", call, blood_last_trap_msg());
+}
+
+// Storage: a file per key in the folder of the app, the same that its program for the terminal uses
+
+static void path_of(char *path, size_t room, const char *key, size_t len) {
+    const char *home = getenv("HOME");
+    if (!home) home = ".";
+#ifdef __APPLE__
+    int at = snprintf(path, room, "%s/Library/Application Support/flodd/%s/", home, APP);
+#else
+    const char *data = getenv("XDG_DATA_HOME");
+    int at = data && *data ? snprintf(path, room, "%s/flodd/%s/", data, APP) : snprintf(path, room, "%s/.local/share/flodd/%s/", home, APP);
+#endif
+    for (size_t i = 0; i < len && (size_t)at + 6 < room; i++) {
+        uint8_t c = (uint8_t)key[i];
+        bool plain = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+        at += snprintf(path + at, room - (size_t)at, plain ? "%c" : "%%%d.", c);
+    }
+}
+
+static void make_folders(char *path) {
+    for (char *c = path + 1; *c; c++) {
+        if (*c != '/') continue;
+        *c = 0;
+        mkdir(path, 0700);
+        *c = '/';
+    }
+}
+
+static uint32_t load(const char *path, Bytes *out) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return errno == ENOENT ? MISSING : STORAGE;
+    uint8_t part[16384];
+    for (size_t n; (n = fread(part, 1, sizeof part, f)) > 0; ) add_bytes(out, part, n);
+    bool ok = !ferror(f);
+    fclose(f);
+    return ok ? DONE : STORAGE;
+}
+
+// A crash leaves the old file or the new one.
+static uint32_t save(char *path, const uint8_t *bytes, size_t len) {
+    char fresh[4096 + 8];
+    make_folders(path);
+    snprintf(fresh, sizeof fresh, "%s.new", path);
+    FILE *f = fopen(fresh, "wb");
+    if (!f) return STORAGE;
+    bool ok = fwrite(bytes, 1, len, f) == len;
+    ok = fclose(f) == 0 && ok;
+    return ok && rename(fresh, path) == 0 ? DONE : STORAGE;
+}
+
+static void keep(uint32_t kind, uint32_t id, const char *key, size_t key_len, const uint8_t *body, size_t len) {
+    char path[4096];
+    Bytes found = {0};
+    path_of(path, sizeof path, key, key_len);
+    uint32_t code = kind == LOAD ? load(path, &found) : kind == SAVE ? save(path, body, len) : remove(path) == 0 || errno == ENOENT ? DONE : STORAGE;
+    fl_answer(desk_app, id, code, NULL, 0, found.at, found.len);
+    free(found.at);
+}
+
+// Databases, in the same folder. The build defines DATABASE for an app that has one.
+
+#ifdef DATABASE
+static void ask_database(bool change, uint32_t id, uint32_t count, const char *name, size_t name_len, const uint8_t *steps, size_t steps_len, const uint8_t *body, size_t len) {
+    char path[4096 + 4];
+    path_of(path, sizeof path - 4, name, name_len);
+    make_folders(path);
+    strcat(path, ".db");
+    if (!flodd_worker_ready) {
+        flodd_worker_ready = face_soon;
+        atexit(flodd_worker_stop); // a change that was ordered happens, also when the window closes
+    }
+    flodd_worker_ask(id, path, steps, steps_len, change, count, body, len);
+}
+#endif
+
+void desk_stored(void) {
+#ifdef RELOAD
+    dev_look();
+#endif
+#ifdef DATABASE
+    uint32_t id, code;
+    size_t len;
+    while (flodd_worker_done(&id, &code, &len)) {
+        uint8_t *body = checked(malloc(len + 1));
+        flodd_worker_take(body, len);
+        desk_answer(id, code, NULL, 0, body, len);
+        free(body);
+    }
+#endif
+}
+
+// Timers
+
+static void set_alarm(void) {
+    double first = INFINITY;
+    for (size_t i = 0; i < desk.timer_count; i++) first = fmin(first, desk.timers[i].at);
+    if (first != INFINITY) face_wake(fmax(0, first - face_now()));
+}
+
+static void add_timer(uint32_t id, uint32_t ms) {
+    if (desk.timer_count == desk.timer_room) {
+        desk.timer_room = desk.timer_room * 2 + 8;
+        desk.timers = checked(realloc(desk.timers, desk.timer_room * sizeof *desk.timers));
+    }
+    desk.timers[desk.timer_count++] = (Timer){id, face_now() + ms};
+    set_alarm();
+}
+
+static bool drop_timer(uint32_t id) {
+    for (size_t i = 0; i < desk.timer_count; i++) {
+        if (desk.timers[i].id != id) continue;
+        memmove(desk.timers + i, desk.timers + i + 1, (--desk.timer_count - i) * sizeof *desk.timers);
+        return true;
+    }
+    return false;
+}
+
+void desk_wake(void) {
+    // The earliest first. An answer can add and stop others.
+    for (;;) {
+        Timer ripe = {0, face_now()};
+        for (size_t i = 0; i < desk.timer_count; i++) if (desk.timers[i].at <= ripe.at) ripe = desk.timers[i];
+        if (!ripe.id) break;
+        drop_timer(ripe.id);
+        desk_answer(ripe.id, DONE, NULL, 0, NULL, 0);
+    }
+    set_alarm();
+}
+
+// Orders
+
+// Links leave the app only for the browser, mail and telephone.
+static bool may_open(const char *url) {
+    static const char *const kinds[] = {"https://", "http://", "mailto:", "tel:"};
+    for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) if (strncasecmp(url, kinds[i], strlen(kinds[i])) == 0) return true;
+    return false;
+}
+
+static void words(uint32_t kind, uint32_t id, const uint8_t *at, size_t len) {
+    Bytes out = {0};
+    for (const uint8_t *end = at + len; at < end; ) {
+        float size = take_length(&at);
+        uint32_t look = take_number(&at);
+        int32_t left = (int32_t)take_number(&at), right = (int32_t)take_number(&at);
+        size_t n = take_number(&at);
+        if (kind == WORDS) face_measure(&out, size, look, (const char *)at, n);
+        else face_draw_word(&out, size, look, (const char *)at, n, left, right);
+        at += n;
+    }
+    fl_answer(desk_app, id, DONE, NULL, 0, out.at, out.len);
+    free(out.at);
+}
+
+static void decode(uint32_t id, const uint8_t *size) {
+    uint32_t w = take_number(&size), h = take_number(&size);
+    size_t len = fl_file(desk_app, id, NULL, 0);
+    uint8_t *file = checked(malloc(len + 1));
+    fl_file(desk_app, id, file, len);
+    face_decode(id, w, h, file, len);
+}
+
+void desk_visit(const char *address) {
+    uint32_t id = desk.visit;
+    desk.visit = 0;
+    if (id) desk_answer(id, DONE, NULL, 0, address, strlen(address));
+    else desk.address = checked(strdup(address));
+}
+
+#ifdef DEVICE
+// Cuts a line off, so that the string ends with it.
+static char *line(char **rest) {
+    char *from = *rest, *end = strchr(from, '\n');
+    *rest = end ? end + 1 : from + strlen(from);
+    if (end) *end = 0;
+    return from;
+}
+
+// When a notification comes: nothing for now, milliseconds from now, or a day and a time here.
+static double time_of(const char *when) {
+    int n[5];
+    int count = sscanf(when, "%d %d %d %d %d", &n[0], &n[1], &n[2], &n[3], &n[4]);
+    if (count == 5) return (double)mktime(&(struct tm){.tm_year = n[0] - 1900, .tm_mon = n[1] - 1, .tm_mday = n[2], .tm_hour = n[3], .tm_min = n[4], .tm_isdst = -1});
+    struct timespec now;
+    timespec_get(&now, TIME_UTC);
+    return *when ? (double)now.tv_sec + (double)now.tv_nsec / 1e9 + strtod(when, NULL) / 1000 : 0;
+}
+
+static void device(uint32_t kind, uint32_t id, uint32_t ms, const char *name, char *head, const uint8_t *body, size_t len) {
+    if (kind == SHARE_FILE) { face_share_file(id, name, head, body, len); return; }
+    if (kind == PHOTO) { face_photo(id, ms == 0); return; }
+    const char *first = line(&head), *second = line(&head);
+    if (kind == SHARE) { face_share(id, first, second, head); return; }
+    const char *title = line(&head);
+    if (*title) face_note(id, first, time_of(second), title, head, name);
+    else face_withdraw(first);
+}
+#endif
+
+static bool take_order(void) {
+    size_t len;
+    while ((len = fl_work(desk_app, desk.order.at, desk.order.room)) > desk.order.room) grow(&desk.order, len);
+    if (!len) return false;
+    const uint8_t *at = desk.order.at;
+    uint32_t kind = take_number(&at), id = take_number(&at), ms = take_number(&at);
+    // Name, head and body. The first two become strings of C: what follows them is already read.
+    char *part[3];
+    size_t size[3];
+    for (int i = 0; i < 3; i++) { size[i] = take_number(&at); part[i] = (char *)at; at += size[i]; }
+    // An order can lead to the next one, so this one gets its own copy.
+    char *name = checked(malloc(len + 3)), *head = name + size[0] + 1, *body = head + size[1] + 1;
+    memcpy(name, part[0], size[0]); name[size[0]] = 0;
+    memcpy(head, part[1], size[1]); head[size[1]] = 0;
+    memcpy(body, part[2], size[2]);
+    switch (kind) {
+    case FETCH:
+        // A GET with a body is refused everywhere, because a browser refuses it.
+        if ((strncasecmp(name, "https://", 8) && strncasecmp(name, "http://", 7)) || (size[2] && (!strncmp(head, "GET", 3) || !strncmp(head, "HEAD", 4))))
+            fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0);
+        else face_fetch(id, ms, name, head, (uint8_t *)body, size[2]);
+        break;
+    case TIMER: add_timer(id, ms); break;
+    case LOAD: case SAVE: case REMOVE: keep(kind, id, name, size[0], (uint8_t *)body, size[2]); break;
+    case FORGET: if (id == desk.visit) desk.visit = 0; else if (!drop_timer(id)) face_hang_up(id); break;
+    case DECODE: decode(id, (uint8_t *)body); break;
+    case WORDS: case PIECES: words(kind, id, (uint8_t *)body, size[2]); break;
+    case OPEN: if (may_open(name)) face_open(name); break;
+    case ADDRESS: dev_title(*head ? head : TITLE); break;
+    case VISIT:
+        if (desk.address) fl_answer(desk_app, id, DONE, NULL, 0, (const uint8_t *)desk.address, strlen(desk.address));
+        else desk.visit = id;
+        desk.address = NULL;
+        break;
+#ifdef DEVICE
+    case SHARE: case SHARE_FILE: case PHOTO: case NOTE: device(kind, id, ms, name, head, (uint8_t *)body, size[2]); break;
+#endif
+#ifdef DATABASE
+    case QUERY: case CHANGE: ask_database(kind == CHANGE, id, ms, name, size[0], (uint8_t *)head, size[1], (uint8_t *)body, size[2]); break;
+#endif
+    case NOW: {
+        time_t seconds = time(NULL);
+        struct tm now;
+        char text[64];
+        localtime_r(&seconds, &now);
+        int length = snprintf(text, sizeof text, "%d %d %d %d %d", now.tm_year + 1900, now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min);
+        fl_answer(desk_app, id, DONE, NULL, 0, (const uint8_t *)text, (size_t)length);
+        break;
+    }
+    case PLACE: case SCAN: fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0); break; // not here yet
+    default: break;
+    }
+    free(name);
+    return true;
+}
+
+void desk_work(void) {
+    while (take_order()) {}
+    check("fl_work");
+}
+
+void desk_answer(uint32_t id, uint32_t code, const void *head, size_t head_len, const void *body, size_t body_len) {
+    fl_answer(desk_app, id, code, head, head_len, body, body_len);
+    check("fl_answer");
+    desk_work();
+    face_ask();
+}
+
+void desk_pixels(uint32_t id, const uint32_t *pixels, size_t count) {
+    fl_pixels(desk_app, id, pixels, count);
+    check("fl_pixels");
+    desk_work();
+    face_ask();
+}
+
+// The field
+
+const Field *desk_field(void) { return &desk.field; }
+
+// Reads the field again and tells the window what became different.
+static void look_at_field(void) {
+    int32_t at[FL_FIELD] = {0};
+    size_t len;
+    while ((len = fl_field(desk_app, desk.text.at, desk.text.room, at, FL_FIELD)) > desk.text.room) grow(&desk.text, len);
+    check("fl_field");
+    Field old = desk.field;
+    desk.field = (Field){(const char *)desk.text.at, len, at[0], at[1], at[2], at[3], at[4], at[5], at[6], at[7], at[8], at[9]};
+    bool other = old.id != at[7] || old.purpose != at[9];
+    if (!desk.typing && (other || old.len != len || old.anchor != at[0] || old.caret != at[1] || old.from != at[2] || old.to != at[3])) face_field(other);
+}
+
+static void edit(const char *text, size_t len, int32_t from, int32_t to, int32_t anchor, int32_t caret, bool preview) {
+    const Field *f = &desk.field;
+    if (!f->id) return;
+    if (from < 0) {
+        bool open = f->from != f->to;
+        from = open ? f->from : f->anchor < f->caret ? f->anchor : f->caret;
+        to = open ? f->to : f->anchor < f->caret ? f->caret : f->anchor;
+    }
+    int32_t n = (int32_t)units_of(text, len);
+    bool open = preview && n;
+    int32_t at[FL_EDIT] = {from, to, from + anchor, from + caret, open ? from : 0, open ? from + n : 0, f->id};
+    desk.typing = true;
+    fl_edit(desk_app, (const uint8_t *)text, len, at, FL_EDIT);
+    check("fl_edit");
+    desk_work();
+    look_at_field();
+    desk.typing = false;
+    face_ask();
+}
+
+void desk_type(const char *text, size_t len, int32_t from, int32_t to) {
+    int32_t n = (int32_t)units_of(text, len);
+    edit(text, len, from, to, n, n, false);
+}
+
+void desk_preview(const char *text, size_t len, int32_t anchor, int32_t caret, int32_t from, int32_t to) { edit(text, len, from, to, anchor, caret, true); }
+
+void desk_paste(const char *text, size_t len) {
+    fl_text(desk_app, (const uint8_t *)text, len);
+    check("fl_text");
+    desk_work();
+    look_at_field();
+    face_ask();
+}
+
+static uint32_t after(uint32_t bits) {
+    check("fl_event");
+    if (bits & FL_COPY) {
+        Bytes text = {0};
+        while ((text.len = fl_copied(desk_app, text.at, text.room)) > text.room) grow(&text, text.len);
+        face_copy((const char *)text.at, text.len);
+        free(text.at);
+    }
+    desk_work();
+    look_at_field();
+    face_ask();
+    if (bits & FL_PASTE) face_paste();
+    return bits;
+}
+
+static uint32_t event(uint32_t kind, uint32_t id, float a, float b, float c) { return after(fl_event(desk_app, kind, id, a, b, c, face_now())); }
+
+// What a screen reader is told, which also is where the keys can go
+
+static void read_senses(void) {
+    if (!desk.stale) return;
+    desk.stale = false;
+    uint32_t info[2] = {0};
+    for (;;) {
+        uint32_t answer = fl_semantics(desk_app, (uint32_t *)(void *)desk.senses.at, desk.senses.room / 4, desk.names.at, desk.names.room, info, 2);
+        check("fl_semantics");
+        if (answer == 0) return;
+        if (answer == 1) break;
+        grow(&desk.senses, info[0] * sizeof(Sense));
+        grow(&desk.names, info[1]);
+    }
+    desk.sense_count = info[0];
+    desk.news = true;
+}
+
+static const Sense *senses(void) { return (const Sense *)(const void *)desk.senses.at; }
+
+bool desk_senses(const Sense **list, uint32_t *count, const char **text) {
+    read_senses();
+    bool news = desk.news;
+    desk.news = false;
+    *list = senses();
+    *count = desk.sense_count;
+    *text = (const char *)desk.names.at;
+    return news;
+}
+
+static uint64_t id_of(const Sense *s) { return (uint64_t)s->id[1] << 32 | s->id[0]; }
+
+void desk_act(const Sense *s, uint32_t kind, float value) { after(fl_action(desk_app, id_of(s), kind, value)); }
+
+// The ring around the control that the keys are on
+
+static bool is_control(const Sense *s) { return s->flags & TAPS || s->role == ROLE_FIELD || s->role == ROLE_SLIDER; }
+
+static const Sense *find(uint64_t id) {
+    for (uint32_t i = 0; id && i < desk.sense_count; i++) if (id_of(&senses()[i]) == id) return &senses()[i];
+    return NULL;
+}
+
+// Its control may have moved or be gone. Gone for a moment, its place still counts.
+static void show_ring(void) {
+    if (desk.ring) read_senses();
+    const Sense *s = find(desk.ring);
+    float box[4] = {0};
+    if (s && !(s->flags & IS_AWAY)) memcpy(box, &s->x, sizeof box);
+    if (!memcmp(box, desk.ring_box, sizeof box)) return;
+    memcpy(desk.ring_box, box, sizeof box);
+    face_ring(box[0], box[1], box[2], box[3]);
+}
+
+uint64_t desk_ring(void) { return desk.ring; }
+
+static void set_ring(uint64_t id) {
+    desk.ring = id;
+    show_ring();
+}
+
+// Tab: the next control in reading order.
+static void step(bool back) {
+    read_senses();
+    uint32_t n = desk.sense_count, at = back ? 0 : n - 1;
+    for (uint32_t i = 0; i < n; i++) {
+        const Sense *s = &senses()[i];
+        if (desk.field.id ? s->role == ROLE_FIELD && s->flags & IS_FOCUSED : desk.ring && id_of(s) == desk.ring) at = i;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        at = (at + (back ? n - 1 : 1)) % n;
+        if (is_control(&senses()[at])) break;
+    }
+    if (!n || !is_control(&senses()[at])) return;
+    Sense next = senses()[at];
+    desk_act(&next, ACT_SHOW, 0);
+    if (next.role == ROLE_FIELD) {
+        set_ring(0);
+        desk_act(&next, ACT_FOCUS, 0);
+    } else {
+        if (desk.field.id) event(FL_KEY, 0, KEY_ESCAPE, 0, 0); // the field gives up the focus
+        set_ring(id_of(&next));
+    }
+}
+
+// Scrolling
+
+static void glide(uint32_t pad, float x, float y, float way, float tau) {
+    if (!desk.rest) desk.glided = face_now();
+    desk.rest += way;
+    desk.rest_x = x;
+    desk.rest_y = y;
+    desk.tau = tau;
+    desk.rest_pad = pad;
+    face_ask();
+}
+
+static void glide_on(double now) {
+    if (!desk.rest) return;
+    float part = fabsf(desk.rest) < 1 ? desk.rest : desk.rest * (1 - expf((float)fmin(0, desk.glided - now) / desk.tau));
+    desk.rest -= part;
+    desk.glided = now;
+    fl_event(desk_app, FL_WHEEL, desk.rest_pad, desk.rest_x, desk.rest_y, part, now);
+}
+
+void desk_wheel(bool side, uint32_t pad, float x, float y, float way, float ms) {
+    if (ms && !side) { glide(pad, x, y, way, ms); return; }
+    desk.rest = 0;
+    event(FL_WHEEL, side | pad, x, y, way);
+}
+
+void desk_zoom(float x, float y, float way) { event(FL_WHEEL, 2, x, y, way); }
+
+// The keys scroll what the ring is in, or else the largest region.
+static void scroll(float way) {
+    read_senses();
+    float x = desk.w / 2, y = desk.h / 2, most = 0;
+    const Sense *on = find(desk.ring);
+    float at_x = on ? on->x + on->w / 2 : -1, at_y = on ? on->y + on->h / 2 : -1;
+    for (uint32_t i = 0; i < desk.sense_count; i++) {
+        const Sense *s = &senses()[i];
+        if ((s->role != ROLE_SCROLL && s->role != ROLE_LIST) || s->flags & IS_AWAY) continue;
+        if (at_x >= s->x && at_x < s->x + s->w && at_y >= s->y && at_y < s->y + s->h) { x = at_x; y = at_y; break; }
+        if (s->w * s->h > most) { most = s->w * s->h; x = s->x + s->w / 2; y = s->y + s->h / 2; }
+    }
+    if (fabsf(way) >= 1e6f) desk_wheel(false, 0, x, y, way, 0);
+    else glide(0, x, y, way, GLIDE);
+}
+
+// Events
+
+void desk_key(int key, bool shift) {
+    bool typing = desk.field.id != 0;
+    if (key == KEY_TAB) { step(shift); return; }
+    if (key == KEY_ESCAPE) {
+        if (!(event(FL_KEY, 0, KEY_ESCAPE, 0, 0) & FL_USED) && !(event(FL_KEY, 0, KEY_BACK, 0, 0) & FL_USED)) set_ring(0);
+        return;
+    }
+    float page = desk.h * 0.9f;
+    if (key == KEY_PAGE_UP || key == KEY_PAGE_DOWN) { scroll(key == KEY_PAGE_UP ? -page : page); return; }
+    if (!typing) {
+        read_senses();
+        const Sense *on = find(desk.ring);
+        if (key == KEY_ENTER || key == KEY_SPACE) {
+            if (on && on->flags & TAPS) desk_act(&(Sense){.id = {on->id[0], on->id[1]}}, ACT_TAP, 0);
+            else if (key == KEY_SPACE) scroll(shift ? -page : page);
+            return;
+        }
+        if (on && on->role == ROLE_SLIDER && (key == KEY_LEFT || key == KEY_RIGHT)) {
+            desk_act(&(Sense){.id = {on->id[0], on->id[1]}}, ACT_SET, on->value + (key == KEY_LEFT ? -0.05f : 0.05f));
+            return;
+        }
+        // With Shift they change what is selected in a text that nobody types into.
+        if (!shift && (key == KEY_UP || key == KEY_DOWN)) { scroll(key == KEY_UP ? -LINE : LINE); return; }
+        if (!shift && (key == KEY_HOME || key == KEY_TOP)) { scroll(-1e7f); return; }
+        if (!shift && (key == KEY_END || key == KEY_BOTTOM)) { scroll(1e7f); return; }
+    }
+    if (key < KEY_TAB) event(FL_KEY, 0, (float)key, shift, 0);
+}
+
+void desk_erase(int key) {
+    if (!desk.field.id) return;
+    if (desk.field.anchor == desk.field.caret) desk_key(key, true);
+    if (desk.field.anchor != desk.field.caret) desk_key(KEY_BACKSPACE, false);
+}
+
+void desk_pointer(uint32_t kind, uint32_t id, float x, float y, bool mouse) {
+    desk.mouse = false;
+    if (kind == FL_DOWN) { desk.rest = 0; set_ring(0); }
+    if (kind == FL_MOVE) {
+        // Nothing it does changes the field but the selection, which the next frame tells.
+        fl_event(desk_app, kind, id, x, y, mouse, face_now());
+        check("fl_event");
+        desk_work();
+        face_ask();
+    } else event(kind, id, x, y, mouse);
+}
+
+void desk_hover(float x, float y) {
+    desk.mouse = x >= 0;
+    desk.mouse_x = x;
+    desk.mouse_y = y;
+    uint32_t bits = fl_event(desk_app, FL_HOVER, 0, x, y, 0, face_now());
+    if (bits & FL_USED) face_ask();
+    face_look(bits & (FL_HAND | FL_BEAM));
+}
+
+uint32_t desk_frame(double now, uint32_t *pixels, size_t count, int32_t damage[4]) {
+    glide_on(now);
+    uint32_t bits = FL_AGAIN;
+    // Words come in a few rounds: measured, then drawn, and once more for rows that came into view.
+    for (int round = 0; bits & FL_AGAIN && round < 8; round++) {
+        bits = fl_frame(desk_app, now, pixels, count, damage, damage ? 4 : 0);
+        check("fl_frame");
+        desk_work();
+    }
+    if (bits & (FL_CHANGED | FL_REWORDED)) { desk.stale = true; show_ring(); }
+    if (bits & FL_EDITED) look_at_field();
+    // What lies under the mouse also changes when the page moves.
+    if (desk.mouse && bits & FL_CHANGED) desk_hover(desk.mouse_x, desk.mouse_y);
+    if (bits & (FL_ANIMATING | FL_AGAIN) || desk.rest) face_ask();
+    return bits;
+}
+
+void desk_resize(float w, float h, float scale) {
+    if (w == desk.w && h == desk.h && scale == desk_scale) return;
+    bool dense = scale != desk_scale;
+    desk.w = w;
+    desk.h = h;
+    desk_scale = scale;
+    if (dense) event(FL_SYSTEM_TEXT, 0, scale, 0, 0);
+    event(FL_RESIZE, 0, w, h, scale);
+}
+
+void desk_insets(float left, float top, float right, float bottom) {
+    float now[4] = {left, top, right, bottom};
+    if (!memcmp(now, desk.insets, sizeof now)) return;
+    memcpy(desk.insets, now, sizeof now);
+    event(FL_INSETS_START, 0, left, top, 0);
+    event(FL_INSETS_END, 0, right, bottom, 0);
+}
+
+void desk_around(int32_t accent, bool glass) { event(FL_AROUND, FL_MOUSE | (glass ? FL_GLASS : 0), (float)accent, 0, 0); }
+
+bool desk_open(float w, float h, float scale, const char *address) {
+    const DeskFile *f = desk_files;
+    desk_app = fl_open(w, h, scale, f[0].from, (size_t)(f[0].to - f[0].from), f[1].from, (size_t)(f[1].to - f[1].from));
+    check("fl_open");
+    if (!desk_app) return false;
+    desk.w = w;
+    desk.h = h;
+    desk_scale = scale;
+    desk.address = address;
+    for (f += 2; f->name; f++) fl_picture(desk_app, (const uint8_t *)f->name, strlen(f->name), f->from, (size_t)(f->to - f->from));
+    event(FL_SYSTEM_TEXT, 0, scale, 0, 0);
+#ifdef RELOAD
+    dev_start();
+#endif
+    return true;
+}

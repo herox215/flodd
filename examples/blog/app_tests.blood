@@ -1,0 +1,49 @@
+namespace blog
+
+priv fn open_blog() -> flodd.App<State, Msg> needs { std.sys.Fs } fails { std.sys.IoError, flodd.BadFont } {
+    let fonts = flodd.Fonts {
+        regular: flodd.Font.parse(std.sys.Fs.read("assets/WorkSans-Regular.ttf")?)?
+        bold: flodd.Font.parse(std.sys.Fs.read("assets/WorkSans-Bold.ttf")?)?
+    }
+    flodd.App.new<State, Msg>(State { }, move fonts, 390.0, 780.0)
+}
+
+test "every entry can be opened by its address and drawn, and names all its controls" {
+    provide { std.sys.Host } {
+        for i in 0..POSTS.len() {
+            let app = open_blog()?
+            app.state.go(POSTS[i].slug)
+            assert app.state.routes.top() == Route.Post(i)
+            let _ = app.frame(0.0, view, on)
+            let list = flodd.Semantics { }
+            app.semantics(mut list)
+            assert list.items.len() > 4 && list.unnamed == 0
+        }
+    }
+}
+
+test "an unknown address changes nothing" {
+    let s = State { }
+    s.go("nirgends")
+    assert s.routes.len() == 1
+}
+
+test "a loading bar moves at one speed" {
+    // Half of the time is over: the curve of `ui.animate` is at 7/8 then.
+    assert std.f32.abs(steady(0.875) - 0.5) < 0.001 && steady(0.0) == 0.0 && steady(1.0) == 1.0
+}
+
+test "nothing is larger than its box on narrow and wide windows" {
+    provide { std.sys.Host } {
+        for w in [320.0f32, 390.0, 1000.0] {
+            for i in 0..POSTS.len() + 1 {
+                let app = open_blog()?
+                let _ = app.event(.Resize { w, h: 9000.0 }, view, on)
+                if i > 0 { app.state.go(POSTS[i - 1].slug) }
+                for t in 0..20u64 { let _ = app.frame(t.to_f64() * 100.0, view, on) }
+                for o in app.overflows() { dbg("$w ${o.say()}") }
+                assert app.overflows().is_empty()
+            }
+        }
+    }
+}

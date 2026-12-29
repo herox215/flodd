@@ -1,0 +1,66 @@
+/// How a widget is sized, arranged and decorated. Padding, alignment, size and decoration are
+/// fields of one node, where Flutter spends one element and one render object on each.
+namespace flodd
+
+@derive(Copy, Eq, Show)
+pub enum Dim {
+    /// As small as the content allows.
+    Hug
+    /// All the space the parent offers. Along a row or column this shares the free space.
+    Fill
+    Px(f32)
+    /// This much, or more when the content needs it. The height for a box with text in it.
+    /// `Fill` inside takes all the space there is, as in `Hug`.
+    Least(f32)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Align { Start, Center, End, Stretch }
+
+@derive(Copy, Eq, Show)
+pub enum Justify { Start, Center, End, Between }
+
+@derive(Copy, Eq, Show)
+pub struct Style {
+    w: Dim = .Hug
+    h: Dim = .Hug
+    pad: Insets = Insets { }
+    gap: f32 = 0.0
+    /// Placement along the main axis; the horizontal axis of a stack. It starts on the right in a layout from right to left.
+    main: Justify = .Start
+    /// Placement across the main axis; the vertical axis of a stack.
+    cross: Align = .Start
+    /// Share of the free space in the parent row or column.
+    grow: f32 = 0.0
+    bg: Color = CLEAR
+    /// Darkens the background towards the lower edge in a fine pixel pattern. Its opacity is the strength.
+    grain: Color = CLEAR
+    radius: f32 = 0.0
+    border: f32 = 0.0
+    border_color: Color = CLEAR
+}
+
+/// True when `a` and `b` can differ only in pixels, so the change needs no layout.
+pub fn Style.same_layout(a: Style, b: Style) -> bool {
+    a.w == b.w && a.h == b.h && a.pad == b.pad && a.gap == b.gap && a.main == b.main && a.cross == b.cross
+        && a.grow == b.grow
+}
+
+@derive(Copy, Eq, Show)
+pub struct TextStyle {
+    size: f32 = 16.0
+    color: Color = Color { r: 0, g: 0, b: 0, a: 255 }
+    bold: bool = false
+    wrap: bool = true
+    /// Places the lines in a box that is wider than they are. The start is on the right for a paragraph that reads from
+    /// right to left, and for all in such a layout.
+    align: Align = .Start
+    /// Space added to each line, half above and half below its letters. Long texts read easier with about
+    /// a third of `size`.
+    lead: f32 = 0.0
+    /// Most lines to show, and an ellipsis for the rest. 0 shows all. It needs `wrap`, also for a
+    /// single line. "Select all" copies the hidden rest too.
+    lines: u32 = 0
+    /// Colour of selected text and its handles.
+    mark: Color = Color { r: 47, g: 111, b: 214, a: 255 }
+}

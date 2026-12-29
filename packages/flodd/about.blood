@@ -1,0 +1,69 @@
+/// What a page of a website is about, for search engines and assistants: a block of JSON-LD in the words of schema.org.
+/// An app that wants it has a file `about.blood` with
+///
+///     pub fn about(s: State) -> flodd.about.Page { .Article(flodd.about.Article { published: "2026-12-28" }) }
+///
+/// The build of the website asks it once for each page, see `platform/first`, and adds the title, description, language and
+/// address. No app calls it, so none carries any of this.
+namespace flodd.about
+
+/// Dates and times are ISO 8601: `2026-12-28`, or `2026-12-28T19:30+01:00` with the distance to UTC.
+/// An `image` is a full URL. What is empty is left out.
+pub enum Page {
+    /// Any other page.
+    Plain
+    Article(Article)
+    Product(Product)
+    Event(Event)
+    /// Anything else of schema.org as JSON, such as `{"@type": "Recipe", "cookTime": "PT20M"}`. An object gets what it does not
+    /// say itself, such as its name. An array stays as it is.
+    Own(str)
+}
+
+/// An article, a piece of news or an entry of a blog. `author` is a person.
+pub struct Article { published: str = "", changed: str = "", author: str = "", image: str = "" }
+
+/// Something for sale. `price` has a point and no currency, `12.90`, and `currency` is a code such as `EUR`.
+pub struct Product { price: str, currency: str, available: bool = true, brand: str = "", image: str = "" }
+
+/// Something at a place, such as a concert.
+pub struct Event { start: str, end: str = "", place: str, address: str, image: str = "" }
+
+/// The JSON for `p`, without what the build adds.
+pub fn json(p: Page) -> str {
+    match p {
+        .Plain => object("WebPage", [])
+        .Article(a) => object("Article", [
+            text("datePublished", a.published), text("dateModified", a.changed), text("image", a.image)
+            part("author", "Person", a.author, [text("name", a.author)])
+        ])
+        .Product(o) => object("Product", [
+            text("image", o.image), part("brand", "Brand", o.brand, [text("name", o.brand)])
+            part("offers", "Offer", o.price, [
+                text("price", o.price), text("priceCurrency", o.currency)
+                text("availability", if o.available { "https://schema.org/InStock" } else { "https://schema.org/OutOfStock" })
+            ])
+        ])
+        .Event(e) => object("Event", [
+            text("startDate", e.start), text("endDate", e.end), text("image", e.image)
+            part("location", "Place", e.place, [text("name", e.place), text("address", e.address)])
+        ])
+        .Own(json) => json.clone()
+    }
+}
+
+priv fn object(kind: str, fields: [str]) -> str {
+    let out = "{\"@type\":\"$kind\""
+    for f in fields { if !f.is_empty() { out.push(",$f") } }
+    out.push("}")
+    out
+}
+
+priv fn text(name: str, value: str) -> str {
+    if value.is_empty() { "" } else { "\"$name\":${std.json.encode(value)}" }
+}
+
+/// An object as a field, if `needs` says something.
+priv fn part(name: str, kind: str, needs: str, fields: [str]) -> str {
+    if needs.is_empty() { "" } else { "\"$name\":${object(kind, fields)}" }
+}

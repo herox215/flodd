@@ -1,0 +1,10 @@
+What a use of packages/flodd/device.blood adds to the manifest: its names, a bar and one element. build.sh puts in only what the app needs.
+note | <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+place exact | <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+exact | <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+scan | <uses-permission android:name="android.permission.CAMERA" />
+scan | <uses-feature android:name="android.hardware.camera" android:required="false" />
+place exact | <uses-feature android:name="android.hardware.location" android:required="false" />
+reminder | <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+file photo | <provider android:name="dev.flodd.Files" android:authorities="APP.files" android:exported="false" android:grantUriPermissions="true" />
+reminder | <receiver android:name="dev.flodd.Notes" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter></receiver>

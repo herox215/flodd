@@ -1,0 +1,69 @@
+namespace flodd.embed
+
+priv fn show(s: str, mut ui: flodd.Ui<str>) {
+    ui.column(flodd.Style { w: .Fill, h: .Fill, bg: flodd.Color { r: 255, g: 255, b: 255 } }) { mut ui =>
+        ui.image("p", flodd.ImageStyle { }, flodd.Style { w: .Px(4.0), h: .Px(4.0) })
+    }
+}
+
+priv fn grey(v: u8) -> Vec<u8> {
+    let pixels: Vec<u8> = []
+    for _ in 0..16u64 { for c in [v, v, v, 255] { pixels.push(c) } }
+    match move try image.png_encode(image.Image { w: 4, h: 4, pixels: move pixels }) { .Ok(file) => move file, .Err(_) => [] }
+}
+
+/// A message adds a grey picture, darker for a longer one; an empty message removes it.
+priv fn take(mut s: str, move m: str, mut w: flodd.Work<str>) {
+    if m == "" { w.remove_picture("p"); return }
+    s = match move try w.add_picture("p", grey(255 - m.len().to_u8())) {
+        .Ok(size) => "${size.w}"
+        .Err(_) => "bad"
+    }
+}
+
+/// The next order as its eight numbers; all 0 without one.
+priv fn decode_order(mut h: Host<str, str>) -> Vec<u32> {
+    let wire: [u8; 64] = [0; 64]
+    let len = h.order(mut wire)
+    let out: Vec<u32> = []
+    for i in 0..8u64 { out.push(if len == 0 { 0 } else { wire[i * 4].to_u32() | (wire[i * 4 + 1].to_u32() << 8) }) }
+    out
+}
+
+test "a picture that the app adds is ordered, decoded and drawn" {
+    provide { std.sys.Host } {
+        let h = Host.open<str, str>("", 8.0, 8.0, 1.0, std.sys.Fs.read("assets/WorkSans-Regular.ttf")?, std.sys.Fs.read("assets/WorkSans-Bold.ttf")?)?
+        let px: [u32; 64] = [0; 64]
+        let damage: [i32; 4] = [0; 4]
+        h.app.send("x", take)
+        assert h.app.state == "4.0"
+        let _ = h.frame(0.0, mut px, mut damage, show, take)
+        assert px[0] == 0xffffffff
+        // Too little room leaves the order where it is.
+        let none: [u8; 0] = []
+        assert h.order(mut none) == 32
+        let o = decode_order(mut h)
+        assert o == [DECODE, 1, 0, 0, 0, 8, 4, 4] && h.order(mut none) == 0
+        let file: Vec<u8> = Vec.filled(h.picture_file(1, mut none), 0)
+        assert h.picture_file(1, mut file) == file.len() && h.picture_file(2, mut file) == 0
+        let got: [u32; 16] = [0; 16]
+        assert flodd.decode_into(file, 0, mut got) && !flodd.decode_into(file, 1, mut got)
+        assert h.frame(1.0, mut px, mut damage, show, take) & CHANGED == 0
+        assert h.picture_pixels(1, got) && !h.picture_pixels(1, got)
+        assert h.frame(2.0, mut px, mut damage, show, take) & CHANGED != 0
+        assert damage == [0, 0, 4, 4] && px[0] == 0xfffefefe && px[4] == 0xffffffff
+        // Pixels of a picture that was replaced meanwhile are never drawn.
+        h.app.send("xx", take)
+        let _ = h.frame(3.0, mut px, mut damage, show, take)
+        assert px[0] == 0xffffffff && decode_order(mut h)[1] == 2
+        h.app.send("xxx", take)
+        assert h.picture_file(2, mut file) == 0 && !h.picture_pixels(2, [])
+        let _ = h.frame(4.0, mut px, mut damage, show, take)
+        assert h.decode_waiting()
+        let _ = h.frame(5.0, mut px, mut damage, show, take)
+        assert px[0] != 0xffffffff
+        h.app.send("", take)
+        let _ = h.frame(6.0, mut px, mut damage, show, take)
+        assert px[0] == 0xffffffff && !h.decode_waiting()
+    }
+}

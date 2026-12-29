@@ -1,0 +1,91 @@
+/// `blood run tasks.main -- FONT BOLD OUT_DIR PICTURE_DIR` plays a short session and writes a PNG per step.
+namespace tasks
+
+priv struct Session { host: flodd.embed.Host<State, Msg>, px: Vec<u32>, now: f64 = 0.0 }
+
+priv fn Session.send(mut s: Session, kind: u32, a: f32, b: f32, c: f32) {
+    let _ = s.host.event(kind, 0, a, b, c, s.now, view, on, PARTS)
+}
+
+priv fn Session.tap(mut s: Session, x: f32, y: f32) {
+    s.send(flodd.embed.DOWN, x, y, 0.0)
+    s.send(flodd.embed.UP, x, y, 0.0)
+}
+
+/// One frame now and one after `ms`, to catch something on its way.
+priv fn Session.step(mut s: Session, ms: f64) {
+    let damage: [i32; 4] = [0, 0, 0, 0]
+    let _ = s.host.frame(s.now, mut s.px, mut damage, view, on, PARTS)
+    s.now += ms
+    let _ = s.host.frame(s.now, mut s.px, mut damage, view, on, PARTS)
+}
+
+/// Runs frames until nothing moves.
+priv fn Session.rest(mut s: Session) {
+    let damage: [i32; 4] = [0, 0, 0, 0]
+    for _ in 0..600u64 {
+        let bits = s.host.frame(s.now, mut s.px, mut damage, view, on, PARTS)
+        s.now += 16.0
+        if !s.host.decode_waiting() && bits & flodd.embed.ANIMATING == 0 { break }
+    }
+}
+
+priv fn Session.save(s: Session, path: str) needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let bytes = std.bytes.Bytes.with_capacity(s.px.len() * 4)
+    for p in s.px { bytes.push_u32_le(p) }
+    let png = image.png.encode(image.Image { w: s.host.canvas.w, h: s.host.canvas.h, pixels: std.bytes.Bytes.into_vec(move bytes) })?
+    std.sys.Fs.write(path, png)?
+}
+
+pub fn main() fails { std.sys.IoError, image.Error, flodd.BadFont } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 4 { std.sys.Stdio.eprintln("usage: tasks FONT BOLD OUT_DIR PICTURE_DIR"); return }
+        let regular = std.sys.Fs.read(args[0])?
+        let bold = std.sys.Fs.read(args[1])?
+        let host = flodd.embed.Host.open<State, Msg>(State.sample(), 390.0, 720.0, 2.0, regular, bold)?
+        for name in ["valley.jpg", "drop.png"] {
+            assert host.picture(name, std.sys.Fs.read("${args[3]}/$name")?)
+        }
+        let px: Vec<u32> = Vec.filled(host.canvas.pixels(), 0)
+        let s = Session { host: move host, px: move px }
+        s.rest()
+        s.save("${args[2]}/1-start.png")?
+        s.tap(100.0, 150.0)
+        let _ = s.host.app.event(.Text("Übergänge prüfen"), view, on)
+        s.rest()
+        s.save("${args[2]}/2-typing.png")?
+        s.tap(330.0, 150.0)
+        s.tap(340.0, 42.0)
+        s.rest()
+        s.save("${args[2]}/3-dark.png")?
+        s.tap(150.0, 265.0)
+        s.step(90.0)
+        s.save("${args[2]}/5-slide.png")?
+        s.rest()
+        s.tap(60.0, 359.0)
+        s.rest()
+        s.save("${args[2]}/6-dialog.png")?
+        let _ = s.host.event(flodd.embed.KEY, 0, 8.0, 0.0, 0.0, s.now, view, on)
+        let _ = s.host.event(flodd.embed.KEY, 0, 8.0, 0.0, 0.0, s.now, view, on)
+        s.rest()
+        s.tap(151.0, 100.0)
+        s.rest()
+        s.send(flodd.embed.WHEEL, 200.0, 400.0, 260000.0)
+        s.rest()
+        s.tap(200.0, 400.0)
+        s.rest()
+        s.save("${args[2]}/4-rows.png")?
+        s.tap(239.0, 100.0)
+        s.rest()
+        s.save("${args[2]}/7-pictures.png")?
+        // Two fingers move apart on the photo.
+        let fingers: Vec<(u32, u32, f32)> = [(flodd.embed.DOWN, 1, 170.0), (flodd.embed.DOWN, 2, 190.0), (flodd.embed.MOVE, 1, 140.0), (flodd.embed.MOVE, 2, 220.0), (flodd.embed.UP, 1, 140.0), (flodd.embed.UP, 2, 220.0)]
+        for m in fingers {
+            let _ = s.host.event(m.0, m.1, m.2, 230.0, 0.0, s.now, view, on, PARTS)
+        }
+        s.tap(108.0, 512.0)
+        s.rest()
+        s.save("${args[2]}/8-shapes.png")?
+    }
+}

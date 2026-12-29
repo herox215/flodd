@@ -1,0 +1,211 @@
+namespace flodd
+
+priv fn easel_page(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { bg: Color.hex(0xffffff), w: .Fill, h: .Fill, pad: Insets.all(20.0) }) { mut ui =>
+        ui.turn(Pose { degrees: s.level, scale: s.rev.to_f32() }, Style { w: .Px(40.0), h: .Px(20.0) }) { mut ui =>
+            ui.row(Style { w: .Fill, h: .Fill }) { mut ui =>
+                ui.tappable(Style { w: .Px(20.0), h: .Fill, bg: Color.hex(0xff0000) }, .Hit(1)) { mut _ui => () }
+                ui.tappable(Style { w: .Px(20.0), h: .Fill, bg: if s.on { Color.hex(0x00ff00) } else { Color.hex(0x0000ff) } }, .Hit(2)) { mut _ui => () }
+            }
+        }
+    }
+}
+
+/// The page as the software renderer draws it, 80 by 80.
+priv struct Easel { app: App<Demo, Say>, canvas: flodd.raster.Canvas, px: Vec<u32> }
+
+priv fn easel(degrees: f32, scale: u64) -> Easel needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Demo, Say>(Demo { level: degrees, rev: scale }, test_fonts()?, 80.0, 80.0)
+    let e = Easel { app: move app, canvas: flodd.raster.Canvas.new(80.0, 80.0, 1.0), px: Vec.filled(6400, 0) }
+    e.show(0.0)
+    e
+}
+
+priv fn Easel.show(mut e: Easel, now: f64) {
+    if !e.app.frame(now, easel_page, demo_on).changed { return }
+    render_leaves(mut e.canvas, mut e.app.list, e.app.fonts, Parts { })
+    let _ = e.canvas.draw(e.app.list, e.app.fonts, mut e.px)
+}
+
+priv fn Easel.at(e: Easel, x: u64, y: u64) -> u32 { e.px[y * 80 + x] }
+
+priv fn Easel.click(mut e: Easel, x: f32, y: f32) {
+    let _ = e.app.event(.Down { x, y, t: 0.0 }, easel_page, demo_on)
+    let _ = e.app.event(.Up { x, y, t: 9.0 }, easel_page, demo_on)
+}
+
+priv const WHITE: u32 = 0xffffffff
+priv const RED_PX: u32 = 0xff0000ff
+priv const BLUE_PX: u32 = 0xffff0000
+priv const GREEN_PX: u32 = 0xff00ff00
+
+test "a quarter turn shows, touches and reads out things where they are seen" {
+    provide { std.sys.Host } {
+        let e = easel(90.0, 1)?
+        // 40 by 20 around the point 40, 30, now upright.
+        assert e.at(31, 11) == RED_PX && e.at(48, 28) == RED_PX && e.at(31, 31) == BLUE_PX && e.at(48, 48) == BLUE_PX
+        assert e.at(25, 30) == WHITE && e.at(55, 30) == WHITE && e.at(40, 8) == WHITE && e.at(40, 51) == WHITE
+        e.click(40.0, 15.0)
+        e.click(40.0, 45.0)
+        // Here it lay before the turn.
+        e.click(25.0, 30.0)
+        assert e.app.state.hits == [1, 2]
+        let out = Semantics { }
+        e.app.semantics(mut out)
+        let r = out.items[1].rect
+        assert (r.x - 30.0).abs() < 0.01 && (r.y - 30.0).abs() < 0.01 && (r.w - 20.0).abs() < 0.01 && (r.h - 20.0).abs() < 0.01
+    }
+}
+
+test "a leaf is drawn again only when something on it changed" {
+    provide { std.sys.Host } {
+        let e = easel(30.0, 1)?
+        let first = e.app.list.leaves[0].stamp
+        e.app.state.level = 200.0
+        e.app.refresh()
+        e.show(20.0)
+        assert e.app.list.leaves[0].stamp == first
+        // Half a turn and a bit: red is on the right now.
+        assert e.at(48, 32) == RED_PX && e.at(32, 27) == BLUE_PX
+        e.click(32.0, 27.0)
+        e.show(40.0)
+        assert e.app.list.leaves.len() == 1 && e.app.list.leaves[0].stamp != first
+        assert e.at(32, 27) == GREEN_PX
+        assert !e.app.frame(60.0, easel_page, demo_on).changed
+    }
+}
+
+test "what is only scaled gets larger commands and no leaf" {
+    provide { std.sys.Host } {
+        let e = easel(0.0, 2)?
+        assert e.app.list.leaves.is_empty()
+        assert e.at(1, 11) == RED_PX && e.at(39, 49) == RED_PX && e.at(41, 11) == BLUE_PX && e.at(79, 49) == BLUE_PX && e.at(40, 9) == WHITE && e.at(40, 50) == WHITE
+        e.click(5.0, 15.0)
+        e.click(75.0, 45.0)
+        assert e.app.state.hits == [1, 2]
+        // Smaller again: what it covered is drawn again.
+        e.app.state.rev = 1
+        e.app.refresh()
+        e.show(20.0)
+        assert e.at(1, 11) == WHITE && e.at(21, 21) == RED_PX && e.at(59, 39) == BLUE_PX && e.at(75, 45) == WHITE
+    }
+}
+
+@derive(Copy)
+priv struct MapState { at: Zoom = Zoom { }, taps: u64 = 0 }
+@derive(Copy)
+priv enum Mapped { To(Zoom), Tap }
+
+priv fn map_page(s: MapState, mut ui: Ui<Mapped>) {
+    ui.scroll(Style { w: .Fill, h: .Fill, pad: Insets.all(20.0) }) { mut ui =>
+        ui.zoom(s.at, 4.0, Style { w: .Fill, h: .Px(160.0) }, { z => .To(z) }) { mut ui =>
+            ui.tappable(Style { w: .Fill, h: .Fill, bg: Color.hex(0x336699) }, .Tap) { mut _ui => () }
+        }
+        ui.box(Style { w: .Fill, h: .Px(400.0) })
+    }
+}
+
+priv fn map_on(mut s: MapState, move m: Mapped, mut _w: Work<Mapped>) {
+    match move m { .To(z) => s.at = z, .Tap => s.taps += 1 }
+}
+
+priv struct MapDesk { host: flodd.embed.Host<MapState, Mapped>, px: Vec<u32>, now: f64 = 0.0 }
+
+priv fn map_host() -> MapDesk needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let regular = std.sys.Fs.read("assets/WorkSans-Regular.ttf")?
+    let bold = std.sys.Fs.read("assets/WorkSans-Bold.ttf")?
+    let s = MapDesk { host: flodd.embed.Host.open<MapState, Mapped>(MapState { }, 200.0, 200.0, 1.0, regular, bold)?, px: Vec.filled(40000, 0) }
+    s.frame()
+    s
+}
+
+priv fn MapDesk.frame(mut s: MapDesk) {
+    s.now += 16.0
+    let damage: [i32; 4] = [0; 4]
+    let _ = s.host.frame(s.now, mut s.px, mut damage, map_page, map_on)
+}
+
+priv fn MapDesk.send(mut s: MapDesk, kind: u32, id: u32, x: f32, y: f32, c: f32) {
+    let _ = s.host.event(kind, id, x, y, c, s.now, map_page, map_on)
+    s.frame()
+}
+
+priv fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.01 }
+
+test "two fingers bring a view closer about the point between them" {
+    provide { std.sys.Host } {
+        let s = map_host()?
+        // The view covers 20 to 180.
+        s.send(flodd.embed.DOWN, 1, 40.0, 60.0, 0.0)
+        s.send(flodd.embed.DOWN, 2, 80.0, 60.0, 0.0)
+        s.send(flodd.embed.MOVE, 1, 20.0, 60.0, 0.0)
+        s.send(flodd.embed.MOVE, 2, 100.0, 60.0, 0.0)
+        let z = s.host.app.state.at
+        assert near(z.scale, 2.0) && near(z.x, 0.375) && near(z.y, 0.375)
+        // No closer than it may, and no edge comes inside.
+        s.send(flodd.embed.MOVE, 2, 700.0, 60.0, 0.0)
+        assert s.host.app.state.at.scale == 4.0
+        s.send(flodd.embed.MOVE, 2, 21.0, 60.0, 0.0)
+        assert s.host.app.state.at == Zoom { }
+        s.send(flodd.embed.UP, 1, 20.0, 60.0, 0.0)
+        s.send(flodd.embed.UP, 2, 21.0, 60.0, 0.0)
+        assert s.host.app.state.taps == 0
+        s.send(flodd.embed.DOWN, 3, 50.0, 60.0, 0.0)
+        s.send(flodd.embed.UP, 3, 50.0, 60.0, 0.0)
+        assert s.host.app.state.taps == 1
+    }
+}
+
+test "one finger moves a closer view, and the page around one that shows all" {
+    provide { std.sys.Host } {
+        let s = map_host()?
+        let page = s.host.app.ui.tree.root.to_u64()
+        s.send(flodd.embed.WHEEL, flodd.embed.ZOOM_WHEEL, 100.0, 100.0, -50.0)
+        s.send(flodd.embed.WHEEL, flodd.embed.ZOOM_WHEEL, 100.0, 100.0, -50.0)
+        assert near(s.host.app.state.at.scale, 2.25) && near(s.host.app.state.at.x, 0.5)
+        s.send(flodd.embed.DOWN, 1, 100.0, 100.0, 0.0)
+        s.send(flodd.embed.MOVE, 1, 100.0, 95.0, 0.0)
+        assert near(s.host.app.state.at.y, 0.5)
+        s.send(flodd.embed.MOVE, 1, 100.0, 82.0, 0.0)
+        assert near(s.host.app.state.at.y, 0.55) && s.host.app.ui.tree.nodes[page].scroll == 0.0
+        s.send(flodd.embed.UP, 1, 100.0, 82.0, 0.0)
+        assert s.host.app.state.taps == 0
+        s.host.app.state.at = s.host.app.state.at.step(0.1, 4.0)
+        s.host.app.refresh()
+        s.frame()
+        s.send(flodd.embed.DOWN, 1, 100.0, 100.0, 0.0)
+        s.send(flodd.embed.MOVE, 1, 100.0, 60.0, 0.0)
+        assert s.host.app.state.at.scale == 1.0 && s.host.app.ui.tree.nodes[page].scroll > 20.0
+    }
+}
+
+test "the sine of an angle" {
+    let right: [(f32, f32); 9] = [(0.0, 0.0), (30.0, 0.5), (90.0, 1.0), (180.0, 0.0), (210.0, -0.5), (270.0, -1.0), (-30.0, -0.5), (750.0, 0.5), (-450.0, -1.0)]
+    for (angle, value) in right { assert (sine(angle) - value).abs() < 0.00002 }
+}
+
+priv fn note_page(s: MapState, mut ui: Ui<Mapped>) {
+    ui.zoom(s.at, 4.0, Style { w: .Fill, h: .Fill }, { z => .To(z) }) { mut ui =>
+        ui.column(Style { w: .Fill, h: .Fill, pad: Insets.all(60.0) }) { mut ui =>
+            ui.selectable("eins zwei drei", TextStyle { size: 16.0, wrap: false }, Style { })
+        }
+    }
+}
+
+test "in a closer view the caret and the handles stand where the text is seen" {
+    provide { std.sys.Host } {
+        let app = App.new<MapState, Mapped>(MapState { at: Zoom { scale: 2.0 } }, test_fonts()?, 200.0, 200.0)
+        let _ = app.frame(0.0, note_page, map_on)
+        // The window shows the middle of the page, so a point x of the page is seen at 2x - 100.
+        for t in [0.0f64, 200.0] {
+            let _ = app.event(.Down { x: 90.0, y: 38.0, t }, note_page, map_on)
+            let _ = app.event(.Up { x: 90.0, y: 38.0, t: t + 20.0 }, note_page, map_on)
+        }
+        let _ = app.frame(300.0, note_page, map_on)
+        let flat = app.spot(app.focused(), 5, Parts.none())
+        let seen = app.spot(app.focused(), 5)
+        assert app.ui.sel.start() == 5 && app.ui.sel.end() == 9
+        assert near(seen.x, flat.x * 2.0 - 100.0) && near(seen.y, flat.y * 2.0 - 100.0) && near(seen.h, flat.h * 2.0)
+        assert !app.tools.start.is_empty() && near(app.tools.start.y, seen.y + seen.h)
+    }
+}

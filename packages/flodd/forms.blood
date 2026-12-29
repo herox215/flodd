@@ -1,0 +1,126 @@
+/// Fields for searching and for forms: a search field, words to choose from while typing, and a
+/// field that says what is wrong with its text.
+namespace flodd
+
+/// Sends `msg` when Enter is pressed in the field built just before, which also closes the keyboard.
+pub fn Ui.on_enter<Msg>(mut ui: Ui<Msg>, move msg: Msg) {
+    let .Some(n) = ui.nudge else { return }
+    if ui.parent == NIL { return }
+    let last = if ui.cursor == NIL { ui.tree.nodes[ui.parent.to_u64()].last } else { ui.tree.nodes[ui.cursor.to_u64()].prev }
+    let at = ui.tree.find(n.id)
+    while at != NIL && at != last { at = ui.tree.nodes[at.to_u64()].parent }
+    if at == NIL { return }
+    ui.nudge = .None
+    ui.out.push(msg)
+}
+
+/// A field with a magnifier and, once it has text, a button that empties it. `clear` names that button.
+pub fn Ui.search_field<Msg>(mut ui: Ui<Msg>, value: str, hint: str, clear: str, th: Theme, send: (str) -> Msg) {
+    let look = Style { w: .Fill, h: .Least(std.f32.max(th.height, TOUCH)), pad: Insets { l: 16.0 }, gap: 10.0, cross: .Center, radius: th.round(th.height), bg: th.surface, border: th.border, border_color: th.muted }
+    // What was said before is meant for the field.
+    let said = ui.hold_said()
+    ui.row(look) { mut ui =>
+        ui.icon(flodd.icons.SEARCH, 22.0, th.muted)
+        ui.say_held(move said)
+        if ui.next_meaning.value == 0.0 { ui.entry(.Search) }
+        let line = Style { grow: 1.0, h: .Least(th.height), pad: Insets.xy(0.0, field_pad(th).t) }
+        ui.field(value, hint, TextStyle { size: th.text_size, color: th.text, mark: th.accent }, line) { x => send(x) }
+        if value.is_empty() {
+            ui.box(Style { w: .Px(8.0) })
+        } else {
+            ui.label(clear)
+            ui.icon_button(flodd.icons.CLOSE, th.muted, send(""))
+        }
+    }
+}
+
+/// Words to choose from, below a field. Without any it takes no space. `send` gets the index of the chosen one.
+@inline
+pub fn Ui.suggestions<Msg>(mut ui: Ui<Msg>, words: [str], th: Theme, send: (u64) -> Msg) {
+    if words.len() > 0 {
+        let place = open(mut ui, .Column, Style { w: .Fill, pad: Insets.all(6.0), radius: th.panel_radius, bg: th.surface, border: th.border, border_color: th.line })
+        for i in 0..words.len() { ui.menu_item(words[i], .None, th, send(i)) }
+        close(mut ui, place)
+    }
+}
+
+/// The words that contain `typed`, at most `most`, those that start with it first. Upper and lower
+/// case are the same. Nothing typed and a word typed in full both match nothing, so the list closes
+/// once a word is chosen.
+pub fn matches(words: [str], typed: str, most: u64) -> Vec<str> {
+    let found: Vec<str> = []
+    let part = folded(typed)
+    if part.is_empty() { return found }
+    let later: Vec<str> = []
+    for w in words {
+        let whole = folded(w)
+        let .Some(at) = found_at(whole, part) else { continue }
+        if at > 0 { later.push(w.clone()); continue }
+        if whole.len() == part.len() { return [] }
+        found.push(w.clone())
+    }
+    for w in later { found.push(w.clone()) }
+    found.truncate(std.num.min(most, found.len()))
+    found
+}
+
+/// Where `part` begins in `whole`. The words are short, so this simple search does what the much larger
+/// one of the standard library does.
+priv fn found_at(whole: str, part: str) -> Option<u64> {
+    let at: u64 = 0
+    while at + part.len() <= whole.len() {
+        let same: u64 = 0
+        while same < part.len() && whole.byte(at + same) == part.byte(same) { same += 1 }
+        if same == part.len() { return .Some(at) }
+        at += 1
+    }
+    .None
+}
+
+priv fn folded(s: str) -> str {
+    let out = ""
+    for c in s.chars() { out.push_char(std.text.Char(small_letter(c))) }
+    out
+}
+
+/// The small letter of a capital in the Latin, Greek and Cyrillic alphabets. The standard library
+/// knows every script, with a table of 14 KB.
+priv fn small_letter(c: u32) -> u32 {
+    if c < 128 { return if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+    if (c >= 0xc0 && c <= 0xde && c != 0xd7) || (c >= 0x391 && c <= 0x3ab) || (c >= 0x410 && c <= 0x42f) { return c + 32 }
+    if c >= 0x400 && c <= 0x40f { return c + 80 }
+    // Capitals followed by their small letter. In the first two stretches they have odd numbers, then even ones.
+    if (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17e) { return (c + 1) & 0xfffffffe }
+    let pairs: [(u32, u32); 9] = [(0x100, 0x12f), (0x132, 0x137), (0x14a, 0x177), (0x1f8, 0x21f), (0x460, 0x481), (0x48a, 0x4bf), (0x4d0, 0x52f), (0x1e00, 0x1e95), (0x1ea0, 0x1eff)]
+    for p in pairs { if c >= p.0 && c <= p.1 { return c | 1 } }
+    match c { 0x178 => 0xff, 0x18f => 0x259, 0x1a0 => 0x1a1, 0x1af => 0x1b0, 0x386 => 0x3ac, 0x388 | 0x389 | 0x38a => c + 37, 0x38c => 0x3cc, 0x38e | 0x38f => c + 63, 0x3c2 => 0x3c3, _ => c }
+}
+
+/// A text field that shows `wrong` below it, unless that is empty. An app usually fills it only after
+/// the first try to send the form.
+@inline
+pub fn Ui.checked_field<Msg>(mut ui: Ui<Msg>, value: str, hint: str, wrong: str, th: Theme, send: (str) -> Msg) {
+    // What was said before is meant for the field.
+    let said = ui.hold_said()
+    let place = open(mut ui, .Column, Style { w: .Fill, gap: 6.0 })
+    let bad = !wrong.is_empty()
+    let name = if said.label.is_empty() { hint.clone() } else { said.label.clone() }
+    ui.say_held(move said)
+    // A reader hears it with the field, also when it comes back later.
+    if bad { ui.label("$name, $wrong") }
+    let look = Style {
+        w: .Fill, h: .Least(th.height), pad: field_pad(th), radius: th.round(th.height), bg: th.surface
+        border: if bad { th.border + 1.0 } else { th.border }, border_color: if bad { th.accent } else { th.muted }
+    }
+    ui.field(value, hint, TextStyle { size: th.text_size, color: th.text, mark: th.accent }, look) { x => send(x) }
+    if bad { say_wrong(mut ui, wrong, th) }
+    close(mut ui, place)
+}
+
+priv fn say_wrong<Msg>(mut ui: Ui<Msg>, wrong: str, th: Theme) {
+    ui.row(Style { w: .Fill, pad: Insets.xy(14.0, 0.0), gap: 6.0 }) { mut ui =>
+        ui.icon(flodd.icons.WARNING, th.text_size * 1.125, th.accent)
+        ui.meaning(Meaning { role: .Status })
+        ui.text_box(wrong, TextStyle { size: th.text_size * 0.875, color: th.text }, Style { grow: 1.0 })
+    }
+}

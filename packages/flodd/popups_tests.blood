@@ -1,0 +1,121 @@
+namespace flodd
+
+@derive(Copy, Eq)
+priv enum Pop { Open, Shut, Note(bool), Pick(u64), Row(u64) }
+
+priv struct Stall { menu: bool = false, note: bool = false, picks: Vec<u64> = [], rows: Vec<u64> = [], at: Justify = .Start }
+
+priv fn pop_on(mut s: Stall, move m: Pop, mut _w: Work<Pop>) {
+    match move m {
+        .Open => s.menu = true
+        .Shut => s.menu = false
+        .Note(on) => s.note = on
+        .Pick(n) => { s.picks.push(n); s.menu = false }
+        .Row(n) => s.rows.push(n)
+    }
+}
+
+/// Rows of 40 pixels, a button at the top and at the bottom, and both popups.
+priv fn popped(s: Stall, mut ui: Ui<Pop>) {
+    let th = Theme.light()
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
+            for i in 0..20u64 { ui.tappable(Style { w: .Fill, h: .Px(40.0) }, .Row(i)) { mut ui => ui.text("row $i", TextStyle { }) } }
+        }
+        ui.column(Style { w: .Fill, h: .Fill, main: .Between, cross: if s.at is .End { .End } else { .Start } }) { mut ui =>
+            ui.tappable(Style { w: .Px(40.0), h: .Px(40.0) }, .Open) { mut ui => ui.text("top", TextStyle { size: 10.0 }) }
+            ui.tappable(Style { w: .Px(40.0), h: .Px(40.0) }, .Open) { mut ui => ui.text("low", TextStyle { size: 10.0 }) }
+        }
+        ui.snackbar(s.note, "saved", 0.0, th) { mut ui => ui.snackbar_action("undo", th, .Note(false)) }
+        ui.menu(s.menu, th, .Shut) { mut ui =>
+            ui.menu_item("one", .None, th, .Pick(1))
+            ui.menu_choice("two", true, th, .Pick(2))
+        }
+    }
+}
+
+priv struct Pops { app: App<Stall, Pop>, now: f64 = 0.0 }
+
+priv fn pops() -> Pops needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let p = Pops { app: App.new<Stall, Pop>(Stall { }, test_fonts()?, 400.0, 600.0) }
+    let _ = p.step(0.0)
+    p
+}
+
+priv fn Pops.step(mut p: Pops, ms: f64) -> Frame {
+    p.now += ms
+    p.app.frame(p.now, popped, pop_on)
+}
+
+priv fn Pops.tap(mut p: Pops, x: f32, y: f32) {
+    let _ = p.app.event(.Down { x, y, t: p.now }, popped, pop_on)
+    let _ = p.app.event(.Up { x, y, t: p.now }, popped, pop_on)
+    let _ = p.step(0.0)
+    let _ = p.step(1000.0)
+}
+
+priv fn Pops.spot(p: Pops, text: str) -> (f32, f32) {
+    let n = node_with(p.app.ui.tree, text)
+    if n == NIL { (-1.0, -1.0) } else { p.app.ui.tree.origin(n) }
+}
+
+test "a menu opens beside its button, on the side with more room" {
+    provide { std.sys.Host } {
+        let p = pops()?
+        p.tap(10.0, 10.0)
+        let below = p.spot("one")
+        assert below.0 > 0.0 && below.0 < 60.0 && below.1 > 40.0 && below.1 < 100.0
+        p.tap(below.0, below.1 + 5.0)
+        assert p.app.state.picks == [1] && node_with(p.app.ui.tree, "one") == NIL
+        p.app.state.at = .End
+        p.app.refresh()
+        let _ = p.step(1.0)
+        p.tap(390.0, 590.0)
+        let above = p.spot("two")
+        assert above.0 > 150.0 && above.1 > 500.0 && above.1 < 555.0
+    }
+}
+
+test "a tap beside a menu or Back closes it and reaches nothing below" {
+    provide { std.sys.Host } {
+        let p = pops()?
+        p.tap(10.0, 10.0)
+        assert p.app.state.menu
+        p.tap(380.0, 300.0)
+        assert !p.app.state.menu && p.app.state.rows.is_empty()
+        p.tap(10.0, 10.0)
+        assert p.app.event(.Key(.Back), popped, pop_on) && !p.app.state.menu
+    }
+}
+
+test "a short message leaves the rest of the screen in use" {
+    provide { std.sys.Host } {
+        let p = pops()?
+        p.app.send(.Note(true), pop_on)
+        let _ = p.step(0.0)
+        assert p.step(1000.0).backs == 0
+        p.tap(200.0, 300.0)
+        assert p.app.state.rows == [7]
+        // On the message itself the rows are covered, and its button works.
+        let words = p.spot("saved")
+        p.tap(words.0 + 5.0, words.1 + 15.0)
+        assert p.app.state.rows.len() == 1
+        let undo = p.spot("undo")
+        p.tap(undo.0 + 5.0, undo.1 + 5.0)
+        assert !p.app.state.note && node_with(p.app.ui.tree, "saved") == NIL
+        assert !p.step(16.0).animating
+    }
+}
+
+test "touch passes a container that only arranges" {
+    provide { std.sys.Host } {
+        let p = pops()?
+        // The column with the two buttons lies over all rows.
+        p.tap(200.0, 100.0)
+        assert p.app.state.rows == [2]
+        let _ = p.app.event(.Wheel { x: 200.0, y: 300.0, dy: 80.0 }, popped, pop_on)
+        let _ = p.step(16.0)
+        p.tap(200.0, 100.0)
+        assert p.app.state.rows == [2, 4]
+    }
+}
