@@ -100,6 +100,24 @@ const tests = {
     await settle()
     assert.equal(await scrolled(), 0)
   },
+  async "no way of a touchpad or a wheel is lost, however long its steps are"() {
+    const { page, settle, scrolled } = await open("tasks/#zeilen")
+    // As Chrome and Safari on a Mac send them: a way of 40 looks like a notch of a wheel.
+    const swipe = ways => page.evaluate(async ways => {
+      for (const deltaY of ways) {
+        document.getElementById("app").dispatchEvent(new WheelEvent("wheel", { deltaY, wheelDeltaY: -3 * deltaY, clientX: 200, clientY: 500, bubbles: true, cancelable: true }))
+        await new Promise(requestAnimationFrame)
+      }
+    }, ways)
+    const swell = [2, 13, 33, 40, 46, 80, 35, 40, 120, 28, 7, 1]
+    for (const ways of [swell, swell, swell.map(way => -way), [40, 12, 40, 3], [-40, -40, -80], [40, 40, 40, 5], [-12, -40, -4, -80]]) {
+      const from = await scrolled()
+      await swipe(ways)
+      await settle()
+      const way = ways.reduce((a, b) => a + b)
+      assert.ok(Math.abs(await scrolled() - from - way) < 1.5, `${ways}: ${await scrolled() - from} instead of ${way}`)
+    }
+  },
   async "Ctrl and the wheel are left to the browser"() {
     const { page } = await open()
     const taken = await page.evaluate(() => {

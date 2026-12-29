@@ -219,15 +219,18 @@ export async function start({ wasm, fonts, pictures = {}, canvas, input, shaders
       // Shift turns a wheel sideways; some browsers already do that themselves.
       const side = ev.shiftKey || Math.abs(ev.deltaX) > Math.abs(ev.deltaY)
       const way = (side && ev.deltaX || ev.deltaY) * unit
-      // A wheel turns in notches. A touchpad sends many small ways, which are smooth already.
+      // A wheel turns in notches. A touchpad sends many small ways, which are smooth already. Now and then one of them is as long
+      // as a notch, so what follows a touchpad closely is still the touchpad.
       const notch = ev.deltaMode === 1 || (ev.wheelDeltaY && ev.wheelDeltaY % NOTCH === 0)
-      if (!side && notch) glide(x, y, way)
+      if (!side && notch && ev.timeStamp - padded > LULL) glide(x, y, way)
       else {
         // A page cannot tell fingers on a touchpad from what rolls on after them, only that new ones came.
+        // What a first way as long as a notch has left goes along, unless they turn around.
+        const left = !side && rest * way > 0 ? rest : 0
         rest = 0
         if (ev.timeStamp - padded > LULL) { roll(PAD_HELD, x, y, 0); roll(PAD_ROLLS, x, y, 0) }
         padded = ev.timeStamp
-        roll((side ? 1 : 0) | PAD_ROLLS, x, y, way)
+        roll((side ? 1 : 0) | PAD_ROLLS, x, y, way + left)
       }
     }, { passive: false })
   }
