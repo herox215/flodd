@@ -1,0 +1,21 @@
+namespace flodd.coverage
+
+test "a cutout in tiles is the same as in one piece" {
+    let path = "M12 0l3.4 8.2H24l-6.8 5.6L19.8 24 12 17.6 4.2 24l2.6-10.2L0 8.2h8.6z"
+    for size in [70.0f32, 301.0, 333.3] {
+        let r = Rasterizer.new()
+        let s = r.cutout(path, 24.0, 24.0, size, size * 0.8)
+        let (w, h) = (s.w.to_u64(), s.h.to_u64())
+        let (whole, tiles): (Vec<u8>, Vec<u8>) = (Vec.filled(w * h, 0), Vec.filled(w * h, 0))
+        r.write(s, mut whole, 0, w)
+        // The next shape finds the memory of a smaller one.
+        let _ = r.icon("M0 0h4v4z", 4.0, 8.0)
+        assert r.cutout_tiles(path, 24.0, 24.0, size, size * 0.8) == s
+        for y in 0..(h + TILE_H - 1) / TILE_H {
+            r.band(s, y)
+            let before: [f32; 16] = [0.0; 16]
+            for x in 0..(w + TILE_W - 1) / TILE_W { r.tile(s, x, y, mut before, mut tiles, y * TILE_H * w + x * TILE_W, w, false) }
+        }
+        for i in 0..w * h { assert (whole[i].to_i32() - tiles[i].to_i32()).abs() <= 1 }
+    }
+}

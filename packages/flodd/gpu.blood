@@ -89,6 +89,9 @@ struct Shelves { x: u32 = 0, y: u32 = 0, shelf: u32 = 0, end: u32 = 0 }
 
 pub struct Batch {
     priv glyphs: flodd.Table<Slot> = flodd.Table.new()
+    /// Those of a full atlas and a copy of it, while a frame starts over.
+    priv old: flodd.Table<Slot> = flodd.Table.new()
+    priv copy: Vec<u8> = []
     priv pen: flodd.coverage.Rasterizer = flodd.coverage.Rasterizer.new()
     side: u32 = 0
     /// Where glyphs go: the whole atlas, or its lower half once a drawing needs tiles.
@@ -97,10 +100,14 @@ pub struct Batch {
     priv sketches: Shelves = Shelves { }
     /// The first free row of the tiles when the last frame began.
     priv began: u32 = 0
+    /// Rows of tiles that the frame before that one took.
+    priv used: u32 = 0
     /// Rows written since the host last got a complete answer.
     priv from: u32 = 0
     priv to: u32 = 0
     full: bool = false
+    /// It was the half for tiles, which is empty again.
+    priv spilled: bool = false
     count: u64 = 0
     /// Its places are the numbers of the textures.
     pictures: flodd.shelf.Shelf = flodd.shelf.Shelf.new()
@@ -118,15 +125,15 @@ pub fn Batch.new() -> Batch { Batch { } }
 /// again. An atlas with another `side` is filled anew, and the textures stay.
 pub fn Batch.build(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, view: flodd.Box2, scale: f32, mut boxes: [u32], mut atlas: [u8], side: u32, fresh: bool, parts: flodd.Parts = flodd.Parts { }) -> Built {
     if atlas.len() < side.to_u64() * side.to_u64() { return Built { need: .LargerAtlas } }
-    if fresh || side != b.side { b.side = side; b.lose_tiles(parts); b.forget(parts) }
+    if fresh || side != b.side { b.side = side; b.lose_tiles(parts); b.forget(mut atlas, parts) }
     if fresh { b.pictures = flodd.shelf.Shelf.new() }
     b.pictures.frame += 1
     if parts.drawing || parts.behind { b.make_room() }
     b.whole(list, fonts, view, scale, mut boxes, mut atlas, parts)
     if b.full {
-        // Glyphs of earlier frames may fill the atlas, so start over with this frame's alone.
-        b.forget(parts)
-        b.whole(list, fonts, view, scale, mut boxes, mut atlas, parts)
+        b.start_over(list, fonts, view, scale, mut boxes, mut atlas, parts)
+        // Each half can be full.
+        if (parts.drawing || parts.behind) && b.full { b.start_over(list, fonts, view, scale, mut boxes, mut atlas, parts) }
         if b.full { return Built { need: .LargerAtlas, count: b.count } }
     }
     if b.count * WORDS > boxes.len() { return Built { need: .MoreBoxes, count: b.count } }
@@ -134,6 +141,19 @@ pub fn Batch.build(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, vi
     b.from = side
     b.to = 0
     done
+}
+
+/// Glyphs of earlier frames may fill the atlas, so this builds the frame again with its own alone. To copy them takes a tenth of the time to draw
+/// them. Without drawings, which take half of it, that is too rare to be worth the code. When only the tiles were too many, the glyphs stay
+/// where they are, and the other way round: a large drawing takes longer than all glyphs of a page.
+priv fn Batch.start_over(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, view: flodd.Box2, scale: f32, mut boxes: [u32], mut atlas: [u8], parts: flodd.Parts) {
+    if b.spilled { b.full = false } else {
+        if parts.drawing { b.old = std.mem.take(mut b.glyphs); b.copy = atlas.to_vec() }
+        b.forget(mut atlas, parts)
+    }
+    b.spilled = false
+    b.whole(list, fonts, view, scale, mut boxes, mut atlas, parts)
+    if parts.drawing { b.old = flodd.Table.new(); b.copy = [] }
 }
 
 /// Writes what to do with textures for the last built frame and answers the number of words; when
@@ -172,30 +192,40 @@ priv fn step(mut out: [u32], mut at: u64, op: u32, place: u64, a: u32, c: u32) {
 }
 
 /// The pixels for a `LOAD` step, handed over once. Answers false when `out` has another size than
-/// the step said.
+/// the step said. For the solids of a space, [[flodd.load_space]] fills what this leaves.
+/// A step without a height tells its first words as often as one asks for fewer than all.
 pub fn Batch.load(mut b: Batch, texture: u64, mut out: [u32]) -> bool {
     if texture >= b.pictures.places.len() || !(b.pictures.places[texture].state is .Here) { return false }
-    if out.len() != b.pictures.places[texture].px.len() { return false }
+    let p = b.pictures.places[texture]
+    let all = if p.h == 0 { (p.w & 0x7fffffff).to_u64() } else { p.px.len() }
+    if p.h == 0 && out.len() < all && out.len() <= p.px.len() { let _ = std.slice.copy_from(mut out, p.px); return true }
+    if out.len() != all { return false }
     let px = std.mem.take(mut b.pictures.places[texture].px)
     b.pictures.places[texture].state = .Loaded
     let _ = std.slice.copy_from(mut out, px)
     true
 }
 
-priv fn Batch.forget(mut b: Batch, parts: flodd.Parts) {
+/// Forgets the glyphs.
+priv fn Batch.forget(mut b: Batch, mut atlas: [u8], parts: flodd.Parts) {
     b.glyphs = flodd.Table.new()
     b.letters = Shelves { y: b.sketches.end, end: b.side }
-    if parts.drawing || parts.behind { b.clear_tiles() }
     b.from = 0; b.to = 0
+    b.full = false
+    b.spilled = false
+    // Always the first, so that the tiles that share it find it where it was.
+    if (parts.drawing || parts.behind) && b.sketches.end > 0 { let _ = b.solid(mut atlas) }
     b.full = false
 }
 
-/// Starts over with the tiles when a frame like the last one may not fit. That is cheaper before a frame than in the middle of it, where all
-/// of it is drawn twice.
+/// Starts over with the tiles when a frame like the last two may not fit. That is cheaper before a frame than in the middle of it, where all
+/// of it is drawn twice. One frame alone says nothing: a large drawing that has just appeared stays, and would be drawn again for nothing.
 priv fn Batch.make_room(mut b: Batch) {
     let row = b.sketches.y
     let used = row - b.began
-    if row + b.sketches.shelf + used + used / 4 > b.sketches.end { b.clear_tiles() }
+    let moves = used > 0 && b.used > 0
+    b.used = used
+    if moves && row + b.sketches.shelf + used + used / 4 > b.sketches.end { b.clear_tiles() }
     b.began = b.sketches.y
 }
 
@@ -410,10 +440,26 @@ fn pair(lo: i32, hi: i32) -> u32 { (lo.to_u32() & 0xffff) | (hi.to_u32() << 16) 
 /// Fits an edge into 16 bits. Only edges far outside the window move, where nobody sees them.
 fn near(v: i32) -> i32 { std.num.clamp(v, -32000, 32000) }
 
+/// A new place for what the atlas had before this frame started over.
+priv fn Batch.moved(mut b: Batch, key: u64, mut atlas: [u8]) -> Option<Slot> {
+    if b.copy.is_empty() { return .None }
+    let .Some(was) = b.old.get(key) else { return .None }
+    let from = was.to_owned()
+    let s = b.reserve(key, from.shape)
+    if b.full { return .Some(s) }
+    let (side, wide) = (b.side.to_u64(), from.shape.w.to_u64())
+    for y in 0..from.shape.h.to_u64() {
+        let (a, to) = ((from.v.to_u64() + y) * side + from.u.to_u64(), (s.v.to_u64() + y) * side + s.u.to_u64())
+        let _ = std.slice.copy_bytes(mut atlas[to..to + wide], b.copy[a..a + wide])
+    }
+    .Some(s)
+}
+
 /// The glyph's place in the atlas, drawn there on first use. Sets `full` when it does not fit.
 priv fn Batch.slot(mut b: Batch, face: flodd.Font, number: u32, glyph: u32, size: f32, quarter: u32, mut atlas: [u8], parts: flodd.Parts) -> Slot {
     let key = flodd.coverage.key(number, glyph, size, quarter)
     if b.glyphs.get(key) is .Some(s) { return s.to_owned() }
+    if parts.drawing { if b.moved(key, mut atlas) is .Some(s) { return s } }
     let shape = b.pen.shape(face, glyph, size, quarter, parts)
     b.keep(key, shape, mut atlas)
 }
@@ -461,11 +507,23 @@ fn Batch.hole_tiles(mut b: Batch, path: str, unit_w: f32, unit_h: f32, w: f32, h
     b.lay_tiles(key, all, true, mut atlas)
 }
 
+/// The half for tiles is too full, so the frame starts over with an empty one.
+priv fn Batch.spill(mut b: Batch) -> Tiles {
+    b.clear_tiles()
+    b.full = true
+    b.spilled = true
+    Tiles { }
+}
+
 /// Draws the tiles of what the pen prepared, or of what is `outside` of it, and keeps them under this key.
 priv fn Batch.lay_tiles(mut b: Batch, key: u64, all: flodd.coverage.Shape, outside: bool, mut atlas: [u8]) -> Tiles {
     let (wide, high, side) = (flodd.coverage.TILE_W, flodd.coverage.TILE_H, b.side.to_u64())
     let first = b.tiles.len()
+    // Before any of it is drawn, as all of it would be drawn again.
+    let rows = (b.pen.outlined() * wide / side + 1) * high
+    if b.sketches.y > 0 && (b.sketches.y + b.sketches.shelf).to_u64() + rows > b.sketches.end.to_u64() { return b.spill() }
     for y in 0..(all.h.to_u64() + high - 1) / high {
+        b.pen.band(all, y)
         let before: [f32; 16] = [0.0; 16]
         let filled = false
         for x in 0..(all.w.to_u64() + wide - 1) / wide {
@@ -491,7 +549,7 @@ priv fn Batch.lay_tiles(mut b: Batch, key: u64, all: flodd.coverage.Shape, outsi
             filled = false
             let s = b.sketches.room(shape, b.side)
             b.wrote(s)
-            if b.full { return Tiles { } }
+            if b.full { return b.spill() }
             b.pen.tile(all, x, y, mut before, mut atlas, s.v.to_u64() * side + s.u.to_u64(), side, outside)
             b.tiles.push(s)
         }

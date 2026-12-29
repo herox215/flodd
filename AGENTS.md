@@ -143,7 +143,8 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - An app in its own colour takes `flodd.Theme.from(flodd.Color.hex(0x0b6e4f), ui.is_dark())` in place of `Theme.light()` and `Theme.dark()`: all the colours follow and stay readable.
 - A design from Figma: gradients, corners that differ, coloured shadows, dashed or uneven borders and glass are `ui.look` right after the block, other shapes `ui.clip`, modes to mix `ui.blend`, and its fonts go into `"fonts"` of `flodd.json`: the guide, "Looks from a design tool", and `examples/design`.
 - A map is `ui.map` with `ui.pin`, a soft shadow `ui.raised`: the guide, "Shadows and maps", and `examples/tour`.
-- Things in three dimensions, moving or to tap, are `ui.space` with `g.block`, `g.ball` and `g.model`, and `flodd model FILE.glb` brings a shape: the guide, "Things in three dimensions", and `examples/space`.
+- Things in three dimensions, moving or to tap, are `ui.space` with `g.block`, `g.ball` and `g.model`, and `flodd model FILE.glb` brings a shape. Thousands that move are a `g.swarm`:
+  the guide, "Things in three dimensions", `examples/space` and `examples/storm`.
 - An animation from a designer is `ui.lottie` after `flodd lottie FILE.json`, a shader `ui.effect` after `flodd effect FILE.frag`: the guide, "Animations and effects from files", and `examples/effects`.
 - A video is `ui.video`, a web page inside the app `ui.web_page`, a GIF `ui.moving_image`: the guide, "Videos, moving pictures and web pages". An answer in Markdown is `ui.markdown`, numbers are `ui.chart`.
 - An answer that arrives in pieces, as from an AI, is `w.stream` with `s.stream.hear`: the guide, "Network, timers and storage", and `examples/chat`. No key of a provider goes into an app.

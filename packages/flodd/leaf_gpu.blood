@@ -24,8 +24,9 @@ fn DisplayList.leaves_for_chip(mut l: DisplayList, scale: f32) -> bool {
 
 /// Whether nothing in it looks at what is behind it, or that hides everything.
 priv fn Leaf.is_backed(s: Leaf, l: DisplayList, scale: f32) -> bool {
-    let (fine, w, h) = s.measure(scale)
-    let area = Box2 { x0: 0, y0: 0, x1: w.to_i32(), y1: h.to_i32() }
+    // The size without its rounding up: the last pixels of a leaf may be only partly on the page, and nothing fills those.
+    let fine = s.measure(scale).0
+    let area = Rect { w: s.size.w, h: s.size.h }.snap(fine)
     for c in s.cmds {
         match c {
             .Fill { color, radius, .. } => if color.a == 255 && radius <= 0.0 && c.covers(area, fine) { return true }

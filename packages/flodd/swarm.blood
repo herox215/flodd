@@ -1,0 +1,184 @@
+/// Tens of thousands of solids that all move, for next to nothing: the app says once how each of them moves, and the graphics chip works out
+/// where it is in each picture. The processor then sends a single number, the time.
+///
+/// `space_gpu.blood` describes the numbers for the chip, and [[Body.shape]] is the same formula as in the shaders `platform/gpu/swarm.*`.
+namespace flodd
+
+/// Something that swings: `way` to one side and as far to the other. `speed` and `phase` are degrees of a turn, so 360 a second is once a second.
+@derive(Copy, Eq, Show, Keep)
+pub struct Wave { way: V3 = V3 { }, speed: f32 = 0.0, phase: f32 = 0.0 }
+
+/// How a solid of a [[Swarm]] moves on its own.
+@derive(Copy, Eq, Show, Keep)
+pub struct Drift {
+    /// Degrees a second that it turns about itself, added to `Solid.turn`.
+    spin: V3 = V3 { }
+    /// Degrees a second that it goes around the upright axis of the swarm. It keeps its own direction meanwhile.
+    orbit: f32 = 0.0
+    waves: [Wave; 3] = [Wave { }, Wave { }, Wave { }]
+    /// The waves move only its far side, such as the top of a column that stands on the ground, so that it grows and shrinks.
+    grows: bool = false
+}
+
+/// The 32 words that a chip reads for each solid.
+@derive(Copy, Eq)
+struct Body { at: V3, orbit: f32, size: V3, gloss: f32, turn: V3, glow: f32, spin: V3, color: u32, waves: [(V3, f32); 3], phase: V3, grows: f32 }
+
+/// All of a swarm that have the same mesh. The list for a graphics chip knows only their number.
+struct Flock { mesh: u32, count: u64 = 0, bodies: Vec<Body> = [] }
+
+/// A swarm as it was filled last, and where and when it is now.
+struct SwarmView {
+    stamp: u64
+    kinds: Vec<Flock> = []
+    /// Another number for other solids, 0 before the first.
+    version: u64 = 0
+    /// For what size on the page and which place of the eye the balls are round enough, see [[Swarm.eye]].
+    near: f32 = 0.0
+    eye: V3 = V3 { }
+    frame: Pose3 = STRAIGHT
+    time: f32 = 0.0
+}
+
+/// What the body of [[Space.swarm]] puts its solids into.
+pub struct Swarm {
+    priv kinds: Vec<Flock> = []
+    priv meshes: Vec<Mesh> = []
+    priv near: f32 = 0.0
+    /// Where the eye is in the swarm: `x` from its upright axis, `y` as high.
+    priv eye: V3 = V3 { }
+}
+
+/// Solids that move on their own, each as its [[Drift]] says, `t` seconds after the start. `fill` runs once, and again only when `stamp` is another
+/// number than before, so count that up when the solids change. All of them are opaque, and none can be tapped.
+///
+/// `g.swarm(s.level, t) { mut w => for k in s.stars { w.ball(flodd.Solid { at: k.at }, flodd.Drift { orbit: k.speed }) } }`
+///
+/// In a [[Space.group]] the whole swarm moves with it.
+@inline
+pub fn Space.swarm<Msg>(mut g: Space<Msg>, stamp: u64, t: f32, fill: (mut Swarm) -> ()) {
+    if g.empty_swarm(stamp, t) {
+        let w = Swarm { meshes: std.mem.take(mut g.meshes), near: g.near, eye: g.inside.eye() }
+        fill(mut w)
+        g.fill_swarm(move w)
+    }
+    g.swarm_count += 1
+}
+
+/// Balls are round enough until the eye has moved by this share of its distance.
+priv const MOVED: f32 = 0.1
+
+/// The eye as seen from here, which is something that is as high, wide and deep as it was.
+@inline(never)
+priv fn Pose3.eye(f: Pose3) -> V3 {
+    let k = -1.0 / std.f32.max(f.a.dot(f.a), 1.0e-9)
+    let (x, z) = (f.a.dot(f.at) * k, f.c.dot(f.at) * k)
+    V3 { x: (x * x + z * z).sqrt(), y: f.b.dot(f.at) * k }
+}
+
+/// Sets the time and the place of the next swarm, and says whether it has to be filled.
+@inline(never)
+priv fn Space.empty_swarm<Msg>(mut g: Space<Msg>, stamp: u64, t: f32) -> bool {
+    let i = g.swarm_count
+    if i == g.swarms.len() { g.swarms.push(SwarmView { stamp }) }
+    let eye = g.inside.eye()
+    let old = g.swarms[i].version != 0 && g.swarms[i].stamp == stamp && g.swarms[i].near == g.near && eye.plus(g.swarms[i].eye, -1.0).length() <= g.swarms[i].eye.length() * MOVED
+    if !old { g.swarms[i].stamp = stamp; g.swarms[i].near = g.near; g.swarms[i].eye = eye }
+    if !old || g.swarms[i].time != t || g.swarms[i].frame != g.inside { g.swarmed = true }
+    g.swarms[i].time = t
+    g.swarms[i].frame = g.inside
+    !old
+}
+
+@inline(never)
+priv fn Space.fill_swarm<Msg>(mut g: Space<Msg>, move w: Swarm) {
+    let i = g.swarm_count
+    g.meshes = std.mem.take(mut w.meshes)
+    g.swarms[i].kinds = std.mem.take(mut w.kinds)
+    g.swarms[i].version += 1
+}
+
+/// See [[Space.block]].
+pub fn Swarm.block(mut w: Swarm, s: Solid, d: Drift = Drift { }) { w.add(BLOCK, s, d) }
+
+/// See [[Space.ball]].
+pub fn Swarm.ball(mut w: Swarm, s: Solid, d: Drift = Drift { }) {
+    // As near as its way and that of the eye may take it.
+    let far = V3 { x: std.f32.max(w.eye.x - V3 { x: s.at.x, z: s.at.z }.length(), 0.0), y: w.eye.y - s.at.y }.length() - w.eye.length() * MOVED
+    for v in d.waves { far -= v.way.length() }
+    w.add(fit_ball(std.f32.max(std.f32.max(s.size.x, s.size.y), s.size.z) * w.near, far), s, d)
+}
+
+/// See [[Space.model]].
+pub fn Swarm.model(mut w: Swarm, m: Model, s: Solid, d: Drift = Drift { }) {
+    let mesh = find_model(mut w.meshes, m)
+    w.add(mesh, s, d)
+}
+
+@inline(never)
+priv fn Swarm.add(mut w: Swarm, mesh: u32, s: Solid, d: Drift) {
+    let k: u64 = 0
+    while k < w.kinds.len() && w.kinds[k].mesh != mesh { k += 1 }
+    if k == w.kinds.len() { w.kinds.push(Flock { mesh }) }
+    let v = d.waves
+    w.kinds[k].count += 1
+    w.kinds[k].bodies.push(Body {
+        at: s.at, orbit: d.orbit, size: s.size, gloss: s.gloss, turn: s.turn, glow: s.glow, spin: d.spin, color: Color { a: 255, ..s.color }.packed()
+        waves: [(v[0].way, v[0].speed), (v[1].way, v[1].speed), (v[2].way, v[2].speed)]
+        phase: V3 { x: v[0].phase, y: v[1].phase, z: v[2].phase }, grows: if d.grows { 1.0 } else { 0.0 }
+    })
+}
+
+/// Where a solid is after `t` seconds.
+priv fn Body.shape(b: Body, f: Pose3, t: f32, mesh: u32) -> Shape {
+    let (swing, _) = sines(b.phase.plus(V3 { x: b.waves[0].1, y: b.waves[1].1, z: b.waves[2].1 }, t))
+    let way = V3 { }.plus(b.waves[0].0, swing.x).plus(b.waves[1].0, swing.y).plus(b.waves[2].0, swing.z)
+    let at = b.at.plus(way, 1.0 - 0.5 * b.grows)
+    let (sin, cos) = sines(V3 { x: b.orbit * t })
+    let at = V3 { x: at.x * cos.x + at.z * sin.x, y: at.y, z: at.z * cos.x - at.x * sin.x }
+    let frame = f.holding(Solid { at, size: b.size.plus(way, b.grows), turn: b.turn.plus(b.spin, t) })
+    Shape { frame, color: b.color, gloss: b.gloss, glow: b.glow, mesh }
+}
+
+/// The space with the solids of its swarms among the others, for the CPU.
+fn SpaceView.whole(s: SpaceView) -> SpaceView {
+    let out = SpaceView { id: s.id, shapes: s.shapes.clone(), clear: s.clear.clone(), meshes: s.meshes.clone(), eye: s.eye }
+    for w in s.swarms { for k in w.kinds { for b in k.bodies { out.shapes.push(b.shape(w.frame, w.time, k.mesh)) } } }
+    out
+}
+
+/// Gives the list `to` what is new in the swarms of the tree. A graphics chip takes the solids themselves from the tree.
+fn copy_swarms(from: Vec<SwarmView>, mut to: Vec<SwarmView>, chip: bool) {
+    to.truncate(from.len())
+    for i in 0..from.len() {
+        if i == to.len() { to.push(SwarmView { stamp: 0 }) }
+        let w = from[i]
+        to[i].frame = w.frame
+        to[i].time = w.time
+        let there = to[i].version == w.version && (chip || to[i].kinds.all { k => k.bodies.len() == k.count })
+        if there { continue }
+        to[i].version = w.version
+        to[i].kinds = w.kinds.map { k => Flock { mesh: k.mesh, count: k.count, bodies: if chip { [] } else { k.bodies.clone() } } }
+    }
+}
+
+/// How many words come before the solids of a swarm.
+const SWARM_HEAD: u64 = 12
+
+fn SwarmView.count(w: SwarmView) -> u64 {
+    let n: u64 = 0
+    for k in w.kinds { n += k.count }
+    n
+}
+
+/// Writes the solids for a chip.
+@inline(never)
+fn SwarmView.write(w: SwarmView, mut out: [u32]) {
+    let at = SWARM_HEAD
+    for k in w.kinds { for b in k.bodies {
+        for v in [(b.at, b.orbit), (b.size, b.gloss), (b.turn, b.glow), (b.spin, std.f32.from_bits(b.color)), b.waves[0], b.waves[1], b.waves[2], (b.phase, b.grows)] {
+            out[at] = v.0.x.to_bits(); out[at + 1] = v.0.y.to_bits(); out[at + 2] = v.0.z.to_bits(); out[at + 3] = v.1.to_bits()
+            at += 4
+        }
+    } }
+}

@@ -36,6 +36,7 @@ priv fn SpaceView.lay(s: SpaceView, mut c: flodd.raster.Canvas, mut px: [u32], c
 
 /// The scene as premultiplied pixels.
 fn SpaceView.pixels(s: SpaceView, w: u32, h: u32) -> Vec<u32> {
+    if !s.swarms.is_empty() { return s.whole().pixels(w, h) }
     let out: Vec<u32> = Vec.filled(w.to_u64() * h.to_u64(), 0)
     let faces: Vec<Face> = []
     let order = s.order()
@@ -75,14 +76,7 @@ priv fn mean(a: u32, b: u32, c: u32, d: u32) -> u32 {
 fn SpaceView.order(s: SpaceView) -> Vec<u64> {
     let all: Vec<u64> = []
     for i in 0..s.shapes.len() { if s.shapes[i].color >> 24 == 255 { all.push(i) } }
-    let solid = all.len()
-    for i in 0..s.shapes.len() {
-        if s.shapes[i].color >> 24 == 255 { continue }
-        let at = all.len()
-        all.push(i)
-        while at > solid && s.shapes[all[at - 1]].frame.at.z > s.shapes[i].frame.at.z { all[at] = all[at - 1]; at -= 1 }
-        all[at] = i
-    }
+    for k in s.clear { all.push(k.to_u64()) }
     all
 }
 
@@ -97,7 +91,7 @@ priv fn dye_of(a: u32, b: u32, by: u32) -> f32 { ((a >> by) & 255).to_f32() * ((
 /// Adds the faces of a shape that look at the eye.
 priv fn SpaceView.add_faces(s: SpaceView, k: u64, w: f32, h: f32, mut out: Vec<Face>) {
     let one = s.shapes[k]
-    let m = s.mesh(one.mesh)
+    let m = s.meshes[one.mesh.to_u64()]
     let f = one.frame
     // A normal of something stretched leans the other way.
     let turn = Pose3 { a: V3 { }.plus(f.a, 1.0 / f.a.dot(f.a)), b: V3 { }.plus(f.b, 1.0 / f.b.dot(f.b)), c: V3 { }.plus(f.c, 1.0 / f.c.dot(f.c)), at: f.at }

@@ -13,7 +13,9 @@ if [ -n "$FLODD_WASM_LD" ]; then
   echo "$FLODD_WASM_LD ${FLODD_SMALL:-}" | sh platform/small/stand_in.sh wasm "$small/wasm-ld"
   export FLODD_WASM_LD BLOOD_WASM_LD="$small/wasm-ld"
 fi
-blood build "$app" --opt z --lto full --strip-blame --target wasm32-unknown-unknown --emit cdylib -o "$out"
+# A space with thousands of solids is a lot to compute, see "Size" in docs/guide.md.
+case " ${DEVICE:-} " in *" space "*) opt=s ;; *) opt=z ;; esac
+blood build "$app" --opt $opt --lto full --strip-blame --target wasm32-unknown-unknown --emit cdylib -o "$out"
 # The functions stay in Blood's order, in which those alike are near each other, and no instruction says how its address is aligned,
 # which no browser asks for: the file repeats itself more often then.
 # Only what every browser with SIMD has. No app reads the first 1,024 bytes, which lie below the stack.

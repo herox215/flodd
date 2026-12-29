@@ -123,10 +123,10 @@ fn Artist.give(mut a: Artist, move s: Foil) {
     a.spare.push(move s)
 }
 
-/// Draws the frame `t` of a film as large as the sheet.
-fn Artist.draw(mut a: Artist, film: Cel, t: f32, mut to: Foil) {
+/// Draws the frame `t` of a film `h` rows high, of which the sheet has those from `from` on.
+fn Artist.draw(mut a: Artist, film: Cel, t: f32, h: i32, from: i32, mut to: Foil) {
     if film.kids.is_empty() { return }
-    let m = Affine { a: a.w.to_f32() / std.f32.max(film.num(0), 1.0), d: a.h.to_f32() / std.f32.max(film.num(1), 1.0) }
+    let m = Affine { a: a.w.to_f32() / std.f32.max(film.num(0), 1.0), d: h.to_f32() / std.f32.max(film.num(1), 1.0), y: -from.to_f32() }
     a.scene(film, 0, t, m, 0, mut to)
 }
 
@@ -720,11 +720,14 @@ priv fn Ink.fan(mut k: Ink, b: Pt, p: Pt, q: Pt, r: f32, fine: u32, m: Affine) {
 priv fn mixed_pt(a: Pt, b: Pt, t: f32) -> Pt { Pt { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t } }
 
 /// The picture `at` frames after the first one as premultiplied pixels, `w` by `h`.
-pub fn lottie_pixels(l: Lottie, at: f32, w: i32, h: i32) -> Vec<u32> {
-    let a = Artist.new(w, h)
+pub fn lottie_pixels(l: Lottie, at: f32, w: i32, h: i32) -> Vec<u32> { lottie_rows(l, at, w, h, 0, h) }
+
+/// The rows `from..end` of it, which take as much less time and memory as they are fewer.
+fn lottie_rows(l: Lottie, at: f32, w: i32, h: i32, from: i32, end: i32) -> Vec<u32> {
+    let a = Artist.new(w, end - from)
     let to = a.sheet()
     // Reading it takes less time than drawing it, and kept as a tree every app would have to know how to free one.
     let film = Lottie.unpack(l)
-    a.draw(film, film.num(3) + at, mut to)
+    a.draw(film, film.num(3) + at, h, from, mut to)
     move to.px
 }

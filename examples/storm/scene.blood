@@ -1,0 +1,113 @@
+/// Where everything is at a moment. The same scene exists for Flutter, so a change here belongs there as well.
+namespace storm
+
+const TURN: f32 = 6.2831855
+
+/// What stays the same about a star on its way.
+@derive(Copy, Eq, flodd.Keep)
+struct Star { cube: bool, r: f32, a: f32, speed: f32, y: f32, phase: f32, size: f32, x: f32, z: f32, ink: u32 }
+
+/// The sea has `side` times `side` blocks, `inks` are their colours.
+@derive(Eq, flodd.Keep)
+struct Sky { side: u64 = 0, inks: Vec<u32> = [], stars: Vec<Star> = [] }
+
+/// `level` is 0 to 3, each with twice as much as the one before.
+fn Sky.of(level: u64) -> Sky {
+    let count: u64 = 3072 << level
+    let small = [1.0f32, 0.8, 0.63, 0.5][level]
+    let stars: Vec<Star> = Vec.with_capacity(count)
+    for k in 0..count {
+        let f = (k.to_f32() + 0.5) / count.to_f32()
+        let r = 6.0 + 13.0 * f.sqrt()
+        stars.push(Star {
+            cube: luck(k, 1) < 0.34, r, a: (k % 3).to_f32() * (TURN / 3.0) + r * 0.3 + luck(k, 2) * luck(k, 3) * 1.8, speed: 2.4 / r
+            y: 2.5 + (luck(k, 4) - 0.5) * (4.0 - r * 0.15), phase: luck(k, 5) * TURN, size: (0.12 + 0.26 * luck(k, 6)) * small
+            x: luck(k, 7) * 360.0, z: luck(k, 8) * 360.0
+            ink: if f < 0.5 { mix(0xffe2a8, 0xff6a4d, f * 2.0) } else { mix(0xff6a4d, 0x7b5cff, f * 2.0 - 1.0) }
+        })
+    }
+    let side = [64u64, 90, 128, 181][level]
+    let inks: Vec<u32> = Vec.with_capacity(side * side)
+    for i in 0..side * side {
+        let (x, z) = (along(i / side, side), along(i % side, side))
+        inks.push(mix(0x1fd1b8, 0x173a8a, std.f32.min((x * x + z * z).sqrt() / 26.0 + luck(i, 9) * 0.2, 1.0)))
+    }
+    Sky { side, inks, stars }
+}
+
+/// Where a row of the sea lies.
+fn along(i: u64, side: u64) -> f32 { (i.to_f32() - (side - 1).to_f32() * 0.5) * (40.0 / side.to_f32()) }
+
+/// How many solids there are.
+fn Sky.count(s: Sky) -> u64 { s.side * s.side + s.stars.len() + 1 + 3 * BEADS + 8 }
+
+const BEADS: u64 = 96
+
+fn camera(t: f32, narrow: bool) -> flodd.Camera {
+    let a = t * 0.12
+    let far: f32 = if narrow { 46.0 } else { 27.0 }
+    flodd.Camera { at: flodd.V3.of(flodd.quick_sin(a) * far, far * (0.36 + 0.08 * flodd.quick_sin(t * 0.17)), flodd.quick_cos(a) * far), to: flodd.V3.of(0.0, 0.5, 0.0), lens: 50.0, sky: 0.32, mist: far * 5.0 }
+}
+
+/// Degrees in a radian.
+const DEGREES: f32 = 57.29578
+
+/// The sea and the stars, with how each of them moves.
+fn Sky.fill(s: Sky, mut w: flodd.Swarm) {
+    let pitch = 40.0 / s.side.to_f32()
+    for i in 0..s.side {
+        let x = along(i, s.side)
+        for j in 0..s.side {
+            let z = along(j, s.side)
+            // Rings from the middle, and a wave along x times one along z, which is the sum of two.
+            let waves = [
+                flodd.Wave { way: flodd.V3 { y: 0.6 }, speed: -2.0 * DEGREES, phase: (x * x + z * z).sqrt() * 0.9 * DEGREES }
+                flodd.Wave { way: flodd.V3 { y: 0.225 }, speed: 0.3 * DEGREES, phase: (x * 0.5 + z * 0.4) * DEGREES }
+                flodd.Wave { way: flodd.V3 { y: 0.225 }, speed: 2.3 * DEGREES, phase: (x * 0.5 - z * 0.4) * DEGREES }
+            ]
+            let block = flodd.Solid { at: flodd.V3.of(x, 0.8 - 5.5, z), size: flodd.V3.of(pitch * 0.86, 1.6, pitch * 0.86), color: flodd.Color.hex(s.inks[i * s.side + j]), gloss: 0.5 }
+            w.block(block, flodd.Drift { waves, grows: true })
+        }
+    }
+    for k in s.stars {
+        let star = flodd.Solid { at: flodd.V3.of(k.a.sin() * k.r, k.y, k.a.cos() * k.r), size: flodd.V3.all(k.size), color: flodd.Color.hex(k.ink), gloss: 0.6, glow: 0.35 }
+        let bob = flodd.Wave { way: flodd.V3 { y: 0.3 }, speed: 1.5 * DEGREES, phase: k.phase * DEGREES }
+        let drift = flodd.Drift { orbit: k.speed * DEGREES, waves: [bob, flodd.Wave { }, flodd.Wave { }] }
+        if k.cube { w.block(flodd.Solid { turn: flodd.V3.of(k.x, k.z, 0.0), ..star }, flodd.Drift { spin: flodd.V3.of(50.0, 35.0, 0.0), ..drift }) } else { w.ball(star, drift) }
+    }
+}
+
+fn draw(s: Sky, t: f32, mut g: flodd.Space<Msg>) {
+    g.swarm(s.side, t) { mut w => s.fill(mut w) }
+    g.ball(flodd.Solid { at: flodd.V3.of(0.0, 2.5, 0.0), size: flodd.V3.all(3.4), color: flodd.Color.hex(0xffb347), gloss: 1.0, glow: 0.35 })
+    for r in 0..3u64 {
+        let k = r.to_f32()
+        g.group(flodd.Solid { at: flodd.V3.of(0.0, 2.5, 0.0), turn: flodd.V3.of(t * (24.0 + 9.0 * k) + k * 60.0, 0.0, t * (17.0 - 11.0 * k) + k * 40.0) }) { mut g =>
+            for i in 0..BEADS {
+                let a = i.to_f32() * (360.0 / BEADS.to_f32())
+                let w = 2.6 + 0.8 * k
+                let (sin, cos) = (flodd.quick_sin(a * (TURN / 360.0)), flodd.quick_cos(a * (TURN / 360.0)))
+                g.block(flodd.Solid { at: flodd.V3.of(sin * w, 0.0, cos * w), size: flodd.V3.of(0.13, 0.4, 0.13), turn: flodd.V3.of(0.0, a, 0.0), color: flodd.Color.hex([0xf4d6ccu32, 0x9b5de5, 0x2f9c95][r]), gloss: 0.9 })
+            }
+        }
+    }
+    for i in 0..8u64 {
+        let a = i.to_f32() * (TURN / 8.0) - t * 0.5
+        g.ball(flodd.Solid { at: flodd.V3.of(flodd.quick_sin(a) * 8.0, 2.5 + 1.6 * flodd.quick_sin(a * 2.0 + t), flodd.quick_cos(a) * 8.0), size: flodd.V3.all(1.1), color: flodd.Color.hex([0xc31432u32, 0xf2a541, 0x2f9c95, 0x4062bb][i % 4]), gloss: 1.0 })
+    }
+}
+
+/// From 0 to 1, always the same for `k` and `what`.
+fn luck(k: u64, what: u64) -> f32 {
+    let v = ((k * 16 + what) * 2654435761) % 4294967296
+    let w = (v ^ (v >> 15)) * 2246822519 % 4294967296
+    (w >> 8).to_f32() / 16777216.0
+}
+
+/// A colour between two, at `k` from 0 to 1.
+fn mix(a: u32, b: u32, k: f32) -> u32 { part(a, b, k, 16) << 16 | part(a, b, k, 8) << 8 | part(a, b, k, 0) }
+
+priv fn part(a: u32, b: u32, k: f32, shift: u32) -> u32 {
+    let (from, to) = ((a >> shift & 255).to_f32(), (b >> shift & 255).to_f32())
+    (from + (to - from) * k + 0.5).to_u32()
+}

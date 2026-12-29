@@ -243,6 +243,7 @@ pub fn Host.frame<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, now:
     let bits: u32 = 0
     if f.changed {
         bits |= CHANGED
+        if !px.is_empty() { host.give_shapes(parts) }
         let (x, y, w, h) = host.canvas.draw(host.app.list, host.app.fonts, mut px, parts)
         let mid = host.canvas.w.to_f32() / host.canvas.scale * 0.5
         let low = host.canvas.h.to_f32() / host.canvas.scale - 1.0
@@ -260,7 +261,13 @@ pub fn Host.frame<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, now:
 
 /// Draws the parts of the page that have pixels of their own. Only a host that paints `host.app.list` in its own way calls it, before it does.
 pub fn Host.draw_leaves<S, Msg>(mut host: Host<S, Msg>, parts: flodd.Parts = flodd.Parts { }) {
+    host.give_shapes(parts)
     if parts.turn { flodd.render_leaves(mut host.canvas, mut host.app.list, host.app.fonts, parts) }
+}
+
+@inline
+priv fn Host.give_shapes<S, Msg>(mut host: Host<S, Msg>, parts: flodd.Parts) {
+    if parts.space && host.app.list.chip { flodd.give_shapes(host.app.ui.tree, mut host.app.list) }
 }
 
 /// Draws the rows from `top` on of what the last frame changed, see [[flodd.raster.Canvas.rows]].
@@ -275,6 +282,7 @@ pub fn Host.rows<S, Msg>(mut host: Host<S, Msg>, top: u32, mut px: [u32], parts:
 /// `flodd.LEAVES`.
 pub fn Host.boxes<S, Msg>(mut host: Host<S, Msg>, mut boxes: [u32], mut atlas: [u8], side: u32, fresh: bool, mut info: [u32], parts: flodd.Parts = flodd.Parts { }) -> u32 {
     let view = flodd.Box2 { x0: 0, y0: 0, x1: host.canvas.w.to_i32(), y1: host.canvas.h.to_i32() }
+    if parts.space { host.app.list.chip = true }
     if parts.turn {
         if !(parts.behind && info.len() > 0 && info[0] == flodd.LEAVES) || !host.app.list.leaves_for_chip(host.canvas.scale) { host.draw_leaves(parts) }
     }
@@ -292,5 +300,7 @@ pub fn Host.steps<S, Msg>(mut host: Host<S, Msg>, mut out: [u32], parts: flodd.P
 
 /// The pixels for a texture, see [[flodd.gpu.Batch.load]].
 pub fn Host.load<S, Msg>(mut host: Host<S, Msg>, texture: u32, mut out: [u32], parts: flodd.Parts = flodd.Parts { }) -> bool {
-    (parts.pictures || parts.turn || parts.space || parts.lottie || parts.effects) && host.batch.load(texture.to_u64(), mut out)
+    if !(parts.pictures || parts.turn || parts.space || parts.lottie || parts.effects) { return false }
+    if parts.space && !flodd.load_space(host.batch, host.app.ui.tree, texture.to_u64(), mut out) { return false }
+    host.batch.load(texture.to_u64(), mut out)
 }

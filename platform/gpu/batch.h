@@ -39,3 +39,5 @@ bool flodd_batch_fetch(FloddBatch *b, uint64_t app);
 
 // The step->a by step->b RGBA pixels of a FLODD_LOAD step, premultiplied, or its step->a words when step->b is 0. Free them. NULL: no memory.
 uint32_t *flodd_batch_pixels(uint64_t app, const FloddStep *step);
+// Writes all words of a FLODD_LOAD step without a height to `to`, or for a smaller `count` the first ones, after which they are still there.
+bool flodd_batch_words(uint64_t app, const FloddStep *step, uint32_t *to, size_t count);

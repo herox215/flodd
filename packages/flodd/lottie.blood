@@ -120,6 +120,9 @@ fn lay_lottie(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: Displ
     }
 }
 
+/// Only rows that are seen get drawn and go to the graphics chip, in steps of so many, so that a page that moves does not ask for others all the time.
+priv const STRIP: i32 = 64
+
 /// The graphics chip's way: a texture that gets each new picture.
 fn place_lottie(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8, scale: f32) {
     for f in list.reels {
@@ -128,8 +131,18 @@ fn place_lottie(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: Disp
         let seen = box.cut(clip)
         if seen.is_empty() { return }
         let (w, h) = film_size(box)
-        let (at, due) = b.pictures.renew(id, f.stamp, w, h)
-        if due { b.pictures.places[at].px = f.pixels(w, h) }
+        let high = h.to_i32()
+        let top: i32 = 0
+        // One that is drawn coarser or has round corners stays whole.
+        if w.to_i32() == box.x1 - box.x0 && h.to_i32() == box.y1 - box.y0 && radius <= 0.0 {
+            let from = (seen.y0 - box.y0) / STRIP * STRIP
+            let end = std.num.min((seen.y1 - box.y0 + STRIP - 1) / STRIP * STRIP, box.y1 - box.y0)
+            box = Box2 { y0: box.y0 + from, y1: box.y0 + end, ..box }
+            h = (end - from).to_u32()
+            top = from
+        }
+        let (at, due) = b.pictures.renew(id, f.stamp << 12 | (top / STRIP).to_u64(), w, h)
+        if due { b.pictures.places[at].px = lottie_rows(f.movie, f.at, w.to_i32(), high, top, top + h.to_i32()) }
         b.bind(at)
         b.push(mut boxes, seen, flodd.gpu.pair(flodd.gpu.near(box.x0), flodd.gpu.near(box.y0)), flodd.gpu.pair(flodd.gpu.near(box.x1), flodd.gpu.near(box.y1)), CLEAR.alpha(alpha), CLEAR, box.fit_radius(radius * scale), flodd.gpu.STRETCHED)
     }

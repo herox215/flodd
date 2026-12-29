@@ -121,7 +121,7 @@ priv fn template(app: str, name: str, extra: str, uses: Vec<str>) -> str needs {
     }
     lines.push(extra.clone())
     text = text.replace("/*HOST*/", std.text.join(lines, "\n"))
-    for (mark, file) in [("VERT", "box.vert"), ("FRAG", "box.frag"), ("SPACE_VERT", "space.vert"), ("SPACE_FRAG", "space.frag"), ("EFFECT_VERT", "effect.vert"), ("EFFECT_FRAG", "effect.frag"), ("LOOK_VERT", "look.vert"), ("LOOK_FRAG", "look.frag"), ("BEHIND_VERT", "behind.vert"), ("BEHIND_FRAG", "behind.frag")] {
+    for (mark, file) in [("VERT", "box.vert"), ("FRAG", "box.frag"), ("SPACE_VERT", "space.vert"), ("SWARM_VERT", "swarm.vert"), ("SPACE_FRAG", "space.frag"), ("EFFECT_VERT", "effect.vert"), ("EFFECT_FRAG", "effect.frag"), ("LOOK_VERT", "look.vert"), ("LOOK_FRAG", "look.frag"), ("BEHIND_VERT", "behind.vert"), ("BEHIND_FRAG", "behind.frag")] {
         text = text.replace("/*$mark*/", without_notes(without_parts(command.read_text("platform/gpu/$file")?, uses)))
     }
     text

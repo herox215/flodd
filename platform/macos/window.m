@@ -545,6 +545,10 @@ static bool left; // the start of the program is no return
                                                 usingBlock:^(NSNotification *seen) { (void)seen; window_seen(); }];
 #endif
     [window makeFirstResponder:view];
+#ifdef RELOAD
+    // A test plays with the app while the person works in another one, perhaps on another desktop.
+    if (getenv("FLODD_BEHIND")) { [window orderBack:nil]; return; }
+#endif
     [window makeKeyAndOrderFront:nil];
     [NSApp activate];
 }

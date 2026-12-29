@@ -53,5 +53,8 @@ test "layers mix on the graphics chip where something hides what is behind them,
         assert told_of(mut host, 0, mixed_inside, LEAVES) == "new new behind cut window "
         let other = host_of()?
         assert told_of(mut other, 1, mixed_inside, LEAVES) == "load "
+        // 82.4 pixels wide: the last one is not filled, and that is no reason to draw it in the core.
+        let uneven = flodd.embed.Host.open<u32, u32>(0, 100.0, 100.0, 1.03, std.sys.Fs.read("assets/WorkSans.fonts")?)?
+        assert told_of(mut uneven, 0, mixed_inside, LEAVES) == "new new behind cut window "
     }
 }

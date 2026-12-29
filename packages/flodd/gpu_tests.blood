@@ -61,6 +61,28 @@ test "a full atlas starts over, and asks for more only when one frame does not f
     }
 }
 
+test "glyphs look the same after the atlas started over" {
+    provide { std.sys.Host } {
+        let f = fonts()?
+        let (atlas, fresh): (Vec<u8>, Vec<u8>) = (Vec.filled(44 * 44, 0), Vec.filled(44 * 44, 0))
+        let (boxes, others): ([u32; 64], [u32; 64]) = ([0; 64], [0; 64])
+        let b = Batch.new()
+        assert b.build(write("abcd", 26.0), f, VIEW, 1.0, mut boxes, mut atlas, 44, true).need == .Nothing
+        // These are more than fit beside them, and some are there already.
+        let l = write("cdMg", 26.0)
+        assert b.build(l, f, VIEW, 1.0, mut boxes, mut atlas, 44, false).from == 0
+        assert b.old.get(0) is .None && b.copy.is_empty()
+        let c = Batch.new()
+        assert c.build(l, f, VIEW, 1.0, mut others, mut fresh, 44, true).count == 4
+        assert boxes == others
+        for i in 0..4u64 {
+            let (at, first) = (i * WORDS, others[i * WORDS + 2])
+            let (w, h) = ((others[at + 1] & 0xffff) - (others[at] & 0xffff), (others[at + 1] >> 16) - (others[at] >> 16))
+            for y in 0..h { for x in 0..w { let p = (((first >> 16) + y) * 44 + (first & 0xffff) + x).to_u64(); assert atlas[p] == fresh[p] } }
+        }
+    }
+}
+
 test "a large drawing that moves leaves the glyphs alone, and its inside takes no room" {
     provide { std.sys.Host } {
         let f = fonts()?
@@ -77,9 +99,39 @@ test "a large drawing that moves leaves the glyphs alone, and its inside takes n
             l.text.push(path)
             let done = b.build(l, f, view, 1.0, mut boxes, mut atlas, side, i % 15 == 0)
             assert done.need == .Nothing
-            // A host that lost its textures starts over. All of it would be 160,000 pixels, which are 312 rows.
-            assert if i % 15 == 0 { done.from == 0 } else { done.to <= side / 2 && done.to - done.from < 160 }
+            // It takes two frames to see that it moves. A host that lost its textures starts over. All of it would be 160,000 pixels, which are 312 rows.
+            assert if i % 15 == 0 { done.from == 0 } else { done.to <= side / 2 && (i % 15 < 3 || done.to - done.from < 160) }
         }
+    }
+}
+
+test "a drawing at rest stays where it is when the glyphs start over" {
+    provide { std.sys.Host } {
+        let f = fonts()?
+        let (atlas, fresh): (Vec<u8>, Vec<u8>) = (Vec.filled(512 * 512, 0), Vec.filled(512 * 512, 0))
+        let (boxes, others): (Vec<u32>, Vec<u32>) = (Vec.filled(16384, 0), Vec.filled(16384, 0))
+        let view = flodd.Box2 { x0: 0, y0: 0, x1: 400, y1: 400 }
+        let b = Batch.new()
+        let again: u32 = 0
+        for i in 0..40u32 {
+            let l = write("Waves", 24.0 + i.to_f32())
+            let path = "M0 3L100 40V100H0z"
+            l.cmds.push(.Icon { x: 0.0, y: 0.0, size: 400.0, color: flodd.Color { }, unit: 100.0, key: 1, at: l.text.len(), len: path.len(), fade: flodd.Fade { } })
+            l.text.push(path)
+            let done = b.build(l, f, view, 1.0, mut boxes, mut atlas, 512, i == 0)
+            assert done.need == .Nothing
+            if i == 0 { atlas[0] = 77; continue }
+            // Whoever draws the first tile again writes over the mark.
+            assert atlas[0] == 77
+            if done.from > 0 { continue }
+            again += 1
+            let c = Batch.new()
+            assert c.build(l, f, view, 1.0, mut others, mut fresh, 512, true).count == done.count
+            // The part that is covered all over lies where the tiles look for it.
+            assert atlas[256 * 512] == 255
+            if b.glyphs.get(SOLID) is .Some(s) { assert s.u == 0 && s.v == 256 } else { assert false }
+        }
+        assert again > 0
     }
 }
 

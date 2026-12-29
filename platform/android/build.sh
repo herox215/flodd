@@ -27,9 +27,10 @@ native_host=(-Oz -flto -mno-outline-atomics -fvisibility=hidden -I"$PWD/$gpu" -I
 released() { # FOLDER
   printf '%s\n' "${c[@]}" "${host[@]/#/$PWD/}" "${native_host[@]}" -Wl,--exclude-libs,ALL -Wl,--gc-sections "-Wl,--version-script=$PWD/$here/exports.txt" > "$out/link.txt"
   mkdir -p "$out/cc"; ln -sf "$bin/ld.lld" "$out/cc/"
+  case " $uses " in *" space "*) fast=1 ;; *) fast= ;; esac # a space is a lot to compute, see "Size" in docs/guide.md
   # Blood links again only when the app or this script changed, so it hears of all else that goes into the library.
-  { echo "${FLODD_SMALL:-}" "$(scanner)"; cat "$gpu"/*.* "$here"/*.* "$out"/*.txt "$out"/*.h; } | sh platform/small/stand_in.sh link "$out/cc/clang"
-  FLODD_CLANG="$bin/clang" FLODD_LINK="$PWD/$out/link.txt" FLODD_THREADS=$(scanner) BLOOD_CC="$PWD/$out/cc/clang" \
+  { echo "${FLODD_SMALL:-} $fast" "$(scanner)"; cat "$gpu"/*.* "$here"/*.* "$out"/*.txt "$out"/*.h; } | sh platform/small/stand_in.sh link "$out/cc/clang"
+  FLODD_CLANG="$bin/clang" FLODD_LINK="$PWD/$out/link.txt" FLODD_THREADS=$(scanner) FLODD_FAST=$fast BLOOD_CC="$PWD/$out/cc/clang" \
     blood_lib "$1" "$PWD/$out/libflodd_host.so" --opt z --lto full --strip-blame
   "$bin/llvm-strip" -s "$out/libflodd_host.so" -o "$lib/libflodd_host.so"
 }

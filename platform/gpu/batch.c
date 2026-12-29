@@ -61,6 +61,10 @@ uint32_t *flodd_batch_pixels(uint64_t app, const FloddStep *step) {
     return NULL;
 }
 
+bool flodd_batch_words(uint64_t app, const FloddStep *step, uint32_t *to, size_t count) {
+    return to && fl_load(app, step->texture, to, count);
+}
+
 bool flodd_batch_page(const FloddBatch *b, uint32_t first, int32_t width, int32_t height, float color[3]) {
     const uint32_t *box = b->boxes + (size_t)first * (FLODD_BOX / 4), ink = first < b->count ? box[4] : 0;
     for (int i = 0; i < 3; i++) color[i] = (float)(ink >> i * 8 & 255) / 255;

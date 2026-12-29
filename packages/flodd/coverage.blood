@@ -103,7 +103,7 @@ priv fn Rasterizer.accumulate_all(mut r: Rasterizer, size: f32, shift: f32) -> S
 pub const TILE_W: u64 = 32
 pub const TILE_H: u64 = 16
 
-/// Prepares an icon as [[Rasterizer.icon]] does, for [[Rasterizer.tile]]. It costs as much as the outline is long, not as much as the
+/// Prepares an icon as [[Rasterizer.icon]] does, for [[Rasterizer.band]] and [[Rasterizer.tile]]. It costs as much as the outline is long, not as much as the
 /// icon is large.
 pub fn Rasterizer.tiles(mut r: Rasterizer, path: str, unit: f32, size: f32) -> Shape {
     r.edges.clear()
@@ -128,19 +128,45 @@ priv fn Rasterizer.tiled(mut r: Rasterizer, size: f32) -> Shape {
     for e in mut r.edges {
         e.x0 = e.x0 * size - left; e.x1 = e.x1 * size - left
         e.y0 = e.y0 * size - top; e.y1 = e.y1 * size - top
-        // An edge adds to its own pixels and the one after them.
-        let (x0, x1) = (std.f32.min(e.x0, e.x1).to_u64() / TILE_W, (std.f32.max(e.x0, e.x1).to_u64() + 2) / TILE_W)
-        for y in std.f32.min(e.y0, e.y1).to_u64() / TILE_H..std.f32.max(e.y0, e.y1).to_u64() / TILE_H + 1 { for x in x0..x1 + 1 { r.touched[y * across + x] = true } }
+        for y in std.f32.min(e.y0, e.y1).to_u64() / TILE_H..std.f32.max(e.y0, e.y1).to_u64() / TILE_H + 1 {
+            let .Some(c) = within(e, y, TILE_H) else { continue }
+            // An edge adds to its own pixels and the one after them.
+            for x in std.f32.min(c.x0, c.x1).to_u64() / TILE_W..(std.f32.max(c.x0, c.x1).to_u64() + 2) / TILE_W + 1 { r.touched[y * across + x] = true }
+        }
     }
-    // Only what is touched is ever read.
-    while r.sums.len() < stride * s.h.to_u64() { r.sums.push(0.0) }
-    for i in 0..r.touched.len() {
-        if !r.touched[i] { continue }
-        let x = i % across * TILE_W
-        for y in i / across * TILE_H..std.num.min((i / across + 1) * TILE_H, s.h.to_u64()) { std.slice.fill(mut r.sums[y * stride + x..y * stride + std.num.min(x + TILE_W, stride)], 0.0) }
-    }
-    for e in r.edges { accumulate(mut r.sums, stride, s.h.to_u64(), e.x0, e.y0, e.x1, e.y1) }
     s
+}
+
+/// Prepares the tiles of row `y`. Call it before those are asked for. The whole of a large drawing at once would need megabytes.
+pub fn Rasterizer.band(mut r: Rasterizer, s: Shape, y: u64) {
+    let stride = s.w.to_u64() + 2
+    let across = stride / TILE_W + 1
+    if r.sums.len() < stride * TILE_H { r.sums = Vec.filled(stride * TILE_H, 0.0) }
+    // Only what is touched is ever read.
+    for x in 0..across {
+        if !r.touched[y * across + x] { continue }
+        for row in 0..TILE_H { std.slice.fill(mut r.sums[row * stride + x * TILE_W..row * stride + std.num.min((x + 1) * TILE_W, stride)], 0.0) }
+    }
+    let high = std.num.min(TILE_H, s.h.to_u64() - y * TILE_H)
+    for e in r.edges { if within(e, y, high) is .Some(c) { accumulate(mut r.sums, stride, high, c.x0, c.y0, c.x1, c.y1) } }
+}
+
+/// The part of an edge that lies in the first `high` pixels of row `y` of the tiles, from the top of that row.
+priv fn within(e: flodd.Edge, y: u64, high: u64) -> Option<flodd.Edge> {
+    let (top, end) = ((y * TILE_H).to_f32(), high.to_f32())
+    let (y0, y1) = (e.y0 - top, e.y1 - top)
+    if std.f32.max(y0, y1) <= 0.0 || std.f32.min(y0, y1) >= end || y0 == y1 { return .None }
+    let slope = (e.x1 - e.x0) / (y1 - y0)
+    let (lo, hi) = (std.f32.min(e.x0, e.x1), std.f32.max(e.x0, e.x1))
+    let (a, c) = (std.num.clamp(y0, 0.0, end), std.num.clamp(y1, 0.0, end))
+    .Some(flodd.Edge { x0: std.num.clamp(e.x0 + (a - y0) * slope, lo, hi), y0: a, x1: std.num.clamp(e.x0 + (c - y0) * slope, lo, hi), y1: c })
+}
+
+/// How many tiles its outline goes through.
+pub fn Rasterizer.outlined(r: Rasterizer) -> u64 {
+    let n: u64 = 0
+    for t in r.touched { if t { n += 1 } }
+    n
 }
 
 /// Whether anything shows in the tile `x`, `y` of the icon that `s` prepared. `before` is how much each of its rows is covered where the tile
@@ -167,7 +193,7 @@ pub fn Rasterizer.tile(r: Rasterizer, s: Shape, x: u64, y: u64, mut before: [f32
     for i in 0..std.num.min(TILE_H, s.h.to_u64() - y * TILE_H) {
         let sum = before[i]
         let ink = share(sum) ^ flip
-        let from = (y * TILE_H + i) * stride + x * TILE_W
+        let from = i * stride + x * TILE_W
         let to = at + i * pitch
         if !touched { for k in 0..wide { out[to + k] = ink }; continue }
         let sums = r.sums[from..from + wide]

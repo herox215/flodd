@@ -28,6 +28,17 @@ test "a Lottie file becomes shapes that move, end and are cut" {
     assert later[90 * 100 + 49] == 0x80008000 && later[90 * 100 + 51] == 0
 }
 
+test "rows of an animation are the same as in the whole" {
+    let l = film_of(LOTTIE_FILE)
+    for at in [0.0f32, 3.0, 7.0] {
+        let all = lottie_pixels(l, at, 100, 100)
+        for from in [0i32, 5, 37, 88] {
+            let end = std.num.min(from + 40, 100)
+            assert lottie_rows(l, at, 100, 100, from, end) == all[(from * 100).to_u64()..(end * 100).to_u64()].to_vec()
+        }
+    }
+}
+
 test "what a file has and Flodd does not is named, and what is no Lottie is refused" {
     let found = match move try lottie_cells(LOTTIE_FILE) { .Ok(f) => f.left.clone(), .Err(_) => [] }
     assert found == ["shapes that are puckered, twisted, offset or zigzag"]

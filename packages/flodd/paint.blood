@@ -40,6 +40,8 @@ pub struct DisplayList {
     old_leaves: u64 = 0
     /// What the spaces on the page show.
     spaces: Vec<SpaceView> = []
+    /// A graphics chip draws it, which takes the solids of spaces from the tree. Each copy of them counts when there are thousands.
+    chip: bool = false
     reels: Vec<Reel> = []
     effects: Vec<EffectView> = []
     /// The layers of looks, and the colours of all their gradients.

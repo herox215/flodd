@@ -46,6 +46,7 @@ priv fn sky(s: State, mut ui: flodd.Ui<Msg>) {
     let sizes: Vec<f32> = []
     for i in 0..COUNT { sizes.push(ui.animate("size $i", if s.caught.contains(i) { 0.0 } else { 1.0 }, 350.0)) }
     ui.space(flodd.Camera { at: flodd.V3.of(0.0, 0.0, far), to: flodd.V3.of(0.0, 0.0, -10.0), lens: 50.0, mist: 17.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut g =>
+        g.group(flodd.Solid { at: flodd.V3.of(0.0, 0.0, -9.0) }) { mut g => g.swarm(0, t) { mut w => dust(mut w) } }
         for i in 0..COUNT {
             if sizes[i] <= 0.0 { continue }
             // Each has its own way, made of steps that never repeat together.
@@ -57,6 +58,19 @@ priv fn sky(s: State, mut ui: flodd.Ui<Msg>) {
             }
             g.tappable(if i % 4 == 3 { "Ball ${i + 1}" } else { "Block ${i + 1}" }, .Catch(i)) { mut g => if i % 4 == 3 { g.ball(solid) } else { g.block(solid) } }
         }
+    }
+}
+
+/// Specks around it all, which the graphics chip moves.
+priv fn dust(mut w: flodd.Swarm) {
+    for i in 0..160u64 {
+        let k = i.to_f32()
+        let (a, r) = (k * 2.4, 4.0 + part(k * 0.618) * 5.0)
+        let at = flodd.V3.of(a.sin() * r, part(k * 0.414) * 9.0 - 4.5, a.cos() * r)
+        let speck = flodd.Solid { at, size: flodd.V3.all(0.06 + part(k * 0.271) * 0.05), color: flodd.Color.hex(INKS[i % 6]), glow: 0.4 }
+        let bob = flodd.Wave { way: flodd.V3 { y: 0.3 }, speed: 40.0, phase: k * 77.0 }
+        let drift = flodd.Drift { orbit: 4.0 + part(k * 0.9) * 4.0, waves: [bob, flodd.Wave { }, flodd.Wave { }] }
+        if i % 4 == 0 { w.block(speck, flodd.Drift { spin: flodd.V3.of(30.0, 50.0, 0.0), grows: true, ..drift }) } else { w.ball(speck, drift) }
     }
 }
 

@@ -11,14 +11,17 @@ typedef struct {
     GLsizei count;
     GLuint target, texture; // of a space
     uint32_t w, h;
-    uint32_t *words; // waits until all meshes are there
 } FloddSolid;
 
 struct FloddSpaces {
     FloddSolid *all; // by the number the core gives them
     uint32_t room, w, h; // `w` by `h` is the size of the two buffers, which serve all spaces
-    GLuint program, bodies, frame, buffers[2];
+    size_t wide[3]; // bytes in `bodies`
+    uint32_t turn;
+    GLuint program, bodies[3], frame, buffers[2]; // the chip still reads the solids of the last pictures while the next ones are written
     GLint lens, sun, air;
+    GLuint swarm; // the program for solids that move on their own
+    GLint swarm_lens, swarm_sun, swarm_air, swarm_frame, swarm_time;
     // Phones keep the samples in the memory of the chip and write only the finished pixels. That saves 8 bytes of memory for each sample of
     // each frame. NULL where the driver cannot.
     PFNGLFRAMEBUFFERTEXTURE2DMULTISAMPLEEXTPROC attach;
@@ -35,11 +38,17 @@ static struct FloddSpaces *spaces_open(void) {
     struct FloddSpaces *s = calloc(1, sizeof *s);
     if (!s) return NULL;
     s->program = link_program(SPACE_VERT, SPACE_FRAG);
-    if (!s->program) { free(s); return NULL; }
+    s->swarm = link_program(SWARM_VERT, SPACE_FRAG);
+    if (!s->program || !s->swarm) { free(s); return NULL; }
+    s->swarm_lens = glGetUniformLocation(s->swarm, "u_lens");
+    s->swarm_sun = glGetUniformLocation(s->swarm, "u_sun");
+    s->swarm_air = glGetUniformLocation(s->swarm, "u_air");
+    s->swarm_frame = glGetUniformLocation(s->swarm, "u_frame");
+    s->swarm_time = glGetUniformLocation(s->swarm, "u_time");
     s->lens = glGetUniformLocation(s->program, "u_lens");
     s->sun = glGetUniformLocation(s->program, "u_sun");
     s->air = glGetUniformLocation(s->program, "u_air");
-    glGenBuffers(1, &s->bodies);
+    glGenBuffers(3, s->bodies);
     glGenFramebuffers(1, &s->frame);
     glGenRenderbuffers(2, s->buffers);
     const char *can = (const char *)glGetString(GL_EXTENSIONS);
@@ -94,6 +103,13 @@ static void drop_solid(struct FloddSpaces *s, FloddSolid *one) {
     *one = (FloddSolid){0};
 }
 
+// The solids of a swarm stay with the chip.
+static void load_swarm(FloddSolid *one, const uint32_t *words, uint32_t count) {
+    glGenBuffers(1, &one->corners);
+    glBindBuffer(GL_ARRAY_BUFFER, one->corners);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(count - 12) * 4, words + 12, GL_STATIC_DRAW);
+}
+
 static void load_mesh(FloddSolid *m, const uint32_t *words) {
     glGenVertexArrays(1, &m->layout);
     glGenBuffers(1, &m->corners);
@@ -109,8 +125,25 @@ static void load_mesh(FloddSolid *m, const uint32_t *words) {
     solid_field(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 28, 24, 0);
 }
 
-static void draw_space(struct FloddSpaces *s, FloddSolid *to, const uint32_t *words, size_t len) {
-    const uint32_t w = words[1], h = words[2], runs = words[3], opaque = words[10], *run = words + 12;
+// Lets the core write a space right into the memory of the chip, as there can be megabytes of solids in each picture. Answers where they begin
+// in `bodies`, or 0. `start` is how many words come before them.
+static uintptr_t load_bodies(struct FloddSpaces *s, uint64_t app, const FloddStep *step, size_t start) {
+    const uintptr_t first = (start * 4 + 63) & ~(uintptr_t)63, from = first - start * 4, size = (uintptr_t)step->a * 4;
+    s->turn = (s->turn + 1) % 3;
+    glBindBuffer(GL_ARRAY_BUFFER, s->bodies[s->turn]);
+    size_t *wide = &s->wide[s->turn];
+    if (*wide < from + size) {
+        *wide = from + size + size / 4;
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)*wide, NULL, GL_STREAM_DRAW);
+    }
+    void *to = glMapBufferRange(GL_ARRAY_BUFFER, (GLintptr)from, (GLsizeiptr)size, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+    const bool ok = flodd_batch_words(app, step, to, step->a);
+    return to && glUnmapBuffer(GL_ARRAY_BUFFER) && ok ? first : 0;
+}
+
+// `words` are those before the solids.
+static void draw_space(struct FloddSpaces *s, FloddSolid *to, const uint32_t *words, uintptr_t bodies) {
+    const uint32_t w = words[1], h = words[2], runs = words[3], opaque = words[10], *run = words + 12, *swarms = run + (size_t)runs * 4;
     float light[6];
     memcpy(light, words + 4, sizeof light);
     if (to->w != w || to->h != h) {
@@ -136,17 +169,43 @@ static void draw_space(struct FloddSpaces *s, FloddSolid *to, const uint32_t *wo
     glFrontFace(GL_CW); // the picture stands on its head
     glDisable(GL_BLEND);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    if (words[11]) {
+        glUseProgram(s->swarm);
+        glUniform2f(s->swarm_lens, light[0] * (float)h / (float)w, light[0]);
+        glUniform3f(s->swarm_sun, light[1], light[2], light[3]);
+        glUniform2f(s->swarm_air, light[4], light[5]);
+    }
     glUseProgram(s->program);
     glUniform2f(s->lens, light[0] * (float)h / (float)w, light[0]);
     glUniform3f(s->sun, light[1], light[2], light[3]);
     glUniform2f(s->air, light[4], light[5]);
-    glBindBuffer(GL_ARRAY_BUFFER, s->bodies);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(len - 12 - (size_t)runs * 4) * 4, run + (size_t)runs * 4, GL_STREAM_DRAW);
-    for (uint32_t i = 0; i < runs; i++, run += 4) {
+    glBindBuffer(GL_ARRAY_BUFFER, s->bodies[s->turn]);
+    for (uint32_t i = 0, now = 0; i < runs; i++, run += 4) {
         const FloddSolid *mesh = &s->all[run[0]];
-        const uintptr_t first = (uintptr_t)run[1] * 64;
+        const uintptr_t first = bodies + (uintptr_t)run[1] * 64;
         if (i == opaque) glEnable(GL_BLEND);
         glBindVertexArray(mesh->layout);
+        if (run[3] != now) {
+            now = run[3];
+            glUseProgram(now ? s->swarm : s->program);
+            glBindBuffer(GL_ARRAY_BUFFER, s->bodies[s->turn]);
+            if (now) {
+                float at[13];
+                const uint32_t *swarm = swarms + (size_t)(now - 1) * 16;
+                memcpy(at, swarm, sizeof at);
+                glUniformMatrix4x3fv(s->swarm_frame, 1, GL_FALSE, at);
+                glUniform1f(s->swarm_time, at[12]);
+                glBindBuffer(GL_ARRAY_BUFFER, s->all[swarm[13]].corners);
+            }
+        }
+        if (now) {
+            const uintptr_t from = (uintptr_t)run[1] * 128;
+            for (GLuint k = 0; k < 4; k++) solid_field(3 + k, k < 3 ? 4 : 3, GL_FLOAT, GL_FALSE, 128, from + k * 16, 1);
+            solid_field(7, 4, GL_UNSIGNED_BYTE, GL_TRUE, 128, from + 60, 1);
+            for (GLuint k = 0; k < 4; k++) solid_field(8 + k, 4, GL_FLOAT, GL_FALSE, 128, from + 64 + k * 16, 1);
+            glDrawElementsInstanced(GL_TRIANGLES, mesh->count, GL_UNSIGNED_INT, NULL, (GLsizei)run[2]);
+            continue;
+        }
         for (GLuint k = 0; k < 4; k++) solid_field(3 + k, 3, GL_FLOAT, GL_FALSE, 64, first + k * 12, 1);
         solid_field(7, 4, GL_UNSIGNED_BYTE, GL_TRUE, 64, first + 48, 1);
         solid_field(8, 2, GL_FLOAT, GL_FALSE, 64, first + 52, 1);
@@ -191,15 +250,24 @@ static bool do_spaces(struct FloddSpaces **spaces, uint64_t app, const FloddBatc
         ok = s && solid_room(s, step->texture);
         if (!ok) break;
         FloddSolid *one = &s->all[step->texture];
-        // Whether it is a mesh shows only in its words, which the core hands over once.
-        uint32_t *words = round ? one->words : flodd_batch_pixels(app, step);
-        one->words = NULL;
-        if (round && !words) continue;
-        ok = words;
-        if (ok && round) draw_space(s, one, words, step->a);
-        else if (ok && words[0]) { one->words = words; continue; }
-        else if (ok) { drop_solid(s, one); load_mesh(one, words); }
-        free(words);
+        uint32_t head[12];
+        const bool there = flodd_batch_words(app, step, head, 12);
+        if (round && !there) continue; // a mesh, which the first round took
+        if (!(ok = there)) break;
+        if (!round && head[0] == 1) continue;
+        if (round) {
+            const size_t start = 12 + (size_t)head[3] * 4 + (size_t)head[11] * 16;
+            uint32_t *words = malloc(start * 4);
+            uintptr_t bodies = 0;
+            // A space can be nothing but swarms. Then these are all its words, and the core has handed them over.
+            ok = flodd_batch_words(app, step, words, start) && (start == step->a || (bodies = load_bodies(s, app, step, start)));
+            if (ok) draw_space(s, one, words, bodies);
+            free(words);
+        } else {
+            uint32_t *words = flodd_batch_pixels(app, step);
+            if ((ok = words)) { drop_solid(s, one); if (head[0]) load_swarm(one, words, step->a); else load_mesh(one, words); }
+            free(words);
+        }
     }
     if (any) glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)before);
     return ok;
@@ -209,7 +277,8 @@ static void spaces_close(struct FloddSpaces *s) {
     if (!s) return;
     for (uint32_t i = 0; i < s->room; i++) drop_solid(s, &s->all[i]);
     glDeleteProgram(s->program);
-    glDeleteBuffers(1, &s->bodies);
+    glDeleteProgram(s->swarm);
+    glDeleteBuffers(3, s->bodies);
     glDeleteFramebuffers(1, &s->frame);
     glDeleteRenderbuffers(2, s->buffers);
     free(s->all);

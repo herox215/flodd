@@ -31,10 +31,10 @@ struct FloddGpu {
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *effects; // their pipelines, or an NSNull where Metal does not take one
 #endif
 #ifdef SPACE
-@property(nonatomic, strong) id<MTLRenderPipelineState> solids, clear; // `clear` mixes with what lies behind
+@property(nonatomic, strong) id<MTLRenderPipelineState> solids, clear, swarms; // `clear` mixes with what lies behind
 @property(nonatomic, strong) id<MTLDepthStencilState> depth;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSData *> *spaces; // that wait to be drawn, by their pictures
-@property(nonatomic, strong) NSMutableDictionary<NSNumber *, id<MTLBuffer>> *meshes;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, id<MTLBuffer>> *meshes; // and swarms
 #endif
 #ifdef LOOKS
 @property(nonatomic, strong) id<MTLRenderPipelineState> looks;
@@ -220,6 +220,9 @@ struct FloddGpu {
     MTLRenderPipelineColorAttachmentDescriptor *color = want.colorAttachments[0];
     color.pixelFormat = MTLPixelFormatRGBA8Unorm;
     self.solids = [self.device newRenderPipelineStateWithDescriptor:want error:&error];
+    want.vertexFunction = [library newFunctionWithName:@"swarm_vertex"];
+    self.swarms = [self.device newRenderPipelineStateWithDescriptor:want error:&error];
+    want.vertexFunction = [library newFunctionWithName:@"space_vertex"];
     color.blendingEnabled = YES;
     color.sourceRGBBlendFactor = color.sourceAlphaBlendFactor = MTLBlendFactorOne;
     color.destinationRGBBlendFactor = color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
@@ -230,7 +233,7 @@ struct FloddGpu {
     self.depth = [self.device newDepthStencilStateWithDescriptor:near];
     self.spaces = [NSMutableDictionary dictionary];
     self.meshes = [NSMutableDictionary dictionary];
-    return self.solids && self.clear && self.depth;
+    return self.solids && self.clear && self.swarms && self.depth;
 }
 
 - (bool)loadWords:(const FloddStep *)step app:(uint64_t)app {
@@ -238,7 +241,7 @@ struct FloddGpu {
     if (!words) return false;
     NSNumber *place = @(step->texture);
     const NSUInteger size = (NSUInteger)step->a * 4;
-    if (words[0]) self.spaces[place] = [NSData dataWithBytes:words length:size];
+    if (words[0] == 1) self.spaces[place] = [NSData dataWithBytes:words length:size];
     else self.meshes[place] = [self.device newBufferWithBytes:words length:size options:MTLResourceStorageModeShared];
     free(words);
     return true;
@@ -256,8 +259,8 @@ struct FloddGpu {
 
 - (bool)drawSpaces:(id<MTLCommandBuffer>)commands {
     for (NSNumber *place in self.spaces) {
-        const uint32_t *words = self.spaces[place].bytes, w = words[1], h = words[2], runs = words[3], *run = words + 12;
-        const NSUInteger start = 12 + (NSUInteger)runs * 4, size = self.spaces[place].length - start * 4;
+        const uint32_t *words = self.spaces[place].bytes, w = words[1], h = words[2], runs = words[3], *run = words + 12, *swarms = run + (size_t)runs * 4;
+        const NSUInteger start = 12 + (NSUInteger)runs * 4 + (NSUInteger)words[11] * 16, size = self.spaces[place].length - start * 4;
         id<MTLTexture> into = self.pictures[place];
         if (!into || into.width != w || into.height != h || !(into.usage & MTLTextureUsageRenderTarget)) into = [self textureOf:MTLPixelFormatRGBA8Unorm wide:w high:h samples:1];
         self.pictures[place] = into;
@@ -273,20 +276,27 @@ struct FloddGpu {
         pass.depthAttachment.storeAction = MTLStoreActionDontCare;
         id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
         if (!into || !encoder) return false;
+        // Metal has no empty buffers, and a space can be nothing but swarms.
+        id<MTLBuffer> bodies = size ? [self.device newBufferWithBytes:words + start length:size options:MTLResourceStorageModeShared] : nil;
         if (runs) {
             const float wide = (float)w / (float)h;
-            [encoder setRenderPipelineState:self.solids];
             [encoder setDepthStencilState:self.depth];
             [encoder setCullMode:MTLCullModeBack];
             [encoder setFrontFacingWinding:MTLWindingCounterClockwise];
-            [encoder setVertexBuffer:[self.device newBufferWithBytes:words + start length:size options:MTLResourceStorageModeShared] offset:0 atIndex:1];
             [encoder setVertexBytes:words + 4 length:24 atIndex:2];
             [encoder setVertexBytes:&wide length:sizeof wide atIndex:3];
             [encoder setFragmentBytes:words + 4 length:24 atIndex:0];
         }
-        for (uint32_t i = 0; i < runs; i++, run += 4) {
+        for (uint32_t i = 0, now = UINT32_MAX; i < runs; i++, run += 4) {
             id<MTLBuffer> mesh = self.meshes[@(run[0])];
             const uint32_t *head = mesh.contents;
+            if (run[3] != now) {
+                now = run[3];
+                const uint32_t *swarm = swarms + (size_t)(now ? now - 1 : 0) * 16;
+                if (now) [encoder setVertexBytes:swarm length:52 atIndex:4];
+                [encoder setRenderPipelineState:now ? self.swarms : self.solids];
+                [encoder setVertexBuffer:now ? self.meshes[@(swarm[13])] : bodies offset:now ? 48 : 0 atIndex:1];
+            }
             if (i == words[10]) [encoder setRenderPipelineState:self.clear];
             [encoder setVertexBuffer:mesh offset:16 atIndex:0];
             [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:head[2] indexType:MTLIndexTypeUInt32 indexBuffer:mesh

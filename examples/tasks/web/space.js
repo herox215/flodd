@@ -3,11 +3,13 @@
 import { DEVICE } from "./jobs.js"
 
 DEVICE.space = (gl, core, link) => {
-  const all = new Map(), program = link(`/*SPACE_VERT*/`, `/*SPACE_FRAG*/`)
+  const all = new Map(), programs = [link(`/*SPACE_VERT*/`, `/*SPACE_FRAG*/`), link(`/*SWARM_VERT*/`, `/*SPACE_FRAG*/`)]
   let at, bodies, depth, size = ""
   const prepare = () => {
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error("the shaders of spaces do not link")
-    at = Object.fromEntries(["lens", "sun", "air"].map(name => [name, gl.getUniformLocation(program, "u_" + name)]))
+    at = programs.map(program => {
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error("the shaders of spaces do not link")
+      return Object.fromEntries(["lens", "sun", "air", "frame", "time"].map(name => [name, gl.getUniformLocation(program, "u_" + name)]))
+    })
     bodies = gl.createBuffer()
     depth = [gl.createRenderbuffer(), gl.createRenderbuffer(), gl.createFramebuffer()]
   }
@@ -28,6 +30,13 @@ DEVICE.space = (gl, core, link) => {
     field(2, 4, gl.UNSIGNED_BYTE, true, 28, 24, 0)
     return { layout, count, parts }
   }
+  // The solids that move on their own stay with the chip.
+  const swarm = words => {
+    const parts = [gl.createBuffer()]
+    gl.bindBuffer(gl.ARRAY_BUFFER, parts[0])
+    gl.bufferData(gl.ARRAY_BUFFER, words.subarray(12), gl.STATIC_DRAW)
+    return { parts }
+  }
   // One pair of buffers with four samples a pixel serves all spaces.
   const room = (w, h) => {
     gl.bindFramebuffer(gl.FRAMEBUFFER, depth[2])
@@ -41,6 +50,7 @@ DEVICE.space = (gl, core, link) => {
   }
   const draw = (words, old) => {
     const [, w, h, runs] = words, [focus, x, y, z, sky, mist] = new Float32Array(words.buffer, words.byteOffset + 16, 6), solid = words[10]
+    const swarms = 12 + runs * 4, start = swarms + words[11] * 16
     let { texture, target } = old ?? {}
     if (old?.w !== w || old?.h !== h) {
       drop(old)
@@ -61,16 +71,37 @@ DEVICE.space = (gl, core, link) => {
     gl.frontFace(gl.CW) // the picture stands on its head
     gl.disable(gl.BLEND)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-    gl.useProgram(program)
-    gl.uniform2f(at.lens, focus * h / w, focus)
-    gl.uniform3f(at.sun, x, y, z)
-    gl.uniform2f(at.air, sky, mist)
+    for (const k of words[11] ? [1, 0] : [0]) {
+      gl.useProgram(programs[k])
+      gl.uniform2f(at[k].lens, focus * h / w, focus)
+      gl.uniform3f(at[k].sun, x, y, z)
+      gl.uniform2f(at[k].air, sky, mist)
+    }
     gl.bindBuffer(gl.ARRAY_BUFFER, bodies)
-    gl.bufferData(gl.ARRAY_BUFFER, words.subarray(12 + runs * 4), gl.STREAM_DRAW)
+    gl.bufferData(gl.ARRAY_BUFFER, words.subarray(start), gl.STREAM_DRAW)
+    let now = 0
     for (let i = 0; i < runs; i++) {
-      const [slot, first, count] = words.subarray(12 + i * 4), m = all.get(slot)
+      const [slot, first, count, group] = words.subarray(12 + i * 4), m = all.get(slot)
       if (i === solid) gl.enable(gl.BLEND)
       gl.bindVertexArray(m.layout)
+      if (group !== now) {
+        now = group
+        gl.useProgram(programs[now ? 1 : 0])
+        gl.bindBuffer(gl.ARRAY_BUFFER, bodies)
+        if (now) {
+          const from = swarms + now * 16 - 16, frame = new Float32Array(words.buffer, words.byteOffset + from * 4, 13)
+          gl.uniformMatrix4x3fv(at[1].frame, false, frame.subarray(0, 12))
+          gl.uniform1f(at[1].time, frame[12])
+          gl.bindBuffer(gl.ARRAY_BUFFER, all.get(words[from + 13]).parts[0])
+        }
+      }
+      if (now) {
+        for (let k = 0; k < 4; k++) field(3 + k, k < 3 ? 4 : 3, gl.FLOAT, false, 128, first * 128 + k * 16, 1)
+        field(7, 4, gl.UNSIGNED_BYTE, true, 128, first * 128 + 60, 1)
+        for (let k = 0; k < 4; k++) field(8 + k, 4, gl.FLOAT, false, 128, first * 128 + 64 + k * 16, 1)
+        gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0, count)
+        continue
+      }
       for (let k = 0; k < 4; k++) field(3 + k, 3, gl.FLOAT, false, 64, first * 64 + k * 12, 1)
       field(7, 4, gl.UNSIGNED_BYTE, true, 64, first * 64 + 48, 1)
       field(8, 2, gl.FLOAT, false, 64, first * 64 + 52, 1)
@@ -115,7 +146,8 @@ DEVICE.space = (gl, core, link) => {
       if (!at) throw new Error("out of memory")
       e.fl_load(app, slot, at, count)
       const words = new Uint32Array(e.memory.buffer, at, count)
-      if (words[0]) spaces.push([slot, words.slice(), old])
+      if (words[0] === 1) spaces.push([slot, words.slice(), old])
+      else if (words[0]) { drop(old); all.set(slot, swarm(words)) }
       else { drop(old); all.set(slot, mesh(words)) }
       e.blood_free(at, count * 4)
     }

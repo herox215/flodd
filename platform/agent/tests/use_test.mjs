@@ -54,9 +54,9 @@ async function tests(use, app, kind, file) {
   await use(["--save", "nothing"], 1, "not saved: a test needs a step that says")
 }
 
-// Starts `flodd dev` for an app. Answers how to stop it.
+// Starts `flodd dev` for an app, on a Mac behind all other windows. Answers how to stop it.
 function start(kind, app, home) {
-  const dev = ["tools/flodd", "dev", app], env = { ...process.env, XDG_DATA_HOME: home }
+  const dev = ["tools/flodd", "dev", app], env = { ...process.env, XDG_DATA_HOME: home, FLODD_BEHIND: "1" }
   if (kind === "terminal") {
     const screen = `flodd-use-${process.pid}`, tmux = (...words) => spawnSync("tmux", words)
     tmux("new-session", "-d", "-s", screen, "-x", "90", "-y", "24", `cd '${ROOT}' && XDG_DATA_HOME='${home}' ${dev.join(" ")} --terminal`)

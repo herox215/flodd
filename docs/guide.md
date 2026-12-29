@@ -598,6 +598,20 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   coarser while something moves. On Linux an app with a space starts with the graphics driver, which takes more time and memory than one without.
   A terminal leaves the space out.
 - On a Nothing A024 the chip needs 2.6 ms for a picture of `examples/space` with its 36 solids over the whole screen, and the APK has 131 KB.
+- Thousands of solids that all move are a swarm. The app says once how each of them moves, and the graphics chip works out where it is in each picture:
+
+  ```blood
+  g.swarm(s.level, t) { mut w =>      // runs again only when s.level is another number
+      for k in s.stars { w.ball(flodd.Solid { at: k.at, size: flodd.V3.all(0.2) }, flodd.Drift { orbit: k.speed, spin: flodd.V3.of(50.0, 0.0, 0.0) }) }
+  }
+  ```
+
+  A `flodd.Drift` has a `spin` about itself, an `orbit` around the upright axis of the swarm, both in degrees a second, and up to three `waves`, each with a way, a speed and a phase.
+  With `grows` the waves move only the far side, as with a column that stands on the ground. `g.group` moves the whole swarm. Solids of a swarm are opaque and cannot be tapped.
+- What moves in a way of its own is described anew in each picture. `flodd.quick_sin` and `quick_cos` take a fifth of the time of the exact ones there. A ball far away gets fewer
+  faces, always so many that its edge is right to a quarter of a pixel on a phone.
+- `examples/storm` shows 57,635 solids that all move. On a Nothing A024 at 120 pictures a second the processor needs 1.9 million cycles for each with a swarm, and
+  10.6 million when each solid is described anew. The chip then has 40 % more to do, because it also works out the places: 7.2 ms of the 8.3 for a picture.
 - It costs 8 KB of a compressed web app, and an app without `ui.space` has none of it. `examples/space` is a small game.
 
 ## Animations and effects from files
@@ -1060,6 +1074,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 - Released builds use `--opt z --lto full --strip-blame`. Such a build does not unroll, vectorise or inline by itself, so
   the few loops over pixels in `raster.blood` are written for that. The GPU's frame takes 1 to 3 µs longer than with `--release`,
   a build of 1,000 rows about 15 µs; the CPU renderer is as fast as it was before.
+  An app with a `ui.space` is built for speed: `--opt s` on the web, Linux and macOS, and on Android with small functions put into those that call them. That costs about 13 KB of the app there.
 - `platform/small/web.sh` builds the module for the web. `packages/command/small/wasm.blood` stands before `wasm-ld` there and takes out what a released app
   cannot use: the notes about traps, the variables of threads, and what Blood repeats at every change of a `Vec`. It needs `llvm-link`,
   `llvm-dis` and `llvm-as`, which come with LLVM. `FLODD_SMALL=0` leaves it out.

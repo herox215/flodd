@@ -7,23 +7,23 @@ struct Corner { p: V3, n: V3, color: u32 = 0xffffffff }
 
 struct Mesh { id: u64, corners: Vec<Corner> = [], faces: Vec<u32> = [] }
 
-const BLOCK: u64 = 1
-const BALL: u64 = 2
+/// Places in [[SpaceView.meshes]], where every space has these. Those of models come after them.
+const BLOCK: u32 = 0
+const BALL: u32 = 1
+const SMALL_BALL: u32 = 2
+const TINY_BALL: u32 = 3
+const LITTLE_BALL: u32 = 4
 
-fn knows(all: [Mesh], id: u64) -> bool {
-    for m in all { if m.id == id { return true } }
-    false
-}
-
-/// The mesh with this id. A scene has all that its shapes name.
-fn SpaceView.mesh(s: SpaceView, id: u64) -> view Mesh {
-    let at: u64 = 0
-    while at + 1 < s.meshes.len() && s.meshes[at].id != id { at += 1 }
-    s.meshes[at]
+/// The ball with the fewest faces that is as round to the eye: its edge is nowhere further than a twelfth of a unit of the page from that of a
+/// real one, which is a quarter of a pixel on a phone. `wide` over `far` is how wide it is in these units.
+@inline
+fn fit_ball(wide: f32, far: f32) -> u32 {
+    if wide <= 0.0 || far <= 0.0 { return BALL }
+    if wide < far * 4.9 { TINY_BALL } else if wide < far * 8.7 { LITTLE_BALL } else if wide < far * 19.4 { SMALL_BALL } else { BALL }
 }
 
 fn block_mesh() -> Mesh {
-    let m = Mesh { id: BLOCK }
+    let m = Mesh { id: BLOCK.to_u64() + 1 }
     for side in 0..6u32 {
         let s: f32 = if side < 3 { 0.5 } else { -0.5 }
         let first = m.corners.len().to_u32()
@@ -43,20 +43,19 @@ fn block_mesh() -> Mesh {
     m
 }
 
-const ROWS: u32 = 24
-const COLUMNS: u32 = 48
-
-fn ball_mesh() -> Mesh {
-    let m = Mesh { id: BALL }
-    for r in 0..ROWS + 1 {
-        for c in 0..COLUMNS + 1 {
-            let e = r.to_f32() * (180.0 / ROWS.to_f32())
-            let a = c.to_f32() * (360.0 / COLUMNS.to_f32())
-            let n = V3 { x: sine(e) * sine(a), y: sine(e + 90.0), z: sine(e) * sine(a + 90.0) }
+/// A ball of so many rows, with twice as many columns.
+fn ball_mesh(id: u32, rows: u32) -> Mesh {
+    let m = Mesh { id: id.to_u64() + 1 }
+    let step = 180.0 / rows.to_f32()
+    let row = rows * 2 + 1
+    for r in 0..rows + 1 {
+        for c in 0..row {
+            let (sin, cos) = sines(V3 { x: r.to_f32() * step, y: c.to_f32() * step })
+            let n = V3 { x: sin.x * sin.y, y: cos.x, z: sin.x * cos.y }
             m.corners.push(Corner { p: V3 { }.plus(n, 0.5), n })
-            if r == ROWS || c == COLUMNS { continue }
-            let i = r * (COLUMNS + 1) + c
-            for d in [0u32, COLUMNS + 1, 1, 1, COLUMNS + 1, COLUMNS + 2] { m.faces.push(i + d) }
+            if r == rows || c + 1 == row { continue }
+            let i = r * row + c
+            for d in [0u32, row, 1, 1, row, row + 1] { m.faces.push(i + d) }
         }
     }
     m

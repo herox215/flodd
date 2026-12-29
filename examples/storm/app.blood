@@ -1,0 +1,39 @@
+/// A galaxy over a sea of blocks: thousands of solids, and each of them moves in every picture.
+namespace storm
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Level(u64) }
+
+@derive(flodd.Keep) struct State { level: u64 = 0, sky: Sky = Sky { } }
+
+const NIGHT: flodd.Color = flodd.Color { r: 5, g: 6, b: 15 }
+const INK: flodd.Color = flodd.Color { r: 244, g: 238, b: 236 }
+const REST: flodd.Color = flodd.Color { r: 38, g: 42, b: 70 }
+const CHOSEN: flodd.Color = flodd.Color { r: 93, g: 70, b: 190 }
+
+fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
+    match m {
+        .Start => s.sky = Sky.of(s.level)
+        .Level(k) => { s.level = k; s.sky = Sky.of(k) }
+    }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.dark()
+    ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: NIGHT }) { mut ui =>
+        let t = ui.seconds(true)
+        let narrow = ui.window().w < ui.window().h
+        ui.label("A galaxy over a sea of blocks")
+        ui.space(camera(t, narrow), flodd.Style { w: .Fill, h: .Fill }) { mut g => draw(s.sky, t, mut g) }
+        let edge = ui.insets
+        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: flodd.Insets { l: 16.0, t: edge.t + 16.0, r: 16.0, b: edge.b + 16.0 } }) { mut ui =>
+            ui.text("${s.sky.count()} solids, all moving", flodd.TextStyle { align: .Center, size: 16.0, color: INK, ..th.body() })
+            ui.row(flodd.Style { gap: 8.0 }) { mut ui =>
+                for k in 0..4u64 {
+                    ui.tappable(flodd.Style { w: .Px(64.0), h: .Px(48.0), main: .Center, cross: .Center, radius: 24.0, bg: if k == s.level { CHOSEN } else { REST } }, .Level(k)) { mut ui =>
+                        ui.text("${1 << k}x", flodd.TextStyle { size: 16.0, color: INK, ..th.body() })
+                    }
+                }
+            }
+        }
+    }
+}

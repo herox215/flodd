@@ -109,7 +109,7 @@ test "a block around the eye is cut and draws nothing wild" {
     let s = SpaceView { id: 1, meshes: [block_mesh()], eye: Eye { sky: 1.0 } }
     // A long floor that begins behind the eye.
     let f = Solid { at: V3.of(0.0, -1.0, 0.0), size: V3.of(2.0, 1.0, 40.0), gloss: 0.0 }.frame()
-    s.shapes.push(Shape { mesh: 1, frame: f, color: 0xffffffff, gloss: 0.0, glow: 0.0 })
+    s.shapes.push(Shape { mesh: BLOCK, frame: f, color: 0xffffffff, gloss: 0.0, glow: 0.0 })
     let px = s.pixels(40, 40)
     // Below the horizon there is floor, above there is none.
     assert px[39 * 40 + 20] >> 24 == 255 && px[5 * 40 + 20] == 0
@@ -131,6 +131,7 @@ test "the chip gets meshes once, spaces when they change, and drops both with th
         for k in 0..3u64 {
             assert steps[k * 4] == flodd.gpu.LOAD && steps[k * 4 + 3] == 0
             let words: Vec<u32> = Vec.filled(steps[k * 4 + 2].to_u64(), 9)
+            assert load_space(b, e.app.ui.tree, steps[k * 4 + 1].to_u64(), mut words)
             assert b.load(steps[k * 4 + 1].to_u64(), mut words) && words[0] <= 1
             if words[0] == 1 { assert words[1] == 100 && words[2] == 100 && words.len() == 12 + words[3].to_u64() * 4 + 3 * 16 }
         }
@@ -141,6 +142,72 @@ test "the chip gets meshes once, spaces when they change, and drops both with th
         let _ = b.build(e.app.list, e.app.fonts, view, 1.0, mut boxes, mut atlas, 64, false)
         drop_spaces(mut b)
         assert b.steps(mut steps) == 12 && steps[0] == flodd.gpu.DROP
+    }
+}
+
+/// A red column that grows by half and a block that goes around, `level` seconds after the start. `rev` fills them anew.
+priv fn swarm_page(s: Demo, mut ui: Ui<Say>) {
+    ui.space(Camera { sun: V3.of(0.0, 0.0, 1.0), sky: 1.0 }, Style { w: .Fill, h: .Fill, bg: Color.hex(0xffffff) }) { mut g =>
+        g.swarm(s.rev, s.level) { mut w =>
+            let up = Wave { way: V3 { y: 1.0 }, speed: 90.0 }
+            w.block(Solid { size: V3.all(2.0), color: Color.hex(0xff0000), gloss: 0.0 }, Drift { waves: [up, Wave { }, Wave { }], grows: true })
+            w.block(Solid { at: V3.of(-2.5, 0.0, 0.0), color: if s.rev == 0 { Color.hex(0x00ff00) } else { Color.hex(0x0000ff) }, gloss: 0.0 }, Drift { orbit: 180.0 })
+        }
+    }
+}
+
+priv fn Set3.swarm(mut e: Set3, level: f32, rev: u64, now: f64) -> u64 {
+    e.app.state.level = level
+    e.app.state.rev = rev
+    e.app.stale = true
+    if e.app.frame(now, swarm_page, demo_on).changed { let _ = e.canvas.draw(e.app.list, e.app.fonts, mut e.px) }
+    e.app.ui.tree.spaces[0].swarms[0].version
+}
+
+test "a swarm moves by its time alone, and is filled again only when its number changes" {
+    provide { std.sys.Host } {
+        let e = Set3 { app: App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0), canvas: flodd.raster.Canvas.new(100.0, 100.0, 1.0), px: Vec.filled(10000, 0) }
+        let _ = e.swarm(0.0, 0, 0.0)
+        let first = e.swarm(0.0, 0, 16.0)
+        assert e.at(50, 25) != RED_SOLID && e.at(50, 45) == RED_SOLID && e.at(50, 70) != RED_SOLID
+        assert e.at(12, 50) == 0xff00ff00 && e.at(88, 50) == 0xffffffff
+        // After a quarter of its wave the column reaches higher and stands where it stood. The block is on the other side.
+        assert e.swarm(1.0, 0, 32.0) == first
+        assert e.at(50, 25) == RED_SOLID && e.at(50, 70) != RED_SOLID
+        assert e.at(12, 50) == 0xffffffff && e.at(88, 50) == 0xff00ff00
+        assert e.swarm(1.0, 1, 48.0) == first + 1 && e.at(88, 50) == 0xffff0000
+    }
+}
+
+test "the chip gets the solids of a swarm once" {
+    provide { std.sys.Host } {
+        let e = Set3 { app: App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0), canvas: flodd.raster.Canvas.new(100.0, 100.0, 1.0), px: Vec.filled(10000, 0) }
+        e.app.list.chip = true
+        let _ = e.swarm(0.0, 0, 0.0)
+        let _ = e.swarm(0.0, 0, 16.0)
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(800, 0)
+        let atlas: Vec<u8> = Vec.filled(4096, 0)
+        let view = Box2 { x0: 0, y0: 0, x1: 100, y1: 100 }
+        // The mesh, the swarm and the space, and later the space alone.
+        for (level, want) in [(0.0f32, [0u32, 2, 1]), (1.0, [1, 9, 9])] {
+            let _ = e.swarm(level, 0, 32.0 + level.to_f64() * 16.0)
+            let _ = b.build(e.app.list, e.app.fonts, view, 1.0, mut boxes, mut atlas, 64, level == 0.0)
+            drop_spaces(mut b)
+            let steps: [u32; 32] = [0; 32]
+            let n = b.steps(mut steps)
+            let kinds: Vec<u32> = []
+            for k in 0..n / 4 {
+                if steps[k * 4] != flodd.gpu.LOAD { continue }
+                let words: Vec<u32> = Vec.filled(steps[k * 4 + 2].to_u64(), 9)
+                assert load_space(b, e.app.ui.tree, steps[k * 4 + 1].to_u64(), mut words) && b.load(steps[k * 4 + 1].to_u64(), mut words)
+                kinds.push(words[0])
+                if words[0] == 2 { assert words.len() == 12 + 2 * 32 && words[12 + 27] == 0 && words[12 + 31] == (1.0f32).to_bits() }
+                if words[0] == 1 { assert words.len() == 12 + 4 + 16 && words[11] == 1 && words[15] == 1 && words[16 + 12] == level.to_bits() }
+            }
+            for k in kinds { assert want.to_vec().contains(k) }
+            assert kinds.len() == if level == 0.0 { 3 } else { 1 }
+        }
     }
 }
 
@@ -186,5 +253,12 @@ test "a clock out of sight keeps no frames coming, and goes on once it is near" 
         let _ = app.frame(5032.0, deep_page, demo_on)
         let _ = app.frame(5048.0, deep_page, demo_on)
         assert !app.frame(5064.0, deep_page, demo_on).animating
+    }
+}
+
+test "the quick sine is right to five digits" {
+    for i in 0..4000u64 {
+        let x = (i.to_f32() - 2000.0) * 0.37
+        assert (quick_sin(x) - std.f32.sin(x)).abs() < 0.0001 && (quick_cos(x) - std.f32.cos(x)).abs() < 0.0001
     }
 }
