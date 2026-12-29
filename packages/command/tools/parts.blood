@@ -89,6 +89,8 @@ priv fn sign(app: str, root: str) -> str needs { std.sys.Fs } fails { std.sys.Io
     let all = std.hash.Blake3.new()
     for folder in ["packages", "examples/$app"] {
         for path in walk("$root/$folder", ".blood")? {
+            // Not in every copy, and no part of an app.
+            if path.starts_with("$root/packages/command/") { continue }
             all.update(std.bytes.of_str(rest(path, root.len())))
             all.update(std.sys.Fs.read(path)?)
         }
@@ -168,11 +170,11 @@ fn check_parts(app: str, target: str) -> Vec<str> needs { std.sys.Fs, std.sys.Pr
     out
 }
 
-/// The same, and a sentence about the parts that the app has and never shows.
-fn compare_parts(app: str, target: str) -> (Vec<str>, str) needs { std.sys.Fs, std.sys.Process } fails { command.Refused, std.sys.IoError } {
+/// The same, and a sentence about the parts that the app has and never shows. It builds in the folder `root`.
+fn compare_parts(app: str, target: str, root: str = ".") -> (Vec<str>, str) needs { std.sys.Fs, std.sys.Process } fails { command.Refused, std.sys.IoError } {
     let names = known()?
     let has = named(app, names)?
-    let f = shown(app, if target.is_empty() { WEB } else { target }, ".", target.is_empty())?
+    let f = shown(app, if target.is_empty() { WEB } else { target }, root, target.is_empty())?
     let missing = f.needs.filter { n => !has.contains(n) }
     if !missing.is_empty() {
         fail refuse("$app shows ${std.text.join(missing, ", ")}, which its PARTS in examples/$app/embed.blood leave out. Add ${std.text.join(missing.map { n => "`$n: true`" }, ", ")} there.")

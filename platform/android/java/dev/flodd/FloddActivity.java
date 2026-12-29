@@ -16,7 +16,7 @@ import android.window.OnBackInvokedDispatcher;
 
 /** Shows one Flodd app over the whole screen, also behind the system bars. */
 public final class FloddActivity extends Activity {
-    private FloddView view;
+    FloddView view; // DevApp and StateApp look at it
 
     @Override
     protected void attachBaseContext(Context base) {

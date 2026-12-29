@@ -13,13 +13,12 @@ fn start(args: Vec<str>) -> u8 needs { Agent, std.sys.Tty, std.tasks.Tasks } fai
         "check" => check(rest)
         "mcp" => mcp(rest)?
         // Those that `check` starts, for one app.
-        "follow" => follow(rest[0])?
         "job" => { print(std.json.encode(job(rest[0], rest.slice(1, rest.len()))?)); 0 }
         _ => inner(args.get_cloned(0) ?? "", rest)
     }
 }
 
-/// The parts of a job: `build APP [large]`, `explore APP LIBRARY W H`, `tests APP LIBRARY` and `weigh APP`.
+/// The parts of a job: `build APP [large]`, `explore APP LIBRARY W H`, `tests APP LIBRARY` `weigh APP` and `follow APP`.
 priv fn inner(name: str, args: Vec<str>) -> u8 needs { Agent } {
     let why = try {
         match (name, args.len()) {
@@ -27,6 +26,7 @@ priv fn inner(name: str, args: Vec<str>) -> u8 needs { Agent } {
             ("explore", 4) => print(std.json.encode(explore(args[0], args[1], number(args[2])?, number(args[3])?)?))
             ("tests", 2) => print(std.json.encode(played(args[0], args[1])?))
             ("weigh", 1) => weigh(args[0])?
+            ("follow", 1) => follow(args[0])?
             _ => fail problem("flodd agent takes run, use, test, check, api or mcp")
         }
         return 0

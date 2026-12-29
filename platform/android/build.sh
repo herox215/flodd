@@ -123,8 +123,7 @@ if [ -n "${core:-}" ]; then wait "$core"; fi
 # Everything is compressed but resources.arsc, which Android maps. Android unpacks the library when it installs the app.
 rm -rf "$out/all"; mkdir "$out/all"; (cd "$out/all" && unzip -q ../raw.apk && mv ../apk/* . && rm -f ../raw.apk && zip -qrDX ../raw.apk . -x resources.arsc && zip -q0X ../raw.apk resources.arsc)
 "$tools/zipalign" -f $([ -n "${DEV:-}" ] || echo -z) 4 "$out/raw.apk" "$out/aligned.apk" # -z looks for the smallest form, for some seconds
-key=$out/debug.keystore
-[ -f "$key" ] || keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass android -alias debug -dname CN=debug -keyalg EC -groupname secp256r1 -validity 10000 2>/dev/null
+key=$(sh "$here/key.sh" "$out/debug.keystore")
 java -cp "$tools/lib/apksigner.jar" $here/Sign.java "$out/aligned.apk" "$out/flodd.apk" "$key" android
 rm "$out/raw.apk" "$out/aligned.apk"
 ls -l "$out/flodd.apk"

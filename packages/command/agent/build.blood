@@ -81,7 +81,10 @@ fn read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.t
 /// The library with a picture decoder, or the one with SQLite, once something needs it.
 fn decoder() -> Library needs { Agent } fails { Problem, std.sys.IoError } {
     let file = "${std.sys.Fs.resolve(".")?}/$OUT/decoder.so"
-    let _ = blood(["build", "decoder", "--emit", "cdylib", "-o", file.clone()])?
+    // In a copy, because Blood reads a whole workspace and another app of it may be broken.
+    let folder = "$OUT/decoder"
+    try { command.tools.without_apps()?.lay(folder)? } catch { command.Refused { why, .. } => fail problem(why), _ => ? }
+    let _ = blood(["build", "decoder", "--emit", "cdylib", "-o", file.clone()], folder)?
     load([file])?
 }
 

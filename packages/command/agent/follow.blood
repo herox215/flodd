@@ -8,9 +8,10 @@
 /// The size of an app is left to `flodd check`, because finding it out takes longer than all the rest.
 namespace command.agent
 
-fn follow(app: str) -> u8 needs { Agent } fails { std.sys.IoError } {
+fn follow(app: str) needs { Agent } fails { Problem, std.sys.IoError } {
     std.sys.Fs.make_dir_all(OUT)?
     let args = [app.clone()].to_vec()
+    set_apart(args)?
     let jobs = jobs_for(args, args, has_chosen_parts()?)
     print("names ${std.text.join(jobs.map { j => name_of_job(j) }, "\t")}")
     let commands: Vec<std.sys.Command> = []
@@ -26,5 +27,4 @@ fn follow(app: str) -> u8 needs { Agent } fails { std.sys.IoError } {
         true
     }
     if trouble is .Some(e) { fail e }
-    0
 }

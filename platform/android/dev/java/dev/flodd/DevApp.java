@@ -6,14 +6,13 @@ import android.os.Bundle;
 import android.os.FileObserver;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.ViewGroup;
 import java.io.File;
 
 /** Hot reload, only in development builds: asks for a frame when `flodd dev` has put a new core into the app's folder. The rest is in core.c. */
 public final class DevApp extends Application implements Application.ActivityLifecycleCallbacks {
     private final Handler main = new Handler(Looper.getMainLooper());
     private FileObserver observer; // Android stops one that nobody holds
-    private FloddView view;
+    FloddView view;
 
     @Override
     @SuppressWarnings("deprecation") // the constructor with a File needs API 29
@@ -30,10 +29,10 @@ public final class DevApp extends Application implements Application.ActivityLif
     }
 
     @Override public void onActivityStarted(Activity activity) {
-        view = (FloddView) activity.<ViewGroup>findViewById(android.R.id.content).getChildAt(0);
+        if (activity instanceof FloddActivity) view = ((FloddActivity) activity).view;
     }
 
-    @Override public void onActivityDestroyed(Activity activity) { view = null; }
+    @Override public void onActivityDestroyed(Activity activity) { if (activity instanceof FloddActivity && ((FloddActivity) activity).view == view) view = null; }
 
     @Override public void onActivityCreated(Activity activity, Bundle saved) { }
     @Override public void onActivityResumed(Activity activity) { }

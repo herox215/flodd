@@ -51,8 +51,9 @@ pub struct DisplayList {
     wanted: Vec<WordOrder> = []
 }
 
-/// Whether the filled boxes at a point add up to a dark colour. Text and pictures do not count.
-pub fn DisplayList.dark_at(l: DisplayList, x: f32, y: f32) -> bool {
+/// Whether the filled boxes and gradients at a point add up to a dark colour. Text, pictures and effects do not count, so what is
+/// painted below one of these should be as dark as it is.
+pub fn DisplayList.dark_at(l: DisplayList, x: f32, y: f32, parts: Parts = Parts { }) -> bool {
     let light: f32 = 255.0
     let clip = Rect { }
     for c in l.cmds {
@@ -62,6 +63,7 @@ pub fn DisplayList.dark_at(l: DisplayList, x: f32, y: f32) -> bool {
                 let own = color.r.to_f32() * 0.299 + color.g.to_f32() * 0.587 + color.b.to_f32() * 0.114
                 light += (own - light) * color.a.to_f32() / 255.0
             }
+            .Look { rect, at, k, alpha } if parts.looks && rect.intersect(clip).contains(x, y) => light = l.look_light(at, rect, k, alpha, x, y, light)
             _ => {}
         }
     }
@@ -133,6 +135,7 @@ priv fn paint(mut t: Tree, fonts: Fonts, over: Overlay, window: Size, mut out: D
         out.cmds.push(.Clip { rect: clip })
         paint_node(mut t, fonts, over, t.root, 0.0, 0.0, clip, mut out, parts)
     }
+    if parts.turn { out.keep_leaves(t) }
     out.damage = t.damage.intersect(Rect { w: window.w, h: window.h })
     t.damage = Rect { }
 }

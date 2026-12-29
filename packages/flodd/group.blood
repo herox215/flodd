@@ -56,10 +56,19 @@ fn flodd.raster.Canvas.cut_leaf(mut c: flodd.raster.Canvas, h: Hole, mut px: [u3
     let s = c.pen.cutout(h.d, h.w, h.h, c.w.to_f32(), c.h.to_f32())
     let mask: Vec<u8> = Vec.filled((s.w * s.h).to_u64(), 0)
     c.pen.write(s, mut mask, 0, s.w.to_u64())
-    for i in 0..px.len() {
-        let x = (i % wide).to_i32() - s.dx
-        let y = (i / wide).to_i32() - s.dy
-        let cover = if x >= 0 && y >= 0 && x < s.w.to_i32() && y < s.h.to_i32() { mask[(y * s.w.to_i32() + x).to_u64()] } else { 0 }
-        if cover < 255 { px[i] = weaken(px[i], cover.to_u32()) }
+    // What of each row the mask has a say in.
+    let left = std.num.clamp(s.dx, 0, c.w.to_i32()).to_u64()
+    let right = std.num.clamp(s.dx + s.w.to_i32(), 0, c.w.to_i32()).to_u64()
+    for y in 0..c.h.to_i32() {
+        let row = y.to_u64() * wide
+        if y < s.dy || y >= s.dy + s.h.to_i32() { for i in row..row + wide { px[i] = 0 }; continue }
+        for i in row..row + left { px[i] = 0 }
+        for i in row + right..row + wide { px[i] = 0 }
+        if left >= right { continue }
+        let from = (y - s.dy).to_u64() * s.w.to_u64() + (left.to_i32() - s.dx).to_u64()
+        for k in 0..right - left {
+            let cover = mask[from + k]
+            if cover < 255 { px[row + left + k] = if cover == 0 { 0 } else { weaken(px[row + left + k], cover.to_u32()) } }
+        }
     }
 }

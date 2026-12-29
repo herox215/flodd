@@ -58,6 +58,12 @@ fn choice(all: Phones, wish: str) -> Option<Phone> fails { command.Refused } {
     if all.ready.len() == 1 { .Some(all.ready[0].clone()) } else { .None }
 }
 
+/// What to do when the app on the phone was signed with another key, such as by another computer. Android updates no such app.
+fn other_key(said: command.tools.Said, s: Session) -> str {
+    if !"${said.out}${said.err}".contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") { return "" }
+    "\nThe phone has this app from another computer or an older Flodd, signed with another key. Remove it there, with all that it has saved, and start again:\n  adb -s ${s.serial} uninstall ${s.package}"
+}
+
 fn Phone.row(p: Phone) -> str { "${p.serial}  ${p.name}" }
 
 /// With several it asks a person, and tells everybody else the option.

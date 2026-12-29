@@ -22,18 +22,20 @@ out mediump vec4 o_color;
 
 const float PI = 3.14159265;
 
-// How much of the pixel lies inside a box whose corners are ellipses of their own.
-float inside(vec4 box, vec4 rx, vec4 ry) {
-    vec2 a = v_at - box.xy, b = box.zw - v_at, q, r;
-    if (min(min(a.x, a.y), min(b.x, b.y)) <= 0.0) return 0.0;
-    if (a.x < rx.x && a.y < ry.x) { r = vec2(rx.x, ry.x); q = r - a; }
-    else if (b.x < rx.y && a.y < ry.y) { r = vec2(rx.y, ry.y); q = r - vec2(b.x, a.y); }
-    else if (b.x < rx.z && b.y < ry.z) { r = vec2(rx.z, ry.z); q = r - b; }
-    else if (a.x < rx.w && b.y < ry.w) { r = vec2(rx.w, ry.w); q = r - vec2(a.x, b.y); }
-    else return 1.0;
+// How much of the pixel one corner leaves, an ellipse, at `q` from its middle outwards.
+float corner(vec2 q, vec2 r) {
+    if (min(q.x, q.y) <= 0.0) return 1.0;
     q /= r;
     float k = length(q), slope = length(q / r);
     return slope <= 0.0 ? 1.0 : clamp(0.5 - k * (k - 1.0) / slope, 0.0, 1.0);
+}
+
+// How much of the pixel lies inside a box whose corners are ellipses of their own. Two across from each other may both cut it.
+float inside(vec4 box, vec4 rx, vec4 ry) {
+    vec2 a = v_at - box.xy, b = box.zw - v_at;
+    if (min(min(a.x, a.y), min(b.x, b.y)) <= 0.0) return 0.0;
+    return min(min(corner(vec2(rx.x, ry.x) - a, vec2(rx.x, ry.x)), corner(vec2(rx.y, ry.y) - vec2(b.x, a.y), vec2(rx.y, ry.y))),
+               min(corner(vec2(rx.z, ry.z) - b, vec2(rx.z, ry.z)), corner(vec2(rx.w, ry.w) - vec2(a.x, b.y), vec2(rx.w, ry.w))));
 }
 
 float back_from(float r, float d) { return d >= r ? 0.0 : r - sqrt(max(0.0, r * r - (r - d) * (r - d))); }
@@ -62,9 +64,9 @@ float around(vec4 s, vec4 r) {
     vec2 size = v_box.zw - v_box.xy;
     vec4 m = max(vec4(0.0), r - v_wide.x * 0.5);
     float quarter = PI * 0.5, near = min(min(s.x, s.y), min(s.z, s.w));
-    if (s.x < r.x && s.y < r.x) return 2.0 * (size.x + size.y - r.x - r.y - r.z - r.w) + quarter * (m.y + m.z + m.w) + atan(r.x - s.y, r.x - s.x) * m.x;
+    if (s.x < r.x && s.y < r.x && s.x + s.y < s.z + s.w) return 2.0 * (size.x + size.y - r.x - r.y - r.z - r.w) + quarter * (m.y + m.z + m.w) + atan(r.x - s.y, r.x - s.x) * m.x;
     float at = size.x - r.x - r.y;
-    if (s.z < r.y && s.y < r.y) return at + atan(r.y - s.z, r.y - s.y) * m.y;
+    if (s.z < r.y && s.y < r.y && s.z + s.y < s.x + s.w) return at + atan(r.y - s.z, r.y - s.y) * m.y;
     if (s.y == near) return s.x - r.x;
     at += quarter * m.y;
     if (s.z < r.z && s.w < r.z) return at + size.y - r.y - r.z + atan(r.z - s.w, r.z - s.z) * m.z;

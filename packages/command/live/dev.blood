@@ -45,6 +45,7 @@ linear struct Dev {
     child: Vec<std.sys.IoChild> = []
     /// The messages of a phone.
     log: Vec<std.sys.IoChild> = []
+    phone: PhoneLog
     program: str = ""
     store: str = "own"
     ndk: str = ""
@@ -100,8 +101,8 @@ fn dev(args: Vec<str>) -> u8 needs { Outside } fails { command.Refused, std.sys.
     } else { std.sys.Fs.make_dir_all("$out/news")? }
     // Whatever the page was made from before, somebody may have changed how.
     drop_file("$out/made")?
-    let files_source = files.source.clone()
-    let d = Dev { files, session, out: std.sys.Fs.resolve(out)?, news: "${std.sys.Fs.resolve(out)?}/news", parent: Parents.getppid(), page: move page,
+    let (files_source, package) = (files.source.clone(), session.package.clone())
+    let d = Dev { files, session, out: std.sys.Fs.resolve(out)?, news: "${std.sys.Fs.resolve(out)?}/news", parent: Parents.getppid(), page: move page, phone: PhoneLog { package },
         signals: std.sys.Signals.open([.Int, .Term, .Hup])?, ndk: if w.kind == "android" { newest_ndk()? } else { "" },
         // An app in this terminal has the whole screen.
         tide: if w.checks && w.kind != "terminal" { command.progress.Tide.open([]) } else { command.progress.Tide.hidden() },
@@ -237,6 +238,11 @@ priv fn Dev.changed(mut d: Dev) -> str needs { Outside } fails { Ended, std.sys.
     let start = now()
     let trouble = d.build(d.session.kind == "android")?
     let took = now() - start
+    if d.phone.crashed && trouble.is_empty() {
+        d.phone.crashed = false
+        let said = d.runs(["adb", "shell", "am", "start", "-n", "${d.session.package}/dev.flodd.FloddActivity"], ["ANDROID_SERIAL=${d.session.serial}"], false)?
+        if !said.ok { return "adb shell: ${"${said.out}${said.err}".trim()}" }
+    }
     if d.session.kind == "terminal" {
         // Nothing is printed while the app has the screen.
         d.tell(trouble)?
@@ -283,10 +289,16 @@ fn heard(mut c: std.sys.IoChild, mut said: std.bytes.Bytes) {
 
 /// Passes on what the app or the phone says, when it cannot do so itself.
 priv fn Dev.hear(mut d: Dev) needs { Outside } fails { std.sys.IoError } {
+    if move d.log.try_pop() is .Some(c) {
+        let news = std.bytes.Bytes.new()
+        heard(mut c, mut news)
+        d.log.push(move c)
+        let text = d.phone.read(std.text.from_utf8_lossy(news.view_of()))
+        if !text.is_empty() { d.tide.say(text)? }
+    }
     if !d.tide.is_live() { return }
     let said = std.bytes.Bytes.new()
     if move d.child.try_pop() is .Some(c) { heard(mut c, mut said); d.child.push(move c) }
-    if move d.log.try_pop() is .Some(c) { heard(mut c, mut said); d.log.push(move c) }
     let text = std.text.from_utf8_lossy(said.view_of()).trim_end()
     if !text.is_empty() { d.tide.say(text)? }
 }
@@ -354,15 +366,14 @@ priv fn Dev.start_phone(mut d: Dev) needs { Outside } fails { Ended, command.Ref
     if !made.ok { fail command.tools.refuse("platform/android/build.sh failed") }
     for step in [["install", "-r", "out/android/flodd.apk"].to_vec(), [], ["shell", "am", "start", "-n", "${d.session.package}/dev.flodd.FloddActivity"].to_vec()] {
         if step.is_empty() {
-            let to: std.sys.Stream = if d.tide.is_live() { .Capture } else { .Inherit }
             // From now on. Clearing the log instead fails on some devices.
-            d.log.push(std.sys.spawn_io(command_of(["adb", "logcat", "-T", "1", "-v", "raw", "-s", "Flodd"], serial.to_vec()), std.sys.SpawnOptions { stdin: .Null, stdout: to.clone(), stderr: to, own_group: false, reset_sigpipe: true })?)
+            d.log.push(std.sys.spawn_io(command_of(log_words(), serial.to_vec()), std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true })?)
             continue
         }
         let words = ["adb"].to_vec()
         words.append_cloned(step)
         let said = d.runs(words, serial.to_vec(), false)?
-        if !said.ok { fail command.tools.refuse("adb ${step[0]}: ${"${said.out}${said.err}".trim()}") }
+        if !said.ok { fail command.tools.refuse("adb ${step[0]}: ${"${said.out}${said.err}".trim()}${other_key(said, d.session)}") }
     }
     d.tide.say("the app opens")?
 }

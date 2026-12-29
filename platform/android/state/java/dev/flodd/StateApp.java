@@ -7,7 +7,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.AtomicFile;
 import android.util.Log;
-import android.view.ViewGroup;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -38,22 +37,21 @@ public final class StateApp extends Application implements Application.ActivityL
         }
     }
 
-    private static FloddView view(Activity activity) {
-        return (FloddView) activity.<ViewGroup>findViewById(android.R.id.content).getChildAt(0);
-    }
-
     private AtomicFile file() { return new AtomicFile(new File(getNoBackupFilesDir(), "flodd.state")); }
 
     @Override
-    public void onActivityCreated(Activity activity, Bundle saved) { mark = saved == null ? 0 : saved.getLong(MARK); }
+    public void onActivityCreated(Activity activity, Bundle saved) {
+        if (activity instanceof FloddActivity) mark = saved == null ? 0 : saved.getLong(MARK);
+    }
 
     /** The view opens the app when it gets its window. What it runs then comes before the first frame. */
     @Override
     public void onActivityStarted(Activity activity) {
+        if (!(activity instanceof FloddActivity)) return;
         long wanted = mark;
         mark = 0;
         if (wanted == 0) return;
-        FloddView view = view(activity);
+        FloddView view = ((FloddActivity) activity).view;
         view.opened = () -> restore(view, wanted);
     }
 
@@ -70,7 +68,8 @@ public final class StateApp extends Application implements Application.ActivityL
 
     @Override
     public void onActivitySaveInstanceState(Activity activity, Bundle out) {
-        FloddView view = view(activity);
+        if (!(activity instanceof FloddActivity)) return;
+        FloddView view = ((FloddActivity) activity).view;
         if (view.host() == 0) return;
         long number = System.currentTimeMillis();
         out.putLong(MARK, number);

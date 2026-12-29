@@ -155,78 +155,108 @@ priv fn lanes(p: u32) -> (u64, u64) {
 
 priv fn bell_share(i: u64, sigma: f32) -> f32 { let x = i.to_f32() / sigma; std.f32.exp(-0.5 * x * x) }
 
-/// A premultiplied colour mixed with the opaque one behind it. It is laid over that afterwards as any other.
-fn mingled(how: Blend, under: u32, ink: u32) -> u32 {
-    let a = (ink >> 24).to_f32()
-    if a <= 0.0 { return 0 }
-    let b: [f32; 3] = [0.0; 3]
-    let s: [f32; 3] = [0.0; 3]
-    for i in 0..3u64 {
-        b[i] = (under >> (i * 8).to_u32() & 255).to_f32() / 255.0
-        s[i] = std.f32.min(1.0, (ink >> (i * 8).to_u32() & 255).to_f32() / a)
+/// A colour for each of four pixels.
+@derive(Copy)
+priv struct Paints { r: simd<f32, 4>, g: simd<f32, 4>, b: simd<f32, 4> }
+
+priv fn all(v: f32) -> simd<f32, 4> { std.simd.f32x4.splat(v) }
+
+/// Mixes premultiplied colours with the opaque ones behind them. They are laid over those afterwards as any other.
+fn mingle_row(how: Blend, under: [u32], mut inks: [u32]) {
+    let i: u64 = 0
+    while i + 4 <= inks.len() {
+        std.simd.u32x4.store_slice(mingle_four(how, std.simd.u32x4.load_slice(under, i), std.simd.u32x4.load_slice(inks, i)), mut inks, i)
+        i += 4
     }
-    let out = mingle(how, b, s)
-    let sum = ink & 0xff000000
-    for i in 0..3u64 { sum = sum | (clampf(out[i], 0.0, 1.0) * a + 0.5).to_u32() << (i * 8).to_u32() }
-    sum
+    while i < inks.len() { inks[i] = mingled(how, under[i], inks[i]); i += 1 }
 }
+
+fn mingled(how: Blend, under: u32, ink: u32) -> u32 { std.simd.u32x4.lane(mingle_four(how, std.simd.u32x4.splat(under), std.simd.u32x4.splat(ink)), 0) }
+
+priv fn mingle_four(how: Blend, under: simd<u32, 4>, ink: simd<u32, 4>) -> simd<u32, 4> {
+    let opacity = ink >> std.simd.u32x4.splat(24)
+    let a = std.simd.u32x4.to_f32(opacity)
+    let part = all(1.0) / std.simd.f32x4.max(a, all(1.0))
+    let to_one = all(1.0 / 255.0)
+    let b = Paints { r: channel(under, 0) * to_one, g: channel(under, 8) * to_one, b: channel(under, 16) * to_one }
+    let s = Paints { r: std.simd.f32x4.min(all(1.0), channel(ink, 0) * part), g: std.simd.f32x4.min(all(1.0), channel(ink, 8) * part), b: std.simd.f32x4.min(all(1.0), channel(ink, 16) * part) }
+    let out = mixed_paints(how, b, s)
+    // Whole numbers below 2^24 are exact, so the three channels go back in one step.
+    let sum = in_whole(out.r, a) + in_whole(out.g, a) * all(256.0) + in_whole(out.b, a) * all(65536.0)
+    std.simd.f32x4.to_u32(sum) | ink & std.simd.u32x4.splat(0xff000000)
+}
+
+@inline(always)
+priv fn channel(c: simd<u32, 4>, at: u32) -> simd<f32, 4> { std.simd.u32x4.to_f32(c >> std.simd.u32x4.splat(at) & std.simd.u32x4.splat(255)) }
+
+/// A share of 1 as one of `a`, rounded: so large a number has no room for a fraction.
+@inline(always)
+priv fn in_whole(v: simd<f32, 4>, a: simd<f32, 4>) -> simd<f32, 4> { std.simd.f32x4.clamp(v, 0.0, 1.0) * a + all(8388608.0) - all(8388608.0) }
 
 /// Two colours that hide everything, `b` behind and `s` of the layer.
 fn mingle(how: Blend, b: [f32; 3], s: [f32; 3]) -> [f32; 3] {
+    let out = mixed_paints(how, Paints { r: all(b[0]), g: all(b[1]), b: all(b[2]) }, Paints { r: all(s[0]), g: all(s[1]), b: all(s[2]) })
+    [std.simd.f32x4.lane(out.r, 0), std.simd.f32x4.lane(out.g, 0), std.simd.f32x4.lane(out.b, 0)]
+}
+
+priv fn mixed_paints(how: Blend, b: Paints, s: Paints) -> Paints {
     match how {
         .Hue => with_light(with_range(s, range(b)), light(b))
         .Saturation => with_light(with_range(b, range(s)), light(b))
         .Color => with_light(s, light(b))
         .Luminosity => with_light(b, light(s))
-        _ => [one_mixed(how, b[0], s[0]), one_mixed(how, b[1], s[1]), one_mixed(how, b[2], s[2])]
+        _ => Paints { r: one_mixed(how, b.r, s.r), g: one_mixed(how, b.g, s.g), b: one_mixed(how, b.b, s.b) }
     }
 }
 
 /// One channel, `b` behind and `s` of the layer.
-priv fn one_mixed(how: Blend, b: f32, s: f32) -> f32 {
+priv fn one_mixed(how: Blend, b: simd<f32, 4>, s: simd<f32, 4>) -> simd<f32, 4> {
+    let one = all(1.0)
+    let two = all(2.0)
     match how {
         .Multiply => b * s
         .Screen => b + s - b * s
         .Overlay => one_mixed(.HardLight, s, b)
-        .Darken => std.f32.min(b, s)
-        .Lighten => std.f32.max(b, s)
-        .ColorDodge => if b <= 0.0 { 0.0 } else if s >= 1.0 { 1.0 } else { std.f32.min(1.0, b / (1.0 - s)) }
-        .ColorBurn => if b >= 1.0 { 1.0 } else if s <= 0.0 { 0.0 } else { 1.0 - std.f32.min(1.0, (1.0 - b) / s) }
-        .HardLight => if s <= 0.5 { b * 2.0 * s } else { b + (2.0 * s - 1.0) * (1.0 - b) }
+        .Darken => std.simd.f32x4.min(b, s)
+        .Lighten => std.simd.f32x4.max(b, s)
+        // A divisor of zero counts as a very small one, which gives the same ends.
+        .ColorDodge => std.simd.f32x4.min(one, b / std.simd.f32x4.max(one - s, all(1.0e-9)))
+        .ColorBurn => one - std.simd.f32x4.min(one, (one - b) / std.simd.f32x4.max(s, all(1.0e-9)))
+        .HardLight => std.simd.f32x4.select(s <= all(0.5), b * two * s, b + (two * s - one) * (one - b))
         .SoftLight => {
-            if s <= 0.5 { return b - (1.0 - 2.0 * s) * b * (1.0 - b) }
-            let d = if b <= 0.25 { ((16.0 * b - 12.0) * b + 4.0) * b } else { b.sqrt() }
-            b + (2.0 * s - 1.0) * (d - b)
+            let d = std.simd.f32x4.select(b <= all(0.25), ((all(16.0) * b - all(12.0)) * b + all(4.0)) * b, std.simd.f32x4.sqrt(b))
+            std.simd.f32x4.select(s <= all(0.5), b - (one - two * s) * b * (one - b), b + (two * s - one) * (d - b))
         }
-        .Difference => (b - s).abs()
-        .Exclusion => b + s - 2.0 * b * s
+        .Difference => std.simd.f32x4.abs(b - s)
+        .Exclusion => b + s - two * b * s
         .Plus => b + s
         _ => s
     }
 }
 
-priv fn light(c: [f32; 3]) -> f32 { c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11 }
-priv fn least(c: [f32; 3]) -> f32 { std.f32.min(c[0], std.f32.min(c[1], c[2])) }
-priv fn most_of(c: [f32; 3]) -> f32 { std.f32.max(c[0], std.f32.max(c[1], c[2])) }
-priv fn range(c: [f32; 3]) -> f32 { most_of(c) - least(c) }
+priv fn light(c: Paints) -> simd<f32, 4> { c.r * all(0.3) + c.g * all(0.59) + c.b * all(0.11) }
+priv fn least(c: Paints) -> simd<f32, 4> { std.simd.f32x4.min(c.r, std.simd.f32x4.min(c.g, c.b)) }
+priv fn most_of(c: Paints) -> simd<f32, 4> { std.simd.f32x4.max(c.r, std.simd.f32x4.max(c.g, c.b)) }
+priv fn range(c: Paints) -> simd<f32, 4> { most_of(c) - least(c) }
 
 /// The colour with another brightness, pulled back towards grey where that leaves the range of a channel.
-priv fn with_light(c: [f32; 3], l: f32) -> [f32; 3] {
+priv fn with_light(c: Paints, l: simd<f32, 4>) -> Paints {
     let by = l - light(c)
-    let out = [c[0] + by, c[1] + by, c[2] + by]
+    let out = Paints { r: c.r + by, g: c.g + by, b: c.b + by }
     let (low, high) = (least(out), most_of(out))
-    for i in 0..3u64 {
-        if low < 0.0 { out[i] = l + (out[i] - l) * l / (l - low) }
-        if high > 1.0 { out[i] = l + (out[i] - l) * (1.0 - l) / (high - l) }
-    }
-    out
+    let one = all(1.0)
+    let up = std.simd.f32x4.select(low < all(0.0), l / std.simd.f32x4.max(l - low, all(1.0e-9)), one)
+    let down = std.simd.f32x4.select(high > one, (one - l) / std.simd.f32x4.max(high - l, all(1.0e-9)), one)
+    let k = up * down
+    Paints { r: l + (out.r - l) * k, g: l + (out.g - l) * k, b: l + (out.b - l) * k }
 }
 
 /// The colour with another distance from its least to its greatest channel.
-priv fn with_range(c: [f32; 3], s: f32) -> [f32; 3] {
-    let (low, r) = (least(c), range(c))
-    if r <= 0.0 { return [0.0, 0.0, 0.0] }
-    [(c[0] - low) * s / r, (c[1] - low) * s / r, (c[2] - low) * s / r]
+priv fn with_range(c: Paints, s: simd<f32, 4>) -> Paints {
+    let low = least(c)
+    // Of a grey every channel is the least one, so it stays black.
+    let k = s / std.simd.f32x4.max(range(c), all(1.0e-9))
+    Paints { r: (c.r - low) * k, g: (c.g - low) * k, b: (c.b - low) * k }
 }
 
 /// The picture behind the layer `at`, blurred. `px` has it already, unless a host draws the window in stripes: then the place is drawn once more

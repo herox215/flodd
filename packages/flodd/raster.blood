@@ -58,7 +58,7 @@ pub fn Canvas.rows(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, m
 
 /// Draws what `area` shows, up to the layer `until` of a look.
 fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, mut px: [u32], area: flodd.Box2, parts: flodd.Parts, until: u64) {
-    if !c.opaque_first(list, area) { fill_solid(c, mut px, area, c.paper) }
+    if !(parts.turn && c.paper == flodd.KEEP) && !c.opaque_first(list, area) { fill_solid(c, mut px, area, c.paper) }
     let clip = area
     for cmd in list.cmds {
         match cmd {

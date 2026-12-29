@@ -22,23 +22,43 @@ export const pagesOf = async app => {
   const browser = await chromium.launch({ channel: "chromium", args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] })
 
   // The clock of the page stands still until the test moves it, and the chip played by the processor counts as a real one.
-  const open = async how => {
+  // With `real`, the clock runs, the core takes long for each frame, and the driver needs so many ms for the shaders.
+  const open = async (how, real) => {
     const page = await browser.newPage({ viewport: { width: 700, height: 560 } })
     page.on("pageerror", err => { throw err })
-    await page.addInitScript(() => {
+    await page.addInitScript(real => {
+      // A page that moves from its first frame on may never be idle.
+      window.requestIdleCallback = (run, { timeout } = {}) => { if (timeout) setTimeout(run, timeout) }
+      const get = WebGL2RenderingContext.prototype.getParameter
+      WebGL2RenderingContext.prototype.getParameter = function (name) {
+        window.chip = this
+        if (location.hash === "#soft") return get.call(this, name)
+        return name === 0x9246 || name === this.RENDERER ? "a chip" : get.call(this, name)
+      }
+      if (real !== undefined) {
+        let since
+        const busy = () => performance.now() - (since ??= performance.now()) < real, { getProgramParameter, getSyncParameter } = WebGL2RenderingContext.prototype
+        WebGL2RenderingContext.prototype.getProgramParameter = function (program, name) { return !(name === 0x91b1 && busy()) && getProgramParameter.call(this, program, name) }
+        WebGL2RenderingContext.prototype.getSyncParameter = function (...all) { return !busy() && getSyncParameter.apply(this, all) }
+        const put = CanvasRenderingContext2D.prototype.putImageData
+        window.slow = new Set()
+        CanvasRenderingContext2D.prototype.putImageData = function (...all) {
+          put.apply(this, all)
+          window.slow.add(document.timeline.currentTime)
+          for (const from = performance.now(); performance.now() - from < 10;);
+        }
+        return
+      }
       window.clock = 0
-      const ask = requestAnimationFrame.bind(window), get = WebGL2RenderingContext.prototype.getParameter
+      const ask = requestAnimationFrame.bind(window)
       performance.now = () => window.clock
       Object.defineProperty(AnimationTimeline.prototype, "currentTime", { get: () => window.clock })
       window.requestAnimationFrame = next => ask(() => next(window.clock))
-      WebGL2RenderingContext.prototype.getParameter = function (name) {
-        window.chip = this
-        return name === 0x9246 || name === this.RENDERER ? "a chip" : get.call(this, name)
-      }
-    })
+    }, real)
     await page.goto(`http://127.0.0.1:${server.address().port}/${how}`)
-    await page.waitForFunction(() => window.flodd && document.querySelectorAll("canvas").length === 1 && !document.getElementById("first"))
-    await go(page, 1500)
+    // The pixels of the core have a canvas of their own until the chip takes over.
+    await page.waitForFunction(count => window.flodd && document.querySelectorAll("canvas").length === count && !document.getElementById("first"), how === "#soft" ? 2 : 1)
+    if (real === undefined) await go(page, 1500)
     return page
   }
   const go = async (page, to) => {

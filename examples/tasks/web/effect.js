@@ -2,22 +2,18 @@
 // like pictures. Only an app with `Ui.effect` has this.
 import { DEVICE } from "./jobs.js"
 
-DEVICE.effect = (gl, e, app) => {
-  const VERT = `/*EFFECT_VERT*/`, FRAG = `/*EFFECT_FRAG*/`
-  const all = new Map(), sizes = []
+DEVICE.effect = (gl, core, link, done, redraw) => {
+  // `late` holds what waits for its shader, by slot. A box is empty until then, so that nothing on the page stops for the driver.
+  const all = new Map(), sizes = [], late = new Map()
   let layout, frame
-  const compile = (inputs, text) => {
-    const program = gl.createProgram()
-    for (const [kind, source] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, `#version 300 es\n#define INPUTS ${Math.ceil(inputs / 4) || 1}\n${FRAG}\n${text}`]]) {
-      const shader = gl.createShader(kind)
-      gl.shaderSource(shader, source)
-      gl.compileShader(shader)
-      gl.attachShader(program, shader)
+  // Answers undefined while the driver is at work, and null for a shader that it does not take: that box stays empty.
+  const usable = one => {
+    if (one?.ok === undefined && one && done(one.program)) {
+      one.ok = gl.getProgramParameter(one.program, gl.LINK_STATUS)
+      one.ins = gl.getUniformLocation(one.program, "u_in")
+      one.size = gl.getUniformLocation(one.program, "u_size")
     }
-    gl.linkProgram(program)
-    // A box whose shader the driver does not take stays empty.
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null
-    return { program, ins: gl.getUniformLocation(program, "u_in"), size: gl.getUniformLocation(program, "u_size") }
+    return one?.ok
   }
   const texture = (w, h) => {
     const made = gl.createTexture()
@@ -36,9 +32,13 @@ DEVICE.effect = (gl, e, app) => {
     }
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, pictures[slot], 0)
     gl.viewport(0, 0, w, h)
-    if (!all.has(id) && length) all.set(id, compile(inputs, new TextDecoder().decode(new Uint8Array(words.buffer, (9 + inputs) * 4, length))))
-    const one = all.get(id)
-    if (!one) {
+    if (!all.has(id) && length) {
+      const text = new TextDecoder().decode(new Uint8Array(words.buffer, (9 + inputs) * 4, length))
+      all.set(id, { program: link(`/*EFFECT_VERT*/`, `#version 300 es\n#define INPUTS ${Math.ceil(inputs / 4) || 1}\n/*EFFECT_FRAG*/\n${text}`) })
+    }
+    const one = all.get(id), ok = usable(one)
+    if (!ok) {
+      if (one && ok === undefined) late.set(slot, words)
       gl.clearColor(0, 0, 0, 0)
       gl.clear(gl.COLOR_BUFFER_BIT)
       return
@@ -51,30 +51,34 @@ DEVICE.effect = (gl, e, app) => {
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
   // Draws what changed before the page is drawn, and leaves the state of WebGL as it was.
-  return (steps, pictures) => {
-    let before
+  const run = (steps, pictures) => {
+    const { e, app } = core
+    const todo = new Map(late)
+    late.clear()
     for (let i = 0; i < steps.length; i += 4) {
       const [op, slot, size, height] = steps.subarray(i, i + 4), count = size & 0x7fffffff
       if (op === 2 || op > 3) break
-      if (op !== 1 || height || size === count) { sizes[slot] = 0; continue }
+      if (op !== 1 || height || size === count) { sizes[slot] = 0; todo.delete(slot); continue }
       steps[i] = 3 // nothing left to do
-      if (!before) {
-        before = [gl.getParameter(gl.CURRENT_PROGRAM), gl.activeTexture(gl.TEXTURE1)]
-        gl.bindFramebuffer(gl.FRAMEBUFFER, frame ??= gl.createFramebuffer())
-        gl.bindVertexArray(layout ??= gl.createVertexArray())
-        gl.disable(gl.BLEND)
-      }
       const at = e.blood_alloc(count * 4, 16) >>> 0
       if (!at) throw new Error("out of memory")
       e.fl_load(app, slot, at, count)
-      draw(new Uint32Array(e.memory.buffer, at, count).slice(), slot, pictures)
+      todo.set(slot, new Uint32Array(e.memory.buffer, at, count).slice())
       e.blood_free(at, count * 4)
     }
-    if (!before) return
+    if (!todo.size) return
+    const before = gl.getParameter(gl.CURRENT_PROGRAM)
+    gl.activeTexture(gl.TEXTURE1)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame ??= gl.createFramebuffer())
+    gl.bindVertexArray(layout ??= gl.createVertexArray())
+    gl.disable(gl.BLEND)
+    for (const [slot, words] of todo) draw(words, slot, pictures)
     gl.enable(gl.BLEND)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.bindVertexArray(null)
-    gl.useProgram(before[0])
+    gl.useProgram(before)
     gl.activeTexture(gl.TEXTURE0)
+    if (late.size) setTimeout(redraw, 20)
   }
+  return Object.assign(run, { late })
 }

@@ -20,3 +20,10 @@ test "a single phone needs no choice, and none is an error" {
 test "an address means the file that a browser asks for" {
     assert decoded("/a%20b.txt") == "/a b.txt" && decoded("/%C3%A4") == "/ä" && decoded("/100%") == "/100%"
 }
+
+test "an app that was signed with another key says how to remove it, and other failures say nothing more" {
+    let s = Session { app: "design", kind: "android", pid: 1, serial: "A1", package: "dev.flodd.design.dev" }
+    let said = "adb: failed to install out/android/flodd.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package dev.flodd.design.dev signatures do not match newer version; ignoring!]"
+    assert other_key(command.tools.Said { out: "Performing Streamed Install", err: said, ok: false }, s).ends_with("adb -s A1 uninstall dev.flodd.design.dev")
+    assert other_key(command.tools.Said { out: "", err: "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]", ok: false }, s) == ""
+}

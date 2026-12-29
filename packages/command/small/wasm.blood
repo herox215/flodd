@@ -20,6 +20,8 @@ namespace command.small
 priv const KNOWN_WASM: str = "08c7f70af45a9154"
 /// As FLAGS of link.blood. LLVM keeps the ways through a loop simple, because the browser compiles the module once more.
 priv const WASM_FLAGS: [str; 6] = ["-memssa-check-limit=2000", "-inline-threshold=-10", "-enable-merge-functions", "-disable-lsr", "-enable-load-pre=0", "-enable-pre=0"]
+/// What LLVM 23 and later call the last one.
+priv const NEW_NAME: str = "-enable-scalar-pre=0"
 
 fn shrink_wasm(text: str) -> str {
     let out = std.text.with_capacity(text.len())
@@ -76,7 +78,13 @@ priv fn smaller(here: str, linker: str, args: Vec<str>) -> str needs { command.t
         let words: Vec<str> = [linker.clone(), small].to_vec()
         for a in args { if a != listed && !a.starts_with("--rsp-quoting") { words.push(a.clone()) } }
         for flag in WASM_FLAGS { words.push("--mllvm=$flag") }
-        if went_well(words)? { "" } else { "wasm-ld failed" }
+        let said = command.tools.ask(words)?
+        if !said.ok && said.err.contains("'${WASM_FLAGS[5]}'") {
+            words[words.len() - 1] = "--mllvm=$NEW_NAME"
+            said = command.tools.ask(words)?
+        }
+        std.sys.Stdio.write_err_bytes(std.bytes.of_str(said.err))?
+        if said.ok { "" } else { "wasm-ld failed" }
     })?
 }
 

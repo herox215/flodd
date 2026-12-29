@@ -1,0 +1,18 @@
+namespace command.live
+
+test "a crash of the app is told in short, and that of another app is not" {
+    let l = PhoneLog { package: "dev.flodd.design.dev" }
+    let other = "E/AndroidRuntime(  77): FATAL EXCEPTION: main\nE/AndroidRuntime(  77): Process: org.other, PID: 77\nE/AndroidRuntime(  77): java.lang.Error: no\n"
+    assert l.read(other) == "" && !l.crashed
+    assert l.read("I/Flodd   ( 1234): overflow: a box\nE/AndroidRuntime( 1234): FATAL EXCEPTION: main\nE/AndroidRuntime( 1234): Process: dev.flodd.de") == "overflow: a box"
+    let rest = "sign.dev, PID: 1234\nE/AndroidRuntime( 1234): java.lang.ClassCastException: no view\nE/AndroidRuntime( 1234): \tat dev.flodd.DevApp.onActivityStarted(DevApp.java:33)\nE/AndroidRuntime( 1234): \tat android.app.Activity.start(Activity.java:9)\n"
+    assert l.read(rest) == "The app crashed. It starts again after the next change.\n  java.lang.ClassCastException: no view\n  at dev.flodd.DevApp.onActivityStarted(DevApp.java:33)"
+    assert l.crashed
+    assert l.read(other) == ""
+}
+
+test "a crash in native code is told too" {
+    let l = PhoneLog { package: "dev.flodd.design.dev" }
+    assert l.read("--------- beginning of crash\nF/libc    (  88): Fatal signal 11 (SIGSEGV), code 1 in tid 90 (x), pid 88 (org.other)\n") == "" && !l.crashed
+    assert l.read("F/libc    ( 123): Fatal signal 11 (SIGSEGV), code 1 in tid 125 (Thread-2), pid 123 (odd.design.dev)\n").ends_with("pid 123 (odd.design.dev)") && l.crashed
+}

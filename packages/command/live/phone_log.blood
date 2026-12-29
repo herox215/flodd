@@ -1,0 +1,52 @@
+/// What `flodd dev android` prints of a phone's log: the words of the app, and why Android ended it.
+namespace command.live
+
+/// For `adb logcat`. AndroidRuntime tells of errors in Java, and libc of those in native code.
+fn log_words() -> Vec<str> { ["adb", "logcat", "-T", "1", "-v", "brief", "-s", "Flodd", "AndroidRuntime:E", "libc:F"] }
+
+pub struct PhoneLog {
+    package: str
+    /// A line that is not complete yet.
+    priv rest: str = ""
+    /// The process whose error is being told, when it is this app.
+    priv ours: str = ""
+    /// The app has crashed and was not started again.
+    crashed: bool = false
+}
+
+/// Takes more of the log, and answers what a person has to know of it.
+fn PhoneLog.read(mut l: PhoneLog, text: str) -> str {
+    let lines = "${l.rest}$text".split("\n")
+    l.rest = lines[lines.len() - 1].clone()
+    let out: Vec<str> = []
+    for i in 0..lines.len() - 1 { if l.line(lines[i].trim_end()) is .Some(said) { out.push(said) } }
+    std.text.join(out, "\n")
+}
+
+/// A line is such as `E/AndroidRuntime( 1234): Process: dev.flodd.hello.dev, PID: 1234`.
+priv fn PhoneLog.line(mut l: PhoneLog, line: str) -> Option<str> {
+    let start = line.find("/") ?? return .None
+    let open = command.tools.find(line, "(", start) ?? return .None
+    let close = command.tools.find(line, "):", open) ?? return .None
+    let (tag, process) = (line[start + 1..open].clone().trim(), line[open + 1..close].clone().trim())
+    let said = line[std.num.min(close + 3, line.len())..line.len()].clone()
+    match tag {
+        "Flodd" => .Some(said)
+        "AndroidRuntime" => {
+            if said.starts_with("FATAL EXCEPTION") { l.ours = ""; return .None }
+            if said.starts_with("Process: ${l.package},") { l.ours = process; l.crashed = true; return .Some(CRASHED) }
+            // Of the calls only those in Flodd, because Android's own say little.
+            if process != l.ours || said.trim().starts_with("at ") && !said.contains("at dev.flodd.") { .None } else { .Some("  ${said.trim()}") }
+        }
+        "libc" => {
+            // It names a process by the last 15 bytes of its name.
+            let name = said[(said.rfind("(") ?? return .None) + 1..said.len()].clone().replace(")", "")
+            if !said.starts_with("Fatal signal") || name.is_empty() || !l.package.ends_with(name) { return .None }
+            l.crashed = true
+            .Some("$CRASHED\n  $said")
+        }
+        _ => .None
+    }
+}
+
+priv const CRASHED: str = "The app crashed. It starts again after the next change."

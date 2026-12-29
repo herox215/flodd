@@ -28,6 +28,8 @@ fn stage(p: Project, dir: str, lean: bool) -> str needs { std.sys.Env, std.sys.F
         if e.name == "assets" { mirror(own, "assets", "assets", mut kept)?; continue }
         if !e.name.starts_with(".") { mirror(own, e.name, "$app/${e.name}", mut kept)? }
     }
+    // The examples also name fonts that lie elsewhere in Flodd.
+    for font in p.fonts { if !font.contains("..") && !kept.contains(font) && std.sys.Fs.exists(std.path.join(home, font))? { mirror(shared, font, font, mut kept)? } }
     let embed = "$app/embed.blood"
     if !kept.contains(embed) {
         let text = in_name_of(read_text(std.path.join(home, "examples/hello/embed.blood"))?, "hello", p.name)

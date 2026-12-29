@@ -80,8 +80,7 @@ priv fn Rasterizer.accumulate_all(mut r: Rasterizer, size: f32, shift: f32) -> S
     let w = (std.f32.ceil(hi_x * size + shift) - left).to_u64() + 1
     let h = (std.f32.ceil(hi_y * size) - top).to_u64() + 1
     let stride = w + 2
-    r.sums.clear()
-    for _ in 0..stride * h { r.sums.push(0.0) }
+    r.sums = Vec.filled(stride * h, 0.0)
     for e in r.edges {
         accumulate(mut r.sums, stride, h, e.x0 * size + shift - left, e.y0 * size - top, e.x1 * size + shift - left, e.y1 * size - top)
     }
@@ -93,9 +92,13 @@ pub fn Rasterizer.write(r: Rasterizer, s: Shape, mut out: [u8], at: u64, pitch: 
     let w = s.w.to_u64()
     for y in 0..s.h.to_u64() {
         let sum: f32 = 0.0
+        let ink: u8 = 0
+        let row = r.sums[y * (w + 2)..y * (w + 2) + w]
+        let to = at + y * pitch
         for x in 0..w {
-            sum += r.sums[y * (w + 2) + x]
-            out[at + y * pitch + x] = (std.f32.min(sum.abs(), 1.0) * 255.0 + 0.5).to_u8()
+            // Most pixels are as the one before.
+            if row[x] != 0.0 { sum += row[x]; ink = (std.f32.min(sum.abs(), 1.0) * 255.0 + 0.5).to_u8() }
+            out[to + x] = ink
         }
     }
 }

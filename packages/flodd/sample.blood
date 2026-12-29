@@ -18,7 +18,7 @@ priv fn axis(lo: i32, hi: i32, len: u32, k: f64) -> Axis {
 /// The two neighbouring pixels at `i` and the share of the second, 0 to 256.
 @inline
 priv fn Axis.at(a: Axis, i: i32) -> (u64, u64, u64) {
-    let p = a.from + a.step * i.to_i64() + (ONE >> 9)
+    let p = a.from + std.i64.wrapping_mul(a.step, i.to_i64()) + (ONE >> 9)
     let n = p >> 32
     (std.num.clamp(n, 0, a.last).to_u64(), std.num.clamp(n + 1, 0, a.last).to_u64(), ((p >> 24) & 255).to_u64())
 }
@@ -33,6 +33,9 @@ pub fn draw(on: flodd.raster.Canvas, mut px: [u32], p: flodd.shelf.Shown, b: flo
     let ky = (b.y1 - b.y0).to_f64() / p.h.to_f64()
     if !stretch { kx = std.f64.max(kx, ky); ky = kx }
     let across = axis(b.x0, b.x1, p.w, kx)
+    // The columns are the same in each row.
+    let columns: Vec<(u64, u64, u64)> = []
+    for x in v.x0..v.x1 { columns.push(across.at(x)) }
     let down = axis(b.y0, b.y1, p.h, ky)
     let w = p.w.to_u64()
     let round = std.f32.ceil(radius).to_i32()
@@ -43,7 +46,7 @@ pub fn draw(on: flodd.raster.Canvas, mut px: [u32], p: flodd.shelf.Shown, b: flo
         let row = on.index(0, y)
         let edge = flodd.raster.Row.of(b, radius, y)
         for x in v.x0..v.x1 {
-            let (x0, x1, fx) = across.at(x)
+            let (x0, x1, fx) = columns[(x - v.x0).to_u64()]
             let c = src[y0 * w + x0]
             if fx != 0 || fy != 0 { c = between(c, src[y0 * w + x1], src[y1 * w + x0], src[y1 * w + x1], fx, fy) }
             let a = alpha.to_u32()
@@ -58,15 +61,16 @@ pub fn draw(on: flodd.raster.Canvas, mut px: [u32], p: flodd.shelf.Shown, b: flo
     }
 }
 
-/// Weighs four pixels, all channels in one step of rounding.
+/// Weighs four pixels, all channels in one step of rounding. No product here is too large, and in a browser it costs more to check
+/// one of 64 bits than all the rest.
 @inline
 fn between(a: u32, b: u32, c: u32, d: u32, fx: u64, fy: u64) -> u32 {
-    let wd = fx * fy
-    let wb = fx * 256 - wd
-    let wc = fy * 256 - wd
+    let wd = std.u64.wrapping_mul(fx, fy)
+    let wb = (fx << 8) - wd
+    let wc = (fy << 8) - wd
     let wa = 65536 - wb - wc - wd
-    let rb = lanes(a) * wa + lanes(b) * wb + lanes(c) * wc + lanes(d) * wd + 0x0000800000008000
-    let ga = lanes(a >> 8) * wa + lanes(b >> 8) * wb + lanes(c >> 8) * wc + lanes(d >> 8) * wd + 0x0000800000008000
+    let rb = std.u64.wrapping_mul(lanes(a), wa) + std.u64.wrapping_mul(lanes(b), wb) + std.u64.wrapping_mul(lanes(c), wc) + std.u64.wrapping_mul(lanes(d), wd) + 0x0000800000008000
+    let ga = std.u64.wrapping_mul(lanes(a >> 8), wa) + std.u64.wrapping_mul(lanes(b >> 8), wb) + std.u64.wrapping_mul(lanes(c >> 8), wc) + std.u64.wrapping_mul(lanes(d >> 8), wd) + 0x0000800000008000
     let rb8 = (((rb >> 16) & 0xff) | ((rb >> 32) & 0xff0000)).to_u32()
     let ga8 = (((ga >> 16) & 0xff) | ((ga >> 32) & 0xff0000)).to_u32()
     rb8 | (ga8 << 8)

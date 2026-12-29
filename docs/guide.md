@@ -73,7 +73,8 @@ An app lies in its own folder: `app.blood`, its tests, and `flodd.json` with its
 - `flodd build` says at the end how to open what it built. A website needs a server: browsers load no app from a file.
 - `release` is as small as possible: only the parts of Flodd that the app shows, no names and no places of errors.
 - `debug` marks what is larger than its box, keeps the names of functions and the places of errors, and has the calls for hot reload.
-  On Android it installs beside the released app, because its id ends in `.dev`.
+  On Android it installs beside the released app, because its id ends in `.dev`. One key in `~/.android/flodd.keystore` signs all
+  Android apps of a computer, because Android updates an app only with the key that it came with.
 - Every question has an option, `flodd help` lists them. Without a terminal `flodd` asks nothing and shows no animation.
 - `flodd run`, `use`, `test`, `check` and `api` are for people and agents who write an app, see [AGENTS.md](../AGENTS.md).
 - An app with an `embed.blood` of its own keeps it. Without one, the build makes it and fills in `PARTS`.
@@ -543,7 +544,7 @@ ui.text("Aurora", flodd.TextStyle { size: 48.0, weight: 300, spacing: -0.5 }.fam
 - `frosted(blur)` takes the number of "Background blur" in Figma. A half clear `Style.bg` tints the glass. It costs the graphics chip a copy of what
   is behind the block, so a list should not have a sheet of glass in every row.
 - `Blend` has the ways to mix that Figma and CSS know, and `.Plus`.
-- `ui.clip` and `ui.blend` keep pixels of their own, as `ui.turn` does, and cut off what reaches beyond their box. Round corners of a block or a picture
+- `ui.clip` and `ui.blend` keep pixels of their own, as `ui.turn` does, also for a while out of sight, and cut off what reaches beyond their box. Round corners of a block or a picture
   need no `ui.clip`: `Style.radius` and `Look.corners` cost less. A look on a `ui.turn` does nothing; put it on the block inside.
 - `weight` goes from 100 to 900, and `spacing` is in pixels. "The app's font" below says how an app gets its families. Words that the system draws have
   no spacing.
@@ -602,7 +603,7 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
 
 ```blood
 ui.lottie(HEART, flodd.Play { once: true }, flodd.Style { w: .Px(220.0) })             // from `flodd lottie heart.json`
-ui.effect(GLOW, [ui.seconds(true), warmth], flodd.Style { w: .Fill, h: .Fill }) { mut ui =>   // from `flodd effect glow.frag`
+ui.effect(GLOW, [ui.seconds(true), warmth], flodd.Style { w: .Fill, h: .Fill, bg: NIGHT }) { mut ui =>   // from `flodd effect glow.frag`
     ui.heading("In front of it", th.title())
 }
 ```
@@ -618,6 +619,7 @@ ui.effect(GLOW, [ui.seconds(true), warmth], flodd.Style { w: .Fill, h: .Fill }) 
   `view` they stand still. Flodd fills a `vec2` named `uSize`, `uResolution` or `iResolution` with
   the size of the box itself. The constant has the list above it.
 - A shader is drawn anew only when an input changes, so without the time in it a page rests. The software renderer takes fewer pixels while it moves.
+- Give an effect a `bg` that is about as dark as it is. The status bar of a phone takes its black or white from that, and a terminal shows it in place of the effect.
 - `sampler2D`, `struct` and `dFdx` are not known. `fract(sin(x) * 43758.5)`, a usual way to make noise, looks different on each chip, and the command warns of it.
   `hash` in `examples/effects/glow.frag` is one that is the same everywhere.
 - A terminal leaves both out. An app without them has none of their code. There is no player for Rive files: it alone would be twice as large as a whole app.

@@ -18,18 +18,22 @@ fn package(app: str) -> str needs { std.sys.Fs } fails { command.Refused, std.sy
     fail refuse("there is no package $app")
 }
 
-/// The app with all that it can be made of, and the files `extra` in the app.
-fn gather(app: str, extra: Vec<str>) -> Copy needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+/// All that an app can be made of.
+fn without_apps() -> Copy needs { std.sys.Fs } fails { std.sys.IoError } {
     let c = Copy { }
     for path in ["workspace.blood", "package.lock"] { c.files.insert(path.clone(), command.read_text(path)?) }
-    let own = package(app)?
     for part in PARTS {
-        for path in walk(part, ".blood")? {
-            // Neither this command nor another example is a part of the app, and Blood would read them at every build.
-            if path.starts_with("packages/command/") || (part == "examples" && !path.starts_with("$own/")) { continue }
-            c.files.insert(path.clone(), command.read_text(path)?)
-        }
+        // Neither this command nor another example is a part of an app, and Blood would read them at every build.
+        if part == "examples" { continue }
+        for path in walk(part, ".blood")? { if !path.starts_with("packages/command/") { c.files.insert(path.clone(), command.read_text(path)?) } }
     }
+    c
+}
+
+/// The same with the app, and the files `extra` in it.
+fn gather(app: str, extra: Vec<str>) -> Copy needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let (c, own) = (without_apps()?, package(app)?)
+    for path in walk(own, ".blood")? { c.files.insert(path.clone(), command.read_text(path)?) }
     for path in extra {
         c.files.insert("$own/${name_of(path)}", command.read_text(path)?.replace("namespace APP", "namespace $app"))
         if name_of(path) == "embed_dev.blood" { mark_overflows(mut c, "$own/embed.blood")? }

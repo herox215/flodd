@@ -179,3 +179,44 @@ test "a filling does not shine through around a solid border" {
         assert px[20 * 100 + 20] == 0xff00ffff
     }
 }
+
+priv fn toned(top_dark: u32, mut ui: Ui<u32>) {
+    let (top, low) = if top_dark == 1 { (Color { }, Color.hex(0xffffff)) } else { (Color.hex(0xffffff), Color { }) }
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.box(Style { w: .Fill, h: .Fill })
+        ui.look(Look { fill: .Some(Gradient.line(180.0, evenly([top, low]))) })
+    }
+}
+
+test "a gradient counts for what is dark at the edges of a page" {
+    provide { std.sys.Host } {
+        for top in 0..2u32 {
+            let l = page_of(toned, top)?.list
+            assert l.dark_at(50.0, 1.0) == (top == 1) && l.dark_at(50.0, 99.0) == (top == 0)
+        }
+        // Half of a black one over white is still light enough for black letters, and what is not there changes nothing.
+        let l = page_of(toned, 1)?.list
+        assert l.look_light(0, Rect { w: 100.0, h: 100.0 }, 1.0, 0.5, 50.0, 0.0, 255.0) > 126.0
+        assert !l.dark_at(50.0, 1.0, Parts.none())
+    }
+}
+
+test "two large corners across from each other are both round" {
+    for edge in [false, true] {
+        let s = Coat { what: if edge { .Edge } else { .Fill }, corners: Corners { tl: 60.0, br: 60.0 }, width: Insets.all(if edge { 2.0 } else { 0.0 }) }.cut(Rect { w: 74.0, h: 74.0 }, 1.0, 1.0)
+        let (one, two): (Vec<f32>, Vec<f32>) = (Vec.filled(74, 0.0), Vec.filled(74, 0.0))
+        for y in 0..74i32 {
+            s.row(y, 0, mut one)
+            s.row(73 - y, 0, mut two)
+            // Turned by half a circle it is the same.
+            for x in 0..74u64 { assert (one[x] - two[73 - x]).abs() < 0.01 }
+            // At 58 of 74 the lower right corner has ended, and the upper left one has not.
+            if y == 58 { assert one[59] < 0.01 }
+        }
+    }
+    // The way along the outline goes on where the two meet.
+    let s = Coat { what: .Edge, corners: Corners { tl: 60.0, br: 60.0 }, width: Insets.all(2.0), dash: 6.0, gap: 4.0 }.cut(Rect { w: 74.0, h: 74.0 }, 1.0, 1.0)
+    let (upper, lower) = (s.around(18.0, 18.0, 56.0, 56.0), s.around(56.0, 56.0, 18.0, 18.0))
+    let half = s.around(74.0, 14.0, 0.0, 60.0)
+    assert lower > half && upper > lower && lower < 74.0 + 74.0
+}

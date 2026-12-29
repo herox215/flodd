@@ -16,6 +16,8 @@ fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
 }
 
 const WHITE: flodd.Color = flodd.Color { r: 255, g: 255, b: 255 }
+/// As dark as the glow, for the status bar of a phone and for a terminal.
+const NIGHT: flodd.Color = flodd.Color { r: 20, g: 20, b: 32 }
 
 // The box around it keeps the time and what `ui.animate` moves.
 fn view(s: State, mut ui: flodd.Ui<Msg>) { ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui => page(s, mut ui) } }
@@ -23,22 +25,26 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) { ui.stack(flodd.Style { w: .Fill, h: .
 priv fn page(s: State, mut ui: flodd.Ui<Msg>) {
     let th = flodd.Theme.dark()
     let edge = ui.insets
+    let tall = ui.window().h
     let warmth = ui.animate("warmth", if s.warm { 1.0 } else { 0.0 }, 900.0)
     let t = ui.seconds(!s.paused)
-    ui.effect(GLOW, [t, warmth, 0.5, 0.42], flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
-        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: flodd.Insets { l: 24.0, t: edge.t + 48.0, r: 24.0, b: edge.b + 24.0 } }) { mut ui =>
-            ui.column(flodd.Style { cross: .Center, gap: 8.0 }) { mut ui =>
-                ui.heading("Northern lights", flodd.TextStyle { align: .Center, color: WHITE, ..th.title() })
-                ui.text(if s.likes == 1 { "One heart" } else { "${s.likes} hearts" }, flodd.TextStyle { align: .Center, color: WHITE, ..th.body() })
-            }
-            // It beats once for each tap.
-            ui.key(s.likes)
-            ui.label("Heart")
-            ui.lottie(HEART, flodd.Play { once: true }, flodd.Style { w: .Px(220.0) })
-            ui.wrap(flodd.Style { gap: 12.0, main: .Center }) { mut ui =>
-                ui.button("Like", th, .Like)
-                ui.button(if s.warm { "Cold" } else { "Warm" }, th, .Warm)
-                ui.button(if s.paused { "Go on" } else { "Pause" }, th, .Pause)
+    ui.effect(GLOW, [t, warmth, 0.5, 0.42], flodd.Style { w: .Fill, h: .Fill, bg: NIGHT }) { mut ui =>
+        // A phone on its side is low: the heart is smaller there, and large text makes the page scroll.
+        ui.scroll(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+            ui.column(flodd.Style { w: .Fill, h: .Least(tall), main: .Between, cross: .Center, pad: flodd.Insets { l: edge.l + 24.0, t: edge.t + 48.0, r: edge.r + 24.0, b: edge.b + 24.0 } }) { mut ui =>
+                ui.column(flodd.Style { cross: .Center, gap: 8.0 }) { mut ui =>
+                    ui.heading("Northern lights", flodd.TextStyle { align: .Center, color: WHITE, ..th.title() })
+                    ui.text(if s.likes == 1 { "One heart" } else { "${s.likes} hearts" }, flodd.TextStyle { align: .Center, color: WHITE, ..th.body() })
+                }
+                // It beats once for each tap.
+                ui.key(s.likes)
+                ui.label("Heart")
+                ui.lottie(HEART, flodd.Play { once: true }, flodd.Style { w: .Px(std.f32.min(220.0, tall * 0.35)) })
+                ui.wrap(flodd.Style { gap: 12.0, main: .Center }) { mut ui =>
+                    ui.button("Like", th, .Like)
+                    ui.button(if s.warm { "Cold" } else { "Warm" }, th, .Warm)
+                    ui.button(if s.paused { "Go on" } else { "Pause" }, th, .Pause)
+                }
             }
         }
     }

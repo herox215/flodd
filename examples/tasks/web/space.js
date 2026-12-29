@@ -2,19 +2,10 @@
 // app with `Ui.space` has this.
 import { DEVICE } from "./jobs.js"
 
-DEVICE.space = (gl, e, app) => {
-  const VERT = `/*SPACE_VERT*/`, FRAG = `/*SPACE_FRAG*/`
-  const all = new Map()
-  let program, at, bodies, depth, size = ""
-  const compile = () => {
-    program = gl.createProgram()
-    for (const [kind, source] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) {
-      const shader = gl.createShader(kind)
-      gl.shaderSource(shader, source)
-      gl.compileShader(shader)
-      gl.attachShader(program, shader)
-    }
-    gl.linkProgram(program)
+DEVICE.space = (gl, core, link) => {
+  const all = new Map(), program = link(`/*SPACE_VERT*/`, `/*SPACE_FRAG*/`)
+  let at, bodies, depth, size = ""
+  const prepare = () => {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error("the shaders of spaces do not link")
     at = Object.fromEntries(["lens", "sun", "air"].map(name => [name, gl.getUniformLocation(program, "u_" + name)]))
     bodies = gl.createBuffer()
@@ -105,9 +96,9 @@ DEVICE.space = (gl, e, app) => {
     gl.deleteVertexArray(one.layout ?? null)
     for (const part of one.parts ?? []) gl.deleteBuffer(part)
   }
-  compile()
   // Does the steps that concern spaces before the page is drawn, and leaves the state of WebGL as it was.
   return (steps, pictures) => {
+    const { e, app } = core
     const spaces = []
     let before
     for (let i = 0; i < steps.length; i += 4) {
@@ -131,6 +122,7 @@ DEVICE.space = (gl, e, app) => {
     if (!before) return
     // After all meshes, which they need.
     for (const [slot, words, old] of spaces) {
+      if (!at) prepare()
       const now = draw(words, old)
       all.set(slot, now)
       pictures[slot] = now.texture

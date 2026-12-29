@@ -139,6 +139,11 @@ describe("flodd", { concurrency: Math.max(2, Math.floor(os.availableParallelism(
   it("check finds each kind of mistake with its place", () => trial("broken", "broken", () => check(["check", "broken"], 1,
     "app.blood:34: button after ", 'app.blood:32: "Item ', "too tall for its box", "have the same key", "app.blood:16: the app crashed", "Add `icons: true`, `texts: true`", "\n5 to fix")))
 
+  it("an app that cannot be compiled fails neither the check nor the tests of another", () => trial("crooked", "unreadable", async () => {
+    await check(["check", "hello"], 0, "\nok")
+    await check(["test", "tasks"], 0, "not: unreadable")
+  }, text => `${text}\nfn (`))
+
   it("a screen that looks wrong is found without a picture, and explained", () => trial("crooked", "crooked", async () => {
     const out = await fails("crooked", ["tap Dark mode", "tap Add", "tap Not now"], "state dark: false -> true", '~ switch "Dark mode": off -> on', "state sums[1] added 120", '+ text "$120"',
       'equally high: "Short" 62, "Long" ', "| examples/crooked/app.blood:21 | fix: `cross: .Stretch`", '"Always on yellow" is hard to read: contrast 1.0', 'the word "$3" breaks in two',

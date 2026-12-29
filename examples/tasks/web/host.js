@@ -1,5 +1,5 @@
 // Browser host for a Flodd app: moves events in and frames out, and sleeps while nothing moves.
-import { AGAIN, CHANGED, pixelScreen, quickScreen } from "./screen.js"
+import { AGAIN, ANIMATING, CHANGED, earlyGpu } from "./screen.js"
 import { MAC, USED, typing } from "./typing.js"
 import { pages } from "./history.js"
 import { jobs } from "./jobs.js"
@@ -11,7 +11,7 @@ import { printing } from "./print.js"
 const KIND = { down: 1, move: 2, up: 3, cancel: 4, wheel: 5, key: 6, resize: 7, pause: 10, system: 11, hover: 12, around: 13 }
 const ESCAPE = 7, BACK = 8
 const HELD = 8, HAND = 16, BEAM = 32
-const ANIMATING = 2, EDITED = 8, BACKS = 8
+const EDITED = 8, BACKS = 8
 const GLIDE = 45 // ms in which about two thirds of the way are done
 const LINE = 40, NOTCH = 120
 const PAD_HELD = 4, PAD_ROLLS = 8, LULL = 100, MOUSE = 2, DARK = 4, STILL = 8 // see packages/flodd/embed.blood
@@ -37,6 +37,7 @@ async function moduleOf(file) {
 // `service` is a promise of the registered service worker, for note.js. A single file has none.
 // `pictures` maps names for `ui.image` to encoded files. Those that are fetched may come after the first frame.
 export async function start({ wasm, fonts, pictures = {}, canvas, input, shaders, paths, service, onFrame }) {
+  const core = {}, screenOf = earlyGpu(canvas, shaders, core, () => ask())
   const [e, given] = await Promise.all([moduleOf(wasm), bytesOf(fonts)])
   e.__wasm_call_ctors?.()
 
@@ -72,7 +73,7 @@ export async function start({ wasm, fonts, pictures = {}, canvas, input, shaders
     // The clock of requestAnimationFrame, which must not run backwards.
     frame(document.timeline.currentTime)
   }
-  const screen = shaders ? quickScreen(e, app, canvas, shaders, ask) : pixelScreen(e, app, canvas)
+  const screen = await screenOf(Object.assign(core, { e, app }))
   const surface = () => {
     const size = e.fl_size(app)
     screen.size(Number(size >> 32n), Number(size & 0xffffffffn))

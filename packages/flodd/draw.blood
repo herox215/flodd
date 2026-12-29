@@ -96,15 +96,22 @@ pub fn Drawing.stroke(mut d: Drawing, path: str, width: f32, color: Color, fade:
     let edges: Vec<Edge> = []
     icon_outline(path, 1.0, CURVE, true, mut edges)
     d.begin(color, fade)
-    for e in edges { d.pull(e, width * 0.5) }
+    let points: Vec<(f32, f32)> = []
+    for e in edges {
+        if points.is_empty() || points[points.len() - 1] != (e.x0, e.y0) {
+            d.pull(points, width * 0.5)
+            points.clear()
+            points.push((e.x0, e.y0))
+        }
+        points.push((e.x1, e.y1))
+    }
+    d.pull(points, width * 0.5)
 }
 
 /// Joins `points` with a round pen.
 pub fn Drawing.line(mut d: Drawing, points: [(f32, f32)], width: f32, color: Color, fade: Fade = Fade { }) {
     d.begin(color, fade)
-    for i in 1..points.len() {
-        d.pull(Edge { x0: points[i - 1].0, y0: points[i - 1].1, x1: points[i].0, y1: points[i].1 }, width * 0.5)
-    }
+    d.pull(points, width * 0.5)
 }
 
 /// Fills the area between `points`.
@@ -155,21 +162,56 @@ priv fn Drawing.number(mut d: Drawing, v: i32) {
     d.path.push("${v.abs().to_u64()}")
 }
 
-/// Pulls a round pen along one edge. All pieces run the same way round, so they add up to one shape.
-priv fn Drawing.pull(mut d: Drawing, e: Edge, r: f32) {
-    let dx = e.x1 - e.x0
-    let dy = e.y1 - e.y0
-    let far = (dx * dx + dy * dy).sqrt()
-    if far > 0.0 {
-        let nx = -dy / far * r
-        let ny = dx / far * r
-        d.edge(e.x0 + nx, e.y0 + ny, e.x1 + nx, e.y1 + ny)
-        d.edge(e.x1 + nx, e.y1 + ny, e.x1 - nx, e.y1 - ny)
-        d.edge(e.x1 - nx, e.y1 - ny, e.x0 - nx, e.y0 - ny)
-        d.edge(e.x0 - nx, e.y0 - ny, e.x0 + nx, e.y0 + ny)
+/// Pulls a round pen along `points`. What bends only a little becomes one outline, and a sharper corner starts another with a circle
+/// between the two. All run the same way round, so they add up to one shape.
+priv fn Drawing.pull(mut d: Drawing, points: [(f32, f32)], r: f32) {
+    if points.len() < 2 { return }
+    d.round(points[0].0, points[0].1, r)
+    // The other side of the outline, which is written on the way back.
+    let back: Vec<(f32, f32)> = []
+    let (from, side, far) = (points[0], (0.0f32, 0.0f32), 0.0f32)
+    // Where the outline starts, and where it stands.
+    let (first, last) = (from, from)
+    for i in 1..points.len() {
+        let to = points[i]
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1)
+        let length = (dx * dx + dy * dy).sqrt()
+        if length <= 0.0 { continue }
+        let next = (-dy / length * r, dx / length * r)
+        let (along, across) = (side.0 * next.0 + side.1 * next.1, side.0 * next.1 - side.1 * next.0)
+        // Its two sides meet where both pieces are long enough for that.
+        if along > 0.8 * r * r && across.abs() * r < 0.5 * std.f32.min(far, length) * (along + r * r) {
+            let k = r * r / (along + r * r)
+            let (x, y) = ((side.0 + next.0) * k, (side.1 + next.1) * k)
+            d.edge(last.0, last.1, from.0 + x, from.1 + y)
+            last = (from.0 + x, from.1 + y)
+            back.push((from.0 - x, from.1 - y))
+        } else {
+            if !back.is_empty() { d.turn_back(first, last, from, side, mut back, r) }
+            first = (from.0 + next.0, from.1 + next.1)
+            last = first
+            back.push((from.0 - next.0, from.1 - next.1))
+        }
+        from = to
+        side = next
+        far = length
     }
-    d.round(e.x0, e.y0, r)
-    d.round(e.x1, e.y1, r)
+    if !back.is_empty() { d.turn_back(first, last, from, side, mut back, r) }
+}
+
+/// Ends an outline of [[Drawing.pull]] at `at`.
+priv fn Drawing.turn_back(mut d: Drawing, first: (f32, f32), last: (f32, f32), at: (f32, f32), side: (f32, f32), mut back: Vec<(f32, f32)>, r: f32) {
+    d.edge(last.0, last.1, at.0 + side.0, at.1 + side.1)
+    back.push((at.0 - side.0, at.1 - side.1))
+    let from = (at.0 + side.0, at.1 + side.1)
+    for i in 0..back.len() {
+        let to = back[back.len() - 1 - i]
+        d.edge(from.0, from.1, to.0, to.1)
+        from = to
+    }
+    d.edge(from.0, from.1, first.0, first.1)
+    back.clear()
+    d.round(at.0, at.1, r)
 }
 
 priv fn Drawing.round(mut d: Drawing, x: f32, y: f32, r: f32) {

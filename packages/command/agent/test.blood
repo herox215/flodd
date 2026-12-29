@@ -145,7 +145,7 @@ priv fn relative(file: str, folder: str) -> str {
 priv fn units(apps: Vec<str>) -> (str, u64) needs { command.tools.System } fails { std.sys.IoError } {
     let words = ["test"].to_vec()
     for app in apps { words.push("examples/$app") }
-    let said = try { blood(words)? } catch { Problem { why, .. } => return (if why.contains("no matching tests") { "" } else { why }, 0), _ => ? }
+    let said = try { set_apart(apps)?; blood(words, root_of(apps))? } catch { Problem { why, .. } => return (if why.contains("no matching tests") { "" } else { why }, 0), _ => ? }
     ("", passed_in(said))
 }
 

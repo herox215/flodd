@@ -43,7 +43,7 @@ pub fn Painter.draw(mut p: Painter, mut canvas: flodd.raster.Canvas, mut list: f
     if !ring.is_empty() {
         // Dark on light and light on dark.
         list.cmds = move shapes
-        let dark = list.dark_at(ring.x + ring.w * 0.5, ring.y + 1.0)
+        let dark = list.dark_at(ring.x + ring.w * 0.5, ring.y + 1.0, parts)
         shapes = std.mem.take(mut list.cmds)
         let color = if dark { flodd.Color.hex(0xffffff) } else { flodd.Color.hex(0x000000) }
         shapes.push(.Clip { rect: flodd.Rect { w: 1.0e6, h: 1.0e6 } })

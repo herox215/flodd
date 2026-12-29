@@ -3,12 +3,13 @@
 import { DEVICE } from "./jobs.js"
 
 export const CHANGED = 1
+export const ANIMATING = 2
 // Nothing to draw yet: the frame waits for words of the system.
 export const AGAIN = 64
 // The core draws so many rows at a time, which need little memory and stay in the cache of the processor.
 const STRIPE = 64
 
-export function pixelScreen(e, app, canvas) {
+function pixelScreen(e, app, canvas) {
   const paint = canvas.getContext("2d", { alpha: false })
   const damage = e.blood_alloc(16, 16) >>> 0
   let px = 0, len = 0
@@ -42,7 +43,7 @@ const DROP = 0, LOAD = 1, BIND = 2, LAYERS = 4, BEHIND = 5, STEP = 16 // bytes p
 
 // Hands the shaders to the graphics driver, which compiles them beside the page. Answers null without a graphics chip: then
 // the browser has no WebGL 2, or plays one on the processor, which takes several times as long as the pixels of the core.
-function openGpu(canvas, { vert, frag }) {
+function openGpu(canvas, { vert, frag }, core, redraw) {
   const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false })
   if (!gl) return null
   const real = gl.getExtension("WEBGL_debug_renderer_info")
@@ -50,8 +51,13 @@ function openGpu(canvas, { vert, frag }) {
     gl.getExtension("WEBGL_lose_context")?.loseContext()
     return null
   }
+  const soon = gl.getExtension("KHR_parallel_shader_compile"), gpu = { gl }
+  // Firefox has no such question. There a mark behind the order to link is passed when the driver is done, and asking for it does not wait.
+  const done = program => gl.isContextLost() || (soon ? gl.getProgramParameter(program, soon.COMPLETION_STATUS_KHR) : gl.getSyncParameter(program.mark, gl.SYNC_STATUS) === gl.SIGNALED)
+  let all
   const link = (vert, frag) => {
     const program = gl.createProgram()
+    all.push(program)
     for (const [kind, source] of [[gl.VERTEX_SHADER, vert], [gl.FRAGMENT_SHADER, frag]]) {
       const shader = gl.createShader(kind)
       gl.shaderSource(shader, source.trim())
@@ -59,46 +65,93 @@ function openGpu(canvas, { vert, frag }) {
       gl.attachShader(program, shader)
     }
     gl.linkProgram(program)
+    if (!soon) {
+      program.mark = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+      gl.flush()
+    }
     return program
   }
-  const soon = gl.getExtension("KHR_parallel_shader_compile"), program = link(vert, frag)
-  return { gl, link, again: () => link(vert, frag), program, ready: () => !soon || gl.isContextLost() || gl.getProgramParameter(program, soon.COMPLETION_STATUS_KHR) }
+  // All shaders of the app at once, so that none is waited for when its first box comes into view.
+  gpu.start = () => {
+    all = []
+    gpu.program = link(vert, frag)
+    gpu.boxes = gl.createBuffer()
+    gpu.space = DEVICE.space?.(gl, core, link)
+    gpu.effect = DEVICE.effect?.(gl, core, link, done, redraw)
+    gpu.looks = DEVICE.looks?.(gl, link, gpu.boxes)
+    gpu.behind = DEVICE.behind?.(gl, link)
+  }
+  gpu.start()
+  gpu.ready = () => all.every(done)
+  return gpu
 }
 
 const idle = window.requestIdleCallback ?? setTimeout
+// Frames of the core that take longer than SLOW hold up the way to the GPU, so the picture rests until that is ready. If the driver
+// needs more than REST, it moves on all the same. Both in ms.
+const SLOW = 12, REST = 500
+
+// Spaces, effects and glass take the core long to draw. An app with them hands its shaders over while its program still loads, and
+// starts with the GPU if that is ready then, or at most HURRY ms later. `core` gets the program when it is there.
+const HURRY = 100
+export function earlyGpu(canvas, shaders, core, redraw) {
+  const gpu = shaders && (DEVICE.space || DEVICE.effect || DEVICE.behind) ? openGpu(canvas, shaders, core, redraw) : undefined
+  return async () => {
+    const { e, app } = core
+    for (const from = performance.now(); gpu && !gpu.ready() && performance.now() - from < HURRY;) await new Promise(done => setTimeout(done, 5))
+    if (gpu?.ready()) return gpuScreen(e, app, canvas, gpu, redraw)
+    return shaders ? quickScreen(e, app, canvas, shaders, redraw, gpu) : pixelScreen(e, app, canvas)
+  }
+}
 
 // Starts with pixels of the core, so that nobody waits for the graphics driver, and goes on with the GPU once that is ready.
 // Without one it stays with the pixels. They have a canvas of their own over `canvas`, because one canvas cannot do both.
-export function quickScreen(e, app, canvas, shaders, redraw) {
+// `gpu` is an answer of openGpu, or undefined when nobody has asked yet.
+function quickScreen(e, app, canvas, shaders, redraw, gpu) {
   const over = canvas.cloneNode()
   over.removeAttribute("id")
   over.ariaHidden = true
-  let screen = pixelScreen(e, app, over), size, gpu, shown, ready
+  let screen = pixelScreen(e, app, over), size, shown, ready, last, rests = 0
   const wait = () => {
     if (!gpu.ready()) return setTimeout(wait, 20)
     screen.close()
     screen = gpuScreen(e, app, canvas, gpu, redraw)
     screen.size(...size)
     ready = true
+    rests = 0
     redraw()
   }
   return {
     size(...now) {
       size = now
       screen.size(...size)
+      rests = 0 // it is empty now
       const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = canvas
       over.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;pointer-events:none;border-radius:${getComputedStyle(canvas).borderRadius}`
     },
     frame(now) {
+      const from = performance.now()
+      if (rests && from - rests < REST) return last
       const bits = screen.frame(now)
       if (bits & AGAIN) return bits
       if (!shown) {
         shown = true
         canvas.after(over)
-        idle(() => { if (gpu = openGpu(canvas, shaders)) wait() })
-      } else if (ready && over.width) {
+        // A page that moves from its first frame on may never be idle.
+        idle(() => {
+          if (gpu === undefined) gpu = openGpu(canvas, shaders, { e, app }, redraw)
+          if (gpu) return wait()
+          rests = 0
+          redraw()
+        }, { timeout: 100 })
+      } else if (ready && over.width && !gpu.effect?.late.size) {
         over.remove()
         over.width = 0 // gives its memory back now
+      }
+      const at = performance.now()
+      if (!ready && gpu !== null && !rests && at - from > SLOW) {
+        rests = at
+        last = bits & ~255 | ANIMATING
       }
       return bits
     },
@@ -106,12 +159,12 @@ export function quickScreen(e, app, canvas, shaders, redraw) {
 }
 
 // `gpu` is the answer of openGpu.
-export function gpuScreen(e, app, canvas, gpu, redraw) {
+function gpuScreen(e, app, canvas, gpu, redraw) {
   const { gl } = gpu
   const info = e.blood_alloc(12, 16) >>> 0
   let boxes = 0, room = 0, atlas = 0, side = 0, fresh = 1, lost = false, stale = true
   let steps = 0, step_room = 0
-  let view, texture_side = 0, pictures = [], space, effect, looks, behind
+  let view, texture_side = 0, pictures = []
 
   const boxRoom = count => {
     if (boxes) e.blood_free(boxes, room * BOX)
@@ -154,8 +207,7 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
     // Asking waits for the driver.
     if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error("the shaders do not link")
     view = gl.getUniformLocation(program, "u_view")
-    const buffer = gl.createBuffer()
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+    gl.bindBuffer(gl.ARRAY_BUFFER, gpu.boxes)
     for (let at = 0; at < 6; at++) {
       gl.enableVertexAttribArray(at)
       gl.vertexAttribDivisor(at, 1)
@@ -166,10 +218,6 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
     gl.activeTexture(gl.TEXTURE1)
     picture(1, 1, null)
     pictures = []
-    space = DEVICE.space?.(gl, e, app)
-    effect = DEVICE.effect?.(gl, e, app)
-    looks = DEVICE.looks?.(gl, gpu.link, buffer)
-    behind = DEVICE.behind?.(gl, gpu.link)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
@@ -232,8 +280,8 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, from, side, to - from, gl.RED, gl.UNSIGNED_BYTE, rows)
     }
     const todo = fetchSteps()
-    space?.(todo, pictures)
-    effect?.(todo, pictures)
+    gpu.space?.(todo, pictures)
+    gpu.effect?.(todo, pictures)
     gl.viewport(0, 0, canvas.width, canvas.height)
     gl.uniform2f(view, canvas.width, canvas.height)
     // A page over the whole canvas costs the GPU nothing as the colour to clear with, see gl.c.
@@ -256,11 +304,11 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
       if (op === BEHIND) {
         // The layers after it need all that is under them.
         drawBoxes(drawn, drawn = todo[i + 6])
-        more = behind(slot, a, b, gpu.program)
+        more = gpu.behind(slot, a, b, gpu.program)
       }
       if (op === LAYERS) {
         drawBoxes(drawn, a)
-        looks(a, b, gpu.program, pictures[slot], more)
+        gpu.looks(a, b, gpu.program, pictures[slot], more)
         drawn = a + b
       }
     }
@@ -269,7 +317,7 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
   }
 
   canvas.addEventListener("webglcontextlost", ev => { ev.preventDefault(); lost = true })
-  canvas.addEventListener("webglcontextrestored", () => { lost = false; gpu.program = gpu.again(); prepare(); redraw() })
+  canvas.addEventListener("webglcontextrestored", () => { lost = false; gpu.start(); prepare(); redraw() })
   boxRoom(1024)
   atlasRoom(1024)
   prepare()
@@ -281,7 +329,7 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
     },
     frame(now) {
       const bits = e.fl_frame(app, now, 0, 0, 0, 0)
-      if (!lost && !(bits & AGAIN) && (stale || bits & CHANGED)) {
+      if (!lost && !(bits & AGAIN) && (stale || bits & CHANGED || gpu.effect?.late.size)) {
         stale = false
         draw()
       }

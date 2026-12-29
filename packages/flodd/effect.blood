@@ -13,7 +13,10 @@ struct EffectView { id: u64, effect: Effect, inputs: Vec<f32> = [], moves: bool 
 /// A box filled by a shader, with `body` in front of it. `inputs` are its uniforms in the order in which the file has them, a number for each `float` and
 /// two for a `vec2`; what is missing is 0. Flodd knows the size of the box itself. The constant has a list of them above it.
 ///
-/// `ui.effect(WAVES, [ui.seconds(true)], flodd.Style { w: .Fill, h: .Px(200.0) }) { }`
+/// Give `style` a `bg` that is about as dark as the effect. Flodd does not know the colours of a shader, and a phone chooses black or white for its clock by
+/// the `bg`. A terminal, which has no effects, shows it instead.
+///
+/// `ui.effect(WAVES, [ui.seconds(true)], flodd.Style { w: .Fill, h: .Px(200.0), bg: flodd.Color { } }) { }`
 @inline
 pub fn Ui.effect<Msg>(mut ui: Ui<Msg>, e: Effect, inputs: [f32], style: Style, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Stack, style)

@@ -141,3 +141,37 @@ test "a mixed layer reaches a graphics chip with a copy of what is behind it" {
         assert steps[n - 7..n - 4] == [0, 50 << 16 | 100, 0]
     }
 }
+
+/// A layer that 1 moves out of sight. 2 changes its colour there, 3 takes something out of it and 4 changes what is inside.
+priv fn wanders(s: u32, mut ui: Ui<u32>) {
+    let (away, what) = (s % 10 == 1, s / 10)
+    ui.stack(PAGE_LOOK) { mut ui =>
+        ui.stack(Style { w: .Fill, h: .Fill, pad: Insets { t: if away { 200.0 } else { 0.0 } } }) { mut ui =>
+            ui.clip(.Oval, Style { w: .Px(80.0), h: .Px(80.0), bg: if what == 2 { Color { r: 255 } } else { HALF_TONE } }) { mut ui =>
+                ui.stack(Style { w: .Fill, h: .Fill, pad: Insets { l: 20.0, t: 20.0 } }) { mut ui => ui.box(Style { w: .Px(40.0), h: .Px(40.0), bg: if what == 4 { Color { r: 255 } } else { Color { } } }) }
+                if what != 3 { ui.box(Style { w: .Px(40.0), h: .Px(40.0), bg: Color { b: 255 } }) }
+            }
+        }
+    }
+}
+
+test "a layer that comes back into sight keeps its pixels unless something on it changed" {
+    provide { std.sys.Host } {
+        let app = page_of(wanders, 0)?
+        let c = flodd.raster.Canvas.new(100.0, 100.0, 1.0)
+        render_leaves(mut c, mut app.list, app.fonts, Parts { })
+        let first = shot(app)
+        let stamp = app.list.leaves[0].stamp
+        let now: f64 = 0.0
+        for s in [1u32, 0, 30, 0, 1, 30, 1, 0, 20, 0, 1, 20, 0, 40, 0, 1, 40, 41, 0] {
+            app.send(s, dress_on)
+            now += 16.0
+            let _ = app.frame(now, wanders, dress_on)
+            render_leaves(mut c, mut app.list, app.fonts, Parts { })
+            let px = shot(app)
+            let fresh = shot(page_of(wanders, s)?)
+            assert px == fresh
+            if s == 0 && now < 40.0 { assert px == first && app.list.leaves.len() == 1 && app.list.leaves[0].stamp == stamp }
+        }
+    }
+}

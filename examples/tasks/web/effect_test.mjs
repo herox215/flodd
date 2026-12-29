@@ -8,6 +8,14 @@ const { open, go, press, apart, close } = await pagesOf("effects")
 try {
   const [core, chip] = await Promise.all([open("#cpu"), open("")])
   assert.ok(!await core.evaluate(() => window.chip) && await chip.evaluate(() => window.chip.getError() === 0))
+  // It moves from its first frame on, which the core draws only for a driver that is not ready then. The chip draws those after it.
+  const slow = async driver => (await open("", driver)).evaluate(() => window.slow.size)
+  assert.equal(await slow(0), 0)
+  const some = await slow(400)
+  assert.ok(some === 1 || some === 2, `the core drew ${some} frames`)
+  // A browser that plays WebGL on the processor gets the pixels of the core.
+  const soft = await open("#soft")
+  assert.ok(await soft.evaluate(() => window.chip.isContextLost()) && await apart(soft, await soft.screenshot(), await core.screenshot()) === 0)
   // The glow moves on its own.
   const early = await chip.screenshot()
   await go(chip, 3000)

@@ -22,7 +22,7 @@ priv fn deep() -> Vec<(f32, flodd.Color)> { [(0.0, flodd.Color { r: 194, g: 65, 
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
     let edge = ui.insets
-    ui.scroll(flodd.Style { w: .Fill, h: .Fill, bg: flodd.Color.hex(0xf4f2fb), gap: 28.0, pad: flodd.Insets { l: 24.0, t: edge.t + 24.0, r: 24.0, b: edge.b + 24.0 } }) { mut ui =>
+    ui.scroll(flodd.Style { w: .Fill, h: .Fill, bg: flodd.Color.hex(0xf4f2fb), gap: 28.0, pad: flodd.Insets { l: edge.l + 24.0, t: edge.t + 24.0, r: edge.r + 24.0, b: edge.b + 24.0 } }) { mut ui =>
         head(s, mut ui)
         tiles(mut ui)
         borders(mut ui)
@@ -62,8 +62,10 @@ priv fn tiles(mut ui: flodd.Ui<Msg>) {
     ]
     ui.row(flodd.Style { w: .Fill, gap: 14.0 }) { mut ui =>
         for way in move ways {
+            // The second one is a leaf, whose large corners overlap in the middle.
+            let leaf = way.way is .Sweep { .. }
             ui.box(flodd.Style { grow: 1.0, h: .Px(74.0), radius: 20.0 })
-            ui.look(flodd.Look { fill: .Some(way) })
+            ui.look(flodd.Look { corners: if leaf { .Some(flodd.Corners { tl: 60.0, br: 60.0 }) } else { .None }, fill: .Some(way) })
         }
     }
 }

@@ -1,17 +1,51 @@
 /// Leaves on the way to the screen: their pixels, and how both renderers lay them down. See `warp.blood`.
 namespace flodd
 
-/// Draws the leaves that changed and forgets those of the picture before. Call it after each
-/// [[App.frame]], also when nothing changed.
+/// Pixels of leaves out of sight that are kept, 32 megabytes.
+priv const MOST_UNSEEN: u64 = 8388608
+
+/// After painting: drops the leaves of the picture before. One that is only out of sight, as after scrolling, stays for its return.
+fn DisplayList.keep_leaves(mut l: DisplayList, t: Tree) {
+    if l.old_leaves == 0 { return }
+    let all = std.mem.take(mut l.leaves)
+    let ids: Vec<u64> = []
+    let unseen: u64 = 0
+    for k in l.old_leaves..all.len() { ids.push(all[k].id) }
+    for k in 0..l.old_leaves { if !ids.contains(all[k].id) { unseen += all[k].px.len() } }
+    let k: u64 = 0
+    for s in move all {
+        let next = move s
+        k += 1
+        if k <= l.old_leaves {
+            if ids.contains(next.id) { continue }
+            let size = next.px.len()
+            // Those that are out of sight the longest come first.
+            let much = unseen > MOST_UNSEEN
+            unseen -= size
+            if much || size == 0 || t.find(next.id) == NIL || t.warp(next.id) == t.warps.len() { continue }
+        }
+        l.leaves.push(move next)
+    }
+    l.old_leaves = 0
+}
+
+/// Draws the leaves that changed. Call it after each [[App.frame]], also when nothing changed.
 fn render_leaves(mut c: flodd.raster.Canvas, mut list: DisplayList, fonts: Fonts, parts: Parts) {
     let old = std.mem.take(mut list.leaves)
-    let gone = list.old_leaves
-    list.old_leaves = 0
     for s in move old {
-        if gone > 0 { gone -= 1; continue }
         let next = move s
         if next.px.is_empty() { next.draw(mut c, mut list, fonts, parts) }
         list.leaves.push(move next)
+    }
+}
+
+/// As [[flodd.raster.Canvas.paper]]: what is there stays, and the commands go over it.
+const KEEP: u32 = 0
+
+priv fn Cmd.covers(c: Cmd, area: Box2, scale: f32) -> bool {
+    match c {
+        .Fill { rect, .. } | .Look { rect, .. } | .Picture { rect, .. } => rect.snap(scale).cut(area) == area
+        _ => false
     }
 }
 
@@ -20,24 +54,40 @@ priv fn Leaf.draw(mut s: Leaf, mut c: flodd.raster.Canvas, mut list: DisplayList
     let old = (c.w, c.h, c.scale)
     let fine = std.f32.min(c.scale * s.fine, LONGEST.to_f32() / std.f32.max(1.0, std.f32.max(s.size.w, s.size.h)))
     let damage = list.damage
-    std.mem.swap(mut s.cmds, mut list.cmds)
+    let page = std.mem.take(mut list.cmds)
     c.scale = fine
     c.w = std.num.max(std.f32.ceil(s.size.w * fine).to_u32(), 1)
     c.h = std.num.max(std.f32.ceil(s.size.h * fine).to_u32(), 1)
     s.w = c.w
     s.h = c.h
     list.damage = Rect { w: s.size.w, h: s.size.h }
+    let paper = c.paper
+    c.paper = KEEP
+    c.shelf.frame += 1
+    c.top = 0
     let white: Vec<u32> = Vec.filled(c.pixels(), 0xffffffff)
     s.px = Vec.filled(c.pixels(), 0xff000000)
-    let _ = c.draw(list, fonts, mut white, parts)
-    c.paper = 0xff000000
-    let _ = c.draw(list, fonts, mut s.px, parts)
-    c.paper = 0xffffffff
-    for i in 0..s.px.len() {
-        let clear = ((white[i] >> 8) & 255) - std.num.min((s.px[i] >> 8) & 255, (white[i] >> 8) & 255)
-        s.px[i] = (s.px[i] & 0xffffff) | ((255 - clear) << 24)
+    let area = Box2 { x0: 0, y0: 0, x1: c.w.to_i32(), y1: c.h.to_i32() }
+    let same = false
+    let clip = Cmd.Clip { rect: list.damage }
+    for i in 0..s.cmds.len() {
+        list.cmds.push(s.cmds[i])
+        if s.cmds[i] is .Clip { .. } { clip = s.cmds[i] }
+        // Up to what covers all of it twice. From where both are the same on, once is enough.
+        if i + 1 < s.cmds.len() && (same || !s.cmds[i].covers(area, c.scale)) { continue }
+        c.pass(list, fonts, mut s.px, area, parts, std.u64.MAX)
+        if !same { c.pass(list, fonts, mut white, area, parts, std.u64.MAX); same = std.slice.eq(white, s.px) }
+        list.cmds.clear()
+        list.cmds.push(clip)
     }
-    std.mem.swap(mut s.cmds, mut list.cmds)
+    if !same {
+        for i in 0..s.px.len() {
+            let clear = ((white[i] >> 8) & 255) - std.num.min((s.px[i] >> 8) & 255, (white[i] >> 8) & 255)
+            s.px[i] = (s.px[i] & 0xffffff) | ((255 - clear) << 24)
+        }
+    }
+    list.cmds = move page
+    c.paper = paper
     if parts.groups && s.cut is .Some(h) { c.cut_leaf(h, mut s.px) }
     list.damage = damage
     c.w = old.0

@@ -130,3 +130,46 @@ test "a drawing that is larger than its box still starts at the top left" {
         assert dot_at(px, 10, 20) == 0xff0000ff && dot_at(px, 29, 39) == 0xff0000ff && dot_at(px, 9, 20) == 0xffffffff && dot_at(px, 30, 39) == 0xffffffff
     }
 }
+
+/// A wave, a zigzag, a hairpin that bends little by little but tighter than the pen, and a way back on itself.
+priv fn trail(which: u64) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    if which == 0 { for i in 0..40u32 { out.push((8.0 + i.to_f32() * 2.0, 25.0 + sine(i.to_f32() * 20.0) * 14.0)) } }
+    if which == 1 { for i in 0..6u32 { out.push((10.0 + i.to_f32() * 14.0, if i % 2 == 0 { 10.0 } else { 40.0 })) } }
+    if which == 2 {
+        out.push((10.0, 20.0))
+        for i in 0..19u32 { out.push((60.0 + sine(i.to_f32() * 10.0) * 2.0, 22.0 - sine(i.to_f32() * 10.0 + 90.0) * 2.0)) }
+        out.push((10.0, 24.0))
+    }
+    if which == 3 { out.push((10.0, 25.0)); out.push((80.0, 25.0)); out.push((80.0, 25.0)); out.push((30.0, 25.0)) }
+    out
+}
+
+priv fn trail_page(s: Demo, mut ui: Ui<Say>) {
+    ui.stack(Style { bg: Color.hex(0xffffff), w: .Fill, h: .Fill }) { mut ui => ui.draw(100.0, 50.0) { mut d => d.line(trail(s.rev), 6.0, Color { }) } }
+}
+
+test "a line covers all that is as near to it as half its width, and nothing else" {
+    provide { std.sys.Host } {
+        for which in 0..4u64 {
+            let app = App.new<Demo, Say>(Demo { rev: which }, test_fonts()?, 100.0, 50.0)
+            let _ = app.frame(0.0, trail_page, demo_on)
+            let c = flodd.raster.Canvas.new(100.0, 50.0, 1.0)
+            let px: Vec<u32> = Vec.filled(c.pixels(), 0)
+            let _ = c.draw(app.list, app.fonts, mut px)
+            let points = trail(which)
+            for y in 0..50u32 { for x in 0..100u32 {
+                let least: f32 = 1000.0
+                for i in 1..points.len() {
+                    let (a, b) = (points[i - 1], points[i])
+                    let (dx, dy, px, py) = (b.0 - a.0, b.1 - a.1, x.to_f32() + 0.5 - a.0, y.to_f32() + 0.5 - a.1)
+                    let t = clampf((px * dx + py * dy) / std.f32.max(dx * dx + dy * dy, 0.0001), 0.0, 1.0)
+                    least = std.f32.min(least, ((px - t * dx) * (px - t * dx) + (py - t * dy) * (py - t * dy)).sqrt())
+                }
+                let ink = 255 - (px[(y * 100 + x).to_u64()] & 255)
+                if least < 2.2 { assert ink == 255 }
+                if least > 3.9 { assert ink == 0 }
+            } }
+        }
+    }
+}

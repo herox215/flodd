@@ -39,6 +39,8 @@ struct Leaf {
     stamp: u64 = 0
     /// Only what lies in this stays.
     cut: Option<Hole> = .None
+    /// The own colour and border of a layer, which are among its pixels.
+    skin: [u32; 4] = [0; 4]
 }
 
 /// How `Ui.turn` places what is inside. Angles are in degrees, clockwise.
@@ -250,11 +252,13 @@ fn paint_warped(mut t: Tree, fonts: Fonts, above: Overlay, i: u64, k: u64, r: Re
             let id = t.nodes[i].id
             // Its commands move from the page's list to its own.
             let leaf = Leaf { id, cmds: out.cmds[from..].to_vec(), size: t.nodes[i].size, fine }
+            if layer { leaf.skin = [style.bg.packed(), style.border_color.packed(), style.border.to_bits(), style.radius.to_bits()] }
             if layer && t.looks.get(id) is .Some(w) { leaf.cut = w.look.cut.clone() }
             out.cmds.truncate(from)
             if t.damage.is_empty() {
                 for old in 0..out.old_leaves {
-                    if out.leaves[old].id == id && out.leaves[old].size == leaf.size && out.leaves[old].fine == fine && (!parts.groups || out.leaves[old].cut == leaf.cut) {
+                    // What is gone from it left no damage here, but there are fewer commands.
+                    if out.leaves[old].id == id && out.leaves[old].size == leaf.size && out.leaves[old].fine == fine && out.leaves[old].cmds.len() == leaf.cmds.len() && (!parts.groups || out.leaves[old].cut == leaf.cut && out.leaves[old].skin == leaf.skin) {
                         leaf.px = out.leaves[old].px.clone()
                         leaf.w = out.leaves[old].w
                         leaf.h = out.leaves[old].h

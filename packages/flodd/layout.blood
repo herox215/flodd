@@ -14,7 +14,7 @@ priv fn measure(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
     t.stats.laid_out += 1
     let s = t.nodes[i].style
     let (min_w, max_w) = resolve(s.w, c.min_w, c.max_w)
-    let (min_h, max_h) = resolve(s.h, c.min_h, c.max_h)
+    let (min_h, max_h) = keep_least(s.h, resolve(s.h, c.min_h, c.max_h), c)
     let own = Constraints { min_w, max_w, min_h, max_h }
     let px = s.pad.l + s.pad.r
     let py = s.pad.t + s.pad.b
@@ -68,6 +68,15 @@ priv fn resolve(d: Dim, lo: f32, hi: f32) -> (f32, f32) {
         .Fill => if hi < UNBOUNDED { (hi, hi) } else { (lo, hi) }
         .Px(v) => { let x = clampf(v, lo, hi); (x, x) }
         .Least(v) => (clampf(v, lo, hi), hi)
+    }
+}
+
+/// A column that is full offers its last children next to nothing. A button then keeps the height a finger needs and reaches
+/// out of its box, which the check for overflows reports. A parent that sets one exact height decides alone.
+priv fn keep_least(d: Dim, found: (f32, f32), c: Constraints) -> (f32, f32) {
+    match d {
+        .Least(v) if v > c.max_h && (c.min_h < c.max_h || c.max_h == 0.0) => (v, v)
+        _ => found
     }
 }
 

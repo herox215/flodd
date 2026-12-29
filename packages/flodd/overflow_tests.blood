@@ -65,3 +65,25 @@ test "marks are drawn only when they are asked for, and leave without a trace" {
         assert !app.frame(32.0, tight, tight_on, Parts { checks: true }).changed
     }
 }
+
+test "a full column does not squeeze the button at its end, which a phone on its side did" {
+    provide { std.sys.Host } {
+        // The second time nothing at all is left for it.
+        for taken in [76.0f32, 80.0] {
+            let app = App.new<Tight, Say>(.Grows, test_fonts()?, 200.0, 80.0)
+            let _ = app.frame(0.0, { _s, mut ui => ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+                ui.box(Style { w: .Fill, h: .Px(taken) })
+                ui.wrap(Style { }) { mut ui => ui.row(Style { h: .Least(44.0) }) { mut ui => ui.text("Like", TextStyle { }) } }
+            } }, tight_on)
+            let row = app.ui.tree.nodes[node_with(app.ui.tree, "Like").to_u64()].parent
+            assert app.ui.tree.nodes[row.to_u64()].size.h == 44.0
+            // A box without any height counts as closed.
+            assert app.overflows().is_empty() == (taken == 80.0)
+        }
+        // One exact height of the parent still decides.
+        let set = App.new<Tight, Say>(.Grows, test_fonts()?, 200.0, 80.0)
+        let _ = set.frame(0.0, { _s, mut ui => ui.stack(Style { }) { mut ui => ui.row(Style { h: .Px(30.0), cross: .Stretch }) { mut ui => ui.row(Style { h: .Least(44.0) }) { mut ui => ui.text("Like", TextStyle { }) } } } }, tight_on)
+        let row = set.ui.tree.nodes[node_with(set.ui.tree, "Like").to_u64()].parent
+        assert set.ui.tree.nodes[row.to_u64()].size.h == 30.0
+    }
+}

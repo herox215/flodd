@@ -115,11 +115,11 @@ priv fn has_chosen_parts() -> bool needs { std.sys.Env, std.sys.Fs } fails { std
 }
 
 /// Compares the parts of the app with what it shows, and says how large it is.
-priv fn parts(app: str) -> Result needs { command.tools.System } fails { std.sys.IoError } {
+priv fn parts(app: str, root: str) -> Result needs { command.tools.System } fails { std.sys.IoError } {
     // Blood ends a build when another one of the same workspace starts at the wrong moment, and several apps are built at once here.
     let why = ""
     for _ in 0..4 {
-        why = try { let (_, spare) = command.tools.compare_parts(app, "")?; return Result { note: "${size_note(app)?}${if spare.is_empty() { "" } else { "\n$spare" }}" } } catch { command.Refused { why, .. } => why, _ => ? }
+        why = try { let (_, spare) = command.tools.compare_parts(app, "", root)?; return Result { note: "${size_note(app)?}${if spare.is_empty() { "" } else { "\n$spare" }}" } } catch { command.Refused { why, .. } => why, _ => ? }
         if !why.contains("superseded by a newer owner") { break }
     }
     Result { lines: ["examples/$app/embed.blood: $why"] }
@@ -175,10 +175,32 @@ priv fn size_note(app: str) -> str needs { std.sys.Fs, std.sys.Process } fails {
 
 priv fn last_size(app: str) -> Option<u64> needs { std.sys.Fs } fails { std.sys.IoError } { if std.sys.Fs.exists("$OUT/$app.size")? { try std.num.parse_u64(read("$OUT/$app.size")?) } else { .None } }
 
-/// Runs a check of the compiler and answers its complaints.
-priv fn compiled(words: Vec<str>) -> Result needs { command.tools.System } fails { std.sys.IoError } {
+/// Where the compiler looks at these apps. Blood reads a whole workspace, so another app that is broken would fail them too. Those that
+/// somebody names are therefore looked at in a copy without the others, which a project with one app does not need.
+fn root_of(apps: Vec<str>) -> str needs { std.sys.Env } {
+    if apps.is_empty() || !command.tools.var("FLODD_SOURCE").is_empty() { "." } else { "$OUT/${std.text.join(apps, "+")}-check" }
+}
+
+/// Brings that copy up to date.
+fn set_apart(apps: Vec<str>) needs { command.tools.System } fails { Problem, std.sys.IoError } {
+    let root = root_of(apps)
+    if root == "." { return }
     try {
-        let n = passed_in(blood(words)?)
+        let all = command.tools.Copy { }
+        for app in apps {
+            let one = command.tools.gather(app, [])?
+            for path in one.files.keys_view() { all.files.insert(path.clone(), one.text(path)?) }
+        }
+        all.lay(root)?
+    } catch { command.Refused { why, .. } => fail problem(why), _ => ? }
+    // Tests read fonts there.
+    for path in command.tools.listed("assets", "")? { command.put_new("$root/$path", std.sys.Fs.read(path)?)? }
+}
+
+/// Runs a check of the compiler and answers its complaints.
+priv fn compiled(words: Vec<str>, root: str) -> Result needs { command.tools.System } fails { std.sys.IoError } {
+    try {
+        let n = passed_in(blood(words, root)?)
         Result { note: if n > 0 { "$n tests passed" } else { "" } }
     } catch {
         Problem { why, .. } => if why.contains("no matching tests") { Result { note: "no tests in *_tests.blood yet, see AGENTS.md" } } else { Result { lines: [why] } }
@@ -200,17 +222,17 @@ priv fn guide_calls() -> Result needs { std.sys.Fs } fails { std.sys.IoError } {
     out
 }
 
-/// One job, in its own process.
+/// One job, in its own process. `parts` gets its app and then all that were named, the others only these.
 fn job(name: str, apps: Vec<str>) -> Result needs { Agent } fails { std.sys.IoError } {
     let given = [name.clone()].to_vec()
     try {
         match name {
-            "compile" => { given = ["check", "--all-errors"].to_vec(); given.append_cloned(apps); let _ = blood(given)?; Result { } }
-            "lint" => { given.append_cloned(apps); compiled(given)? }
-            "test" => { given.append_cloned(apps.map { a => "examples/$a" }); compiled(given)? }
+            "compile" => { given = ["check", "--all-errors"].to_vec(); given.append_cloned(apps); let _ = blood(given, root_of(apps))?; Result { } }
+            "lint" => { given.append_cloned(apps); compiled(given, root_of(apps))? }
+            "test" => { given.append_cloned(apps.map { a => "examples/$a" }); compiled(given, root_of(apps))? }
             "guide" => guide_calls()?
             "explore" => exploring(apps[0])?
-            _ => parts(apps[0])?
+            _ => parts(apps[0], root_of(apps.slice(1, apps.len())))?
         }
     } catch { Problem { why, .. } => Result { lines: [why] }, _ => ? }
 }
@@ -230,7 +252,7 @@ priv fn jobs_for(args: Vec<str>, apps: Vec<str>, weighs: bool) -> Vec<Vec<str>> 
     let jobs: Vec<Vec<str>> = []
     for name in ["compile", "lint", "test"] { let all = [name.clone()].to_vec(); all.append_cloned(args); jobs.push(all) }
     if args.is_empty() { jobs.push(["guide"]) }
-    for app in apps { jobs.push(["explore", app.clone()]); if !weighs { jobs.push(["parts", app.clone()]) } }
+    for app in apps { jobs.push(["explore", app.clone()]); if !weighs { let all = ["parts", app.clone()].to_vec(); all.append_cloned(args); jobs.push(all) } }
     jobs
 }
 
@@ -239,7 +261,8 @@ priv fn check_all(args: Vec<str>) -> u8 needs { Agent, std.sys.Tty, std.tasks.Ta
     if apps.is_empty() { for folder in in_order(std.sys.Fs.list("examples")?.map { e => e.name.clone() }) { if std.sys.Fs.exists("examples/$folder/embed.blood")? { apps.push(folder.clone()) } } }
     for app in apps { if !std.sys.Fs.exists("examples/$app/embed.blood")? { fail problem("there is no app examples/$app") } }
     std.sys.Fs.make_dir_all(OUT)?
-    let _ = blood(["pkg", "fetch"])?
+    if root_of(args) == "." { let _ = blood(["pkg", "fetch"])? }
+    set_apart(args)?
     let weighs = has_chosen_parts()?
     let jobs = jobs_for(args, apps, weighs)
     // Holds the process that weighs, which goes on by itself when this one ends.

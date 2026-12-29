@@ -81,3 +81,19 @@ test "a damaged code is refused, or stays within what it has" {
         assert flodd.effect.pixels(flodd.effect.unpack("${HALF.code[0..n]}"), [], 8, 8, Size { w: 8.0, h: 8.0 }, mut work).len() == 64
     }
 }
+
+priv fn night_page(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.effect(HALF, [], Style { w: .Fill, h: .Fill, bg: if s.on { Color { } } else { CLEAR } }) { mut _ui => () }
+    }
+}
+
+test "the colour below an effect says whether a clock on it has to be white" {
+    provide { std.sys.Host } {
+        for on in [false, true] {
+            let app = App.new<Demo, Say>(Demo { on }, test_fonts()?, 100.0, 100.0)
+            let _ = app.frame(0.0, night_page, demo_on)
+            assert app.list.dark_at(50.0, 1.0) == on
+        }
+    }
+}
