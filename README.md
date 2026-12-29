@@ -16,8 +16,6 @@
 
 <sub>One app, built with Flodd and with Flutter 3.50.4, December 2026. [How this was measured](docs/guide.md#on-a-phone-next-to-flutter)</sub>
 
-<img src="docs/art/apps.webp" alt="A planner for meals, made with Flodd: a search with pictures, a recipe and the plan of a week." width="100%">
-
 ## An app
 
 ```blood

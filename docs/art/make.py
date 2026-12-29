@@ -1,5 +1,5 @@
-"""Draws the pictures of the README: make.py BAT_LIGHT.png BAT_DARK.png [SCREENSHOT...]. It needs Pillow and numpy. The two engravings of the
-bat come from bat.py and engrave.py; screenshots of phones make apps.webp. dev.webp is a recording, not drawn here."""
+"""Draws the pictures of the README: make.py BAT_LIGHT.png BAT_DARK.png. It needs Pillow and numpy. The two engravings of the
+bat come from bat.py and engrave.py. dev.webp is a recording, not drawn here."""
 import math, sys
 from pathlib import Path
 import numpy as np
@@ -90,17 +90,6 @@ def tail(look):
     v.g.polygon([(200 * S, 40 * S), (209 * S, 56 * S), (200 * S, 72 * S), (191 * S, 56 * S)], fill=v.colour); save(im, f"tail-{look}.webp", 1.5)
 
 
-def apps(files):
-    """Screenshots side by side, each in a fine frame."""
-    w, h, wide = 1200, 740, 350; im = Image.new("RGBA", (w * 2, h * 2), (0, 0, 0, 0)); g = ImageDraw.Draw(im); gap = (w - 3 * wide) // 2
-    for i, name in enumerate(files):
-        shot = Image.open(name).convert("RGB"); high = round(shot.height * wide / shot.width); x, y = i * (wide + gap) * 2, (h - high)
-        m = Image.new("L", (wide * 2, high * 2)); ImageDraw.Draw(m).rounded_rectangle((3, 3, wide * 2 - 4, high * 2 - 4), 64, fill=255)
-        g.rounded_rectangle((x, y, x + wide * 2 - 1, y + high * 2 - 1), 66, fill=(*RED, 255)); im.paste(shot.resize((wide * 2, high * 2), Image.LANCZOS), (x, y), m)
-    im.resize((w, h), Image.LANCZOS).save(HERE / "apps.webp", quality=84, method=6)
-
-
 if __name__ == "__main__":
     for look, bat in zip(LOOKS, sys.argv[1:3]): header(look, bat); facts(look); tail(look)
     initial("O")
-    if sys.argv[3:]: apps(sys.argv[3:])
