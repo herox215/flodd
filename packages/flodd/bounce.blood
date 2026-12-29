@@ -132,7 +132,7 @@ fn App.spring_on<S, Msg>(mut app: App<S, Msg>, now: f64) -> bool {
 /// The side on which a page is stretched, or 0.
 priv fn App.stretched_to<S, Msg>(app: App<S, Msg>) -> f32 {
     let n = app.ui.tree.find(app.ui.tree.stretched)
-    if n == NIL { 0.0 } else if app.ui.tree.nodes[n.to_u64()].scroll < 0.0 { -1.0 } else { 1.0 }
+    if n == NIL { 0.0 } else if app.ui.tree.nodes[n.to_u64()].scroll <= 0.0 { -1.0 } else { 1.0 }
 }
 
 /// A touchpad moves the page `n`, or `NIL`, by `by`.
@@ -154,8 +154,24 @@ fn App.pad_page<S, Msg>(mut app: App<S, Msg>, n: u32, by: f32, pad: Pad, t: f64)
     // Fingers that turn around, which some hosts cannot tell from a roll, move the page again.
     if n == NIL || by == 0.0 || app.pad.spent * by > 0.0 { return }
     app.pad.spent = 0.0
+    if app.ui.tree.stretched == app.ui.tree.nodes[n.to_u64()].id {
+        // It is on its way back. That goes on beside the fingers, which move it at once: the pull was not theirs.
+        let side = app.stretched_to()
+        if (beyond(app.ui.tree.nodes[n.to_u64()]) + by) * side > 0.0 {
+            app.pad.spent = side
+            if app.spring.speed * side > 0.0 { app.spring.speed = 0.0 }
+            app.spring.on = true
+            let _ = app.scroll_by(n, by)
+            return
+        }
+        app.ui.tree.stretched = 0
+    } else if app.ui.tree.stretched != 0 {
+        // Another page is still on its way back.
+        let _ = app.scroll_by(n, by)
+        return
+    }
     app.spring.on = false
-    let _ = if app.ui.tree.stretched != 0 { app.pull_page(n, by) } else { app.roll_page(n, by, by / dt) }
+    let _ = app.roll_page(n, by, by / dt)
     if app.ui.tree.stretched == 0 { return }
     app.pad.spent = if by < 0.0 { -1.0 } else { 1.0 }
     app.spring.on = true

@@ -143,3 +143,30 @@ test "a page that rolls to its end from a touchpad springs once" {
         assert high > 210.0 && high < 300.0 && p.at() == 200.0
     }
 }
+
+test "fingers that turn around on a page that still springs back move it all the way" {
+    provide { std.sys.Host } {
+        // At the end and at the start, as from a browser, which cannot tell fingers from a roll.
+        for way in [1.0f32, -1.0] {
+            let p = puller(Rope { })?
+            p.send(.Wheel { x: 100.0, y: 100.0, dy: if way > 0.0 { 2100.0 } else { 100.0 }, pad: .Held, t: p.now })
+            let from = p.at()
+            p.send(.Wheel { x: 100.0, y: 100.0, dy: 0.0, pad: .Rolls, t: p.now })
+            for _ in 0..8u64 {
+                p.now += 16.0
+                p.send(.Wheel { x: 100.0, y: 100.0, dy: 40.0 * way, pad: .Rolls, t: p.now })
+                let _ = p.app.frame(p.now, rope, rope_on)
+            }
+            let edge: f32 = if way > 0.0 { 2200.0 } else { 0.0 }
+            assert (p.at() - edge) * way > 1.0 && from != edge
+            for dy in [1.0f32, 2.0, 4.0, 8.0, 15.0, 30.0, 40.0, 40.0, 40.0, 40.0, 40.0, 20.0, 10.0, 5.0, 2.0, 1.0] {
+                p.now += 16.0
+                p.send(.Wheel { x: 100.0, y: 100.0, dy: -dy * way, pad: .Rolls, t: p.now })
+                let _ = p.app.frame(p.now, rope, rope_on)
+            }
+            let _ = p.rest()
+            // 378 in all, less what the page was beyond its end.
+            assert (edge - p.at()) * way > 220.0
+        }
+    }
+}
