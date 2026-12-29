@@ -6,7 +6,7 @@ namespace flodd
 ///
 /// Round in `on` to rest at steps: `(low * 10.0).round() / 10.0`.
 @inline
-pub fn Ui.range_slider<Msg>(mut ui: Ui<Msg>, low: f32, high: f32, names: (str, str), th: Theme, send: (f32, f32) -> Msg) {
+pub fn Ui.range_slider<Msg: std.Storable>(mut ui: Ui<Msg>, low: f32, high: f32, names: (str, str), th: Theme, send: (f32, f32) -> Msg) {
     let a = clampf(low, 0.0, 1.0)
     let b = clampf(high, a, 1.0)
     let area = Style { w: .Fill, h: .Px(th.touch), cross: .Center }

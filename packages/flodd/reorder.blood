@@ -7,7 +7,7 @@ namespace flodd
 /// [[move_item]] takes. All rows exist, so this is for lists of up to a few hundred. Put it in a
 /// `ui.scroll`; a finger near the edge moves that on.
 @inline
-pub fn Ui.reorder<Msg>(
+pub fn Ui.reorder<Msg: std.Storable>(
     mut ui: Ui<Msg>, count: u64, row_h: f32, th: Theme, key: (u64) -> u64, name: (u64) -> str, send: (u64, u64) -> Msg
     body: (mut Ui<Msg>, u64) -> ()
 ) {

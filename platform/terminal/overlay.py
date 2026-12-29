@@ -52,7 +52,8 @@ def change(app, files):
     files[cells] = text.encode()
     package = overlay.package(app) / "package.blood"
     needs = 'Dep { name: "flodd" }'
-    text = swap(files[package].decode(), needs, needs + '\n        Dep { name: "console", caps: [.Env, .Fs, .Net], allow_ffi: true }')
+    text = swap(files[package].decode(), needs, needs + '\n        Dep { name: "console", caps: [.Env, .Fs, .Net], allow_ffi: true }'
+                '\n        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }')
     # Only a package's entry may call what it exports.
     files[package] = re.sub(r"(?m)^    entry: .*\n", "", text).replace("    deps: [", f'    entry: "{app}.terminal.main"\n    deps: [', 1).encode()
     main = overlay.package(app) / "embed_terminal.blood"

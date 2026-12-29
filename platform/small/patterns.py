@@ -32,7 +32,7 @@ gep part1
   store i64 %n, ptr %len, align 8
 gep part2
   store i64 0, ptr %cap, align 8
-  %done = call ptr @copy(ptr nonnull %t, i64 %n, i64 %n, ...
+  %done = call ptr @copy(ptr nocapture nonnull %t, i64 %n, i64 %n, ...
   %x = load ptr, ptr %t, align 8
   %v1 = insertvalue { ptr, i64, i64 } poison, ptr %x, 0
   %y = load i64, ptr %len, align 8
@@ -63,6 +63,9 @@ define internal ptr @small.NAME(ptr %vec, ptr %data, i64 %n) noinline minsize op
   ret ptr %x
 }
 """
+
+# Where the place on the stack begins and ends to be used. It is not needed any more, and elsewhere LLVM does without these lines.
+MARKS = re.compile(r"  call void @llvm\.lifetime\.(?:start|end)\.p0\(i64 24, ptr nonnull %buf_cow_tmp[\w.]*\)(?:, ![^\n]*)?\n")
 
 # A Vec without room for one more gets a larger block. Its address is cut to 32 bits.
 GROW = lines("""  %both = call fastcc { i64, i64 } @grow(i64 %data, i64 %n, i64 %c, i64 %size, i64 ptrtoint ...
@@ -104,6 +107,7 @@ def outline(text):
             return shape.format_map(match.groupdict())
         return replace
 
+    text = MARKS.sub("", text)
     text = COPY.sub(once(COPIED, COPIES, "copy", "__blood_buf_cow_"), text)
     text = GROW.sub(once(GROWN, GROWS, "grow", '"blood$std.rt.buf_grow_val'), text)
     return text + "".join(used)

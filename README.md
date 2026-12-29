@@ -19,8 +19,8 @@
 ## An app
 
 ```blood
-@derive(Copy, Eq) enum Msg { Add }
-struct State { count: u64 = 0 }
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Add }
+@derive(flodd.Keep) struct State { count: u64 = 0 }
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
     ui.column(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: flodd.Insets.all(24.0) }) { mut ui =>
@@ -29,12 +29,12 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
     }
 }
 
-fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) { match m { .Add => s.count += 1 } }
+fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) { match m { .Start => { }, .Add => s.count += 1 } }
 ```
 
 ## Start
 
-You need Python 3, lld and Blood 0.0.25, which `tools/install/install.sh` in [Blood's repository](https://github.com/anomalyco/blood) installs.
+You need Python 3, lld and Blood 0.0.26, which `tools/install/install.sh` in [Blood's repository](https://github.com/anomalyco/blood) installs.
 Then, in this folder:
 
 ```sh

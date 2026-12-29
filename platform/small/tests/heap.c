@@ -43,6 +43,12 @@ static void step(Vec *v, u64 *seed) {
         if (v->len < v->cap) { v->len++; mark(v); }
         return;
     case 2:
+        if (v->size == 1 && v->cap > 4096) { // a long text that gets longer
+            str_realloc_uncached(out, v->at, v->len, v->cap, v->cap + 1 + r % 9000, 0);
+            v->at = out[0]; v->cap = out[1]; look(v);
+            if (v->cap > 1 << 20) { buf_free_sized(v->at, v->cap, v->size); v->at = 0; }
+            return;
+        }
         buf_regrow_u8_val(out, v->at, v->len, v->cap, v->size, v->len + r % 9, 0, 0);
         v->at = out[0]; if (v->len > out[1]) v->len = out[1];
         v->cap = out[2];

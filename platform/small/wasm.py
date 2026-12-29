@@ -25,7 +25,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from link import DEFINE, EMPTY, TRAP, fingerprint, new_body, plain_variables  # noqa: E402
 from patterns import outline  # noqa: E402
 
-# As in link.py, for Blood 0.0.25: `link.py --known FILE.ll` prints it.
+# As in link.py, for Blood 0.0.26: `link.py --known FILE.ll` prints it.
 KNOWN = "08c7f70af45a9154"
 # As FLAGS of link.py. LLVM keeps the ways through a loop simple, because the browser compiles the module once more.
 FLAGS = ["-memssa-check-limit=2000", "-inline-threshold=-10", "-enable-merge-functions", "-disable-lsr", "-enable-load-pre=0", "-enable-pre=0"]

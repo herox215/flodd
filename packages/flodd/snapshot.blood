@@ -26,14 +26,14 @@ pub enum Restored {
 pub fn App.snapshot<S: Keep, Msg: Keep>(app: App<S, Msg>, given: [str]) -> Vec<u8> {
     if !app.work.orders.is_empty() || !app.ui.out.is_empty() { return [] }
     for w in app.work.waiting { if w.job is .Load | .Save { return [] } }
-    let out = std.bytes.Writer.new()
+    let out: Vec<u8> = []
     out.push_u32_le(VERSION)
     put_chunk(mut out, kept<S>(app.state))
     out.push_u32_le(app.work.last)
     out.push_u32_le(app.work.waiting.len().to_u32())
     for w in app.work.waiting {
         out.push_u32_le(w.id)
-        out.push_u8(if w.job is .Timer { 1 } else { 0 })
+        out.push(if w.job is .Timer { 1 } else { 0 })
         put_chunk(mut out, kept<Msg>(w.msg))
     }
     out.push_u64_le(app.ui.focus)
@@ -55,7 +55,7 @@ pub fn App.snapshot<S: Keep, Msg: Keep>(app: App<S, Msg>, given: [str]) -> Vec<u
     // Ends with a sum over all of it, so that damaged bytes are never read.
     let sum = sum_of(out.view_of())
     out.push_u64_le(sum)
-    out.into_vec()
+    move out
 }
 
 @overflow(wrap)
@@ -139,7 +139,7 @@ priv fn kept<T: Keep>(x: T) -> Vec<u8> {
     move out
 }
 
-priv fn put_chunk(mut out: std.bytes.Writer, bytes: [u8]) {
+priv fn put_chunk(mut out: Vec<u8>, bytes: [u8]) {
     out.push_u32_le(bytes.len().to_u32())
     out.push_bytes(bytes)
 }
@@ -152,7 +152,7 @@ priv fn chunk(mut from: std.bytes.Reader) -> Option<[u8]> {
 // The part of the tree that remembers something: scroll positions, layers and the focus, with the
 // nodes above them. The next build finds these nodes by their ids and fills in the rest.
 
-priv fn put_places(mut out: std.bytes.Writer, t: Tree, focus: u64) {
+priv fn put_places(mut out: Vec<u8>, t: Tree, focus: u64) {
     let keep = Vec.filled<bool>(t.nodes.len(), false)
     if t.root != NIL { let _ = remembers(t, t.root, focus, mut keep) }
     let count: u32 = 0
@@ -176,7 +176,7 @@ priv fn remembers(t: Tree, n: u32, focus: u64, mut keep: Vec<bool>) -> bool {
     any
 }
 
-priv fn put_place(mut out: std.bytes.Writer, t: Tree, n: u32, parent: u32, keep: Vec<bool>, mut next: u32) {
+priv fn put_place(mut out: Vec<u8>, t: Tree, n: u32, parent: u32, keep: Vec<bool>, mut next: u32) {
     let i = n.to_u64()
     if !keep[i] { return }
     let me = next

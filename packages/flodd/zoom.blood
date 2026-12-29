@@ -19,7 +19,7 @@ pub fn Zoom.step(z: Zoom, by: f32, most: f32) -> Zoom { Zoom { scale: clampf(z.s
 /// closer; then one finger moves it. `send` turns what they did into a message, and the app hands the
 /// new value back as `z`. An app with this says so, see [[Parts]].
 @inline
-pub fn Ui.zoom<Msg>(mut ui: Ui<Msg>, z: Zoom, most: f32, style: Style, send: (Zoom) -> Msg, body: (mut Ui<Msg>) -> ()) {
+pub fn Ui.zoom<Msg: std.Storable>(mut ui: Ui<Msg>, z: Zoom, most: f32, style: Style, send: (Zoom) -> Msg, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Stack, style)
     if ui.nudged(place.node) is .Some(_) {
         let m = ui.tree.warps[ui.tree.warp_of(place.node)].m

@@ -27,8 +27,8 @@ import tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 # What heap.c has, by the names in std.rt.
 HEAP = set(re.findall(r"^AS \w+ (\w+)\(", (HERE / "heap.c").read_text(), re.M))
-# The hashes of these functions together, in Blood 0.0.25. `link.py --known FILE.ll` prints it for another version, after a look at its std.rt.
-KNOWN = "f149dd5828317c10"
+# The hashes of these functions together, in Blood 0.0.26. `link.py --known FILE.ll` prints it for another version, after a look at its std.rt.
+KNOWN = "6dae4342196c3999"
 NAME = r'@("[^"]+"|[\w.$]+)'
 DEFINE = re.compile(r"^define (?:[^@]*? )?(void|ptr|i\d+|\{[^}]*\}) " + NAME + r"\((.*)\) [^()]*\{$")
 HASH = re.compile(r"\$[0-9a-f]{32}$")

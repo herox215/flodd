@@ -289,7 +289,7 @@ priv fn Ui.fit_selection<Msg>(mut ui: Ui<Msg>, n: u32) {
 
 /// A touch area whose horizontal drags send the position from 0 at its start to 1.
 @inline
-pub fn Ui.drag_area<Msg>(mut ui: Ui<Msg>, style: Style, send: (f32) -> Msg, body: (mut Ui<Msg>) -> ()) {
+pub fn Ui.drag_area<Msg: std.Storable>(mut ui: Ui<Msg>, style: Style, send: (f32) -> Msg, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Stack, style)
     let i = place.node.to_u64()
     ui.tree.nodes[i].drags = true

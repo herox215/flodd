@@ -125,6 +125,12 @@ AS void str_alloc(u64 *out, u64 n, u64 site) {
     out[1] = n > 4096 ? n + n / 2 : fill(n, 1);
     out[0] = items(out[1], 1);
 }
+// A longer block for a text of more than 8 KB, with its first `len` bytes.
+AS void str_realloc_uncached(u64 *out, u64 old, u64 len, u64 cap, u64 total, u64 site) {
+    (void)site;
+    out[1] = total + total / 2;
+    out[0] = resize(old, cap, len, out[1], 1);
+}
 
 static void grow(u64 *out, u64 old, u64 len, u64 cap, u64 size) {
     if (len >= CAP_LIMIT - 1) BAD();

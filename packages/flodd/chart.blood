@@ -41,7 +41,7 @@ pub fn chart_color(i: u64, th: Theme) -> Color {
 ///
 /// `ui.chart(s.sales, s.at, th, Style { w: .Fill, h: .Px(220.0) }, { i => .At(i) })`
 @inline
-pub fn Ui.chart<Msg>(mut ui: Ui<Msg>, c: Chart, at: Option<u64>, th: Theme, style: Style, send: (u64) -> Msg) {
+pub fn Ui.chart<Msg: std.Storable>(mut ui: Ui<Msg>, c: Chart, at: Option<u64>, th: Theme, style: Style, send: (u64) -> Msg) {
     let words = if ui.next_label.is_empty() { c.words() } else { "" }
     let label = if words.is_empty() { ui.next_label.clone() } else { words }
     ui.next_label = ""

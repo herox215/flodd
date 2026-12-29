@@ -16,7 +16,6 @@ folder: its files are watched, and `flodd stage` brings .flodd up to date after 
 `flodd use` plays steps in the app that this shows, see session.py.
 """
 import argparse
-import atexit
 import base64
 import hashlib
 import http.server
@@ -119,19 +118,10 @@ def find_ndk():
         os.environ.setdefault("ANDROID_NDK_HOME", str(newest))
 
 
-def forget(work, env):
-    if work.is_dir():
-        subprocess.run(["blood", "daemon", "stop"], cwd=work, env=env, capture_output=True)
-
-
 def compile_app(app, folder, target, *options):
     """Builds the app with the calls for hot reload. Raises RuntimeError with what the compiler says."""
     work = folder / "app"
-    # Blood then keeps what it knows of the app from one build to the next. That process ends with this one, or by itself after five
-    # minutes without a build.
-    env = {"BLOOD_DAEMON": "1", **os.environ, "NO_COLOR": "1"}
-    atexit.unregister(forget)
-    atexit.register(forget, work, env)  # each environment has a process of its own
+    env = {**os.environ, "NO_COLOR": "1"}
     # With the line of the app that made each box, for `flodd use`. What the compiler says is about the sources as they are.
     for change in (overlay.number_blocks, None):
         overlay.lay(app, work, [HERE / "embed_dev.blood"], change)

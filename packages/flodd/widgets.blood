@@ -126,7 +126,7 @@ pub fn Ui.checkbox<Msg>(mut ui: Ui<Msg>, on: bool, th: Theme, move msg: Msg) {
 
 /// A slider for a value from 0 to 1.
 @inline
-pub fn Ui.slider<Msg>(mut ui: Ui<Msg>, value: f32, th: Theme, send: (f32) -> Msg) {
+pub fn Ui.slider<Msg: std.Storable>(mut ui: Ui<Msg>, value: f32, th: Theme, send: (f32) -> Msg) {
     let v = clampf(value, 0.0, 1.0)
     ui.meaning(Meaning { role: .Slider, value: v })
     ui.drag_area(Style { w: .Fill, h: .Px(th.touch), cross: .Center }, { x => send(x) }) { mut ui =>

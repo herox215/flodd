@@ -81,8 +81,8 @@ An app lies in its own folder: `app.blood`, its tests, and `flodd.json` with its
 ## An app
 
 ```blood
-@derive(Copy, Eq) enum Msg { Add }
-struct State { count: u64 = 0 }
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Add }
+@derive(flodd.Keep) struct State { count: u64 = 0 }
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
     ui.column(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: flodd.Insets.all(24.0) }) { mut ui =>
@@ -91,8 +91,11 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
     }
 }
 
-fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) { match m { .Add => s.count += 1 } }
+fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) { match m { .Start => { }, .Add => s.count += 1 } }
 ```
+
+A block for apps with any kind of message says that a message can be stored, or it cannot call `ui.slider`, `ui.pager` and others
+that make one: `fn volume<Msg: std.Storable>(x: f32, send: (f32) -> Msg, mut ui: flodd.Ui<Msg>) { ui.slider(x, flodd.Theme.light(), send) }`.
 
 ## Screens and dialogs
 
@@ -100,8 +103,8 @@ The app keeps the open screens in its state, and `ui.screens` shows the top one.
 `push` in `on`, going back a `pop`; the slide between them follows from that. In a window from 700 points on they fade instead.
 
 ```blood
-@derive(Copy, Eq) enum Route { Home, Task(u64) }
-struct State { routes: flodd.Routes<Route> = flodd.Routes.new<Route>(.Home), asking: bool = false }
+@derive(Copy, Eq, flodd.Keep) enum Route { Home, Task(u64) }
+@derive(flodd.Keep) struct State { routes: flodd.Routes<Route> = flodd.Routes.new<Route>(.Home), asking: bool = false }
 
 ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
     ui.screens(s.routes, th.page, .Back) { mut ui, route =>
@@ -923,9 +926,9 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 |---|---|---|
 | Android APK of `tasks`, without its two pictures | 1,555 KB | 202 KB |
 | Android APK of `hello` | | 112 KB |
-| Linux package of `hello` | | 113 KB |
+| Linux package of `hello` | | 112 KB |
 | Both fonts | 39 KB | 20 KB |
-| Web: `tasks`, compressed, without fonts and pictures | 200 KB, and 287 KB for the first picture | 126 KB, and 29 KB for the script and the ready-made first picture |
+| Web: `tasks`, compressed, without fonts and pictures | 200 KB, and 287 KB for the first picture | 128 KB, and 29 KB for the script and the ready-made first picture |
 | Web: `hello`, compressed, without them | | 54 KB, and 18 KB for the script and the ready-made first picture |
 
 - Say in `embed.blood` what the app has, and it does not carry the rest: `const PARTS: flodd.Parts = flodd.Parts { icons: true,

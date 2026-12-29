@@ -38,7 +38,7 @@ pub fn Ui.swipe_row<Msg>(mut ui: Ui<Msg>, body: (mut Ui<Msg>) -> (), actions: (m
 /// its number through `send`; the app keeps it and hands it back as `at`. Only the page `at` and
 /// its neighbours are built.
 @inline
-pub fn Ui.pager<Msg>(mut ui: Ui<Msg>, count: u64, at: u64, style: Style, send: (u64) -> Msg, body: (mut Ui<Msg>, u64) -> ()) {
+pub fn Ui.pager<Msg: std.Storable>(mut ui: Ui<Msg>, count: u64, at: u64, style: Style, send: (u64) -> Msg, body: (mut Ui<Msg>, u64) -> ()) {
     let place = open(mut ui, .Side, style)
     if turned(mut ui, place.node, at) is .Some(page) { ui.out.push(send(page)) }
     for i in 0..count {

@@ -17,7 +17,7 @@ pub struct Finger { phase: Phase = .Up, x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0
 /// An area that hears every step of a finger: to draw on, for a joystick, a crop frame or a wheel. It takes the finger from a
 /// page around it, which does not scroll from here. `w` and `h` are the size of the area.
 @inline
-pub fn Ui.touch<Msg>(mut ui: Ui<Msg>, style: Style, send: (Finger) -> Msg, body: (mut Ui<Msg>) -> ()) {
+pub fn Ui.touch<Msg: std.Storable>(mut ui: Ui<Msg>, style: Style, send: (Finger) -> Msg, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Stack, style)
     let i = place.node.to_u64()
     ui.tree.nodes[i].drags = true
@@ -83,7 +83,7 @@ pub fn Drag.has(d: Drag, item: u64) -> bool { d.on && d.item == item }
 /// `tap`. Give `d` back as `send` says it, and show the thing under the finger with [[Ui.carried]]. A page around it moves
 /// on near its edges. People who cannot drag need another way, such as a menu that `tap` opens.
 @inline
-pub fn Ui.draggable<Msg>(mut ui: Ui<Msg>, d: Drag, item: u64, style: Style, move tap: Msg, send: (Drag) -> Msg, body: (mut Ui<Msg>) -> ()) {
+pub fn Ui.draggable<Msg: std.Storable>(mut ui: Ui<Msg>, d: Drag, item: u64, style: Style, move tap: Msg, send: (Drag) -> Msg, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Stack, style)
     ui.taps[place.node.to_u64()] = .Some(tap)
     if ui.lift(place.node, d, item) is .Some(new) { ui.out.push(send(new)) }
@@ -111,7 +111,7 @@ priv fn Ui.lift<Msg>(mut ui: Ui<Msg>, n: u32, d: Drag, item: u64) -> Option<Drag
 /// A place for things that are carried. `send` gets the number of one that is let go here, and `body` whether one is
 /// above it now.
 @inline
-pub fn Ui.drop_zone<Msg>(mut ui: Ui<Msg>, d: Drag, style: Style, send: (u64) -> Msg, body: (mut Ui<Msg>, bool) -> ()) {
+pub fn Ui.drop_zone<Msg: std.Storable>(mut ui: Ui<Msg>, d: Drag, style: Style, send: (u64) -> Msg, body: (mut Ui<Msg>, bool) -> ()) {
     let place = open(mut ui, .Stack, style)
     let (over, lands) = above(mut ui.tree, place.node, d)
     if lands { ui.out.push(send(d.item)) }
