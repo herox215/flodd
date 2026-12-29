@@ -22,6 +22,8 @@ ring_chart: ui.ring_chart([(1.0, th.accent), (2.0, th.muted)], 90.0) WORDS
 steps: ui.steps(["One", "Two"], 0, th) { i => Msg.At(i) }
 animated_list: ui.animated_list([1, 2], STYLE) CELL
 cross_fade: ui.cross_fade(s.count, STYLE) WORDS
+lottie [lottie]: ui.lottie(flodd.Lottie { id: 1, w: 9.0, h: 9.0, seconds: 1.0, rate: 30.0, data: s.text.clone() }, flodd.Play { }, STYLE)
+effect [effects]: ui.effect(flodd.Effect { id: 1, code: s.text.clone() }, [1.0], STYLE) WORDS
 hero: ui.hero(1, STYLE) WORDS; ui.flight { mut ui, _i => ui.text("Text", flodd.TextStyle { }) }
 italic: ui.text("Text", FONT.italic())
 underlined: ui.text("Text", FONT.underlined())

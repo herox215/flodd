@@ -4,5 +4,6 @@ Package {
     name: "command"
     entry: "command.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    deps: [Dep { name: "flodd" }]
     ffi: Ffi { symbols: ["getppid", "dlopen", "dlsym", "dlerror", "memcpy", "strlen", "@indirect"], linux: Link { libs: ["dl"] } }
 }

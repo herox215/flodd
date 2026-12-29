@@ -181,8 +181,8 @@ static bool do_spaces(struct FloddSpaces **spaces, uint64_t app, const FloddBatc
     bool ok = true, any = false;
     for (int round = 0; ok && round < 2; round++) for (uint32_t i = 0; ok && i < b->step_count; i++) {
         const FloddStep *step = &b->steps[i];
-        if (step->op == FLODD_BIND) break;
-        const bool ours = step->op == FLODD_LOAD && !step->b;
+        if (step->op >= FLODD_BIND) break;
+        const bool ours = step->op == FLODD_LOAD && !step->b && !(step->a >> 31);
         if (!ours && (round || !s || step->texture >= s->room)) continue;
         if (!any) glGetIntegerv(GL_FRAMEBUFFER_BINDING, &before); // GTK draws into one of its own
         any = true;

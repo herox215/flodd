@@ -13,11 +13,11 @@
 namespace flodd
 
 /// Longer sides are drawn coarser. Every graphics chip that Flodd runs on has textures of this size.
-priv const LONGEST_SPACE: f32 = 4096.0
+const LONGEST_SPACE: f32 = 4096.0
 /// Keeps the keys of meshes apart from those of pictures.
 priv const MESH: u64 = 0x6d65_7368_0000_0000
 /// Keeps the stamps of meshes and spaces apart from those of pictures, which count from 1 and by which the shelf finds them.
-priv const NO_PICTURE: u64 = 1 << 63
+const NO_PICTURE: u64 = 1 << 63
 
 fn place_space(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8, scale: f32) {
     for s in list.spaces { if s.id == id { s.place(mut b, mut boxes, clip, rect, radius, alpha, scale) } }
@@ -42,7 +42,7 @@ priv fn SpaceView.place(s: SpaceView, mut b: flodd.gpu.Batch, mut boxes: [u32], 
     b.push(mut boxes, seen, flodd.gpu.pair(flodd.gpu.near(box.x0), flodd.gpu.near(box.y0)), flodd.gpu.pair(flodd.gpu.near(box.x1), flodd.gpu.near(box.y1)), CLEAR.alpha(alpha), CLEAR, box.fit_radius(radius * scale), flodd.gpu.STRETCHED)
 }
 
-/// Lets go of what no space showed in this frame.
+/// Lets go of what no space and no effect showed in this frame.
 fn drop_spaces(mut b: flodd.gpu.Batch) {
     for i in 0..b.pictures.places.len() {
         let p = b.pictures.places[i]
@@ -51,7 +51,7 @@ fn drop_spaces(mut b: flodd.gpu.Batch) {
 }
 
 /// The place with this key, a new one if need be, and whether it has this already.
-priv fn flodd.shelf.Shelf.keep_words(mut s: flodd.shelf.Shelf, key: u64, stamp: u64) -> (u64, bool) {
+fn flodd.shelf.Shelf.keep_words(mut s: flodd.shelf.Shelf, key: u64, stamp: u64) -> (u64, bool) {
     let free = s.places.len()
     for i in 0..s.places.len() {
         let empty = s.places[i].state is .Empty | .Gone
@@ -67,7 +67,7 @@ priv fn flodd.shelf.Shelf.keep_words(mut s: flodd.shelf.Shelf, key: u64, stamp: 
     (free, false)
 }
 
-priv fn flodd.shelf.Shown.set_words(mut p: flodd.shelf.Shown, move words: Vec<u32>) {
+fn flodd.shelf.Shown.set_words(mut p: flodd.shelf.Shown, move words: Vec<u32>) {
     p.w = words.len().to_u32()
     p.px = move words
     p.state = .Here

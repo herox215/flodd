@@ -53,7 +53,8 @@ static bool fetch_steps(FloddBatch *b, uint64_t app) {
 }
 
 uint32_t *flodd_batch_pixels(uint64_t app, const FloddStep *step) {
-    size_t count = (size_t)step->a * (step->b ? step->b : 1);
+    // Without a height it is a number of words, whose highest bit tells an effect.
+    size_t count = step->b ? (size_t)step->a * step->b : step->a & 0x7fffffff;
     uint32_t *pixels = malloc(count * 4);
     if (pixels && fl_load(app, step->texture, pixels, count)) return pixels;
     free(pixels);

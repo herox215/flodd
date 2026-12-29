@@ -47,8 +47,8 @@ priv fn Leaf.draw(mut s: Leaf, mut c: flodd.raster.Canvas, mut list: DisplayList
     s.stamp = list.pictures.stamps
 }
 
-/// What a shelf needs to know about it.
-fn Leaf.picture(s: Leaf) -> Picture { Picture { bytes: [], w: s.w, h: s.h, stamp: s.stamp } }
+/// What a shelf needs to know about pixels that Flodd drew itself.
+fn drawn_picture(w: u32, h: u32, stamp: u64) -> Picture { Picture { bytes: [], w, h, stamp } }
 
 /// How a renderer reads a leaf, in the numbers that a GPU gets: the middle on the screen in half
 /// pixels, and for a step right and a step down on the screen the steps on the leaf, in 4096ths.

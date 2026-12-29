@@ -1,0 +1,154 @@
+/// Shaders that an app brings: `flodd effect FILE.frag` writes one as a constant, and [[Ui.effect]] fills a box with it. `effect_code.blood`
+/// says what is in the constant. A graphics chip draws the box into a texture, and without one `effect_paint.blood` does. The renderers
+/// get it like a photo.
+namespace flodd
+
+/// A shader from a file, which `flodd effect FILE.frag` writes into the app as a constant.
+@derive(Eq)
+pub struct Effect { id: u64, code: str }
+
+/// An effect on the page. `stamp` is another number for another picture, and `moves` says that the next one comes soon.
+struct EffectView { id: u64, effect: Effect, inputs: Vec<f32> = [], moves: bool = false, stamp: u64 = 0 }
+
+/// A box filled by a shader, with `body` in front of it. `inputs` are its uniforms in the order in which the file has them, a number for each `float` and
+/// two for a `vec2`; what is missing is 0. Flodd knows the size of the box itself. The constant has a list of them above it.
+///
+/// `ui.effect(WAVES, [ui.seconds(true)], flodd.Style { w: .Fill, h: .Px(200.0) }) { }`
+@inline
+pub fn Ui.effect<Msg>(mut ui: Ui<Msg>, e: Effect, inputs: [f32], style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Stack, style)
+    needs_effects(mut ui.tree, place.node, e, inputs, ui.animating)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+@inline(never)
+priv fn needs_effects(mut t: Tree, n: u32, e: Effect, inputs: [f32], moves: bool) {
+    let id = t.nodes[n.to_u64()].id
+    let k: u64 = 0
+    while k < t.effects.len() && t.effects[k].id != id { k += 1 }
+    if k == t.effects.len() {
+        // That of a node that is gone makes room.
+        k = 0
+        while k < t.effects.len() && t.find(t.effects[k].id) != NIL { k += 1 }
+        if k == t.effects.len() { t.effects.push(EffectView { id, effect: e.clone() }) }
+        t.effects[k].id = id
+        t.effects[k].stamp = 0
+    }
+    if t.effects[k].stamp != 0 && t.effects[k].effect.id == e.id && t.effects[k].moves == moves && t.effects[k].inputs == inputs { return }
+    t.effects[k].stamp = 1
+    if t.effects[k].effect.id != e.id { t.effects[k].effect = e.clone() }
+    t.effects[k].inputs.clear()
+    for v in inputs { t.effects[k].inputs.push(v) }
+    t.effects[k].moves = moves
+    t.nodes[n.to_u64()].repaint = true
+}
+
+/// Puts the effect of a node into the list, if it has one.
+fn paint_effect(t: Tree, i: u64, rect: Rect, alpha: f32, mut out: DisplayList) {
+    let k: u64 = 0
+    while k < t.effects.len() && t.effects[k].id != t.nodes[i].id { k += 1 }
+    if k == t.effects.len() || rect.is_empty() { return }
+    let e = t.effects[k]
+    let at: u64 = 0
+    while at < out.effects.len() && out.effects[at].id != e.id { at += 1 }
+    if at == out.effects.len() {
+        // The list has no more of them than the tree.
+        if at >= t.effects.len() { out.effects.clear(); at = 0 }
+        out.effects.push(EffectView { id: e.id, effect: e.effect.clone() })
+    }
+    if out.effects[at].stamp == 0 || out.effects[at].effect.id != e.effect.id || out.effects[at].moves != e.moves || out.effects[at].inputs != e.inputs {
+        out.pictures.stamps += 1
+        out.effects[at] = EffectView { id: e.id, effect: e.effect.clone(), inputs: e.inputs.clone(), moves: e.moves, stamp: out.pictures.stamps }
+    }
+    out.cmds.push(.Film { rect, id: e.id, radius: t.nodes[i].style.radius, alpha: (clampf(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() })
+}
+
+/// So many steps for 64 pixels each may a picture take when the next one comes soon, about 10 ms, and so many when it stays. A picture that would take
+/// more has fewer pixels.
+priv const MOVING_STEPS: f32 = 150000.0
+priv const STILL_STEPS: f32 = 3000000.0
+
+/// The software renderer's way.
+fn lay_effect(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8) {
+    for e in list.effects {
+        if e.id != id { continue }
+        let box = rect.snap(c.scale)
+        let v = box.cut(clip)
+        if v.is_empty() { return }
+        // How many steps 64 pixels took the last time.
+        let cost: u32 = 0
+        for s in c.stills { if s.key == id { cost = s.level } }
+        let work: u64 = 0
+        let size = Size { w: rect.w, h: rect.h }
+        let code: Option<flodd.effect.Code> = .None
+        if cost == 0 {
+            let all = flodd.effect.unpack(e.effect.code)
+            let _ = flodd.effect.pixels(all, e.inputs, 32, 4, size, mut work)
+            cost = (work / 4).to_u32() + 1
+            code = .Some(all)
+        }
+        let (w, h) = ((box.x1 - box.x0).to_f32(), (box.y1 - box.y0).to_f32())
+        let most = (if e.moves { MOVING_STEPS } else { STILL_STEPS }) / cost.to_f32() * 64.0
+        let k = std.f32.min(1.0, (most / std.f32.max(w * h, 1.0)).sqrt())
+        let (w, h) = (std.f32.max(std.f32.round(w * k), 4.0).to_u32(), std.f32.max(std.f32.round(h * k), 4.0).to_u32())
+        let (at, due) = c.still(id, e.stamp, w, h)
+        if due {
+            work = 0
+            let shown = flodd.effect.pixels(code ?? flodd.effect.unpack(e.effect.code), e.inputs, w, h, size, mut work)
+            c.stills[at].px = move shown
+            c.stills[at].level = (work / (h.to_u64() * ((w.to_u64() + 63) / 64))).to_u32() + 1
+        }
+        flodd.sample.draw(c, mut px, c.stills[at], box, v, box.fit_radius(radius * c.scale), alpha, true)
+    }
+}
+
+/// Marks a `LOAD` whose words are an effect.
+const EFFECT_WORDS: u32 = 1 << 31
+
+/// The graphics chip's way: the host draws the effect into the texture of this place before it draws the page. Like a space it gets words for that, see
+/// `space_gpu.blood`, and the highest bit of their number is set in the step. They are 2, the two halves of the number of the shader, width
+/// and height of the texture, those of the box in logical pixels as `f32`, how many inputs there are and how many bytes of text; then the inputs, and the text of [[flodd.effect.Code.text]].
+/// The text comes only for a place that has not shown this shader, so the host keeps what it made of it.
+fn place_effect(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8, scale: f32) {
+    for e in list.effects {
+        if e.id != id { continue }
+        let box = rect.snap(scale)
+        let seen = box.cut(clip)
+        if seen.is_empty() { return }
+        let (at, old) = b.pictures.keep_words(id, e.stamp | NO_PICTURE)
+        let (w, h) = ((box.x1 - box.x0).to_f32(), (box.y1 - box.y0).to_f32())
+        let k = std.f32.min(1.0, LONGEST_SPACE / std.f32.max(w, h))
+        let (w, h) = (std.f32.max(1.0, w * k).to_u32(), std.f32.max(1.0, h * k).to_u32())
+        // Its size and its shader.
+        let same = (w << 16 | h) ^ (e.effect.id & 0xffffffff).to_u32() | 1
+        if !old || b.pictures.places[at].level != same {
+            let known = b.pictures.places[at].level == same && b.pictures.places[at].state is .Loaded
+            b.pictures.places[at].level = same
+            b.pictures.places[at].set_words(e.words(w, h, rect, !known))
+            b.pictures.places[at].w |= EFFECT_WORDS
+        }
+        b.bind(at)
+        b.push(mut boxes, seen, flodd.gpu.pair(flodd.gpu.near(box.x0), flodd.gpu.near(box.y0)), flodd.gpu.pair(flodd.gpu.near(box.x1), flodd.gpu.near(box.y1)), CLEAR.alpha(alpha), CLEAR, box.fit_radius(radius * scale), flodd.gpu.STRETCHED)
+    }
+}
+
+/// Its name tells the build that the host needs code for this.
+@inline(never)
+priv fn device_effect(code: str) -> flodd.effect.Code { flodd.effect.unpack(code) }
+
+priv fn EffectView.words(e: EffectView, w: u32, h: u32, rect: Rect, whole: bool) -> Vec<u32> {
+    let code = if whole { device_effect(e.effect.code) } else { flodd.effect.Code { inputs: e.inputs.len().to_u32() } }
+    let text = if whole { code.text() } else { "" }
+    let out: Vec<u32> = [2, (e.effect.id & 0xffffffff).to_u32(), (e.effect.id >> 32).to_u32(), w, h, rect.w.to_bits(), rect.h.to_bits(), code.inputs, text.len().to_u32()]
+    for i in 0..code.inputs.to_u64() { out.push(if i < e.inputs.len() { e.inputs[i].to_bits() } else { 0 }) }
+    let four: u32 = 0
+    let n: u32 = 0
+    for c in std.bytes.of_str(text) {
+        four |= c.to_u32() << n
+        n += 8
+        if n == 32 { out.push(four); four = 0; n = 0 }
+    }
+    if n > 0 { out.push(four) }
+    out
+}

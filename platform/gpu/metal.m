@@ -26,6 +26,10 @@ struct FloddGpu {
 @property(nonatomic, strong) NSMutableArray<id<MTLBuffer>> *boxes;
 @property(nonatomic, strong) dispatch_semaphore_t slots;
 @property(nonatomic) NSUInteger turn;
+#ifdef EFFECT
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSData *> *waiting; // effects to draw, by their pictures
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *effects; // their pipelines, or an NSNull where Metal does not take one
+#endif
 #ifdef SPACE
 @property(nonatomic, strong) id<MTLRenderPipelineState> solids, clear; // `clear` mixes with what lies behind
 @property(nonatomic, strong) id<MTLDepthStencilState> depth;
@@ -294,10 +298,83 @@ struct FloddGpu {
 }
 #endif
 
+#ifdef EFFECT
+// Shaders that the app brings, see packages/flodd/effect.blood: drawn into pictures of their own.
+- (bool)loadEffect:(const FloddStep *)step app:(uint64_t)app {
+    uint32_t *words = flodd_batch_pixels(app, step);
+    if (!words) return false;
+    if (!self.waiting) {
+        self.waiting = [NSMutableDictionary dictionary];
+        self.effects = [NSMutableDictionary dictionary];
+    }
+    self.waiting[@(step->texture)] = [NSData dataWithBytesNoCopy:words length:(NSUInteger)(step->a & 0x7fffffff) * 4];
+    return true;
+}
+
+- (id<MTLRenderPipelineState>)pipelineOf:(const uint32_t *)words {
+    NSNumber *name = @((uint64_t)words[2] << 32 | words[1]);
+    id known = self.effects[name];
+    if (!known && words[8]) {
+        NSString *text = [[NSString alloc] initWithBytes:words + 9 + words[7] length:words[8] encoding:NSUTF8StringEncoding];
+        NSError *error = nil;
+        id<MTLLibrary> library = [self.device newLibraryWithSource:[@(EFFECT_METAL) stringByAppendingString:text] options:nil error:&error];
+        MTLRenderPipelineDescriptor *want = [MTLRenderPipelineDescriptor new];
+        want.vertexFunction = [library newFunctionWithName:@"effect_vertex"];
+        want.fragmentFunction = [library newFunctionWithName:@"effect_fragment"];
+        want.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+        known = library ? [self.device newRenderPipelineStateWithDescriptor:want error:&error] : nil;
+        if (!known) NSLog(@"Flodd: no effect: %@", error);
+        self.effects[name] = known ?: [NSNull null];
+    }
+    return [known isKindOfClass:[NSNull class]] ? nil : known;
+}
+
+- (bool)drawEffects:(id<MTLCommandBuffer>)commands {
+    for (NSNumber *place in self.waiting) {
+        const uint32_t *words = self.waiting[place].bytes, w = words[3], h = words[4], inputs = words[7];
+        id<MTLTexture> into = self.pictures[place];
+        if (!into || into.width != w || into.height != h || !(into.usage & MTLTextureUsageRenderTarget)) {
+            MTLTextureDescriptor *want = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
+            want.storageMode = MTLStorageModePrivate;
+            want.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+            into = [self.device newTextureWithDescriptor:want];
+        }
+        self.pictures[place] = into;
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = into;
+        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
+        if (!into || !encoder) return false;
+        id<MTLRenderPipelineState> pipeline = [self pipelineOf:words];
+        if (pipeline) { // else the box stays empty
+            float box[2], none[4] = {0};
+            memcpy(box, words + 5, sizeof box);
+            const float size[4] = {box[0] / (float)w, box[1] / (float)h, box[0], box[1]};
+            [encoder setRenderPipelineState:pipeline];
+            [encoder setFragmentBytes:size length:sizeof size atIndex:0];
+            // In whole rows of four, as the shader reads them.
+            NSMutableData *rows = [NSMutableData dataWithBytes:none length:sizeof none];
+            rows.length = MAX((NSUInteger)(inputs + 3) / 4, 1u) * 16;
+            memcpy(rows.mutableBytes, words + 9, (size_t)inputs * 4);
+            [encoder setFragmentBuffer:[self.device newBufferWithBytes:rows.bytes length:rows.length options:MTLResourceStorageModeShared] offset:0 atIndex:1];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        }
+        [encoder endEncoding];
+    }
+    [self.waiting removeAllObjects];
+    return true;
+}
+#endif
+
 - (bool)loadPictures:(const FloddBatch *)b app:(uint64_t)app {
     for (uint32_t i = 0; i < b->step_count; i++) {
         const FloddStep *step = &b->steps[i];
         if (step->op == FLODD_DROP) [self.pictures removeObjectForKey:@(step->texture)];
+#ifdef EFFECT
+        if (step->op == FLODD_LOAD && !step->b && step->a >> 31) { if (![self loadEffect:step app:app]) return false; continue; }
+#endif
 #ifdef SPACE
         if (step->op == FLODD_DROP) [self.meshes removeObjectForKey:@(step->texture)];
         if (step->op == FLODD_LOAD && !step->b) { if (![self loadWords:step app:app]) return false; continue; }
@@ -351,6 +428,9 @@ struct FloddGpu {
     id<MTLBuffer> boxes = [self fillBoxes:b];
     id<MTLCommandBuffer> commands = [self.queue commandBuffer];
     if (!boxes || !commands) { dispatch_semaphore_signal(slots); return false; }
+#ifdef EFFECT
+    if (![self drawEffects:commands]) { dispatch_semaphore_signal(slots); return false; }
+#endif
 #ifdef SPACE
     if (![self drawSpaces:commands]) { dispatch_semaphore_signal(slots); return false; }
 #endif

@@ -1,0 +1,1359 @@
+/// `flodd effect FILE.frag` turns a shader into Blood code for `Ui.effect`. The shader is written as for Flutter, in GLSL ES 3.0, and becomes
+/// the steps of `effect_code.blood` in packages/flodd, which all platforms run alike. It is read once from front to back: a call puts the steps of
+/// its function in its place, and what is known already is not worked out in the app.
+namespace command.effect
+
+@derive(Copy, Eq) priv enum Sort { Word, Number, Mark }
+priv struct Token { text: str, line: u64, sort: Sort }
+
+/// `cols` columns with `wide` numbers each, one for all but a matrix and a list. No type at all has none.
+@derive(Copy, Eq) priv struct Type { cols: u32 = 1, wide: u32 = 1, whole: bool = false, list: bool = false }
+priv const NOTHING: Type = Type { cols: 0, wide: 0 }
+
+/// What a step reads. `at` counts the registers, the constants or the inputs, and `part` is the first number of it that is meant.
+@derive(Copy, Eq) priv enum From { Register, Fixed, Input }
+@derive(Copy, Eq) priv struct Ref { from: From = .Register, at: u64, part: u32 = 0 }
+
+/// A result: a reference for each column. `own` are the registers that are free again once it was read, `home` is what it can be stored into.
+priv struct Got { ty: Type, at: Vec<Ref> = [], own: Vec<u64> = [], home: Option<Home> = .None }
+/// A variable, the column of it, or -1, and which numbers of that. `any` says which column it is when only the running effect knows.
+priv struct Home { name: u64, col: i32 = -1, any: Option<Ref> = .None, parts: Vec<u32> = [] }
+
+priv struct Variable { name: str, ty: Type, at: Vec<Ref>, own: bool = true, fixed: bool = false }
+priv struct Function { name: str, gives: Type, takes: Vec<(str, Type, bool)> = [], from: u64, to: u64 }
+
+/// Something that a step can leave before its end: a loop, one round of it, or a function.
+@derive(Copy, Eq) priv enum Bound { Loop, Round, Call }
+priv struct Block { bound: Bound, start: u64, used: bool = false, flag: Option<u64> = .None, passes: Vec<u64> = [] }
+
+priv struct Step { op: u32, wide: u32 = 0, to: u64 = 0, reads: Vec<Ref> = [], count: u32 = 0 }
+
+struct Shader {
+    priv file: str
+    priv t: Vec<Token> = []
+    priv i: u64 = 0
+    priv vars: Vec<Variable> = []
+    priv functions: Vec<Function> = []
+    priv calls: Vec<u64> = []
+    priv blocks: Vec<Block> = []
+    /// Where the value of the function goes whose steps are written now.
+    priv result: Option<Got> = .None
+    priv steps: Vec<Step> = []
+    /// Whether the function whose steps are written now can end before its last one, and so has a block.
+    priv early: bool = false
+    /// The register of the colour.
+    priv out: u64 = 0
+    priv wide: Vec<u32> = [2, 2]
+    priv free: Vec<u64> = []
+    priv fixed: Vec<f32> = []
+    /// The names of the inputs, one for each number, and what else to tell.
+    inputs: Vec<str> = []
+    hints: Vec<str> = []
+}
+
+priv fn Shader.wrong(s: Shader, why: str) -> command.Refused {
+    let line = if s.t.is_empty() { 0 } else { s.t[std.num.min(s.i, s.t.len() - 1)].line }
+    command.Refused { why: "${s.file}:$line: $why" }
+}
+
+// Reading.
+
+priv fn is_letter(b: u8) -> bool { let low = b | 32; low >= 'a' && low <= 'z' || b == '_' }
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn Shader.scan(mut s: Shader, text: str, line: u64, defines: Vec<(str, Vec<Token>)>) fails { command.Refused } {
+    let b = std.bytes.of_str(text)
+    let i: u64 = 0
+    while i < b.len() {
+        let from = i
+        if b[i] <= ' ' { i += 1; continue }
+        if is_letter(b[i]) {
+            while i < b.len() && (is_letter(b[i]) || is_digit(b[i])) { i += 1 }
+            let word = text[from..i].clone()
+            let known = false
+            for d in defines { if d.0 == word { known = true; for one in d.1 { s.t.push(Token { text: one.text.clone(), line, sort: one.sort }) } } }
+            if !known { s.t.push(Token { text: word, line, sort: .Word }) }
+        } else if is_digit(b[i]) || b[i] == '.' && i + 1 < b.len() && is_digit(b[i + 1]) {
+            while i < b.len() && (is_digit(b[i]) || b[i] == '.' || (b[i] | 32) == 'e' || (b[i] == '-' || b[i] == '+') && (b[i - 1] | 32) == 'e') { i += 1 }
+            // Not all can read `.5` and `1.`.
+            let digits = "0${text[from..i]}"
+            if digits.ends_with(".") { digits.push("0") }
+            s.t.push(Token { text: digits.replace(".e", ".0e"), line, sort: .Number })
+            if i < b.len() && ((b[i] | 32) == 'f' || (b[i] | 32) == 'u') { i += 1 }
+        } else {
+            i += 1
+            if i < b.len() && among(text[from..i + 1], ["++", "--", "+=", "-=", "*=", "/=", "%=", "==", "!=", "<=", ">=", "&&", "||", "^^"]) { i += 1 }
+            let mark = text[from..i].clone()
+            if !"+-*/%=!<>()[]{},;.?:".contains(mark) && mark.len() == 1 || mark == "&" || mark == "|" || mark == "^" {
+                s.t.push(Token { text: mark.clone(), line, sort: .Mark })
+                s.i = s.t.len() - 1
+                fail s.wrong("`$mark` is not known here; only numbers with a point, whole ones and conditions are")
+            }
+            s.t.push(Token { text: mark, line, sort: .Mark })
+        }
+    }
+}
+
+priv fn among(word: str, all: [str]) -> bool { for one in all { if one == word { return true } }; false }
+priv fn find_in(s: str, part: str) -> Option<u64> { try { .Some(s.find(part)?) } catch { NotFound => .None } }
+
+/// Takes notes away and follows the lines that begin with `#`.
+priv fn Shader.lines(mut s: Shader, text: str) fails { command.Refused } {
+    let plain = without_notes(text)
+    let defines: Vec<(str, Vec<Token>)> = []
+    // Whether each `#if` around the line lets it pass.
+    let open: Vec<bool> = []
+    let macros: Vec<(str, Vec<Token>)> = []
+    let n: u64 = 0
+    let whole = ""
+    for line in plain.lines() {
+        whole.push(line.trim_end())
+        // A line that ends so goes on in the next one.
+        if whole.ends_with("\\") { whole = "${whole[0..whole.len() - 1]} "; n += 1; continue }
+        n += 1
+        let l = whole.trim()
+        if !l.starts_with("#") { if !open.contains(false) { s.scan(l, n, defines)? }; whole = ""; continue }
+        let words = l[1..].trim().split(" ").filter { w => !w.is_empty() }
+        let verb = if words.is_empty() { "" } else { words[0].clone() }
+        let named = words.len() > 1 && defines.any({ d => d.0 == words[1] })
+        match verb {
+            "ifdef" => open.push(named || words.len() > 1 && words[1] == "GL_ES")
+            "if" if words.len() == 2 => {
+                let yes = words[1] != "0"
+                for d in defines { if d.0 == words[1] { yes = d.1.len() != 1 || d.1[0].text != "0" } }
+                open.push(yes)
+            }
+            "include" if words.len() > 1 && !words[1].contains("flutter/") => {
+                s.t.push(Token { text: verb.clone(), line: n, sort: .Word })
+                s.i = s.t.len() - 1
+                fail s.wrong("put what is in ${words[1]} into this file; only what Flutter has is known already")
+            }
+            "ifndef" => open.push(!named)
+            "else" => if open.try_pop() is .Some(was) { open.push(!was) }
+            "endif" => { let _ = open.try_pop() }
+            "define" if !open.contains(false) && words.len() > 1 => {
+                s.t.push(Token { text: verb.clone(), line: n, sort: .Word })
+                s.i = s.t.len() - 1
+                let _ = s.t.try_pop()
+                let from = s.t.len()
+                let name = words[1][0..find_in(words[1], "(") ?? words[1].len()].clone()
+                s.scan(l[(find_in(l, words[1]) ?? 0) + name.len()..], n, defines)?
+                let own: Vec<Token> = []
+                for k in from..s.t.len() { own.push(s.t[k].clone()) }
+                s.t.truncate(from)
+                if words[1].contains("(") { macros.push((name, move own)) } else { defines.push((name, move own)) }
+            }
+            "if" | "elif" => { s.t.push(Token { text: verb.clone(), line: n, sort: .Word }); s.i = s.t.len() - 1; fail s.wrong("`#$verb` is not known here, only `#ifdef` and `#ifndef`") }
+            // The version, the precision and what Flutter adds.
+            _ => {}
+        }
+        whole = ""
+    }
+    if !macros.is_empty() { s.t = with_macros(s.t, macros, 0) }
+}
+
+/// Puts what a `#define` with brackets stands for in place of its name. A macro begins with the names of what it takes, in brackets.
+priv fn with_macros(t: [Token], macros: [(str, Vec<Token>)], deep: u32) -> Vec<Token> {
+    let out: Vec<Token> = []
+    let i: u64 = 0
+    while i < t.len() {
+        let found = macros.find_index { m => m.0 == t[i].text }
+        if !(found is .Some(_)) || deep > 20 || i + 1 >= t.len() || t[i + 1].text != "(" { out.push(t[i].clone()); i += 1; continue }
+        let body = macros[found ?? 0].1
+        let line = t[i].line
+        // From where to where each thing in the brackets goes.
+        let given: Vec<(u64, u64)> = []
+        let nested: u64 = 0
+        i += 2
+        let from = i
+        while i < t.len() && !(nested == 0 && t[i].text == ")") {
+            if t[i].text == "(" { nested += 1 } else if t[i].text == ")" { nested -= 1 } else if t[i].text == "," && nested == 0 { given.push((from, i)); from = i + 1 }
+            i += 1
+        }
+        given.push((from, i))
+        i += 1
+        let k: u64 = 1
+        let names: Vec<str> = []
+        while k < body.len() && body[k].text != ")" { if body[k].text != "," { names.push(body[k].text.clone()) }; k += 1 }
+        let all: Vec<Token> = []
+        for one in body[std.num.min(k + 1, body.len())..] {
+            let at = names.find_index { n => n == one.text }
+            if at is .Some(a) && a < given.len() { for j in given[a].0..given[a].1 { all.push(t[j].clone()) } } else { all.push(Token { text: one.text.clone(), line, sort: one.sort }) }
+        }
+        for one in with_macros(all, macros, deep + 1) { out.push(one.clone()) }
+    }
+    out
+}
+
+priv fn without_notes(text: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    let b = std.bytes.of_str(text)
+    while i < b.len() {
+        if b[i] == '/' && i + 1 < b.len() && b[i + 1] == '/' { while i < b.len() && b[i] != 10 { i += 1 }; continue }
+        if b[i] == '/' && i + 1 < b.len() && b[i + 1] == '*' {
+            i += 2
+            while i + 1 < b.len() && !(b[i] == '*' && b[i + 1] == '/') { if b[i] == 10 { out.push("\n") }; i += 1 }
+            i += 2
+            continue
+        }
+        // Whatever is not ASCII can only be in a note.
+        out.push_byte(b[i] & 127)
+        i += 1
+    }
+    out
+}
+
+/// The word at `i`, and nothing after the last one.
+priv fn Shader.word(s: Shader, i: u64) -> view str { if i < s.t.len() { s.t[i].text } else { "" } }
+priv fn Shader.see(s: Shader) -> view str { s.word(s.i) }
+priv fn Shader.sees(s: Shader, text: str) -> bool { s.word(s.i) == text }
+priv fn Shader.next(mut s: Shader) -> str { let out = s.see().to_owned(); s.i += 1; out }
+priv fn Shader.take(mut s: Shader, text: str) -> bool { if s.sees(text) { s.i += 1; true } else { false } }
+priv fn Shader.want(mut s: Shader, text: str) fails { command.Refused } { if !s.take(text) { fail s.wrong("`$text` is missing before `${s.see()}`") } }
+
+/// The place after the end of what begins with the bracket at `from`.
+priv fn Shader.past(s: Shader, from: u64) -> u64 {
+    let deep: i32 = 0
+    let i = from
+    while i < s.t.len() {
+        if among(s.word(i), ["(", "{", "["]) { deep += 1 } else if among(s.word(i), [")", "}", "]"]) { deep -= 1 }
+        i += 1
+        if deep <= 0 { return i }
+    }
+    i
+}
+
+priv fn type_of(name: str) -> Option<Type> {
+    match name {
+        "void" => .Some(NOTHING)
+        "float" => .Some(Type { })
+        "int" => .Some(Type { whole: true })
+        "bool" => .Some(Type { })
+        "vec2" => .Some(Type { wide: 2 })
+        "vec3" => .Some(Type { wide: 3 })
+        "vec4" => .Some(Type { wide: 4 })
+        "bvec2" => .Some(Type { wide: 2 })
+        "bvec3" => .Some(Type { wide: 3 })
+        "bvec4" => .Some(Type { wide: 4 })
+        "ivec2" => .Some(Type { wide: 2, whole: true })
+        "ivec3" => .Some(Type { wide: 3, whole: true })
+        "ivec4" => .Some(Type { wide: 4, whole: true })
+        "mat2" => .Some(Type { cols: 2, wide: 2 })
+        "mat3" => .Some(Type { cols: 3, wide: 3 })
+        "mat4" => .Some(Type { cols: 4, wide: 4 })
+        _ => .None
+    }
+}
+
+priv fn Shader.is_type(s: Shader) -> bool { type_of(s.see()) is .Some(_) || s.sees("highp") || s.sees("mediump") || s.sees("lowp") || s.sees("const") || s.sees("in") || s.sees("out") || s.sees("inout") }
+
+priv fn Shader.kind(mut s: Shader) -> Type fails { command.Refused } {
+    while s.sees("highp") || s.sees("mediump") || s.sees("lowp") || s.sees("const") || s.sees("in") { s.i += 1 }
+    let .Some(ty) = type_of(s.see()) else { fail s.wrong(if s.sees("sampler2D") { "an effect cannot read pictures" } else { "`${s.see()}` is no type that is known here" }) }
+    s.i += 1
+    s.list_of(ty)?
+}
+
+/// `[3]` behind a type or a name.
+priv fn Shader.list_of(mut s: Shader, ty: Type) -> Type fails { command.Refused } {
+    if !s.take("[") { return ty }
+    // The brackets are empty where the list itself says how long it is.
+    if s.take("]") { return Type { cols: 0, list: true, ..ty } }
+    let n = s.all()?
+    s.want("]")?
+    let count = s.known(n) ?? 0.0
+    if ty.cols != 1 || ty.list || count < 1.0 || count > 256.0 { fail s.wrong("a list has 1 to 256 numbers or vectors, and how many has to be known") }
+    Type { cols: count.to_u32(), list: true, ..ty }
+}
+
+// Registers and steps.
+
+priv fn Shader.room(mut s: Shader, wide: u32) -> u64 {
+    for k in 0..s.free.len() {
+        let r = s.free[k]
+        if s.wide[r] == wide { s.free.retain { o => o != r }; return r }
+    }
+    s.wide.push(wide)
+    s.wide.len() - 1
+}
+
+priv fn Shader.let_go(mut s: Shader, own: [u64]) { for r in own { if !s.free.contains(r) { s.free.push(r) } } }
+
+priv fn Shader.fixed_ref(mut s: Shader, v: f32) -> Ref {
+    for k in 0..s.fixed.len() { if s.fixed[k].to_bits() == v.to_bits() { return Ref { from: .Fixed, at: k } } }
+    s.fixed.push(v)
+    Ref { from: .Fixed, at: s.fixed.len() - 1 }
+}
+
+priv fn Shader.number(mut s: Shader, v: f32, whole: bool = false) -> Got { Got { ty: Type { whole }, at: [s.fixed_ref(v)] } }
+
+/// What it is when that is known already.
+priv fn Shader.known(s: Shader, g: Got) -> Option<f32> { if g.ty.cols == 1 && g.ty.wide == 1 && g.at[0].from == .Fixed { .Some(s.fixed[g.at[0].at]) } else { .None } }
+
+/// Writes a step into a register of its own.
+priv fn Shader.step(mut s: Shader, op: u32, wide: u32, move reads: Vec<Ref>, count: u32 = 0) -> u64 {
+    let to = s.room(wide)
+    s.steps.push(Step { op, wide, to, reads, count })
+    to
+}
+
+/// A column as `wide` numbers: one number stands for as many as are needed.
+priv fn Shader.spread(mut s: Shader, r: Ref, has: u32, wide: u32, mut own: Vec<u64>) -> Ref {
+    if has == wide || r.from != .Register { return r }
+    let all: Vec<Ref> = Vec.filled(wide.to_u64(), r)
+    let to = s.step(flodd.effect.BUILD, wide, move all)
+    own.push(to)
+    Ref { at: to }
+}
+
+/// One step for each column of the arguments, which have the same size or are single numbers.
+priv fn Shader.each(mut s: Shader, op: u32, move args: Vec<Got>) -> Got fails { command.Refused } {
+    let ty = args[0].ty
+    for a in args {
+        if a.ty.cols * a.ty.wide > ty.cols * ty.wide { ty = Type { whole: ty.whole && a.ty.whole, ..a.ty } }
+        ty.whole = ty.whole && a.ty.whole
+    }
+    for a in args { if a.ty.list || a.ty.cols * a.ty.wide != 1 && (a.ty.cols != ty.cols || a.ty.wide != ty.wide) || a.ty.cols == 0 { fail s.wrong("these two do not have the same size") } }
+    if ty.wide == 1 {
+        let all: Vec<f32> = []
+        for a in args { if s.known(a) is .Some(v) { all.push(v) } }
+        if all.len() == args.len() { if worked_out(op, all) is .Some(v) { return s.number(v, ty.whole) } }
+    }
+    let own: Vec<u64> = []
+    let columns: Vec<Vec<Ref>> = []
+    for c in 0..ty.cols.to_u64() {
+        let reads: Vec<Ref> = []
+        for a in args { reads.push(s.spread(a.at[std.num.min(c, a.at.len() - 1)], a.ty.wide, ty.wide, mut own)) }
+        columns.push(move reads)
+    }
+    for a in args { for r in a.own { own.push(r) } }
+    // A step may write where it reads, but the columns after it must still find what they need.
+    if ty.cols == 1 { s.let_go(own) }
+    let out = Got { ty }
+    for reads in move columns { let to = s.step(op, ty.wide, move reads); out.at.push(Ref { at: to }); out.own.push(to) }
+    if ty.cols > 1 { s.let_go(own) }
+    out
+}
+
+priv fn worked_out(op: u32, v: [f32]) -> Option<f32> {
+    match op {
+        flodd.effect.ADD => .Some(v[0] + v[1])
+        flodd.effect.SUB => .Some(v[0] - v[1])
+        flodd.effect.MUL => .Some(v[0] * v[1])
+        flodd.effect.DIV if v[1] != 0.0 => .Some(v[0] / v[1])
+        flodd.effect.MIN => .Some(std.f32.min(v[0], v[1]))
+        flodd.effect.MAX => .Some(std.f32.max(v[0], v[1]))
+        flodd.effect.TRUNC => .Some(std.f32.trunc(v[0]))
+        flodd.effect.LESS => .Some(if v[0] < v[1] { 1.0 } else { 0.0 })
+        flodd.effect.SAME => .Some(if v[0] == v[1] { 1.0 } else { 0.0 })
+        flodd.effect.SQRT if v[0] >= 0.0 => .Some(v[0].sqrt())
+        _ => .None
+    }
+}
+
+priv fn Shader.one(mut s: Shader, op: u32, move a: Got) -> Got fails { command.Refused } { s.each(op, [move a])? }
+priv fn Shader.two(mut s: Shader, op: u32, move a: Got, move b: Got) -> Got fails { command.Refused } { s.each(op, [move a, move b])? }
+
+priv fn Shader.dot(mut s: Shader, move a: Got, move b: Got) -> Got fails { command.Refused } {
+    if a.ty != b.ty || a.ty.cols != 1 { fail s.wrong("`dot` takes two vectors of the same size") }
+    let w = a.ty.wide
+    s.let_go(a.own)
+    s.let_go(b.own)
+    let to = s.step(flodd.effect.DOT, 1, [a.at[0], b.at[0]], w)
+    Got { ty: Type { }, at: [Ref { at: to }], own: [to] }
+}
+
+/// A copy of `g` that can be read twice.
+priv fn lent(g: Got) -> Got { Got { ty: g.ty, at: g.at.clone() } }
+
+/// The number `i` of all that it has, column by column.
+priv fn Got.number(g: Got, i: u64) -> Ref {
+    let w = g.ty.wide.to_u64()
+    let r = g.at[i / w]
+    if r.from == .Register { Ref { part: r.part + (i % w).to_u32(), ..r } } else { r }
+}
+
+/// Puts numbers together, or takes them as they are when they already lie side by side.
+priv fn Shader.build(mut s: Shader, ty: Type, all: Vec<Ref>, move own: Vec<u64>) -> Got {
+    let out = Got { ty }
+    let kept: Vec<u64> = []
+    for c in 0..ty.cols.to_u64() {
+        let w = ty.wide.to_u64()
+        let reads = all.slice(c * w, c * w + w)
+        let row = reads[0].from == .Register
+        for k in 0..w { if reads[k].from != reads[0].from || reads[k].at != reads[0].at || (reads[k].from == .Register && reads[k].part != reads[0].part + k.to_u32()) { row = false } }
+        if row || w == 1 { out.at.push(reads[0]); if own.contains(reads[0].at) && reads[0].from == .Register { kept.push(reads[0].at) }; continue }
+        let to = s.step(flodd.effect.BUILD, ty.wide, move reads)
+        out.at.push(Ref { at: to })
+        out.own.push(to)
+    }
+    s.let_go(own.filter { r => !kept.contains(r) })
+    for r in kept { out.own.push(r) }
+    out
+}
+
+/// Turns numbers into whole ones where the type asks for it.
+priv fn Shader.whole(mut s: Shader, ty: Type, move g: Got) -> Got fails { command.Refused } {
+    if !ty.whole || g.ty.whole { g.ty.whole = ty.whole; return g }
+    let out = s.one(flodd.effect.TRUNC, move g)?
+    out.ty.whole = true
+    out
+}
+
+/// `float(x)`, `vec3(a, b)`, `mat2(..)`.
+priv fn Shader.made(mut s: Shader, ty: Type, move args: Vec<Got>) -> Got fails { command.Refused } {
+    let all: Vec<Ref> = []
+    let own: Vec<u64> = []
+    for a in args {
+        for i in 0..(a.ty.cols * a.ty.wide).to_u64() { all.push(a.number(i)) }
+        for r in a.own { own.push(r) }
+    }
+    let need = (ty.cols * ty.wide).to_u64()
+    if args.len() == 1 && all.len() == 1 && need > 1 {
+        let zero = s.fixed_ref(0.0)
+        let v = all[0]
+        all.clear()
+        // One number is all of a vector, and the diagonal of a matrix.
+        for i in 0..need { all.push(if ty.cols == 1 || i % (ty.wide.to_u64() + 1) == 0 { v } else { zero }) }
+    }
+    if all.len() < need || args.len() > 1 && all.len() > need && all.len() - (args[args.len() - 1].ty.cols * args[args.len() - 1].ty.wide).to_u64() >= need { fail s.wrong("this takes $need numbers and gets ${all.len()}") }
+    let whole = true
+    for a in args { whole = whole && a.ty.whole }
+    all.truncate(need)
+    let out = s.build(Type { whole, ..ty }, all, move own)
+    s.whole(ty, move out)?
+}
+
+priv fn Shader.times(mut s: Shader, move a: Got, move b: Got) -> Got fails { command.Refused } {
+    if a.ty.cols == 1 && b.ty.cols == 1 || a.ty.wide * a.ty.cols == 1 || b.ty.wide * b.ty.cols == 1 { return s.two(flodd.effect.MUL, move a, move b)? }
+    if a.ty.cols == 1 {
+        // A row times a matrix.
+        if a.ty.wide != b.ty.wide { fail s.wrong("this vector and this matrix do not have the same size") }
+        let all: Vec<Ref> = []
+        let own: Vec<u64> = []
+        for c in b.at { let one = s.dot(lent(a), Got { ty: Type { wide: b.ty.wide }, at: [c] })?; all.push(one.at[0]); for r in one.own { own.push(r) } }
+        s.let_go(a.own)
+        s.let_go(b.own)
+        return s.build(Type { wide: b.ty.cols }, all, move own)
+    }
+    if a.ty.cols != b.ty.wide { fail s.wrong("these two matrices do not have the same size") }
+    let out = Got { ty: Type { cols: b.ty.cols, wide: a.ty.wide } }
+    for c in 0..b.ty.cols.to_u64() {
+        let sum: Option<Got> = .None
+        for k in 0..a.ty.cols.to_u64() {
+            let by = b.number(c * b.ty.wide.to_u64() + k)
+            let one = s.two(flodd.effect.MUL, Got { ty: Type { wide: a.ty.wide }, at: [a.at[k]] }, Got { ty: Type { }, at: [by] })?
+            sum = .Some(if move sum is .Some(so_far) { s.two(flodd.effect.ADD, move so_far, move one)? } else { one })
+        }
+        if move sum is .Some(all) { out.at.push(all.at[0]); for r in all.own { out.own.push(r) } }
+    }
+    s.let_go(a.own)
+    s.let_go(b.own)
+    out
+}
+
+// What is worked out.
+
+priv fn Shader.all(mut s: Shader) -> Got fails { command.Refused } {
+    let c = s.either()?
+    if among(s.see(), ["=", "+=", "-=", "*=", "/=", "%="]) {
+        let op = s.next()
+        // What is written over does not have to be read.
+        if op == "=" && !s.steps.is_empty() && s.steps[s.steps.len() - 1].op == flodd.effect.BUILD && c.own.contains(s.steps[s.steps.len() - 1].to) { let _ = s.steps.try_pop() }
+        let g = s.all()?
+        let home = c.home.clone()
+        // Its registers may say where it goes, so they stay until then.
+        let own = std.mem.take(mut c.own)
+        let now = if op == "=" { g } else { s.joined(op[0..1], move c, move g)? }
+        s.store(home, lent(now))?
+        s.let_go(own)
+        now.home = home
+        return now
+    }
+    if !s.take("?") { return c }
+    if s.known(c) is .Some(v) {
+        // Only one of them is needed. The other one is read, and its steps are dropped.
+        let before = s.steps.len()
+        let a = s.all()?
+        if v == 0.0 { s.let_go(a.own); s.steps.truncate(before); a = Got { ty: NOTHING } }
+        s.want(":")?
+        before = s.steps.len()
+        let b = s.all()?
+        if v == 0.0 { return b }
+        s.let_go(b.own)
+        s.steps.truncate(before)
+        return a
+    }
+    let a = s.all()?
+    s.want(":")?
+    let b = s.all()?
+    if a.ty.wide != b.ty.wide || a.ty.cols != 1 || b.ty.cols != 1 { fail s.wrong("both sides of `:` must have the same size, and be no matrix") }
+    s.let_go(a.own)
+    s.let_go(b.own)
+    s.let_go(c.own)
+    let to = s.step(flodd.effect.PICK, a.ty.wide, [c.at[0], a.at[0], b.at[0]])
+    Got { ty: Type { whole: a.ty.whole && b.ty.whole, ..a.ty }, at: [Ref { at: to }], own: [to] }
+}
+
+priv fn Shader.either(mut s: Shader) -> Got fails { command.Refused } {
+    let a = s.both()?
+    while s.sees("||") || s.sees("^^") { let not = s.next() == "^^"; let b = s.both()?; a = if not { let same = s.two(flodd.effect.SAME, move a, move b)?; s.not(move same)? } else { s.two(flodd.effect.MAX, move a, move b)? } }
+    a
+}
+
+priv fn Shader.both(mut s: Shader) -> Got fails { command.Refused } {
+    let a = s.compared()?
+    while s.take("&&") { let b = s.compared()?; a = s.two(flodd.effect.MUL, move a, move b)? }
+    a
+}
+
+priv fn Shader.not(mut s: Shader, move a: Got) -> Got fails { command.Refused } { let one = s.number(1.0); s.two(flodd.effect.SUB, move one, move a)? }
+
+priv fn Shader.compared(mut s: Shader) -> Got fails { command.Refused } {
+    let a = s.sum()?
+    if !among(s.see(), ["<", ">", "<=", ">=", "==", "!="]) { return a }
+    let how = s.next()
+    let b = s.sum()?
+    if a.ty.cols != 1 || b.ty.cols != 1 || a.ty.wide != b.ty.wide || a.ty.wide > 1 && how != "==" && how != "!=" { fail s.wrong("`$how` compares two single numbers") }
+    if a.ty.wide > 1 {
+        // Two vectors are the same when nothing is between them.
+        let far = s.two(flodd.effect.SUB, move a, move b)?
+        let none = s.number(0.0)
+        let all = s.dot(lent(far), lent(far))?
+        s.let_go(far.own)
+        let same = s.two(flodd.effect.SAME, move all, move none)?
+        return if how == "!=" { s.not(move same)? } else { same }
+    }
+    let out = match how {
+        "<" | ">=" => s.two(flodd.effect.LESS, move a, move b)?
+        ">" | "<=" => s.two(flodd.effect.LESS, move b, move a)?
+        _ => s.two(flodd.effect.SAME, move a, move b)?
+    }
+    out.ty.whole = false
+    if how == ">=" || how == "<=" || how == "!=" { s.not(move out)? } else { out }
+}
+
+priv fn Shader.sum(mut s: Shader) -> Got fails { command.Refused } {
+    let a = s.product()?
+    while s.sees("+") || s.sees("-") { let op = if s.next() == "+" { flodd.effect.ADD } else { flodd.effect.SUB }; let b = s.product()?; a = s.two(op, move a, move b)? }
+    a
+}
+
+priv fn Shader.product(mut s: Shader) -> Got fails { command.Refused } {
+    let a = s.signed()?
+    while s.sees("*") || s.sees("/") || s.sees("%") { let op = s.next(); let b = s.signed()?; a = s.joined(op, move a, move b)? }
+    a
+}
+
+/// `op` is the sign of an assignment without its `=` as well.
+priv fn Shader.joined(mut s: Shader, op: str, move a: Got, move b: Got) -> Got fails { command.Refused } {
+    let whole = a.ty.whole && b.ty.whole
+    match op {
+        "+" => s.two(flodd.effect.ADD, move a, move b)?
+        "-" => s.two(flodd.effect.SUB, move a, move b)?
+        "*" => s.times(move a, move b)?
+        "/" => {
+            let out = s.two(flodd.effect.DIV, move a, move b)?
+            if !whole { return out }
+            let cut = s.one(flodd.effect.TRUNC, move out)?
+            cut.ty.whole = true
+            cut
+        }
+        _ => {
+            if !whole { fail s.wrong("`%` takes whole numbers; `mod` takes others") }
+            let part = s.two(flodd.effect.DIV, lent(a), lent(b))?
+            let cut = s.one(flodd.effect.TRUNC, move part)?
+            let most = s.two(flodd.effect.MUL, move cut, move b)?
+            let out = s.two(flodd.effect.SUB, move a, move most)?
+            out.ty.whole = true
+            out
+        }
+    }
+}
+
+priv fn Shader.signed(mut s: Shader) -> Got fails { command.Refused } {
+    if s.take("-") { let a = s.signed()?; let none = s.number(0.0, a.ty.whole); return s.two(flodd.effect.SUB, move none, move a)? }
+    if s.take("+") { return s.signed()? }
+    if s.take("!") { let a = s.signed()?; return s.not(move a)? }
+    if s.sees("++") || s.sees("--") {
+        let op = if s.next() == "++" { "+" } else { "-" }
+        let a = s.signed()?
+        let home = a.home.clone()
+        let by = s.number(1.0, a.ty.whole)
+        let now = s.joined(op, move a, move by)?
+        s.store(home, lent(now))?
+        return now
+    }
+    let a = s.first()?
+    while true {
+        if s.take(".") { a = s.parts(move a)? } else if s.take("[") {
+            let i = s.all()?
+            s.want("]")?
+            let .Some(v) = s.known(i) else { a = s.one_of(move a, move i); continue }
+            let k = v.to_u64()
+            if a.ty.cols > 1 || a.ty.list {
+                if k >= a.at.len() { fail s.wrong("this has no place $k") }
+                let whole = a.ty.whole
+                let home: Option<Home> = if a.home is .Some(h) { .Some(Home { name: h.name, col: k.to_i32() }) } else { .None }
+                a = Got { ty: Type { wide: a.ty.wide }, at: [a.at[k]], own: a.own.clone(), home }
+                a.ty.whole = whole
+            } else {
+                if k >= a.ty.wide.to_u64() { fail s.wrong("this vector has no number $k") }
+                let home = a.home_of([k.to_u32()])
+                a = Got { ty: Type { whole: a.ty.whole }, at: [a.number(k)], own: a.own.clone(), home }
+            }
+        } else if s.sees("++") || s.sees("--") {
+            let op = if s.next() == "++" { "+" } else { "-" }
+            let home = a.home.clone()
+            let by = s.number(1.0, a.ty.whole)
+            // Something around it still sees the old number.
+            let old = Got { ty: a.ty }
+            if !s.sees(";") && !s.sees(")") && !s.sees(",") { let to = s.step(flodd.effect.SET, a.ty.wide, [a.at[0]]); old.at.push(Ref { at: to }); old.own.push(to) } else { old.at.push(a.at[0]) }
+            let now = s.joined(op, move a, move by)?
+            s.store(home, move now)?
+            a = move old
+        } else { break }
+    }
+    a
+}
+
+/// One of a list, of the columns of a matrix or of the numbers of a vector, when which one is known only later.
+priv fn Shader.one_of(mut s: Shader, move a: Got, move i: Got) -> Got {
+    let column = a.ty.cols > 1 || a.ty.list
+    let wide = if column { a.ty.wide } else { 1 }
+    let count = if column { a.at.len() } else { a.ty.wide.to_u64() }
+    let home: Option<Home> = if a.home is .Some(h) && column { .Some(Home { name: h.name, any: .Some(i.at[0]) }) } else { .None }
+    let sum: Option<u64> = .None
+    let last = if column { a.at[0] } else { a.number(0) }
+    for k in 1..count {
+        let n = s.fixed_ref(k.to_f32())
+        let hit = s.step(flodd.effect.SAME, 1, [i.at[0], n])
+        s.let_go([hit])
+        if sum is .Some(r) { s.let_go([r]) }
+        let to = s.step(flodd.effect.PICK, wide, [Ref { at: hit }, if column { a.at[k] } else { a.number(k) }, last])
+        sum = .Some(to)
+        last = Ref { at: to }
+    }
+    let own = a.own.clone()
+    for r in i.own { own.push(r) }
+    if sum is .Some(r) { own.push(r) }
+    Got { ty: Type { wide, whole: a.ty.whole }, at: [last], own, home }
+}
+
+/// Where these numbers of it are stored.
+priv fn Got.home_of(g: Got, picks: [u32]) -> Option<Home> {
+    let .Some(h) = g.home else { return .None }
+    let out = Home { name: h.name, col: h.col, any: h.any }
+    for k in picks { out.parts.push(if h.parts.is_empty() { k } else { h.parts[k.to_u64()] }) }
+    .Some(out)
+}
+
+/// `.xy` and the like.
+priv fn Shader.parts(mut s: Shader, move a: Got) -> Got fails { command.Refused } {
+    let name = s.next()
+    if a.ty.list && name == "length" { s.want("(")?; s.want(")")?; s.let_go(a.own); return s.number(a.ty.cols.to_f32(), true) }
+    if a.ty.list || a.ty.cols != 1 || a.ty.wide == 1 && a.at.is_empty() { fail s.wrong("`.$name` belongs behind a vector") }
+    let picks: Vec<u32> = []
+    for b in std.bytes.of_str(name) {
+        let k: u32 = match b { 'x' | 'r' | 's' => 0, 'y' | 'g' | 't' => 1, 'z' | 'b' | 'p' => 2, 'w' | 'a' | 'q' => 3, _ => 9 }
+        if k >= a.ty.wide { s.i -= 1; fail s.wrong("a vector of ${a.ty.wide} numbers has no `.$name`") }
+        picks.push(k)
+    }
+    if picks.is_empty() || picks.len() > 4 { fail s.wrong("`.$name` is no part of a vector") }
+    let all = picks.map { k => a.number(k.to_u64()) }
+    let home = a.home_of(picks)
+    let out = s.build(Type { wide: picks.len().to_u32(), whole: a.ty.whole }, all, move a.own)
+    out.home = home
+    out
+}
+
+priv fn Shader.arguments(mut s: Shader) -> Vec<Got> fails { command.Refused } {
+    s.want("(")?
+    let out: Vec<Got> = []
+    if s.sees("void") { s.i += 1 }
+    while !s.take(")") { if !out.is_empty() { s.want(",")? }; out.push(s.all()?) }
+    out
+}
+
+priv fn Shader.first(mut s: Shader) -> Got fails { command.Refused } {
+    if s.i >= s.t.len() { fail s.wrong("the file ends too early") }
+    if s.take("(") { let a = s.all()?; s.want(")")?; return a }
+    if s.t[s.i].sort is .Number {
+        let text = s.next()
+        let v = try { std.num.parse_f64(text)? } catch { _ => { s.i -= 1; fail s.wrong("`$text` is no number") } }
+        return s.number(v.to_f32(), !text.contains(".") && !text.contains("e") && !text.contains("E"))
+    }
+    let name = s.next()
+    if name == "true" { return s.number(1.0) }
+    if name == "false" { return s.number(0.0) }
+    if s.sees("(") {
+        let from = s.i
+        if type_of(name) is .Some(ty) { let args = s.arguments()?; if args.is_empty() { fail s.wrong("`$name()` needs something in its brackets") }; return s.made(ty, move args)? }
+        let args = s.arguments()?
+        // Several functions may have one name, and the sizes say which is meant.
+        let meant: Option<u64> = .None
+        for k in 0..s.functions.len() { if s.functions[k].name == name && (meant is .None || s.functions[k].takes_these(args)) { meant = .Some(k) } }
+        if meant is .Some(f) { return s.call(f, move args, from)? }
+        return s.built_in(name, move args, from)?
+    }
+    if name == "gl_FragCoord" { return Got { ty: Type { wide: 2 }, at: [Ref { at: flodd.effect.PLACE.to_u64() }] } }
+    if s.sees("[") && type_of(name) is .Some(one) {
+        let ty = s.list_of(one)?
+        let args = s.arguments()?
+        if ty.cols != 0 && ty.cols.to_u64() != args.len() { fail s.wrong("this list has ${ty.cols} places and gets ${args.len()}") }
+        let out = Got { ty: Type { cols: args.len().to_u32(), ..ty } }
+        for a in move args { let one = s.fitted(one, move a)?; out.at.push(one.at[0]); for r in one.own { out.own.push(r) } }
+        return out
+    }
+    // The last one with this name is the nearest.
+    for k in 0..s.vars.len() {
+        let v = s.vars.len() - 1 - k
+        if s.vars[v].name == name { return Got { ty: s.vars[v].ty, at: s.vars[v].at.clone(), home: if s.vars[v].fixed { .None } else { .Some(Home { name: v }) } } }
+    }
+    s.i -= 1
+    fail s.wrong("nothing is named `$name`")
+}
+
+priv fn Function.takes_these(f: Function, args: [Got]) -> bool {
+    if f.takes.len() != args.len() { return false }
+    for k in 0..args.len() { if f.takes[k].1.cols != args[k].ty.cols || f.takes[k].1.wide != args[k].ty.wide { return false } }
+    true
+}
+
+priv fn Shader.built_in(mut s: Shader, name: str, move args: Vec<Got>, from: u64) -> Got fails { command.Refused } {
+    let count = args.len()
+    let a = move args
+    let op: Option<(u32, u64)> = match name {
+        "mod" => .Some((flodd.effect.MOD, 2)), "min" => .Some((flodd.effect.MIN, 2)), "max" => .Some((flodd.effect.MAX, 2)), "pow" => .Some((flodd.effect.POW, 2)), "step" => .Some((flodd.effect.STEP, 2))
+        "abs" => .Some((flodd.effect.ABS, 1)), "sign" => .Some((flodd.effect.SIGN, 1)), "floor" => .Some((flodd.effect.FLOOR, 1)), "ceil" => .Some((flodd.effect.CEIL, 1)), "fract" => .Some((flodd.effect.FRACT, 1))
+        "trunc" => .Some((flodd.effect.TRUNC, 1)), "sqrt" => .Some((flodd.effect.SQRT, 1)), "sin" => .Some((flodd.effect.SIN, 1)), "cos" => .Some((flodd.effect.COS, 1)), "tan" => .Some((flodd.effect.TAN, 1))
+        "asin" => .Some((flodd.effect.ASIN, 1)), "acos" => .Some((flodd.effect.ACOS, 1)), "exp" => .Some((flodd.effect.EXP, 1)), "log" => .Some((flodd.effect.LOG, 1))
+        "mix" => .Some((flodd.effect.MIX, 3)), "smoothstep" => .Some((flodd.effect.SMOOTH, 3))
+        "atan" => .Some(if count == 2 { (flodd.effect.ATAN2, 2) } else { (flodd.effect.ATAN, 1) })
+        _ => .None
+    }
+    if name == "FlutterFragCoord" { return Got { ty: Type { wide: 2 }, at: [Ref { at: flodd.effect.PLACE.to_u64() }] } }
+    let needs: u64 = if op is .Some(o) { o.1 } else { match name { "clamp" | "faceforward" => 3, "dot" | "distance" | "cross" | "reflect" | "lessThan" | "greaterThan" | "lessThanEqual" | "greaterThanEqual" => 2, "length" | "normalize" | "round" | "inversesqrt" | "radians" | "degrees" | "exp2" | "log2" | "sinh" | "cosh" | "tanh" | "any" | "all" | "not" | "transpose" => 1, _ => 99 } }
+    if needs == 99 {
+        s.i = from - 1
+        fail s.wrong(match name {
+            "texture" | "texture2D" => "an effect cannot read pictures"
+            "dFdx" | "dFdy" | "fwidth" => "`$name` asks for the pixel beside this one, which is not known here; work with the size of a pixel instead"
+            _ => "no function is named `$name`"
+        })
+    }
+    if count != needs { s.i = from; fail s.wrong("`$name` takes $needs and gets $count") }
+    if op is .Some(o) {
+        for i in 0..count { a[i].ty.whole = a[i].ty.whole && (name == "min" || name == "max" || name == "abs") }
+        // The usual way to get noise from a sine differs from chip to chip.
+        if name == "fract" && !s.steps.is_empty() && s.steps[s.steps.len() - 1].op == flodd.effect.MUL && s.steps.len() > 1 && s.steps[s.steps.len() - 2].op == flodd.effect.SIN {
+            let hint = "The noise from a sine in line ${s.t[from].line} looks different on each graphics chip. A hash without a sine is the same everywhere: the guide has one."
+            if !s.hints.contains(hint) { s.hints.push(hint) }
+        }
+        return s.each(o.0, move a)?
+    }
+    let args = move a
+    let third: Option<Got> = if count > 2 { args.try_pop() } else { .None }
+    let second: Option<Got> = if count > 1 { args.try_pop() } else { .None }
+    let one = args.try_pop() ?? Got { ty: NOTHING }
+    match name {
+        "clamp" => { let low = s.two(flodd.effect.MAX, move one, second ?? Got { ty: NOTHING })?; s.two(flodd.effect.MIN, move low, third ?? Got { ty: NOTHING })? }
+        "dot" => s.dot(move one, second ?? Got { ty: NOTHING })?
+        "length" => s.length(move one)?
+        "distance" => { let far = s.two(flodd.effect.SUB, move one, second ?? Got { ty: NOTHING })?; s.length(move far)? }
+        "normalize" => { let far = s.length(lent(one))?; s.two(flodd.effect.DIV, move one, move far)? }
+        "round" => { let half = s.number(0.5); let up = s.two(flodd.effect.ADD, move one, move half)?; s.one(flodd.effect.FLOOR, move up)? }
+        "inversesqrt" => { let root = s.one(flodd.effect.SQRT, move one)?; let top = s.number(1.0); s.two(flodd.effect.DIV, move top, move root)? }
+        "radians" => { let by = s.number(std.f32.PI / 180.0); s.two(flodd.effect.MUL, move one, move by)? }
+        "degrees" => { let by = s.number(180.0 / std.f32.PI); s.two(flodd.effect.MUL, move one, move by)? }
+        "exp2" => { let by = s.number(0.6931471805599453); let e = s.two(flodd.effect.MUL, move one, move by)?; s.one(flodd.effect.EXP, move e)? }
+        "log2" => { let by = s.number(1.4426950408889634); let e = s.one(flodd.effect.LOG, move one)?; s.two(flodd.effect.MUL, move e, move by)? }
+        "sinh" | "cosh" => {
+            let up = s.one(flodd.effect.EXP, lent(one))?
+            let none = s.number(0.0)
+            let back = s.two(flodd.effect.SUB, move none, move one)?
+            let down = s.one(flodd.effect.EXP, move back)?
+            let both = s.two(if name == "cosh" { flodd.effect.ADD } else { flodd.effect.SUB }, move up, move down)?
+            let half = s.number(0.5)
+            s.two(flodd.effect.MUL, move both, move half)?
+        }
+        "tanh" => {
+            // Written so that a large number gives 1 and not a division of two that are too large.
+            let two = s.number(2.0)
+            let twice = s.two(flodd.effect.MUL, move one, lent(two))?
+            let up = s.one(flodd.effect.EXP, move twice)?
+            let unit = s.number(1.0)
+            let below = s.two(flodd.effect.ADD, move up, lent(unit))?
+            let part = s.two(flodd.effect.DIV, move two, move below)?
+            s.two(flodd.effect.SUB, move unit, move part)?
+        }
+        "lessThanEqual" => s.two(flodd.effect.STEP, move one, second ?? Got { ty: NOTHING })?
+        "greaterThanEqual" => s.two(flodd.effect.STEP, second ?? Got { ty: NOTHING }, move one)?
+        "lessThan" => { let over = s.two(flodd.effect.STEP, second ?? Got { ty: NOTHING }, move one)?; s.not(move over)? }
+        "greaterThan" => { let over = s.two(flodd.effect.STEP, move one, second ?? Got { ty: NOTHING })?; s.not(move over)? }
+        "not" => s.not(move one)?
+        "any" | "all" => {
+            let count = one.ty.wide.to_f32()
+            let sum = s.dot(lent(one), lent(one))?
+            s.let_go(one.own)
+            let need = s.number(if name == "any" { 0.0 } else { count })
+            if name == "any" { s.two(flodd.effect.LESS, move need, move sum)? } else { s.two(flodd.effect.SAME, move sum, move need)? }
+        }
+        "transpose" => {
+            let n = one.ty.cols
+            if n < 2 { fail s.wrong("`transpose` takes a matrix") }
+            let all: Vec<Ref> = []
+            for i in 0..n * n { all.push(one.number((i % n * n + i / n).to_u64())) }
+            s.build(one.ty, all, move one.own)
+        }
+        "reflect" => {
+            let n = second ?? Got { ty: NOTHING }
+            let far = s.dot(lent(n), lent(one))?
+            let two = s.number(2.0)
+            let by = s.two(flodd.effect.MUL, move far, move two)?
+            let way = s.two(flodd.effect.MUL, move by, move n)?
+            s.two(flodd.effect.SUB, move one, move way)?
+        }
+        "cross" => {
+            let b = second ?? Got { ty: NOTHING }
+            if one.ty.wide != 3 || b.ty.wide != 3 { fail s.wrong("`cross` takes two vectors of 3 numbers") }
+            let (p, q) = (s.turned_round(one, [1, 2, 0]), s.turned_round(b, [2, 0, 1]))
+            let left = s.two(flodd.effect.MUL, move p, move q)?
+            let (p, q) = (s.turned_round(one, [2, 0, 1]), s.turned_round(b, [1, 2, 0]))
+            let right = s.two(flodd.effect.MUL, move p, move q)?
+            s.let_go(one.own)
+            s.let_go(b.own)
+            s.two(flodd.effect.SUB, move left, move right)?
+        }
+        _ => fail s.wrong("`$name` is not known here")
+    }
+}
+
+priv fn Shader.turned_round(mut s: Shader, g: Got, order: [u64]) -> Got {
+    let all: Vec<Ref> = []
+    for i in order { all.push(g.number(i)) }
+    s.build(g.ty, all, [])
+}
+
+priv fn Shader.length(mut s: Shader, move a: Got) -> Got fails { command.Refused } {
+    if a.ty.wide == 1 { return s.one(flodd.effect.ABS, move a)? }
+    let far = s.dot(lent(a), lent(a))?
+    s.let_go(a.own)
+    s.one(flodd.effect.SQRT, move far)?
+}
+
+// Variables and functions.
+
+/// A register for each column of a variable. What `g` has of its own becomes it.
+priv fn Shader.keep(mut s: Shader, name: str, ty: Type, move g: Got) {
+    let v = Variable { name: name.clone(), ty, at: [] }
+    for c in 0..ty.cols.to_u64() {
+        let r = g.at[c]
+        if r.from == .Register && r.part == 0 && g.own.contains(r.at) && s.wide[r.at] == ty.wide { v.at.push(r); continue }
+        let to = s.step(flodd.effect.SET, ty.wide, [r])
+        v.at.push(Ref { at: to })
+    }
+    let kept = v.at.map { r => r.at }
+    s.let_go(g.own.filter { r => !kept.contains(r) })
+    s.vars.push(v)
+}
+
+/// Ends the variables after the first `count`.
+priv fn Shader.forget(mut s: Shader, count: u64) {
+    while s.vars.len() > count {
+        if s.vars.try_pop() is .Some(v) { if v.own { s.let_go(v.at.map { r => r.at }) } }
+    }
+}
+
+priv fn Shader.store(mut s: Shader, to: Option<Home>, move g: Got) fails { command.Refused } {
+    let .Some(h) = to else { fail s.wrong("nothing can be stored there") }
+    let ty = s.vars[h.name].ty
+    if h.col >= 0 || h.any is .Some(_) { ty = Type { wide: ty.wide, whole: ty.whole } }
+    if !h.parts.is_empty() { ty = Type { wide: h.parts.len().to_u32(), whole: ty.whole } }
+    let g = s.fitted(ty, move g)?
+    if h.any is .Some(which) {
+        // Each place looks whether it is meant.
+        for k in 0..s.vars[h.name].at.len() {
+            let n = s.fixed_ref(k.to_f32())
+            let hit = s.step(flodd.effect.SAME, 1, [which, n])
+            s.steps.push(Step { op: flodd.effect.IF, reads: [Ref { at: hit }] })
+            s.let_go([hit])
+            s.store(.Some(Home { name: h.name, col: k.to_i32(), parts: h.parts.clone() }), lent(g))?
+            s.steps.push(Step { op: flodd.effect.END })
+        }
+        s.let_go(g.own)
+        return
+    }
+    let first = if h.col >= 0 { h.col.to_u64() } else { 0 }
+    for c in 0..ty.cols.to_u64() {
+        let home = s.vars[h.name].at[first + c]
+        let wide = s.wide[home.at]
+        let new = g.at[c]
+        if !h.parts.is_empty() {
+            let all: Vec<Ref> = []
+            for k in 0..wide { all.push(Ref { part: k, ..home }) }
+            for k in 0..h.parts.len() { all[h.parts[k].to_u64()] = g.number(k) }
+            if wide > 1 { let one = s.step(flodd.effect.BUILD, wide, move all); s.let_go([one]); new = Ref { at: one } }
+        }
+        if new != home { s.steps.push(Step { op: flodd.effect.SET, wide, to: home.at, reads: [new] }) }
+    }
+    s.let_go(g.own)
+}
+
+/// `g` as a value of this type. Only whole numbers become others by themselves.
+priv fn Shader.fitted(mut s: Shader, ty: Type, move g: Got) -> Got fails { command.Refused } {
+    if ty.list && g.ty.list && ty.wide == g.ty.wide && (ty.cols == g.ty.cols || ty.cols == 0) { return g }
+    if g.ty.cols != ty.cols || g.ty.wide != ty.wide { fail s.wrong("this has ${g.ty.cols * g.ty.wide} numbers, and ${ty.cols * ty.wide} are needed") }
+    s.whole(ty, move g)?
+}
+
+/// Whether the variable `name` changes between two places of the file.
+priv fn Shader.changes(s: Shader, name: str, from: u64, to: u64) -> bool {
+    for i in from..to {
+        if s.word(i) != name || i > 0 && s.word(i - 1) == "." { continue }
+        if i > 0 && (s.word(i - 1) == "++" || s.word(i - 1) == "--") { return true }
+        let k = i + 1
+        while k < to && (s.word(k) == "." || s.word(k) == "[") { k = if s.word(k) == "." { k + 2 } else { s.past(k) } }
+        if k < to && among(s.word(k), ["=", "+=", "-=", "*=", "/=", "%=", "++", "--"]) { return true }
+        // A function may change what it is given.
+        if k < to && (s.word(k) == "," || s.word(k) == ")") && s.functions.any({ f => f.takes.any({ t => t.2 }) }) { return true }
+    }
+    false
+}
+
+/// Puts the steps of a function in place of a call.
+priv fn Shader.call(mut s: Shader, f: u64, move args: Vec<Got>, from: u64) -> Got fails { command.Refused } {
+    let (name, gives, start, end) = (s.functions[f].name.clone(), s.functions[f].gives, s.functions[f].from, s.functions[f].to)
+    let takes = s.functions[f].takes.clone()
+    if takes.len() != args.len() { s.i = from; fail s.wrong("`$name` takes ${takes.len()} and gets ${args.len()}") }
+    if s.calls.contains(f) { s.i = from; fail s.wrong("`$name` calls itself, which no shader can") }
+    let outer = s.vars.len()
+    let own: Vec<Variable> = []
+    let homes: Vec<(Option<Home>, u64)> = []
+    let held: Vec<u64> = []
+    let k: u64 = 0
+    for a in move args {
+        let (word, ty, writes) = takes[k].clone()
+        if writes { homes.push((a.home.clone(), k)) }
+        let g = s.fitted(ty, move a)?
+        if writes || s.changes(word, start, end) {
+            // The names of the caller mean nothing here, and its registers must stay.
+            s.keep(word, ty, move g)
+            if s.vars.try_pop() is .Some(v) { own.push(v) }
+        } else {
+            for r in g.own { held.push(r) }
+            own.push(Variable { name: word, ty, at: g.at.clone(), own: false, fixed: true })
+        }
+        k += 1
+    }
+    // Inside, only what is outside of all functions can be seen.
+    let hidden: Vec<str> = []
+    let globals = std.num.min(s.shared() + 1, outer)
+    for v in globals..outer { hidden.push(s.vars[v].name.clone()); s.vars[v].name = " " }
+    for v in move own { s.vars.push(v) }
+    let back = s.i
+    let result = std.mem.replace(mut s.result, .None)
+    let place: Option<Got> = if gives == NOTHING { .None } else {
+        let g = Got { ty: gives }
+        for _ in 0..gives.cols { let r = s.room(gives.wide); g.at.push(Ref { at: r }); g.own.push(r) }
+        .Some(g)
+    }
+    s.result = if place is .Some(p) { .Some(lent(p)) } else { .None }
+    s.calls.push(f)
+    let returns: u64 = 0
+    for i in start..end { if s.word(i) == "return" { returns += 1 } }
+    // One `return` at the end leaves nothing out.
+    let last = if end >= 2 { let i = end - 2; while i > start && s.word(i) != "return" && s.word(i) != "}" { i -= 1 }; s.word(i) == "return" } else { false }
+    let early = s.calls.len() == 1 && s.t.any({ one => one.text == "discard" }) || returns > 1 || returns == 1 && !last
+    let outside = s.early
+    s.early = early
+    if early { s.begin(.Call) }
+    s.i = start
+    s.block()?
+    if early { s.finish() }
+    s.early = outside
+    let _ = s.calls.try_pop()
+    s.result = result
+    let changed: Vec<(Option<Home>, Got)> = []
+    for h in homes { changed.push((h.0.clone(), Got { ty: s.vars[outer + h.1].ty, at: s.vars[outer + h.1].at.clone() })) }
+    for v in globals..outer { s.vars[v].name = hidden[v - globals].clone() }
+    s.i = back
+    for c in move changed { s.store(c.0, move c.1)? }
+    s.forget(outer)
+    s.let_go(held)
+    place ?? Got { ty: NOTHING }
+}
+
+/// How many variables lie outside of all functions.
+priv fn Shader.shared(s: Shader) -> u64 { for i in 0..s.vars.len() { if s.vars[i].name == ":" { return i } }; s.vars.len() }
+
+// Ways through the steps.
+
+priv fn Shader.begin(mut s: Shader, bound: Bound) { s.blocks.push(Block { bound, start: s.steps.len() }) }
+
+/// Goes to the end of the block `k`. The shader has a way only to the end of the innermost one, so others look at a flag.
+priv fn Shader.leave(mut s: Shader, k: u64) {
+    let top = s.blocks.len() - 1
+    for i in k..top + 1 { s.blocks[i].used = true }
+    if k < top {
+        // A register that nothing in the block has used yet, as the flag is cleared before it.
+        s.wide.push(1)
+        let flag = s.blocks[k].flag ?? s.wide.len() - 1
+        s.blocks[k].flag = .Some(flag)
+        let one = s.fixed_ref(1.0)
+        s.steps.push(Step { op: flodd.effect.SET, wide: 1, to: flag, reads: [one] })
+        for i in k + 1..top + 1 { if !s.blocks[i].passes.contains(flag) { s.blocks[i].passes.push(flag) } }
+    }
+    s.steps.push(Step { op: flodd.effect.BREAK })
+}
+
+/// Closes a block that runs `count` times.
+priv fn Shader.finish(mut s: Shader, count: u32 = 1) {
+    let .Some(b) = s.blocks.try_pop() else { return }
+    if b.used || b.bound == .Loop {
+        s.steps.insert(b.start, Step { op: flodd.effect.LOOP, count }) ?? ()
+        s.steps.push(Step { op: flodd.effect.END })
+    }
+    if b.flag is .Some(flag) {
+        let none = s.fixed_ref(0.0)
+        s.steps.insert(b.start, Step { op: flodd.effect.SET, wide: 1, to: flag, reads: [none] }) ?? ()
+        s.let_go([flag])
+    }
+    for flag in b.passes {
+        s.steps.push(Step { op: flodd.effect.IF, reads: [Ref { at: flag }] })
+        s.steps.push(Step { op: flodd.effect.BREAK })
+        s.steps.push(Step { op: flodd.effect.END })
+    }
+}
+
+/// `{ .. }`
+priv fn Shader.block(mut s: Shader) fails { command.Refused } {
+    s.want("{")?
+    let count = s.vars.len()
+    while !s.take("}") { if s.i >= s.t.len() { fail s.wrong("a `}` is missing") }; s.statement()? }
+    s.forget(count)
+}
+
+priv fn Shader.statement(mut s: Shader) fails { command.Refused } {
+    if s.sees("{") { s.block()?; return }
+    if s.take(";") { return }
+    if s.take("if") { s.branch()?; return }
+    if s.take("for") { s.turns()?; return }
+    if s.take("while") {
+        let at = s.i
+        let end = s.past(at)
+        s.begin(.Loop)
+        s.stop_unless()?
+        s.i = end
+        s.round()?
+        s.finish(MOST_TURNS)
+        return
+    }
+    if s.take("return") {
+        if !s.sees(";") {
+            let g = s.all()?
+            let .Some(to) = std.mem.replace(mut s.result, .None) else { fail s.wrong("this function gives nothing back") }
+            let g = s.fitted(to.ty, move g)?
+            for c in 0..to.at.len() { s.steps.push(Step { op: flodd.effect.SET, wide: to.ty.wide, to: to.at[c].at, reads: [g.at[c]] }) }
+            s.let_go(g.own)
+            s.result = .Some(to)
+        }
+        s.want(";")?
+        if !s.early { return }
+        let k = s.blocks.len()
+        while k > 0 { if s.blocks[k - 1].bound == .Call { s.leave(k - 1); return }; k -= 1 }
+        return
+    }
+    if s.sees("break") || s.sees("continue") {
+        let want: Bound = if s.next() == "break" { .Loop } else { .Round }
+        s.want(";")?
+        let k = s.blocks.len()
+        while k > 0 { if s.blocks[k - 1].bound == want { s.leave(k - 1); return }; k -= 1 }
+        fail s.wrong("there is no loop to leave")
+    }
+    if s.take("discard") {
+        // Nothing is drawn here, and the whole effect ends.
+        let none = s.fixed_ref(0.0)
+        s.steps.push(Step { op: flodd.effect.SET, wide: 4, to: s.out, reads: [none] })
+        s.want(";")?
+        s.leave(0)
+        return
+    }
+    if s.is_type() && !(s.i + 1 < s.t.len() && s.word(s.i + 1) == "(") { s.declare()?; return }
+    s.assign()?
+    s.want(";")?
+}
+
+/// `float a = 1.0, b;`
+priv fn Shader.declare(mut s: Shader) fails { command.Refused } {
+    let still = s.sees("const")
+    let ty = s.kind()?
+    while true {
+        let name = s.next()
+        let ty = s.list_of(ty)?
+        let g = if s.take("=") { let v = s.all()?; s.fitted(ty, move v)? } else {
+            let none = s.fixed_ref(0.0)
+            Got { ty, at: Vec.filled(ty.cols.to_u64(), none) }
+        }
+        let ty = Type { cols: g.ty.cols, ..ty }
+        let plain = g.at.all({ r => r.from == .Fixed })
+        // What is known and never changes needs no register.
+        if plain && (still || !s.calls.is_empty() && !s.changes(name, s.i, s.t.len())) { s.vars.push(Variable { name, ty, at: g.at.clone(), own: false, fixed: true }) } else { s.keep(name, ty, move g) }
+        if !s.take(",") { break }
+    }
+    s.want(";")?
+}
+
+/// Something whose value nobody wants, such as an assignment.
+priv fn Shader.assign(mut s: Shader) fails { command.Refused } { let g = s.all()?; s.let_go(g.own) }
+
+priv fn Shader.skip(mut s: Shader) {
+    // One statement without its steps.
+    if s.sees("{") { s.i = s.past(s.i); return }
+    if s.sees("if") || s.sees("for") || s.sees("while") {
+        let choice = s.next() == "if"
+        s.i = s.past(s.i)
+        s.skip()
+        if choice && s.take("else") { s.skip() }
+        return
+    }
+    while s.i < s.t.len() && !s.sees(";") { s.i = if s.sees("(") || s.sees("{") { s.past(s.i) } else { s.i + 1 } }
+    s.i += 1
+}
+
+priv fn Shader.branch(mut s: Shader) fails { command.Refused } {
+    s.want("(")?
+    let c = s.all()?
+    s.want(")")?
+    if s.known(c) is .Some(v) {
+        if v != 0.0 { s.inner()? } else { s.skip() }
+        if s.take("else") { if v != 0.0 { s.skip() } else { s.inner()? } }
+        return
+    }
+    s.steps.push(Step { op: flodd.effect.IF, reads: [c.at[0]] })
+    s.let_go(c.own)
+    s.inner()?
+    if s.take("else") { s.steps.push(Step { op: flodd.effect.ELSE }); s.inner()? }
+    s.steps.push(Step { op: flodd.effect.END })
+}
+
+/// A statement whose variables end with it.
+priv fn Shader.inner(mut s: Shader) fails { command.Refused } {
+    let count = s.vars.len()
+    s.statement()?
+    s.forget(count)
+}
+
+/// Loops end after so many turns, also those that would never.
+priv const MOST_TURNS: u32 = 1000
+
+/// `(condition)`, which ends the loop when it does not hold.
+priv fn Shader.stop_unless(mut s: Shader) fails { command.Refused } {
+    s.want("(")?
+    let c = s.all()?
+    s.want(")")?
+    s.ends_without(move c)?
+}
+
+priv fn Shader.ends_without(mut s: Shader, move c: Got) fails { command.Refused } {
+    if s.known(c) is .Some(v) && v != 0.0 { return }
+    let over = s.not(move c)?
+    s.steps.push(Step { op: flodd.effect.IF, reads: [over.at[0]] })
+    s.let_go(over.own)
+    s.leave(s.blocks.len() - 1)
+    s.steps.push(Step { op: flodd.effect.END })
+}
+
+/// The body of a loop. A `continue` goes to its end, where a `for` still has something to do.
+priv fn Shader.round(mut s: Shader) fails { command.Refused } {
+    let from = s.i
+    s.skip()
+    let to = s.i
+    s.i = from
+    let goes_on = for i in from..to { if s.word(i) == "continue" { break true } } else { false }
+    if goes_on { s.begin(.Round) }
+    s.inner()?
+    if goes_on { s.finish() }
+}
+
+priv fn Shader.turns(mut s: Shader) fails { command.Refused } {
+    let count = s.vars.len()
+    let open = s.i
+    let after = s.past(open)
+    s.want("(")?
+    if s.is_type() { s.declare()? } else { if !s.sees(";") { s.assign()? }; s.want(";")? }
+    let check = s.i
+    while s.i < s.t.len() && !s.sees(";") { s.i = if s.sees("(") { s.past(s.i) } else { s.i + 1 } }
+    s.want(";")?
+    let step = s.i
+    s.i = after
+    s.skip()
+    let end = s.i
+    let turns = s.count_turns(open, check, step, after, end)
+    s.begin(.Loop)
+    if turns is .None && s.word(check) != ";" { s.i = check; let c = s.all()?; s.ends_without(move c)? }
+    s.i = after
+    s.round()?
+    if s.word(step) != ")" {
+        s.i = step
+        while true { s.assign()?; if !s.take(",") { break } }
+    }
+    s.i = end
+    s.finish(turns ?? MOST_TURNS)
+    s.forget(count)
+}
+
+/// A number that the file has at this place, or a name for one.
+priv fn Shader.plain_number(s: Shader, i: u64) -> Option<f32> {
+    if i < s.t.len() && s.t[i].sort is .Number { return .Some((std.num.parse_f64(s.word(i)) ?? 0.0).to_f32()) }
+    for v in s.vars { if v.name == s.word(i) && v.fixed && v.at.len() == 1 && v.at[0].from == .Fixed { return .Some(s.fixed[v.at[0].at]) } }
+    .None
+}
+
+/// How often `for (int i = 0; i < 5; i++)` runs, when the file says so in this plain way and nothing else changes `i`.
+priv fn Shader.count_turns(s: Shader, open: u64, check: u64, step: u64, body: u64, end: u64) -> Option<u32> {
+    if check != open + 6 || step != check + 4 { return .None }
+    let name = s.word(open + 2)
+    if s.word(open + 3) != "=" || s.word(check) != name || s.changes(name, body, end) { return .None }
+    let .Some(from) = s.plain_number(open + 4) else { return .None }
+    let .Some(to) = s.plain_number(check + 2) else { return .None }
+    let by: f32 = if s.word(step) == "++" && s.word(step + 1) == name || s.word(step) == name && s.word(step + 1) == "++" && s.word(step + 2) == ")" { 1.0 } else if s.word(step) == name && s.word(step + 1) == "+=" && s.word(step + 3) == ")" { s.plain_number(step + 2) ?? 0.0 } else { 0.0 }
+    let same = s.word(check + 1) == "<="
+    if by <= 0.0 || !same && s.word(check + 1) != "<" { return .None }
+    let n: u32 = 0
+    let v = from
+    while n < MOST_TURNS && (v < to || same && v == to) { v += by; n += 1 }
+    .Some(n)
+}
+
+// The whole file.
+
+fn read_shader(file: str, text: str) -> (Shader, flodd.effect.Code) fails { command.Refused } {
+    let s = Shader { file: file.clone() }
+    s.lines(text)?
+    s.i = 0
+    // The older way, which needs no line for it.
+    if text.contains("gl_FragColor") {
+        let none = s.fixed_ref(0.0)
+        let to = s.step(flodd.effect.SET, 4, [none])
+        s.vars.push(Variable { name: "gl_FragColor", ty: Type { wide: 4 }, at: [Ref { at: to }] })
+        s.out = to
+    }
+    while s.i < s.t.len() {
+        if s.take(";") { continue }
+        if s.take("precision") { while !s.take(";") { s.i += 1; if s.i > s.t.len() { break } }; continue }
+        if s.take("layout") { s.i = s.past(s.i); continue }
+        if s.sees("struct") { fail s.wrong("`struct` is not known here") }
+        if s.take("uniform") { s.uniform()?; continue }
+        if s.sees("out") {
+            s.i += 1
+            let ty = s.kind()?
+            let name = s.next()
+            if ty.wide != 4 { fail s.wrong("the colour `$name` needs four numbers") }
+            let none = s.fixed_ref(0.0)
+            let to = s.step(flodd.effect.SET, 4, [none])
+            s.vars.push(Variable { name, ty, at: [Ref { at: to }] })
+            s.out = to
+            continue
+        }
+        if s.i + 2 >= s.t.len() { fail s.wrong("this is no shader") }
+        // A function, or a variable of all of them.
+        let from = s.i
+        let ty = s.kind()?
+        let name = s.next()
+        if !s.sees("(") { s.i = from; s.declare()?; continue }
+        let f = Function { name, gives: ty, from: 0, to: 0 }
+        s.i += 1
+        while !s.take(")") {
+            if s.take(",") { continue }
+            if s.take("void") { continue }
+            let writes = s.sees("out") || s.sees("inout")
+            if writes { s.i += 1 }
+            let ty = s.kind()?
+            let word = if s.sees(",") || s.sees(")") { "" } else { s.next() }
+            ty = s.list_of(ty)?
+            f.takes.push((word, ty, writes))
+        }
+        // Said before it is written.
+        if s.take(";") { continue }
+        f.from = s.i
+        f.to = s.past(s.i)
+        s.i = f.to
+        s.functions.push(f)
+    }
+    if s.out == 0 { fail command.Refused { why: "$file: `out vec4 fragColor;` is missing, which takes the colour" } }
+    let .Some(main) = s.functions.find_index { f => f.name == "main" } else { fail command.Refused { why: "$file: `void main()` is missing" } }
+    // Ends what all functions see.
+    s.vars.push(Variable { name: ":", ty: NOTHING, at: [], own: false })
+    let _ = s.call(main, [], s.functions[main].from)?
+    s.drop_unread()
+    let code = flodd.effect.Code { wide: s.wide.clone(), fixed: s.fixed.clone(), inputs: s.inputs.len().to_u32(), out: s.out.to_u32() }
+    for one in s.steps {
+        code.steps.push(one.op | (if one.op < flodd.effect.LOOP || one.op > flodd.effect.END { one.wide << 8 } else { 0 }))
+        if one.op == flodd.effect.LOOP { code.steps.push(one.count) } else if one.op == flodd.effect.SET || one.op == flodd.effect.BUILD || one.op > flodd.effect.END { code.steps.push(one.to.to_u32()) }
+        if one.op == flodd.effect.DOT { code.steps.push(one.count) }
+        for r in one.reads {
+            let first = match r.from { .Register => 0, .Fixed => s.wide.len(), .Input => s.wide.len() + s.fixed.len() }
+            code.steps.push((first + r.at).to_u32() << 2 | r.part)
+        }
+    }
+    (move s, move code)
+}
+
+/// Takes out steps whose result nobody reads: up to the next step that fills their register, there is no other way to it.
+priv fn Shader.drop_unread(mut s: Shader) {
+    let read: Vec<bool> = Vec.filled(s.wide.len(), false)
+    // A `SET` changes what is there, so it does not end the search.
+    let k = s.steps.len()
+    let kept: Vec<Step> = []
+    while k > 0 {
+        k -= 1
+        let one = s.steps[k].clone()
+        let fills = one.op == flodd.effect.BUILD || one.op > flodd.effect.END
+        if fills && !read[one.to] { continue }
+        if fills { read[one.to] = false }
+        for r in one.reads { if r.from == .Register { read[r.at] = true } }
+        kept.push(one)
+    }
+    kept.reverse()
+    s.steps = move kept
+}
+
+/// `uniform vec2 uSize;` An input for each number, but for the size, which Flodd knows.
+priv fn Shader.uniform(mut s: Shader) fails { command.Refused } {
+    let one = s.kind()?
+    while true {
+        let name = s.next()
+        s.input(name, s.list_of(one)?)
+        if !s.take(",") { break }
+    }
+    s.want(";")?
+}
+
+priv fn Shader.input(mut s: Shader, name: str, ty: Type) {
+    let plain = name.lower().replace("_", "")
+    if ty.cols == 1 && ty.wide == 2 && among(plain, ["size", "usize", "resolution", "uresolution", "iresolution"]) {
+        s.vars.push(Variable { name: name.clone(), ty, at: [Ref { at: flodd.effect.SIZE.to_u64() }], own: false, fixed: true })
+        return
+    }
+    let all: Vec<Ref> = []
+    for k in 0..(ty.cols * ty.wide).to_u64() {
+        all.push(Ref { from: .Input, at: s.inputs.len() })
+        s.inputs.push(if ty.cols * ty.wide == 1 { name.clone() } else if ty.cols == 1 && !ty.list { "$name.${"xyzw"[k..k + 1]}" } else { "$name[$k]" })
+    }
+    let g = s.build(ty, all, [])
+    s.vars.push(Variable { name: name.clone(), ty, at: g.at.clone(), own: false, fixed: true })
+}
+
+fn write(o: command.Options) needs { std.sys.Fs, std.sys.Stdio } fails { command.Refused, std.sys.IoError } {
+    let (file, name, stem) = command.file_to_write(o, "effect FILE.frag", [".frag", ".glsl"])?
+    let (s, code) = read_shader(file, command.read_text(file)?)?
+    let data = code.pack()
+    let list = if s.inputs.is_empty() { "It has no inputs." } else { "Its inputs: ${std.text.join(s.inputs, ", ")}." }
+    let to = command.write_code(stem, file, "effect", "/// Made by `flodd effect $name`. $list", "Effect { id: ${flodd.fingerprint(data)}, code: \"$data\" }")?
+    let given = s.inputs.map { n => if n == "uTime" || n == "time" || n == "iTime" { "ui.seconds(true)" } else { "0.5" } }
+    let hints = ""
+    for one in s.hints { hints = "$hints\n$one" }
+    std.sys.Stdio.write_out("$to: ${data.len() / 1000 + 1} KB. $list Show it with `ui.effect(${stem.upper()}, [${std.text.join(given, ", ")}], flodd.Style { w: .Fill, h: .Px(200.0) })`.$hints\n")?
+}

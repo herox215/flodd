@@ -1,0 +1,437 @@
+/// Reads a Lottie file, https://lottie.github.io/lottie-spec/, into the cells that `lottie_scene.blood` draws. `flodd lottie` does this once
+/// when an app is made. An app has this code only when it calls [[read_lottie]] itself, for a file from the internet.
+namespace flodd
+
+/// Reads a Lottie animation in JSON. `.None` when it is something else.
+pub fn read_lottie(text: str) -> Option<Lottie> { match move try lottie_cells(text) { .Ok(r) => .Some(Lottie.pack(r.film)), .Err(_) => .None } }
+
+/// What a file has, and the names of what is left out.
+pub struct LottieFile { priv film: Cel, left: Vec<str> }
+
+pub fn LottieFile.pack(f: LottieFile) -> Lottie { Lottie.pack(f.film) }
+
+/// The file is no Lottie animation.
+@derive(Copy, Eq, Show) pub enum BadLottie { NoJson, NoLayers }
+
+priv fn num(j: std.json.Value, key: str, other: f32) -> f32 { if j.get_view(key) is .Some(v) { first_num(v, other) } else { other } }
+
+/// A number, also as the first of a list, and 1 for `true`.
+priv fn first_num(v: std.json.Value, other: f32) -> f32 {
+    if v.as_f64() is .Some(n) { return n.to_f32() }
+    if v.as_bool() is .Some(b) { return if b { 1.0 } else { 0.0 } }
+    if v.at_view(0) is .Some(first) { first_num(first, other) } else { other }
+}
+
+priv fn word_in(j: std.json.Value, key: str) -> str { if j.get_view(key) is .Some(v) { v.as_str() ?? "" } else { "" } }
+
+priv fn numbers(v: std.json.Value) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if v.is_array() { for i in 0..v.len() { if v.at_view(i) is .Some(n) { out.push(first_num(n, 0.0)) } } } else if v.as_f64() is .Some(n) { out.push(n.to_f32()) }
+    out
+}
+
+priv struct LottieReading {
+    left: Vec<str> = []
+    /// The ids of scenes, in the order in which the film has them after the main one.
+    scenes: Vec<str> = []
+    /// Files from before 2016 have colours from 0 to 255.
+    bytes: bool = false
+    /// The bends of letters are places of their own in files from before 2017.
+    placed: bool = false
+    letters: bool = false
+}
+
+priv fn LottieReading.miss(mut r: LottieReading, what: str) { if !r.left.contains(what) { r.left.push(what.clone()) } }
+
+pub fn lottie_cells(text: str) -> LottieFile fails { BadLottie } {
+    let j = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => fail BadLottie.NoJson }
+    let .Some(layers) = j.get_view("layers") else { fail BadLottie.NoLayers }
+    let r = LottieReading { bytes: is_before(word_in(j, "v"), 4, 1, 9), placed: is_before(word_in(j, "v"), 4, 7, 99) }
+    let film = Cel { kind: FILM, nums: [num(j, "w", 100.0), num(j, "h", 100.0), num(j, "fr", 30.0), num(j, "ip", 0.0), num(j, "op", 0.0)] }
+    if j.get_view("assets") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(a) && a.get_view("layers") is .Some(_) { r.scenes.push(word_in(a, "id")) } } }
+    film.kids.push(r.scene(j, layers))
+    if j.get_view("assets") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(a) && a.get_view("layers") is .Some(own) { film.kids.push(r.scene(j, own)) } } }
+    LottieFile { film, left: r.left }
+}
+
+/// Compares versions such as 5.7.1.
+priv fn is_before(v: str, a: u64, b: u64, c: u64) -> bool {
+    let n: Vec<u64> = []
+    for part in v.split(".") { n.push(part.parse_u64() ?? 0) }
+    while n.len() < 3 { n.push(0) }
+    !v.is_empty() && (n[0] < a || (n[0] == a && (n[1] < b || (n[1] == b && n[2] < c))))
+}
+
+priv fn LottieReading.scene(mut r: LottieReading, j: std.json.Value, layers: std.json.Value) -> Cel {
+    let out = Cel { kind: SCENE }
+    let ids: Vec<f32> = []
+    for i in 0..layers.len() { if layers.at_view(i) is .Some(l) { ids.push(num(l, "ind", -1.0)) } }
+    for i in 0..layers.len() { if layers.at_view(i) is .Some(l) { out.kids.push(r.layer(j, l, i, ids)) } }
+    // Whatever cuts another layer is seen only there.
+    for i in 0..out.kids.len() {
+        let by = out.kids[i].num(LAYER_MATTE)
+        if out.kids[i].num(LAYER_CUT) > 0.0 && by >= 0.0 && by.to_u64() < out.kids.len() { out.kids[by.to_u64()].nums[LAYER_HIDDEN] = 1.0 }
+    }
+    out
+}
+
+priv fn place_of(ids: [f32], id: f32) -> f32 {
+    for i in 0..ids.len() { if ids[i] == id && id >= 0.0 { return i.to_f32() } }
+    -1.0
+}
+
+priv fn LottieReading.layer(mut r: LottieReading, j: std.json.Value, l: std.json.Value, at: u64, ids: [f32]) -> Cel {
+    let kind = num(l, "ty", -1.0).to_i32()
+    let c = Cel { kind: LAYER }
+    let cut = num(l, "tt", 0.0)
+    let matte = if cut <= 0.0 { -1.0 } else if l.get_view("tp") is .Some(_) { place_of(ids, num(l, "tp", -1.0)) } else { at.to_f32() - 1.0 }
+    // What the numbers of Lottie mean: opaque, clear, bright, dark.
+    let scene: f32 = -1.0
+    if kind == 0 { for i in 0..r.scenes.len() { if r.scenes[i] == word_in(l, "refId") { scene = (i + 1).to_f32() } } }
+    let hidden = num(l, "hd", 0.0) == 1.0 || num(l, "td", 0.0) > 0.0 || kind == 3
+    let ks = l.get_view("ks")
+    c.nums = [
+        num(l, "ip", 0.0), std.f32.ceil(num(l, "op", 0.0) * 100.0) / 100.0, num(l, "st", 0.0), num(l, "sr", 1.0), place_of(ids, num(l, "parent", -1.0)), matte, cut, num(l, "bm", 0.0)
+        if hidden { 1.0 } else { 0.0 }, num(l, "ao", 0.0), scene, num(l, "w", 0.0), num(l, "h", 0.0), 0.0
+    ]
+    if ks is .Some(p) { r.pose(p, mut c.tracks) } else { for _ in 0..8 { c.tracks.push(Track { }) } }
+    // The frame that it shows of its scene is given in seconds.
+    if l.get_view("tm") is .Some(tm) && kind == 0 { c.tracks.push(r.track(tm, num(j, "fr", 30.0))) }
+    if l.get_view("masksProperties") is .Some(all) {
+        for i in 0..all.len() {
+            let .Some(m) = all.at_view(i) else { continue }
+            let how: f32 = match word_in(m, "mode") { "a" => 1.0, "s" => 2.0, "i" => 3.0, "l" => 4.0, "d" => 5.0, "f" => 6.0, _ => 0.0 }
+            if how == 0.0 { continue }
+            if m.get_view("x") is .Some(x) && r.track(x, 1.0).num(0.0, 0.0) != 0.0 { r.miss("masks that grow or shrink") }
+            let one = Cel { kind: MASK, nums: [how, num(m, "inv", 0.0)] }
+            if m.get_view("pt") is .Some(pt) { let (k, _) = r.path(pt); one.tracks.push(move k) } else { one.tracks.push(Track { }) }
+            one.tracks.push(r.track_of(m, "o", 0.01))
+            c.kids.push(one)
+            c.nums[LAYER_MASKS] += 1.0
+        }
+    }
+    if l.get_view("ef") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(e) && num(e, "ty", 5.0) != 5.0 && num(e, "en", 1.0) != 0.0 { r.miss("effects of After Effects such as blur") } } }
+    if l.get_view("sy") is .Some(_) { r.miss("layer styles") }
+    if num(l, "ddd", 0.0) != 0.0 { r.miss("three dimensions") }
+    match kind {
+        0 | 3 => {}
+        1 => {
+            let (w, h) = (num(l, "sw", 0.0), num(l, "sh", 0.0))
+            c.kids.push(Cel { kind: BLOCKY, nums: [0.0], tracks: [still([w * 0.5, h * 0.5]), still([w, h]), Track { }] })
+            c.kids.push(plain_ink(hex(word_in(l, "sc")), Track { }))
+        }
+        4 => if l.get_view("shapes") is .Some(all) { r.shapes(all, mut c.kids) }
+        5 => r.words(j, l, mut c.kids)
+        2 => r.miss("pictures")
+        _ => r.miss("sounds, videos and cameras")
+    }
+    c
+}
+
+/// `#rrggbb`.
+priv fn hex(text: str) -> Track {
+    let v: u32 = 0
+    for b in std.bytes.of_str(text) {
+        let low = b | 32
+        if b >= '0' && b <= '9' { v = v << 4 | (b - '0').to_u32() } else if low >= 'a' && low <= 'f' { v = v << 4 | (low - 'a').to_u32() + 10 }
+    }
+    Track { fine: 255.0, ..still([(v >> 16 & 255).to_f32() / 255.0, (v >> 8 & 255).to_f32() / 255.0, (v & 255).to_f32() / 255.0]) }
+}
+
+priv fn still(vals: [f32]) -> Track { Track { wide: vals.len(), times: [0.0], vals: vals.to_vec() } }
+
+priv fn plain_ink(move color: Track, move alpha: Track) -> Cel { Cel { kind: INK, nums: [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0], tracks: [color, alpha, Track { }, Track { }, Track { }, Track { }] } }
+
+/// The eight values of `pose_of`.
+priv fn LottieReading.pose(mut r: LottieReading, p: std.json.Value, mut out: Vec<Track>) {
+    out.push(r.track_of(p, "a", 1.0))
+    // Across and down may go their own ways.
+    if p.get_view("p") is .Some(at) && (num(at, "s", 0.0) == 1.0 || at.get_view("y") is .Some(_)) {
+        let x = r.track_of(at, "x", 1.0)
+        let wide: Vec<f32> = []
+        for v in x.vals { wide.push(v); wide.push(0.0) }
+        out.push(Track { wide: if x.wide > 0 { 2 } else { 0 }, vals: wide, ways: [], ..x })
+        let y = r.track_of(at, "y", 1.0)
+        out.push(if y.wide > 0 { y } else { still([0.0]) })
+    } else {
+        out.push(r.track_of(p, "p", 1.0))
+        out.push(Track { })
+    }
+    out.push(Track { fine: 1000.0, ..r.track_of(p, "s", 0.01) })
+    out.push(if p.get_view("r") is .Some(_) { r.track_of(p, "r", 1.0) } else { r.track_of(p, "rz", 1.0) })
+    out.push(r.track_of(p, "o", 0.01))
+    out.push(r.track_of(p, "sk", 1.0))
+    out.push(r.track_of(p, "sa", 1.0))
+}
+
+/// The value `key` of `j`, each number times `by`. Without a track the drawing has its own idea of what is usual.
+priv fn LottieReading.track_of(mut r: LottieReading, j: std.json.Value, key: str, by: f32) -> Track { if j.get_view(key) is .Some(v) { r.track(v, by) } else { Track { } } }
+
+priv fn LottieReading.track(mut r: LottieReading, v: std.json.Value, by: f32) -> Track {
+    if v.get_view("x") is .Some(x) && x.is_str() { r.miss("expressions, which are small programs") }
+    let k = Track { fine: if by < 1.0 { 1000.0 } else { 100.0 } }
+    let .Some(all) = v.get_view("k") else { return if v.is_object() { Track { } } else { Track { fine: k.fine, ..still(numbers(v).map { n => n * by }) } } }
+    let keyed = if all.at_view(0) is .Some(first) { first.is_object() && first.get_view("t") is .Some(_) } else { false }
+    if !keyed { return Track { fine: k.fine, ..still(numbers(all).map { n => n * by }) } }
+    for i in 0..all.len() {
+        let .Some(key) = all.at_view(i) else { continue }
+        // Older files have the end of each part beside its start, and only a time for the last one.
+        let vals: Vec<f32> = if key.get_view("s") is .Some(s) { numbers(s) } else if i > 0 && all.at_view(i - 1) is .Some(before) && before.get_view("e") is .Some(e) { numbers(e) } else { [] }
+        if vals.is_empty() { continue }
+        if k.wide == 0 { k.wide = vals.len() }
+        while vals.len() < k.wide { vals.push(0.0) }
+        for n in 0..k.wide { k.vals.push(vals[n] * by) }
+        k.key(key)
+    }
+    k.settle()
+    k
+}
+
+/// The time of a key and how it goes on from there.
+priv fn Track.key(mut k: Track, key: std.json.Value) {
+    k.times.push(num(key, "t", 0.0))
+    let hold = num(key, "h", 0.0) == 1.0
+    let (o, i) = (key.get_view("o"), key.get_view("i"))
+    for n in 0..k.wide {
+        if hold { for _ in 0..4 { k.eases.push(-1.0) }; continue }
+        for (side, other) in [(o, 0.0f32), (i, 1.0f32)] {
+            for axis in ["x", "y"] {
+                let v = if side is .Some(s) && s.get_view(axis) is .Some(list) { if list.at_view(std.num.min(n, list.len().saturating_sub(1))) is .Some(own) { first_num(own, other) } else { first_num(list, other) } } else { other }
+                // A time never runs backwards.
+                k.eases.push(if axis == "x" { clampf(v, 0.0, 1.0) } else { v })
+            }
+        }
+    }
+    let to = if key.get_view("to") is .Some(v) { numbers(v) } else { [] }
+    let ti = if key.get_view("ti") is .Some(v) { numbers(v) } else { [] }
+    for from in [to, ti] { for n in 0..2u64 { k.ways.push(if n < from.len() { from[n] } else { 0.0 }) } }
+}
+
+/// Leaves out what says nothing.
+priv fn Track.settle(mut k: Track) {
+    let same = true
+    for i in k.wide..k.vals.len() { if k.vals[i] != k.vals[i - k.wide] { same = false } }
+    let bent = for v in k.ways { if v != 0.0 { break true } } else { false }
+    if !bent { k.ways.clear() }
+    if same && !bent {
+        k.times.truncate(1)
+        k.vals.truncate(k.wide)
+        k.eases.clear()
+        return
+    }
+    let one = true
+    for i in 0..k.eases.len() { if k.eases[i] != k.eases[i / (k.wide * 4) * k.wide * 4 + i % 4] { one = false } }
+    k.each = !one
+    if one { let few: Vec<f32> = []; for i in 0..k.eases.len() { if i % (k.wide * 4) < 4 { few.push(k.eases[i]) } }; k.eases = move few }
+}
+
+/// A path and whether it is closed.
+priv fn LottieReading.path(mut r: LottieReading, v: std.json.Value) -> (Track, bool) {
+    if v.get_view("x") is .Some(x) && x.is_str() { r.miss("expressions, which are small programs") }
+    let k = Track { path: true }
+    let closed = false
+    let .Some(all) = v.get_view("k") else { return (k, false) }
+    let keyed = if all.at_view(0) is .Some(first) { first.get_view("t") is .Some(_) } else { false }
+    if !keyed {
+        let one = if all.at_view(0) is .Some(first) { first } else { all }
+        k.vals = corners_of(one, r.placed && r.letters, mut closed)
+        k.times = [0.0]
+        k.wide = k.vals.len()
+    } else {
+        for i in 0..all.len() {
+            let .Some(key) = all.at_view(i) else { continue }
+            let from: Option<view std.json.Value> = if key.get_view("s") is .Some(s) { s.at_view(0) } else if i > 0 && all.at_view(i - 1) is .Some(before) && before.get_view("e") is .Some(e) { e.at_view(0) } else { .None }
+            let .Some(own) = from else { continue }
+            let vals = corners_of(own, r.placed && r.letters, mut closed)
+            if k.wide == 0 { k.wide = vals.len() }
+            // A path with fewer corners has its last one more than once.
+            while vals.len() < k.wide { let n = vals.len(); vals.push(if n >= 6 && n % 6 < 2 { vals[n - 6] } else { 0.0 }) }
+            for n in 0..k.wide { k.vals.push(vals[n]) }
+            let times = Track { wide: 1 }
+            times.key(key)
+            k.times.push(times.times[0])
+            for e in times.eases { k.eases.push(e) }
+        }
+        let same = true
+        for i in k.wide..k.vals.len() { if k.vals[i] != k.vals[i - k.wide] { same = false } }
+        if same { k.times.truncate(1); k.vals.truncate(k.wide); k.eases.clear() }
+    }
+    if k.wide == 0 || k.vals.is_empty() { return (Track { }, closed) }
+    // As fine as its size asks for: two thousand steps from one side to the other.
+    let (low, high) = (k.vals[0], k.vals[0])
+    for i in 0..k.vals.len() { if i % 6 < 2 { low = std.f32.min(low, k.vals[i]); high = std.f32.max(high, k.vals[i]) } }
+    k.fine = std.f32.round(clampf(2500.0 / std.f32.max(high - low, 0.1), 5.0, 1000.0))
+    (k, closed)
+}
+
+priv fn corners_of(p: std.json.Value, placed: bool, mut closed: bool) -> Vec<f32> {
+    let out: Vec<f32> = []
+    closed = num(p, "c", 0.0) == 1.0
+    let .Some(v) = p.get_view("v") else { return out }
+    for i in 0..v.len() {
+        for key in ["v", "i", "o"] {
+            let xy: Vec<f32> = if p.get_view(key) is .Some(list) && list.at_view(i) is .Some(one) { numbers(one) } else { [] }
+            for n in 0..2u64 { out.push(if n < xy.len() { xy[n] - (if placed && key != "v" { out[i * 6 + n] } else { 0.0 }) } else { 0.0 }) }
+        }
+    }
+    out
+}
+
+priv fn LottieReading.shapes(mut r: LottieReading, all: std.json.Value, mut out: Vec<Cel>) {
+    for i in 0..all.len() {
+        let .Some(s) = all.at_view(i) else { continue }
+        if num(s, "hd", 0.0) == 1.0 { continue }
+        let back = if num(s, "d", 1.0) == 3.0 { 1.0 } else { 0.0 }
+        match word_in(s, "ty") {
+            "gr" => {
+                let c = Cel { kind: GROUP }
+                if s.get_view("it") is .Some(it) {
+                    r.shapes(it, mut c.kids)
+                    for k in 0..it.len() { if it.at_view(k) is .Some(tr) && word_in(tr, "ty") == "tr" { r.pose(tr, mut c.tracks); break } }
+                }
+                if c.tracks.is_empty() { for _ in 0..8 { c.tracks.push(Track { }) } }
+                out.push(c)
+            }
+            "sh" => if s.get_view("ks") is .Some(ks) { let (k, closed) = r.path(ks); closed = closed || num(s, "closed", 0.0) == 1.0; if k.wide > 0 { out.push(Cel { kind: PATH, nums: [if closed { 1.0 } else { 0.0 }], tracks: [k] }) } }
+            "rc" => out.push(Cel { kind: BLOCKY, nums: [back], tracks: [r.track_of(s, "p", 1.0), r.track_of(s, "s", 1.0), r.track_of(s, "r", 1.0)] })
+            "el" => out.push(Cel { kind: OVAL, nums: [back], tracks: [r.track_of(s, "p", 1.0), r.track_of(s, "s", 1.0)] })
+            "sr" => out.push(Cel {
+                kind: STAR, nums: [back, if num(s, "sy", 1.0) == 1.0 { 1.0 } else { 0.0 }]
+                tracks: [r.track_of(s, "p", 1.0), r.track_of(s, "pt", 1.0), r.track_of(s, "r", 1.0), r.track_of(s, "or", 1.0), r.track_of(s, "os", 0.01), r.track_of(s, "ir", 1.0), r.track_of(s, "is", 0.01)]
+            })
+            "fl" | "st" | "gf" | "gs" => { if num(s, "bm", 0.0) != 0.0 { r.miss("blend modes of single shapes") }; out.push(r.ink(s)) }
+            "tm" => out.push(Cel { kind: TRIM, nums: [if num(s, "m", 1.0) == 2.0 { 1.0 } else { 0.0 }], tracks: [r.track_of(s, "s", 0.01), r.track_of(s, "e", 0.01), r.track_of(s, "o", 1.0 / 360.0)] })
+            "rp" => {
+                let c = Cel { kind: COPIES, nums: [if num(s, "m", 1.0) == 2.0 { 0.0 } else { 1.0 }], tracks: [r.track_of(s, "c", 1.0), r.track_of(s, "o", 1.0)] }
+                if s.get_view("tr") is .Some(tr) {
+                    r.pose(tr, mut c.tracks)
+                    // Its opacity is that of the first copy here.
+                    c.tracks[7] = r.track_of(tr, "so", 0.01)
+                    c.tracks.push(r.track_of(tr, "eo", 0.01))
+                    out.push(c)
+                }
+            }
+            "rd" => out.push(Cel { kind: ROUNDED, tracks: [r.track_of(s, "r", 1.0)] })
+            "mm" => out.push(Cel { kind: JOINED, nums: [num(s, "mm", 1.0)] })
+            "tr" | "no" | "" => {}
+            "zz" | "pb" | "tw" | "op" => r.miss("shapes that are puckered, twisted, offset or zigzag")
+            _ => {}
+        }
+    }
+}
+
+priv fn LottieReading.ink(mut r: LottieReading, s: std.json.Value) -> Cel {
+    let c = plain_ink(Track { fine: 255.0, ..r.track_of(s, "c", 1.0) }, r.track_of(s, "o", 0.01))
+    let kind = word_in(s, "ty")
+    let large = for v in c.tracks[0].vals { if v > 1.0 { break true } } else { false }
+    if r.bytes && large { for v in mut c.tracks[0].vals { v /= 255.0 } }
+    if c.tracks[0].wide == 4 { c.tracks[0] = c.tracks[0].without_last() }
+    c.nums[INK_RULE] = num(s, "r", 1.0)
+    if kind == "gf" || kind == "gs" {
+        c.nums[INK_RUN] = num(s, "t", 1.0)
+        if s.get_view("g") is .Some(g) {
+            c.nums[INK_COLORS] = num(g, "p", 0.0)
+            c.tracks[0] = Track { fine: 500.0, ..r.track_of(g, "k", 1.0) }
+        }
+        c.tracks[3] = r.track_of(s, "s", 1.0)
+        c.tracks[4] = r.track_of(s, "e", 1.0)
+        if s.get_view("h") is .Some(h) && r.track(h, 1.0).num(0.0, 0.0) != 0.0 { r.miss("the highlight of round gradients") }
+    }
+    if kind == "st" || kind == "gs" {
+        c.nums[INK_PEN] = 1.0
+        c.nums[INK_ENDS] = num(s, "lc", 2.0)
+        c.nums[INK_CORNERS] = num(s, "lj", 2.0)
+        c.nums[INK_POINTED] = num(s, "ml", 4.0)
+        c.tracks[2] = r.track_of(s, "w", 1.0)
+        if s.get_view("d") is .Some(all) && all.is_array() {
+            for i in 0..all.len() {
+                let .Some(d) = all.at_view(i) else { continue }
+                let v = r.track_of(d, "v", 1.0)
+                if word_in(d, "n") == "o" { c.tracks[5] = v } else { c.tracks.push(v) }
+            }
+        }
+    }
+    c
+}
+
+/// The fourth number of a colour says nothing.
+priv fn Track.without_last(k: Track) -> Track {
+    let vals: Vec<f32> = []
+    for i in 0..k.vals.len() { if i % 4 < 3 { vals.push(k.vals[i]) } }
+    let eases: Vec<f32> = []
+    for i in 0..k.eases.len() { if !k.each || i % 16 < 12 { eases.push(k.eases[i]) } }
+    Track { wide: 3, vals, eases, ..k.clone() }
+}
+
+/// A text whose letters the file has as shapes.
+priv fn LottieReading.words(mut r: LottieReading, j: std.json.Value, l: std.json.Value, mut out: Vec<Cel>) {
+    let .Some(t) = l.get_view("t") else { return }
+    if t.get_view("a") is .Some(a) && a.len() > 0 { r.miss("letters that move on their own") }
+    let .Some(d) = t.get_view("d") else { return }
+    // Before 4.4.14 there was only one text.
+    let s = if d.get_view("k") is .Some(keys) {
+        if keys.len() > 1 { r.miss("texts that change") }
+        let .Some(first) = keys.at_view(0) else { return }
+        let .Some(own) = first.get_view("s") else { return }
+        own
+    } else { d }
+    let chars = j.get_view("chars")
+    if !(chars is .Some(_)) { r.miss("texts, unless they are saved as shapes (Glyphs in Bodymovin)"); return }
+    let (family, style) = font_of(j, word_in(s, "f"))
+    let size = num(s, "s", 10.0) * 0.01
+    let y = -num(s, "ls", 0.0)
+    if s.get_view("sz") is .Some(_) { r.miss("the box around a text") }
+    for line in word_in(s, "t").replace("\u{3}", "\r").split("\r") {
+        let x: f32 = 0.0
+        let row = Cel { kind: GROUP }
+        for c in line.chars() {
+            let letter = ""
+            std.text.push_char(mut letter, c)
+            let .Some(shape) = char_of(chars, letter, family, style) else { continue }
+            if shape.get_view("data") is .Some(data) && data.get_view("shapes") is .Some(shapes) {
+                let one = Cel { kind: GROUP, tracks: [Track { }, still([x, y]), Track { }, Track { fine: 1000.0, ..still([size, size]) }, Track { }, Track { }, Track { }, Track { }] }
+                r.letters = true
+                r.shapes(shapes, mut one.kids)
+                r.letters = false
+                row.kids.push(one)
+            }
+            x += num(shape, "w", 0.0) * size + num(s, "tr", 0.0) * size * 0.1
+        }
+        let by = match num(s, "j", 0.0).to_u32() { 1 => x, 2 => x * 0.5, _ => 0.0 }
+        row.tracks = [still([by, 0.0]), Track { }, Track { }, Track { }, Track { }, Track { }, Track { }, Track { }]
+        // What comes first is on top.
+        let over = num(s, "of", 0.0) == 1.0
+        if !over && s.get_view("fc") is .Some(fc) { row.kids.push(plain_ink(text_color(fc), Track { })) }
+        if s.get_view("sc") is .Some(sc) && num(s, "sw", 0.0) > 0.0 {
+            let edge = plain_ink(text_color(sc), Track { })
+            edge.nums = [1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 4.0]
+            edge.tracks[2] = still([num(s, "sw", 0.0)])
+            row.kids.push(edge)
+        }
+        if over && s.get_view("fc") is .Some(fc) { row.kids.push(plain_ink(text_color(fc), Track { })) }
+        out.push(row)
+        y += num(s, "lh", 0.0)
+    }
+}
+
+priv fn text_color(v: std.json.Value) -> Track { let c = numbers(v); while c.len() < 3 { c.push(0.0) }; c.truncate(3); Track { fine: 255.0, ..still(c) } }
+
+/// The family and the style of a font by its name.
+priv fn font_of(j: std.json.Value, name: str) -> (str, str) {
+    if j.get_view("fonts") is .Some(f) && f.get_view("list") is .Some(all) {
+        for i in 0..all.len() { if all.at_view(i) is .Some(one) && word_in(one, "fName") == name { return (word_in(one, "fFamily"), word_in(one, "fStyle")) } }
+    }
+    ("", "")
+}
+
+priv fn char_of(chars: Option<view std.json.Value>, letter: str, family: str, style: str) -> Option<view std.json.Value> {
+    let .Some(all) = chars else { return .None }
+    let found: Option<view std.json.Value> = .None
+    for i in 0..all.len() {
+        let .Some(c) = all.at_view(i) else { continue }
+        if word_in(c, "ch") != letter { continue }
+        if word_in(c, "fFamily") == family && word_in(c, "style") == style { return .Some(c) }
+        if found is .None { found = .Some(c) }
+    }
+    found
+}

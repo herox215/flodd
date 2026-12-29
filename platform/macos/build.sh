@@ -33,6 +33,7 @@ case " $uses " in *" all "*|*" prove "*) c+=(-DPROVES); more+=("$here/prove.m" -
 case " $uses " in *" all "*|*" enter "*) c+=(-DENTERS); more+=("$here/enter.m" -framework AuthenticationServices -framework Security) ;; esac
 case " $uses " in *" all "*|*" stream "*) c+=(-DSTREAMS) ;; esac
 case " $uses " in *" all "*|*" space "*) c+=(-DSPACE) ;; esac
+case " $uses " in *" all "*|*" effect "*) c+=(-DEFFECT) ;; esac
 case " $uses " in *" all "*|*" looks "*) c+=(-DLOOKS) ;; esac
 case " $uses " in *" all "*|*" behind "*) c+=(-DBEHIND) ;; esac
 case " $uses " in *" all "*|*" talk "*) case " $uses " in *" all "*|*" view "*) c+=(-DTALKS) ;; esac ;; esac

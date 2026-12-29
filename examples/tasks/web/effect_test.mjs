@@ -1,0 +1,42 @@
+// Compares the effect of the built example as the graphics chip draws it with that of the core, and the animation in front of it.
+//   examples/tasks/web/build.sh effects && NODE_PATH=$(npm root -g) node examples/tasks/web/effect_test.mjs [PICTURE.png]
+import assert from "node:assert/strict"
+import { pagesOf } from "./chip_pages.mjs"
+
+const { open, go, press, apart, close } = await pagesOf("effects")
+
+try {
+  const [core, chip] = await Promise.all([open("#cpu"), open("")])
+  assert.ok(!await core.evaluate(() => window.chip) && await chip.evaluate(() => window.chip.getError() === 0))
+  // The glow moves on its own.
+  const early = await chip.screenshot()
+  await go(chip, 3000)
+  assert.ok(await apart(chip, early, await chip.screenshot()) > 700 * 560 / 20, "the glow stands still")
+  await go(core, 3000)
+  for (const page of [core, chip]) { await press(page, "Warm"); await press(page, "Pause"); await page.mouse.move(1, 1); await go(page, 6000) }
+  const [a, b] = [await core.screenshot(), await chip.screenshot(process.argv[2] ? { path: process.argv[2] } : {})]
+  const off = await apart(core, a, b)
+  assert.ok(off < 700 * 560 / 500, `${off} pixels differ between the chip and the core`)
+  // While nothing moves, no effect is drawn.
+  const drawn = () => chip.evaluate(() => new Promise(done => {
+    let drawn = 0
+    const draw = window.chip.drawArrays
+    window.chip.drawArrays = function (...all) { drawn++; return draw.apply(this, all) }
+    setTimeout(() => done(drawn), 300)
+  }))
+  assert.equal(await drawn(), 0)
+
+  // A chip that the system took away and gave back draws the same again.
+  const before = await chip.screenshot()
+  await chip.evaluate(async () => {
+    const all = window.chip.getExtension("WEBGL_lose_context")
+    all.loseContext()
+    await new Promise(done => setTimeout(done, 100))
+    all.restoreContext()
+    await new Promise(done => setTimeout(done, 300))
+  })
+  assert.equal(await apart(chip, before, await chip.screenshot()), 0)
+  console.log(`ok, ${off} of ${700 * 560} pixels differ between the chip and the core`)
+} finally {
+  await close()
+}

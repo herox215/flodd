@@ -165,16 +165,21 @@ fn mingled(how: Blend, under: u32, ink: u32) -> u32 {
         b[i] = (under >> (i * 8).to_u32() & 255).to_f32() / 255.0
         s[i] = std.f32.min(1.0, (ink >> (i * 8).to_u32() & 255).to_f32() / a)
     }
-    let out = match how {
+    let out = mingle(how, b, s)
+    let sum = ink & 0xff000000
+    for i in 0..3u64 { sum = sum | (clampf(out[i], 0.0, 1.0) * a + 0.5).to_u32() << (i * 8).to_u32() }
+    sum
+}
+
+/// Two colours that hide everything, `b` behind and `s` of the layer.
+fn mingle(how: Blend, b: [f32; 3], s: [f32; 3]) -> [f32; 3] {
+    match how {
         .Hue => with_light(with_range(s, range(b)), light(b))
         .Saturation => with_light(with_range(b, range(s)), light(b))
         .Color => with_light(s, light(b))
         .Luminosity => with_light(b, light(s))
         _ => [one_mixed(how, b[0], s[0]), one_mixed(how, b[1], s[1]), one_mixed(how, b[2], s[2])]
     }
-    let sum = ink & 0xff000000
-    for i in 0..3u64 { sum = sum | (clampf(out[i], 0.0, 1.0) * a + 0.5).to_u32() << (i * 8).to_u32() }
-    sum
 }
 
 /// One channel, `b` behind and `s` of the layer.

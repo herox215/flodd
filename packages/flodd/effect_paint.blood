@@ -1,0 +1,294 @@
+/// The steps of an effect on the CPU, for tests, the first picture and computers without a graphics chip. It takes many pixels at a time
+/// through one step after the other, so that finding out what a step is costs little for each of them.
+namespace flodd.effect
+
+/// So many neighbours of a row go through the steps together.
+priv const LANES: u64 = 64
+
+/// Tells a row that has the same number for all.
+priv const ONE_FOR_ALL: u32 = 1 << 31
+
+/// A way through the steps that not all pixels take. Its two rows in `held` are the pixels that go on after it, and those that wait for the `ELSE` or
+/// are still in the loop.
+@derive(Copy)
+priv struct Fork { from: u64, turns: u32, loops: bool }
+
+/// The effect as `w` by `h` premultiplied pixels, for a box whose size in logical pixels is `size`. `work` grows by how many steps that took, each for 64 pixels.
+pub fn pixels(c: Code, inputs: [f32], w: u32, h: u32, size: flodd.Size, mut work: u64) -> Vec<u32> {
+    let out: Vec<u32> = Vec.filled(w.to_u64() * h.to_u64(), 0)
+    if c.steps.is_empty() { return out }
+    let rows: Vec<u32> = []
+    let count: u32 = 0
+    for n in c.wide { rows.push(count); count += n }
+    let ones = count
+    count += c.fixed.len().to_u32() + c.inputs
+    let m: Vec<f32> = Vec.filled(count.to_u64() * LANES, 0.0)
+    for i in 0..c.fixed.len() + c.inputs.to_u64() {
+        let v = if i < c.fixed.len() { c.fixed[i] } else if i - c.fixed.len() < inputs.len() { inputs[i - c.fixed.len()] } else { 0.0 }
+        let from = (ones.to_u64() + i) * LANES
+        for k in from..from + LANES { m[k] = v }
+        rows.push((ones + i.to_u32()) | ONE_FOR_ALL)
+    }
+    for k in 0..LANES {
+        m[rows[SIZE.to_u64()].to_u64() * LANES + k] = size.w
+        m[(rows[SIZE.to_u64()].to_u64() + 1) * LANES + k] = size.h
+    }
+    let p = c.plan(rows)
+    let (dx, dy) = (size.w / w.to_f32(), size.h / h.to_f32())
+    let held: Vec<f32> = Vec.filled(LANES, 1.0)
+    let colour = rows[c.out.to_u64()].to_u64() * LANES
+    for y in 0..h.to_u64() {
+        let x: u64 = 0
+        while x < w.to_u64() {
+            for k in 0..LANES { m[k] = ((x + k).to_f32() + 0.5) * dx; m[LANES + k] = (y.to_f32() + 0.5) * dy }
+            work += run(p, mut m, mut held)
+            let row = y * w.to_u64()
+            for k in 0..std.num.min(LANES, w.to_u64() - x) {
+                out[row + x + k] = byte(m[colour + k]) | byte(m[colour + LANES + k]) << 8 | byte(m[colour + 2 * LANES + k]) << 16 | byte(m[colour + 3 * LANES + k]) << 24
+            }
+            x += LANES
+        }
+    }
+    out
+}
+
+/// What is no number shows nothing.
+@inline
+priv fn byte(v: f32) -> u32 { if v > 0.0 { (std.f32.min(v, 1.0) * 255.0 + 0.5).to_u32() } else { 0 } }
+
+/// The steps with rows in place of registers, and after each `IF`, `ELSE` and `LOOP` where to go on if no pixel takes it.
+priv fn Code.plan(c: Code, rows: [u32]) -> Vec<u32> {
+    let p: Vec<u32> = []
+    let open: Vec<u64> = []
+    let at: u64 = 0
+    while at < c.steps.len() {
+        let op = c.steps[at] & 255
+        let n = words_of(c.steps[at])
+        p.push(c.steps[at])
+        if op == END || op == ELSE { if open.try_pop() is .Some(k) { p[k] = p.len().to_u32() - 1 } }
+        let first: u64 = 1
+        if op == LOOP { p.push(c.steps[at + 1]); first = 2 }
+        if op == DOT { p.push(rows[c.steps[at + 1].to_u64()]); p.push(c.steps[at + 2]); first = 3 } else if n > 1 { p.push(rows[c.steps[at + 1].to_u64()]); first = 2 }
+        for i in first..n + 1 { let v = c.steps[at + i]; let row = rows[(v >> 2).to_u64()]; p.push(if row & ONE_FOR_ALL == 0 { row + (v & 3) } else { row }) }
+        if op == IF || op == ELSE || op == LOOP { open.push(p.len()); p.push(0) }
+        at += n + 1
+    }
+    p
+}
+
+/// Where the numbers of a row begin, `k` rows further.
+@inline(always)
+priv fn row(word: u32, k: u32) -> u64 { if word & ONE_FOR_ALL == 0 { (word + k).to_u64() * LANES } else { (word ^ ONE_FOR_ALL).to_u64() * LANES } }
+
+@inline(always)
+priv fn get(m: [f32], at: u64) -> simd<f32, 4> { std.simd.f32x4.load_slice(m, at) }
+
+/// `held` begins with 1 for each pixel that takes the step. Answers how many steps it were.
+priv fn run(p: [u32], mut m: [f32], mut held: Vec<f32>) -> u64 {
+    let count: u64 = 0
+    let nothing = std.simd.f32x4.splat(0.0)
+    let unit = std.simd.f32x4.splat(1.0)
+    let forks: Vec<Fork> = []
+    let all = true
+    for i in 0..LANES { held[i] = 1.0 }
+    let at: u64 = 0
+    while at < p.len() {
+        count += 1
+        let op = p[at] & 255
+        let w = p[at] >> 8
+        if op >= LOOP && op <= END {
+            let top = held.len()
+            match op {
+                IF => {
+                    let c = row(p[at + 1], 0)
+                    forks.push(Fork { from: at, turns: 0, loops: false })
+                    for i in 0..LANES { held.push(held[i]) }
+                    for i in 0..LANES { let on = m[c + i] > 0.0; held.push(if on { 0.0 } else { held[i] }); if !on { held[i] = 0.0 } }
+                    let any = share(held, 0)
+                    all = any == LANES
+                    at = if any == 0 { p[at + 2].to_u64() } else { at + 3 }
+                }
+                ELSE => {
+                    for i in 0..LANES { held[i] = held[top - LANES + i] }
+                    let any = share(held, 0)
+                    all = any == LANES
+                    at = if any == 0 { p[at + 1].to_u64() } else { at + 2 }
+                }
+                LOOP => {
+                    if p[at + 1] == 0 || share(held, 0) == 0 { at = p[at + 2].to_u64() + 1; continue }
+                    for _ in 0..2 { for i in 0..LANES { held.push(held[i]) } }
+                    at += 3
+                    forks.push(Fork { from: at, turns: p[at - 2], loops: true })
+                }
+                BREAK => {
+                    let k = forks.len()
+                    while k > 0 {
+                        k -= 1
+                        // Out of a loop they still go on after it.
+                        let from = LANES * (2 * k + if forks[k].loops { 2 } else { 1 })
+                        for i in 0..LANES { held[from + i] *= 1.0 - held[i] }
+                        if forks[k].loops { break }
+                    }
+                    for i in 0..LANES { held[i] = 0.0 }
+                    all = false
+                    at += 1
+                }
+                _ => {
+                    at += 1
+                    let k = forks.len() - 1
+                    if forks[k].loops && forks[k].turns > 1 && share(held, top - LANES) > 0 {
+                        for i in 0..LANES { held[i] = held[top - LANES + i] }
+                        all = share(held, 0) == LANES
+                        forks[k].turns -= 1
+                        at = forks[k].from
+                        continue
+                    }
+                    let _ = forks.try_pop()
+                    for i in 0..LANES { held[i] = held[top - 2 * LANES + i] }
+                    held.truncate(top - 2 * LANES)
+                    all = share(held, 0) == LANES
+                }
+            }
+            continue
+        }
+        let to = row(p[at + 1], 0)
+        if op == DOT {
+            let n = p[at + 2]
+            let i: u64 = 0
+            while i < LANES {
+                let sum = get(m, row(p[at + 3], 0) + i) * get(m, row(p[at + 4], 0) + i)
+                for k in 1..n { sum = sum + get(m, row(p[at + 3], k) + i) * get(m, row(p[at + 4], k) + i) }
+                std.simd.f32x4.store_slice(sum, mut m, to + i)
+                i += 4
+            }
+            at += 5
+            continue
+        }
+        if op == BUILD {
+            // What it reads may be what it writes, so all of it is read first.
+            let i: u64 = 0
+            while i < LANES {
+                let a = get(m, row(p[at + 2], 0) + i)
+                let b = if w > 1 { get(m, row(p[at + 3], 0) + i) } else { a }
+                let c = if w > 2 { get(m, row(p[at + 4], 0) + i) } else { a }
+                if w > 3 { let d = get(m, row(p[at + 5], 0) + i); std.simd.f32x4.store_slice(d, mut m, to + 3 * LANES + i) }
+                std.simd.f32x4.store_slice(a, mut m, to + i)
+                if w > 1 { std.simd.f32x4.store_slice(b, mut m, to + LANES + i) }
+                if w > 2 { std.simd.f32x4.store_slice(c, mut m, to + 2 * LANES + i) }
+                i += 4
+            }
+            at += 2 + w.to_u64()
+            continue
+        }
+        if op == PICK {
+            // The condition may lie where the first column goes.
+            let c = row(p[at + 2], 0)
+            let i: u64 = 0
+            while i < LANES {
+                let yes = get(m, c + i) > nothing
+                for k in 0..w { let one = std.simd.f32x4.select(yes, get(m, row(p[at + 3], k) + i), get(m, row(p[at + 4], k) + i)); std.simd.f32x4.store_slice(one, mut m, to + k.to_u64() * LANES + i) }
+                i += 4
+            }
+            at += 5
+            continue
+        }
+        for k in 0..w {
+            let d = to + k.to_u64() * LANES
+            let a = row(p[at + 2], k)
+            let i: u64 = 0
+            if op == SET {
+                while i < LANES { let v = get(m, a + i); std.simd.f32x4.store_slice(if all { v } else { std.simd.f32x4.select(get(held, i) > nothing, v, get(m, d + i)) }, mut m, d + i); i += 4 }
+            } else if op < ABS {
+                let b = row(p[at + 3], k)
+                while i < LANES {
+                    let (x, y) = (get(m, a + i), get(m, b + i))
+                    let v = match op {
+                        ADD => x + y
+                        SUB => x - y
+                        MUL => x * y
+                        DIV => x / y
+                        MIN => std.simd.f32x4.min(x, y)
+                        MAX => std.simd.f32x4.max(x, y)
+                        STEP => std.simd.f32x4.select(y < x, nothing, unit)
+                        LESS => std.simd.f32x4.select(x < y, unit, nothing)
+                        SAME => std.simd.f32x4.select(x == y, unit, nothing)
+                        MOD => x - y * floor(x / y)
+                        _ => {
+                            let (x, y) = (std.simd.f32x4.to_array(x), std.simd.f32x4.to_array(y))
+                            if op == POW { std.simd.f32x4.from_array([power(x[0], y[0]), power(x[1], y[1]), power(x[2], y[2]), power(x[3], y[3])]) } else {
+                                std.simd.f32x4.from_array([std.f32.atan2(x[0], y[0]), std.f32.atan2(x[1], y[1]), std.f32.atan2(x[2], y[2]), std.f32.atan2(x[3], y[3])])
+                            }
+                        }
+                    }
+                    std.simd.f32x4.store_slice(v, mut m, d + i)
+                    i += 4
+                }
+            } else if op == MIX || op == SMOOTH {
+                let (b, c) = (row(p[at + 3], k), row(p[at + 4], k))
+                while i < LANES {
+                    let (x, y, z) = (get(m, a + i), get(m, b + i), get(m, c + i))
+                    let v = if op == MIX { x * (unit - z) + y * z } else {
+                        let t = std.simd.f32x4.min(std.simd.f32x4.max((z - x) / (y - x), nothing), unit)
+                        t * t * (std.simd.f32x4.splat(3.0) - (t + t))
+                    }
+                    std.simd.f32x4.store_slice(v, mut m, d + i)
+                    i += 4
+                }
+            } else {
+                while i < LANES {
+                    let x = get(m, a + i)
+                    let v = match op {
+                        ABS => std.simd.f32x4.max(x, nothing - x)
+                        SIGN => std.simd.f32x4.select(x > nothing, unit, std.simd.f32x4.select(x < nothing, nothing - unit, nothing))
+                        FLOOR => floor(x)
+                        CEIL => nothing - floor(nothing - x)
+                        FRACT => x - floor(x)
+                        TRUNC => std.simd.f32x4.select(x < nothing, nothing - floor(nothing - x), floor(x))
+                        SIN => sine4(x)
+                        COS => sine4(x + std.simd.f32x4.splat(1.5707963267948966))
+                        _ => { let x = std.simd.f32x4.to_array(x); std.simd.f32x4.from_array([curve(op, x[0]), curve(op, x[1]), curve(op, x[2]), curve(op, x[3])]) }
+                    }
+                    std.simd.f32x4.store_slice(v, mut m, d + i)
+                    i += 4
+                }
+            }
+        }
+        at += 1 + words_of(p[at])
+    }
+    count
+}
+
+/// How many pixels take part in the row that begins at `from`.
+priv fn share(held: [f32], from: u64) -> u64 { let n: u64 = 0; for i in from..from + LANES { if held[i] > 0.0 { n += 1 } }; n }
+
+@inline(always)
+priv fn floor(v: simd<f32, 4>) -> simd<f32, 4> {
+    let x = std.simd.f32x4.to_array(v)
+    std.simd.f32x4.from_array([std.f32.floor(x[0]), std.f32.floor(x[1]), std.f32.floor(x[2]), std.f32.floor(x[3])])
+}
+
+/// As good as that of a graphics chip: turned into -1 to 1 for a quarter, and then a polynomial.
+priv fn sine4(v: simd<f32, 4>) -> simd<f32, 4> {
+    let half = floor(v * std.simd.f32x4.splat(0.3183098861837907) + std.simd.f32x4.splat(0.5))
+    // Half a turn in two parts, so that large angles stay exact.
+    let x = v - half * std.simd.f32x4.splat(3.140625) - half * std.simd.f32x4.splat(0.0009676535897932795)
+    let q = x * x
+    let s = x + x * q * (std.simd.f32x4.splat(-0.16666654611) + q * (std.simd.f32x4.splat(0.0083321608736) + q * std.simd.f32x4.splat(-0.00019515295891)))
+    let odd = half - floor(half * std.simd.f32x4.splat(0.5)) * std.simd.f32x4.splat(2.0)
+    std.simd.f32x4.select(odd > std.simd.f32x4.splat(0.5), std.simd.f32x4.splat(0.0) - s, s)
+}
+
+/// A shader knows no power of a number below 0, but chips give one for its square.
+priv fn power(x: f32, y: f32) -> f32 { if x == 0.0 { if y > 0.0 { 0.0 } else { 1.0 } } else { std.f32.exp(y * std.f32.ln(x.abs())) } }
+
+priv fn curve(op: u32, x: f32) -> f32 {
+    match op {
+        SQRT => x.sqrt()
+        TAN => std.f32.tan(x)
+        ASIN => std.f32.asin(x)
+        ACOS => std.f32.acos(x)
+        ATAN => std.f32.atan(x)
+        EXP => std.f32.exp(x)
+        _ => std.f32.ln(x)
+    }
+}

@@ -1,0 +1,235 @@
+/// The steps of a shader that an app brings, as `flodd effect` writes them. Each renderer makes of the same steps what it runs: a graphics
+/// chip gets them as the text of a shader, and without one `effect_paint.blood` takes them one after another. So an effect is written once.
+///
+/// A step works on registers of one to four numbers. It is a word with its kind, by 256 how many numbers it makes, and then the words that
+/// [[words_of]] counts: first the register it writes, then what it reads. That is a register, a constant or an input, all counted in this order, times four, and
+/// the first number of it that is meant. A constant and an input have the same number in all places.
+namespace flodd.effect
+
+/// Changes a register, and only where a condition around it holds. All others fill registers that nobody reads elsewhere.
+pub const SET: u32 = 0
+/// Puts single numbers together.
+pub const BUILD: u32 = 1
+/// Repeats what follows as often as its word says, until the [[END]] or a [[BREAK]].
+pub const LOOP: u32 = 2
+pub const BREAK: u32 = 3
+pub const IF: u32 = 4
+pub const ELSE: u32 = 5
+pub const END: u32 = 6
+
+// Of two.
+pub const ADD: u32 = 10
+pub const SUB: u32 = 11
+pub const MUL: u32 = 12
+pub const DIV: u32 = 13
+pub const MOD: u32 = 14
+pub const MIN: u32 = 15
+pub const MAX: u32 = 16
+pub const POW: u32 = 17
+pub const ATAN2: u32 = 18
+/// 1 where the first is not larger than the second.
+pub const STEP: u32 = 19
+/// 1 for smaller and for the same. Both make one number of two.
+pub const LESS: u32 = 20
+pub const SAME: u32 = 21
+/// The product of two of as many numbers as its first word says.
+pub const DOT: u32 = 22
+
+// Of one.
+pub const ABS: u32 = 30
+pub const SIGN: u32 = 31
+pub const FLOOR: u32 = 32
+pub const CEIL: u32 = 33
+pub const FRACT: u32 = 34
+pub const TRUNC: u32 = 35
+pub const SQRT: u32 = 36
+pub const SIN: u32 = 37
+pub const COS: u32 = 38
+pub const TAN: u32 = 39
+pub const ASIN: u32 = 40
+pub const ACOS: u32 = 41
+pub const ATAN: u32 = 42
+pub const EXP: u32 = 43
+pub const LOG: u32 = 44
+
+// Of three.
+pub const MIX: u32 = 50
+pub const SMOOTH: u32 = 51
+/// The second where the first is not 0, else the third.
+pub const PICK: u32 = 52
+
+/// Registers that are filled at the start: the place in the box and the size of the box, both in logical pixels.
+pub const PLACE: u32 = 0
+pub const SIZE: u32 = 1
+
+pub struct Code {
+    /// How many numbers each register has.
+    wide: Vec<u32> = []
+    fixed: Vec<f32> = []
+    inputs: u32 = 0
+    steps: Vec<u32> = []
+    /// The register that has the colour in the end, premultiplied.
+    out: u32 = 0
+}
+
+/// How many words follow the first one of a step.
+pub fn words_of(op: u32) -> u64 {
+    match op & 255 {
+        SET => 2
+        BUILD => 1 + (op >> 8).to_u64()
+        LOOP | IF => 1
+        BREAK | ELSE | END => 0
+        DOT => 4
+        MIX | SMOOTH | PICK => 4
+        _ => if op & 255 < 30 { 3 } else { 2 }
+    }
+}
+
+pub fn Code.pack(c: Code) -> str {
+    let t = flodd.tape_of("")
+    t.put(c.wide.len().to_i32())
+    for v in c.wide { t.put(v.to_i32()) }
+    t.put(c.fixed.len().to_i32())
+    for v in c.fixed { let (m, e) = decimal(v); t.put(m); t.put(e) }
+    t.put(c.inputs.to_i32())
+    t.put(c.out.to_i32())
+    t.put(c.steps.len().to_i32())
+    for v in c.steps { t.put(v.to_i32()) }
+    t.text
+}
+
+/// The shortest whole number that is this one after so many powers of ten.
+priv fn decimal(v: f32) -> (i32, i32) {
+    if v == 0.0 { return (0, 0) }
+    for e in -30..46i32 {
+        let m = std.f64.round(if e < 0 { v.to_f64() / ten(-e) } else { v.to_f64() * ten(e) })
+        if m.abs() < 2.0e9 && moved(m, e) == v { return (m.to_i32(), e) }
+    }
+    (0, 0)
+}
+
+priv fn ten(e: i32) -> f64 { let out: f64 = 1.0; for _ in 0..e { out *= 10.0 }; out }
+priv fn moved(m: f64, e: i32) -> f32 { (if e < 0 { m * ten(-e) } else { m / ten(e) }).to_f32() }
+
+/// A damaged text gives an effect that shows nothing.
+pub fn unpack(text: str) -> Code {
+    let t = flodd.tape_of(text)
+    let c = Code { }
+    for _ in 0..t.count() { c.wide.push(std.num.clamp(t.take(), 1, 4).to_u32()) }
+    for _ in 0..t.count() {
+        let m = t.take().to_f64()
+        c.fixed.push(moved(m, std.num.clamp(t.take(), -45, 45)))
+    }
+    c.inputs = std.num.clamp(t.take(), 0, 800).to_u32()
+    c.out = t.take().to_u32()
+    for _ in 0..t.count() { c.steps.push(t.take().to_u32()) }
+    if c.fits() { c } else { Code { } }
+}
+
+/// Whether each step has its words, reads what there is and ends where it should, so that nobody who runs it has to look again.
+priv fn Code.fits(c: Code) -> bool {
+    if c.wide.len() < 2 || c.wide[0] != 2 || c.wide[1] != 2 || c.out.to_u64() >= c.wide.len() || c.wide[c.out.to_u64()] != 4 { return false }
+    let all = c.wide.len() + c.fixed.len() + c.inputs.to_u64()
+    let at: u64 = 0
+    let open: Vec<u32> = []
+    while at < c.steps.len() {
+        let (op, w) = (c.steps[at] & 255, c.steps[at] >> 8)
+        let n = words_of(c.steps[at])
+        if op > PICK || w > 4 || at + n >= c.steps.len() + (if n == 0 { 1 } else { 0 }) { return false }
+        let first: u64 = 1
+        match op {
+            LOOP => { open.push(LOOP); at += 2; continue }
+            IF => open.push(IF)
+            ELSE => { if open.try_pop() is .Some(IF) { open.push(ELSE) } else { return false } }
+            END => if open.try_pop() is .None { return false }
+            BREAK => if !open.contains(LOOP) { return false }
+            _ => {
+                let to = c.steps[at + 1].to_u64()
+                if w == 0 || to >= c.wide.len() || c.wide[to] != w { return false }
+                first = 2
+            }
+        }
+        // How many numbers each of the others has.
+        let own = if op == DOT { let v = c.steps[at + 2]; first = 3; v } else if op == IF || op == BUILD || op == LESS || op == SAME { 1 } else { w }
+        for i in first..n + 1 {
+            let v = c.steps[at + i]
+            let r = (v >> 2).to_u64()
+            let need = (v & 3) + (if op == PICK && i == 2 { 1 } else { own })
+            if r >= all || need > (if r < c.wide.len() { c.wide[r] } else if v & 3 > 0 { 0 } else { 4 }) { return false }
+        }
+        at += n + 1
+    }
+    open.is_empty()
+}
+
+/// How a shader says each step from [[ADD]] on: A, B and C are what it reads. Kinds that there are none of stay empty.
+priv const SAID: str = "A+B|A-B|A*B|A/B|mod(A,B)|min(A,B)|max(A,B)|pow(A,B)|atan(A,B)|step(A,B)|float(A<B)|float(A==B)|dot(A,B)||||||||abs(A)|sign(A)|floor(A)|ceil(A)|fract(A)|trunc(A)|sqrt(A)|sin(A)|cos(A)|tan(A)|asin(A)|acos(A)|atan(A)|exp(A)|log(A)||||||mix(A,B,C)|smoothstep(A,B,C)|A>0.0?B:C"
+
+/// The steps as the text of a shader. It is the same for OpenGL ES 3.0 and for Metal, whose host says what `EFFECT` and `vec3` are there.
+/// `at` is the place and `size` the size of the box, both in logical pixels, and `u_in` has four inputs in each of its members.
+fn Code.text(c: Code) -> str {
+    let out = "EFFECT{vec2 r0=at,r1=size;\n"
+    for i in 2..c.wide.len() { kind(mut out, c.wide[i]); register(mut out, " r", i); out.push(";\n") }
+    let at: u64 = 0
+    while at < c.steps.len() {
+        let (op, w) = (c.steps[at] & 255, c.steps[at] >> 8)
+        let v = c.steps.view_of()[at + 1..at + 1 + words_of(c.steps[at])]
+        at += v.len() + 1
+        match op {
+            LOOP => { register(mut out, "for(int i=0;i<", v[0].to_u64()); out.push(";i++){\n") }
+            IF => { out.push("if("); c.word(mut out, v[0], 1); out.push(">0.0){\n") }
+            BREAK => out.push("break;\n")
+            ELSE => out.push("}else{\n")
+            END => out.push("}\n")
+            _ => {
+                register(mut out, "r", v[0].to_u64())
+                out.push("=")
+                if op == SET { c.word(mut out, v[1], w) } else if op == BUILD {
+                    if w > 1 { kind(mut out, w) }
+                    for i in 1..v.len() { out.push(if i == 1 { "(" } else { "," }); c.word(mut out, v[i], 1) }
+                    out.push(")")
+                } else {
+                    // Which piece of the text it is.
+                    let from: u64 = 0
+                    let said = std.bytes.of_str(SAID)
+                    for _ in ADD..op { while said[from] != '|' { from += 1 }; from += 1 }
+                    let reads = if op == DOT { v[2..] } else { v[1..] }
+                    let own = if op == DOT { v[1] } else if op == LESS || op == SAME { 1 } else { w }
+                    while from < said.len() && said[from] != '|' {
+                        let k = if said[from] >= 'A' { (said[from] - 'A').to_u64() } else { 3 }
+                        if k < 3 { c.word(mut out, reads[k], if op == PICK && k == 0 { 1 } else { own }) } else { out.push_byte(said[from] & 127) }
+                        from += 1
+                    }
+                }
+                out.push(";\n")
+            }
+        }
+    }
+    register(mut out, "return r", c.out.to_u64())
+    out.push(";}\n")
+    out
+}
+
+priv fn kind(mut out: str, w: u32) { if w == 1 { out.push("float") } else { register(mut out, "vec", w.to_u64()) } }
+@inline(never)
+priv fn register(mut out: str, name: str, i: u64) { out.push(name); out.push("$i") }
+
+/// What a step reads, `w` numbers of it.
+@inline(never)
+priv fn Code.word(c: Code, mut out: str, v: u32, w: u32) {
+    let (r, part) = ((v >> 2).to_u64(), (v & 3).to_u64())
+    let regs = c.wide.len()
+    let one = r >= regs && w > 1
+    if one { kind(mut out, w); out.push("(") }
+    if r < regs { register(mut out, "r", r) } else if r < regs + c.fixed.len() {
+        // Whole numbers and powers of ten need no code that writes others.
+        let (m, e) = decimal(c.fixed[r - regs])
+        out.push(if m < 0 { "(-" } else { "" })
+        register(mut out, "", m.unsigned_abs().to_u64())
+        out.push(if e > 0 { "e-" } else { "e" })
+        register(mut out, "", e.unsigned_abs().to_u64())
+        if m < 0 { out.push(")") }
+    } else { register(mut out, "u_in[", (r - regs - c.fixed.len()) / 4); out.push("]"); part = (r - regs - c.fixed.len()) % 4 }
+    if r >= regs + c.fixed.len() || r < regs && c.wide[r] != w { out.push("."); out.push("xyzw"[part..part + if r < regs { w.to_u64() } else { 1 }]) }
+    if one { out.push(")") }
+}

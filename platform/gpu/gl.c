@@ -22,6 +22,9 @@ struct FloddGl {
 #ifdef SPACE
     struct FloddSpaces *spaces; // from the first on
 #endif
+#ifdef EFFECT
+    struct FloddEffects *effects; // from the first on
+#endif
 #ifdef LOOKS
     struct { GLuint program, layout; GLint view; } looks; // see look.h
 #endif
@@ -141,7 +144,14 @@ static bool keep(FloddGl *gl, uint32_t place, GLuint texture) {
     return true;
 }
 
+#ifdef EFFECT
+#include "effect.h"
+#endif
+
 static bool load_picture(FloddGl *gl, uint64_t app, const FloddStep *step) {
+#ifdef EFFECT
+    if (is_effect(step)) return true; // do_effects has done it
+#endif
 #ifdef SPACE
     if (!step->b) return keep(gl, step->texture, 0); // do_spaces has done it
 #endif
@@ -215,6 +225,11 @@ bool flodd_gl_draw(FloddGl *gl, uint64_t app, int32_t width, int32_t height, con
     if (!flodd_batch_fetch(&gl->batch, app)) return false;
 #ifdef SPACE
     if (!do_spaces(&gl->spaces, app, &gl->batch)) return false;
+#endif
+#ifdef EFFECT
+    if (!do_effects(gl, app)) return false;
+#endif
+#if defined(SPACE) || defined(EFFECT)
     glBindVertexArray(gl->layout);
     glBindBuffer(GL_ARRAY_BUFFER, gl->boxes);
     glUseProgram(gl->program);
@@ -271,6 +286,9 @@ void flodd_gl_close(FloddGl *gl) {
     if (!gl) return;
 #ifdef SPACE
     spaces_close(gl->spaces);
+#endif
+#ifdef EFFECT
+    effects_close(gl->effects);
 #endif
 #ifdef LOOKS
     looks_close(gl);

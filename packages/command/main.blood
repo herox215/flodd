@@ -25,6 +25,8 @@ flodd creates and builds apps.
   flodd check             compiles, tests and tries out the app, and prints what to fix
   flodd api [WORD...]     looks up what an app can be made of
   flodd model FILE.glb    writes a shape as code for `Ui.space`, into the current folder
+  flodd lottie FILE.json  writes an animation as code for `Ui.lottie`, into the current folder
+  flodd effect FILE.frag  writes a shader as code for `Ui.effect`, into the current folder
   flodd mcp [FOLDER]      does all of this for an agent that has no shell, as an MCP server; `flodd mcp -h` tells more
   flodd help
 
@@ -68,6 +70,8 @@ priv fn run(args: Vec<str>) -> u8 needs { command.agent.Agent, std.sys.Tty, std.
         "serve" if args.len() > 1 => return command.live.serve(args[1], (args.get_cloned(2) ?? "0").parse_u64() ?? 0)?
         "mcp" => return serve(args.slice(1, args.len()))?
         "model" => model(Options.read(args, [])?)?
+        "lottie" => lottie(Options.read(args, [])?)?
+        "effect" => command.effect.write(Options.read(args, [])?)?
         "help" | "--help" | "-h" => std.sys.Stdio.write_out(help_text())?
         _ => fail Refused { why: "there is no command $verb. `flodd help` lists them.", usage: true }
     }

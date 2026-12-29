@@ -25,6 +25,8 @@ The order inside "Missing" is the order in which typical apps need it.
 | Tooltip | `ui.label`; a browser shows the name of a button to a resting mouse |
 | Transform, RotatedBox | `ui.turn` with a `Pose`: angle, scale, slant, distance |
 | The packages flutter_scene, model_viewer_plus and three_js | `ui.space` with blocks, balls and models from .glb files; without shadows and pictures on surfaces |
+| The package lottie | `ui.lottie`, from `flodd lottie FILE` |
+| FragmentProgram, FragmentShader, the package flutter_shaders | `ui.effect`, from `flodd effect FILE.frag`; without `sampler2D` |
 | InteractiveViewer | `ui.zoom` with a `Zoom` that the app keeps |
 | CustomPaint | `ui.draw`: lines, areas, circles, SVG paths and texts |
 | LinearGradient, RadialGradient | `Fade.line`, `Fade.round` for the shapes of `ui.draw`, between two colours |

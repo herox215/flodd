@@ -1,0 +1,83 @@
+namespace flodd
+
+/// Red as its input says, green from left to right, and clear in the lower half:
+///
+/// ```
+/// vec2 p = gl_FragCoord.xy / uSize;
+/// if (p.y > 0.5) { return; }
+/// color = vec4(uRed, p.x, 0.0, 1.0);
+/// ```
+priv const HALF: Effect = Effect { id: 1459661438283660750, code: "<448428600:22024g1PP24a142kP1608XA8i1J8P16<RP2:X2Ha1P2PP24X1<" }
+
+priv fn half_page(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.effect(HALF, [if s.on { 1.0 } else { 0.0 }], Style { w: .Fill, h: .Px(40.0) }) { mut ui => ui.label("Half") }
+    }
+}
+
+test "the software renderer fills a box with an effect, and what is clear lets the page through" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { on: true }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, half_page, demo_on)
+        assert app.list.cmds.len() == 2 && app.list.cmds[1] is .Film { rect, .. } && rect == Rect { w: 100.0, h: 40.0 }
+        let c = flodd.raster.Canvas.new(100.0, 100.0, 1.0)
+        let px: Vec<u32> = Vec.filled(10000, 0)
+        let _ = c.draw(app.list, app.fonts, mut px)
+        // Green at 90.5 of 100, on top of a white page.
+        assert px[2 * 100 + 90] == 0xff00e7ff && px[30 * 100 + 90] == 0xffffffff && px[60 * 100 + 90] == 0xffffffff
+        // The same picture is not made again, another input makes a new one.
+        let stamp = app.list.effects[0].stamp
+        app.refresh()
+        assert !app.frame(16.0, half_page, demo_on).changed && app.list.effects[0].stamp == stamp
+        app.state.on = false
+        app.refresh()
+        assert app.frame(32.0, half_page, demo_on).changed && app.list.effects[0].stamp != stamp
+        let _ = c.draw(app.list, app.fonts, mut px)
+        assert px[2 * 100 + 90] == 0xff00e700
+    }
+}
+
+test "the graphics chip gets the text of a shader once, and then its inputs" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(1024, 0)
+        let atlas: Vec<u8> = Vec.filled(65536, 0)
+        let steps: Vec<u32> = Vec.filled(64, 0)
+        let view = Box2 { x0: 0, y0: 0, x1: 200, y1: 200 }
+        let _ = app.frame(0.0, half_page, demo_on)
+        let _ = b.build(app.list, app.fonts, view, 2.0, mut boxes, mut atlas, 256, true)
+        // A load without a height brings words, and the highest bit says that they are an effect.
+        assert b.steps(mut steps) >= 8 && steps[0] == flodd.gpu.LOAD && steps[2] & EFFECT_WORDS != 0 && steps[3] == 0
+        let words: Vec<u32> = Vec.filled((steps[2] & ~EFFECT_WORDS).to_u64(), 0)
+        assert b.load(0, mut words)
+        assert words[0] == 2 && words[3] == 200 && words[4] == 80 && words[5] == 100.0f32.to_bits() && words[7] == 1 && words[9] == 0
+        assert words[8] > 0 && words.len().to_u32() == 10 + (words[8] + 3) / 4
+        app.state.on = true
+        app.refresh()
+        let _ = app.frame(16.0, half_page, demo_on)
+        let _ = b.build(app.list, app.fonts, view, 2.0, mut boxes, mut atlas, 256, false)
+        let _ = b.steps(mut steps)
+        assert steps[0] == flodd.gpu.LOAD && steps[2] == 10 | EFFECT_WORDS
+        words.truncate(10)
+        assert b.load(0, mut words) && words[8] == 0 && words[9] == 1.0f32.to_bits()
+        // Nothing new, nothing to load.
+        let _ = b.build(app.list, app.fonts, view, 2.0, mut boxes, mut atlas, 256, false)
+        let _ = b.steps(mut steps)
+        assert steps[0] == flodd.gpu.BIND
+    }
+}
+
+test "the steps become the text of a shader" {
+    assert flodd.effect.unpack(HALF.code).text() == "EFFECT{vec2 r0=at,r1=size;\nvec4 r2;\nvec2 r3;\nfloat r4;\nvec4 r5;\nr2=vec4(0e0);\nfor(int i=0;i<1;i++){\nr3=r0/r1;\nr4=float(5e-1<r3.y);\nif(r4>0.0){\nbreak;\n}\nr5=vec4(u_in[0].x,r3.x,0e0,1e0);\nr2=r5;\n}\nreturn r2;}\n"
+}
+
+test "a damaged code is refused, or stays within what it has" {
+    let work: u64 = 0
+    for n in 0..HALF.code.len() {
+        for put in ["", "z", "0", "9", "P", "<", "~"] {
+            let _ = flodd.effect.unpack("${HALF.code[0..n]}$put${HALF.code[n + 1..]}").text()
+        }
+        assert flodd.effect.pixels(flodd.effect.unpack("${HALF.code[0..n]}"), [], 8, 8, Size { w: 8.0, h: 8.0 }, mut work).len() == 64
+    }
+}

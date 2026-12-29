@@ -103,17 +103,28 @@ fn Shelf.forget(mut s: Shelf, i: u64) {
 
 /// The place for a turned part of the page, whose pixels are here already. What it showed before goes.
 fn Shelf.hold(mut s: Shelf, t: flodd.Leaf) -> u64 {
-    let i = s.places.len()
-    for k in 0..s.places.len() { if s.places[k].key == t.id && !(s.places[k].state is .Empty | .Gone) { i = k } }
-    if i < s.places.len() {
-        s.places[i].used = s.frame
-        if s.places[i].stamp == t.stamp { return i }
-        s.forget(i)
-    }
-    i = s.claim(t.picture(), t.id, 0)
-    s.places[i].px = t.px.clone()
-    s.places[i].state = .Here
+    let (i, due) = s.renew(t.id, t.stamp, t.w, t.h)
+    if due { s.places[i].px = t.px.clone() }
     i
+}
+
+/// The place for something that Flodd draws itself under this key, and whether it is due, because the place has none or an older one. The
+/// caller then puts its pixels there.
+fn Shelf.renew(mut s: Shelf, key: u64, stamp: u64, w: u32, h: u32) -> (u64, bool) {
+    for i in 0..s.places.len() {
+        if s.places[i].key != key || s.places[i].state is .Empty | .Gone { continue }
+        let same = s.places[i].w == w && s.places[i].h == h
+        if same && s.places[i].stamp == stamp { s.places[i].used = s.frame; return (i, false) }
+        // A picture of the same size takes the texture of the one before.
+        if !same { s.forget(i); break }
+        s.places[i].used = s.frame
+        s.places[i].stamp = stamp
+        s.places[i].state = .Here
+        return (i, true)
+    }
+    let i = s.claim(flodd.drawn_picture(w, h, stamp), key, 0)
+    s.places[i].state = .Here
+    (i, true)
 }
 
 /// The next place that needs pixels, the most recently drawn first, or none while enough are being

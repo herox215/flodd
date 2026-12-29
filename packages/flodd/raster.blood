@@ -99,6 +99,10 @@ fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, mut p
             .Space { rect, id, radius, alpha } => {
                 if parts.space { flodd.lay_space(mut c, mut px, clip, list, id, rect, radius, alpha) }
             }
+            .Film { rect, id, radius, alpha } => {
+                if parts.lottie { flodd.lay_lottie(mut c, mut px, clip, list, id, rect, radius, alpha) }
+                if parts.effects { flodd.lay_effect(mut c, mut px, clip, list, id, rect, radius, alpha) }
+            }
             .Word { x, y, color, key } => {
                 if fonts.system.piece(key) is .Some(p) { word(c, mut px, clip, p, std.f32.round(x * c.scale).to_i32() + p.dx, std.f32.round(y * c.scale).to_i32() + p.dy, color) }
             }
@@ -122,10 +126,25 @@ priv fn Canvas.opaque_first(c: Canvas, list: flodd.DisplayList, area: flodd.Box2
             .Clip { rect } => if c.outer(rect).cut(area) != area { return false }
             .Fill { rect, color, radius } =>
                 return color.a == 255 && radius == 0.0 && rect.snap(c.scale).cut(area) == area
-            .Text { } | .Word { } | .Icon { } | .Picture { } | .Grain { } | .Leaf { } | .Space { } | .Look { } => return false
+            .Text { } | .Word { } | .Icon { } | .Picture { } | .Grain { } | .Leaf { } | .Space { } | .Film { } | .Look { } => return false
         }
     }
     false
+}
+
+/// Where the finished picture with this key belongs, and whether it is due because another one is there. Only a few are kept.
+fn Canvas.still(mut c: Canvas, key: u64, stamp: u64, w: u32, h: u32) -> (u64, bool) {
+    let at: u64 = 0
+    while at < c.stills.len() && c.stills[at].key != key { at += 1 }
+    if at < c.stills.len() && c.stills[at].stamp == stamp && c.stills[at].w == w && c.stills[at].h == h { c.stills[at].used = c.shelf.frame; return (at, false) }
+    if at == c.stills.len() && at >= 8 {
+        // Usually there is one. Many can come from things that are gone.
+        at = 0
+        while at < c.stills.len() && c.stills[at].used == c.shelf.frame { at += 1 }
+    }
+    let next = flodd.shelf.Shown { key, stamp, level: 0, w, h, used: c.shelf.frame, state: .Here }
+    if at == c.stills.len() { c.stills.push(move next) } else { c.stills[at] = move next }
+    (at, true)
 }
 
 /// How many pixels the buffer needs.

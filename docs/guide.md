@@ -25,7 +25,7 @@ node platform/agent/tests/use_test.mjs                # tests `flodd use` and `f
 tools/flodd dev                                      # hot reload of an example in the browser, with --android on a device
 tools/size.sh                                        # how much apps grew since main
 platform/small/tests/run.sh                          # compares apps with and without what `platform/small` changes, natively and for the web, and tests its heap
-platform/gpu/tests/run.sh                            # compares the OpenGL with the software renderer; tests/metal.m does it for spaces on a Mac
+platform/gpu/tests/run.sh                            # compares the OpenGL with the software renderer; tests/metal.m does it for spaces and effects on a Mac
 platform/android/tests/run.sh                        # tests what TalkBack is told and how Android draws words, on a desktop JVM
 platform/dev/program_test.sh                         # hot reload in a terminal; needs tmux
 platform/android/dev/tests/run.sh                    # changes the code of a running app, as hot reload on Android and in windows does
@@ -39,6 +39,7 @@ examples/tasks/web/build.sh vault && NODE_PATH=$(npm root -g) node examples/task
 examples/tasks/web/build.sh chat && NODE_PATH=$(npm root -g) node examples/tasks/web/chat_test.mjs    # hears an answer in pieces
 examples/tasks/web/build.sh cinema && NODE_PATH=$(npm root -g) node examples/tasks/web/views_test.mjs  # a video and a web page inside the app
 examples/tasks/web/build.sh space && NODE_PATH=$(npm root -g) node examples/tasks/web/space_test.mjs  # catches blocks, and compares the graphics chip with the core
+examples/tasks/web/build.sh effects && NODE_PATH=$(npm root -g) node examples/tasks/web/effect_test.mjs  # compares an effect from the graphics chip with that of the core
 examples/tasks/web/build.sh design && NODE_PATH=$(npm root -g) node examples/tasks/web/look_test.mjs  # compares looks, glass and mixed layers of the graphics chip with those of the core
 examples/tasks/web/build.sh notes && NODE_PATH=$(npm root -g) node examples/tasks/web/database_test.mjs  # keeps notes, in several tabs and on a full disk
 platform/database/tests/run.sh                       # tests the SQLite of the native hosts
@@ -597,6 +598,30 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
 - On a Nothing A024 the chip needs 2.6 ms for a picture of `examples/space` with its 36 solids over the whole screen, and the APK has 131 KB.
 - It costs 8 KB of a compressed web app, and an app without `ui.space` has none of it. `examples/space` is a small game.
 
+## Animations and effects from files
+
+```blood
+ui.lottie(HEART, flodd.Play { once: true }, flodd.Style { w: .Px(220.0) })             // from `flodd lottie heart.json`
+ui.effect(GLOW, [ui.seconds(true), warmth], flodd.Style { w: .Fill, h: .Fill }) { mut ui =>   // from `flodd effect glow.frag`
+    ui.heading("In front of it", th.title())
+}
+```
+
+- `flodd lottie FILE` takes a Lottie animation, as After Effects and LottieFiles write it, as `.json` or `.lottie`. It writes `file.blood` with a constant
+  in capital letters, a fraction of the file's size, and names what it leaves out: pictures, expressions, effects such as a blur, and texts that are not saved as shapes.
+- `Play` says whether it `runs`, whether it plays `once`, how fast, and which part of it: `from: 1.0, to: 0.0` is backwards. `ui.key(n)` in front of it starts it anew
+  whenever `n` changes. For someone who wants no movement it stands still, at its end when it plays `once` and else in its middle. Name it with `ui.label`, like a picture.
+- An animation is drawn when its file has a new frame and not more often, and one that is out of sight is not drawn at all.
+- `flodd effect FILE.frag` takes a shader as Flutter has it: GLSL with `#include <flutter/runtime_effect.glsl>`, `FlutterFragCoord()` and an `out vec4` whose colour is multiplied
+  with its alpha. Write it once: the same constant draws with WebGL, OpenGL ES and Metal, and the core draws it where there is no chip. A mistake is reported with its line.
+- The inputs are the uniforms in their order, a number for each `float` and two for a `vec2`. `ui.seconds` and `ui.animate` for them need a container around them; at the top of
+  `view` they stand still. Flodd fills a `vec2` named `uSize`, `uResolution` or `iResolution` with
+  the size of the box itself. The constant has the list above it.
+- A shader is drawn anew only when an input changes, so without the time in it a page rests. The software renderer takes fewer pixels while it moves.
+- `sampler2D`, `struct` and `dFdx` are not known. `fract(sin(x) * 43758.5)`, a usual way to make noise, looks different on each chip, and the command warns of it.
+  `hash` in `examples/effects/glow.frag` is one that is the same everywhere.
+- A terminal leaves both out. An app without them has none of their code. There is no player for Rive files: it alone would be twice as large as a whole app.
+
 ## Videos, moving pictures and web pages
 
 ```blood
@@ -1006,7 +1031,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 
 - Say in `embed.blood` what the app has, and it does not carry the rest: `const PARTS: flodd.Parts = flodd.Parts { icons: true,
   ..flodd.Parts.none() }`. Writing and selecting text is 13 KB of a compressed web app, icons 3 KB, `ui.draw` 3 KB more, pictures 7 KB, `ui.web_image` 3 KB more, `ui.turn` 7 KB,
-  `ui.zoom` 4 KB, `ui.space` 8 KB, `ui.look` 12 KB, `translate` for the translation by a browser 1 KB. `flodd.Parts { }` is everything. The web and Android
+  `ui.zoom` 4 KB, `ui.space` 8 KB, `ui.lottie` 18 KB, `ui.effect` 13 KB, `ui.look` 12 KB, `translate` for the translation by a browser 1 KB. `flodd.Parts { }` is everything. The web and Android
   builds stop with a message when the app shows a part it left out; `tools/flodd parts APP` also names the parts it never shows.
 - A release for Android or Linux is linked by `packages/command/small/link.blood`: the app and its host become one library, and a heap of 150 lines takes
   the place of the one in Blood's runtime, which has caches for many threads, guards and a profiler, 45 KB of machine code. The app

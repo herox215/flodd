@@ -1,4 +1,5 @@
-// Compares a space of the Metal renderer with that of the software renderer, as space.c does for OpenGL. On a Mac:
+// Compares a space of the Metal renderer with that of the software renderer, as space.c does for OpenGL. For an effect say `effects`,
+// -DEFFECT and -DPAUSE=85 in place of `space` and -DSPACE. On a Mac:
 //   out=out/gpu; mkdir -p $out; blood build space --release --emit staticlib -o $out/libspace.a; sh platform/gpu/shaders.sh $out
 //   clang -fobjc-arc -O2 -Wall -Wextra -Werror -DSPACE -DRELOAD -I$out -Iplatform/gpu platform/gpu/tests/metal.m platform/gpu/metal.m \
 //     platform/gpu/batch.c $out/libspace.a -framework Foundation -framework Metal -framework QuartzCore -o $out/metal
@@ -14,6 +15,10 @@ uint64_t fl_open(float w, float h, float scale, const uint8_t *fonts, size_t);
 uint32_t fl_event(uint64_t, uint32_t kind, uint32_t id, float a, float b, float c, double t);
 uint64_t fl_size(uint64_t);
 uint32_t fl_frame(uint64_t, double now, uint32_t *px, size_t, int32_t *damage, size_t);
+
+#ifndef PAUSE
+#define PAUSE -50
+#endif
 
 enum { DOWN = 1, UP = 3, WHEEL = 5, W = 390, H = 720, FEW = 1000 };
 #ifdef LOOKS
@@ -37,8 +42,8 @@ static bool still(NSData *fonts, float scale, const char *picture) {
     int frames = 0;
     for (int i = 0; i < 200; i++, now += 16) {
         if (i == 30) for (int k = 0; k < 2; k++) { // Pause
-            fl_event(k ? twin : app, DOWN, 0, W / 2 - 50, H - 45, 0, now);
-            fl_event(k ? twin : app, UP, 0, W / 2 - 50, H - 45, 0, now);
+            fl_event(k ? twin : app, DOWN, 0, W / 2 + PAUSE, H - 45, 0, now);
+            fl_event(k ? twin : app, UP, 0, W / 2 + PAUSE, H - 45, 0, now);
         }
 #ifdef LOOKS
         // The glass and the mixed layers are at the end of the page.

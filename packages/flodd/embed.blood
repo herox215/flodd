@@ -273,11 +273,11 @@ pub fn Host.boxes<S, Msg>(mut host: Host<S, Msg>, mut boxes: [u32], mut atlas: [
 /// What to do with the textures of pictures for the last frame, see [[flodd.gpu.Batch.steps]].
 /// Call it after `boxes` answered 0.
 pub fn Host.steps<S, Msg>(mut host: Host<S, Msg>, mut out: [u32], parts: flodd.Parts = flodd.Parts { }) -> u32 {
-    if parts.space { flodd.drop_spaces(mut host.batch) }
-    if parts.pictures || parts.turn || parts.space || parts.looks { host.batch.steps(mut out, parts).to_u32() } else { 0 }
+    if parts.space || parts.effects { flodd.drop_spaces(mut host.batch) }
+    if parts.pictures || parts.turn || parts.space || parts.lottie || parts.effects || parts.looks { host.batch.steps(mut out, parts).to_u32() } else { 0 }
 }
 
 /// The pixels for a texture, see [[flodd.gpu.Batch.load]].
 pub fn Host.load<S, Msg>(mut host: Host<S, Msg>, texture: u32, mut out: [u32], parts: flodd.Parts = flodd.Parts { }) -> bool {
-    (parts.pictures || parts.turn || parts.space) && host.batch.load(texture.to_u64(), mut out)
+    (parts.pictures || parts.turn || parts.space || parts.lottie || parts.effects) && host.batch.load(texture.to_u64(), mut out)
 }

@@ -237,6 +237,10 @@ priv fn Batch.pass(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, vi
             .Space { rect, id, radius, alpha } => {
                 if parts.space { flodd.place_space(mut b, mut boxes, clip, list, id, rect, radius, alpha, scale) }
             }
+            .Film { rect, id, radius, alpha } => {
+                if parts.lottie { flodd.place_lottie(mut b, mut boxes, clip, list, id, rect, radius, alpha, scale) }
+                if parts.effects { flodd.place_effect(mut b, mut boxes, clip, list, id, rect, radius, alpha, scale) }
+            }
             .Text { x, y, size, color, face, gap, at, len } => {
                 if color.a == 0 { continue }
                 let text = list.text[at..at + len]

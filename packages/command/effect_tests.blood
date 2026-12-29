@@ -1,0 +1,58 @@
+namespace command.effect
+
+/// The colour that a shader gives the only pixel of a box of 10 by 10, whose middle is at 5, 5. `body` sets `c`.
+priv fn colour(before: str, body: str, inputs: [f32] = []) -> [u8; 4] fails { command.Refused } {
+    let (_s, code) = read_shader("a.frag", "$before\nout vec4 c;\nvoid main() {\n$body\n}\n")?
+    // What an app has is the text, so it goes through that.
+    let work: u64 = 0
+    let px = flodd.effect.pixels(flodd.effect.unpack(code.pack()), inputs, 1, 1, flodd.Size { w: 10.0, h: 10.0 }, mut work)
+    [(px[0] & 255).to_u8(), (px[0] >> 8 & 255).to_u8(), (px[0] >> 16 & 255).to_u8(), (px[0] >> 24).to_u8()]
+}
+
+priv fn why(text: str) -> str { match move try read_shader("a.frag", text) { .Ok(_) => "", .Err(e) => e.why.clone() } }
+
+test "a shader reads its place, its size and its inputs in their order" {
+    let before = "uniform vec2 uSize; uniform float a; uniform vec3 b;"
+    assert colour(before, "c = vec4(FlutterFragCoord().x / uSize.x, a, b.xz);", [0.2, 0.4, 0.9, 1.0])? == [128, 51, 102, 255]
+    let (s, code) = read_shader("a.frag", "$before out vec4 c; void main() { c = vec4(1.0); }")?
+    assert s.inputs == ["a", "b.x", "b.y", "b.z"] && code.inputs == 4
+}
+
+test "loops end as they say, and break and continue go the right way" {
+    assert colour("", "float n = 0.0; for (int i = 0; i < 5; i++) { if (i == 1) continue; if (i == 4) break; n += float(i); } c = vec4(n / 10.0);")? == [128, 128, 128, 128]
+    // Out of the inner loop, and with a condition that is known only later.
+    assert colour("uniform float a;", "float n = 0.0; for (int i = 0; i < 4; i++) { for (int k = 0; k < 9; k++) { if (float(k) > a) break; n += 1.0; } } while (n < 100.0) { n *= 2.0; } c = vec4(n / 200.0);", [2.0])? == [245, 245, 245, 245]
+}
+
+test "a function gives back early, also out of a loop, and changes what it is lent" {
+    let find = "float find(float a) { for (int i = 0; i < 9; i++) { for (int k = 0; k < 2; k++) { if (float(i) >= a) return float(i) / 10.0; } } return 1.0; }"
+    assert colour("uniform float a; $find", "c = vec4(find(a), find(99.0), find(0.0), find(4.0));", [1.5])? == [51, 255, 0, 102]
+    assert colour("void turn(inout vec2 p, float by) { p = p.yx * by; }", "vec4 q = vec4(0.1, 0.2, 0.3, 1.0); turn(q.xz, 2.0); c = q;")? == [153, 51, 51, 255]
+    assert colour("float f(float x) { return x; } float f(vec2 x) { return x.y; }", "c = vec4(f(0.2), f(vec2(0.0, 0.4)), 0.0, 1.0);")? == [51, 102, 0, 255]
+}
+
+test "vectors, matrices, lists and macros mean what they mean in GLSL" {
+    assert colour("", "vec4 q = vec4(0.0); q.wx = vec2(1.0, 0.2); q.g += 0.4; c = q.rgba;")? == [51, 102, 0, 255]
+    assert colour("", "mat2 m = mat2(0.0, 1.0, 0.5, 0.0); vec2 p = m * vec2(0.4, 0.8); vec2 q = vec2(0.4, 0.8) * m; c = vec4(p, q.y, 1.0);")? == [102, 102, 51, 255]
+    assert colour("const float K[3] = float[](0.2, 0.4, 0.6);", "float all[2]; all[1] = 0.8; int i = int(gl_FragCoord.x) - 4; c = vec4(K[i], K[2], all[i], 1.0);")? == [102, 153, 204, 255]
+    assert colour("#define HALF 0.5\n#define mid(a, b) mix(a, b, HALF)\n#ifdef HALF\n#define ONE 1.0\n#else\n#define ONE 0.0\n#endif", "c = vec4(mid(0.0, 0.4), mid(mid(0.0, 0.8), 0.8), ONE, ONE);")? == [51, 153, 255, 255]
+    assert colour("", "int i = 7 / 2; int k = 7 % 4; c = vec4(i == 3 ? 0.2 : 1.0, float(k) / 5.0, !(i > k) ? 0.4 : 0.8, i > 2 && k < 9 || false);")? == [51, 153, 102, 255]
+}
+
+test "what no effect can do is said with its line" {
+    assert why("out vec4 c;\nvoid main() {\n  c = texture(a, b);\n}").starts_with("a.frag:3:")
+    assert why("uniform sampler2D a;\nout vec4 c;\nvoid main() { }") == "a.frag:1: an effect cannot read pictures"
+    assert why("out vec4 c;\nvoid main() { c = vec4(1.0, 2.0); }") == "a.frag:2: this takes 4 numbers and gets 2"
+    assert why("out vec4 c;\nvoid main() { c = b; }") == "a.frag:2: nothing is named `b`"
+    assert why("void main() { }").contains("out vec4 fragColor;")
+    assert why("out vec4 c;\nfloat f(float a) { return f(a); }\nvoid main() { c = vec4(f(1.0)); }").contains("calls itself")
+}
+
+test "a file with anything in it ends with a word on it" {
+    let whole = "uniform vec2 uSize;\nout vec4 c;\n#define K(a) (a * 2.0)\nconst float L[2] = float[](0.1, 0.2);\nfloat f(inout vec2 p) { if (p.x > 0.9) return 1.0; p.y += 0.1; return K(p.x); }\nvoid main() { vec2 p = gl_FragCoord.xy / uSize; mat2 m = mat2(1.0); for (int i = 0; i < 2; i++) { if (p.x > 0.5) { p *= m; } else break; } c = vec4(f(p), p.yx, L[1]); c.a = p.x > 0.5 ? 1.0 : c.a; }\n"
+    assert why(whole) == ""
+    for n in 0..whole.len() {
+        let _ = why(whole[0..n])
+        for put in ["", "(", "}", ";", "0", ".", "#", "["] { let _ = why("${whole[0..n]}$put${whole[n + 1..]}") }
+    }
+}

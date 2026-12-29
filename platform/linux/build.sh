@@ -33,6 +33,7 @@ case " $uses " in *" all "*|*" secret "*) c+=(-DSECRETS); more+=($here/secrets.c
 case " $uses " in *" all "*|*" enter "*) c+=(-DENTERS); more+=($here/enter.c) ;; esac
 case " $uses " in *" all "*|*" stream "*) c+=(-DSTREAMS) ;; esac
 case " $uses " in *" all "*) c+=(-DSPACE) ;; *" space "*) c+=(-DSPACE -DGPU) ;; esac
+case " $uses " in *" all "*) c+=(-DEFFECT) ;; *" effect "*) c+=(-DEFFECT -DGPU) ;; esac
 case " $uses " in *" all "*|*" looks "*) c+=(-DLOOKS) ;; esac
 case " $uses " in *" all "*|*" behind "*) c+=(-DBEHIND) ;; esac
 case " $uses " in *" all "*|*" record "*) c+=(-DRECORDS); more+=($here/record.c) ;; esac

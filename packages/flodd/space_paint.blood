@@ -29,14 +29,8 @@ priv fn SpaceView.lay(s: SpaceView, mut c: flodd.raster.Canvas, mut px: [u32], c
     let k = if s.moves { std.f32.min(1.0, (MOVING_PIXELS / (w * h)).sqrt()) } else { 1.0 }
     let w = std.f32.max(1.0, std.f32.round(w * k)).to_u32()
     let h = std.f32.max(1.0, std.f32.round(h * k)).to_u32()
-    let at: u64 = 0
-    while at < c.stills.len() && c.stills[at].key != s.id { at += 1 }
-    if at == c.stills.len() || c.stills[at].stamp != s.stamp || c.stills[at].w != w || c.stills[at].h != h {
-        // Usually there is one. Many would come from spaces that are gone.
-        if at == c.stills.len() && at >= 8 { c.stills.clear(); at = 0 }
-        let shown = flodd.shelf.Shown { key: s.id, stamp: s.stamp, level: 0, w, h, used: 0, state: .Here, px: s.pixels(w, h) }
-        if at == c.stills.len() { c.stills.push(move shown) } else { c.stills[at] = move shown }
-    }
+    let (at, due) = c.still(s.id, s.stamp, w, h)
+    if due { c.stills[at].px = s.pixels(w, h) }
     flodd.sample.draw(c, mut px, c.stills[at], box, v, box.fit_radius(radius * c.scale), alpha, true)
 }
 

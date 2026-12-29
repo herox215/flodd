@@ -1,0 +1,75 @@
+/// `flodd lottie FILE.json` writes a Lottie animation as Blood code, so that an app has it from the first picture on and needs no code to read
+/// such files. `lottie_read.blood` of packages/flodd reads it, and `Ui.lottie` plays it.
+namespace command
+
+fn lottie(o: Options) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    let (file, name, stem) = file_to_write(o, "lottie FILE.json", [".json", ".lottie", ".tgs"])?
+    let whole = std.sys.Fs.read(file)?
+    let text = lottie_text(whole)?
+    let found = try { flodd.lottie_cells(text)? } catch {
+        flodd.BadLottie.NoJson => fail Refused { why: "$file is no Lottie animation: it is not JSON." }
+        flodd.BadLottie.NoLayers => fail Refused { why: "$file is JSON, but no Lottie animation: it has no layers." }
+    }
+    let l = found.pack()
+    let to = write_code(stem, file, "lottie", "/// Made by `flodd lottie $name`.", "Lottie { id: ${l.id}, w: ${exact(l.w)}, h: ${exact(l.h)}, seconds: ${exact(l.seconds)}, rate: ${exact(l.rate)}, data: \"${l.data}\" }")?
+    let left = ""
+    for what in found.left { left = "$left\nLeft out: $what." }
+    let large = if l.data.len() > 100000 { "\nThat is a lot for a page to load." } else { "" }
+    std.sys.Stdio.write_out("$to: ${exact(l.w)} by ${exact(l.h)}, ${exact(l.seconds)} seconds, ${l.data.len() / 1000 + 1} KB of ${whole.len() / 1000 + 1}. Show it with `ui.lottie(${stem.upper()}, flodd.Play { }, flodd.Style { })`.$left$large\n")?
+}
+
+/// The file that a command shall turn into code, its name, and the name of what is made of it.
+fn file_to_write(o: Options, call: str, ends: [str]) -> (str, str, str) fails { Refused } {
+    if o.words.len() != 1 { fail Refused { why: "write `flodd $call`", usage: true } }
+    let name = (try std.path.file_name(o.words[0])).unwrap_or(o.words[0].clone())
+    let title = name.clone()
+    for end in ends { title = title.replace(end, "") }
+    (o.words[0].clone(), move name, package_name(title))
+}
+
+/// Writes `value` as a constant into a file of the app, and never over one that something else has made.
+fn write_code(stem: str, file: str, verb: str, head: str, value: str) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let (p, _dir) = find_project(".")?
+    let to = "$stem.blood"
+    if std.sys.Fs.exists(to)? && !read_text(to)?.contains("Made by `flodd $verb") { fail Refused { why: "$to is there already and is something else. Give $file another name." } }
+    let kind = value[0..value.find(" ") ?? 0]
+    put(to, std.bytes.of_str("$head\nnamespace ${p.name}\n\nconst ${stem.upper()}: flodd.$kind = flodd.$value\n"))?
+    to
+}
+
+/// A number as code, with at most three digits after the point.
+priv fn exact(v: f32) -> str {
+    let all = std.f32.round(v * 1000.0).to_i64()
+    let rest = "${1000 + all % 1000}"
+    let few = rest[1..4].clone()
+    while few.len() > 1 && few.ends_with("0") { few = few[0..few.len() - 1].clone() }
+    "${all / 1000}.$few"
+}
+
+/// The JSON in a file: as it is, packed with gzip as Telegram does, or the first animation in a `.lottie`, which is a ZIP archive.
+fn lottie_text(file: Vec<u8>) -> str fails { Refused } {
+    if file.len() > 4 && file[0] == 0x1f && file[1] == 0x8b {
+        let plain = try { std.compress.gzip.decompress(file, 100000000)? } catch { _ => fail Refused { why: "this file is damaged: its gzip cannot be unpacked" } }
+        return std.text.from_utf8_lossy(plain)
+    }
+    if file.len() < 22 || word(file, 0) != 0x04034b50 { return std.text.from_utf8_lossy(file) }
+    // The list of what an archive has is at its end.
+    let end = file.len() - 22
+    while end > 0 && word(file, end) != 0x06054b50 { end -= 1 }
+    let at = word(file, end + 16).to_u64()
+    while at + 46 <= file.len() && word(file, at) == 0x02014b50 {
+        let (packed, name_len, more, note, from) = (word(file, at + 20).to_u64(), short(file, at + 28), short(file, at + 30), short(file, at + 32), word(file, at + 42).to_u64())
+        if at + 46 + name_len > file.len() { break }
+        let name = std.text.from_utf8_lossy(file[at + 46..at + 46 + name_len].to_vec())
+        at += 46 + name_len + more + note
+        if !(name.starts_with("animations/") || name.starts_with("a/")) || !name.ends_with(".json") || from + 30 > file.len() { continue }
+        let start = from + 30 + short(file, from + 26) + short(file, from + 28)
+        if start + packed > file.len() { break }
+        let body = file[start..start + packed].to_vec()
+        if short(file, from + 8) == 0 { return std.text.from_utf8_lossy(body) }
+        match move try std.compress.deflate.inflate(body, std.compress.deflate.Options { }) { .Ok(plain) => return std.text.from_utf8_lossy(plain), .Err(_) => break }
+    }
+    fail Refused { why: "this archive holds no Lottie animation, or it is damaged" }
+}
+
+priv fn short(b: Vec<u8>, at: u64) -> u64 { b[at].to_u64() | b[at + 1].to_u64() << 8 }

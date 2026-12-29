@@ -15,12 +15,12 @@ namespace command.tools
 priv const FROM: str = "examples/tasks/web"
 priv const SCRIPTS: [str; 10] = ["screen.js", "typing.js", "history.js", "jobs.js", "decoder.js", "words.js", "reader.js", "translation.js", "print.js", "host.js"]
 /// Without a word from build.sh in DEVICE, see parts.blood, a page can do everything.
-priv const EVERYTHING: str = "share file photo note reminder place exact scan now database pick clip buzz awake keys back online sound socket view secret prove enter record stream talk full fetch keep space looks behind"
+priv const EVERYTHING: str = "share file photo note reminder place exact scan now database pick clip buzz awake keys back online sound socket view secret prove enter record stream talk full fetch keep space effect looks behind"
 /// The script for each of them.
-priv const FOR_DEVICE: [(str, str); 22] = [
+priv const FOR_DEVICE: [(str, str); 23] = [
     ("fetch.js", "fetch"), ("keep.js", "keep secret"), ("share.js", "share file"), ("photo.js", "photo"), ("note.js", "note"), ("place.js", "place exact"), ("scan.js", "scan"),
     ("now.js", "now"), ("database.js", "database"), ("gear.js", "pick clip buzz awake full keys back online"), ("sound.js", "sound"), ("socket.js", "socket"), ("views.js", "view"),
-    ("secret.js", "secret"), ("prove.js", "prove"), ("enter.js", "enter"), ("record.js", "record"), ("stream.js", "stream"), ("talk.js", "talk"), ("space.js", "space"), ("look.js", "looks"), ("behind.js", "behind"),
+    ("secret.js", "secret"), ("prove.js", "prove"), ("enter.js", "enter"), ("record.js", "record"), ("stream.js", "stream"), ("talk.js", "talk"), ("space.js", "space"), ("effect.js", "effect"), ("look.js", "looks"), ("behind.js", "behind"),
 ]
 priv const PICTURES: [(str, str); 2] = [("VALLEY", "valley.jpg"), ("DROP", "drop.png")]
 priv const SQLITE: str = "platform/database/web/sqlite.wasm"
@@ -121,7 +121,7 @@ priv fn template(app: str, name: str, extra: str, uses: Vec<str>) -> str needs {
     }
     lines.push(extra.clone())
     text = text.replace("/*HOST*/", std.text.join(lines, "\n"))
-    for (mark, file) in [("VERT", "box.vert"), ("FRAG", "box.frag"), ("SPACE_VERT", "space.vert"), ("SPACE_FRAG", "space.frag"), ("LOOK_VERT", "look.vert"), ("LOOK_FRAG", "look.frag"), ("BEHIND_VERT", "behind.vert"), ("BEHIND_FRAG", "behind.frag")] {
+    for (mark, file) in [("VERT", "box.vert"), ("FRAG", "box.frag"), ("SPACE_VERT", "space.vert"), ("SPACE_FRAG", "space.frag"), ("EFFECT_VERT", "effect.vert"), ("EFFECT_FRAG", "effect.frag"), ("LOOK_VERT", "look.vert"), ("LOOK_FRAG", "look.frag"), ("BEHIND_VERT", "behind.vert"), ("BEHIND_FRAG", "behind.frag")] {
         text = text.replace("/*$mark*/", without_notes(without_parts(command.read_text("platform/gpu/$file")?, uses)))
     }
     text

@@ -1,0 +1,63 @@
+// Opens the built website of an example twice, once with pixels of the core and once with a graphics chip that the processor plays, and
+// compares what they show. space_test.mjs and effect_test.mjs use it.
+import { readFile } from "node:fs/promises"
+import { createServer } from "node:http"
+import { extname } from "node:path"
+import { createRequire } from "node:module"
+const { chromium } = createRequire(import.meta.url)("playwright")
+
+const KINDS = { ".html": "text/html", ".wasm": "application/wasm", ".fonts": "application/octet-stream" }
+
+// `app` is the name of the example.
+export const pagesOf = async app => {
+  const root = new URL(`../../../out/${app}/`, import.meta.url)
+  const server = createServer(async (req, res) => {
+    const path = req.url === "/" ? "index.html" : req.url.slice(1)
+    try {
+      const file = await readFile(new URL(path, root))
+      res.writeHead(200, { "Content-Type": KINDS[extname(path)] }).end(file)
+    } catch { res.writeHead(404).end() }
+  })
+  await new Promise(done => server.listen(0, "127.0.0.1", done))
+  const browser = await chromium.launch({ channel: "chromium", args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] })
+
+  // The clock of the page stands still until the test moves it, and the chip played by the processor counts as a real one.
+  const open = async how => {
+    const page = await browser.newPage({ viewport: { width: 700, height: 560 } })
+    page.on("pageerror", err => { throw err })
+    await page.addInitScript(() => {
+      window.clock = 0
+      const ask = requestAnimationFrame.bind(window), get = WebGL2RenderingContext.prototype.getParameter
+      performance.now = () => window.clock
+      Object.defineProperty(AnimationTimeline.prototype, "currentTime", { get: () => window.clock })
+      window.requestAnimationFrame = next => ask(() => next(window.clock))
+      WebGL2RenderingContext.prototype.getParameter = function (name) {
+        window.chip = this
+        return name === 0x9246 || name === this.RENDERER ? "a chip" : get.call(this, name)
+      }
+    })
+    await page.goto(`http://127.0.0.1:${server.address().port}/${how}`)
+    await page.waitForFunction(() => window.flodd && document.querySelectorAll("canvas").length === 1 && !document.getElementById("first"))
+    await go(page, 1500)
+    return page
+  }
+  const go = async (page, to) => {
+    for (let at = await page.evaluate(() => window.clock); at < to; at += 100) {
+      await page.evaluate(at => new Promise(done => { window.clock = at; requestAnimationFrame(() => requestAnimationFrame(done)) }), at + 100)
+    }
+  }
+  const button = (page, name) => page.locator(".flodd-reader").getByRole("button", { name, exact: true })
+  const press = async (page, name) => { const b = await button(page, name).boundingBox(); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await go(page, await page.evaluate(() => window.clock) + 600) }
+  // How many pixels differ by more than 2.
+  const apart = (page, a, b) => page.evaluate(async files => {
+    const [a, b] = await Promise.all(files.map(async file => {
+      const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${file}`)).blob()), paint = new OffscreenCanvas(image.width, image.height).getContext("2d")
+      paint.drawImage(image, 0, 0)
+      return paint.getImageData(0, 0, image.width, image.height).data
+    }))
+    let off = 0
+    for (let i = 0; i < a.length; i += 4) off += Math.max(...[0, 1, 2].map(c => Math.abs(a[i + c] - b[i + c]))) > 2
+    return off
+  }, [a.toString("base64"), b.toString("base64")])
+  return { open, go, button, press, apart, close: async () => { await browser.close(); server.close() } }
+}

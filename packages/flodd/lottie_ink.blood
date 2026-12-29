@@ -1,0 +1,322 @@
+/// The pen that draws a Lottie animation: it fills outlines in one colour, in a run of colours or into a mask, all on the CPU. The
+/// graphics chip gets the finished picture, so an animation looks the same everywhere and no shader knows of it.
+namespace flodd
+
+/// Pixels that something is drawn into on its own, premultiplied, and the part of them that is not clear.
+struct Foil { w: i32, px: Vec<u32>, x0: i32, y0: i32, x1: i32, y1: i32 }
+
+fn Foil.new(w: i32, h: i32) -> Foil { Foil { w, px: Vec.filled((w * h).to_u64(), 0), x0: w, y0: h, x1: 0, y1: 0 } }
+
+fn Foil.part(s: Foil) -> Box2 { Box2 { x0: s.x0, y0: s.y0, x1: std.num.max(s.x0, s.x1), y1: std.num.max(s.y0, s.y1) } }
+
+fn Foil.clean(mut s: Foil) {
+    for y in s.y0..s.y1 { std.slice.fill(mut s.px[(y * s.w + s.x0).to_u64()..(y * s.w + std.num.max(s.x0, s.x1)).to_u64()], 0) }
+    s.x0 = s.w
+    s.y0 = (s.px.len() / std.num.max(s.w, 1).to_u64()).to_i32()
+    s.x1 = 0
+    s.y1 = 0
+}
+
+@inline
+priv fn Foil.touch(mut s: Foil, x0: i32, x1: i32, y: i32) {
+    s.x0 = std.num.min(s.x0, x0)
+    s.x1 = std.num.max(s.x1, x1)
+    s.y0 = std.num.min(s.y0, y)
+    s.y1 = std.num.max(s.y1, y + 1)
+}
+
+/// What an outline is filled with.
+enum Dye {
+    Plain(u32)
+    /// 256 colours from the start to the end, and what leads from a pixel to the way along them: `x`, `y` and a start; `round` has two of these.
+    Run { inks: Vec<u32>, across: (f32, f32, f32), down: (f32, f32, f32), round: bool }
+}
+
+/// Which parts of an outline that crosses itself are inside.
+const WOUND: u32 = 1
+const ODD: u32 = 2
+
+// How a mask changes what is there: 1 adds, 2 takes away, 3 leaves only what both have, 4 and 5 take the larger and the smaller, 6 leaves
+// what only one has.
+/// Adds up the edges of one outline. It has a sum for each pixel, and for each row where the first and the last one are.
+struct Ink {
+    w: i32
+    h: i32
+    /// Nothing outside of this is drawn.
+    clip: Box2
+    priv sums: Vec<f32>
+    priv first: Vec<i32>
+    priv last: Vec<i32>
+    priv top: i32 = 0
+    priv bottom: i32 = 0
+    priv row: Vec<u8>
+}
+
+fn Ink.new(w: i32, h: i32) -> Ink {
+    let rows = h.to_u64()
+    Ink {
+        w, h, clip: Box2 { x0: 0, y0: 0, x1: w, y1: h }, sums: Vec.filled((w + 2).to_u64() * rows, 0.0), first: Vec.filled(rows, w), last: Vec.filled(rows, 0), top: h
+        row: Vec.filled((w + 2).to_u64(), 0)
+    }
+}
+
+/// Adds an edge, in pixels. All edges of an outline together lead back to where they start.
+fn Ink.edge(mut k: Ink, a: Pt, b: Pt) {
+    if a.y == b.y || !(a.x + b.x + a.y + b.y).is_finite() { return }
+    let (from, to, dir) = if a.y < b.y { (a, b, 1.0f32) } else { (b, a, -1.0f32) }
+    let high = k.h.to_f32()
+    if to.y <= 0.0 || from.y >= high { return }
+    let slope = (to.x - from.x) / (to.y - from.y)
+    if from.y < 0.0 { from = Pt { x: from.x - from.y * slope, y: 0.0 } }
+    if to.y > high { to = Pt { x: from.x + (high - from.y) * slope, y: high } }
+    // What is left of the picture counts at its edge, and what is right of it for nothing.
+    let wide = k.w.to_f32()
+    if from.x >= 0.0 && to.x >= 0.0 && from.x <= wide && to.x <= wide { k.add(from, to, dir); return }
+    let cuts: [f32; 4] = [from.y, to.y, to.y, to.y]
+    if slope != 0.0 {
+        let p = std.f32.clamp(from.y - from.x / slope, from.y, to.y)
+        let q = std.f32.clamp(from.y + (wide - from.x) / slope, from.y, to.y)
+        cuts = [from.y, std.f32.min(p, q), std.f32.max(p, q), to.y]
+    }
+    for i in 0..3u64 {
+        let (y0, y1) = (cuts[i], cuts[i + 1])
+        if y1 <= y0 { continue }
+        let mid = from.x + ((y0 + y1) * 0.5 - from.y) * slope
+        if mid >= wide { continue }
+        let inside = mid > 0.0
+        let x0 = if inside { std.f32.clamp(from.x + (y0 - from.y) * slope, 0.0, wide) } else { 0.0 }
+        let x1 = if inside { std.f32.clamp(from.x + (y1 - from.y) * slope, 0.0, wide) } else { 0.0 }
+        k.add(Pt { x: x0, y: y0 }, Pt { x: x1, y: y1 }, dir)
+    }
+}
+
+/// The signed area right of the edge goes to the pixels it crosses, so that a running sum along the row says how much of each is inside.
+priv fn Ink.add(mut k: Ink, a: Pt, b: Pt, dir: f32) {
+    let slope = (b.x - a.x) / (b.y - a.y)
+    let x = a.x
+    let from = a.y.to_i32()
+    let to = std.num.min(k.h, std.f32.ceil(b.y).to_i32())
+    k.top = std.num.min(k.top, from)
+    k.bottom = std.num.max(k.bottom, to)
+    for y in from..to {
+        let row = y.to_u64() * (k.w + 2).to_u64()
+        let top = y.to_f32()
+        let dy = std.f32.min(top + 1.0, b.y) - std.f32.max(top, a.y)
+        let next = std.f32.clamp(x + slope * dy, 0.0, k.w.to_f32())
+        let d = dy * dir
+        let (lo, hi) = if x < next { (x, next) } else { (next, x) }
+        x = next
+        let i = lo.to_i32()
+        let j = std.num.max(i + 1, std.f32.ceil(hi).to_i32())
+        let r = y.to_u64()
+        if i < k.first[r] { k.first[r] = i }
+        if j + 1 > k.last[r] { k.last[r] = j + 1 }
+        let at = row + i.to_u64()
+        let first = i.to_f32()
+        if j == i + 1 {
+            let mid = 0.5 * (lo + hi) - first
+            k.sums[at] += d - d * mid
+            k.sums[at + 1] += d * mid
+            continue
+        }
+        // How much lies right of the edge up to the end of each column is known in full, and each takes the difference.
+        let s = d / (hi - lo)
+        let before: f32 = 0.0
+        for c in 0..j - i {
+            let left = std.f32.max(lo - first - c.to_f32(), 0.0)
+            let right = std.f32.min(hi - first - c.to_f32(), 1.0)
+            let part = s * (right - left)
+            // What enters in this column covers the rest of it, and all after it.
+            let own = part * (1.0 - (left + right) * 0.5)
+            k.sums[at + c.to_u64()] += own + before
+            before = part - own
+        }
+        k.sums[at + (j - i).to_u64()] += before
+    }
+}
+
+/// Fills `row` with how much of each pixel of the row `y` is inside, 0 to 255, forgets the row, and answers from where to where that is.
+priv fn Ink.cover(mut k: Ink, y: i32, rule: u32) -> (i32, i32) {
+    let r = y.to_u64()
+    let (from, to) = (k.first[r], std.num.min(k.last[r], k.w + 1))
+    k.first[r] = k.w
+    k.last[r] = 0
+    if to <= from { return (0, 0) }
+    let at = r * (k.w + 2).to_u64()
+    let sum: f32 = 0.0
+    let sums = k.sums.slice_mut(at, at + (k.w + 2).to_u64())
+    if y < k.clip.y0 || y >= k.clip.y1 { std.slice.fill(mut sums[from.to_u64()..to.to_u64() + 1], 0.0); return (0, 0) }
+    for x in from.to_u64()..to.to_u64() {
+        let add = sums[x]
+        // Most pixels lie between two edges and are as the one before.
+        if add == 0.0 && x > from.to_u64() { k.row[x] = k.row[x - 1]; continue }
+        sums[x] = 0.0
+        sum += add
+        k.row[x] = level(sum, rule)
+    }
+    sums[(k.w + 1).to_u64()] = 0.0
+    // An outline that goes on beyond the right edge of the picture.
+    let left = level(sum, rule)
+    if left > 1 { for x in to.to_u64()..k.w.to_u64() { k.row[x] = left } }
+    (std.num.max(from, k.clip.x0), std.num.min(if left > 1 { k.w } else { std.num.min(to, k.w) }, k.clip.x1))
+}
+
+@inline
+priv fn level(sum: f32, rule: u32) -> u8 {
+    let v = sum.abs()
+    if rule == ODD { v = v - std.f32.floor(v * 0.5) * 2.0; if v > 1.0 { v = 2.0 - v } }
+    (std.f32.min(v, 1.0) * 255.0 + 0.5).to_u8()
+}
+
+/// Draws the outline onto a sheet and starts with the next one.
+fn Ink.fill(mut k: Ink, rule: u32, dye: Dye, mut to: Foil) {
+    for y in k.top..k.bottom {
+        let (from, end) = k.cover(y, rule)
+        if from >= end || y < k.clip.y0 || y >= k.clip.y1 { continue }
+        to.touch(from, end, y)
+        let at = (y * to.w).to_u64()
+        lay_row(mut to.px[at + from.to_u64()..at + end.to_u64()], k.row[from.to_u64()..end.to_u64()], dye, from, y)
+    }
+    k.top = k.h
+    k.bottom = 0
+}
+
+priv fn lay_row(mut px: [u32], cover: [u8], dye: Dye, x: i32, y: i32) {
+    match dye {
+        .Plain(ink) => {
+            let full = ink >> 24 == 255
+            for i in 0..px.len() {
+                let c = cover[i].to_u32()
+                if c == 0 { continue }
+                if c == 255 && full { px[i] = ink; continue }
+                let own = weaken(ink, c)
+                px[i] = own + weaken(px[i], 255 - (own >> 24))
+            }
+        }
+        .Run { inks, across, down, round } => {
+            let (px0, py0) = (x.to_f32() + 0.5, y.to_f32() + 0.5)
+            let u = across.0 * px0 + across.1 * py0 + across.2
+            let v = down.0 * px0 + down.1 * py0 + down.2
+            for i in 0..px.len() {
+                let c = cover[i].to_u32()
+                if c == 0 { continue }
+                let (a, b) = (u + across.0 * i.to_f32(), v + down.0 * i.to_f32())
+                let t = if round { (a * a + b * b).sqrt() } else { a }
+                let own = weaken(inks[(clampf(t, 0.0, 1.0) * 255.0 + 0.5).to_u64()], c)
+                px[i] = own + weaken(px[i], 255 - (own >> 24))
+            }
+        }
+    }
+}
+
+@inline
+priv fn joined(how: u32, old: u32, c: u32) -> u32 {
+    match how {
+        2 => old * (255 - c) / 255
+        3 => old * c / 255
+        4 => std.num.max(old, c)
+        5 => std.num.min(old, c)
+        6 => old * (255 - c) / 255 + c * (255 - old) / 255
+        _ => old + c - old * c / 255
+    }
+}
+
+/// The box around both. An empty one has its ends the wrong way round.
+fn Box2.with(a: Box2, b: Box2) -> Box2 { Box2 { x0: std.num.min(a.x0, b.x0), y0: std.num.min(a.y0, b.y0), x1: std.num.max(a.x1, b.x1), y1: std.num.max(a.y1, b.y1) } }
+
+/// A mask as large as the picture with `v` in all of a part of it. What lies outside of that has no meaning.
+fn mask_with(mut m: Vec<u8>, w: i32, b: Box2, v: u8) { for y in b.y0..b.y1 { std.slice.fill(mut m[(y * w + b.x0).to_u64()..(y * w + b.x1).to_u64()], v) } }
+
+/// Joins a part of two masks into the first and clears it in the second.
+fn join_masks(mut all: Vec<u8>, how: u32, mut one: Vec<u8>, w: i32, b: Box2) {
+    for y in b.y0..b.y1 { for i in (y * w + b.x0).to_u64()..(y * w + b.x1).to_u64() { all[i] = joined(how, all[i].to_u32(), one[i].to_u32()).to_u8(); one[i] = 0 } }
+}
+
+/// Puts the outline into the part `clip` of a mask, `alpha` strong, and starts with the next one. Answers
+/// where it did something.
+fn Ink.mask(mut k: Ink, rule: u32, how: u32, alpha: f32, inside_out: bool, mut to: Vec<u8>) -> Box2 {
+    let all = inside_out || how == 3 || how == 5
+    let part = Box2 { x0: k.clip.x1, y0: k.clip.y1, x1: k.clip.x0, y1: k.clip.y0 }
+    let by = (clampf(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u32()
+    // Rows outside have to be forgotten too.
+    for y in std.num.min(k.top, k.clip.y0)..std.num.max(k.bottom, k.clip.y1) {
+        let (from, end) = if y >= k.top && y < k.bottom { k.cover(y, rule) } else { (0i32, 0i32) }
+        if y < k.clip.y0 || y >= k.clip.y1 { continue }
+        let (left, right) = if all { (k.clip.x0, k.clip.x1) } else { (from, end) }
+        if left >= right { continue }
+        part = Box2 { x0: std.num.min(part.x0, left), y0: std.num.min(part.y0, y), x1: std.num.max(part.x1, right), y1: y + 1 }
+        let row = to.slice_mut((y * k.w).to_u64(), ((y + 1) * k.w).to_u64())
+        for x in left.to_u64()..right.to_u64() {
+            let c: u32 = if x >= from.to_u64() && x < end.to_u64() { k.row[x].to_u32() } else { 0 }
+            if inside_out { c = 255 - c }
+            c = (c * by + 127) / 255
+            row[x] = joined(how, row[x].to_u32(), c).to_u8()
+        }
+    }
+    k.top = k.h
+    k.bottom = 0
+    part
+}
+
+/// Fills with a mask in place of an outline.
+fn Foil.dye(mut s: Foil, mask: Vec<u8>, dye: Dye, clip: Box2) {
+    if clip.is_empty() { return }
+    for y in clip.y0..clip.y1 {
+        let at = (y * s.w).to_u64()
+        let (a, b) = (at + clip.x0.to_u64(), at + clip.x1.to_u64())
+        lay_row(mut s.px[a..b], mask[a..b], dye, clip.x0, y)
+        s.touch(clip.x0, clip.x1, y)
+    }
+}
+
+/// Leaves of the sheet what the mask has.
+fn Foil.cut(mut s: Foil, mask: Vec<u8>) {
+    for y in s.y0..s.y1 { for x in s.x0..s.x1 { let i = (y * s.w + x).to_u64(); if mask[i] < 255 { s.px[i] = weaken(s.px[i], mask[i].to_u32()) } } }
+}
+
+/// Leaves of the sheet what another one has: 1 where that is opaque, 2 where it is clear, 3 where it is bright, 4 where it is dark.
+fn Foil.cut_by(mut s: Foil, by: Foil, how: u32) {
+    for y in s.y0..s.y1 {
+        for x in s.x0..s.x1 {
+            let i = (y * s.w + x).to_u64()
+            let p = by.px[i]
+            let v = if how > 2 { ((p & 255) * 54 + ((p >> 8) & 255) * 183 + ((p >> 16) & 255) * 19 + 128) >> 8 } else { p >> 24 }
+            s.px[i] = weaken(s.px[i], if how & 1 == 0 { 255 - v } else { v })
+        }
+    }
+}
+
+/// Lays another sheet on this one. `mode` is the number that Lottie gives a blend mode, 0 for none.
+fn Foil.lay(mut s: Foil, top: Foil, alpha: f32, mode: u32) {
+    let by = (clampf(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u32()
+    for y in top.y0..top.y1 {
+        s.touch(top.x0, top.x1, y)
+        for x in top.x0..top.x1 {
+            let i = (y * s.w + x).to_u64()
+            let c = top.px[i]
+            if c == 0 { continue }
+            if by < 255 { c = weaken(c, by) }
+            let under = s.px[i]
+            s.px[i] = if mode == 0 || under >> 24 == 0 { c + weaken(under, 255 - (c >> 24)) } else { blend_modes(under, c, mode) }
+        }
+    }
+}
+
+/// The modes by their numbers in a file.
+priv const BLENDS: [Blend; 17] = [.Normal, .Multiply, .Screen, .Overlay, .Darken, .Lighten, .ColorDodge, .ColorBurn, .HardLight, .SoftLight, .Difference, .Exclusion, .Hue, .Saturation, .Color, .Luminosity, .Plus]
+
+/// Mixes two premultiplied colours, of which each may let something through, as https://www.w3.org/TR/compositing-1/ says.
+@inline(never)
+priv fn blend_modes(under: u32, over: u32, mode: u32) -> u32 {
+    let (ub, ua) = ((under >> 24).to_f32() / 255.0, (over >> 24).to_f32() / 255.0)
+    let b: [f32; 3] = [0.0; 3]
+    let s: [f32; 3] = [0.0; 3]
+    for i in 0..3u64 {
+        b[i] = std.f32.min(1.0, (under >> (i * 8).to_u32() & 255).to_f32() / 255.0 / ub)
+        s[i] = std.f32.min(1.0, (over >> (i * 8).to_u32() & 255).to_f32() / 255.0 / ua)
+    }
+    let c = mingle(if mode.to_u64() < BLENDS.len() { BLENDS[mode.to_u64()] } else { .Normal }, b, s)
+    let out = byte_at(ua + ub - ua * ub, 24)
+    for i in 0..3u64 { out = out | byte_at(s[i] * ua * (1.0 - ub) + b[i] * ub * (1.0 - ua) + clampf(c[i], 0.0, 1.0) * ua * ub, (i * 8).to_u32()) }
+    out
+}

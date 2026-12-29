@@ -114,8 +114,9 @@ DEVICE.space = (gl, e, app) => {
       const [op, slot, count, height] = steps.subarray(i, i + 4), old = all.get(slot)
       if (op > 1) break
       // A place goes from a picture to a space and back, and whoever had it lets go of its texture.
-      if (old && (!op || height)) { drop(old); all.delete(slot); pictures[slot] = null }
-      if (!op || height) continue
+      const other = height || count >>> 31 // a picture or an effect
+      if (old && (!op || other)) { drop(old); all.delete(slot); pictures[slot] = null }
+      if (!op || other) continue
       steps[i] = 3 // nothing left to do
       before ??= [gl.getParameter(gl.CURRENT_PROGRAM), gl.getParameter(gl.ARRAY_BUFFER_BINDING), gl.activeTexture(gl.TEXTURE1)]
       if (!old) gl.deleteTexture(pictures[slot] ?? null)

@@ -111,7 +111,7 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
   const info = e.blood_alloc(12, 16) >>> 0
   let boxes = 0, room = 0, atlas = 0, side = 0, fresh = 1, lost = false, stale = true
   let steps = 0, step_room = 0
-  let view, texture_side = 0, pictures = [], space, looks, behind
+  let view, texture_side = 0, pictures = [], space, effect, looks, behind
 
   const boxRoom = count => {
     if (boxes) e.blood_free(boxes, room * BOX)
@@ -167,6 +167,7 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
     picture(1, 1, null)
     pictures = []
     space = DEVICE.space?.(gl, e, app)
+    effect = DEVICE.effect?.(gl, e, app)
     looks = DEVICE.looks?.(gl, gpu.link, buffer)
     behind = DEVICE.behind?.(gl, gpu.link)
     gl.activeTexture(gl.TEXTURE0)
@@ -232,6 +233,7 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
     }
     const todo = fetchSteps()
     space?.(todo, pictures)
+    effect?.(todo, pictures)
     gl.viewport(0, 0, canvas.width, canvas.height)
     gl.uniform2f(view, canvas.width, canvas.height)
     // A page over the whole canvas costs the GPU nothing as the colour to clear with, see gl.c.
