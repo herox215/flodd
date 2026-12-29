@@ -1,4 +1,4 @@
-/// Reads the packed fonts of an app. platform/fonts/pack.py writes them and tells how; the two follow each other step by step.
+/// Reads the packed fonts of an app. packages/command/fonts writes them and tells how; the two follow each other step by step.
 namespace flodd
 
 /// Places that remember how likely a bit is, 1024 for each kind of number.
@@ -63,7 +63,7 @@ pub fn Fonts.unpack(data: [u8]) -> Fonts fails { BadFont } {
     for i in line + 5..std.num.max(data.len(), line + 5) { sum = (sum * 31 + data[i].to_u64()) & 0xffffffff }
     let u = Unpacker { from: data.to_vec(), at: line + 1, likely: Vec.filled(PLACES, 32768 << 5) }
     for _ in 0..4u64 { u.more() }
-    if u.code.to_u64() != sum { fail BadFont { why: "this is no file of platform/fonts/pack.py, or a damaged one" } }
+    if u.code.to_u64() != sum { fail BadFont { why: "this is no file of `flodd tool font`, or a damaged one" } }
     for _ in 0..4u64 { u.more() }
     let count = u.count(0).to_u64()
     let letters = Letters { outlines: u.count(0).to_u64() }

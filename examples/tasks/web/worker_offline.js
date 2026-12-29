@@ -1,5 +1,5 @@
 // The part of a website's service worker that starts the app without a network, see "Install as an app" in docs/guide.md.
-// page.py fills in the files of the build, whose names hold a hash, and the addresses that have a page of their own.
+// `flodd tool page` fills in the files of the build, whose names hold a hash, and the addresses that have a page of their own.
 const FILES = /*FILES*/, PAGES = /*PAGES*/
 const HOME = registration.scope
 const WAIT = 500 // ms for the network to answer with the page, before the stored one shows

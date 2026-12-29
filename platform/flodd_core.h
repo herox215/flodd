@@ -11,7 +11,7 @@ enum { FL_USED = 1, FL_COPY = 2, FL_PASTE = 4, FL_HAND = 16, FL_BEAM = 32 }; // 
 enum { FL_CHANGED = 1, FL_ANIMATING = 2, FL_KEYBOARD = 4, FL_EDITED = 8, FL_DARK_TOP = 16, FL_AGAIN = 64, FL_REWORDED = 128 }; // and of fl_frame
 enum { FL_FIELD = 10, FL_EDIT = 7 }; // how many numbers `at` holds
 
-// `fonts` is a file of platform/fonts/pack.py.
+// `fonts` is a file that `flodd tool font` packs.
 uint64_t fl_open(float w, float h, float scale, const uint8_t *fonts, size_t fonts_len);
 void fl_close(uint64_t app);
 uint32_t fl_event(uint64_t app, uint32_t kind, uint32_t id, float a, float b, float c, double time_ms);

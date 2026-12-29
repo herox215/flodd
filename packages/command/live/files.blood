@@ -1,0 +1,58 @@
+/// The files that an app is made of, for `flodd dev`, which looks for changes, and `flodd use`, which waits until the app has them.
+namespace command.live
+
+/// What a running app is made of in the browser. Elsewhere only Blood files show at once.
+const PAGE: [str; 9] = [".js", ".html", ".vert", ".frag", ".fonts", ".png", ".jpg", ".json", ".blood"]
+
+fn kinds_of(kind: str) -> Vec<str> { if kind == "web" { PAGE.to_vec() } else { [".blood"] } }
+
+/// `source` is the app's own folder, or empty in the workspace of Flodd itself.
+pub struct Files { app: str, source: str }
+
+/// A sign of the files whose names end so, which is another one as soon as somebody saves one of them.
+fn Files.stamps(f: Files, kinds: Vec<str>) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<str> = []
+    if f.source.is_empty() { for top in ["packages", "examples", "assets", "platform/gpu", "platform/dev"] { look(top, kinds, false, mut found)? } } else { look(f.source, kinds, true, mut found)? }
+    found.sort()
+    command.tools.hash(std.bytes.of_str(std.text.join(found, "\n")))
+}
+
+priv fn look(folder: str, kinds: Vec<str>, project: bool, mut found: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // An editor may be replacing a file right now, so what is gone does not count.
+    let all = std.sys.Fs.list(folder) ?? return
+    for e in all {
+        let path = "$folder/${e.name}"
+        if e.kind is .Dir {
+            if !(project && (e.name.starts_with(".") || e.name == "build")) { look(path, kinds, false, mut found)? }
+        } else if kinds.any({ k => e.name.ends_with(k) }) { found.push("$path ${saved_at(path)}") }
+    }
+}
+
+/// When a file was written, or 0 when it is gone.
+fn saved_at(path: str) -> i64 needs { std.sys.Fs } { match move try std.sys.Fs.stat(path) { .Ok(s) => s.modified.ns, .Err(_) => 0 } }
+
+/// What a program said, with the paths that the person knows.
+fn Files.own(f: Files, text: str) -> str { if f.source.is_empty() { text.clone() } else { text.replace("examples/${f.app}/", "") } }
+
+/// Copies the app to where it is built.
+fn Files.bring(f: Files) needs { command.tools.System } fails { command.Refused, std.sys.IoError } {
+    if f.source.is_empty() { return }
+    let (p, dir) = command.find_project(f.source)?
+    let _ = command.stage(p, dir, false)?
+}
+
+/// Renamed when it is complete, because somebody may look at any time.
+fn put(folder: str, name: str, body: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    command.put("$folder/$name-part", body.to_vec())?
+    std.sys.Fs.rename("$folder/$name-part", "$folder/$name")?
+}
+
+fn drop_file(path: str) needs { std.sys.Fs } fails { std.sys.IoError } { if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? } }
+
+/// Milliseconds of a clock that never goes back.
+fn now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
+
+fn sleep(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: ms.to_i64() * 1000000 }) }
+
+/// Milliseconds since 1970, for names that always grow.
+fn wall() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000 }

@@ -1,5 +1,5 @@
 /// What lies on the screen, box by box, with the rules that gave each its size. The tools for agents and people ask for it, see
-/// `platform/agent/boxes.py`. Only development builds call it, so a released app does not contain this file.
+/// packages/command/agent/boxes.blood. Only development builds call it, so a released app does not contain this file.
 namespace flodd
 
 /// A node of the tree where it was last drawn. Colours are `0xrrggbbaa`.
@@ -9,7 +9,7 @@ struct Seen {
     /// The place of its parent in the list, or -1.
     parent: i64
     kind: str
-    /// The line of the app that made it, as `number_blocks` in platform/overlay.py counts them, or 0.
+    /// The line of the app that made it, as `number_blocks` in packages/command/tools/overlay.blood counts them, or 0.
     source: u32
     /// In the window, and before anything cuts it off.
     rect: Vec<f32>

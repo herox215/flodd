@@ -1,0 +1,71 @@
+/// Small things that several of these commands do with texts.
+namespace command.agent
+
+/// A line for the caller. That nobody reads it any more is no mistake.
+fn print(text: str) needs { std.sys.Stdio } { command.say(text) ?? () }
+
+fn one_of(all: [str], word: str) -> bool {
+    for w in all { if w == word { return true } }
+    false
+}
+
+/// Each text once, in its order.
+fn distinct(all: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in all { if !out.contains(t) { out.push(t.clone()) } }
+    out
+}
+
+fn in_order(all: Vec<str>) -> Vec<str> {
+    let out = all.clone()
+    out.sort()
+    out
+}
+
+/// At most so many of them.
+fn first_of(all: Vec<str>, most: u64) -> Vec<str> {
+    let out = all.clone()
+    if out.len() > most { out.truncate(most) }
+    out
+}
+
+fn f64_of(text: str) -> Option<f64> { try std.num.parse_f64(text) }
+
+/// So many letters of a text.
+fn first_letters(text: str, most: u64) -> str {
+    let (n, at) = (0u64, 0u64)
+    while at < text.len() {
+        // A letter begins with any byte but those that go on with one.
+        if text.byte(at) & 0xc0 != 0x80 { if n == most { break }; n += 1 }
+        at += 1
+    }
+    text[0..at].clone()
+}
+
+/// A text without these letters at both ends.
+fn trimmed_of(text: str, letters: str) -> str {
+    let all = std.bytes.of_str(letters)
+    let (from, to) = (0u64, text.len())
+    while from < to && all.contains(text.byte(from)) { from += 1 }
+    while to > from && all.contains(text.byte(to - 1)) { to -= 1 }
+    text[from..to].clone()
+}
+
+/// Joins the lines of a text to parts. A line that `begins` says yes to starts one.
+fn parts_of(text: str, begins: |str| -> bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let part = ""
+    for line in text.split("\n") {
+        if !part.is_empty() && begins(line) { out.push(part.clone()); part = "" }
+        if !part.is_empty() { part.push("\n") }
+        part.push(line)
+    }
+    if !part.is_empty() { out.push(part) }
+    out
+}
+
+/// Without a part of a pixel.
+fn whole(n: f64) -> str { std.text.fmt_f64_fixed_ties_even(n, 0) }
+
+/// With one or more digits behind the point.
+fn fixed(n: f64, digits: u64) -> str { std.text.fmt_f64_fixed_ties_even(n, digits) }

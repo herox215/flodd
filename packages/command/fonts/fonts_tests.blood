@@ -1,0 +1,60 @@
+namespace command.fonts
+
+priv fn all_fonts() -> Fonts needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } { from_file(std.sys.Fs.read(ALL)?)?.0 }
+
+/// The letter of `some`, and the same one in `all`.
+priv fn pairs(all: Fonts, some: Fonts) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for l in some.letters { for m in all.letters { if m.char == l.char { out.push((m.glyph, l.glyph)) } } }
+    out
+}
+
+priv fn distance(f: Fonts, face: u64, a: u64, b: u64) -> i64 { f.kerning[face][f.kern_at(f.left[a], f.right[b])] }
+
+test "fonts with fewer letters are the same for those they have" {
+    provide { std.sys.Host } {
+        let all = all_fonts()?
+        let every = languages().map { l => l.0.clone() }
+        for wanted in [["en"].to_vec(), ["de", "tr"].to_vec(), every] {
+            let chars = letters_of(wanted)?
+            let some = fewer(all, chars)
+            let letters = pairs(all, some)
+            assert letters.len() == chars.len() && some.letters.len() == chars.len()
+            for face in 0..2u64 {
+                for (old, new) in letters {
+                    assert all.faces[face][old].advance == some.faces[face][new].advance
+                    assert outline(all.faces[face], old) == outline(some.faces[face], new)
+                    for (after, now) in letters { assert distance(all, face, old, after) == distance(some, face, new, now) }
+                }
+            }
+            assert unpack(pack(some)) == some
+        }
+    }
+}
+
+test "the font of a ready-made first picture has the outlines of the app" {
+    provide { std.sys.Host } {
+        let all = all_fonts()?
+        for (bold, text) in [(false, "Hello, ä Wörld!"), (true, "Tap me")] {
+            let font = TrueType.open(piece(all, bold, text))?
+            let chars: Set<u64> = Set.new()
+            for c in text.chars() { let _ = chars.insert(c.to_u64()) }
+            let letters = font.characters(font.table("cmap")?)?
+            assert letters.len() == chars.len()
+            let face: u64 = if bold { 1 } else { 0 }
+            for l in letters {
+                assert chars.contains(l.char)
+                for old in all.letters {
+                    if old.char != l.char { continue }
+                    assert font.advance(l.glyph)? == all.faces[face][old.glyph].advance
+                    assert font.flat(font.shape(l.glyph)?)? == outline(all.faces[face], old.glyph)
+                }
+            }
+        }
+    }
+}
+
+test "a damaged file with fonts is refused" {
+    assert (try from_file(b"Flodd fonts. x\n1234")).is_err() && (try from_file(b"")).is_err()
+    assert (try letters_of(["xx"])).is_err()
+}

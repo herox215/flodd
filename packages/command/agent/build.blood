@@ -1,0 +1,101 @@
+/// Builds an app as a library with the calls of a development build, for an app without a window.
+namespace command.agent
+
+pub const OUT: str = "out/agent"
+
+/// Theme.text_size of a build with large text.
+priv const LARGE: str = "24.0"
+
+fn problem(why: str) -> Problem { Problem { why: why.clone() } }
+
+fn missing(why: str) -> Problem { Problem { why: why.clone(), missing: true } }
+
+/// Runs the compiler, and fails with what it says when that goes wrong.
+fn blood(words: Vec<str>, cwd: str = ".") -> str needs { command.tools.System } fails { Problem, std.sys.IoError } {
+    if command.tools.which("blood") is .None { fail problem("blood is not installed, see https://blood-lang.org") }
+    let all = ["blood"].to_vec()
+    all.append_cloned(words)
+    let said = command.tools.ask(all, cwd: cwd.clone(), env: ["NO_COLOR=1"])?
+    let text = "${said.out}${said.err}".trim()
+    if !said.ok { fail problem(text) }
+    text
+}
+
+/// Runs the compiler too, and answers what went wrong, or nothing.
+fn tried(words: Vec<str>, cwd: str = ".") -> str needs { command.tools.System } fails { std.sys.IoError } {
+    try { let _ = blood(words, cwd)?; "" } catch { Problem { why, .. } => why, _ => ? }
+}
+
+/// The app's package, whose folder everybody knows by its name.
+fn folder_of(app: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    try { command.tools.package(app)? } catch { command.Refused { why, .. } => fail problem(why), _ => ? }
+}
+
+/// The sources with what differs in the copy that is built here.
+priv fn copy_of(app: str, large: bool, numbered: bool) -> command.tools.Copy needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let c = command.tools.gather(app, ["platform/dev/embed_dev.blood"])?
+    if numbered { command.tools.number_blocks(app, mut c)? }
+    // With every part, so that a missing one does not look like a crash. `check` compares them.
+    let embed = "${command.tools.package(app)?}/embed.blood"
+    c.files.insert(embed.clone(), c.text(embed)?.replace(", ..flodd.Parts.none() }", " }"))
+    if large { c.swap("packages/flodd/widgets.blood", "    text_size: f32 = 16.0\n", "    text_size: f32 = $LARGE\n")? }
+    c
+}
+
+/// The library, whose name changes with nothing but the app and the size of its text.
+fn build(app: str, large: bool = false) -> str needs { Agent } fails { Problem, std.sys.IoError } {
+    let name = "$app${if large { "-large" } else { "" }}"
+    let folder = "$OUT/$name"
+    let library = "$OUT/$name.so"
+    // A new file each time: a process may still have the old one.
+    let fresh = "$OUT/$name.${std.sys.Process.pid()}.so"
+    std.sys.Fs.make_dir_all(OUT)?
+    // First with the lines that made each box. What the compiler says is about the sources as they are.
+    for numbered in [true, false] {
+        try { copy_of(app, large, numbered)?.lay(folder)? } catch { command.Refused { why, .. } => fail problem(why), _ => ? }
+        let done = tried(["build", app.clone(), "--dev", "--emit", "cdylib", "-o", "${std.sys.Fs.resolve(".")?}/$fresh"], folder)?
+        if done.is_empty() { std.sys.Fs.rename(fresh, library)?; return "${std.sys.Fs.resolve(".")?}/$library" }
+        // The copy has the same lines as the sources.
+        if !numbered { fail problem(add_hints(app, done.replace("${std.sys.Fs.resolve(".")?}/$folder/", "").replace("$folder/", ""))?) }
+    }
+    library
+}
+
+/// The app's own files, by their paths.
+fn sources(app: str) -> Vec<str> needs { std.sys.Fs } fails { Problem, std.sys.IoError } { command.tools.listed(folder_of(app)?, ".blood")? }
+
+/// Those that a person writes, in the order in which `number_blocks` counts them.
+fn own_sources(app: str) -> Vec<str> needs { std.sys.Fs } fails { Problem, std.sys.IoError } { command.tools.app_files(folder_of(app)?, sources(app)?) }
+
+/// The files of assets/ that the app names, as the Android build packs them.
+fn pictures(app: str) -> Vec<str> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let text = ""
+    for path in sources(app)? { text.push(read(path)?) }
+    command.tools.listed("assets", "")?.filter { path =>
+        [".png", ".jpg", ".webp", ".gif"].any({ end => path.ends_with(end) }) && text.contains(command.tools.name_of(path))
+    }
+}
+
+fn read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) }
+
+/// The library with a picture decoder, or the one with SQLite, once something needs it.
+fn decoder() -> Library needs { Agent } fails { Problem, std.sys.IoError } {
+    let file = "${std.sys.Fs.resolve(".")?}/$OUT/decoder.so"
+    let _ = blood(["build", "decoder", "--emit", "cdylib", "-o", file.clone()])?
+    load([file])?
+}
+
+/// The same code for orders as on a phone, with the SQLite of this system.
+fn sqlite() -> Library needs { Agent } fails { Problem, std.sys.IoError } {
+    let from = "platform/database/database.c"
+    let mark = command.tools.cut(command.tools.hash(std.sys.Fs.read(from)?), 0, 12)
+    let file = "${std.sys.Fs.resolve(".")?}/$OUT/database-$mark.so"
+    if !std.sys.Fs.exists(file)? {
+        let words: Vec<str> = ["clang", "-shared", "-fPIC", "-O1", "-I", "platform/database/system", "-o", "$file-${std.sys.Process.pid()}", from]
+        words.push(if command.this_system() is .Mac { "-lsqlite3" } else { "-l:libsqlite3.so.0" })
+        let said = command.tools.ask(words)?
+        if !said.ok { fail problem("the app uses a database, and SQLite is missing here. On Ubuntu it is in `sudo apt install libsqlite3-0`\n${said.err.trim()}") }
+        std.sys.Fs.rename("$file-${std.sys.Process.pid()}", file)?
+    }
+    load([file])?
+}

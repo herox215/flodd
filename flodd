@@ -1,6 +1,5 @@
 #!/bin/sh
-# The command `flodd`, see packages/command. It builds itself again when its code changed. To call it from anywhere:
-#   ln -s "$PWD/flodd" ~/.local/bin/flodd
+# The command `flodd`, see packages/command. It builds itself again when its code changed. To call it from anywhere, see `flodd setup`.
 set -eu
 FLODD_HOME=$(dirname "$(readlink -f "$0")"); export FLODD_HOME
 # The tools run in other folders, but the files that somebody names are here.
@@ -8,10 +7,54 @@ FLODD_HERE=$PWD; export FLODD_HERE
 # Where the installer of Blood puts it, which is often not on the path.
 PATH=$PATH:$HOME/.blood/bin; export PATH
 tool=$FLODD_HOME/out/flodd
+
+# What Flodd cannot even be built without. The rest is up to `flodd setup`. In a terminal: offer WHAT COMMAND TEXT-OF-IT
+offer() {
+  if [ ! -t 0 ] || [ ! -t 2 ]; then echo "flodd: needs $1. Install it with: $2" >&2; exit 1; fi
+  printf 'Flodd needs %s, which is not here yet.\nRun `%s` now? [Y/n]: ' "$1" "$2" >&2
+  read -r answer || answer=n
+  case $answer in ""|[Yy]*) sh -c "$2" >&2 ;; *) exit 1 ;; esac
+}
+
+# A small flood while something builds, where a person looks on.
+wave() {
+  set -- ▁ ▂ ▃ ▄ ▅ ▆ ▇ █ ▇ ▆ ▅ ▄ ▃ ▂ ▁ ▂ ▃ ▄ ▅ ▆ ▇ █ ▇ ▆ ▅ ▄ ▃ ▂
+  red='\033[38;5;196m'; if [ -n "${NO_COLOR:-}" ]; then red=; fi
+  while :; do
+    printf "\r  $red%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s\033[0m  Flodd builds itself, only this once" "$@" >&2
+    last=$1; shift; set -- "$@" "$last"
+    sleep 0.1
+  done
+}
+
 if [ ! -x "$tool" ] || [ -n "$(find "$FLODD_HOME/packages/command" "$FLODD_HOME/workspace.blood" -newer "$tool")" ]; then
-  command -v blood >/dev/null || { echo "flodd: needs Blood, https://blood-lang.org" >&2; exit 1; }
+  if ! command -v blood >/dev/null; then
+    version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' "$FLODD_HOME/workspace.blood")
+    offer "the language Blood" "curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh | sh -s -- --version $version"
+    command -v blood >/dev/null || { echo "flodd: Blood is still missing, see https://blood-lang.org" >&2; exit 1; }
+  fi
+  # A new Mac has a `clang` that only offers to install the real one.
+  if [ "$(uname)" = Darwin ]; then
+    if ! xcode-select -p >/dev/null 2>&1; then
+      offer "a compiler for C" "xcode-select --install"
+      echo "Call flodd again when Apple's installer is done." >&2; exit 1
+    fi
+  elif ! command -v clang >/dev/null; then
+    offer "a compiler for C" "$(command -v sudo >/dev/null && echo 'sudo ')apt install clang"
+  fi
   mkdir -p "$FLODD_HOME/out"
-  (cd "$FLODD_HOME" && blood pkg fetch >/dev/null && blood build command.main -o "$tool" >&2)
-  touch "$tool"
+  said=$tool.$$.log
+  waves=
+  if [ -t 2 ] && [ "${TERM:-dumb}" != dumb ]; then
+    wave & waves=$!
+    trap 'kill $waves 2>/dev/null; wait $waves 2>/dev/null || :; printf "\r\033[K" >&2; rm -f "$said" "$tool.$$"; exit 130' INT TERM
+  fi
+  # Renamed when it is complete, because scripts that run at the same time call it too.
+  well=0
+  (cd "$FLODD_HOME" && blood pkg fetch >/dev/null && blood build command.main -o "$tool.$$") >"$said" 2>&1 || well=1
+  if [ -n "$waves" ]; then kill "$waves"; wait "$waves" 2>/dev/null || :; trap - INT TERM; printf '\r\033[K' >&2; fi
+  if [ $well = 1 ]; then cat "$said" >&2; rm -f "$said"; exit 1; fi
+  rm -f "$said"
+  touch "$tool.$$"; mv "$tool.$$" "$tool"
 fi
 exec "$tool" "$@"

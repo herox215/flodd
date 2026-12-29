@@ -1,0 +1,270 @@
+/// Reads what an app needs of a TrueType font: its outlines, widths, characters and kerning. Hinting and substitutions stay behind,
+/// because Flodd draws without them.
+namespace command.fonts
+
+/// A shape as the font has it.
+struct Shape { dots: Vec<Dot> = [], parts: Vec<Component> = [] }
+
+/// A part of a shape, moved by x and y, or so that a point of it meets one of the shape, and scaled by a, b, c and d.
+@derive(Copy)
+struct Component { glyph: u64, x: i64 = 0, y: i64 = 0, plain: bool = true, points: bool = false, a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 1.0 }
+
+struct TrueType {
+    bytes: Vec<u8>
+    tables: Map<str, u64> = Map.new()
+    count: u64 = 0
+    letters: Vec<Letter> = []
+}
+
+fn TrueType.u16(t: TrueType, at: u64) -> u64 { std.bytes.load_u16_be(t.bytes, at).to_u64() }
+
+fn TrueType.i16(t: TrueType, at: u64) -> i64 { std.bytes.load_i16_be(t.bytes, at).to_i64() }
+
+fn TrueType.u32(t: TrueType, at: u64) -> u64 { std.bytes.load_u32_be(t.bytes, at).to_u64() }
+
+fn TrueType.table(t: TrueType, name: str) -> u64 fails { command.Refused } { t.tables.get_cloned(name) ?? fail command.Refused { why: "the font has no table $name, so it is no TrueType font" } }
+
+fn TrueType.open(move bytes: Vec<u8>) -> TrueType fails { command.Refused } {
+    let t = TrueType { bytes: move bytes }
+    if t.bytes.len() < 12 { fail command.Refused { why: "this is no font" } }
+    for i in 0..t.u16(4) {
+        let at = 12 + 16 * i
+        t.tables.insert(std.text.from_utf8_lossy(t.bytes.view_range(at, at + 4)), t.u32(at + 8))
+    }
+    t.count = t.u16(t.table("maxp")? + 4)
+    t.letters = t.characters(t.table("cmap")?)?
+    t
+}
+
+/// The characters of the best table that the font has for Unicode, in order.
+fn TrueType.characters(t: TrueType, cmap: u64) -> Vec<Letter> fails { command.Refused } {
+    let out: Vec<Letter> = []
+    let best: Option<u64> = .None
+    let wanted: [(u64, u64); 7] = [(3, 10), (3, 1), (0, 6), (0, 4), (0, 3), (0, 1), (0, 0)]
+    for (platform, encoding) in wanted {
+        for i in 0..t.u16(cmap + 2) {
+            let at = cmap + 4 + 8 * i
+            let format = t.u16(cmap + t.u32(at + 4))
+            if best is .None && t.u16(at) == platform && t.u16(at + 2) == encoding && (format == 4 || format == 12) { best = .Some(cmap + t.u32(at + 4)) }
+        }
+    }
+    let .Some(at) = best else { fail command.Refused { why: "the font has no table of its characters that Flodd reads" } }
+    if t.u16(at) == 12 {
+        for i in 0..t.u32(at + 12) {
+            let group = at + 16 + 12 * i
+            let (first, last, glyph) = (t.u32(group), t.u32(group + 4), t.u32(group + 8))
+            for char in first..=last { if glyph + char - first > 0 { out.push(Letter { char, glyph: glyph + char - first }) } }
+        }
+        return out
+    }
+    let doubled = t.u16(at + 6)
+    for i in 0..doubled / 2 {
+        let ends = at + 14 + 2 * i
+        let starts = ends + doubled + 2
+        let (delta, far) = (t.u16(starts + doubled), t.u16(starts + 2 * doubled))
+        for char in t.u16(starts)..=t.u16(ends) {
+            if char == 0xffff { continue }
+            let glyph = if far == 0 { char + delta } else {
+                let found = t.u16(starts + 2 * doubled + far + 2 * (char - t.u16(starts)))
+                if found == 0 { 0 } else { found + delta }
+            }
+            if glyph & 0xffff > 0 { out.push(Letter { char, glyph: glyph & 0xffff }) }
+        }
+    }
+    out
+}
+
+fn TrueType.advance(t: TrueType, glyph: u64) -> i64 fails { command.Refused } {
+    let last = t.u16(t.table("hhea")? + 34) - 1
+    t.u16(t.table("hmtx")? + 4 * std.num.min(glyph, last)).to_i64()
+}
+
+fn TrueType.shape(t: TrueType, glyph: u64) -> Shape fails { command.Refused } {
+    let (loca, glyf) = (t.table("loca")?, t.table("glyf")?)
+    let long = t.u16(t.table("head")? + 50) == 1
+    let (at, end) = if long { (t.u32(loca + 4 * glyph), t.u32(loca + 4 * glyph + 4)) } else { (2 * t.u16(loca + 2 * glyph), 2 * t.u16(loca + 2 * glyph + 2)) }
+    if at == end { return Shape { } }
+    let contours = t.i16(glyf + at)
+    if contours < 0 { return Shape { parts: t.components(glyf + at + 10) } }
+    t.simple(glyf + at + 10, contours.to_u64())
+}
+
+fn TrueType.components(t: TrueType, from: u64) -> Vec<Component> {
+    let out: Vec<Component> = []
+    let (at, more) = (from, true)
+    while more {
+        let flags = t.u16(at)
+        let p = Component { glyph: t.u16(at + 2), points: flags & 2 == 0 }
+        at += 4
+        if flags & 1 != 0 {
+            p.x = if p.points { t.u16(at).to_i64() } else { t.i16(at) }
+            p.y = if p.points { t.u16(at + 2).to_i64() } else { t.i16(at + 2) }
+            at += 4
+        } else {
+            p.x = if p.points { t.bytes[at].to_i64() } else { t.bytes[at].to_i8().to_i64() }
+            p.y = if p.points { t.bytes[at + 1].to_i64() } else { t.bytes[at + 1].to_i8().to_i64() }
+            at += 2
+        }
+        if flags & 8 != 0 {
+            p.a = t.scale(at)
+            p.d = p.a
+            at += 2
+        } else if flags & 0x40 != 0 {
+            p.a = t.scale(at)
+            p.d = t.scale(at + 2)
+            at += 4
+        } else if flags & 0x80 != 0 {
+            p.a = t.scale(at)
+            p.b = t.scale(at + 2)
+            p.c = t.scale(at + 4)
+            p.d = t.scale(at + 6)
+            at += 8
+        }
+        p.plain = flags & 0xc8 == 0 && !p.points
+        out.push(p)
+        more = flags & 0x20 != 0
+    }
+    out
+}
+
+fn TrueType.scale(t: TrueType, at: u64) -> f64 { t.i16(at).to_f64() / 16384.0 }
+
+fn TrueType.simple(t: TrueType, from: u64, contours: u64) -> Shape {
+    let s = Shape { }
+    let ends: Set<u64> = Set.new()
+    let count: u64 = 0
+    for i in 0..contours {
+        count = t.u16(from + 2 * i) + 1
+        let _ = ends.insert(count - 1)
+    }
+    let at = from + 2 * contours + 2 + t.u16(from + 2 * contours)
+    let flags: Vec<u8> = []
+    while flags.len() < count {
+        let flag = t.bytes[at]
+        at += 1
+        let times: u64 = 1
+        if flag & 8 != 0 {
+            times += t.bytes[at].to_u64()
+            at += 1
+        }
+        for _ in 0..times { flags.push(flag) }
+    }
+    for i in 0..count { s.dots.push(Dot { on: flags[i] & 1 != 0, last: ends.contains(i) }) }
+    for axis in 0..2u64 {
+        let short = 2u8 << axis.to_u8()
+        let same = 16u8 << axis.to_u8()
+        let place: i64 = 0
+        for i in 0..count {
+            if flags[i] & short != 0 {
+                let step = t.bytes[at].to_i64()
+                place += if flags[i] & same != 0 { step } else { -step }
+                at += 1
+            } else if flags[i] & same == 0 {
+                place += t.i16(at)
+                at += 2
+            }
+            if axis == 0 { s.dots[i].x = place } else { s.dots[i].y = place }
+        }
+    }
+    s
+}
+
+/// The dots of a shape with those of its parts, where they come to lie.
+fn TrueType.flat(t: TrueType, shape: Shape) -> Vec<Dot> fails { command.Refused } {
+    let out = shape.dots.clone()
+    for p in shape.parts {
+        let dots = t.flat(t.shape(p.glyph)?)?
+        for d in mut dots {
+            let (x, y) = (d.x.to_f64(), d.y.to_f64())
+            d.x = (x * p.a + y * p.c + 0.5).floor().to_i64()
+            d.y = (x * p.b + y * p.d + 0.5).floor().to_i64()
+        }
+        let (dx, dy) = if p.points { (out[p.x.to_u64()].x - dots[p.y.to_u64()].x, out[p.x.to_u64()].y - dots[p.y.to_u64()].y) } else { (p.x, p.y) }
+        for d in mut dots {
+            d.x += dx
+            d.y += dy
+        }
+        out.append_move(dots)
+    }
+    out
+}
+
+/// The distance for each pair of these glyphs that has one, by the left glyph times 65536 and the right one. In a lookup, the first
+/// subtable that knows a pair wins.
+fn TrueType.kerning(t: TrueType, kept: Vec<u64>) -> Map<u64, i64> {
+    let sum: Map<u64, i64> = Map.new()
+    let .Some(gpos) = t.tables.get_cloned("GPOS") else { return sum }
+    let (features, lookups) = (gpos + t.u16(gpos + 6), gpos + t.u16(gpos + 8))
+    let used: Vec<u64> = []
+    for i in 0..t.u16(features) {
+        let at = features + 2 + 6 * i
+        if t.u32(at) != 0x6b65726e { continue } // kern
+        let feature = features + t.u16(at + 4)
+        for j in 0..t.u16(feature + 2) { if !used.contains(t.u16(feature + 4 + 2 * j)) { used.push(t.u16(feature + 4 + 2 * j)) } }
+    }
+    for i in used {
+        let lookup = lookups + t.u16(lookups + 2 + 2 * i)
+        let found: Map<u64, i64> = Map.new()
+        for j in 0..t.u16(lookup + 4) {
+            let at = lookup + t.u16(lookup + 6 + 2 * j)
+            let kind = t.u16(lookup)
+            if kind == 9 {
+                kind = t.u16(at + 2)
+                at += t.u32(at + 4)
+            }
+            if kind == 2 { t.pairs(at, kept, mut found) }
+        }
+        for pair in found.keys_view() { sum.insert(pair, (sum.get_cloned(pair) ?? 0) + (found.get_cloned(pair) ?? 0)) }
+    }
+    sum
+}
+
+/// Adds the pairs of a subtable that nobody named before.
+fn TrueType.pairs(t: TrueType, at: u64, kept: Vec<u64>, mut found: Map<u64, i64>) {
+    let (first, second) = (t.u16(at + 4), t.u16(at + 6))
+    let size = 2 * (first.popcount() + second.popcount())
+    // Where in a value the way to the next glyph stands.
+    let advance = 2 * (first & 3).popcount()
+    let has = first & 4 != 0
+    let columns = t.u16(at + 14)
+    for left in kept {
+        let .Some(row) = t.covered(at + t.u16(at + 2), left) else { continue }
+        if t.u16(at) == 1 {
+            let set = at + t.u16(at + 10 + 2 * row)
+            for i in 0..t.u16(set) {
+                let pair = set + 2 + i * (2 + size)
+                let key = left << 16 | t.u16(pair)
+                if !found.contains(key) && (kept.binary_search(t.u16(pair)) ?? kept.len()) < kept.len() { found.insert(key, if has { t.i16(pair + 2 + advance) } else { 0 }) }
+            }
+            continue
+        }
+        let line = at + 16 + t.class(at + t.u16(at + 8), left) * columns * size
+        for right in kept {
+            let key = left << 16 | right
+            if !found.contains(key) { found.insert(key, if has { t.i16(line + t.class(at + t.u16(at + 10), right) * size + advance) } else { 0 }) }
+        }
+    }
+}
+
+/// The place of a glyph in a coverage table.
+fn TrueType.covered(t: TrueType, at: u64, glyph: u64) -> Option<u64> {
+    for i in 0..t.u16(at + 2) {
+        if t.u16(at) == 1 { if t.u16(at + 4 + 2 * i) == glyph { return .Some(i) } } else {
+            let range = at + 4 + 6 * i
+            if glyph >= t.u16(range) && glyph <= t.u16(range + 2) { return .Some(t.u16(range + 4) + glyph - t.u16(range)) }
+        }
+    }
+    .None
+}
+
+fn TrueType.class(t: TrueType, at: u64, glyph: u64) -> u64 {
+    if t.u16(at) == 1 {
+        let first = t.u16(at + 2)
+        return if glyph >= first && glyph < first + t.u16(at + 4) { t.u16(at + 6 + 2 * (glyph - first)) } else { 0 }
+    }
+    for i in 0..t.u16(at + 2) {
+        let range = at + 4 + 6 * i
+        if glyph >= t.u16(range) && glyph <= t.u16(range + 2) { return t.u16(range + 4) }
+    }
+    0
+}

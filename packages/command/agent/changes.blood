@@ -1,0 +1,93 @@
+/// What a step changed: in the state of the app, and on the screen.
+namespace command.agent
+
+/// Lines of each kind.
+priv const LINES_OF_A_KIND: u64 = 6
+
+/// The app before a step.
+pub struct Before { items: Vec<Item>, built: Set<u64>, state: Value }
+
+fn App.before(mut a: App) -> Before needs { Agent } fails { Problem, std.sys.IoError } {
+    let built: Set<u64> = Set.new()
+    for b in a.boxes()? { let _ = built.insert(b.id) }
+    Before { items: a.items()?.filter { i => i.role != "row" || !i.name.is_empty() }, built, state: a.state()? }
+}
+
+priv fn item(all: Vec<Item>, id: u64) -> Option<Item> {
+    for i in all { if i.id == id { return .Some(i.clone()) } }
+    .None
+}
+
+/// Lines such as `state count: 0 -> 1`, `+ dialog "New"` and `~ text "0" -> "1"`.
+fn Before.changes(old: Before, mut a: App) -> Vec<str> needs { Agent } fails { Problem, std.sys.IoError } {
+    let new = a.before()?
+    let out = changes(old.state, new.state).map { c => "state $c" }
+    // An item without a key can take over the place, and so the id, of the one before it. Only what reads differently counts.
+    let (items, note) = (old.items.clone(), false)
+    let opened = new.items.any { i => i.role == "dialog" && item(old.items, i.id) is .None }
+    let closed = old.items.any { i => i.role == "dialog" && item(new.items, i.id) is .None }
+    if closed && !opened {
+        // What lay behind it is told again, but it is not new.
+        items = a.behind.filter { i => item(old.items, i.id) is .None }
+        items.append_cloned(old.items)
+    }
+    let (lost, found) = (less(items, new.items), less(new.items, items))
+    if opened && !closed {
+        a.behind = items.clone()
+        note = lost.any { i => new.built.contains(i.id) }
+    } else if closed && !opened { lost = lost.filter { i => item(old.items, i.id) is .Some(_) || item(found, i.id) is .Some(_) } }
+    // What only came nearer or went further away is no news.
+    found = found.filter { i => item(items, i.id) is .Some(_) || !old.built.contains(i.id) }
+    lost = lost.filter { i => item(new.items, i.id) is .Some(_) || !new.built.contains(i.id) }
+    let other: Vec<str> = []
+    for i in found { if item(lost, i.id) is .Some(was) { let said = difference(was, i); if !said.is_empty() { other.push(said) } } }
+    out.append_move(some_of(found.filter({ i => item(lost, i.id) is .None }).map { i => "+ ${i.plain()}" }))
+    out.append_move(some_of(lost.filter({ i => item(found, i.id) is .None }).map { i => "- ${i.plain()}" }))
+    out.append_move(some_of(other))
+    if note { out.push("the rest lies behind it") }
+    out
+}
+
+/// Those whose line is not among the others.
+priv fn less(items: Vec<Item>, others: Vec<Item>) -> Vec<Item> {
+    let left: Map<str, u64> = Map.new()
+    for i in others { let line = i.plain(); let n = left.get_cloned(line) ?? 0; left.insert(line, n + 1) }
+    let out: Vec<Item> = []
+    for i in items {
+        let line = i.plain()
+        let n = left.get_cloned(line) ?? 0
+        if n > 0 { left.insert(line, n - 1) } else { out.push(i.clone()) }
+    }
+    out
+}
+
+priv fn some_of(lines: Vec<str>) -> Vec<str> {
+    if lines.len() < LINES_OF_A_KIND + 2 { return lines.clone() }
+    let out = first_of(lines, LINES_OF_A_KIND)
+    out.push("${lines[0][0..1]} ${lines.len() - LINES_OF_A_KIND} more")
+    out
+}
+
+/// Its line, wherever it is.
+priv fn Item.plain(i: Item) -> str {
+    let o = i.clone()
+    o.flags = o.flags & ~AWAY
+    o.line()
+}
+
+/// What became of an item, or nothing. That it lost the focus goes without saying.
+priv fn difference(old: Item, new: Item) -> str {
+    let (a, b) = (old.plain(), new.plain())
+    if a == b || a == "$b focused" { return "" }
+    if old.role != new.role || old.name != new.name || old.test_id != new.test_id { return "~ $a -> ${if old.role == new.role { without(b, "${new.role} ") } else { b }}" }
+    let bare = new.clone()
+    bare.content = ""
+    bare.flags = 0
+    bare.value = 0.0
+    bare.reach = 0.0
+    let head = bare.plain()
+    for end in [" off", " 0.00"] { if head.ends_with(end) { head = head[0..head.len() - end.len()].clone() } }
+    if new.role == "field" && old.content != new.content { return "~ $head: ${quote(old.content)} -> ${quote(new.content)}" }
+    let (was, is_now) = (without(a, head).trim(), without(b, head).trim())
+    if was.is_empty() { "~ $head: $is_now" } else { "~ $head: $was -> $is_now" }
+}

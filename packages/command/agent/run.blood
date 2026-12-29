@@ -1,0 +1,154 @@
+/// `flodd run`: plays steps in an app without a window and prints what is on its screen.
+namespace command.agent
+
+/// Milliseconds; a timer for midnight, say, is no news.
+priv const NEWS: f64 = 60000.0
+
+/// Any of the ways in which these commands fail, in words. `io` is what the system says about a file.
+fn io_words(path: str, kind: std.sys.IoKind) -> str { "$path: ${kind.message()}" }
+
+/// The screen, what the app did outside of it, and what is wrong with it.
+fn App.report(mut a: App, rects: bool, all: bool = true) needs { Agent } fails { Problem, std.sys.IoError } {
+    print("${whole(a.w)}x${whole(a.h)}${if a.title.is_empty() { "" } else { " ${quote(a.title)}" }}${if a.place.is_empty() { "" } else { " address ${quote(a.place)}" }}")
+    print(a.screen(rects, all)?)
+    for line in a.told { print("> $line") }
+    a.told = []
+    let since = if a.began >= 0.0 { a.began } else { a.now }
+    let left: Vec<i64> = []
+    for t in a.timers { let ms = std.f64.round_ties_even(t.at - since).to_i64(); if !left.contains(ms) { left.push(ms) } }
+    left.sort()
+    for ms in left { if ms.to_f64() <= NEWS { print("> a timer fires with `wait $ms`") } }
+    let wrong = a.warnings()?
+    let known: Vec<str> = wrong.map { f => "${f.kind} ${f.where}" }
+    for f in wrong { print(f.line("")) }
+    for (width, found) in a.seen_at {
+        for f in found { if !known.contains("${f.kind} ${f.where}") { known.push("${f.kind} ${f.where}"); print(f.line("at ${whole(width)} px: ")) } }
+    }
+    a.seen_at = []
+}
+
+priv fn Flaw.line(f: Flaw, at: str) -> str { "! $at${f.what}${if f.where.is_empty() { "" } else { " | ${f.where}" }} | fix: ${f.fix()}" }
+
+/// Rounded to so many digits, as JSON.
+priv fn json_number(n: f64, digits: u64) -> str { "${f64_of(fixed(n, digits)) ?? n}" }
+
+priv fn Item.json(i: Item) -> str {
+    let out: Vec<str> = [
+        "\"role\": ${command.tools.quoted(i.role)}", "\"name\": ${command.tools.quoted(i.name)}", "\"id\": ${command.tools.quoted(i.test_id)}", "\"parent\": ${if i.parent == NIL { "null" } else { "${i.parent}" }}",
+        "\"rect\": [${std.text.join([i.x, i.y, i.w, i.h].to_vec().map { n => json_number(n, 1) }, ", ")}]", "\"in_sight\": ${!i.has(AWAY)}", "\"can_tap\": ${i.has(TAPS)}",
+        "\"focused\": ${i.has(FOCUSED)}"]
+    if i.is_switch() { out.push("\"on\": ${i.has(ON)}") }
+    if i.role == "field" { out.push("\"holds\": ${command.tools.quoted(i.content)}") }
+    if i.role == "link" { out.push("\"leads_to\": ${command.tools.quoted(i.content)}") }
+    if i.is_scale() { out.push("\"value\": ${json_number(i.value, 3)}") }
+    if i.reach > 0.0 { out.push("\"scrolled\": ${whole(i.value)}, \"of\": ${whole(i.reach)}") }
+    "{${std.text.join(out, ", ")}}"
+}
+
+/// Everything as the fields of one object, for programs.
+priv fn App.facts(mut a: App, steps: str) -> str needs { Agent } fails { Problem, std.sys.IoError } {
+    let wrong = a.warnings()?.map { f =>
+        "{\"kind\": ${command.tools.quoted(f.kind)}, \"what\": ${command.tools.quoted(f.what)}, \"where\": ${command.tools.quoted(f.where)}, \"fix\": ${command.tools.quoted(f.fix())}}"
+    }
+    let items = a.items()?.map { i => i.json() }
+    "\"size\": [${a.w}, ${a.h}], \"title\": ${command.tools.quoted(a.title)}, \"address\": ${command.tools.quoted(a.place)}, \"steps\": $steps, \"screen\": [${std.text.join(items, ", ")}], \"state\": ${a.state()?.json()}, \"did\": ${command.tools.texts(a.told)}, \"problems\": [${std.text.join(wrong, ", ")}]"
+}
+
+/// Prints a step with what it did.
+fn tell(step: str, changed: Vec<str>, cost: Option<Cost> = .None, took: f64 = 0.0) needs { std.sys.Stdio } {
+    if is_look(step) { return }
+    print("* $step${if took != 0.0 { " (${whole(took)} ms, a timer runs)" } else { "" }}${if changed.is_empty() { ": nothing changed" } else { "" }}")
+    for line in changed { print("    $line") }
+    if cost is .Some(c) { print("    cost ${c.frames} frames, ${c.built} boxes built, ${c.laid_out} laid out, ${c.painted} painted; the longest took ${fixed(c.longest, 2)} ms in this slower build") }
+}
+
+/// What was asked for on the command line.
+pub struct Wish {
+    w: f64 = 390.0
+    h: f64 = 720.0
+    large: bool = false
+    rects: bool = false
+    net: bool = false
+    all: bool = false
+    cost: bool = false
+    json: bool = false
+    save: str = ""
+    /// Platform, for `use`, and how many seconds something may take to come.
+    on: str = ""
+    patience: f64 = 3.0
+    /// A part of a URL, and the file with the answer.
+    replies: Vec<(str, str)> = []
+    steps: Vec<str> = []
+}
+
+/// Reads the options that a command has.
+fn wish_of(args: Vec<str>, tool: str) -> Wish needs { std.sys.Env } fails { Problem } {
+    let w = Wish { }
+    let i: u64 = 0
+    while i < args.len() {
+        let word = args[i].clone()
+        i += 1
+        let run = tool == "run"
+        let takes = word == "--save" || (run && (word == "--size" || word == "--reply")) || (!run && (word == "--on" || word == "--wait"))
+        let value = if takes { args.get_cloned(i) ?? fail problem("$word needs a value") } else { "" }
+        if takes { i += 1 }
+        match word {
+            "--save" => w.save = value
+            "--size" if run => { let (wide, high) = size(value)?; w.w = wide; w.h = high }
+            "--reply" if run => { let at = value.rfind("=") ?? fail problem("write an answer as --reply PART=FILE"); w.replies.push((value[0..at].clone(), here(value[at + 1..value.len()].clone()))) }
+            "--on" if !run => w.on = value
+            "--wait" if !run => w.patience = number(value)?
+            "--rects" => w.rects = true
+            "--all" => w.all = true
+            "--large" if run => w.large = true
+            "--net" if run => w.net = true
+            "--cost" if run => w.cost = true
+            "--json" if run => w.json = true
+            _ => { if word.starts_with("--") { fail problem("no option $word, see `flodd $tool -h`") }; w.steps.push(word) }
+        }
+    }
+    w
+}
+
+/// Opens the app and plays the steps. `app` holds it, so that its screen can be shown after a failure too.
+priv fn play_all(name: str, w: Wish, mut app: Vec<App>, mut done: Vec<str>) needs { Agent } fails { Problem, std.sys.IoError } {
+    if !w.save.is_empty() && (w.large || w.net) { fail problem("a test has text of normal size and no network, so --save goes without --large and --net") }
+    let with = no_host()
+    with.net = w.net
+    with.counts = w.cost
+    for (part, file) in w.replies { with.replies.push((part.clone(), std.sys.Fs.read(file)?)) }
+    app.push(open(name, build(name, w.large)?, w.w, w.h, with)?)
+    for a in mut app {
+        for n in 0..w.steps.len() {
+            let step = w.steps[n].clone()
+            let (before, start) = (a.before()?, a.now)
+            a.host.cost = Cost { }
+            try { a.play(step)? } catch { Problem { why, missing } => fail Problem { why: "step ${n + 1} `$step`: $why", missing }, _ => ? }
+            let (changed, c) = (before.changes(mut a)?, a.host.cost)
+            let cost = if w.cost { ", \"cost\": {\"frames\": ${c.frames}, \"built\": ${c.built}, \"laid_out\": ${c.laid_out}, \"painted\": ${c.painted}, \"longest_ms\": ${c.longest}}" } else { "" }
+            done.push("{\"step\": ${command.tools.quoted(step)}, \"changes\": ${command.tools.texts(changed)}$cost}")
+            if w.json { continue }
+            // Movements take time too, which matters to a timer.
+            if !step.starts_with("#") { tell(step, changed, if w.cost { .Some(c) } else { .None }, if !a.timers.is_empty() && !step.starts_with("wait") { std.f64.max(a.now - start, 0.0) } else { 0.0 }) }
+            if step.trim() == "see" && n + 1 < w.steps.len() { a.report(w.rects, w.all)?; print("") }
+        }
+        if w.json { print("{${a.facts("[${std.text.join(done, ", ")}]")?}}") } else { a.report(w.rects, w.all || w.steps.is_empty())? }
+    }
+    if !w.save.is_empty() { print("> saved ${save(name, w.save, w.steps, w.w, w.h, w.replies)?}") }
+}
+
+/// Answers the exit code.
+fn run(args: Vec<str>) -> u8 needs { Agent } {
+    if args.is_empty() || args.contains("-h") || args.contains("--help") { print(RUN_USAGE.trim()); return 0 }
+    let (app, done): (Vec<App>, Vec<str>) = ([], [])
+    let json = args.contains("--json")
+    let why = try { play_all(args[0], wish_of(args.slice(1, args.len()), "run")?, mut app, mut done)?; return 0 } catch { Problem { why, .. } => why, std.sys.IoError { path, kind, .. } => io_words(path, kind) }
+    // After a crash there is no screen.
+    let facts = ""
+    if !why.contains("crashed") {
+        for a in mut app { if json { facts = a.facts("[${std.text.join(done, ", ")}]") ?? "" } else { a.report(args.contains("--rects"), args.contains("--all")) ?? () } }
+    }
+    if json { print("{\"error\": ${command.tools.quoted(why)}${if facts.is_empty() { ", \"steps\": [${std.text.join(done, ", ")}]" } else { ", $facts" }}}") }
+    std.sys.Stdio.eprintln(why)
+    1
+}

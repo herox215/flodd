@@ -1,0 +1,271 @@
+/// An app that `flodd dev` shows right now, with the same calls as the one of host.blood. Each request goes into the app itself, not through
+/// the mouse or the keyboard of the system, so a person can go on with their work.
+///
+/// A request is a file: a number of the caller, and then what packages/flodd/drive.blood reads. The answer begins with the same number and 1
+/// if the app has stopped with an error.
+namespace command.agent
+
+priv const LOOK: u32 = 0
+priv const EVENT: u32 = 1
+priv const ACTION: u32 = 2
+priv const TYPE: u32 = 3
+priv const TOUCH: u32 = 4
+priv const SHOT: u32 = 5
+priv const STATE: u32 = 6
+priv const BOXES: u32 = 7
+
+/// Milliseconds that a running app has for an answer. A slow phone may still be opening the app.
+priv const ANSWER: u64 = 5000
+priv const PHONE_ANSWER: u64 = 15
+/// How long a picture of a phone waits for the screen to stand still, which it never does in some apps.
+priv const OPENING: u64 = 1500
+/// The first build of an app, or that of a change.
+priv const BUILD: u64 = 180000
+/// How often a file is looked for.
+priv const SOON: u64 = 4
+/// The app's own folder on a phone, in which only this computer can write, through adb.
+priv const HOME: str = "code_cache/flodd"
+
+pub struct Live {
+    /// The platform, or nothing when the app runs without a window.
+    kind: str = ""
+    session: command.live.Session = command.live.Session { app: "", kind: "", pid: 0 }
+    number: u32 = 0
+    moving: bool = false
+    /// Whether an answer came since the app was opened.
+    looked: bool = false
+    large: str = ""
+    twins: u32 = 0
+}
+
+fn no_live() -> Live { Live { } }
+
+/// The bytes of a file as soon as it is there, which then goes away. Nothing when it does not come in time, or `gone` says why it cannot.
+priv fn wait_for(path: str, ms: u64, folder: str) -> Option<Vec<u8>> needs { Agent } fails { std.sys.IoError } {
+    let end = command.live.now() + ms
+    loop {
+        if std.sys.Fs.exists(path)? {
+            let body = std.sys.Fs.read(path)?
+            std.sys.Fs.remove(path)?
+            return .Some(body)
+        }
+        if command.live.now() > end || (!folder.is_empty() && !ended(folder).is_empty()) { return .None }
+        command.live.sleep(SOON)
+    }
+}
+
+/// What is wrong when no answer can come any more, else nothing.
+priv fn ended(folder: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let .Some(s) = command.live.session_in(folder) else { return "`flodd dev` has ended, see what it said" }
+    if s.stopped != 0 { "the app crashed and ended with ${s.stopped}; its message stands where it was started" } else { "" }
+}
+
+priv fn Live.folder(l: Live) -> str { "${l.session.folder()}/${if l.kind == "web" { "asks" } else { "news" }}" }
+
+/// Runs adb for the phone of the app, and answers what it said, byte for byte.
+priv fn Live.adb(l: Live, words: Vec<str>) -> Vec<u8> needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let c = std.sys.command("adb")
+    c.args.append_cloned(["-s", l.session.serial.clone()])
+    c.args.append_cloned(words)
+    let said = std.sys.run_bytes(c, 1u64 << 30)?
+    if !(said.status is .Code { code } && code == 0) { fail problem("adb ${words[0]}: ${"${lossy(said.stdout)}${lossy(said.stderr)}".trim()}") }
+    said.stdout
+}
+
+priv fn Live.ask(l: Live, body: Vec<u8>) -> Option<Vec<u8>> needs { Agent } fails { Problem, std.sys.IoError } {
+    if l.kind == "android" {
+        // The app makes the folder when it starts, which it may still be doing.
+        let steps = "mkdir -p $HOME && cd $HOME && rm -f answer && echo ${command.tools.b64(body)} | base64 -d > ask-part && mv ask-part ask && while [ ! -f answer ] && [ $$SECONDS -lt $PHONE_ANSWER ]; do sleep 0.02; done; cat answer 2>/dev/null; rm -f ask answer"
+        return .Some(l.adb(["exec-out", "run-as ${l.session.package} sh -c '$steps'"])?)
+    }
+    let folder = l.folder()
+    command.live.drop_file("$folder/answer")?
+    command.live.put(folder, "ask", body)?
+    let got = wait_for("$folder/answer", ANSWER, l.session.folder())?
+    if got is .None { command.live.drop_file("$folder/ask")? }
+    got
+}
+
+priv fn Live.silent(l: Live) -> str {
+    match l.kind {
+        "web" => "no page shows the app. Open ${l.session.address} in a browser"
+        "android" => "the app does not answer. Is it open on the phone, and the screen on?"
+        _ => "the app does not answer"
+    }
+}
+
+/// A number of a request or an answer, the lowest byte first.
+fn number_in(raw: [u8], n: u64) -> u32 { std.bytes.load_u32_le(raw, n * 4) }
+
+fn push_low(mut out: Vec<u8>, n: u32) { for s in 0..4u32 { out.push((n >> (s * 8) & 255).to_u8()) } }
+
+priv fn App.request(mut a: App, kind: u32, id: u64 = 0, x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0, text: str = "") -> Vec<u8> needs { Agent } fails { Problem, std.sys.IoError } {
+    a.live.number = (a.live.number + 1) & 0x7fffffff
+    let body: Vec<u8> = []
+    for n in [a.live.number, kind, (id & 0xffffffff).to_u32(), (id >> 32).to_u32(), x.to_f32().to_bits(), y.to_f32().to_bits(), z.to_f32().to_bits()] { push_low(mut body, n) }
+    body.append_cloned(std.bytes.of_str(text))
+    let got = a.live.ask(body)? ?? []
+    if got.len() < 8 || std.bytes.load_u32_le(got, 0) != a.live.number {
+        let why = ended(a.live.session.folder())
+        fail problem(if why.is_empty() { a.live.silent() } else { why })
+    }
+    let answer = got[8..got.len()].to_vec()
+    if got[4] != 0 { fail problem("the app crashed: ${lossy(answer)}") }
+    answer
+}
+
+/// Carries out a request and takes over the screen after it. Answers whether the app used it.
+priv fn App.use_it(mut a: App, kind: u32, id: u64 = 0, x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0, text: str = "") -> bool needs { Agent } fails { Problem, std.sys.IoError } {
+    let raw = a.request(kind, id, x, y, z, text)?
+    let (bits, count) = (number_in(raw, 0), number_in(raw, 5).to_u64())
+    a.live.moving = number_in(raw, 1) != 0
+    a.w = std.f32.from_bits(number_in(raw, 2)).to_f64()
+    a.h = std.f32.from_bits(number_in(raw, 3)).to_f64()
+    a.live.twins = number_in(raw, 4)
+    let entries: Vec<u32> = []
+    for i in 0..count * 18 { entries.push(number_in(raw, 9 + i)) }
+    let texts: Vec<Vec<u8>> = []
+    let at = 36 + count * 72
+    for n in 6..9u64 {
+        texts.push(raw[at..at + number_in(raw, n).to_u64()].to_vec())
+        at += number_in(raw, n).to_u64()
+    }
+    a.last = items_of(entries, count, texts[0])
+    a.live.looked = true
+    a.live.large = lossy(texts[1])
+    // The clipboard of the system belongs to the person, so what the steps copy stays here.
+    if bits & COPY != 0 { a.clip = lossy(texts[2]) }
+    if bits & PASTE != 0 { a.live_write(a.clip.clone())? }
+    bits & USED != 0
+}
+
+fn App.live_event(mut a: App, kind: u32, x: f64, y: f64, z: f64) -> bool needs { Agent } fails { Problem, std.sys.IoError } { a.use_it(EVENT, kind.to_u64(), x, y, z)? }
+
+fn App.live_act(mut a: App, id: u64, kind: u32, value: f64) -> bool needs { Agent } fails { Problem, std.sys.IoError } { a.use_it(ACTION, id, kind.to_f64(), value)? }
+
+fn App.live_touch(mut a: App, x: f64, y: f64) needs { Agent } fails { Problem, std.sys.IoError } { let _ = a.use_it(TOUCH, 0, x, y)? }
+
+fn App.live_write(mut a: App, text: str) needs { Agent } fails { Problem, std.sys.IoError } { let _ = a.use_it(TYPE, 0, 0.0, 0.0, 0.0, text)? }
+
+fn App.live_boxes(mut a: App) -> Vec<u8> needs { Agent } fails { Problem, std.sys.IoError } { a.request(BOXES)? }
+
+fn App.live_state(mut a: App) -> Vec<u8> needs { Agent } fails { Problem, std.sys.IoError } { a.request(STATE)? }
+
+/// Goes on until two looks in a row see the same and nothing moves, and at least `least` milliseconds.
+fn App.live_settle(mut a: App, least: f64) needs { Agent } fails { Problem, std.sys.IoError } {
+    let until = command.live.now() + least.to_u64()
+    loop {
+        let (before, looked) = (a.last.clone(), a.live.looked)
+        let _ = a.use_it(LOOK)?
+        let now = command.live.now()
+        if (looked && a.last == before && !a.live.moving && now >= until) || now >= until + 3000 { return }
+        command.live.sleep(20)
+    }
+}
+
+fn App.live_picture(mut a: App) -> Vec<u8> needs { Agent } fails { Problem, std.sys.IoError } {
+    match a.live.kind {
+        "terminal" => fail problem("an app in a terminal has no picture; `flodd run` can take one")
+        "web" => return a.request(SHOT)?
+        "android" => {
+            // Once two in a row are the same: the app answers while the system still fades its window in.
+            let end = command.live.now() + OPENING
+            let before: Vec<u8> = []
+            loop {
+                let got = a.live.adb(["exec-out", "screencap", "-p"])?
+                if got == before || command.live.now() > end { return got }
+                before = got
+            }
+        }
+        _ => {}
+    }
+    let folder = a.live.folder()
+    command.live.drop_file("$folder/shot.png")?
+    command.live.put(folder, "shoot", [])?
+    wait_for("$folder/shot.png", ANSWER, "")? ?? fail problem("the window gave no picture")
+}
+
+/// One after the other, when several agents use the app. Others wait until this process ends.
+fn App.take_turn(mut a: App) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open("${a.live.session.folder()}/turn", .Truncate)?
+    let raw = std.os.into_raw(move file)
+    let held = std.os.from_raw(raw)
+    let locked: std.Result<(), std.sys.IoError> = try std.sys.Fs.lock(held, .Exclusive)
+    let _ = std.os.into_raw(move held)
+    if locked is .Err(e) { fail e }
+}
+
+/// Remembers a step that worked, for `--save`.
+fn App.remember(mut a: App, step: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${a.live.session.folder()}/steps"
+    let old = if std.sys.Fs.exists(path)? { read(path)? } else { "" }
+    command.put(path, std.bytes.of_str("$old${command.tools.quoted(step)}\n"))?
+}
+
+/// The steps since the app was opened.
+fn App.all_done(mut a: App) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${a.live.session.folder()}/steps"
+    let out: Vec<str> = []
+    if !std.sys.Fs.exists(path)? { return out }
+    for line in read(path)?.lines() { if command.tools.json_from(line) is .Some(.Str { value }) { out.push(value) } }
+    out
+}
+
+/// What an app saves on a phone. While tests run, that of the person lies in KEPT, which also outlives a test that was killed.
+priv const SAVED: str = "files databases shared_prefs"
+priv const KEPT: str = "flodd-kept"
+
+/// What a shell in the app's folder on a phone does before `live_restart` with this `store`.
+fn in_storage(store: str) -> str {
+    match store {
+        "test" => "[ -d $KEPT ] || { mkdir $KEPT; for i in $SAVED; do [ ! -e $$i ] || mv $$i $KEPT/; done; }; rm -rf $SAVED"
+        "own" => "[ ! -d $KEPT ] || { rm -rf $SAVED; for i in $SAVED; do [ ! -e $KEPT/$$i ] || mv $KEPT/$$i .; done; rmdir $KEPT; }"
+        _ => ""
+    }
+}
+
+/// Opens the app again. `store` is "test" for an empty storage beside that of the person, "own" for theirs, and "" for the one that it has.
+fn App.live_restart(mut a: App, store: str) needs { Agent } fails { Problem, std.sys.IoError } {
+    let folder = a.live.session.folder()
+    if !store.is_empty() { command.live.drop_file("$folder/steps")? }
+    if a.live.kind == "android" {
+        let package = a.live.session.package.clone()
+        let _ = a.live.adb(["shell", "am", "force-stop", package.clone()])?
+        let steps = in_storage(store)
+        if !steps.is_empty() { let _ = a.live.adb(["shell", "run-as $package sh -c '$steps'"])? }
+        let _ = a.live.adb(["shell", "am", "start", "-n", "$package/dev.flodd.FloddActivity"])?
+    } else {
+        command.live.put(folder, "restart", std.bytes.of_str(store))?
+        let end = command.live.now() + ANSWER
+        while std.sys.Fs.exists("$folder/restart")? {
+            if command.live.now() > end || !ended(folder).is_empty() { fail problem("the app did not start again") }
+            command.live.sleep(20)
+        }
+    }
+    a.live.looked = false
+    a.last = []
+}
+
+/// The session to use, and nothing to choose when only one runs. `app` and `on` are empty when any will do.
+priv fn pick(app: str, on: str) -> command.live.Session needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let found = command.live.sessions().filter { s => (app.is_empty() || s.app == app) && (on.is_empty() || s.kind == on) }
+    if found.len() == 1 { return found[0].clone() }
+    if found.is_empty() {
+        fail problem("no app runs${if on.is_empty() { "" } else { " on $on" }}. Start it with `flodd dev${if on.is_empty() || on == "web" { "" } else { " $on" }}` in the background, and leave that running")
+    }
+    fail problem("several apps run, pick one with --on: ${std.text.join(found.map { s => "${s.kind}${if app.is_empty() { " (${s.app})" } else { "" }}" }, ", ")}")
+}
+
+/// The running app, once it has the newest code. `live.session.trouble` says what is wrong with that code.
+fn connect(app: str, on: str) -> App needs { Agent } fails { Problem, std.sys.IoError } {
+    let s = pick(app, on)?
+    let files = command.live.Files { app: s.app.clone(), source: s.source.clone() }
+    let end = command.live.now() + BUILD
+    while s.digest != files.stamps(command.live.kinds_of(s.kind))? {
+        if command.live.now() > end { fail problem("the newest change is not built yet") }
+        command.live.sleep(50)
+        let next: command.live.Session = command.live.session_in(s.folder()) ?? fail problem("`flodd dev` has ended, see what it said")
+        s = next
+    }
+    App { name: s.app.clone(), live: Live { kind: s.kind.clone(), session: s, number: (command.live.wall() & 0x7fffffff).to_u32() } }
+}

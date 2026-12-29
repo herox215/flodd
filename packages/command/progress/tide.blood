@@ -1,0 +1,279 @@
+/// The water that shows how far a command is. Each step of the work has its part of the shore: the tide creeps up there while the
+/// step runs, covers it when all went well, and leaves a rock where something is to fix. It is drawn beside the work, so the
+/// work never waits for it, and only where a person looks on: whoever reads the output through a pipe gets the plain lines.
+///
+///     let tide = command.progress.Tide.open(["lint", "tests"])
+///     defer { tide.close() }
+///     scope {
+///         let shown = fork { tide.flow() }
+///         defer { tide.ebb(); shown.join_ok() }
+///         tide.start(0); ..; tide.end(0, true)
+///     }
+namespace command.progress
+
+priv const ROWS: i64 = 5
+priv const ROCK: i32 = 250
+/// The colour of what is said beside the water.
+priv const QUIET: i32 = 245
+priv const FRAME_MS: u64 = 50
+/// What is done sooner needs no picture.
+priv const PATIENCE_MS: u64 = 300
+/// How long the water takes to cover a part, or to leave it.
+priv const RISE_MS: f32 = 500.0
+/// So long the water goes on after the last step.
+priv const REST_MS: u64 = 3000
+/// After this time a running step has come most of its way up.
+priv const CREEP_MS: f32 = 6000.0
+
+@derive(Copy, Eq)
+pub enum Turn { Waits, Runs, Well, Failed }
+
+/// A part of the work. `from` is how high its water stood, 0 to 1, when its turn changed at `since`, in milliseconds.
+@derive(Eq)
+pub struct Step { name: str, turn: Turn = .Waits, since: u64 = 0, from: f32 = 0.1 }
+
+/// What the work and the picture of it share. `rows` of it are on the screen right now, and the next one is due at `next`. `words` stand
+/// below the water while no step runs.
+priv struct Shore { steps: Vec<Step>, wide: i64, tall: i64, colored: bool, begun: u64, words: str = "", rows: i64 = 0, next: u64 = 0, moved: u64 = 0, closed: bool = false }
+
+pub struct Tide { priv shore: std.sync.Mutex<Shore>, priv live: bool }
+
+fn now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
+
+/// `names` are the steps, from left to right.
+fn Tide.open(names: Vec<str>) -> Tide needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Tty } {
+    let live = std.sys.Stdio.is_tty(1) && std.sys.Stdio.is_tty(2) && std.sys.Env.var("TERM") != .Some("dumb")
+    let (wide, tall) = if live { room() } else { (0i64, 0i64) }
+    let shore = Shore { steps: names.map { n => Step { name: n.clone() } }, wide, tall, colored: command.has_color(), begun: now() }
+    Tide { shore: std.sync.Mutex.new(move shore), live: live && wide >= 39 }
+}
+
+/// One that never shows, whoever looks on.
+fn Tide.hidden() -> Tide { Tide { shore: std.sync.Mutex.new(Shore { steps: [], wide: 0, tall: 0, colored: false, begun: 0 }), live: false } }
+
+fn Tide.is_live(t: Tide) -> bool { t.live }
+
+/// Begins again with other steps: what stood high runs off first.
+fn Tide.renew(t: Tide, names: Vec<str>) needs { std.sys.Clock, std.sys.Stdio, std.sys.Tty } {
+    if !t.live { return }
+    let at = now()
+    let (wide, tall) = room()
+    t.shore.with { mut s =>
+        // The window can have another size by now.
+        if (wide, tall) != (s.wide, s.tall) { drain(mut s); s.wide = std.num.max(wide, 1); s.tall = tall }
+        let steps: Vec<Step> = []
+        for i in 0..names.len() {
+            let from = if i < s.steps.len() { height(s.steps[i], at) } else { 0.1 }
+            steps.push(Step { name: names[i].clone(), since: at, from })
+        }
+        s.steps = steps
+        s.begun = at
+        s.words = ""
+    }
+}
+
+/// What stands below the water while no step runs.
+fn Tide.words(t: Tide, text: str) needs { std.sys.Clock } {
+    let at = now()
+    t.shore.with { mut s => if s.words != text { s.words = text.clone(); s.next = at; s.moved = at } }
+}
+
+/// How wide and high the water can be here.
+priv fn room() -> (i64, i64) needs { std.sys.Tty } {
+    let (wide, high) = window()
+    (std.num.min(wide - 1, 100), if high < 14 { 0 } else { ROWS })
+}
+
+priv fn window() -> (i64, i64) needs { std.sys.Tty } {
+    let screen = std.os.from_raw(2)
+    let asked: Option<std.sys.Winsize> = try std.sys.Tty.winsize(screen)
+    // It stays open for everything after this.
+    let _ = std.os.into_raw(move screen)
+    if asked is .Some(size) { (size.cols.to_i64(), size.rows.to_i64()) } else { (0, 0) }
+}
+
+fn Tide.start(t: Tide, step: u64) needs { std.sys.Clock } { t.turn(step, .Runs) }
+
+fn Tide.end(t: Tide, step: u64, well: bool) needs { std.sys.Clock } { t.turn(step, if well { .Well } else { .Failed }) }
+
+/// Takes back what a step found, when an earlier one says that it means nothing.
+fn Tide.forget(t: Tide, step: u64) needs { std.sys.Clock } { t.turn(step, .Waits) }
+
+priv fn Tide.turn(t: Tide, step: u64, turn: Turn) needs { std.sys.Clock } {
+    let at = now()
+    t.shore.with { mut s =>
+        if step < s.steps.len() {
+            let from = height(s.steps[step], at)
+            s.steps[step].from = from
+            s.steps[step].turn = turn
+            s.steps[step].since = at
+        }
+    }
+}
+
+/// Prints lines above the water, as `say` does without it.
+fn Tide.say(t: Tide, text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.shore.with { mut s =>
+        drain(mut s)
+        std.sys.Stdio.write_out("$text\n")?
+    }
+}
+
+/// The same for what went wrong.
+fn Tide.warn(t: Tide, text: str) needs { std.sys.Stdio } {
+    t.shore.with { mut s =>
+        drain(mut s)
+        std.sys.Stdio.eprintln(text)
+    }
+}
+
+/// Draws until `ebb`. It belongs into a task of its own.
+fn Tide.flow(t: Tide) needs { std.sys.Clock, std.sys.Stdio } {
+    while t.tick() { std.sys.Clock.sleep(std.time.Duration { ns: FRAME_MS.to_i64() * 1000000 }) }
+}
+
+/// Draws the next picture if it is time for one, for work that comes by often enough without a task for `flow`. Water that has come
+/// to rest is not drawn again, so a command that waits costs nothing. False when nothing more is to come.
+fn Tide.tick(t: Tide) -> bool needs { std.sys.Clock, std.sys.Stdio } {
+    if !t.live { return false }
+    let at = now()
+    t.shore.with { mut s =>
+        let rests = s.rows > 0 && at > s.moved + REST_MS && s.steps.all { x => !(x.turn is .Runs) && at > x.since + REST_MS }
+        if !s.closed && !s.steps.is_empty() && !rests && at >= s.next && at >= s.begun + PATIENCE_MS {
+            // In one piece, so that nothing flickers.
+            let up = if s.rows > 0 { "\x1b[${s.rows}A\r" } else { "" }
+            let _ = try std.sys.Stdio.write_err_bytes(std.bytes.of_str("$up${picture(s.steps, s.wide, s.tall, at, at - s.begun, s.words, s.colored)}"))
+            s.rows = s.tall + 1
+            s.next = at + FRAME_MS
+        }
+        !s.closed
+    }
+}
+
+/// The water runs off, and `flow` ends.
+fn Tide.ebb(t: Tide) needs { std.sys.Stdio } {
+    t.shore.with { mut s =>
+        s.closed = true
+        drain(mut s)
+    }
+}
+
+/// Leaves nothing behind.
+fn Tide.vanish(move t: Tide) needs { std.sys.Stdio } {
+    t.ebb()
+    let Tide { shore, .. } = move t
+    let _ = std.sync.Mutex.into_inner(move shore)
+}
+
+/// Leaves one line behind that shows how it went, where a person looks on.
+fn Tide.close(move t: Tide) needs { std.sys.Clock, std.sys.Stdio } {
+    let Tide { shore, live } = move t
+    let s = std.sync.Mutex.into_inner(move shore)
+    let at = now()
+    if live && at - s.begun >= PATIENCE_MS { std.sys.Stdio.eprintln("${strip(s.steps, s.colored)}  ${toned(sum(s.steps, at - s.begun), QUIET, s.colored)}") }
+}
+
+priv fn drain(mut s: Shore) needs { std.sys.Stdio } {
+    if s.rows > 0 { let _ = try std.sys.Stdio.write_err_bytes(std.bytes.of_str("\x1b[${s.rows}A\r\x1b[J")) }
+    s.rows = 0
+}
+
+/// How high the water stands at a step, 0 to 1.
+fn height(step: Step, at: u64) -> f32 {
+    // Another task can have read the clock a little earlier.
+    let gone = if at > step.since { (at - step.since).to_f32() } else { 0.0 }
+    let (goal, part) = match step.turn {
+        .Waits => (0.1f32, command.smooth(gone / RISE_MS))
+        .Runs => (0.7f32, 1.0 - std.f32.exp(-gone / CREEP_MS))
+        .Well => (1.0f32, command.smooth(gone / RISE_MS))
+        .Failed => (0.3f32, command.smooth(gone / RISE_MS))
+    }
+    step.from + (goal - step.from) * part
+}
+
+/// `tall` rows of shore and a line that says what runs, each of them `wide` cells at most.
+fn picture(steps: Vec<Step>, wide: i64, tall: i64, at: u64, gone: u64, words: str, colored: bool) -> str {
+    let out = if tall > 0 { shore(steps, wide, tall, at, colored) } else { "" }
+    let runs = std.text.join(steps.filter({ s => s.turn is .Runs }).map { s => s.name.clone() }, ", ")
+    if runs.is_empty() && !words.is_empty() { return "$out  ${toned(cut(words, wide - 4), QUIET, colored)}\x1b[K\n" }
+    let count = sum(steps, gone)
+    let room = wide - count.len().to_i64() - 6
+    out.push("  $count  ${toned(cut(runs, room), QUIET, colored)}\x1b[K\n")
+    out
+}
+
+priv fn cut(text: str, room: i64) -> str {
+    if text.len().to_i64() <= room { return text.clone() }
+    "${text[0..std.text.floor_char_boundary(text, std.num.max(room - 3, 0).to_u64())]} .."
+}
+
+fn sum(steps: Vec<Step>, gone: u64) -> str {
+    let done = steps.filter({ s => s.turn is .Well | .Failed }).len()
+    let failed = steps.filter({ s => s.turn is .Failed }).len()
+    "$done of ${steps.len()}${if failed > 0 { ", $failed to fix" } else { "" }}  ${gone / 1000} s"
+}
+
+priv fn toned(text: str, ink: i32, colored: bool) -> str { if colored { "\x1b[38;5;${ink}m$text\x1b[0m" } else { text.clone() } }
+
+priv const EIGHTHS: [str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
+
+/// The rows of water with the rocks in it.
+priv fn shore(steps: Vec<Step>, wide: i64, tall: i64, at: u64, colored: bool) -> str {
+    let n = steps.len().to_i64()
+    if n == 0 { return "" }
+    // Of time only a little more than a tide's worth, so that the numbers stay exact.
+    let t = (at % 3600000).to_f32() / 1000.0
+    let stands = steps.map { s => height(s, at) }
+    let tops: Vec<f32> = []
+    for x in 0..wide {
+        let sum: f32 = 0.0
+        // Neighbours flow into each other.
+        for near in -3i64..=3 { sum += stands[(std.num.clamp(x + near, 0, wide - 1) * n / wide).to_u64()] }
+        let swell = std.f32.sin(x.to_f32() * 0.21 - t * 2.6) * 0.32 + std.f32.sin(x.to_f32() * 0.47 - t * 4.1) * 0.16
+        tops.push(std.f32.max(0.15, sum / 7.0 * (tall.to_f32() - 0.6) + swell))
+    }
+    let out = ""
+    for y in 0..tall {
+        let ink: i32 = -1
+        let ground: i32 = -1
+        // Rows from the ground up.
+        let row = tall - 1 - y
+        for x in 0..wide {
+            let i = x * n / wide
+            let (from, to) = (i * wide / n, (i + 1) * wide / n)
+            let middle = (from + to - 1) / 2
+            let off = std.num.max(x - middle, middle - x)
+            let rock = steps[i.to_u64()].turn is .Failed && off <= std.num.min(2 - row, (to - from) / 2) && row < 3
+            let depth = tops[x.to_u64()] - row.to_f32()
+            let step = std.num.min(((depth - 1.0) * 1.1 + command.noise(x, y, 0).to_f32() / 64.0).to_u64(), 5)
+            let (sign, new_ink, new_ground): (view str, i32, i32) = if rock { (if row == 2 || to - from < 5 { "▲" } else { "█" }, ROCK, -1) }
+                else if depth <= 0.0 { (" ", -1, -1) }
+                else if depth < 1.0 { (EIGHTHS[(depth * 8.0).to_u64()], command.FOAM.to_i32(), -1) }
+                else if colored { (if command.noise(x + 3600 * 12 - (t * 12.0).to_i64(), y, 7) > 58 { "~" } else { " " }, command.DEPTHS[0].to_i32(), command.DEPTHS[step + 1].to_i32()) }
+                else { ("█", -1, -1) }
+            if colored && new_ground != ground { out.push(if new_ground < 0 { "\x1b[49m" } else { "\x1b[48;5;${new_ground}m" }); ground = new_ground }
+            if colored && new_ink != ink && new_ink >= 0 { out.push("\x1b[38;5;${new_ink}m"); ink = new_ink }
+            out.push(sign)
+        }
+        out.push(if colored { "\x1b[0m\x1b[K\n" } else { "\x1b[K\n" })
+    }
+    out
+}
+
+/// The shore in one line, as it looks afterwards.
+fn strip(steps: Vec<Step>, colored: bool) -> str {
+    let out = "  "
+    let n = steps.len().to_i64()
+    if n == 0 { return out }
+    let ink: i32 = -1
+    for x in 0i64..24 {
+        let i = x * n / 24
+        let rock = steps[i.to_u64()].turn is .Failed && (x == 0 || (x - 1) * n / 24 != i)
+        let wave = 4.0 + std.f32.sin(x.to_f32() * 0.8) * 2.4
+        let color = if rock { ROCK } else { command.DEPTHS[(6.0 - wave * 0.5).to_u64() / 2 + 1].to_i32() }
+        if colored && color != ink { out.push("\x1b[38;5;${color}m"); ink = color }
+        out.push(if rock { "▲" } else { EIGHTHS[wave.to_u64()] })
+    }
+    if colored { out.push("\x1b[0m") }
+    out
+}

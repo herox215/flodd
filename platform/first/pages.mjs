@@ -1,6 +1,6 @@
 // Writes down what a website shows before the app is there, while it is built:
 //   node platform/first/pages.mjs MODULE.wasm FONTS "UNITS ABOVE BELOW" [PATHS] > PAGES.json
-// The three numbers are what platform/fonts/piece.py says of the fonts.
+// The three numbers are what `flodd tool piece` says of the fonts.
 // A list of { address, title, about, data, text, first }, where `data` is what about.blood says or null, `text` HTML with the texts
 // and `first` the ready-made picture.
 // The first page is the start. With the file PATHS there is one for each address that the app links to, found by following

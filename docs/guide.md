@@ -19,14 +19,15 @@ platform/macos/build.sh                              # a double-clickable app fo
 flodd run tasks 'tap Zeilen'                         # uses an app without a window and prints its screen as text
 flodd test tasks                                     # plays the tests in examples/tasks/tests, which `flodd run --save` makes
 flodd check                                          # compiler, lint, tests, layout, names and size, with a place and a fix for each finding
-python3 platform/agent/tests/run.py                  # tests these three and `flodd api`
-python3 platform/agent/tests/use.py                  # tests `flodd use` and `flodd test --on` in a window of Linux, a terminal and a browser
-python3 platform/dev/dev.py                          # hot reload in the browser, with --android on a device
+node --test platform/agent/tests/run_test.mjs         # tests these three and `flodd api`
+node --test platform/agent/tests/mcp_test.mjs         # tests `flodd mcp`
+node platform/agent/tests/use_test.mjs                # tests `flodd use` and `flodd test --on` in a window of Linux, a terminal and a browser
+tools/flodd dev                                      # hot reload of an example in the browser, with --android on a device
 tools/size.sh                                        # how much apps grew since main
 platform/small/tests/run.sh                          # compares apps with and without what `platform/small` changes, natively and for the web, and tests its heap
 platform/gpu/tests/run.sh                            # compares the OpenGL with the software renderer; tests/metal.m does it for spaces on a Mac
 platform/android/tests/run.sh                        # tests what TalkBack is told and how Android draws words, on a desktop JVM
-python3 platform/dev/program_test.py                 # hot reload in a terminal, and the choice between several phones; needs tmux
+platform/dev/program_test.sh                         # hot reload in a terminal; needs tmux
 platform/android/dev/tests/run.sh                    # changes the code of a running app, as hot reload on Android and in windows does
 NODE_PATH=$(npm root -g) node platform/dev/dev_test.mjs            # changes the code of a new app in the browser, with `flodd dev`
 NODE_PATH=$(npm root -g) node examples/tasks/web/decoder_test.mjs  # decodes pictures in a browser
@@ -43,7 +44,7 @@ platform/database/tests/run.sh                       # tests the SQLite of the n
 node platform/first/picture_test.mjs                  # tests the ready-made first picture
 NODE_PATH=$(npm root -g) node examples/tasks/web/site_test.mjs     # uses the website: addresses, Back, zoom, wheel, links
 NODE_PATH=$(npm root -g) node examples/tasks/web/install_test.mjs  # installs the website, starts it without a network and brings new versions out
-python3 examples/tasks/web/serve.py out/tasks        # opens the website here and on a phone at the USB cable
+flodd serve out/tasks                                # opens the website here and on a phone at the USB cable
 examples/tasks/web/build.sh native && NODE_PATH=$(npm root -g) node examples/tasks/web/system_test.mjs  # follows a dark, large and quiet system
 examples/tasks/web/build.sh scripts && NODE_PATH=$(npm root -g) node examples/tasks/web/words_test.mjs  # writes in many scripts
 blood build bench.main -o out/bench
@@ -76,6 +77,12 @@ An app lies in its own folder: `app.blood`, its tests, and `flodd.json` with its
 - An app with an `embed.blood` of its own keeps it. Without one, the build makes it and fills in `PARTS`.
 - Before a build, `flodd` names every program that is missing and how to get it: lld for the web and for each release, the Android SDK
   with an NDK and a JDK for Android, the files of GTK for Linux. `packages/command/needs.blood` holds the list, also for a new platform.
+  In a terminal it offers to install them, and runs nothing without a yes. `flodd setup` does the same for all platforms of an app at any time.
+- `build` and `check` show in a terminal how far they are: each step is a part of the shore that the water covers when it went well, and a rock
+  stays where something is to fix. A pipe gets the plain lines. A command with steps of its own uses `packages/command/progress/tide.blood`.
+- `dev` checks the app by itself after each change, when a terminal shows it: the water stays at the lower end, and what is to fix stands above
+  it once. The check starts at most every five seconds, runs beside the hot reload and gives way to the next change. `--check off` leaves it
+  out, and `flodd dev terminal` has none, because the app fills the screen there. Without a terminal it does not run: agents call `flodd check`.
 - A new platform is a script `platform/NAME/build.sh APP`, with `DEV=1` for a debug build, and one entry in
   `packages/command/platforms.blood`. `examples/starter` is what a new app begins with.
 
@@ -122,9 +129,9 @@ ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
 
 ## Hot reload
 
-`python3 platform/dev/dev.py [APP]` shows the app in the browser and builds it after every saved change. The new code goes
-on where the old one was, about 0.8 s after saving. `--android` does the same on a phone or an emulator, `--window` in a window of
-Linux or macOS and `--terminal` in the terminal. A change that does not compile leaves the app as it was: the browser and the terminal
+`flodd dev` in the folder of an app, or `tools/flodd dev [EXAMPLE]` here, shows the app in the browser and builds it after every saved change. The new code goes
+on where the old one was, about 0.8 s after saving. `flodd dev android` does the same on a phone or an emulator, `flodd dev linux`
+or `macos` in a window and `flodd dev terminal` in the terminal; `tools/flodd dev` has `--android`, `--window` and `--terminal` for that. A change that does not compile leaves the app as it was: the browser and the terminal
 show the error over it, a window says the place in its title, and all but the terminal print it where they were started. The app's state
 and messages derive `flodd.Keep`, and so does every type inside them:
 
@@ -143,7 +150,7 @@ and messages derive `flodd.Keep`, and so does every type inside them:
   goes on from the state at the last one.
 - On Android, only changes to Blood files reach the running app. It is a second app beside the released one.
 
-A released build has none of this: `platform/overlay.py` adds the exports only to development builds.
+A released build has none of this: `flodd tool overlay` adds the exports only to development builds.
 
 `App.snapshot` and `App.restore` also let an app go on after the system ended it. `STATE=1 platform/android/build.sh` builds it in
 with `platform/android/state`. It costs about 7 KB compressed for `hello` and 13 KB for `tasks`, so it is off by default. The person
@@ -450,13 +457,13 @@ browser's bars and starts without a network, also if it was only visited. `examp
 - `web/icon.png` beside it is a square of 512 pixels without transparent parts. Launchers may cut away all but its middle 80 %.
 - The build adds the address and the icon to the manifest and writes `sw.js`, the service worker. That is 0.8 KB compressed, loaded after
   the first frame, and 0.1 KB in the page. An app without the file gets nothing of it.
-- It needs https. `localhost` works too, see `serve.py`.
+- It needs https. `localhost` works too, see `flodd serve`.
 - The network decides which version starts, so a new one shows at the next start. Only when the server does not answer within half
   a second the stored version shows, and the new one then loads meanwhile, for the start after. An open window keeps its version.
 - A new version loads only the files that changed. An interrupted or half-finished update leaves the stored version whole.
 - With real paths only the first page is stored, and it opens the others.
 - Several apps can share a server in different folders. What the app loads with `w.fetch` is not stored; it keeps that itself.
-- `sw.js` consists of the parts that an app needs, see `worker` in `page.py`. A website has only one service worker.
+- `sw.js` consists of the parts that an app needs, see `worker` in `packages/command/tools/page.blood`. A website has only one service worker.
 - To take it away again, put a `sw.js` online that only calls `registration.unregister()`. Without the file, browsers keep the old
   one, which does no harm, because the network goes first.
 
@@ -470,7 +477,7 @@ ui.tappable(flodd.Style { h: .Least(flodd.TOUCH), cross: .Center }, .Open(id)) {
 
 - All ready-made controls do so, for any `text_size` of the theme. Buttons and menu items go on in a second line; tabs, segments,
   chips and bars end with an ellipsis. A word longer than its line breaks.
-- `.Px(44.0)` stays exact, and what is too large for it lies over its neighbours. While you develop with `platform/dev/dev.py`, a
+- `.Px(44.0)` stays exact, and what is too large for it lies over its neighbours. While you develop with `flodd dev`, a
   dithered red edge marks such a place with the number of pixels, and the bar above the page, or the log on Android, names it:
   `"Buy milk" is 14 px too tall for its box`. A released app has neither the marks nor their code.
 - `app.overflows()` finds the same in a test. Try the largest text on a narrow window, as `examples/tasks/app_tests.blood` does.
@@ -808,24 +815,24 @@ ui.icon_button(flodd.icons.DELETE, th.muted, .Remove(id))
 ## Tools for agents
 
 `flodd run`, `flodd use`, `flodd test`, `flodd check` and `flodd api` are made for agents and work as well for people; [AGENTS.md](../AGENTS.md) explains them and how to write an app.
-They live in `platform/agent`, and nothing of them is in an app.
+They live in `packages/command/agent`, and nothing of them is in an app.
 
-- `host.py` is one more host. It loads a development build of the app into its own process, with a clock and a storage of its own, so the same
+- `host.blood` is one more host. It loads a development build of the app into its own process, with a clock and a storage of its own, so the same
   steps always give the same screen. A run takes half a second, or a few after a change.
-- `run.py` prints what a screen reader is told and compares it before and after each step. `boxes.py` reads the laid out tree through `App.inspect`: `why` and the warnings come from it.
-  `state.py` reads the state by the names in it, as `flodd.Keep` writes them.
-- A development build is a copy of the sources (`platform/overlay.py`) in which each block knows its line in the app, so a finding can name it. Nothing of it is in the
+- `run.blood` prints what a screen reader is told and compares it before and after each step. `boxes.blood` reads the laid out tree through `App.inspect`: `why` and the warnings come from it.
+  `state.blood` reads the state by the names in it, as `flodd.Keep` writes them.
+- A development build is a copy of the sources (`packages/command/tools/overlay.blood`) in which each block knows its line in the app, so a finding can name it. Nothing of it is in the
   sources or in a release.
-- `hints.py` adds to a compiler error how the calls of Flodd on that line look, and names all calls, fields and icons at once that do not exist.
-- `check.py` uses every control it finds in three windows, two of them with large text, and `api.py` reads the `///` comments.
+- `hints.blood` adds to a compiler error how the calls of Flodd on that line look, and names all calls, fields and icons at once that do not exist.
+- `check.blood` uses every control it finds in three windows, two of them with large text, and `api.blood` reads the `///` comments.
 - Emoji and scripts that the fonts of the app lack are empty boxes in a picture, and sharing, photos and notifications answer `.Err(.Refused)`.
-- `use.py` plays the steps of `run.py` in the app that `flodd dev` shows, in a browser, a window, a terminal or on a phone, and `live.py` brings them
+- `use.blood` plays the steps of `run.blood` in the app that `flodd dev` shows, in a browser, a window, a terminal or on a phone, and `live.blood` brings them
   there. A request is a file in the folder that the app watches for new code anyway. The app carries it out before its next frame, and
-  answers with the screen after it (`packages/flodd/drive.blood`). On Android the files go through adb into the app's own folder, and on the web `dev.py`
+  answers with the screen after it (`packages/flodd/drive.blood`). On Android the files go through adb into the app's own folder, and on the web `flodd dev`
   hands them to the page that was opened last.
-- `mcp.py` is the server behind `flodd mcp`: each of its tools calls a command of `flodd`, and it reads and writes only below the folder that it was given. Pictures come as images.
-- `test.py` plays files with the steps of `run.py`, and saves them. `use.py` writes down each step that worked, in `out/dev/APP-PLATFORM/steps`, so that they can
-  become a test later. With `--on`, `dev.py` opens the app with a storage for tests: another folder on a computer, other names in the browser (`/test/` in place of
+- `mcp.blood` is the server behind `flodd mcp`: each of its tools calls a command of `flodd`, and it reads and writes only below the folder that it was given. Pictures come as images.
+- `test.blood` plays files with the steps of `run.blood`, and saves them. `use.blood` writes down each step that worked, in `out/dev/APP-PLATFORM/steps`, so that they can
+  become a test later. With `--on`, `flodd dev` opens the app with a storage for tests: another folder on a computer, other names in the browser (`/test/` in place of
   `/app/`), and on Android the files of the person lie in `flodd-kept` meanwhile.
 - So nothing has to be installed on a phone, no permission is needed, and no port is open. The steps do not pass through the mouse, the keyboard or
   the clipboard of the system. What only the system does, such as its share sheet or its keyboard, they cannot reach; that is for Maestro.
@@ -962,26 +969,26 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 - Say in `embed.blood` what the app has, and it does not carry the rest: `const PARTS: flodd.Parts = flodd.Parts { icons: true,
   ..flodd.Parts.none() }`. Writing and selecting text is 13 KB of a compressed web app, icons 3 KB, `ui.draw` 3 KB more, pictures 7 KB, `ui.web_image` 3 KB more, `ui.turn` 7 KB,
   `ui.zoom` 4 KB, `ui.space` 8 KB, `translate` for the translation by a browser 1 KB. `flodd.Parts { }` is everything. The web and Android
-  builds stop with a message when the app shows a part it left out; `tools/parts.py APP` also names the parts it never shows.
-- A release for Android or Linux is linked by `platform/small/link.py`: the app and its host become one library, and a heap of 150 lines takes
+  builds stop with a message when the app shows a part it left out; `tools/flodd parts APP` also names the parts it never shows.
+- A release for Android or Linux is linked by `packages/command/small/link.blood`: the app and its host become one library, and a heap of 150 lines takes
   the place of the one in Blood's runtime, which has caches for many threads, guards and a profiler, 45 KB of machine code. The app
-  runs exactly the same; `platform/small/tests/run.sh` proves it with random use. With a Blood that `link.py` does not know, the app
+  runs exactly the same; `platform/small/tests/run.sh` proves it with random use. With a Blood that it does not know, the app
   keeps the old heap and the build says so. `FLODD_SMALL=0` does the same, to find out whether a crash comes from there.
-  The options for LLVM in it, and those in `wasm.py`, are chosen for the compressed size, so a file can be larger than without them.
+  The options for LLVM in it, and those in `wasm.blood`, are chosen for the compressed size, so a file can be larger than without them.
   `out/android/libflodd_host.so` has the names for a crash report. The APK holds the library compressed and Android unpacks it once.
 - Emoji and all scripts are 12 KB of each web app and 35 KB of each APK, because any text can contain them.
 - `tools/size.sh` compares the working tree with `main`. Run it before a merge. A new widget must not change `hello`.
 - A control written over the primitives costs nothing until a view calls it. A new `Kind` or `Cmd`, an `fl_*` export, and
   anything named in a table of all widgets are in every app.
-- `tools/costs.py` builds one app per block and shows what each adds to `hello`: a divider or a card 0.1 KB, most controls 0.3 to
-  1.4 KB and the part they need, such as icons. `tools/costs.py NAME` does one. A new block gets a line in it.
+- `tools/flodd costs` builds one app per block and shows what each adds to `hello`: a divider or a card 0.1 KB, most controls 0.3 to
+  1.4 KB and the part they need, such as icons. `tools/flodd costs NAME` does one. A new block gets a line in `tools/costs.txt`.
 - What every app reaches keeps to an [`Index`](../packages/flodd/index.blood) or a [`Table`](../packages/flodd/table.blood) instead
   of `Map`, and looks for single bytes with a loop: `str.replace`, `find`, `lines` and `contains` bring 14 KB of code with
   them (uncompressed), `std.text.fold_char` 14 KB, `sin_cos` and `atan2` 9 KB. An app may use them freely.
 - Released builds use `--opt z --lto full --strip-blame`. Such a build does not unroll, vectorise or inline by itself, so
   the few loops over pixels in `raster.blood` are written for that. The GPU's frame takes 1 to 3 µs longer than with `--release`,
   a build of 1,000 rows about 15 µs; the CPU renderer is as fast as it was before.
-- `platform/small/web.sh` builds the module for the web. `platform/small/wasm.py` stands before `wasm-ld` there and takes out what a released app
+- `platform/small/web.sh` builds the module for the web. `packages/command/small/wasm.blood` stands before `wasm-ld` there and takes out what a released app
   cannot use: the notes about traps, the variables of threads, and what Blood repeats at every change of a `Vec`. It needs `llvm-link`,
   `llvm-dis` and `llvm-as`, which come with LLVM. `FLODD_SMALL=0` leaves it out.
 - With the npm packages `binaryen` and `esbuild` on the path, the web build also shrinks the module by an eighth and the
@@ -990,15 +997,14 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 - `--strip-blame` leaves out where a trap happened. To find one, build without it. On Android, `out/android/mapping.txt`
   translates the Java names in a crash report.
 - `assets/WorkSans.fonts` has the regular and the bold font in 20 KB, instead of 39 KB for two compressed TrueType files. It loses
-  nothing: every outline, width and kerning pair is the same. `platform/fonts/pack.py REGULAR.ttf BOLD.ttf OUT.fonts` makes such a file and explains the
+  nothing: every outline, width and kerning pair is the same. `tools/flodd font REGULAR.ttf BOLD.ttf OUT.fonts` makes such a file, `packages/command/fonts/model.blood` explains the
   format, and `packages/flodd/unpack.blood` reads it, faster than the TrueType files before: `hello` opens in 3.3 ms instead of 8.0. The bold font is kept as what differs from
   the regular one, so both need the same characters.
 - `"letters": ["de", "en"]` in an app's `flodd.json` leaves the fonts only the letters of these languages: 12 KB for those two instead of 20. A word
-  with another letter, such as a Polish name, then comes from the fonts of the system. `platform/fonts/letters.py` knows the languages.
-  `platform/fonts/test.py` tests it.
-- `tools/font.py FONT.ttf OUT.ttf` prepares a font for that and made the two `.ttf` files in `assets/`. It leaves out hinting and glyphs that no
-  character reaches, because Flodd reads neither, and stores the same kerning in a third of the space. Those in
-  `assets/` have the letters of the European languages that write in Latin ones, so a word with any other
+  with another letter, such as a Polish name, then comes from the fonts of the system. `packages/command/fonts/letters.blood` knows the languages.
+- `tools/flodd font` takes fonts as their makers give them. It leaves out hinting and glyphs that no
+  character reaches, because Flodd reads neither. With `european` behind the file's name it keeps the letters of the European languages
+  that write in Latin ones, as `assets/WorkSans.fonts` has them, so a word with any other
   letter comes from the system's fonts, as a whole. An app for Vietnam, say, makes its fonts without `european`.
 
 ## Measured

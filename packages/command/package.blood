@@ -1,6 +1,8 @@
-/// `command`: the command `flodd`, which creates and builds apps. The script `flodd` at the top of this repository starts it.
+/// `command`: the command `flodd`, which creates and builds apps, and the tools that the build scripts call as `flodd tool`.
+/// The script `flodd` at the top of this repository starts it.
 Package {
     name: "command"
     entry: "command.main"
-    caps: [.Clock, .Env, .Fs, .Process, .Stdio, .Tty]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    ffi: Ffi { symbols: ["getppid", "dlopen", "dlsym", "dlerror", "memcpy", "strlen", "@indirect"], linux: Link { libs: ["dl"] } }
 }

@@ -1,0 +1,142 @@
+/// Adds to what the compiler says what somebody needs to put it right: how Flodd's calls on that line look, and names of Flodd that do not
+/// exist anywhere in the app. The compiler stops at the first mistake of a function, so this saves some rounds.
+namespace command.agent
+
+/// Lines of hints.
+priv const MOST: u64 = 8
+/// What an app has under other names than a public function of the framework.
+priv const OTHERS: [str; 10] = ["insets", "labels", "hover", "tree", "key", "icons", "about", "embed", "scan", "Keep"]
+
+/// How each call of an app looks, and the fields of each struct, by name.
+priv struct Known { calls: Map<str, str> = Map.new(), fields: Map<str, Vec<str>> = Map.new() }
+
+/// A name of Flodd in the app that does not exist, and names that do.
+priv struct Unknown { file: str, line: u64, what: str, better: Vec<str> }
+
+priv fn Unknown.of(u: Unknown, what: str, better: Vec<str>) -> Unknown { Unknown { file: u.file.clone(), line: u.line, what: what.clone(), better: better.clone() } }
+
+priv fn known() -> Known needs { std.sys.Fs } fails { std.sys.IoError } {
+    let k = Known { }
+    for e in documented()? {
+        if e.kind == "fn" { k.calls.insert(e.name.clone(), e.call()); continue }
+        let open = e.source.find("{") ?? e.source.len()
+        let inside: Vec<str> = []
+        if open < e.source.len() {
+            let body = e.source[open + 1..e.source.rfind("}") ?? e.source.len()].clone()
+            for line in body.split("\n") { let l = line.trim(); if !l.is_empty() && !l.starts_with("///") { inside.push(trimmed_of(l, ",")) } }
+        }
+        k.calls.insert(e.name.clone(), if inside.is_empty() && open == e.source.len() { e.source.clone() } else { "${e.source[0..open]}{ ${std.text.join(inside, ", ")} }" })
+        if e.kind != "struct" { continue }
+        let fields: Vec<str> = []
+        for line in e.source.split("\n") { if pattern("^\\s*(\\w+):").find(line) is .Some(f) { fields.push(f.groups[0].clone()) } }
+        if fields.is_empty() { fields = pattern("[{,] (\\w+):").all(e.source).map { f => f.groups[0].clone() } }
+        k.fields.insert(e.name.clone(), fields)
+    }
+    k
+}
+
+/// The names of `calls` that a line of code uses.
+priv fn uses(line: str, calls: Map<str, str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in pattern("\\b(ui|w|flodd|d|th)\\.([\\w.]+)").all(line) {
+        let name = if f.groups[1].ends_with(".") { f.groups[1][0..f.groups[1].len() - 1].clone() } else { f.groups[1].clone() }
+        let full = match f.groups[0] { "ui" => "Ui.$name", "w" => "Work.$name", "d" => "Drawing.$name", "th" => "Theme.$name", _ => name }
+        if calls.contains(full) { out.push(full) }
+    }
+    out
+}
+
+/// What of `names` was most likely meant.
+priv fn like(name: str, names: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let meant = translated(name)?.1.filter { n => names.contains(n) }
+    if !meant.is_empty() { return meant }
+    let near = close(name, names, 3, 0.6)
+    // `card_row` is not there, but `card` is.
+    for n in names { if n.len() > 3 && (name.contains(n) || n.contains(name)) { near.push(n.clone()) } }
+    let out = distinct(near)
+    first_of(out, 3)
+}
+
+priv fn unknown(app: str, k: Known) -> Vec<Unknown> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let all_icons = icons()?
+    let blocks: Vec<str> = []
+    for n in k.calls.keys_view() { if n.starts_with("Ui.") { blocks.push(n[3..n.len()].clone()) } }
+    let own: Vec<str> = []
+    for path in sources(app)? { for f in pattern("fn (?:flodd\\.)?Ui\\.(\\w+)").all(read(path)?) { own.push(f.groups[0].clone()) } }
+    let strings = pattern("\"(?:[^\"\\\\]|\\\\.)*\"")
+    let (ends, block, method, icon, literal) = (pattern("\\bfn (?:\\w+\\.)?(copy|clone)\\b"), pattern("\\bui\\.(\\w+)\\("), pattern("\\bflodd\\.([A-Z]\\w*)\\.([a-z]\\w*)"),
+        pattern("\\bflodd\\.icons\\.(\\w+)"), pattern("\\bflodd\\.(\\w+) \\{([^{}]*(?:\\{[^{}]*\\}[^{}]*)*)\\}"))
+    let out: Vec<Unknown> = []
+    for path in sources(app)? {
+        let file = command.tools.name_of(path)
+        if file.starts_with("embed") { continue }
+        let lines = read(path)?.split("\n")
+        for i in 0..lines.len() {
+            let line = strings.replaced(lines[i].split("//")[0], "\"\"")
+            let at = Unknown { file: file.clone(), line: i + 1, what: "", better: [] }
+            if ends.find(line) is .Some(f) { out.push(at.of("Blood reserves the name `${f.groups[0]}`", ["duplicate"])) }
+            if line.trim_start().starts_with("guard") && pattern("^\\s*guard\\b").is_in(line) { out.push(at.of("there is no `guard`", ["let .Some(v) = x else { return }", "if !fits { return }"])) }
+            for f in block.all(line) {
+                let name = f.groups[0].clone()
+                if blocks.contains(name) || own.contains(name) || one_of(OTHERS, name) { continue }
+                let better: Vec<str> = []
+                for n in like(name, blocks)? { better.push(k.calls.get_cloned("Ui.$n") ?? n.clone()) }
+                out.push(at.of("there is no `ui.$name`", better))
+            }
+            for f in method.all(line) {
+                let owner = f.groups[0].clone()
+                if !k.calls.contains(owner) || k.calls.contains("$owner.${f.groups[1]}") { continue }
+                let better: Vec<str> = []
+                for n in k.calls.keys_view() { let c: str = k.calls.get_cloned(n) ?? ""; if better.len() < 4 && n.starts_with("$owner.") && c.contains("-> $owner") { better.push(c) } }
+                out.push(at.of("there is no `flodd.$owner.${f.groups[1]}`", better))
+            }
+            for f in icon.all(line) {
+                if all_icons.contains(f.groups[0]) { continue }
+                let near = like(f.groups[0], all_icons)?
+                out.push(at.of("there is no `flodd.icons.${f.groups[0]}`", [std.text.join(if near.is_empty() { all_icons } else { near }, ", ")]))
+            }
+            for f in literal.all(line) {
+                let (name, inside) = (f.groups[0].clone(), pattern("\\{[^{}]*\\}|\\([^()]*\\)").replaced(f.groups[1], ""))
+                let .Some(fields) = k.fields.get_cloned(name) else { continue }
+                for g in pattern("(?:^|,)\\s*(\\w+):").all(inside) {
+                    if !fields.contains(g.groups[0]) { out.push(at.of("`flodd.$name` has no field `${g.groups[0]}`", [k.calls.get_cloned(name) ?? ""])) }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What the compiler said, with the hints below it.
+fn add_hints(app: str, said: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let k = known()?
+    // A mistake in the app also shows where Flodd calls it.
+    let begins = pattern("^\\[\\w+\\] ")
+    let parts = parts_of(said) { line => begins.is_in(line) }
+    let elsewhere = pattern("\\((?:\\S*/)?embed\\w*\\.blood\\) at")
+    let own = parts.filter { p => !elsewhere.is_in(p) }
+    if own.len() < parts.len() {
+        let lost = in_order(distinct(pattern("unbound_name: (view|on|State|Msg) is not bound").all(said).map { f => f.groups[0].clone() }))
+        for name in lost { own.push("the app has no `$name` of its own; app.blood in `examples/starter` shows what Flodd calls") }
+    }
+    let text = std.text.join(own, "\n").trim_end()
+    let out: Vec<str> = [text.clone()]
+    for u in unknown(app, k)? {
+        out.push("${u.file}:${u.line}: ${u.what}${if u.better.is_empty() { "" } else { ". There is ${std.text.join(u.better.map { b => "`$b`" }, " and ")}" }}")
+    }
+    let files: Map<str, Vec<str>> = Map.new()
+    for path in sources(app)? { files.insert(command.tools.name_of(path), read(path)?.split("\n")) }
+    let seen: Vec<str> = []
+    for f in pattern("--> (?:\\S*/)?([\\w.]+):(\\d+):").all(text) {
+        let lines: Vec<str> = files.get_cloned(f.groups[0]) ?? continue
+        let number: u64 = f.groups[1].parse_u64() ?? 1
+        for name in uses(lines[std.num.min(number, lines.len()) - 1], k.calls) {
+            let call: str = k.calls.get_cloned(name) ?? ""
+            if !seen.contains(name) && seen.len() < MOST && !std.text.join(out, "\n").contains(call) {
+                seen.push(name.clone())
+                out.push("api: $call")
+            }
+        }
+    }
+    std.text.join(out, "\n")
+}

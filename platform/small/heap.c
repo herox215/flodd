@@ -1,7 +1,7 @@
 // A small heap for released apps, in place of the one in Blood's runtime. That one serves many threads and has guards, a profiler
 // and a scrubber behind environment variables: 40 KB of machine code. An app runs on one thread and has no environment.
 //
-// Each function stands for the one of the same name in std.rt, with the same meaning; link.py puts it there. A block's size follows
+// Each function stands for the one of the same name in std.rt, with the same meaning; packages/command/small/link.blood puts it there. A block's size follows
 // from its bytes alone, so a free finds the list that the block came from. Results of several numbers go through `out`.
 #include <stdatomic.h>
 #include <stdint.h>

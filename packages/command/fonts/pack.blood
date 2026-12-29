@@ -1,0 +1,164 @@
+/// Packs the regular and the bold font of an app into one small file:
+///
+///     flodd tool font REGULAR.ttf BOLD.ttf OUT.fonts [CHARACTERS [NOTICE]]
+///
+/// CHARACTERS is a list of code points and ranges as in U+0020-007E,U+20AC, `european` for all languages of Europe in Latin letters, or
+/// `all` for what the font has, which is the default. The system's fonts draw what is left out. NOTICE, such as a copyright, stands at the
+/// start of the file. The two fonts should be faces of one family, see model.blood.
+namespace command.fonts
+
+priv const EUROPEAN: str = "U+0020-007E,U+00A0-017F,U+0218-021B,U+02C6-02DD,U+1E9E,U+2010-2026,U+2030,U+2032,U+2033,U+2039,U+203A,U+20AC,U+2122,U+2190-2193,U+2212,U+2215,U+221E,U+2248,U+2260,U+2264,U+2265"
+
+/// The code points of such a list.
+fn characters_in(list: str) -> Set<u64> fails { command.Refused } {
+    let out: Set<u64> = Set.new()
+    for range in list.split(",") {
+        let ends = range.trim().replace("U+", "").split("-")
+        let bad = command.Refused { why: "\"$range\" is no code point or range such as U+0020-007E" }
+        let first = hex(ends[0]) ?? fail bad
+        let last = hex(ends[ends.len() - 1]) ?? fail bad
+        for char in first..=last { let _ = out.insert(char) }
+    }
+    out
+}
+
+priv fn hex(digits: str) -> Option<u64> {
+    let at: u64 = 0
+    let n: Option<u64> = try std.bytes.parse_u64(std.bytes.of_str(digits), 16, mut at)
+    if at == digits.len() { n } else { .None }
+}
+
+fn make(regular: str, bold: str, out: str, characters: str, notice: str) -> str needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let given: Vec<TrueType> = [TrueType.open(std.sys.Fs.read(regular)?)?, TrueType.open(std.sys.Fs.read(bold)?)?]
+    let wanted: Option<Set<u64>> = match characters { "" | "all" => .None, "european" => .Some(characters_in(EUROPEAN)?), _ => .Some(characters_in(characters)?) }
+    let fonts = read(given, wanted)?
+    let made = to_file(fonts, notice)?
+    command.put(out, made)?
+    "$out: ${made.len()} bytes, ${fonts.letters.len()} characters"
+}
+
+/// The two fonts as the model has them.
+priv fn read(given: Vec<TrueType>, wanted: Option<Set<u64>>) -> Fonts fails { command.Refused } {
+    if given[0].count != given[1].count || given[0].letters != given[1].letters { fail command.Refused { why: "The two fonts need the same glyphs for the same characters." } }
+    let letters = given[0].letters.filter { l => if wanted is .Some(chars) { chars.contains(l.char) } else { true } }
+    letters.sort_by { a, b => a.char.cmp(b.char) }
+    let shapes: Vec<Vec<Shape>> = [[], []]
+    let parts: Vec<Vec<u64>> = []
+    for glyph in 0..given[0].count {
+        for face in 0..2u64 { shapes[face].push(given[face].shape(glyph)?) }
+        parts.push(same_parts(shapes[0][glyph], shapes[1][glyph]))
+    }
+    let kept = if wanted is .Some(_) { reached(letters, shapes) } else { Vec.from_fn(given[0].count) { i => i } }
+    let order = in_order(kept, letters, parts)
+    let number: Vec<u64> = Vec.filled<u64>(given[0].count, 0)
+    for i in 0..order.len() { number[order[i]] = i }
+    let fonts = Fonts.new(order.len())
+    fonts.outlines = order.filter({ glyph => parts[glyph].is_empty() }).len()
+    fonts.letters = letters.map { l => Letter { char: l.char, glyph: number[l.glyph] } }
+    for face in 0..2u64 {
+        let t = given[face].clone()
+        let (head, hhea) = (t.table("head")?, t.table("hhea")?)
+        fonts.sizes[face] = [t.u16(head + 18).to_i64(), t.i16(hhea + 4), -t.i16(hhea + 6)]
+        for i in 0..order.len() {
+            let shape = shapes[face][order[i]].clone()
+            let g = Glyph { advance: t.advance(order[i])? }
+            if parts[order[i]].is_empty() { g.dots = t.flat(shape)? } else { g.parts = shape.parts.map { p => Part { glyph: number[p.glyph], x: p.x, y: p.y } } }
+            fonts.faces[face][i] = g
+        }
+    }
+    // A glyph that is only a part of others stands beside none.
+    let beside = if wanted is .Some(_) { letters.map { l => l.glyph } } else { kept }
+    beside.sort()
+    beside.dedup()
+    add_kerning(mut fonts, [distances(given[0], beside, number), distances(given[1], beside, number)])
+    fonts
+}
+
+/// The glyphs that this one is made of in both faces, or nothing when it has to be an outline.
+priv fn same_parts(a: Shape, b: Shape) -> Vec<u64> {
+    let of = a.parts.map { p => p.glyph }
+    if a.parts.all({ p => p.plain }) && b.parts.all({ p => p.plain }) && of == b.parts.map({ p => p.glyph }) { of } else { [] }
+}
+
+/// The glyphs of these characters with all that they are made of, and the first one, which stands for a character that is missing.
+priv fn reached(letters: Vec<Letter>, shapes: Vec<Vec<Shape>>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let todo: Vec<u64> = [0]
+    for l in letters { todo.push(l.glyph) }
+    while todo.try_pop() is .Some(glyph) {
+        if out.contains(glyph) { continue }
+        out.push(glyph)
+        for face in 0..2u64 { for p in shapes[face][glyph].parts { todo.push(p.glyph) } }
+    }
+    out.sort()
+    out
+}
+
+/// The first glyph, those that no character has, and then those of the characters. The ones that are made of others come last.
+priv fn in_order(kept: Vec<u64>, letters: Vec<Letter>, parts: Vec<Vec<u64>>) -> Vec<u64> {
+    let shown: Set<u64> = Set.new()
+    for l in letters { let _ = shown.insert(l.glyph) }
+    let order: Vec<u64> = [0]
+    for glyph in kept { if glyph != 0 && !shown.contains(glyph) { order.push(glyph) } }
+    for glyph in shown.items_view() { if glyph != 0 { order.push(glyph) } }
+    let out = order.filter { glyph => parts[glyph].is_empty() }
+    let made = order.filter { glyph => !parts[glyph].is_empty() }
+    made.sort_by { a, b => depth(parts, a).cmp(depth(parts, b)) }
+    out.append_move(made)
+    out
+}
+
+priv fn depth(parts: Vec<Vec<u64>>, glyph: u64) -> u64 { 1 + parts[glyph].fold(0u64, { most, part => std.num.max(most, depth(parts, part)) }) }
+
+/// The distances of a face as rows of all right glyphs for each left one.
+priv fn distances(t: TrueType, kept: Vec<u64>, number: Vec<u64>) -> Vec<Vec<i64>> {
+    let count = number.fold(0u64, { most, n => std.num.max(most, n) }) + 1
+    let out: Vec<Vec<i64>> = Vec.filled<Vec<i64>>(count, Vec.filled<i64>(count, 0))
+    let pairs = t.kerning(kept)
+    for pair in pairs.keys_view() { out[number[pair >> 16]][number[pair & 0xffff]] = pairs.get_cloned(pair) ?? 0 }
+    out
+}
+
+/// Glyphs that kern alike share a class.
+priv fn add_kerning(mut f: Fonts, faces: Vec<Vec<Vec<i64>>>) {
+    let count = f.left.len()
+    let rows: Vec<Vec<i64>> = []
+    let columns: Vec<Vec<i64>> = []
+    for one in 0..count {
+        let row: Vec<i64> = []
+        let column: Vec<i64> = []
+        for other in 0..count { for face in 0..2u64 { row.push(faces[face][one][other]); column.push(faces[face][other][one]) } }
+        rows.push(row)
+        columns.push(column)
+    }
+    f.left = classes(rows)
+    f.right = classes(columns)
+    f.make_kerning()
+    for face in 0..2u64 {
+        for a in 0..count { for b in 0..count { if faces[face][a][b] != 0 { let at = f.kern_at(f.left[a], f.right[b]); f.kerning[face][at] = faces[face][a][b] } } }
+    }
+}
+
+/// The class of each line of a table: the same for the same line, and similar lines beside each other. A line of zeros has none.
+priv fn classes(lines: Vec<Vec<i64>>) -> Vec<u64> {
+    let left: Vec<Vec<i64>> = []
+    for line in lines { if line.any({ v => v != 0 }) && !left.contains(line) { left.push(line.clone()) } }
+    let ordered: Vec<Vec<i64>> = []
+    while !left.is_empty() {
+        let (best, least) = (0u64, std.u64.MAX)
+        if !ordered.is_empty() {
+            for i in 0..left.len() {
+                let apart = differences(left[i], ordered[ordered.len() - 1])
+                if apart < least { best = i; least = apart }
+            }
+        }
+        if left.try_remove(best) is .Some(line) { ordered.push(line) }
+    }
+    lines.map { line => if ordered.find_index({ other => other == line }) is .Some(i) { i + 1 } else { 0 } }
+}
+
+priv fn differences(a: Vec<i64>, b: Vec<i64>) -> u64 {
+    let n: u64 = 0
+    for i in 0..a.len() { if a[i] != b[i] { n += 1 } }
+    n
+}

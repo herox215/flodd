@@ -1,0 +1,47 @@
+/// Opens a built website on this computer, and on an Android phone at its USB cable: `flodd serve FOLDER [PORT]`. Browsers install apps
+/// only from https and from localhost, so the phone gets the page as its own localhost, through adb.
+namespace command.live
+
+fn serve(folder: str, wish: u64) -> u8 needs { Outside, std.sys.Env } fails { command.Refused, std.sys.IoError } {
+    if !is_folder(folder) || !std.sys.Fs.list(folder)?.any({ e => e.name.ends_with(".html") }) { fail command.tools.refuse("$folder has no page, such as index.html") }
+    let http = listen(wish)?
+    let port = "tcp:${http.port}"
+    command.say("http://localhost:${http.port}/  (Ctrl and C ends it)")?
+    let adb = if command.tools.which("adb") is .Some(path) { path } else { "${command.android_home()?}/platform-tools/adb" }
+    let phone = std.sys.Fs.exists(adb)? && command.tools.ask([adb, "reverse", port.clone(), port])?.ok
+    command.say(if phone { "The same address works on the phone." } else { "No phone with USB debugging found." })?
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
+    let trouble: Result<(), std.sys.IoError> = try {
+        while std.sys.Signals.try_recv(signals)? is .None { for r in http.turn(100)? { send_file(mut http, folder, r) } }
+    }
+    std.sys.Signals.close(move signals) ?? ()
+    http.close() ?? ()
+    if trouble is .Err(e) { fail e.clone() }
+    0
+}
+
+priv fn send_file(mut http: Http, folder: str, r: Request) needs { std.sys.Fs, std.sys.Net } {
+    let more = "Cache-Control: no-cache\r\n"
+    let name = decoded(r.path)
+    if r.method != "GET" || !name.starts_with("/") || name.split("/").contains("..") { http.missing(r.from); return }
+    let path = "$folder$name"
+    if is_folder(path) {
+        if !name.ends_with("/") { http.answer(r.from, "301 Moved Permanently", "text/plain", b"", "Location: ${r.path}/\r\n"); return }
+        path.push("index.html")
+    }
+    let body = std.sys.Fs.read(path) ?? { http.missing(r.from); return }
+    http.answer(r.from, "200 OK", type_of(path), body, more)
+}
+
+fn is_folder(path: str) -> bool needs { std.sys.Fs } { match move try std.sys.Fs.stat(path) { .Ok(s) => s.kind is .Dir, .Err(_) => false } }
+
+/// An address with its `%20` as the letters they stand for.
+fn decoded(path: str) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < path.len() {
+        let value: Option<u64> = if path.byte(i) == '%' && i + 2 < path.len() { try std.num.parse_u64_radix(path[i + 1..i + 3], 16) } else { .None }
+        if value is .Some(v) { out.push(v.to_u8()); i += 3 } else { out.push(path.byte(i)); i += 1 }
+    }
+    std.text.from_utf8_lossy(out)
+}

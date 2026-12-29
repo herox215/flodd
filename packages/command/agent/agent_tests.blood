@@ -1,0 +1,48 @@
+namespace command.agent
+
+test "a pattern finds names, groups and as little as it is told" {
+    let call = pattern("\\bui\\.(\\w+)\\(")
+    let found = call.all("ui.text(a); gui.no(b); ui.button(c)")
+    assert found.map { f => f.groups[0].clone() } == ["text", "button"]
+    assert found[0].from == 0 && found[0].to == 8
+    assert pattern("<.*?>").find("<a><b>") is .Some(f) && f.to == 3
+    assert pattern("^(?:a|bc){2,3}$").is_in("abca") && !pattern("^(?:a|bc){2,3}$").is_in("aaaa")
+    assert pattern("[^a-c]+").find("abcxyz") is .Some(rest) && rest.from == 3
+    assert pattern("\\{[^{}]*\\}").replaced("a { b } c", "-") == "a - c"
+    assert pattern("^${literally("a.b(c)")}$").is_in("a.b(c)") && !pattern(literally("a.b")).is_in("axb")
+}
+
+test "a pattern that would take forever gives up" { assert !pattern("^(a*)*b$").is_in("a".repeat(60)) }
+
+test "a name that was written wrongly finds those that were meant" {
+    let names: Vec<str> = ["row", "column", "button", "text_button"]
+    assert close("colum", names, 3, 0.6)[0] == "column"
+    assert close("buton", names, 1, 0.6) == ["button"]
+    assert close("zzz", names, 3, 0.6).is_empty()
+    assert alike("same", "same") == 1.0
+}
+
+test "tests on a phone leave what the person saved" {
+    provide { std.sys.Host } {
+        let home = "/tmp/flodd-storage-${std.sys.Process.pid()}"
+        let wrong = restarts(home)?
+        std.sys.Fs.remove_tree(home)?
+        assert wrong.is_empty()
+    }
+}
+
+/// Plays both kinds of restart in a folder of this computer. Answers what went wrong.
+priv fn restarts(home: str) -> str needs { std.sys.Fs, std.sys.Process } fails { command.Refused, std.sys.IoError } {
+    let (files, prefs) = ("$home/files", "$home/shared_prefs")
+    std.sys.Fs.make_dir_all(files)?
+    std.sys.Fs.write("$files/mine", b"1")?
+    for round in 0..2u64 {
+        // The second time as if the first test had been killed.
+        let _ = command.tools.must(["sh", "-c", in_storage("test")], cwd: home.clone())?
+        if std.sys.Fs.exists(files)? || std.sys.Fs.exists(prefs)? { return "round $round began with something saved" }
+        for folder in [files.clone(), prefs.clone()] { std.sys.Fs.make_dir_all(folder)?; std.sys.Fs.write("$folder/test", b"2")? }
+    }
+    for _ in 0..2u64 { let _ = command.tools.must(["sh", "-c", in_storage("own")], cwd: home.clone())? }
+    let left = std.sys.Fs.list(home)?.map { e => e.name.clone() }
+    if left == ["files"] && std.sys.Fs.list(files)?.len() == 1 && std.sys.Fs.exists("$files/mine")? { "" } else { "left: ${std.text.join(left, " ")}" }
+}

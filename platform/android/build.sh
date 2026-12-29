@@ -2,10 +2,10 @@
 # Builds out/android/flodd.apk (arm64, signed with a debug key).
 #   platform/android/build.sh [PACKAGE]    an app of this workspace, default tasks
 #   STATE=1                                 the app goes on where it was after Android ended it (platform/android/state)
-#   FLODD_SMALL=0                           keeps the heap and the traps of Blood's runtime, see platform/small/link.py
-#   DEV=1                                   a development build for hot reload; platform/dev/dev.py --android starts it,
+#   FLODD_SMALL=0                           keeps the heap and the traps of Blood's runtime, see packages/command/small
+#   DEV=1                                   a development build for hot reload; `flodd dev android` starts it,
 #                                           with the path of the app that it compiled itself in place of 1
-# Needs blood, python3, zip, a JDK, and ANDROID_HOME with an NDK, build-tools and one platform.
+# Needs blood, zip, a JDK, and ANDROID_HOME with an NDK, build-tools and one platform.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 name=${1:-tasks}; here=platform/android; gpu=platform/gpu
@@ -27,9 +27,8 @@ native_host=(-Oz -flto -mno-outline-atomics -fvisibility=hidden -I"$PWD/$gpu" -I
 released() { # FOLDER
   printf '%s\n' "${c[@]}" "${host[@]/#/$PWD/}" "${native_host[@]}" -Wl,--exclude-libs,ALL -Wl,--gc-sections "-Wl,--version-script=$PWD/$here/exports.txt" > "$out/link.txt"
   mkdir -p "$out/cc"; ln -sf "$bin/ld.lld" "$out/cc/"
-  # Blood links again only when the app or this script changed, so the script names all else that goes into the library.
-  printf '#!/bin/sh\n# %s\nexec python3 "%s" "$@"\n' "$( (echo "${FLODD_SMALL:-}" "$(scanner)"; cat platform/small/*.* "$gpu"/*.* "$here"/*.* "$out"/*.txt "$out"/*.h) | cksum)" \
-    "$PWD/platform/small/link.py" > "$out/cc/clang"; chmod +x "$out/cc/clang"
+  # Blood links again only when the app or this script changed, so it hears of all else that goes into the library.
+  { echo "${FLODD_SMALL:-}" "$(scanner)"; cat "$gpu"/*.* "$here"/*.* "$out"/*.txt "$out"/*.h; } | sh platform/small/stand_in.sh link "$out/cc/clang"
   FLODD_CLANG="$bin/clang" FLODD_LINK="$PWD/$out/link.txt" FLODD_THREADS=$(scanner) BLOOD_CC="$PWD/$out/cc/clang" \
     blood_lib "$1" "$PWD/$out/libflodd_host.so" --opt z --lto full --strip-blame
   "$bin/llvm-strip" -s "$out/libflodd_host.so" -o "$lib/libflodd_host.so"
@@ -45,14 +44,14 @@ scanner() { case " $uses " in *" scan "*) echo platform/scan/embed_scan.blood ;;
 uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online view secret prove enter record stream talk full fetch timer keep open texts pictures space"
 
 cp "$here/AndroidManifest.xml" "$manifest"
-own=$(python3 tools/about.py "$name" "$manifest") # the app's own id, if it has one
+own=$(sh tools/flodd about "$name" "$manifest") # the app's own id, if it has one
 id=${own:-dev.flodd.tasks}
 blood pkg fetch
 sh $gpu/shaders.sh "$out"
 if [ -n "${DEV:-}" ]; then
   # The app's core is loaded by core.c, which can replace it.
   if [ "$DEV" = 1 ]; then
-    python3 platform/overlay.py "$name" "out/dev/$name-android/app" platform/dev/embed_dev.blood
+    sh tools/flodd overlay "$name" "out/dev/$name-android/app" platform/dev/embed_dev.blood
     blood_lib "out/dev/$name-android/app" "$PWD/$lib/libflodd_app.so" --dev
   else
     cp "$DEV" "$lib/libflodd_app.so"
@@ -65,8 +64,8 @@ if [ -n "${DEV:-}" ]; then
   reads_codes
   native "${host[@]}" "${native_host[@]}" -L"$lib" -lflodd_core -Wl,-s -o "$lib/libflodd_host.so"
 elif [ -n "${STATE:-}" ]; then
-  uses=$(python3 tools/parts.py "$name" android-arm64)
-  python3 platform/overlay.py "$name" "$out/state" platform/state/embed_state.blood $(scanner)
+  uses=$(sh tools/flodd parts "$name" android-arm64)
+  sh tools/flodd overlay "$name" "$out/state" platform/state/embed_state.blood $(scanner)
   host+=($here/state/state.c)
   reads_codes
   released "$out/state"
@@ -74,9 +73,9 @@ elif [ -n "${STATE:-}" ]; then
   rules+=(--pg-conf "$here/state/shrink.pro")
   start_with StateApp
 else
-  uses=$(python3 tools/parts.py "$name" android-arm64)
+  uses=$(sh tools/flodd parts "$name" android-arm64)
   from=.
-  if [ -n "$(scanner)" ]; then from=$out/scan; python3 platform/overlay.py "$name" "$from" $(scanner); fi
+  if [ -n "$(scanner)" ]; then from=$out/scan; sh tools/flodd overlay "$name" "$from" $(scanner); fi
   reads_codes
   released "$from" & core=$! # beside the Java code
 fi
@@ -87,7 +86,7 @@ if [ -n "${DEV:-}" ] || grep -qF 'swipe_back(' examples/"$name"/*.blood; then
   uses="$uses swipe"
   sed -i.bak 's/<application /&android:enableOnBackInvokedCallback="true" /' "$manifest"
 fi
-LINKS=$(python3 tools/about.py "$name" links); if [ -n "$LINKS" ]; then uses="$uses link"; fi
+LINKS=$(sh tools/flodd about "$name" links); if [ -n "$LINKS" ]; then uses="$uses link"; fi
 LINKS=$LINKS sh "$here/has.sh" $uses > "$out/Has.java"
 sources+=("$out/Has.java")
 # Each line of device.txt names the uses that need it.
@@ -109,7 +108,7 @@ else
   java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 28 --lib "$platform" "${rules[@]}" \
     --pg-map-output "$out/mapping.txt" --output "$apk" "$out"/classes/dev/flodd/*.class
 fi
-cp "$(python3 platform/fonts/letters.py "$name")" "$out/assets/fonts"
+cp "$(sh tools/flodd letters "$name")" "$out/assets/fonts"
 mkdir "$out/assets/pictures"
 for file in assets/*.png assets/*.jpg; do # their names are what the app calls them
   if grep -qF "${file#assets/}" examples/"$name"/*.blood; then cp "$file" "$out/assets/pictures/"; fi

@@ -1,0 +1,36 @@
+namespace command.progress
+
+priv fn after(turn: Turn) -> Step { Step { name: "lint", turn, since: 1000 } }
+
+test "the water covers what went well and leaves what failed" {
+    assert height(after(.Well), 1500) == 1.0 && height(after(.Failed), 1500) < 0.35 && height(after(.Waits), 9000) == 0.1
+    // It never says that a step is done before it is.
+    assert height(after(.Runs), 600000) <= 0.7 && height(after(.Runs), 3000) > height(after(.Runs), 2000)
+    // The clock of another task can be behind.
+    assert height(after(.Runs), 900) == 0.1
+}
+
+test "every picture has its size, in a narrow window and with more steps than cells too" {
+    for (n, wide) in [(1u64, 40i64), (3, 100), (200, 60)] {
+        let steps: Vec<Step> = []
+        for i in 0..n { steps.push(Step { name: "a step with a name of some length", turn: if i % 3 == 0 { .Failed } else { .Runs }, since: 0 }) }
+        for tall in [0i64, 5] {
+            let lines = picture(steps, wide, tall, 2000, 2000, "", false).lines()
+            assert lines.len().to_i64() == tall + 1
+            for line in lines { assert std.text.char_count(line.replace("\x1b[K", "")).to_i64() <= wide }
+        }
+    }
+}
+
+test "without colour nothing colours, and the line says what is to fix" {
+    let steps = [after(.Well), after(.Failed), Step { name: "tests", turn: .Runs, since: 0 }].to_vec()
+    let plain = picture(steps, 60, 5, 5000, 4000, "never said", false)
+    assert !plain.replace("\x1b[K", "").contains("\x1b") && plain.contains("▲") && plain.contains("2 of 3, 1 to fix  4 s  tests")
+    assert strip(steps, false).contains("▲") && !strip([after(.Well)], false).contains("▲") && !strip(steps, false).contains("\x1b")
+}
+
+test "words stand below water that rests, and what is said again ebbs" {
+    let steps = [after(.Well), after(.Well)].to_vec()
+    assert picture(steps, 60, 0, 9000, 9000, "Nothing to fix.", false) == "  Nothing to fix.\x1b[K\n"
+    assert height(Step { name: "lint", since: 1000, from: 1.0 }, 1000) == 1.0 && height(Step { name: "lint", since: 1000, from: 1.0 }, 1600) < 0.11
+}

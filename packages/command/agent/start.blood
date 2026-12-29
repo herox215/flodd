@@ -1,0 +1,36 @@
+/// Where the commands for agents begin. Each runs in a process of its own, `flodd agent NAME ...` in the folder of the workspace, because a
+/// crash in an app would end the process that it runs in.
+namespace command.agent
+
+/// Answers the exit code.
+fn start(args: Vec<str>) -> u8 needs { Agent, std.sys.Tty, std.tasks.Tasks } fails { std.sys.IoError } {
+    let rest = args.slice(1, std.num.max(args.len(), 1))
+    match args.get_cloned(0) ?? "" {
+        "run" => run(rest)
+        "use" => use_app(rest)
+        "test" => test_app(rest)
+        "api" => api(rest)?
+        "check" => check(rest)
+        "mcp" => mcp(rest)?
+        // Those that `check` starts, for one app.
+        "follow" => follow(rest[0])?
+        "job" => { print(std.json.encode(job(rest[0], rest.slice(1, rest.len()))?)); 0 }
+        _ => inner(args.get_cloned(0) ?? "", rest)
+    }
+}
+
+/// The parts of a job: `build APP [large]`, `explore APP LIBRARY W H`, `tests APP LIBRARY` and `weigh APP`.
+priv fn inner(name: str, args: Vec<str>) -> u8 needs { Agent } {
+    let why = try {
+        match (name, args.len()) {
+            ("build", 1 | 2) => print(build(args[0], args.len() == 2)?)
+            ("explore", 4) => print(std.json.encode(explore(args[0], args[1], number(args[2])?, number(args[3])?)?))
+            ("tests", 2) => print(std.json.encode(played(args[0], args[1])?))
+            ("weigh", 1) => weigh(args[0])?
+            _ => fail problem("flodd agent takes run, use, test, check, api or mcp")
+        }
+        return 0
+    } catch { Problem { why, .. } => why, std.sys.IoError { path, kind, .. } => io_words(path, kind) }
+    std.sys.Stdio.eprintln(why)
+    1
+}

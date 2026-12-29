@@ -1,0 +1,4 @@
+#!/bin/sh
+# The tools that the scripts here call, see packages/command/tools.blood: tools/flodd NAME ...
+# In the folder .flodd of an app they are those of the Flodd that made it.
+exec "${FLODD_HOME:-$(dirname "$0")/..}/flodd" tool "$@"

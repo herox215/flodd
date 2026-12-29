@@ -1,0 +1,100 @@
+/// Numbers as bits, written by how likely each bit is: a range coder, as in LZMA. packages/flodd/unpack.blood reads the same.
+namespace command.fonts
+
+/// A place learns fast at first, by one part in so many of the way.
+priv const LEARNT: u64 = 30
+/// Each kind of number has 1024 places, and there are so many kinds.
+priv const PLACES: u64 = 48 * 1024
+
+@derive(Copy)
+priv struct Place { likely: i64 = 32768, seen: i64 = 0 }
+
+/// Writes bits, or reads them from `source`. A place remembers how likely a one is there, as fast and slow averages.
+pub struct Coder {
+    reads: bool
+    source: Vec<u8>
+    out: Vec<u8> = []
+    priv places: Vec<Place> = Vec.filled<Place>(PLACES, Place { })
+    priv low: u64 = 0
+    priv range: u64 = 0xffffffff
+    priv read: u64 = 4
+    priv code: u64 = 0
+}
+
+fn Coder.writer() -> Coder { Coder { reads: false, source: [] } }
+
+fn Coder.reader(source: [u8]) -> Coder {
+    let c = Coder { reads: true, source: source.to_vec() }
+    for i in 0..4u64 { c.code = c.code << 8 | c.next(i) }
+    c
+}
+
+/// A reader takes zeros behind the end.
+priv fn Coder.next(c: Coder, at: u64) -> u64 { if at < c.source.len() { c.source[at].to_u64() } else { 0 } }
+
+fn Coder.bit(mut c: Coder, at: u64, value: bool) -> bool {
+    let p = c.places[at]
+    let bound = (c.range >> 12) * (p.likely.to_u64() >> 4 | 1)
+    let one = if c.reads { c.code < bound } else { value }
+    if one { c.range = bound } else {
+        c.low += bound
+        if c.reads { c.code -= bound }
+        c.range -= bound
+    }
+    let to: i64 = if one { 65535 } else { 0 }
+    p.likely += ((to - p.likely) * (65536 / (p.seen + 2))) >> 16
+    p.seen = std.num.min(p.seen + 1, LEARNT.to_i64() - 1)
+    c.places[at] = p
+    while c.range < 1 << 24 {
+        c.range = c.range << 8
+        if c.reads {
+            c.code = c.code << 8 | c.next(c.read)
+            c.read += 1
+        } else { c.shift() }
+    }
+    one
+}
+
+/// Writes the highest byte. When `low` ran over, the bytes before it are one more.
+priv fn Coder.shift(mut c: Coder) {
+    if c.low >= 1 << 32 {
+        let at = c.out.len() - 1
+        while c.out[at] == 255 {
+            c.out[at] = 0
+            at -= 1
+        }
+        c.out[at] = c.out[at] + 1
+    }
+    c.out.push((c.low >> 24 & 255).to_u8())
+    c.low = (c.low << 8) & 0xffffffff
+}
+
+fn Coder.done(mut c: Coder) -> Vec<u8> {
+    for _ in 0..4 { c.shift() }
+    while !c.out.is_empty() && c.out[c.out.len() - 1] == 0 { c.out.truncate(c.out.len() - 1) }
+    c.out.clone()
+}
+
+/// A number from 0. The kinds have 384 places for whether a number is 0, 16 for its sign, and the rest for how large it is.
+fn Coder.count(mut c: Coder, kind: u64, value: u64) -> u64 {
+    let (at, n) = (kind << 10, value + 1)
+    let bits: u64 = 1
+    while c.bit(at + 400 + bits, n >> bits != 0) { bits += 1 }
+    let known: u64 = 1
+    for back in 0..bits - 1 {
+        let i = bits - 2 - back
+        known = known * 2 + one(c.bit(at + 416 + bits * 32 + (if known < 8 { known } else { 8 + i }), (n >> i) & 1 == 1))
+    }
+    known - 1
+}
+
+fn Coder.number(mut c: Coder, kind: u64, value: i64, zero: u64 = 0, sign: u64 = 0) -> i64 {
+    if c.bit((kind << 10) + zero, value == 0) { return 0 }
+    let minus = c.bit((kind << 10) + 384 + sign, value < 0)
+    let size = c.count(kind, if c.reads { 0 } else { magnitude(value) - 1 }).to_i64() + 1
+    if minus { -size } else { size }
+}
+
+fn one(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+fn magnitude(v: i64) -> u64 { (if v < 0 { -v } else { v }).to_u64() }

@@ -1,0 +1,193 @@
+/// Puts what Blood repeats at every change of a Vec into functions of their own, for wasm.blood. For Android the assembler's own outliner
+/// finds nearly all of it: there it was 0.5 %.
+namespace command.small
+
+/// Lines of LLVM to look for. %name is a value and each time the same one, @name a function, `...` the rest of a line, and a line that is
+/// only `gep NAME` the address of a part of a Vec, which can also be computed elsewhere.
+///
+/// Before a change, a Vec that shares its elements gets its own ones, on the stack at first.
+priv const COPY: str = """
+  store i64 0, ptr %t, align 8
+  store ptr %data, ptr %t, align 8
+gep part1
+  store i64 %n, ptr %len, align 8
+gep part2
+  store i64 0, ptr %cap, align 8
+  %done = call ptr @copy(ptr nocapture nonnull %t, i64 %n, i64 %n, ...
+  %x = load ptr, ptr %t, align 8
+  %v1 = insertvalue { ptr, i64, i64 } poison, ptr %x, 0
+  %y = load i64, ptr %len, align 8
+  %v2 = insertvalue { ptr, i64, i64 } %v1, i64 %y, 1
+  %z = load i64, ptr %cap, align 8
+  %v3 = insertvalue { ptr, i64, i64 } %v2, i64 %z, 2
+  store { ptr, i64, i64 } %v3, ptr %vec, align 8
+"""
+priv const COPIED: str = """
+<part1><part2>  <x> = call ptr @small.<copy>(ptr <vec>, ptr <data>, i64 <n>)
+  <x>.len = getelementptr inbounds i8, ptr <vec>, i32 8
+  <x>.cap = getelementptr inbounds i8, ptr <vec>, i32 16
+  <y> = load i64, ptr <x>.len, align 8
+  <z> = load i64, ptr <x>.cap, align 8
+  <v1> = insertvalue { ptr, i64, i64 } poison, ptr <x>, 0
+  <v2> = insertvalue { ptr, i64, i64 } <v1>, i64 <y>, 1
+  <v3> = insertvalue { ptr, i64, i64 } <v2>, i64 <z>, 2
+"""
+priv const COPIES: str = """
+
+define internal ptr @small.NAME(ptr %vec, ptr %data, i64 %n) noinline minsize optsize nounwind {
+  store i64 0, ptr %vec, align 8
+  store ptr %data, ptr %vec, align 8
+  %len = getelementptr inbounds i8, ptr %vec, i32 8
+  store i64 %n, ptr %len, align 8
+  %cap = getelementptr inbounds i8, ptr %vec, i32 16
+  store i64 0, ptr %cap, align 8
+  %done = call ptr @NAME(ptr %vec, i64 %n, i64 %n, ptr null)
+  %x = load ptr, ptr %vec, align 8
+  ret ptr %x
+}
+"""
+/// A Vec without room for one more gets a larger block. Its address is cut to 32 bits.
+priv const GROW: str = """
+  %both = call fastcc { i64, i64 } @grow(i64 %data, i64 %n, i64 %c, i64 %size, i64 ptrtoint ...
+  %at = extractvalue { i64, i64 } %both, 0
+  %room = extractvalue { i64, i64 } %both, 1
+  %short = trunc i64 %at to i32
+  %new = inttoptr i32 %short to ptr
+  store i64 0, ptr %vec, align 8
+  store ptr %new, ptr %vec, align 8
+  store i64 %room, ptr %cap, align 8
+"""
+priv const GROWN: str = """
+  <new> = call ptr @small.grow(ptr <vec>, ptr <cap>, i64 <data>, i64 <n>, i64 <c>, i64 <size>)
+  <room> = load i64, ptr <cap>, align 8
+  <short> = ptrtoint ptr <new> to i32
+  <at> = zext i32 <short> to i64
+"""
+priv const GROWS: str = """
+
+define internal ptr @small.grow(ptr %vec, ptr %cap, i64 %data, i64 %n, i64 %c, i64 %size) noinline minsize optsize nounwind {
+  %both = call fastcc { i64, i64 } @NAME(i64 %data, i64 %n, i64 %c, i64 %size, i64 0)
+  %at = extractvalue { i64, i64 } %both, 0
+  %room = extractvalue { i64, i64 } %both, 1
+  %new = inttoptr i64 %at to ptr
+  store i64 0, ptr %vec, align 8
+  store ptr %new, ptr %vec, align 8
+  store i64 %room, ptr %cap, align 8
+  ret ptr %new
+}
+"""
+
+/// The text between the quotes, whatever Blood makes of the breaks at its ends.
+priv fn block(text: str) -> str {
+    let from: u64 = if text.starts_with("\n") { 1 } else { 0 }
+    let body = command.tools.cut(text, from, text.len())
+    if body.ends_with("\n") { body } else { "$body\n" }
+}
+
+/// A line that begins or ends the use of the place on the stack. It is not needed any more, and elsewhere LLVM does without these lines.
+priv fn is_mark(line: str) -> bool {
+    (line.starts_with("  call void @llvm.lifetime.start.p0(i64 24, ptr nonnull %buf_cow_tmp") || line.starts_with("  call void @llvm.lifetime.end.p0(i64 24, ptr nonnull %buf_cow_tmp"))
+        && (line.ends_with(")") || line.contains("), !"))
+}
+
+fn outline(text: str) -> str {
+    let (copy, grow) = (block(COPY).lines(), block(GROW).lines())
+    let lines = std.text.split_views(text, "\n").filter { line => !is_mark(line) }
+    let out = std.text.with_capacity(text.len())
+    let copies: Vec<str> = []
+    let grows: Vec<str> = []
+    let at: u64 = 0
+    while at < lines.len() {
+        let line = lines[at]
+        if line.starts_with("  store i64 0, ptr ") {
+            if matched(copy, lines.view_of(), at) is .Some((end, found)) {
+                if (found.get_cloned("copy") ?? "").starts_with("__blood_buf_cow_") {
+                    out.push(filled(block(COPIED), found))
+                    add_function(COPIES, found.get_cloned("copy") ?? "", mut copies)
+                    at = end
+                    continue
+                }
+            }
+        } else if line.contains(" call fastcc { i64, i64 } @\"blood$$std.rt.buf_grow_val") {
+            if matched(grow, lines.view_of(), at) is .Some((end, found)) {
+                out.push(filled(block(GROWN), found))
+                add_function(GROWS, found.get_cloned("grow") ?? "", mut grows)
+                at = end
+                continue
+            }
+        }
+        out.push(line)
+        at += 1
+        if at < lines.len() { out.push("\n") }
+    }
+    for f in copies { out.push(f) }
+    for f in grows { out.push(f) }
+    out
+}
+
+priv fn add_function(text: str, name: str, mut all: Vec<str>) {
+    let f = "\n${block(text).trim_start().replace("NAME", name)}"
+    if !all.contains(f) { all.push(f) }
+}
+
+priv fn filled(shape: str, found: Map<str, str>) -> str {
+    let out = shape.clone()
+    for name in found.keys_view() { out = out.replace("<$name>", found.get_cloned(name) ?? "") }
+    out
+}
+
+/// Where the lines of a pattern that begin at `from` end, and what stood for its names.
+priv fn matched(pattern: Vec<str>, lines: [view str], from: u64) -> Option<(u64, Map<str, str>)> {
+    let found: Map<str, str> = Map.new()
+    let at = from
+    for wanted in pattern {
+        if at >= lines.len() { return .None }
+        if wanted.starts_with("gep ") {
+            let is = lines[at].starts_with("  %") && lines[at].contains(" = getelementptr inbounds ")
+            found.insert(wanted[4..wanted.len()].clone(), if is { "${lines[at]}\n" } else { "" })
+            if is { at += 1 }
+            continue
+        }
+        if !matches(wanted, lines[at], mut found) { return .None }
+        at += 1
+    }
+    .Some((at, found))
+}
+
+priv fn matches(wanted: str, line: str, mut found: Map<str, str>) -> bool {
+    let (i, at) = (0u64, 0u64)
+    while i < wanted.len() {
+        let b = wanted.byte(i)
+        if b == '.' && wanted[i..wanted.len()] == "..." { return true }
+        if b == 'c' && at < line.len() && line[at..line.len()].starts_with("tail call ") && wanted[i..wanted.len()].starts_with("call ") { at += 5 }
+        if b != '%' && b != '@' {
+            if at >= line.len() || line.byte(at) != b { return false }
+            i += 1
+            at += 1
+            continue
+        }
+        let end = command.tools.word_end(wanted, i + 1)
+        let name = wanted[i + 1..end].clone()
+        i = end
+        let stop = if b == '@' {
+            if at >= line.len() || line.byte(at) != '@' { return false }
+            at += 1
+            line.skip_bytes(at, { c => c != ' ' && c != '(' })
+        } else { value_end(line, at) }
+        if stop == at { return false }
+        let value = line[at..stop].clone()
+        if found.get_view(name) is .Some(before) { if before != value { return false } } else { found.insert(name, value) }
+        at = stop
+    }
+    // Notes about the line can follow.
+    at == line.len() || line[at..line.len()].starts_with(", !")
+}
+
+/// A name such as %x.1, or a number.
+priv fn value_end(line: str, at: u64) -> u64 {
+    if at >= line.len() { return at }
+    if line.byte(at) == '%' { return line.skip_bytes(at + 1, { b => b != ' ' && b != ',' && b != ')' }) }
+    let from = if line.byte(at) == '-' { at + 1 } else { at }
+    let end = line.skip_bytes(from, { b => b >= '0' && b <= '9' })
+    if end == from { at } else { end }
+}

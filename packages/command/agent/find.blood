@@ -1,0 +1,226 @@
+/// Finds what a person means by a name on the screen, also what lies out of sight.
+namespace command.agent
+
+/// So many lines out of sight are printed.
+priv const FAR: u64 = 15
+
+/// An item as the screen prints it: `button "Add one"`.
+fn Item.line(i: Item, rects: bool = false) -> str {
+    let out: Vec<str> = [i.role.clone()]
+    if !i.name.is_empty() { out.push(quote(i.name)) }
+    if !i.test_id.is_empty() { out.push("#${i.test_id}") }
+    if (i.role == "field" || i.role == "link") && !i.content.is_empty() { out.push("${if i.role == "field" { "=" } else { "to" }} ${quote(i.content)}") }
+    if i.is_switch() { out.push(if i.has(ON) { "on" } else { "off" }) }
+    if i.is_scale() { out.push(fixed(i.value, 2)) }
+    if i.role == "list" { out.push("${i.row} rows") }
+    if i.reach > 0.0 { out.push("scrolled ${whole(i.value)} of ${whole(i.reach)}") }
+    if i.has(FOCUSED) { out.push("focused") }
+    if i.has(HOLDS) { out.push("holds") }
+    if i.has(AWAY) { out.push("(out of sight)") }
+    if rects { out.push("at ${whole(i.x)},${whole(i.y)} ${whole(i.w)}x${whole(i.h)}") }
+    std.text.join(out, " ")
+}
+
+fn Item.is_switch(i: Item) -> bool { one_of(["checkbox", "switch", "choice"], i.role) }
+
+fn Item.is_scale(i: Item) -> bool { i.role == "slider" || i.role == "progress" }
+
+/// The screen as a tree. Without `all`, a long part out of sight is only counted.
+fn App.screen(mut a: App, rects: bool = false, all: bool = true) -> str needs { Agent } fails { Problem, std.sys.IoError } {
+    let items = a.items()?
+    let away: u64 = 0
+    if !all { for i in items { if i.has(AWAY) { away += 1 } } }
+    let (depth, out): (Vec<i64>, Vec<str>) = ([], [])
+    for i in items {
+        let deep = if i.parent == NIL { 0i64 } else { depth[i.parent.to_u64()] + 1 }
+        // A row says nothing by itself.
+        let silent = i.role == "row" && i.name.is_empty()
+        depth.push(if silent { deep - 1 } else { deep })
+        if silent || (away > FAR && i.has(AWAY)) { continue }
+        out.push("${"  ".repeat(deep.to_u64())}${i.line(rects)}")
+    }
+    if away > FAR { out.push(".. and $away more out of sight, see --all") }
+    if all { for b in a.far()? { let text = b.seen.text.trim(); out.push("  ${quote(if text.is_empty() { b.seen.label.clone() } else { text })} (further away)") } }
+    std.text.join(out, "\n")
+}
+
+/// A name without the quotes around it, as somebody may copy it from the screen.
+fn bare(text: str) -> str { if text.len() > 1 && text.starts_with("\"") && text.ends_with("\"") { text[1..text.len() - 1].clone() } else { text.clone() } }
+
+/// The items that have a name in the closest way: just so, in another case, as the first text of a row, at the start, or somewhere.
+priv fn named(items: Vec<Item>, text: str) -> Vec<Item> {
+    let low = text.lower()
+    for way in 0..5u64 {
+        let found = items.filter { i =>
+            let name = i.name.lower()
+            match way { 0 => i.name == text, 1 => name == low, 2 => name.starts_with("$low, "), 3 => name.starts_with(low), _ => name.contains(low) }
+        }
+        if !found.is_empty() { return found }
+    }
+    []
+}
+
+/// The one item that `name` means, among those that `fits` allows.
+fn App.find(mut a: App, name: str, fits: |Item| -> bool, scroll: bool = true) -> Item needs { Agent } fails { Problem, std.sys.IoError } {
+    let items = a.items()?.filter { i => fits(i) }
+    let (text, nth) = (name.clone(), 0u64)
+    let at = name.rfind("@") ?? 0
+    if at > 0 {
+        let number: u64 = name[at + 1..name.len()].clone().parse_u64() ?? 0
+        if number > 0 { text = name[0..at].clone(); nth = number }
+    }
+    let low = text.lower()
+    let role = text.split(" ")[0].clone()
+    if one_of(ROLES, role) && !items.any({ i => i.name.lower().contains(low) }) {
+        items = items.filter { i => i.role == role }
+        text = text[std.num.min(role.len() + 1, text.len())..text.len()].clone()
+        if text.is_empty() && nth == 0 && items.len() == 1 { nth = 1 }
+    }
+    // As a warning calls what has no name.
+    if pattern("^(\\w+) after \"(.*?)\"$$").find(name) is .Some(after) {
+        let (seen, hit): (bool, Option<Item>) = (false, .None)
+        for i in items {
+            if seen && hit is .None && i.role == after.groups[0] { hit = .Some(i.clone()) }
+            if i.name == after.groups[1] { seen = true }
+        }
+        if hit is .Some(i) { return i }
+    }
+    let wanted = text.lower()
+    if !items.any({ i => i.name.lower().contains(wanted) }) { text = bare(text) }
+    let found = if text.starts_with("#") { items.filter { i => i.test_id == text[1..text.len()] } } else {
+        // A button and the text beside it often share a name.
+        let all = named(items, text)
+        let controls = all.filter { i => i.is_control() }
+        if controls.is_empty() { all } else { controls }
+    }
+    if nth > 0 { found = if nth <= found.len() { [found[nth - 1].clone()] } else { [] } }
+    if found.len() > 1 {
+        let lines: Vec<str> = []
+        for n in 0..std.num.min(8, found.len()) { lines.push("  ${found[n].line()}") }
+        fail problem("${found.len()} match ${quote(text)}, add @1, @2, ..:\n${std.text.join(lines, "\n")}")
+    }
+    if found.len() == 1 { return found[0].clone() }
+    if scroll && a.reach(text)? { return a.find(name, fits, false)? }
+    let hint = a.hidden(text)?
+    fail missing("nothing on the screen is named ${quote(text)}${if hint.is_empty() { near(items, text) } else { hint }}")
+}
+
+fn App.find_any(mut a: App, name: str) -> Item needs { Agent } fails { Problem, std.sys.IoError } { a.find(name) { _i => true }? }
+
+/// The boxes that a person can scroll to and that lie too far away for a screen reader to be told yet.
+fn App.far(mut a: App) -> Vec<Box> needs { Agent } fails { Problem, std.sys.IoError } {
+    let (all, items) = (a.boxes()?, a.items()?)
+    let told: Set<u64> = Set.new()
+    let dialog: Option<u64> = .None
+    for i in items { let _ = told.insert(i.id); if i.role == "dialog" { dialog = .Some(i.id) } }
+    let out: Vec<Box> = []
+    for at in 0..all.len() {
+        let b = all[at]
+        if (b.said().trim().is_empty() && b.seen.label.is_empty() && b.seen.test_id.is_empty()) || told.contains(b.id) || b.in_sight() || b.seen.inert { continue }
+        let (scrolls, inside, hides) = (false, dialog is .None, false)
+        for i in all_above(all, at) {
+            let up = all[i]
+            if up.seen.inert || (!up.seen.label.is_empty() && told.contains(up.id)) { hides = true }
+            if up.kind == "Scroll" { scrolls = true }
+            if dialog is .Some(d) && up.id == d { inside = true }
+        }
+        if scrolls && inside && !hides { out.push(b.clone()) }
+    }
+    out
+}
+
+/// Scrolls to what has this name far away. Answers whether there is such a thing.
+priv fn App.reach(mut a: App, text: str) -> bool needs { Agent } fails { Problem, std.sys.IoError } {
+    let low = text.lower()
+    let by_id = text.starts_with("#")
+    let found = a.far()?.filter { b => if by_id { b.seen.test_id == text[1..text.len()] } else { b.said().lower().contains(low) } }
+    for exact in [true, false] {
+        for b in found {
+            if (b.said().lower() == low) != exact { continue }
+            let _ = a.act(b.id, SHOW)?
+            a.settle()?
+            for i in a.items()? { if (if by_id { "#${i.test_id}" } else { i.name.clone() }).lower().contains(low) { return true } }
+        }
+    }
+    false
+}
+
+/// Why a name that is in the app is not on the screen now.
+priv fn App.hidden(mut a: App, text: str) -> str needs { Agent } fails { Problem, std.sys.IoError } {
+    if !text.is_empty() { for b in a.boxes()? { if b.seen.text.lower().contains(text.lower()) { return ", because it lies behind what is open. Close that first" } } }
+    let items = a.items()?
+    if items.any({ i => i.role == "list" }) { "${near(items, text)}. A list has only the rows in sight; `find $text` scrolls to others" } else { "" }
+}
+
+/// What somebody may have meant who did not find this name.
+fn near(items: Vec<Item>, text: str) -> str {
+    let (names, by_id): (Map<str, Item>, bool) = (Map.new(), text.starts_with("#"))
+    for i in items {
+        let name = if by_id { i.test_id.clone() } else { i.name.clone() }
+        if !name.is_empty() { names.insert((if by_id { "#$name" } else { name }).lower(), i.clone()) }
+    }
+    let keys: Vec<str> = []
+    for n in names.keys_view() { keys.push(n.clone()) }
+    let lines: Vec<str> = []
+    for n in close(text.lower(), keys, 3, 0.55) { if names.get_cloned(n) is .Some(i) { lines.push(i.line()) } }
+    if lines.is_empty() { for n in keys { if names.get_cloned(n) is .Some(i) && i.is_control() && lines.len() < 8 { lines.push(i.line()) } } }
+    if lines.is_empty() { "" } else { ". There is ${std.text.join(lines, ", ")}" }
+}
+
+priv fn App.is_outside(a: App, i: Item) -> bool {
+    let (x, y) = (i.x + i.w / 2.0, i.y + i.h / 2.0)
+    !(0.0 <= x && x < a.w && 0.0 <= y && y < a.h)
+}
+
+/// Scrolls an item into sight, at least its middle, where a finger lands, and answers it at its new place.
+fn App.bring(mut a: App, item: Item) -> Item needs { Agent } fails { Problem, std.sys.IoError } {
+    if !item.has(AWAY) && !a.is_outside(item) { return item.clone() }
+    let _ = a.act(item.id, SHOW)?
+    a.settle()?
+    let new = item.clone()
+    for i in a.items()? { if i.id == item.id { new = i.clone() } }
+    if a.is_outside(new) { fail problem("the middle of ${new.line()} lies outside the window, and nothing here scrolls it in") }
+    new
+}
+
+/// The list or page that scrolls: the one of this name, or the first.
+fn App.scroller(mut a: App, name: str = "") -> Option<Item> needs { Agent } fails { Problem, std.sys.IoError } {
+    if !name.is_empty() { return .Some(a.find(name) { i => i.reach > 0.0 }?) }
+    for i in a.items()? { if i.reach > 0.0 && (i.role == "list" || i.role == "scroll") { return .Some(i.clone()) } }
+    .None
+}
+
+/// Scrolls the first list or page through until `name` is there.
+fn App.seek(mut a: App, name: str) needs { Agent } fails { Problem, std.sys.IoError } {
+    let first = a.scroller()?
+    if first is .Some(at) { let _ = a.act(at.id, SCROLL)?; a.settle()? }
+    loop {
+        let why = try { let i = a.find_any(name)?; let _ = a.bring(i)?; return } catch { Problem { why, missing } => Problem { why, missing }, _ => ? }
+        let next: Option<Item> = .None
+        if first is .Some(at) { for i in a.items()? { if i.id == at.id { next = .Some(i.clone()) } } }
+        let .Some(i) = next else { fail why }
+        if i.value >= i.reach - 1.0 { fail why }
+        let _ = a.act(i.id, SCROLL, i.value + std.f64.max(i.h * 0.8, 40.0))?
+        a.settle()?
+    }
+}
+
+/// Whether a text is on the screen, or can be scrolled to. `alone` leaves out `$5` in `$500`.
+fn App.shows(mut a: App, text: str, alone: bool = false) -> bool needs { Agent } fails { Problem, std.sys.IoError } {
+    for i in a.items()? { if stands(i.name, text, alone) || stands(i.content, text, alone) { return true } }
+    for b in a.far()? { if stands(b.seen.text, text, alone) || stands(b.seen.label, text, alone) { return true } }
+    false
+}
+
+priv fn stands(all: str, text: str, alone: bool) -> bool {
+    if !alone || text.is_empty() { return all.contains(text) }
+    let from: u64 = 0
+    while command.tools.find(all, text, from) is .Some(at) {
+        let to = at + text.len()
+        if (!is_letter(text.byte(0)) || at == 0 || !is_letter(all.byte(at - 1))) && (!is_letter(text.byte(text.len() - 1)) || to == all.len() || !is_letter(all.byte(to))) { return true }
+        from = at + 1
+    }
+    false
+}
+
+priv fn is_letter(b: u8) -> bool { command.tools.is_word(b) || b >= 128 }

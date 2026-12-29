@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests core.c on a desktop with four versions of the example app. Needs blood, clang and python3.
+# Tests core.c on a desktop with four versions of the example app. Needs blood and clang.
 set -eu
 cd "$(dirname "$0")/../../../.."
 out="$PWD/out/android-dev-tests"
@@ -7,7 +7,7 @@ mkdir -p "$out"
 core() { # NAME: builds what is in $out/app
   (cd "$out/app" && blood build tasks --dev --emit cdylib -o "$out/$1.so")
 }
-python3 platform/overlay.py tasks "$out/app" platform/dev/embed_dev.blood
+sh tools/flodd overlay tasks "$out/app" platform/dev/embed_dev.blood
 core first
 view="$out/app/examples/tasks/app.blood"
 sed -i 's/"Anlegen"/"Dazu"/; s/    size: f32 = 0.3/    size: str = "big"/; s/s\.size = v/s.size = "$v"/; s/\* s\.size/* 0.3/; s/ui.slider(s.size,/ui.slider(0.3,/' "$view"

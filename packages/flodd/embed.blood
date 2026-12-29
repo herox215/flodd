@@ -102,7 +102,7 @@ pub struct Host<S, Msg> {
     priv dark: u32 = 0
 }
 
-/// Opens an app with the fonts of platform/fonts/pack.py.
+/// Opens an app with the fonts that `flodd tool font` packs.
 pub fn Host.open<S, Msg>(move state: S, w: f32, h: f32, scale: f32, fonts: [u8]) -> Host<S, Msg> fails { flodd.BadFont } {
     Host { app: flodd.App.new<S, Msg>(move state, flodd.Fonts.unpack(fonts)?, w, h), canvas: flodd.raster.Canvas.new(w, h, scale) }
 }

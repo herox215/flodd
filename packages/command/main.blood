@@ -6,14 +6,19 @@ flodd creates and builds apps.
 
   flodd create [--name NAME] [--description TEXT] [--platforms LIST] [--id ID]
       Makes a new app in the current folder.
-  flodd dev [PLATFORM] [--port N] [--device NAME]
+  flodd dev [PLATFORM] [--port N] [--device NAME] [--check off]
       Opens the app and shows every change that is saved: in the browser, or on another platform.
       --port      of the page in the browser
       --device    which phone or emulator to use when several are connected: its serial, or a part of its name
+      --check off without the check that a terminal shows after each change
+  flodd setup [PLATFORM...]
+      Finds what is missing on this computer to build apps, and offers to install it.
   flodd build [release|debug] [--platforms LIST]
       Builds the app of the current folder for its platforms, into build/.
       release    as small as possible
       debug      finds mistakes: marks what does not fit its box, and says where a crash happened
+  flodd serve FOLDER [PORT]
+      Opens a built website such as build/release/web on this computer, and on an Android phone at its USB cable.
   flodd run [STEP...]     plays steps such as 'tap Add one' in the app and prints its screen; `flodd run -h` lists them
   flodd use [STEP...]     plays them in the app that `flodd dev` shows right now, on any platform; `flodd use -h` tells more
   flodd test [NAME...]    plays the tests that `flodd run --save` made, --on PLATFORM in the running app; `flodd test -h` tells more
@@ -33,31 +38,38 @@ folder and the platforms DEFAULTS, and build needs release or debug.
 pub struct Refused { why: str, usage: bool = false }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
-        try {
-            run(std.os.args())?
-        } catch {
-            Refused { why, usage } => { std.sys.Stdio.eprintln("flodd: $why"); if usage { 2 } else { 1 } }
-            std.sys.IoError { path, kind, .. } => { std.sys.Stdio.eprintln("flodd: $path: ${kind.message()}"); 1 }
+    // `Calls` runs code of an app that was just built, see agent/library.blood.
+    provide { std.Unsafe } {
+        provide { std.sys.Host, std.tasks.PoolTasks, command.live.Parents, command.agent.Linker, command.agent.Calls } {
+            try {
+                run(std.os.args())?
+            } catch {
+                Refused { why, usage } => { std.sys.Stdio.eprintln("flodd: $why"); if usage { 2 } else { 1 } }
+                std.sys.IoError { path, kind, .. } => { std.sys.Stdio.eprintln("flodd: $path: ${kind.message()}"); 1 }
+            }
         }
     }
 }
 
 /// Answers the exit code.
-priv fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Tty } fails { Refused, std.sys.IoError } {
-    let command = if args.is_empty() { "help" } else { args[0].clone() }
-    if (command == "create" || command == "build" || command == "dev") && (args.contains("-h") || args.contains("--help")) { command = "help" }
-    match command {
+priv fn run(args: Vec<str>) -> u8 needs { command.agent.Agent, std.sys.Tty, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let verb = if args.is_empty() { "help" } else { args[0].clone() }
+    if (verb == "create" || verb == "build" || verb == "dev" || verb == "serve") && (args.contains("-h") || args.contains("--help")) { verb = "help" }
+    match verb {
         "create" => create(Options.read(args, ["name", "description", "platforms", "id"])?)?
+        "setup" => return setup(args.slice(1, args.len()))?
         "build" => build(Options.read(args, ["platforms"])?)?
-        "dev" => return dev(Options.read(args, ["port", "device"])?)?
-        // Not for people: dev.py calls it after a change.
+        "dev" => return dev(Options.read(args, ["port", "device", "check"])?)?
+        // Not for people: `flodd dev` calls it after a change.
         "stage" => { let (p, dir) = find_project(std.sys.Fs.resolve(".")?)?; let _ = stage(p, dir, false)? }
-        "run" | "use" | "test" | "check" | "api" => return look(command, args.slice(1, args.len()))?
+        "run" | "use" | "test" | "check" | "api" => return look(verb, args.slice(1, args.len()))?
+        "agent" => return command.agent.start(args.slice(1, args.len()))?
+        "tool" => return tool(args.slice(1, args.len()))?
+        "serve" if args.len() > 1 => return command.live.serve(args[1], (args.get_cloned(2) ?? "0").parse_u64() ?? 0)?
         "mcp" => return serve(args.slice(1, args.len()))?
         "model" => model(Options.read(args, [])?)?
         "help" | "--help" | "-h" => std.sys.Stdio.write_out(help_text())?
-        _ => fail Refused { why: "there is no command $command. `flodd help` lists them.", usage: true }
+        _ => fail Refused { why: "there is no command $verb. `flodd help` lists them.", usage: true }
     }
     0
 }

@@ -1,0 +1,242 @@
+/// The packed fonts of an app: the regular and the bold face of one family, as one long number. `Coder` writes the bits, and this
+/// file is the format. It does both ways; packages/flodd/unpack.blood reads it in the app and follows it step by step.
+///
+/// The letters of the two faces should have the same points: then the bold one is written as the way from each regular point to the
+/// bold one. Other pairs work and are larger. Kerning stays as it is.
+namespace command.fonts
+
+@derive(Copy, Eq)
+pub struct Dot { x: i64 = 0, y: i64 = 0, on: bool = false, last: bool = false }
+/// An earlier glyph that is part of this one, and how far it is moved.
+@derive(Copy, Eq)
+pub struct Part { glyph: u64 = 0, x: i64 = 0, y: i64 = 0 }
+/// Contours of dots, or parts.
+@derive(Eq)
+pub struct Glyph { advance: i64 = 0, dots: Vec<Dot> = [], parts: Vec<Part> = [] }
+@derive(Copy, Eq)
+pub struct Letter { char: u64, glyph: u64 }
+
+@derive(Eq)
+pub struct Fonts {
+    /// So many glyphs are outlines, and the ones behind them have parts.
+    outlines: u64 = 0
+    /// In the order of the characters.
+    letters: Vec<Letter> = []
+    faces: Vec<Vec<Glyph>>
+    /// Units in an em, and how far letters go above and below the line, for each face.
+    sizes: Vec<Vec<i64>> = [[0, 0, 0], [0, 0, 0]]
+    /// The class of each glyph for kerning; 0 has none.
+    left: Vec<u64>
+    right: Vec<u64>
+    /// Distances by two classes: `classes_right` of them for each left class.
+    kerning: Vec<Vec<i64>> = [[], []]
+}
+
+fn Fonts.new(count: u64) -> Fonts {
+    let empty: Vec<Glyph> = Vec.from_fn(count) { _ => Glyph { } }
+    Fonts { faces: [empty.clone(), empty], left: Vec.filled<u64>(count, 0), right: Vec.filled<u64>(count, 0) }
+}
+
+fn highest(classes: Vec<u64>) -> u64 { classes.fold(0u64) { a, b => std.num.max(a, b) } }
+
+/// Room for the distances, once the classes are known.
+fn Fonts.make_kerning(mut f: Fonts) {
+    let size = (highest(f.left) + 1) * (highest(f.right) + 1)
+    f.kerning = [Vec.filled<i64>(size, 0), Vec.filled<i64>(size, 0)]
+}
+
+fn Fonts.kern_at(f: Fonts, a: u64, b: u64) -> u64 { a * (highest(f.right) + 1) + b }
+
+fn pack(fonts: Fonts) -> Vec<u8> {
+    let c = Coder.writer()
+    let copy = fonts.clone()
+    code(mut c, mut copy)
+    c.done()
+}
+
+fn unpack(bytes: [u8]) -> Fonts {
+    let c = Coder.reader(bytes)
+    let f = Fonts.new(0)
+    code(mut c, mut f)
+    f
+}
+
+priv fn side(v: i64) -> u64 { if v > 0 { 2 } else if v < 0 { 0 } else { 1 } }
+
+/// 0 to 5, by how large the number is.
+priv fn near(v: i64) -> u64 {
+    if v == 0 { return 0 }
+    let (bits, n) = (0u64, magnitude(v))
+    while n > 0 { bits += 1; n = n >> 1 }
+    std.num.min(5, 1 + bits)
+}
+
+/// Goes through all that is in the file, in its order. A coder that reads fills in the values instead of writing them.
+priv fn code(mut c: Coder, mut f: Fonts) {
+    let count = c.count(0, f.left.len())
+    if c.reads { f = Fonts.new(count) }
+    f.outlines = c.count(0, f.outlines)
+    for face in 0..2u64 { for i in 0..3u64 { f.sizes[face][i] = c.count(0, f.sizes[face][i].to_u64()).to_i64() } }
+    code_letters(mut c, mut f)
+    for face in 0..2u64 {
+        let before: i64 = 0
+        for at in 0..count { before = code_glyph(mut c, mut f, face, at, before) }
+    }
+    let guides = f.faces[0].map { g => if g.parts.is_empty() { 0 } else { g.parts[0].glyph } }
+    code_classes(mut c, mut f.left, guides, f.outlines)
+    code_classes(mut c, mut f.right, guides, f.outlines)
+    if c.reads { f.make_kerning() }
+    let (rows, columns) = (highest(f.left) + 1, highest(f.right) + 1)
+    for bold in 0..2u64 { for a in 1..rows { for b in 1..columns { code_pair(mut c, mut f.kerning, bold == 1, a, b, columns) } } }
+}
+
+/// The next character mostly has the next outline or the next glyph with parts.
+priv fn code_letters(mut c: Coder, mut f: Fonts) {
+    let next: [u64; 2] = [1, f.outlines]
+    let char: u64 = 0
+    for i in 0..c.count(0, f.letters.len()) {
+        let l = if c.reads { Letter { char, glyph: 0 } } else { f.letters[i] }
+        char += c.count(2, l.char - char)
+        let parts = one(c.bit(2, l.glyph >= f.outlines))
+        let glyph = next[parts].to_i64() + c.number(3, l.glyph.to_i64() - next[parts].to_i64())
+        next[parts] = glyph.to_u64() + 1
+        if c.reads { f.letters.push(Letter { char, glyph: glyph.to_u64() }) }
+        char += 1
+    }
+}
+
+/// The bold face is written as the way from the regular one. Answers what the next outline guesses its advance with.
+priv fn code_glyph(mut c: Coder, mut f: Fonts, face: u64, at: u64, before: i64) -> i64 {
+    let bold = face == 1
+    let thin = f.faces[0][at].clone()
+    let glyph = f.faces[face][at].clone()
+    let answer = before
+    if at >= f.outlines {
+        let count = if bold { thin.parts.len() } else { c.count(4, glyph.parts.len()) }
+        for i in 0..count {
+            let part = if c.reads { Part { } } else { glyph.parts[i] }
+            let p = if bold { thin.parts[i] } else { Part { glyph: c.count(5 + one(i > 0), part.glyph) } }
+            p.x += c.number(7 + 2 * face, part.x - p.x, one(p.x == 0))
+            p.y += c.number(8 + 2 * face, part.y - p.y, one((if bold { p.y } else { p.x }) == 0))
+            if c.reads { glyph.parts.push(p) }
+        }
+        let first = glyph.parts[0].glyph
+        let guess = f.faces[face][first].advance
+        if bold { guess += thin.advance - f.faces[0][first].advance }
+        glyph.advance = guess + c.number(11 + face, glyph.advance - guess)
+    } else {
+        let guess = before + if bold { thin.advance } else { 0 }
+        glyph.advance = guess + c.number(13 + face, glyph.advance - guess)
+        answer = glyph.advance - if bold { thin.advance } else { 0 }
+        if bold && c.bit(3, alike(glyph.dots, thin.dots)) { code_bolder(mut c, mut glyph.dots, thin.dots) } else { code_outline(mut c, mut glyph.dots) }
+    }
+    f.faces[face][at] = glyph
+    answer
+}
+
+/// Whether two outlines differ only in where their points are.
+priv fn alike(a: Vec<Dot>, b: Vec<Dot>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i].on != b[i].on || a[i].last != b[i].last { return false } }
+    true
+}
+
+priv fn code_outline(mut c: Coder, mut dots: Vec<Dot>) {
+    let ends: Vec<u64> = []
+    for i in 0..dots.len() { if dots[i].last { ends.push(i) } }
+    let (at, x, y) = (0u64, 0i64, 0i64)
+    for contour in 0..c.count(15, ends.len()) {
+        let (dx, dy, on1, on2) = (0i64, 0i64, 1u64, 1u64)
+        let count = c.count(16, if c.reads { 0 } else { ends[contour] - at }) + 1
+        for i in 0..count {
+            let dot = if c.reads { Dot { } } else { dots[at] }
+            let came = side(dx) * 3 + side(dy)
+            let on = one(c.bit(4 + on1 * 2 + on2, dot.on))
+            let kind = 17 + on + on1 * 2
+            dx = c.number(kind, dot.x - x, came, side(dx))
+            dy = c.number(kind + 4, dot.y - y, came * 2 + one(dx == 0), came)
+            x += dx
+            y += dy
+            on2 = on1
+            on1 = on
+            at += 1
+            if c.reads { dots.push(Dot { x, y, on: on == 1, last: i == count - 1 }) }
+        }
+    }
+}
+
+/// Every dot moved: as far as another one at the same height or in the same column, or about as far as the one before.
+priv fn code_bolder(mut c: Coder, mut dots: Vec<Dot>, thin: Vec<Dot>) {
+    let moved: [i64; 2] = [0, 0]
+    let changed: [u64; 2] = [1, 1]
+    for i in 0..thin.len() {
+        let from = thin[i]
+        let on = one(from.on)
+        let to: [i64; 2] = [0, 0]
+        for axis in 0..2u64 {
+            let place = along(from, axis)
+            let came = place - if i > 0 { along(thin[i - 1], axis) } else { 0 }
+            let move_by = if c.reads { 0 } else { along(dots[i], axis) - place }
+            let far = magnitude(came)
+            let again: Option<i64> = .None
+            if came != 0 {
+                let j = i
+                while j > 0 {
+                    j -= 1
+                    if along(thin[j], axis) == place { again = .Some(along(dots[j], axis) - place); break }
+                }
+            }
+            let same = false
+            if again is .Some(by) {
+                if c.bit(8 + axis * 8 + one(far > 40) * 4 + on * 2 + one(by == moved[axis]), move_by == by) { move_by = by; same = true }
+            }
+            if !same {
+                let zero = (std.num.min(2, far / 40) * 3 + changed[axis]) * 4 + on * 2 + one(came == 0)
+                move_by = moved[axis] + c.number(25 + axis, move_by - moved[axis], zero, side(came))
+            }
+            changed[axis] = side(move_by - moved[axis])
+            moved[axis] = move_by
+            to[axis] = place + move_by
+        }
+        if c.reads { dots.push(Dot { x: to[0], y: to[1], ..from }) }
+    }
+}
+
+priv fn along(d: Dot, axis: u64) -> i64 { if axis == 0 { d.x } else { d.y } }
+
+/// A letter with an accent kerns like the letter.
+priv fn code_classes(mut c: Coder, mut classes: Vec<u64>, guides: Vec<u64>, outlines: u64) {
+    let guess: i64 = 0
+    for at in 0..classes.len() {
+        let parts = at >= outlines
+        if parts { guess = classes[guides[at]].to_i64() }
+        guess += c.number(27 + one(parts), classes[at].to_i64() - guess)
+        classes[at] = guess.to_u64()
+    }
+}
+
+/// Mostly the distance of a class beside this one, or in the bold face the one of the regular face.
+priv fn code_pair(mut c: Coder, mut kerning: Vec<Vec<i64>>, bold: bool, a: u64, b: u64, columns: u64) {
+    let face = one(bold)
+    let here = a * columns + b
+    let (value, up, left, corner) = (kerning[face][here], kerning[face][here - columns], kerning[face][here - 1], kerning[face][here - columns - 1])
+    let (at, delta, how) = (40u64, 0i64, one(left == corner) * 4 + one(up == corner) * 2 + one(up == left))
+    let guesses: [i64; 3] = [up, left, 0]
+    if bold {
+        at = 42
+        delta = kerning[0][here]
+        let (as_up, as_left) = (delta == kerning[0][here - columns], delta == kerning[0][here - 1])
+        guesses = if as_up { [up, delta, 0] } else if as_left { [left, delta, up] } else { [delta, up, left] }
+        how = one(as_up) * 4 + one(as_left) * 2 + one(up == kerning[0][here - columns])
+    }
+    let place = at * 1024 + (near(guesses[0]) * 6 + near(guesses[1])) * 8 + how
+    for i in 0..3u64 {
+        let known = false
+        for j in 0..i { if guesses[j] == guesses[i] { known = true } }
+        if !known && c.bit(place + i * 288, value == guesses[i]) {
+            kerning[face][here] = guesses[i]
+            return
+        }
+    }
+    kerning[face][here] = delta + c.number(29 + face, value - delta, 0, side(guesses[0]) * 3 + side(guesses[1]))
+}

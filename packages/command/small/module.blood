@@ -1,0 +1,145 @@
+/// LLVM's text of a whole app, line by line. Blood writes it the same way each time, so the tools here read it by its words. Where it looks
+/// different it stays as it is, which only costs size.
+namespace command.small
+
+/// The first line of a function.
+pub struct Define { name: str, result: str, params: str }
+
+/// Reads `define .. TYPE @NAME(..) .. {`.
+fn define_of(line: str) -> Option<Define> {
+    if !line.starts_with("define ") || !line.ends_with("{") { return .None }
+    let at = line.find("@") ?? return .None
+    let end = name_end(line, at + 1)
+    let close = line.rfind(")") ?? return .None
+    if at < 8 || end >= close || line.byte(end) != '(' { return .None }
+    let before = line[7..at].trim_view()
+    let from = if before.ends_with("}") { before.rfind("{") ?? return .None } else { word_start(before) }
+    .Some(Define { name: bare(command.tools.cut(line, at + 1, end)), result: before[from..before.len()].clone(), params: line[end + 1..close].clone() })
+}
+
+priv fn word_start(text: str) -> u64 {
+    let space = text.rfind(" ") ?? return 0
+    space + 1
+}
+
+/// Where the name behind an @ ends. It can stand in quotes.
+fn name_end(line: str, from: u64) -> u64 {
+    if from < line.len() && line.byte(from) == '"' { return (line.find_from("\"", from + 1) ?? from) + 1 }
+    line.skip_bytes(from, { b => command.tools.is_word(b) || b == '.' || b == '$' })
+}
+
+fn bare(name: str) -> str { if name.starts_with("\"") { name[1..name.len() - 1].clone() } else { name.clone() } }
+
+/// The name of a function in std.rt without the hash of its code, or nothing.
+fn runtime(name: str) -> str {
+    let start = "blood$$std.rt."
+    if !name.starts_with(start) { return "" }
+    let end = name.len()
+    if end > 33 && name.byte(end - 33) == '$' && name.skip_bytes(end - 32, { b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }) == end { end -= 33 }
+    name[start.len()..end].clone()
+}
+
+/// Whether a function ends the app with words about the reason.
+fn is_trap(name: str) -> bool { name == "__blood_rt_trap" || name == "__blood_fail" || (name.starts_with("__blood_trap_") && !name.starts_with("__blood_trap_guard_reset")) }
+
+/// Around each call from the host: what a trap or a thread would have needed.
+fn is_empty(name: str) -> bool { match name { "__blood_trap_guard_reset" | "__blood_export_enter" | "__blood_export_leave" | "__blood_arena_thread_attach" => true, _ => false } }
+
+const STOP: str = "  call void @llvm.trap()\n  unreachable\n"
+
+/// What heap.c has, by the names in std.rt.
+fn heap_functions(source: str) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for line in source.lines() {
+        if !line.starts_with("AS ") { continue }
+        let open = line.find("(") ?? continue
+        let words = line[0..open].clone().split(" ")
+        if words.len() == 3 { let _ = out.insert(words[2].clone()) }
+    }
+    out
+}
+
+/// The hashes of these functions together.
+fn fingerprint(text: str, heap: Set<str>) -> str {
+    let names: Vec<str> = []
+    for line in std.text.split_views(text, "\n") { if line.starts_with("define") { if define_of(line.clone().to_owned()) is .Some(d) { if heap.contains(runtime(d.name)) { names.push(d.name) } } } }
+    names.sort()
+    command.tools.cut(command.tools.sha256(std.bytes.of_str(std.text.join(names, "\n"))), 0, 16)
+}
+
+/// A line in which the variables of a thread are plain ones.
+fn plain_variables(line: str) -> str {
+    let out = line.clone()
+    let from: u64 = 0
+    while command.tools.find(out, "thread_local", from) is .Some(at) {
+        let end = at + 12
+        from = end
+        if end < out.len() && out.byte(end) == '(' { end = (out.find_from(")", end) ?? end) + 1 }
+        if end < out.len() && out.byte(end) == ' ' && (at == 0 || !command.tools.is_word(out.byte(at - 1))) {
+            out = "${out[0..at]}${out[end + 1..out.len()]}"
+            from = at
+        }
+    }
+    let call = "@llvm.threadlocal.address.p0(ptr "
+    let at = out.find(call) ?? return out
+    let is = out.find(" = ") ?? return out
+    let name = out.find_from("@", at + call.len()) ?? return out
+    let end = name_end(out, name + 1)
+    if end >= out.len() || out.byte(end) != ')' { return out }
+    "${out[0..is]} = getelementptr i8, ptr ${out[name..end]}, i64 0${out[end + 1..out.len()]}"
+}
+
+/// All functions that a call from the host can lead to.
+fn reached(text: str) -> Set<str> {
+    // Where each function and variable begins, behind its name, and ends.
+    let places: Map<str, (u64, u64)> = Map.new()
+    let (at, name, begin) = (0u64, "", 0u64)
+    for line in std.text.split_views(text, "\n") {
+        if line.starts_with("define ") {
+            if define_of(line.clone().to_owned()) is .Some(d) { name = d.name; begin = at + (line.find("(") ?? 0) }
+        } else if line == "}" { places.insert(name.clone(), (begin, at)) } else if line.starts_with("@") {
+            let end = name_end(line, 1)
+            places.insert(bare(command.tools.cut(line, 1, end)), (at + end, at + line.len()))
+        }
+        at += line.len() + 1
+    }
+    let seen: Set<str> = Set.new()
+    let todo: Vec<str> = []
+    for one in places.keys_view() { if one.starts_with("fl_") { let _ = seen.insert(one.clone()); todo.push(one.clone()) } }
+    while todo.try_pop() is .Some(one) {
+        let .Some((from, to)) = places.get_cloned(one) else { continue }
+        while command.tools.find(text, "@", from) is .Some(at) {
+            if at >= to { break }
+            let end = name_end(text, at + 1)
+            from = std.num.max(end, at + 1)
+            if end == at + 1 { continue }
+            let other = bare(command.tools.cut(text, at + 1, end))
+            if seen.insert(other.clone()) { todo.push(other) }
+        }
+    }
+    seen
+}
+
+/// The parts of a linker's command that are the app: the files named in the list that Blood gives it.
+fn objects_in(args: Vec<str>) -> (str, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for a in args {
+        if !a.starts_with("@") { continue }
+        let words = command.read_text(command.tools.rest(a, 1))?.lines().map { line => line.replace("\"", "").trim() }
+        let all: Vec<str> = []
+        for line in words { for word in line.split(" ") { if word.ends_with(".o") { all.push(word.clone()) } } }
+        return (a.clone(), all)
+    }
+    ("", [])
+}
+
+/// Whether a file holds LLVM's bitcode, and not machine code.
+fn is_bitcode(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { std.bytes.starts_with(std.sys.Fs.read(path)?, "BC") }
+
+/// A folder that is there while `f` runs.
+fn in_folder<R>(f: |str| -> R from {} fails E) -> R needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, E } {
+    let place = command.tools.var("TMPDIR")
+    let folder = "${if place.is_empty() { "/tmp" } else { place }}/flodd-small.${std.sys.Process.pid()}"
+    std.sys.Fs.make_dir_all(folder)?
+    defer { let _ = try std.sys.Fs.remove_tree(folder) }
+    f(folder)?
+}

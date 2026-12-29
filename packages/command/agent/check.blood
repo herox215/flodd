@@ -1,0 +1,329 @@
+/// `flodd check`: finds what is wrong with an app, and prints a line with the place and a fix for each.
+///
+/// Its jobs run at once, each in a process of its own: `flodd agent job NAME [APP]` answers what it found as JSON. They are printed in their
+/// order, whichever ends first.
+namespace command.agent
+
+/// So many jobs run at once.
+priv const AT_ONCE: u64 = 5
+
+/// What a job found: a line for each thing to fix, and something to know.
+@derive(std.Json)
+pub struct Result { lines: Vec<str> = [], note: str = "" }
+
+/// Runs this program again.
+priv fn again(words: Vec<str>) -> std.sys.Command needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command(std.sys.Process.self_path()?)
+    c.args.push("agent")
+    c.args.append_cloned(words)
+    c
+}
+
+priv fn went_well(o: std.sys.Output) -> bool { o.status is .Code { code } && code == 0 }
+
+/// Why a process ended that should have answered.
+priv fn end_of(o: std.sys.Output) -> str {
+    let said = "${o.stdout}${o.stderr}".trim()
+    if !said.is_empty() { return said }
+    match o.status { .Code { code } => "exit code $code", .Signal { number } => "signal $number", _ => "it did not start" }
+}
+
+/// Uses the app in each window, plays its tests, and tells the place of each mistake.
+priv fn exploring(app: str) -> Result needs { Agent } fails { Problem, std.sys.IoError } {
+    let built = std.sys.run_batch([again(["build", app.clone()])?, again(["build", app.clone(), "large"])?], 2)?
+    for o in built { if !went_well(o) { fail problem(end_of(o)) } }
+    let (normal, large) = (built[0].stdout.trim(), built[1].stdout.trim())
+    // Window and whether the text is large.
+    let looks: Vec<(str, str, bool)> = [("390", "720", false), ("320", "568", true), ("1024", "700", true)]
+    let jobs: Vec<std.sys.Command> = []
+    for (w, h, big) in looks { jobs.push(again(["explore", app.clone(), if big { large.clone() } else { normal.clone() }, w.clone(), h.clone()])?) }
+    jobs.push(again(["tests", app.clone(), normal])?)
+    let done = std.sys.run_batch(jobs, 4)?
+    let (out, known): (Result, Set<str>) = (Result { }, Set.new())
+    let screens: u64 = 0
+    for n in 0..looks.len() {
+        let (w, h, big) = looks[n]
+        let o = done[n]
+        if !went_well(o) { fail problem("exploring $app in ${w}x$h ended: ${end_of(o)}") }
+        let found: Explored = std.json.decode<Explored>(o.stdout) ?? fail problem("exploring $app in ${w}x$h answered nothing")
+        screens = std.num.max(screens, found.screens)
+        for t in found.troubles {
+            if !known.insert("${t.kind}\n${t.key}\nkey") { continue }
+            let at = t.where.clone()
+            if t.kind == "crash" { at = if pattern(" at (\\S+?:\\d+)").find(t.what) is .Some(f) { f.groups[0].clone() } else { "" } } else if at.is_empty() { at = place_of(app, t.name)? }
+            if at.is_empty() { at = "examples/$app" }
+            if !known.insert("${t.kind}\n$at") { continue }
+            let fix = Flaw { kind: t.kind.clone(), key: "", name: "", what: "", where: "" }.fix()
+            let steps = t.steps.map { s => " '${s.replace("'", "'\\''")}'" }
+            out.lines.push("$at: ${t.what} | fix: $fix\n    flodd run $app${if n > 0 { " --size ${w}x$h" } else { "" }}${if big { " --large" } else { "" }}${std.text.join(steps, "")}")
+        }
+    }
+    let o = done[looks.len()]
+    if !went_well(o) { fail problem("the tests of $app ended: ${end_of(o)}") }
+    let played: Result = std.json.decode<Result>(o.stdout) ?? fail problem("the tests of $app answered nothing")
+    out.lines.append_cloned(played.lines)
+    out.note = "$app: used $screens different screens${if played.note.is_empty() { "" } else { "\n${played.note}" }}"
+    out
+}
+
+/// Plays the tests of the app.
+fn played(app: str, library: str) -> Result needs { Agent } fails { Problem, std.sys.IoError } {
+    let all = results(app, library)?
+    let wrong = all.filter { o => !o.why.is_empty() }
+    Result {
+        lines: wrong.map { o => "${o.why} | fix: the app, or the test if the app is right; `flodd test` shows the screen" },
+        note: if all.is_empty() { "" } else { "$app: played ${all.len()} test${if all.len() == 1 { "" } else { "s" }}" },
+    }
+}
+
+/// Where the app most likely says `name`: the text in its sources that fits best.
+priv fn place_of(app: str, name: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let (texts, holes) = (pattern("\"((?:[^\"\\\\$$]|\\\\.|\\$$\\{(?:[^{}\"]|\"[^\"]*\")*\\}|\\$$)*)\""), pattern("\\$$\\{.*?\\}|\\$$\\w+"))
+    let (best, where) = (1u64, "")
+    for wanted in distinct([name.clone(), name.split(", ")[0].clone()]) {
+        for path in sources(app)? {
+            if path.ends_with("_tests.blood") { continue }
+            let lines = read(path)?.split("\n")
+            for n in 0..lines.len() {
+                for f in texts.all(lines[n].split("// ")[0]) {
+                    let parts = holes.replaced(f.groups[0], "\0").split("\0")
+                    let fixed_part: u64 = 0
+                    for p in parts { fixed_part += p.char_count() }
+                    if fixed_part > best && fills(parts, wanted) { best = fixed_part; where = "$path:${n + 1}" }
+                }
+            }
+        }
+        if !where.is_empty() { break }
+    }
+    where
+}
+
+/// Whether a text is these parts with anything between them.
+priv fn fills(parts: Vec<str>, text: str) -> bool {
+    if parts.len() == 1 { return text == parts[0] }
+    let last = parts[parts.len() - 1].clone()
+    if !text.starts_with(parts[0]) { return false }
+    let at = parts[0].len()
+    for i in 1..parts.len() - 1 { let next: u64 = command.tools.find(text, parts[i], at) ?? return false; at = next + parts[i].len() }
+    text.len() >= at + last.len() && text.ends_with(last)
+}
+
+/// Whether `flodd build` chooses the parts of this app, because the project has no embed.blood of its own.
+priv fn has_chosen_parts() -> bool needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let own = command.tools.var("FLODD_SOURCE")
+    !own.is_empty() && !std.sys.Fs.exists("$own/embed.blood")?
+}
+
+/// Compares the parts of the app with what it shows, and says how large it is.
+priv fn parts(app: str) -> Result needs { command.tools.System } fails { std.sys.IoError } {
+    // Blood ends a build when another one of the same workspace starts at the wrong moment, and several apps are built at once here.
+    let why = ""
+    for _ in 0..4 {
+        why = try { let (_, spare) = command.tools.compare_parts(app, "")?; return Result { note: "${size_note(app)?}${if spare.is_empty() { "" } else { "\n$spare" }}" } } catch { command.Refused { why, .. } => why, _ => ? }
+        if !why.contains("superseded by a newer owner") { break }
+    }
+    Result { lines: ["examples/$app/embed.blood: $why"] }
+}
+
+/// Builds the release of a project's app and says its size, in out/agent. It takes longer than all the rest and finds nothing to fix, so it runs
+/// beside `check`, which does not wait for it, and in a copy of its own.
+fn weigh(app: str) needs { command.tools.System } fails { Problem, std.sys.IoError } {
+    try {
+        command.tools.least(app) { text =>
+            let folder = "$OUT/$app-size"
+            let copy = command.tools.gather(app, [])?
+            copy.files.insert("${command.tools.package(app)?}/embed.blood", text.clone())
+            copy.lay(folder)?
+            folder
+        }?
+    } catch { command.Refused { why, .. } => fail problem(why), _ => ? }
+    let note = size_note(app)?
+    command.put("$OUT/$app.weight", std.bytes.of_str(note))?
+}
+
+/// A WebAssembly module without its custom sections, which hold the names of functions.
+priv fn bare_module(module: Vec<u8>) -> Vec<u8> {
+    let (out, at) = (module[0..8].to_vec(), 8u64)
+    while at < module.len() {
+        let (size, shift, body) = (0u64, 0u64, at + 1)
+        loop {
+            let byte = module[body].to_u64()
+            size = size | ((byte & 127) << shift)
+            shift += 7
+            body += 1
+            if byte < 128 { break }
+        }
+        if module[at] != 0 { out.append_cloned(module[at..body + size].to_vec()) }
+        at = body + size
+    }
+    out
+}
+
+/// The size of the app that the last look at its parts has built, and how much it grew.
+priv fn size_note(app: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let file = "$OUT/$app.bare"
+    command.put(file, bare_module(std.sys.Fs.read(command.tools.part_program(app, "wasm32-unknown-unknown"))?))?
+    let c = std.sys.command("gzip")
+    c.args.append_cloned(["-9nc", file.clone()])
+    let size = std.sys.run_bytes(c, 1u64 << 30)?.stdout.len()
+    std.sys.Fs.remove(file)?
+    let old = last_size(app)? ?? size
+    command.put("$OUT/$app.size", std.bytes.of_str("$size"))?
+    let more = size.to_f64() - old.to_f64()
+    "$app: ${fixed(size.to_f64() / 1000.0, 1)} KB of compressed WebAssembly${if std.f64.abs(more) >= 50.0 { ", ${if more > 0.0 { "+" } else { "" }}${fixed(more / 1000.0, 1)} KB since the last check" } else { "" }}"
+}
+
+priv fn last_size(app: str) -> Option<u64> needs { std.sys.Fs } fails { std.sys.IoError } { if std.sys.Fs.exists("$OUT/$app.size")? { try std.num.parse_u64(read("$OUT/$app.size")?) } else { .None } }
+
+/// Runs a check of the compiler and answers its complaints.
+priv fn compiled(words: Vec<str>) -> Result needs { command.tools.System } fails { std.sys.IoError } {
+    try {
+        let n = passed_in(blood(words)?)
+        Result { note: if n > 0 { "$n tests passed" } else { "" } }
+    } catch {
+        Problem { why, .. } => if why.contains("no matching tests") { Result { note: "no tests in *_tests.blood yet, see AGENTS.md" } } else { Result { lines: [why] } }
+        _ => ?
+    }
+}
+
+/// Calls that AGENTS.md or the guide name and that no longer exist.
+priv fn guide_calls() -> Result needs { std.sys.Fs } fails { std.sys.IoError } {
+    let known: Vec<str> = ["insets", "labels", "hover", "web", "tokens"]
+    for path in command.tools.listed("packages/flodd", ".blood")? { for f in pattern("pub fn Ui\\.(\\w+)").all(read(path)?) { known.push(f.groups[0].clone()) } }
+    let (out, calls) = (Result { }, pattern("\\bui\\.([a-z]\\w*)"))
+    for name in ["AGENTS.md", "docs/guide.md"] {
+        let lines = read(name)?.split("\n")
+        for n in 0..lines.len() {
+            for f in calls.all(lines[n]) { if !known.contains(f.groups[0]) { out.lines.push("$name:${n + 1}: there is no `ui.${f.groups[0]}` | fix: `flodd api ${f.groups[0]}`") } }
+        }
+    }
+    out
+}
+
+/// One job, in its own process.
+fn job(name: str, apps: Vec<str>) -> Result needs { Agent } fails { std.sys.IoError } {
+    let given = [name.clone()].to_vec()
+    try {
+        match name {
+            "compile" => { given = ["check", "--all-errors"].to_vec(); given.append_cloned(apps); let _ = blood(given)?; Result { } }
+            "lint" => { given.append_cloned(apps); compiled(given)? }
+            "test" => { given.append_cloned(apps.map { a => "examples/$a" }); compiled(given)? }
+            "guide" => guide_calls()?
+            "explore" => exploring(apps[0])?
+            _ => parts(apps[0])?
+        }
+    } catch { Problem { why, .. } => Result { lines: [why] }, _ => ? }
+}
+
+/// What the water calls a job: `explore tasks` is what it does with the screens of tasks.
+priv fn name_of_job(j: Vec<str>) -> str {
+    match j[0] { "compile" => "compiler", "test" => "tests", "explore" => "screens of ${j[1]}", "parts" => "parts of ${j[1]}", _ => j[0].clone() }
+}
+
+/// Prints something that a job found, with the files as the person knows them when the app is a project of its own.
+priv fn report(tide: command.progress.Tide, text: str, apps: Vec<str>, source: str) needs { std.sys.Stdio } {
+    let _ = try tide.say(if source.is_empty() || apps.is_empty() { text.clone() } else { command.own_paths(text, apps[0]) })
+}
+
+/// With `weighs`, the size of the app is found out in another way.
+priv fn jobs_for(args: Vec<str>, apps: Vec<str>, weighs: bool) -> Vec<Vec<str>> {
+    let jobs: Vec<Vec<str>> = []
+    for name in ["compile", "lint", "test"] { let all = [name.clone()].to_vec(); all.append_cloned(args); jobs.push(all) }
+    if args.is_empty() { jobs.push(["guide"]) }
+    for app in apps { jobs.push(["explore", app.clone()]); if !weighs { jobs.push(["parts", app.clone()]) } }
+    jobs
+}
+
+priv fn check_all(args: Vec<str>) -> u8 needs { Agent, std.sys.Tty, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let apps = args.clone()
+    if apps.is_empty() { for folder in in_order(std.sys.Fs.list("examples")?.map { e => e.name.clone() }) { if std.sys.Fs.exists("examples/$folder/embed.blood")? { apps.push(folder.clone()) } } }
+    for app in apps { if !std.sys.Fs.exists("examples/$app/embed.blood")? { fail problem("there is no app examples/$app") } }
+    std.sys.Fs.make_dir_all(OUT)?
+    let _ = blood(["pkg", "fetch"])?
+    let weighs = has_chosen_parts()?
+    let jobs = jobs_for(args, apps, weighs)
+    // Holds the process that weighs, which goes on by itself when this one ends.
+    let scale: Vec<u32> = []
+    let started = command.live.now()
+    if weighs { command.live.drop_file("$OUT/${apps[0]}.weight")?; scale.push(alone(["weigh", apps[0].clone()])?) }
+    let failed = print_jobs(jobs, args)?
+    if failed is .None { return 1 }
+    if weighs {
+        while command.live.now() < started + 500 && !std.sys.Fs.exists("$OUT/${apps[0]}.weight")? { command.live.sleep(20) }
+        if std.sys.Fs.exists("$OUT/${apps[0]}.weight")? { print(read("$OUT/${apps[0]}.weight")?) } else {
+            let old = last_size(apps[0])?
+            print("${apps[0]}: its size is still being measured, and the next check says it${if old is .Some(size) { "; it was ${fixed(size.to_f64() / 1000.0, 1)} KB" } else { "" }}")
+        }
+    }
+    let n = failed ?? 0
+    print(if n > 0 { "$n to fix" } else { "ok" })
+    if n > 0 { 1 } else { 0 }
+}
+
+/// Runs the jobs and prints each as soon as those before it are done. Answers how many things there are to fix, or nothing when the first job,
+/// the compiler, failed: the others would only say the same.
+priv fn print_jobs(jobs: Vec<Vec<str>>, args: Vec<str>) -> Option<u64> needs { Agent, std.sys.Tty, std.tasks.Tasks } fails { std.sys.IoError } {
+    let commands: Vec<std.sys.Command> = []
+    for j in jobs { let words = ["job"].to_vec(); words.append_cloned(j); commands.push(again(words)?) }
+    let (found, next, failed, broken): (Map<u64, Result>, u64, u64, bool) = (Map.new(), 0, 0, false)
+    let (outputs, progress): (Vec<std.sys.Output>, std.sys.BatchProgress) = ([], std.sys.batch_progress())
+    let source = command.tools.var("FLODD_SOURCE")
+    let trouble: Option<std.sys.IoError> = .None
+    let tide = command.progress.Tide.open(jobs.map { j => name_of_job(j) })
+    defer { tide.close() }
+    scope {
+        let shown = fork { tide.flow() }
+        defer { tide.ebb(); shown.join_ok() }
+        // They start in their order, one whenever another ends.
+        let started = std.num.min(AT_ONCE, jobs.len())
+        for n in 0..started { tide.start(n) }
+        trouble = std.sys.run_batch_each(commands, AT_ONCE, mut outputs, mut progress) { p, o =>
+            // Those that were running still end.
+            if broken { return false }
+            let n = p.last_index
+            let ended = Result { lines: ["flodd agent ${std.text.join(jobs[n], " ")} ended: ${end_of(o)}"] }
+            let r: Result = if went_well(o) { std.json.decode<Result>(o.stdout) ?? ended } else { ended }
+            tide.end(n, r.lines.is_empty())
+            if n == 0 && !r.lines.is_empty() {
+                report(tide, if args.len() == 1 { add_hints(args[0], r.lines[0]) ?? r.lines[0].clone() } else { r.lines[0].clone() }, args, source)
+                for other in 1..jobs.len() { tide.forget(other) }
+                broken = true
+                return false
+            }
+            tide.start(started)
+            started += 1
+            found.insert(n, r)
+            // The first one says whether the others mean anything.
+            while found.get_cloned(next) is .Some(ready) {
+                for line in ready.lines { report(tide, line, args, source) }
+                if !ready.note.is_empty() { report(tide, ready.note, args, source) }
+                failed += ready.lines.len()
+                next += 1
+            }
+            true
+        }
+    }
+    if broken { return .None }
+    if trouble is .Some(e) { fail e }
+    .Some(failed)
+}
+
+/// Starts this program again so that it goes on when this one ends.
+priv fn alone(words: Vec<str>) -> u32 needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = again(words)?
+    c.stdout = .Null
+    c.stderr = .Null
+    let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false, detached: true })?
+    match std.sys.IoChild.detach(move child) {
+        std.Result.Ok { value } => value
+        std.Result.Err { error: std.sys.IoDetachError { child, error } } => { child.abort(); fail error }
+    }
+}
+
+/// Answers the exit code.
+fn check(args: Vec<str>) -> u8 needs { Agent, std.sys.Tty, std.tasks.Tasks } {
+    if args.contains("-h") || args.contains("--help") { print(CHECK_USAGE.trim()); return 0 }
+    let why = try { return check_all(args)? } catch { Problem { why, .. } => why, std.sys.IoError { path, kind, .. } => io_words(path, kind) }
+    print(why)
+    1
+}

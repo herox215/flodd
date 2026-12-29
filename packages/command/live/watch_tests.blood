@@ -1,0 +1,9 @@
+namespace command.live
+
+test "only the check and what it has started ends, never the whole computer" {
+    let list = "    1     0\n   40     1\n  500    40\n  501   500\n  502   501\n  503   500\n  600    40\n"
+    assert family(500, list) == [502, 503, 501, 500]
+    assert family(0, list).is_empty() && family(1, list).is_empty()
+    // Without a list of processes, or when it is gone from it.
+    assert family(500, "") == [500] && family(700, list) == [700]
+}

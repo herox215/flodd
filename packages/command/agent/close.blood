@@ -1,0 +1,33 @@
+/// Names that somebody may have meant who wrote another one.
+namespace command.agent
+
+/// Up to `most` of the names that are at least so much alike, the best first. 1 is the same name.
+fn close(word: str, names: Vec<str>, most: u64, least: f64) -> Vec<str> {
+    let found: Vec<(f64, str)> = []
+    for name in names {
+        let much = alike(name, word)
+        if much >= least { found.push((much, name.clone())) }
+    }
+    found.sort_by({ a, b => if a.0 != b.0 { if b.0 < a.0 { .Less } else { .Greater } } else { std.text.cmp(b.1, a.1) } })
+    first_of(found.map { f => f.1.clone() }, most)
+}
+
+/// The share of both names that they have in common, in the same order.
+fn alike(a: str, b: str) -> f64 {
+    if a.len() + b.len() == 0 { return 1.0 }
+    2.0 * common(std.bytes.of_str(a), std.bytes.of_str(b)).to_f64() / (a.len() + b.len()).to_f64()
+}
+
+/// The longest piece that both have, and then those before and behind it.
+priv fn common(a: [u8], b: [u8]) -> u64 {
+    let (best, x, y) = (0u64, 0u64, 0u64)
+    for i in 0..a.len() {
+        for j in 0..b.len() {
+            let n: u64 = 0
+            while i + n < a.len() && j + n < b.len() && a[i + n] == b[j + n] { n += 1 }
+            if n > best { best = n; x = i; y = j }
+        }
+    }
+    if best == 0 { return 0 }
+    best + common(a[0..x], b[0..y]) + common(a[x + best..a.len()], b[y + best..b.len()])
+}

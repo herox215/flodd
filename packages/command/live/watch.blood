@@ -1,0 +1,135 @@
+/// The check that `flodd dev` runs by itself after a change, shown as the water at the lower end of the terminal. It runs beside the hot
+/// reload and gives way to it: the next change ends it, and it starts again for the newest code, but not more often than every five
+/// seconds. Without a terminal nobody sees it, so it does not run then: agents call `flodd check`.
+namespace command.live
+
+/// Between two starts of the check, in milliseconds.
+priv const COOLDOWN: u64 = 5000
+
+linear struct Watch {
+    app: str
+    source: str
+    /// The check that runs, or none.
+    child: Vec<std.sys.IoChild> = []
+    /// What it said and what is not a whole line yet.
+    said: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Whether the newest code still waits for its check, and when the last one started.
+    due: bool = false
+    started: u64 = 0
+    /// What is to fix by step, and what was printed the last time.
+    found: Vec<Vec<str>> = []
+    known: Vec<str> = []
+}
+
+/// The code has changed, so what the check finds in the old one is worth nothing.
+fn Watch.give_way(mut w: Watch, tide: command.progress.Tide) needs { Outside } {
+    w.due = false
+    w.stop()
+    tide.renew(w.found.map { _ => "" })
+    tide.words("Building ..")
+}
+
+/// The newest code runs. A person sees what is wrong with it soon.
+fn Watch.ask(mut w: Watch, tide: command.progress.Tide) needs { std.sys.Clock } {
+    if !tide.is_live() { return }
+    w.due = true
+    tide.words("Checks again in a moment.")
+}
+
+/// Ends the check and all that it has started. Its jobs have groups of their own, and what they build would go on without them.
+priv fn Watch.stop(mut w: Watch) needs { std.sys.Process } {
+    while w.child.try_pop() is .Some(c) {
+        // Once it has ended, its number says nothing any more, and can belong to somebody else.
+        let ended: Option<std.sys.Exit> = c.try_wait() ?? .Some(.Unknown)
+        if ended is .None {
+            let asked: Option<command.tools.Said> = try command.tools.ask(["ps", "-axo", "pid=,ppid="])
+            for pid in family(c.pid().to_u64(), if asked is .Some(said) { said.out.clone() } else { "" }) { std.sys.Process.kill(pid, 15) ?? () }
+        }
+        match move try c.wait() { .Ok(_) | .Err(_) => {} }
+    }
+    w.said = std.bytes.Bytes.new()
+}
+
+/// A process and all below it, the youngest first. `list` has the number of a process and of its parent in each line. The first
+/// processes of a system are never ours: below them is everything.
+fn family(pid: u64, list: str) -> Vec<u64> {
+    if pid < 2 { return [] }
+    let all: Vec<(u64, u64)> = []
+    for line in list.lines() {
+        let words = std.text.split_whitespace(line)
+        if words.len() != 2 { continue }
+        let (child, parent): (u64, u64) = (words[0].parse_u64() ?? continue, words[1].parse_u64() ?? continue)
+        if child > 1 { all.push((child, parent)) }
+    }
+    let out: Vec<u64> = [pid]
+    let at: u64 = 0
+    while at < out.len() {
+        for (child, parent) in all { if parent == out[at] && !out.contains(child) { out.push(child) } }
+        at += 1
+    }
+    out.reverse()
+    out
+}
+
+fn Watch.end(move w: Watch) needs { std.sys.Process } {
+    w.stop()
+    let Watch { child, .. } = move w
+    for c in move child { c.abort() }
+}
+
+/// Starts the check when it is time, and shows what it has done since. It never waits.
+fn Watch.turn(mut w: Watch, tide: command.progress.Tide) needs { Outside } fails { std.sys.IoError } {
+    if w.due && w.child.is_empty() && (w.started == 0 || now() >= w.started + COOLDOWN) {
+        w.due = false
+        w.started = now()
+        let env: Vec<str> = if w.source.is_empty() { [] } else { ["FLODD_SOURCE=${w.source}"] }
+        // The next hot reload comes first.
+        w.child.push(std.sys.spawn_io(command_of(["nice", "-n", "10", std.sys.Process.self_path()?, "agent", "follow", w.app.clone()], env), std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?)
+    }
+    let over = false
+    if move w.child.try_pop() is .Some(c) {
+        // Before the last look at what it said, so that nothing is lost.
+        let done: Option<std.sys.Exit> = c.try_wait() ?? .None
+        over = done is .Some(_)
+        heard(mut c, mut w.said)
+        w.child.push(move c)
+    }
+    let text = w.said.to_str() ?? ""
+    let whole: u64 = text.rfind("\n") ?? 0
+    if whole > 0 {
+        let lines = text[0..whole].clone()
+        for line in lines.split("\n") { w.hear(line, tide) }
+        w.said = std.bytes.Bytes.from_vec(std.bytes.of_str(text[whole + 1..text.len()]))
+    }
+    if over { w.stop(); w.report(tide)? }
+}
+
+/// Takes one line of `flodd agent follow`.
+priv fn Watch.hear(mut w: Watch, line: str, tide: command.progress.Tide) needs { Outside } {
+    let words = line.split(" ")
+    if words.len() < 2 { return }
+    if words[0] == "names" {
+        let list = line[6..line.len()].clone()
+        let names = list.split("\t")
+        w.found = names.map { _ => [] }
+        tide.renew(names)
+        return
+    }
+    let n = words[1].parse_u64() ?? return
+    if words[0] == "start" { tide.start(n); return }
+    if words[0] != "end" || n >= w.found.len() { return }
+    let r: command.agent.Result = std.json.decode<command.agent.Result>(line[5 + words[1].len()..line.len()]) ?? return
+    tide.end(n, r.lines.is_empty())
+    w.found[n] = r.lines.clone()
+}
+
+/// Says what is to fix. What was already there the last time is only counted.
+priv fn Watch.report(mut w: Watch, tide: command.progress.Tide) needs { Outside } fails { std.sys.IoError } {
+    let all: Vec<str> = []
+    if w.found.is_empty() { tide.words("The check did not run. `flodd check` says why."); return }
+    // When the compiler, which comes first, finds something, the others only say the same.
+    for lines in w.found { if all.is_empty() || w.found[0].is_empty() { all.append_cloned(lines) } }
+    for line in all { if !w.known.contains(line) { tide.say(if w.source.is_empty() { line.clone() } else { command.own_paths(line, w.app) })? } }
+    tide.words(if all.is_empty() { "Checked, nothing to fix." } else { "Checked, ${all.len()} to fix. `flodd check` lists ${if all.len() == 1 { "it" } else { "them" }}." })
+    w.known = all
+}

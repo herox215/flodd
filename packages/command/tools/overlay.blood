@@ -1,0 +1,159 @@
+/// Copies the Blood files of this workspace to a folder and adds files to one app, so that a build can have exports that others
+/// don't pay for: `flodd tool overlay APP FOLDER FILE...`, where each FILE has `namespace APP`. Only changed files are written, which
+/// keeps the next build fast.
+namespace command.tools
+
+priv const PARTS: [str; 2] = ["packages", "examples"]
+
+/// The files of a workspace by their paths, before they are written.
+pub struct Copy { files: Map<str, str> = Map.new() }
+
+fn Copy.text(c: Copy, path: str) -> str fails { command.Refused } { c.files.get_cloned(path) ?? fail refuse("$path is missing") }
+
+fn Copy.swap(mut c: Copy, path: str, old: str, new: str) fails { command.Refused } { c.files.insert(path.clone(), swap(c.text(path)?, old, new, path)?) }
+
+/// The folder of an app or another package.
+fn package(app: str) -> str needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    for part in PARTS { if std.sys.Fs.exists("$part/$app/package.blood")? { return "$part/$app" } }
+    fail refuse("there is no package $app")
+}
+
+/// The app with all that it can be made of, and the files `extra` in the app.
+fn gather(app: str, extra: Vec<str>) -> Copy needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let c = Copy { }
+    for path in ["workspace.blood", "package.lock"] { c.files.insert(path.clone(), command.read_text(path)?) }
+    let own = package(app)?
+    for part in PARTS {
+        for path in walk(part, ".blood")? {
+            // Neither this command nor another example is a part of the app, and Blood would read them at every build.
+            if path.starts_with("packages/command/") || (part == "examples" && !path.starts_with("$own/")) { continue }
+            c.files.insert(path.clone(), command.read_text(path)?)
+        }
+    }
+    for path in extra {
+        c.files.insert("$own/${name_of(path)}", command.read_text(path)?.replace("namespace APP", "namespace $app"))
+        if name_of(path) == "embed_dev.blood" { mark_overflows(mut c, "$own/embed.blood")? }
+    }
+    c
+}
+
+/// Switches `Parts.checks` on in the source of an app's exports.
+priv fn mark_overflows(mut c: Copy, embed: str) fails { command.Refused } {
+    let start = "const PARTS: flodd.Parts = flodd.Parts { "
+    let text = c.text(embed)?
+    if text.count(start) != 1 { fail refuse("embed.blood: write PARTS as `const PARTS: flodd.Parts = flodd.Parts { .. }`") }
+    c.files.insert(embed.clone(), text.replace(start, "${start}checks: true, ").replace("checks: true, }", "checks: true }"))
+}
+
+/// Writes the files that differ and removes the Blood files that are not among them.
+fn Copy.lay(c: Copy, folder: str) needs { std.sys.Fs, std.sys.Process } fails { command.Refused, std.sys.IoError } {
+    let fresh = !std.sys.Fs.exists(folder)?
+    for path in c.files.keys_view() { if c.files.get_view(path) is .Some(text) { command.put_new("$folder/$path", std.bytes.of_str(text))? } }
+    for part in PARTS {
+        for old in walk("$folder/$part", ".blood")? { if !c.files.contains(rest(old, folder.len() + 1)) { std.sys.Fs.remove(old)? } }
+    }
+    if fresh { let _ = must(["blood", "pkg", "fetch"], cwd: folder.clone())? }
+}
+
+fn overlay(app: str, folder: str, extra: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { command.Refused, std.sys.IoError } { gather(app, extra)?.lay(folder)? }
+
+/// In the number of a line, room for so many lines of a file.
+const LINES: u64 = 100000
+
+/// Has each box remember the line of the app that made it, for the tools that explain a screen. Neither the app nor the framework
+/// know of it, so only the copy for development has the field and its calls.
+fn number_blocks(app: str, mut c: Copy) needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let epoch = "    priv epoch: u32 = 0\n"
+    c.swap("packages/flodd/tree.blood", epoch, "$epoch    source: u32 = 0\n")?
+    c.swap("packages/flodd/build.blood", epoch, "$epoch    source: u32 = 0\n")?
+    c.swap("packages/flodd/build.blood", "].epoch = ui.epoch\n", "].epoch = ui.epoch\n    ui.tree.nodes[n.to_u64()].source = ui.source\n")?
+    c.swap("packages/flodd/inspect.blood", "source: 0,", "source: t.nodes[i].source,")?
+    let inspect = c.text("packages/flodd/inspect.blood")?
+    c.files.insert("packages/flodd/inspect.blood", "$inspect\npub fn Ui.from_line<Msg>(mut ui: Ui<Msg>, line: u32) { ui.source = line }\n")
+    let blocks: Set<str> = Set.new()
+    for path in c.files.keys_view() { if folder_of(path) == "packages/flodd" { if c.files.get_view(path) is .Some(text) { find_blocks(text, mut blocks) } } }
+    let number: u64 = 0
+    for path in app_files(package(app)?, c.files.keys_view()) {
+        let text = c.text(path)?
+        c.files.insert(path.clone(), number_lines(text, number * LINES, blocks))
+        number += 1
+    }
+}
+
+/// The app's own sources, in the order in which `number_blocks` counts them.
+fn app_files(own: str, paths: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for path in paths {
+        let name = name_of(path)
+        if folder_of(path) == own && name.ends_with(".blood") && !name.starts_with("embed") && !name.ends_with("_tests.blood") { out.push(path.clone()) }
+    }
+    out.sort()
+    out
+}
+
+/// The names of the functions of `Ui` that make a box: `pub fn Ui.text<Msg>(mut ui: ..`. Not those that only ask something, such as `ui.window()`.
+fn find_blocks(text: str, mut blocks: Set<str>) {
+    let start = "pub fn Ui."
+    for line in std.text.split_views(text, "\n") {
+        if !line.starts_with(start) { continue }
+        let end = word_end(line, start.len())
+        let .Some(open) = find(line, "(", end) else { continue }
+        if end < line.len() && line.byte(end) == '<' && line.byte(open - 1) == '>' && std.text.matches_at(line, open, "(mut ui:") { let _ = blocks.insert(cut(line, start.len(), end)) }
+    }
+}
+
+/// Puts `ui.from_line(..)` before each block that begins a statement.
+fn number_lines(text: str, first: u64, blocks: Set<str>) -> str {
+    let out = std.text.with_capacity(text.len() * 5 / 4)
+    let before = "{"
+    let number = first
+    for line in std.text.split_views(text, "\n") {
+        if number > first { out.push("\n") }
+        number += 1
+        // After an operator or a comma the line goes on with an expression.
+        if ends_statement(before) || !line.trim_start_view().starts_with("ui.") { number_line(line, number, blocks, mut out) } else { out.push(line) }
+        let code = line[0..find(line, "//", 0) ?? line.len()].trim_end_view()
+        if !code.is_empty() { before = code.to_owned() }
+    }
+    out
+}
+
+priv fn ends_statement(line: str) -> bool {
+    for word in ["else", "return", "in", "is"] { if ends_in_word(line, word) { return false } }
+    let last = line.byte(line.len() - 1)
+    if is_word(last) || last >= 128 { return true }
+    match last {
+        '{' | '}' | ')' | ';' | ']' | '"' | '\'' => true
+        // The names of a closure.
+        '>' if line.ends_with("=>") => {
+            let open = line.rfind("{") ?? return false
+            !rest(line, open + 1).contains("}")
+        }
+        _ => false
+    }
+}
+
+/// A block at the start of a statement is `ui.text(` in a line of its own, or right behind a brace or the names of a closure.
+priv fn number_line(line: str, number: u64, blocks: Set<str>, mut out: str) {
+    let done: u64 = 0
+    let from: u64 = 0
+    while find(line, "ui.", from) is .Some(at) {
+        from = at + 3
+        let end = word_end(line, from)
+        if end == from || end == line.len() || line.byte(from) < 'a' || line.byte(from) > 'z' || (line.byte(end) != '<' && line.byte(end) != '(') { continue }
+        if !starts_statement(line[0..at]) || !blocks.contains(line[from..end]) { continue }
+        out.push(line[done..at])
+        out.push("ui.from_line($number); ")
+        done = at
+    }
+    out.push(rest(line, done))
+}
+
+priv fn starts_statement(before: str) -> bool {
+    if before.trim_view().is_empty() { return true }
+    if before.ends_with("{ ") { return true }
+    if !before.ends_with(" => ") { return false }
+    let open = before.rfind("{ mut ") ?? return false
+    let names = before[open + 6..before.len() - 4].clone()
+    names.split(", ").all { name => !name.is_empty() && word_end(name, 0) == name.len() }
+}

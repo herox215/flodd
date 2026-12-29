@@ -1,0 +1,162 @@
+/// The steps of `flodd run`, `flodd use` and `flodd test`: what a person would do, and what they would look at.
+namespace command.agent
+
+const STEPS: [str; 17] = ["tap", "hold", "set", "type", "key", "scroll", "find", "wait", "open", "size", "restart", "expect", "gone", "see", "state", "why", "shot"]
+/// These change nothing.
+priv const LOOKS: [str; 7] = ["expect", "gone", "see", "state", "why", "shot", "page"]
+
+/// The first word of a step, and what is behind it.
+fn word_of(step: str) -> (str, str) {
+    let text = step.trim()
+    let at = text.find(" ") ?? text.len()
+    (text[0..at].clone(), text[std.num.min(at + 1, text.len())..text.len()].clone())
+}
+
+/// What stands before the last space, and behind it.
+priv fn last_of(text: str) -> (str, str) {
+    let at = text.rfind(" ") ?? return ("", text.clone())
+    (text[0..at].clone(), text[at + 1..text.len()].clone())
+}
+
+fn is_look(step: str) -> bool { one_of(LOOKS, word_of(step).0) }
+
+fn number(text: str) -> f64 fails { Problem } { f64_of(text.trim()) ?? fail problem("${quote(text)} is not a number") }
+
+fn size(text: str) -> (f64, f64) fails { Problem } {
+    let parts = text.split("x")
+    if parts.len() == 2 { if f64_of(parts[0]) is .Some(w) && f64_of(parts[1]) is .Some(h) { return (w, h) } }
+    fail problem("write a size as 390x720, not ${quote(text)}")
+}
+
+priv fn App.tap(mut a: App, name: str) needs { Agent } fails { Problem, std.sys.IoError } {
+    if pattern("^\\s*(\\d+)\\s*,\\s*(\\d+)\\s*$$").find(name) is .Some(at) { return a.touch(number(at.groups[0])?, number(at.groups[1])?)? }
+    let found = a.find_any(name)?
+    let i = a.bring(found)?
+    if i.role != "field" && !i.has(TAPS) {
+        // A field and the text above it often share a name.
+        let other: Option<Item> = try { .Some(a.find(name, { o => o.role == "field" || o.has(TAPS) }, false)?) } catch { Problem { why, missing } => { if !missing { fail problem(why) }; .None }, _ => ? }
+        if other is .Some(o) { i = a.bring(o)? }
+    }
+    if i.role == "field" { let _ = a.act(i.id, FOCUS)?; return }
+    if !i.has(TAPS) { fail problem("${i.line()} cannot be tapped") }
+    let (x, y) = (i.x + i.w / 2.0, i.y + i.h / 2.0)
+    // Another control can lie in its middle.
+    if a.items()?.any({ o => o.id != i.id && o.has(TAPS) && o.x <= x && x < o.x + o.w && o.y <= y && y < o.y + o.h }) { let _ = a.act(i.id, TAP)? } else { a.touch(x, y)? }
+}
+
+/// Fails unless what `expect` wants is on the screen, with what is there instead.
+priv fn App.expect(mut a: App, text: str) needs { Agent } fails { Problem, std.sys.IoError } {
+    if a.shows(text)? || a.shows(bare(text))? { return }
+    if text.starts_with("state.") {
+        let (path, rest) = word_of(text[6..text.len()])
+        let wanted = without(without(rest, "is "), "= ").trim()
+        let got = a.state()?.at(path)?.text()
+        if wanted.is_empty() { fail problem("say what it should be, as in `expect state.$path is $got`") }
+        let some = if got.starts_with(".Some(") && got.ends_with(")") { bare(command.tools.cut(got, 6, got.len() - 1)) } else { bare(got) }
+        if bare(wanted) != bare(got) && bare(wanted) != some && wanted != without(got, ".") {
+            fail missing("state.$path is $got${if got.starts_with("[") { "; its number of items is `state.$path.len`" } else { "" }}")
+        }
+        return
+    }
+    // `Dark mode is on`, or a line as the screen prints it: `switch "Dark mode" on`.
+    let at = text.rfind(" is ") ?? 0
+    let (name, wanted) = (text[0..at].clone(), text[std.num.min(at + 4, text.len())..text.len()].clone())
+    if at == 0 {
+        if pattern("^((?:\\w+ )?\".*?\"|\\w* ?#\\S+|\".*?\") (?:is )?(.+)$$").find(text) is .Some(line) { name = line.groups[0].clone(); wanted = line.groups[1].clone() }
+    }
+    if name.is_empty() {
+        let items = a.items()?.filter { i => i.role != "row" }
+        fail missing("${quote(text)} is not on the screen${if text.char_count() > 2 { near(items, text) } else { "" }}")
+    }
+    let i = a.find_any(name)?
+    let has = command.tools.replace_first(without(i.line(), i.role), quote(i.name), "").trim()
+    let words = without(has, "#${i.test_id}").trim()
+    let value = i.is_scale() && (if f64_of(wanted) is .Some(n) { std.f64.abs(n - i.value) < 0.005 } else { false })
+    if wanted == words || words.split(" ").contains(wanted) || (!i.content.is_empty() && bare(wanted) == i.content) || value { return }
+    fail missing("${i.line()} is not $wanted")
+}
+
+fn without(text: str, start: str) -> str { if text.starts_with(start) { text[start.len()..text.len()].clone() } else { text.clone() } }
+
+/// Carries out one step.
+fn App.play(mut a: App, step: str) needs { Agent } fails { Problem, std.sys.IoError } {
+    let (word, rest) = word_of(step)
+    if word.starts_with("#") { return a.settle()? }
+    if !one_of(LOOKS, word) && word != "wait" { a.began = -1.0 }
+    match word {
+        "tap" => a.tap(rest)?
+        "hold" => {
+            let found = a.find_any(rest)?
+            let i = a.bring(found)?
+            if !a.act(i.id, HOLD)? { fail problem("${i.line()} does nothing when held") }
+        }
+        "set" => {
+            let (name, value) = last_of(rest)
+            let found = a.find(name) { i => i.role == "slider" }?
+            let i = a.bring(found)?
+            let _ = a.act(i.id, SET, number(value)?)?
+        }
+        "type" => {
+            let items = a.items()?
+            if !items.any({ i => i.has(FOCUSED) }) {
+                let fields = items.filter({ i => i.role == "field" }).map { i => i.line() }
+                fail problem("no field is focused; a tap elsewhere takes the focus away. ${if fields.is_empty() { "There is none here" } else { "`tap` one first (${std.text.join(first_of(fields, 4), ", ")}), or let the app give it back with `ui.focus`" }}")
+            }
+            a.write(rest)?
+        }
+        "key" => a.press(rest)?
+        "hear" => a.hear(rest)?
+        "scroll" => {
+            let (name, by) = last_of(rest)
+            let i = a.scroller(name)? ?? fail problem("nothing here scrolls")
+            let _ = a.act(i.id, SCROLL, i.value + number(by)?)?
+        }
+        "find" => a.seek(rest)?
+        "wait" => {
+            // From when the step before started a timer, not from when its movements ended.
+            let ms = number(rest)?
+            a.settle(if a.began >= 0.0 { std.f64.max(0.0, ms - (a.now - a.began)) } else { ms })?
+            a.began = -1.0
+        }
+        "open" => a.visit(rest)?
+        "size" => { let (w, h) = size(rest)?; a.resize(w, h)? }
+        "system" => a.look_around(std.text.split_whitespace(rest))?
+        "restart" => a.restart()?
+        "expect" => a.expect(rest)?
+        "gone" => if a.shows(bare(rest), true)? { fail missing("${quote(bare(rest))} is on the screen") }
+        "shot" => { let made = a.picture()?; a.keep(rest, made)? }
+        "page" => {
+            let words = std.text.split_whitespace(rest)
+            let widths: Vec<f64> = []
+            for n in 1..words.len() { widths.push(number(words[n])?) }
+            let made = a.pages(if widths.is_empty() { [320.0, 390.0, 1280.0] } else { widths })?
+            a.keep(words.get_cloned(0) ?? fail problem("`page` needs the name of a file"), made)?
+        }
+        "reply" => fail problem("`reply` belongs into a test, see `flodd test -h`; here there is --reply")
+        "why" => { let i = a.find_any(rest)?; print(a.why(i)?) }
+        "state" => print("state\n${std.text.join(a.state()?.lines(), "\n")}")
+        "see" => {}
+        _ => {
+            let known = STEPS.to_vec()
+            known.push("page")
+            let near = close(word, known, 1, 0.6)
+            fail problem("no step ${quote(word)}${if near.is_empty() { "" } else { ", did you mean `${near[0]}`?" }} `flodd run -h` lists them")
+        }
+    }
+    a.settle()?
+}
+
+/// A path as the caller means it, whose folder is not the one that this runs in.
+fn here(file: str) -> str needs { std.sys.Env } {
+    let base = command.tools.var("FLODD_HERE")
+    if base.is_empty() || file.starts_with("/") { file.clone() } else { "$base/$file" }
+}
+
+priv fn App.keep(mut a: App, file: str, picture: Vec<u8>) needs { Agent } fails { Problem, std.sys.IoError } {
+    if file.trim().is_empty() { fail problem("a picture needs the name of a file, such as `shot out/app.png`") }
+    let path = here(file)
+    let folder = command.tools.folder_of(path)
+    std.sys.Fs.make_dir_all(folder)?
+    command.put(path, picture)?
+    a.told.push("saved $file")
+}

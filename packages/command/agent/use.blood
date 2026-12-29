@@ -1,0 +1,52 @@
+/// `flodd use`: plays steps in the app that `flodd dev` shows right now, on any platform, and prints what is on its screen.
+namespace command.agent
+
+/// Plays a step. What is not on the screen may still come, such as after a request.
+fn App.play_patiently(mut a: App, step: str, seconds: f64) needs { Agent } fails { Problem, std.sys.IoError } {
+    let end = command.live.now() + (seconds * 1000.0).to_u64()
+    loop {
+        let why = try { a.play(step)?; return } catch { Problem { why, missing } => { if !missing { fail problem(why) }; why }, _ => ? }
+        if command.live.now() > end { fail missing(why) }
+        command.live.sleep(100)
+        a.settle()?
+    }
+}
+
+priv fn use_all(w: Wish, mut a: App) needs { Agent } fails { Problem, std.sys.IoError } {
+    // One after the other, when several agents use the app.
+    a.take_turn()?
+    a.settle()?
+    for n in 0..w.steps.len() {
+        let step = w.steps[n].clone()
+        let before = a.before()?
+        try { a.play_patiently(step, w.patience)? } catch { Problem { why, missing } => fail Problem { why: "step ${n + 1} `$step`: $why", missing }, _ => ? }
+        a.remember(step)?
+        tell(step, before.changes(mut a)?)
+        if step.trim() == "see" && n + 1 < w.steps.len() { a.report(w.rects, w.all)?; print("") }
+    }
+    a.report(w.rects, w.all || w.steps.is_empty())?
+    if w.save.is_empty() { return }
+    if !a.live.session.trouble.is_empty() { fail problem("not saved: the newest code does not compile") }
+    let phone = a.live.kind == "android"
+    print("> saved ${save(a.name, w.save, a.all_done()?, if phone { 390.0 } else { a.w }, if phone { 720.0 } else { a.h }, [])?}")
+}
+
+/// Answers the exit code. In a project its name comes first; `-` stands for any app.
+fn use_app(args: Vec<str>) -> u8 needs { Agent } {
+    if args.contains("-h") || args.contains("--help") { print(USE_USAGE.trim()); return 0 }
+    let apps: Vec<App> = []
+    let why = try {
+        let w = wish_of(if args.is_empty() { [] } else { args.slice(1, args.len()) }, "use")?
+        apps.push(connect(if args.is_empty() || args[0] == "-" { "" } else { args[0].clone() }, w.on)?)
+        for a in mut apps { use_all(w, mut a)? }
+        ""
+    } catch { Problem { why, .. } => why, std.sys.IoError { path, kind, .. } => io_words(path, kind) }
+    let trouble = ""
+    for a in mut apps {
+        trouble = a.live.session.trouble.clone()
+        if !why.is_empty() && a.live.looked && !why.contains("crashed") { a.report(args.contains("--rects"), args.contains("--all")) ?? () }
+    }
+    if !why.is_empty() { std.sys.Stdio.eprintln(why) }
+    if !trouble.is_empty() { print("! the app still has older code, because the newest does not compile:\n$trouble") }
+    if why.is_empty() && trouble.is_empty() { 0 } else { 1 }
+}

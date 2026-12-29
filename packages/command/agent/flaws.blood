@@ -1,0 +1,243 @@
+/// What a person would see is wrong with a screen. It says nothing when it is not sure.
+namespace command.agent
+
+// How well text can be read, after WCAG 2.2: contrast of normal and of large letters, and the least side of what is tapped.
+priv const READABLE: f64 = 4.5
+priv const READABLE_LARGE: f64 = 3.0
+priv const LEAST_TOUCH: f64 = 24.0
+/// From where on a page is looked at as on a desktop.
+priv const WIDE: f64 = 800.0
+
+/// The key stays when the same thing is wrong again. `where` is the line of the app, or empty.
+@derive(Eq)
+pub struct Flaw { kind: str, key: str, name: str, what: str, where: str }
+
+/// Red, green and blue of something opaque.
+@derive(Copy, Eq)
+priv struct Rgb { r: u32, g: u32, b: u32 }
+
+fn hex_of(c: Rgb) -> str { color_text(c.r << 24 | c.g << 16 | c.b << 8) }
+
+/// `rrggbb` of a colour with its opacity.
+fn color_text(color: u32) -> str {
+    let out: Vec<u8> = []
+    out.push_hex((color >> 8).to_u64(), 6, .Lower)
+    out.to_str() ?? ""
+}
+
+/// A colour laid over an opaque one.
+fn over(color: u32, behind: Rgb) -> Rgb {
+    Rgb { r: mix(color >> 24, behind.r, color), g: mix(color >> 16, behind.g, color), b: mix(color >> 8, behind.b, color) }
+}
+
+priv fn mix(c: u32, b: u32, color: u32) -> u32 {
+    let a = (color & 255).to_f64()
+    std.f64.round_ties_even((c & 255).to_f64() * a / 255.0 + b.to_f64() * (255.0 - a) / 255.0).to_u32()
+}
+
+priv fn light(c: Rgb) -> f64 {
+    0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+}
+
+priv fn linear(n: u32) -> f64 {
+    let part = n.to_f64() / 255.0
+    if n <= 10 { part / 12.92 } else { std.f64.pow((part + 0.055) / 1.055, 2.4) }
+}
+
+fn contrast(one: Rgb, other: Rgb) -> f64 {
+    let (a, b) = (light(one), light(other))
+    (std.f64.max(a, b) + 0.05) / (std.f64.min(a, b) + 0.05)
+}
+
+/// The colour behind the middle of a text, or nothing when that is a picture or a drawing.
+fn background(all: Vec<Box>, at: u64) -> Option<Rgb> {
+    let own = all[at].clip.clone()
+    let (x, y) = (own[0] + own[2] / 2.0, own[1] + own[3] / 2.0)
+    let rgb: Option<Rgb> = .None
+    for i in 0..at + 1 {
+        let b = all[i]
+        if !(b.clip[0] <= x && x < b.clip[0] + b.clip[2] && b.clip[1] <= y && y < b.clip[1] + b.clip[3]) { continue }
+        if b.kind == "Image" { rgb = .None } else if b.seen.bg & 255 == 255 || (b.seen.bg & 255 != 0 && rgb is .Some(_)) { rgb = .Some(over(b.seen.bg, rgb ?? Rgb { r: 0, g: 0, b: 0 })) }
+    }
+    rgb
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }
+
+/// Whether all of its letters are of scripts that put spaces between words.
+priv fn has_spaces(word: str) -> bool {
+    for c in word.chars() { let n = c; if n >= 0xe00 && !(n >= 0x10a0 && n < 0x1780) { return false } }
+    true
+}
+
+/// A word that a line break cuts in two, or nothing.
+priv fn broken(b: Box) -> str {
+    let raw = std.bytes.of_str(b.seen.text)
+    let lines = b.seen.lines.clone()
+    for i in 1..std.num.max(lines.len() / 2, 1) {
+        let (to, start) = (lines[i * 2 - 1], lines[i * 2])
+        if to != start || to == 0 || to >= raw.len() { continue }
+        let (from, end) = (to, to)
+        while from > 0 && !is_space(raw[from - 1]) { from -= 1 }
+        while end < raw.len() && !is_space(raw[end]) { end += 1 }
+        let word = lossy(raw[from..end])
+        // Scripts without spaces break anywhere, and other text behind a hyphen.
+        if !word.contains("-") && has_spaces(word) { return word }
+    }
+    ""
+}
+
+/// The visible card that fills a cell of a row, which may lie in plain boxes.
+priv fn card(all: Vec<Box>, from: u64) -> Option<u64> {
+    let at = from
+    loop {
+        let b = all[at]
+        if b.seen.bg & 255 > 0 || (b.seen.border > 0.0 && b.seen.border_color & 255 > 0) { break }
+        if b.below.len() != 1 || !one_of(["Stack", "Column", "Row"], b.kind) { return .None }
+        at = b.below[0]
+    }
+    let texts: u64 = 0
+    for i in all_below(all, at) { if all[i].kind == "Text" { texts += 1 } }
+    if texts > 1 { .Some(at) } else { .None }
+}
+
+/// What is wrong on this screen.
+fn App.warnings(mut a: App) -> Vec<Flaw> needs { Agent } fails { Problem, std.sys.IoError } {
+    let (all, lines, items) = (a.boxes()?, lines_of(a.name)?, a.items()?)
+    let found: Vec<Flaw> = []
+    for said in overflow_lines(a.overflows()?) {
+        let name = command.tools.cut(said, 1, said.find("\" is ") ?? 1)
+        let where = ""
+        for b in all { if where.is_empty() && (b.seen.test_id == name || b.seen.label == name || b.seen.text == name) { where = lines.at(b) } }
+        found.push(Flaw { kind: if said.contains(" px too wide") { "wide" } else { "tall" }, key: name.clone(), name, what: said.clone(), where })
+    }
+    let before = ""
+    let nameless: u64 = 0
+    for i in items {
+        if i.is_control() && i.name.is_empty() {
+            nameless += 1
+            let where = ""
+            for b in all { if b.id == i.id { where = lines.at(b) } }
+            found.push(Flaw { kind: "unnamed", key: "${i.role} $nameless", name: before.clone(), what: "${i.role}${if before.is_empty() { "" } else { " after \"$before\"" }} at ${whole(i.x)},${whole(i.y)} has no name", where })
+        }
+        if !i.name.is_empty() { before = i.name.clone() }
+    }
+    if a.twins()? != 0 { found.push(Flaw { kind: "keys", key: "", name: "", what: "two items of one list have the same key", where: "" }) }
+    found.append_move(flaws(all, items, lines))
+    found
+}
+
+/// A name can have more than one line.
+priv fn overflow_lines(text: str) -> Vec<str> {
+    parts_of(text) { line => line.starts_with("\"") }.filter { l => l.contains("\" is ") }
+}
+
+priv struct Look { all: Vec<Box>, lines: Lines, idle: Set<u64>, told: Set<u64>, found: Vec<Flaw> = [] }
+
+priv fn Look.add(mut l: Look, kind: str, at: u64, text: str) {
+    let name = shown(l.all, at)
+    let said = l.all[at].seen.text.clone()
+    l.found.push(Flaw { kind: kind.clone(), key: name.clone(), name: trimmed_of(if said.is_empty() { name } else { said }, "\""), what: text.clone(), where: l.lines.at(l.all[at]) })
+}
+
+/// Whether nothing around it moves, or is on its way in or out.
+priv fn all_still(all: Vec<Box>, at: u64) -> bool { all_above(all, at).all { i => !all[i].seen.inert && all[i].seen.alpha == 1.0 } }
+
+/// What belongs to a switched off control, or lies behind a dialog: that is not told, and is dim on purpose.
+priv fn Look.is_off(l: Look, at: u64) -> bool {
+    let above = all_above(l.all, at)
+    above.any({ i => l.idle.contains(l.all[i].id) }) || (!l.told.contains(l.all[at].id) && !above.any({ i => l.told.contains(l.all[i].id) }))
+}
+
+priv fn flaws(all: Vec<Box>, items: Vec<Item>, lines: Lines) -> Vec<Flaw> {
+    let (idle, told): (Set<u64>, Set<u64>) = (Set.new(), Set.new())
+    for i in items {
+        let _ = told.insert(i.id)
+        if i.is_control() && !i.has(TAPS) && i.role != "field" { let _ = idle.insert(i.id) }
+    }
+    let l = Look { all: all.clone(), lines: lines.clone(), idle, told }
+    for at in 0..all.len() {
+        let b = all[at]
+        let .Some(over) = b.up else { continue }
+        let up = all[over]
+        if b.wide < 1.0 && up.kind == "Row" && up.in_sight() && !b.seen.inert && ((b.w.kind == "Px" && b.w.value > SLACK) || !b.seen.text.trim().is_empty()) && all_still(all, at) {
+            l.add("squeezed", at, "${shown(all, at)} cannot be seen, because the row has no room left for it")
+        }
+    }
+    for at in 0..all.len() { if all[at].in_sight() && !all[at].seen.inert && all[at].seen.alpha == 1.0 && all_still(all, at) { l.look_at(all, at) } }
+    for i in items {
+        if !i.has(TAPS) || i.has(AWAY) || i.role == "row" || i.role == "link" || (i.w >= LEAST_TOUCH - SLACK && i.h >= LEAST_TOUCH - SLACK) { continue }
+        for at in 0..all.len() {
+            let b = all[at]
+            if b.id != i.id { continue }
+            let squeezed = b.seen.grow == 0.0 && b.seen.offered[1] < LEAST_TOUCH && (if b.up is .Some(up) { all[up].kind == "Row" } else { false })
+            l.add(if squeezed { "squeezed" } else { "small" }, at, "${i.role} \"${i.name}\" is only ${px(i.w)}x${px(i.h)} px large, ${if squeezed { "because the row has no more room" } else { "too small for a finger" }}")
+        }
+    }
+    // One line of the app makes the same mistake in each item of a list.
+    let out: Vec<Flaw> = []
+    let seen: Set<str> = Set.new()
+    for f in l.found { if seen.insert("${f.kind}\n${if f.where.is_empty() { f.key } else { f.where }}") { out.push(f.clone()) } }
+    out
+}
+
+/// What is wrong with a box that a person sees.
+priv fn Look.look_at(mut l: Look, all: Vec<Box>, at: u64) {
+    let b = all[at]
+    let cut = if b.kind == "Text" { broken(b) } else { "" }
+    if !cut.is_empty() { l.add("word", at, "the word \"$cut\" breaks in two, because its text has only ${px(b.wide)} px") }
+    // Text that is on its way in, or that belongs to a switched off button, may be faint.
+    if b.kind == "Text" && !b.seen.text.trim().is_empty() && b.seen.color & 255 > 128 && !l.is_off(at) {
+        if background(all, at) is .Some(behind) {
+            let much = contrast(over(b.seen.color, behind), behind)
+            let needed = if b.seen.size >= 24.0 || (b.seen.bold && b.seen.size >= 18.6) { READABLE_LARGE } else { READABLE }
+            if much < needed - 0.05 {
+                l.add("faint", at, "${shown(all, at)} is hard to read: contrast ${std.text.fmt_f64_fixed_ties_even(much, 1)} of #${color_text(b.seen.color)} on #${hex_of(behind)}, needed are $needed")
+            }
+        }
+    }
+    if b.up is .Some(over) {
+        let up = all[over]
+        if up.kind == "Row" && b.w.kind == "Px" && b.wide < b.w.value - SLACK { l.add("squeezed", at, "${b.kind.lower()} ${shown(all, at)} is squeezed to ${px(b.wide)} of ${px(b.w.value)} px".replace("  ", " ")) }
+        // A narrow page at the left of a wide window. In a chat, say, short boxes at one side are meant.
+        if b.kind == "Narrow" && up.kind == "Column" && up.seen.cross == "Start" && b.x - up.x < 64.0 && up.wide - b.wide > WIDE / 4.0 && up.wide >= WIDE && b.high > all[0].high / 2.0 {
+            l.add("left", at, "what `ui.at_most` holds is ${px(b.wide)} px wide and sits at the left of ${px(up.wide)} px")
+        }
+    }
+    if b.kind != "Row" || b.below.len() < 2 { return }
+    let cards: Vec<u64> = []
+    for child in b.below { if card(all, child) is .Some(c) && all[c].in_sight() { cards.push(c) } }
+    if cards.len() < 2 { return }
+    let first = all[cards[0]]
+    let (low, high) = (cards[0], first.high)
+    for c in cards {
+        let o = all[c]
+        if std.f64.round_ties_even(o.y) != std.f64.round_ties_even(first.y) || o.seen.bg != first.seen.bg || o.seen.radius != first.seen.radius { return }
+        if o.high < all[low].high { low = c }
+        high = std.f64.max(high, o.high)
+    }
+    if high - all[low].high <= SLACK { return }
+    let grid = cards.any { c => all[c].up != .Some(at) }
+    let name = shown(all, low)
+    l.found.push(Flaw {
+        kind: "uneven", key: name, name: trimmed_of(name, "\""), what: "cards side by side are not equally high: ${std.text.join(cards.map { c => "${shown(all, c)} ${px(all[c].high)}" }, ", ")}",
+        where: l.lines.at(if grid && b.seen.cross == "Stretch" { all[low] } else { b }),
+    })
+}
+
+/// What to do about it.
+fn Flaw.fix(f: Flaw) -> str {
+    match f.kind {
+        "tall" => "give the box `h: .Least(..)` or `.Hug` instead of `.Px(..)`, or put its content into `ui.scroll`"
+        "wide" => "use `ui.wrap` instead of `ui.row`, give the text a line of its own, or `TextStyle.lines` for an ellipsis"
+        "unnamed" => "call `ui.label(\"..\")` right before it"
+        "keys" => "give each item of the list its own `ui.key(..)`"
+        "crash" => "the steps below lead there"
+        "word" => "make room for it: `grow: 1.0` for a long text beside it, `ui.wrap` instead of `ui.row`, or a smaller size"
+        "faint" => "take both colours from the theme, such as `th.text` on `th.surface`, or change one of them"
+        "squeezed" => "give the text beside it `grow: 1.0`, so that it wraps instead"
+        "uneven" => "`cross: .Stretch` for the row; in a `ui.grid` it is `h: .Fill` for the card"
+        "left" => "`cross: .Center` for the column around it, or `ui.page`, which does all of it"
+        _ => "`h: .Least(flodd.TOUCH)` and some padding"
+    }
+}

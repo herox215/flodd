@@ -1,0 +1,323 @@
+/// Puts the page of an app together from its parts:
+///
+///     flodd tool page APP MODULE.wasm PAGE.html    everything in one file, to pass on or open without a server
+///     flodd tool page APP MODULE.wasm FOLDER/ [PAGES.json]    a website, which loads much faster
+///
+/// PAGES.json comes from platform/first: for each page its address, title, texts and ready-made first picture. The website works the
+/// same without it, but has one page, and nothing to see or to find before the app is there.
+///
+/// The names of a website's files contain a hash of their content, so a server may let browsers keep all but index.html, manifest.json
+/// and sw.js for good. It should compress .wasm and send .wasm as application/wasm.
+///
+/// An app with a file web/manifest.json can be installed and starts without a network, see docs/guide.md.
+namespace command.tools
+
+priv const FROM: str = "examples/tasks/web"
+priv const SCRIPTS: [str; 10] = ["screen.js", "typing.js", "history.js", "jobs.js", "decoder.js", "words.js", "reader.js", "translation.js", "print.js", "host.js"]
+/// Without a word from build.sh in DEVICE, see parts.blood, a page can do everything.
+priv const EVERYTHING: str = "share file photo note reminder place exact scan now database pick clip buzz awake keys back online sound socket view secret prove enter record stream talk full fetch keep space"
+/// The script for each of them.
+priv const FOR_DEVICE: [(str, str); 20] = [
+    ("fetch.js", "fetch"), ("keep.js", "keep secret"), ("share.js", "share file"), ("photo.js", "photo"), ("note.js", "note"), ("place.js", "place exact"), ("scan.js", "scan"),
+    ("now.js", "now"), ("database.js", "database"), ("gear.js", "pick clip buzz awake full keys back online"), ("sound.js", "sound"), ("socket.js", "socket"), ("views.js", "view"),
+    ("secret.js", "secret"), ("prove.js", "prove"), ("enter.js", "enter"), ("record.js", "record"), ("stream.js", "stream"), ("talk.js", "talk"), ("space.js", "space"),
+]
+priv const PICTURES: [(str, str); 2] = [("VALLEY", "valley.jpg"), ("DROP", "drop.png")]
+priv const SQLITE: str = "platform/database/web/sqlite.wasm"
+
+/// Where database.js finds what it loads for the first order to a database: its worker, and SQLite. A single file has both in it, and
+/// keeps the data only while it is open where the browser gives it no storage.
+priv const FILED: str = r#"DEVICE.database = {
+  script: new URL("SCRIPT", document.baseURI),
+  module: async () => {
+    const got = await fetch("SQLITE")
+    if (!got.ok) throw new Error(got.status)
+    return got.arrayBuffer()
+  },
+}"#
+priv const INLINE: str = r#"const part = id => document.getElementById(id).textContent
+DEVICE.database = {
+  get script() { return URL.createObjectURL(new Blob([part("worker")])) },
+  module: async () => Uint8Array.from(atob(part("sqlite")), c => c.charCodeAt(0)),
+  fleeting: true,
+}"#
+
+/// What a page with a ready-made picture does: it shows it before anything else keeps the browser busy (a page in the background is
+/// never asked to draw), and drops it below the app. A tap on it reaches the app when that is ready.
+priv const BEFORE: str = r#"const first = document.getElementById("first")
+let early = null
+const tapped = ev => { early = ev }
+if (first) {
+  addEventListener("click", tapped)
+  await new Promise(done => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, 100) })
+}"#
+priv const AFTER: str = r#"
+  removeEventListener("click", tapped)
+  if (early) app.tap(early.clientX, early.clientY)
+  if (first) setTimeout(() => first.remove(), 1000)
+"#
+
+/// What a page with a service worker does: it registers it after the first frame, so that the start stays as fast. SERVICE is its
+/// registration, or nothing where the browser has none, such as without https.
+priv const SERVICE: str = r#"let serve
+const SERVICE = new Promise(done => { serve = done })"#
+priv const SERVE: str = r#"
+  serve(navigator.serviceWorker?.register("sw.js").catch(err => console.warn("no service worker:", err.message)))
+"#
+
+@derive(std.Json)
+pub struct Page { address: str = "", title: str = "", about: str = "", data: std.json.Value = std.json.Value.Null, text: str = "", first: str = "" }
+
+fn device() -> Vec<str> needs { std.sys.Env } { (std.sys.Env.var("DEVICE") ?? EVERYTHING).split(" ").filter { w => !w.is_empty() } }
+
+fn b64(bytes: [u8]) -> str { std.enc.base64_str(bytes, .Standard) }
+
+/// Halves a script when the npm package esbuild is there, else leaves it as written.
+fn smaller_script(script: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { command.Refused, std.sys.IoError } {
+    if which("esbuild") is .None { return script.clone() }
+    let file = "out/script.${std.sys.Process.pid()}.js"
+    command.put(file, std.bytes.of_str(script))?
+    defer { let _ = try std.sys.Fs.remove(file) }
+    must(["esbuild", "--minify", "--format=esm", file.clone()])?
+}
+
+/// The same for the script of a page.
+priv fn smaller(text: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { command.Refused, std.sys.IoError } {
+    let .Some((from, to)) = between(text, "<script type=\"module\">", "</script>") else { fail refuse("the page has no script") }
+    "${text[0..from]}${smaller_script(cut(text, from, to))?}${rest(text, to)}"
+}
+
+/// A shader without comments, indentation and empty lines.
+fn without_notes(shader: str) -> str { std.text.join(shader.lines().map({ line => line.split("//")[0].trim() }).filter({ line => !line.is_empty() }), "\n") }
+
+/// The page with its script and shaders, but without its files. An app may bring its own in web/.
+priv fn template(app: str, name: str, extra: str, uses: Vec<str>) -> str needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let own = "examples/$app/web/$name"
+    let text = command.read_text(if std.sys.Fs.exists(own)? { own } else { "$FROM/$name" })?
+    if about(app)? is .Some(facts) { text = text.replace("lang=\"de\"", "lang=\"${escaped(facts.language)}\"").replace("Flodd Demo", escaped(facts.title)) } else if app != "tasks" { text = text.replace("Flodd Demo", "Flodd $app") }
+    let parts = named(app, known()?)?
+    let lines: Vec<str> = []
+    let scripts = SCRIPTS.to_vec()
+    for (file, by) in FOR_DEVICE { if by.split(" ").any({ use => uses.contains(use) }) { scripts.push(file.clone()) } }
+    for file in scripts {
+        // What stands in for a script when the app is built without the part of `flodd.Parts` that needs it.
+        let script = match file {
+            "typing.js" if !parts.contains("texts") => command.read_text("$FROM/no_typing.js")?
+            "decoder.js" if !parts.contains("pictures") => "const decoder = () => {}"
+            "translation.js" if !parts.contains("translate") => "const translation = () => () => {}"
+            _ => command.read_text("$FROM/$file")?
+        }
+        for line in script.lines() { if !line.starts_with("import ") { lines.push(if line.starts_with("export ") { cut(line, 7, line.len()) } else { line.clone() }) } }
+    }
+    lines.push(extra.clone())
+    text = text.replace("/*HOST*/", std.text.join(lines, "\n"))
+    for (mark, file) in [("VERT", "box.vert"), ("FRAG", "box.frag"), ("SPACE_VERT", "space.vert"), ("SPACE_FRAG", "space.frag")] {
+        text = text.replace("/*$mark*/", without_notes(command.read_text("platform/gpu/$file")?))
+    }
+    text
+}
+
+/// The reader of codes, for browsers that have none.
+priv fn scanner() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { command.Refused, std.sys.IoError } {
+    let (file, key) = ("out/scanner.wasm", "out/scanner.key")
+    // It is the same for every app, so it is built again only when the framework has changed.
+    let all = std.hash.Blake3.new()
+    for path in walk("packages", ".blood")? { all.update(std.sys.Fs.read(path)?) }
+    for path in listed("platform/small", "")? { all.update(std.sys.Fs.read(path)?) }
+    all.update(std.bytes.of_str(which("wasm-opt") ?? "none"))
+    let now = hash(all.finish())
+    if std.sys.Fs.exists(file)? && std.sys.Fs.exists(key)? { if command.read_text(key)? == now { return file } }
+    std.sys.Fs.remove_tree(key)?
+    let _ = must(["sh", "platform/small/web.sh", "scanner", file.clone()])?
+    command.put(key, std.bytes.of_str(now))?
+    file
+}
+
+priv fn inline(id: str, text: str) -> str { "<script type=\"text/plain\" id=\"$id\">$text</script>\n" }
+
+/// Everything in one file.
+fn page(app: str, module: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { command.Refused, std.sys.IoError } {
+    let uses = device()
+    let data = uses.contains("database")
+    let text = smaller(template(app, "page.html", if data { INLINE } else { "" }, uses)?)?.replace("/*WASM*/", b64(std.sys.Fs.read(module)?))
+    if data {
+        let worker = smaller_script(command.read_text("$FROM/database_worker.js")?)?
+        text = text.replace("</body>", "${inline("worker", worker)}${inline("sqlite", b64(std.sys.Fs.read(SQLITE)?))}</body>")
+    }
+    if uses.contains("scan") { text = text.replace("/*SCANNER*/", "data:application/wasm;base64,${b64(std.sys.Fs.read(scanner()?)?)}") }
+    text = text.replace("/*FONTS*/", b64(std.sys.Fs.read(command.fonts.fonts_of(app)?)?))
+    let here = pictures_of(app, true)?
+    for (name, file) in PICTURES {
+        let path = "assets/$file"
+        text = text.replace("/*$name*/", if here.contains(path) { b64(std.sys.Fs.read(path)?) } else { "" })
+    }
+    text
+}
+
+/// Puts a file in the folder of the website under a name with the hash of its content, and answers that name.
+priv fn put_named(folder: str, bytes: Vec<u8>, stem: str, ending: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let name = "$stem.${cut(sha256(bytes), 0, 10)}$ending"
+    command.put("$folder/$name", bytes)?
+    name
+}
+
+priv fn put_file(folder: str, path: str, stem: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let name = name_of(path)
+    put_named(folder, std.sys.Fs.read(path)?, stem, rest(name, name.rfind(".") ?? name.len()))?
+}
+
+fn sha256(bytes: [u8]) -> str {
+    let out: Vec<u8> = []
+    for b in std.crypto.sha256(bytes) { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
+}
+
+/// Makes the app installable, if it has a web/manifest.json. The icon is web/icon.png, a square of 512 pixels.
+priv fn installable(app: str, folder: str) -> Option<str> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let web = "examples/$app/web"
+    if !std.sys.Fs.exists("$web/manifest.json")? { return .None }
+    let icon = std.json.object()
+    icon.push("src", text_value(put_file(folder, "$web/icon.png", "icon")?))
+    icon.push("sizes", text_value("512x512"))
+    icon.push("type", text_value("image/png"))
+    let plain = icon.finish()
+    let masked = std.json.object()
+    masked.push("purpose", text_value("maskable"))
+    // Safari leaves out icons for masks, and launchers put others on a white plate.
+    let icons: Vec<std.json.Value> = [plain.clone(), joined(plain, masked.finish())]
+    let base = std.json.object()
+    base.push("start_url", text_value("."))
+    base.push("icons", list_value(icons))
+    .Some(written(joined(base.finish(), json_of("$web/manifest.json")?)))
+}
+
+fn site(app: str, module: str, to: str, pages_file: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { command.Refused, std.sys.IoError } {
+    let folder = cut(to, 0, to.len() - 1)
+    std.sys.Fs.remove_tree(folder)?
+    std.sys.Fs.make_dir_all(folder)?
+    let uses = device()
+    let data: Vec<str> = []
+    if uses.contains("database") {
+        data.push(put_named(folder, std.bytes.of_str(smaller_script(command.read_text("$FROM/database_worker.js")?)?), "database", ".js")?)
+        data.push(put_file(folder, SQLITE, "sqlite")?)
+    }
+    let text = template(app, "site.html", if data.is_empty() { "" } else { FILED.replace("SCRIPT", data[0]).replace("SQLITE", data[1]) }, uses)?
+    let pages: Vec<Page> = if pages_file.is_empty() { [Page { }] } else { std.json.decode<Vec<Page>>(command.read_text(pages_file)?) ?? fail refuse("$pages_file is not valid JSON") }
+    // The start is described by the app itself, and each other page by its own texts.
+    let said = (about(app)? ?? About { }).description
+    if !said.is_empty() { pages[0].about = said }
+    let ready = pages.any { p => !p.first.is_empty() }
+    let paths = if pages.len() > 1 { texts(pages.map { p => p.address.clone() }) } else { "null" }
+    let about_app = installable(app, folder)?
+    // The parts of the service worker sw.js. An app without any has none.
+    let worker: Vec<str> = []
+    if about_app is .Some(_) { worker.push("worker_offline.js") }
+    if uses.contains("note") { worker.push("worker_notify.js") }
+    let before: Vec<str> = []
+    if !worker.is_empty() { before.push(SERVICE.clone()) }
+    if ready { before.push(BEFORE.clone()) }
+    text = text.replace("/*MANIFEST*/", if about_app is .Some(_) { "<link rel=\"manifest\" href=\"manifest.json\">\n" } else { "" })
+    text = text.replace("/*SERVICE*/", if uses.contains("note") { "service: SERVICE," } else { "" }).replace("/*BEFORE*/", std.text.join(before, "\n"))
+    text = text.replace("/*AFTER*/", "${if ready { AFTER } else { "" }}${if worker.is_empty() { "" } else { SERVE }}").replace("/*PATHS*/", paths.replace("<", "\\u003c"))
+    let files: Vec<str> = [put_file(folder, module, app)?]
+    text = text.replace("/*WASM*/", files[0])
+    if uses.contains("scan") { files.push(put_file(folder, scanner()?, "scanner")?) }
+    text = text.replace("/*SCANNER*/", files.get_cloned(1) ?? "")
+    let letters = command.fonts.fonts_of(app)?
+    let fonts = put_file(folder, letters, stem_of(letters))?
+    text = text.replace("/*FONTS*/", fonts)
+    files.push(fonts)
+    let fetches: Vec<str> = []
+    for path in pictures_of(app, true)? {
+        let name = put_file(folder, path, stem_of(path))?
+        fetches.push("${quoted(name_of(path))}: fetch(${quoted(name)}, { priority: \"low\" })")
+        files.push(name)
+    }
+    text = smaller(text.replace("/*PICTURES*/", "{ ${std.text.join(fetches, ", ")} }"))?
+    let packed = command.fonts.from_file(std.sys.Fs.read(letters)?)?
+    for p in pages { put_page(folder, text, p, packed.0)? }
+    if about_app is .Some(facts) { command.put("$folder/manifest.json", std.bytes.of_str(facts))? }
+    if worker.is_empty() { return }
+    files.append_move(data)
+    let scripts: Vec<str> = []
+    for part in worker { scripts.push(command.read_text("$FROM/$part")?) }
+    let script = std.text.join(scripts, "\n")
+    let addresses = pages.map { p => in_address(p.address) }
+    script = script.replace("/*FILES*/", texts(files)).replace("/*PAGES*/", texts(addresses))
+    // Browsers look for a new version by comparing this file, so it changes with the page.
+    let mark = cut(sha256(std.sys.Fs.read("$folder/index.html")?), 0, 10)
+    command.put("$folder/sw.js", std.bytes.of_str("// $mark\n${smaller_script(script)?}"))?
+}
+
+/// A path as a browser asks for it.
+fn in_address(path: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(path) {
+        if is_word(b) || std.bytes.of_str("/!*'()&=+$$,;:@~.-").contains(b) { out.push_byte(b) } else { out.push_byte('%'); out.push_hex(b.to_u64(), 2, .Upper) }
+    }
+    out.to_str() ?? ""
+}
+
+/// What a page is about as JSON-LD: what the app said, and what the build knows. Visitors do not see it.
+priv fn data_block(p: Page, language: str) -> str needs { std.sys.Env } {
+    if p.data is .Null { return "" }
+    let data = p.data.clone()
+    if data is .Object { .. } {
+        let kind = text_in(data, "@type")
+        let known = std.json.object()
+        known.push("@context", text_value("https://schema.org"))
+        if !p.title.is_empty() { known.push(if kind == "Article" { "headline" } else { "name" }, text_value(p.title)) }
+        if !p.about.is_empty() { known.push("description", text_value(p.about)) }
+        // Only some things have a language, such as texts, but no product.
+        if !language.is_empty() && ["Article", "WebPage", "Event"].to_vec().contains(kind) { known.push("inLanguage", text_value(language)) }
+        // Without SITE nobody knows where the website will be.
+        let site = var("SITE")
+        while site.ends_with("/") { site = cut(site, 0, site.len() - 1) }
+        if !site.is_empty() { known.push("url", text_value("$site/${in_url(p.address)}${if p.address.is_empty() { "" } else { "/" }}")) }
+        data = joined(known.finish(), data)
+    }
+    // A text in it must not end the script.
+    "<script type=\"application/ld+json\">${written(data, comma: ",", colon: ":").replace("<", "\\u003c")}</script>\n"
+}
+
+priv fn in_url(path: str) -> str {
+    let out = in_address(path)
+    for (sign, code) in [("!", "%21"), ("*", "%2A"), ("'", "%27"), ("(", "%28"), (")", "%29"), ("&", "%26"), ("=", "%3D"), ("+", "%2B"), ("$$", "%24"), (",", "%2C"), (";", "%3B"), (":", "%3A"), ("@", "%40")] { out = out.replace(sign, code) }
+    out
+}
+
+/// The ready-made picture with a small font that has just its letters, so that it looks like the app from the start.
+priv fn in_its_font(first: str, fonts: command.fonts.Fonts) -> str {
+    let faces = ""
+    for (tag, bold) in [("<p ", false), ("<b ", true)] {
+        let letters = ""
+        let from: u64 = 0
+        while find(first, tag, from) is .Some(at) {
+            from = at + tag.len()
+            let .Some(start) = find(first, ">", from) else { break }
+            from = find(first, "<", start) ?? first.len()
+            letters.push(first[start + 1..from])
+        }
+        letters = letters.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+        if !letters.is_empty() {
+            faces.push("@font-face { font-family: first; font-weight: ${if bold { 700u64 } else { 400u64 }}; src: url(data:font/ttf;base64,${b64(command.fonts.piece(fonts, bold, letters))}) }\n")
+        }
+    }
+    replace_first(first, "<style>\n", "<style>\n$faces")
+}
+
+/// One page of a website. All have the same app, which starts at the page's address.
+priv fn put_page(folder: str, shared: str, p: Page, fonts: command.fonts.Fonts) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let depth = if p.address.is_empty() { 0 } else { p.address.count("/") + 1 }
+    let text = shared.clone()
+    if !p.title.is_empty() { if between(text, "<title>", "</title>") is .Some((from, to)) { text = "${text[0..from]}${escaped(p.title)}${rest(text, to)}" } }
+    let language = if between(text, "<html lang=\"", "\"") is .Some((from, to)) { cut(text, from, to) } else { "" }
+    text = replace_first(text, "/*BASE*/", if depth > 0 { "<base href=\"${std.text.repeat("../", depth)}\">\n" } else { "" })
+    text = replace_first(text, "/*ABOUT*/", if p.about.is_empty() { "" } else { "<meta name=\"description\" content=\"${escaped(p.about)}\">\n" })
+    text = replace_first(text, "/*DATA*/", data_block(p, language))
+    text = replace_first(text, "/*TEXT*/", if p.text.is_empty() { "" } else { "<main id=\"text\" dir=\"auto\">\n${p.text}\n</main>\n" })
+    text = replace_first(text, "/*FIRST*/", in_its_font(p.first, fonts))
+    let place = if p.address.is_empty() { folder.clone() } else { "$folder/${p.address}" }
+    std.sys.Fs.make_dir_all(place)?
+    command.put("$place/index.html", std.bytes.of_str(text))?
+}

@@ -1,0 +1,137 @@
+/// What each of these commands says about itself with `-h`.
+namespace command.agent
+
+/// `flodd run -h`
+const RUN_USAGE: str = """
+Plays steps in an app and prints what is on its screen, without a browser or a phone.
+
+    flodd run APP [OPTION...] [STEP...]
+    flodd run tasks 'tap New task' 'type Buy milk' 'key Enter' 'shot out/tasks.png'
+
+Each call starts the app anew, with an empty storage and its own clock, so the same steps give the same screen.
+It prints the screen after the last step. A step is one argument:
+
+    tap NAME            hold NAME            set NAME 0.5 (a slider)
+    type TEXT           into the focused field; `tap` a field first
+    key KEY             Enter, Escape, Back, Backspace, SelectAll, Left, Undo, .. (a wrong one lists all); or a shortcut of the app, as Mod+K
+    hear TEXT           the server says it over an open line, see Work.connect
+    scroll NAME 300     moves a list or page by pixels, up with a minus; without NAME the first one
+    find NAME           scrolls until it is in sight
+    wait 4000           lets time pass, in milliseconds, from when the step before started a timer; timers fire only so
+    open notes/5        opens an address in the app
+    size 844x390        changes the window
+    system dark de-AT   what the system says: dark or light, still or moves, text 1.3, a language
+    restart             starts the app again with what it saved
+    expect TEXT         fails unless a name or text on the screen contains it; `gone TEXT` is the opposite, for whole words
+    expect NAME is on   or off, focused, 0.50 (a slider), "Milk" (what a field holds)
+    expect state.dark is true          what the app knows, see the step `state`; `items.len`, `items[0].name`
+    see                 prints the screen here too
+    # WORDS             does nothing; `--save` keeps it as a comment
+    state               prints what the app knows, by the names of its struct `State`
+    why NAME            explains the size and the place of an element, with the lines of the app that it comes from
+    shot FILE.png       saves a picture of the window
+    page FILE.png       saves everything that scrolls as one picture, side by side at 320, 390 and 1280 px, or at sizes behind
+                        FILE such as `390 1280`
+
+NAME is a name as printed, part of one, `#id`, or `X,Y`. A role before it, as in `tap button Delete`, leaves out the
+others, and `Delete@2` is the second match.
+
+What it prints: each step with what it changed, `state` in the app and `+ - ~` on the screen, then the screen, then
+
+    > what the app did outside of its screen
+    ! what is wrong, as a person would see it: too large for its box, cards of unequal height, broken words, faint text, .. and the fix
+
+Options:
+    --size WxH          the window, 390x720 by default
+    --large             the largest text, `Theme.text_size` 24
+    --rects             prints places and sizes
+    --all               prints a long screen whole, also what is out of sight
+    --cost              prints how much work each step was: frames, and the boxes built, laid out and painted in them
+    --json              prints everything as one JSON object
+    --net               sends real requests; otherwise the app is offline
+    --reply PART=FILE   answers requests whose URL contains PART with a file
+    --save NAME         keeps the steps as a test when they work, see `flodd test -h`
+"""
+
+/// `flodd use -h`
+const USE_USAGE: str = """
+Plays steps in the app that `flodd dev` shows right now, on any platform, and prints what is on its screen.
+
+    flodd dev &                                        # or `flodd dev macos`, linux, android, terminal
+    flodd use [OPTION...] [STEP...]
+    flodd use 'tap New task' 'type Buy milk' 'key Enter' 'shot out/tasks.png'
+
+The steps are those of `flodd run`, see `flodd run -h`, and so is what it prints. Without a step it prints the screen as it is.
+What is different in a running app:
+
+- It goes on from where it is, for the next call too. `restart` starts it again, with what it saved.
+- Time is real, and so are its requests and its storage. A name or a text that is not there yet gets a few seconds to come.
+- After a change to the code it waits until the app has it. If that does not compile, it uses the app as it was, says so and fails.
+- `size`, `open`, `page`, `hear`, `system` and shortcuts of the app do not work, and an app in a terminal gives no picture.
+- The steps go into the app itself. They need no permission, and leave the mouse, the keyboard and the clipboard alone.
+
+Options:
+    --on PLATFORM       web, macos, linux, android or terminal, when the app runs on several
+    --wait SECONDS      how long a name or a text may take to come, 3 by default
+    --rects             prints places and sizes
+    --all               prints a long screen whole, also what is out of sight
+    --save NAME         keeps what was done in the app since it was opened as a test, see `flodd test -h`
+"""
+
+/// `flodd test -h`
+const TEST_USAGE: str = """
+Plays the tests of an app and says which passed.
+
+    flodd test                              # all of them, and the tests written in Blood, `*_tests.blood`
+    flodd test NAME...                      # only those named
+    flodd test [NAME...] --on PLATFORM      # in the real app that `flodd dev PLATFORM` shows: web, macos, linux, android, terminal
+
+A test is a file tests/NAME.steps beside the app, with a step of `flodd run` in each line:
+
+    # An item is still there after a restart.
+    tap New item
+    type Milk
+    key Enter
+    restart
+    expect Milk
+
+Lines that start with `#` are for the reader. `reply PART=FILE` answers requests whose URL contains PART with a file, whose path
+starts at the test; it stands before all steps. To make a test from steps that work:
+
+    flodd run --save NAME STEP...           # plays the steps and saves them
+    flodd use --save NAME [STEP...]         # saves all that was done in the running app since it was opened
+
+Both play the test once more from the start before they save it, and want an `expect` or `gone` in it.
+
+`expect` also takes states: `expect Dark mode is on`, `expect state.dark is true`, see `flodd run -h`.
+
+Each test starts with an app that has saved nothing. Without --on there is no window, no network and no waiting: time jumps to the
+next timer when a text is not there yet. With --on the app opens again for each test, with a storage of its own, and at the end with
+what the person had saved. There `size` changes nothing, and a test with `reply` or `open` is left out.
+"""
+
+/// `flodd check -h`
+const CHECK_USAGE: str = """
+Finds what is wrong with an app, and prints a line with the place and a fix for each.
+
+    flodd check [APP...]    without APP, all of examples/ and Flodd's own tests
+
+1. compiles, lints and runs the tests
+2. explores: opens the app in a narrow and a wide window, with normal and with large text, and uses every control
+   it finds, looking for crashes, content that is larger than its box, controls without a name, keys used twice, and for what looks
+   wrong: cards of unequal height side by side, words that break in two, faint text, controls that are squeezed or too small
+3. plays the tests of the app, see `flodd test -h`
+4. compares PARTS with what the app shows, and says how large it is
+
+It ends with `ok` and exit code 0 when there is nothing to fix. The app is offline meanwhile, see `flodd run -h`.
+"""
+
+/// `flodd mcp -h`
+const MCP_USAGE: str = """
+The command `flodd` for agents that have no shell, as a server of the Model Context Protocol on stdin and stdout.
+
+    flodd mcp [FOLDER]      # a client starts it, for example with {"mcpServers": {"flodd": {"command": "flodd", "args": ["mcp", "/home/me/apps"]}}}
+
+It creates, changes, uses and checks the apps in FOLDER, by default the folder in which it starts, and pictures come as images. Files outside of
+FOLDER stay out of reach. Each tool is a command of `flodd` and prints the same, so AGENTS.md holds for both.
+"""

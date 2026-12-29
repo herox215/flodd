@@ -1,0 +1,69 @@
+/// Writes what a desktop build of an app is made with, for the build scripts of platform/linux and platform/macos:
+/// `flodd tool desktop APP FOLDER`.
+///
+/// app.h has the names of the app and says whether it has a database, files.c puts its fonts and pictures into the program, and
+/// icon.png is its icon. The name that people see and the id come from `flodd.json`, or the name from `web/manifest.json`, and the
+/// icon from `web/icon.png`. An app without them is called like its package. Prints the name and the id, a line for each.
+namespace command.tools
+
+/// Apple's linker moves each label on its own. `.alt_entry` keeps the end of a file behind its bytes.
+priv const FILES_C: str = r#"#include "desk.h"
+#ifdef __APPLE__
+#define PLACE ".section __TEXT,__const\n"
+#define NAME "_"
+#define END(id) ".alt_entry _" #id "_end\n"
+#else
+#define PLACE ".section .rodata\n"
+#define NAME ""
+#define END(id) ""
+#endif
+#define FILE_IN(id, path) extern const uint8_t id[], id##_end[]; __asm__(PLACE ".globl " NAME #id "\n.globl " NAME #id "_end\n" NAME #id ":\n.incbin \"" path "\"\n" END(id) NAME #id "_end:\n.byte 0\n.text\n")"#
+
+/// All that an app of this workspace is written in.
+fn source_of(app: str) -> str needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let out = ""
+    for path in listed(package(app)?, ".blood")? { out.push(command.read_text(path)?) }
+    out
+}
+
+/// The pictures of assets/ that an app names, in order. `quotes` asks for the name between quotes.
+fn pictures_of(app: str, quotes: bool = false, moving: bool = false) -> Vec<str> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let source = source_of(app)?
+    let endings: Vec<str> = if moving { [".png", ".jpg", ".webp", ".gif"] } else { [".png", ".jpg"] }
+    listed("assets", "")?.filter { path =>
+        let name = name_of(path)
+        endings.any({ e => name.ends_with(e) }) && source.contains(if quotes { "\"$name\"" } else { name })
+    }
+}
+
+/// Answers the lines to print.
+fn desktop(app: str, folder: str) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio } fails { command.Refused, std.sys.IoError } {
+    let web = "examples/$app/web"
+    let facts = about(app)? ?? About { }
+    let title = facts.title.clone()
+    if title.is_empty() && std.sys.Fs.exists("$web/manifest.json")? { title = text_in(json_of("$web/manifest.json")?, "name") }
+    if title.is_empty() { title = "${std.text.upper(cut(app, 0, 1))}${rest(app, 1)}" }
+    let id = if facts.id.is_empty() { "dev.flodd.$app" } else { facts.id.clone() }
+    let head = "#define APP ${quoted(app)}\n#define TITLE ${quoted(title)}\n#define APP_ID ${quoted(id)}\n"
+    if has_database(app)? { head.push("#define DATABASE\n") }
+    if !facts.links.is_empty() { head.push("#define LINKS ${std.text.join(facts.links.map { l => "\"$l\\0\"" }, " ")}\n") }
+    if facts.window.under_title_bar { head.push("#define UNDER_TITLE_BAR\n") }
+    if facts.window.glass { head.push("#define GLASS\n") }
+    command.put("$folder/app.h", std.bytes.of_str(head))?
+    let pictures = pictures_of(app)?
+    if pictures.is_empty() && source_of(app)?.contains("ui.image(") {
+        std.sys.Stdio.eprintln("$app calls ui.image, but no picture was packed: no file name from assets/ stands in full in examples/$app/*.blood. An app that only fetches its pictures needs none.")
+    }
+    let files: Vec<str> = [command.fonts.fonts_of(app)?]
+    files.append_move(pictures)
+    let lines: Vec<str> = [FILES_C]
+    let rows = ""
+    for i in 0..files.len() {
+        lines.push("FILE_IN(file$i, ${quoted(std.sys.Fs.resolve(files[i])?)});")
+        rows.push("{${quoted(name_of(files[i]))}, file$i, file${i}_end}, ")
+    }
+    lines.push("const DeskFile desk_files[] = {$rows{0}};\n")
+    command.put("$folder/files.c", std.bytes.of_str(std.text.join(lines, "\n")))?
+    if std.sys.Fs.exists("$web/icon.png")? { command.put("$folder/icon.png", std.sys.Fs.read("$web/icon.png")?)? }
+    [title, id]
+}

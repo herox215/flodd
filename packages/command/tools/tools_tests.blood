@@ -1,0 +1,30 @@
+namespace command.tools
+
+test "links become filters of Android" {
+    let out = filters(["greenhouse://", "https://example.org/app/"])
+    assert out.contains("<data android:scheme=\"greenhouse\" />")
+    assert out.contains("<intent-filter android:autoVerify=\"true\">")
+    assert out.contains("<data android:scheme=\"https\" android:host=\"example.org\" android:pathPrefix=\"/app/\" />")
+    for right in ["greenhouse://", "https://example.org/"] { assert is_link(right) }
+    for wrong in ["greenhouse", "http://example.org/", "https://example.org/app", "a\" b://"] { assert !is_link(wrong) }
+}
+
+test "blocks that begin a statement know their line, and others stay" {
+    let blocks: Set<str> = Set.new()
+    find_blocks("pub fn Ui.text<Msg>(mut ui: Ui<Msg>) {\npub fn Ui.row<Msg>(mut ui: Ui<Msg>) {\npub fn Ui.window<Msg>(ui: Ui<Msg>) {\n", mut blocks)
+    assert blocks.contains("text") && blocks.contains("row") && !blocks.contains("window")
+    let code = "ui.row(a) { mut ui => ui.text(b) }\nlet x =\n    ui.text(c)\nlet w = ui.window()\n"
+    assert number_lines(code, 100000, blocks) == "ui.from_line(100001); ui.row(a) { mut ui => ui.from_line(100001); ui.text(b) }\nlet x =\n    ui.text(c)\nlet w = ui.window()\n"
+}
+
+test "words behind a sign are found in the bytes of a program" {
+    let found: Set<str> = Set.new()
+    words_after(std.bytes.of_str("..flodd.needs_icons<..flodd.needs_zoom\0flodd.needs_"), "flodd.needs_", mut found)
+    assert sorted(found) == ["icons", "zoom"]
+}
+
+test "a line of tools/costs.txt says what an app needs for a block" {
+    let all = costs_in("# A comment.\nicon [icons zoom]: ui.icon(STYLE)\n\n# Orders of the device.\nbuzz: w.buzz(.Tick)\nSTYLE = a: \\n b\n")
+    assert all.len() == 2 && all[0].name == "icon" && all[0].parts == ["icons", "zoom"] && all[0].code == "ui.icon(a: \n b)" && !all[0].order
+    assert all[1].order && all[1].parts.is_empty() && all[1].code == "w.buzz(.Tick)"
+}

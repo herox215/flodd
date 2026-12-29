@@ -1,0 +1,36 @@
+/// Writes packages/console/cell_font.blood, the "font" that gives each character the width of its cells: `flodd tool cells WIDTHS`.
+///
+/// WIDTHS is a file with one byte for each character from the space to U+FFFE: 0, 1 or 2 cells, or 9 for none. The test "every character
+/// is as wide as its cells" writes it to $CELLS and tells when Blood's own table changed.
+namespace command.tools
+
+/// A cell is as high, and half as wide.
+priv const EM: i64 = 1024
+
+fn cells(widths: [u8]) -> str fails { command.Refused } {
+    // Glyphs: two cells, also for all characters that are not listed, a mark without a width, and one cell.
+    let fonts = command.fonts.Fonts.new(3)
+    fonts.outlines = 3
+    fonts.make_kerning()
+    for face in 0..2u64 {
+        fonts.sizes[face] = [EM, EM * 3 / 4, EM / 4]
+        fonts.faces[face][0].advance = EM
+        fonts.faces[face][2].advance = EM / 2
+    }
+    for i in 0..widths.len() { if widths[i] < 2 { fonts.letters.push(command.fonts.Letter { char: 32 + i, glyph: 1 + widths[i].to_u64() }) } }
+    let made = command.fonts.to_file(fonts, "")?
+    let out = """
+/// The "font" of a terminal: no shapes, and each character has the width of its cells, so the layout measures text as the terminal
+/// will show it. `flodd tool cells` writes this file, see packages/command/tools/cells.blood.
+namespace console
+
+pub fn cell_font() -> Vec<u8> {
+    [
+"""
+    out = "${out.trim()}\n"
+    for i in 0..made.len() {
+        out.push(if i == 0 { "        " } else if i % 32 == 0 { ",\n        " } else { ", " })
+        std.text.push_u64(mut out, made[i].to_u64())
+    }
+    "$out\n    ]\n}\n"
+}

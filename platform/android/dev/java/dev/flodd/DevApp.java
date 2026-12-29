@@ -9,7 +9,7 @@ import android.os.Looper;
 import android.view.ViewGroup;
 import java.io.File;
 
-/** Hot reload, only in development builds: asks for a frame when dev.py has put a new core into the app's folder. The rest is in core.c. */
+/** Hot reload, only in development builds: asks for a frame when `flodd dev` has put a new core into the app's folder. The rest is in core.c. */
 public final class DevApp extends Application implements Application.ActivityLifecycleCallbacks {
     private final Handler main = new Handler(Looper.getMainLooper());
     private FileObserver observer; // Android stops one that nobody holds

@@ -1,12 +1,12 @@
 #!/bin/sh
 # Uses each app in two forms in the same random way, as Blood links it and as platform/small does, and compares every frame,
-# answer and text for screen readers. Needs Linux, blood, python3, and clang with lld and LLVM's tools beside it.
+# answer and text for screen readers. Needs Linux, blood, and clang with lld and LLVM's tools beside it.
 #   platform/small/tests/run.sh [APP...]    default hello tasks gallery notes
 set -eu
 cd "$(dirname "$0")/../../.."
 out=$PWD/out/small-tests; bin=$(dirname "$(readlink -f "$(command -v clang)")")
 mkdir -p "$out/cc"; ln -sf "$bin/ld.lld" "$out/cc/"
-printf '#!/bin/sh\n# %s\nexec python3 "%s" "$@"\n' "$(cat platform/small/*.* | cksum)" "$PWD/platform/small/link.py" > "$out/cc/clang"; chmod +x "$out/cc/clang"
+sh platform/small/stand_in.sh link "$out/cc/clang" < /dev/null
 echo '{ global: fl_*; local: *; };' > "$out/exports.txt"
 printf '%s\n' -shared -fPIC -Oz -flto -fuse-ld=lld -lm -Wl,--gc-sections "-Wl,--version-script=$out/exports.txt" > "$out/link.txt"
 small() { FLODD_CLANG="$bin/clang" FLODD_LINK="$out/link.txt" BLOOD_CC="$out/cc/clang" "$@"; }
@@ -14,11 +14,12 @@ small() { FLODD_CLANG="$bin/clang" FLODD_LINK="$out/link.txt" BLOOD_CC="$out/cc/
 for with in "" -DTHREADS; do
   clang -std=c17 -Wall -Wextra -Werror -O2 $with platform/small/tests/heap.c -lpthread -o "$out/heap" && "$out/heap"
 done
+clang -std=c17 -Wall -Wextra -Werror -O2 platform/small/tests/compare.c -ldl -lm -o "$out/compare"
 checks=
 for app in ${@:-hello tasks gallery notes}; do
   blood build "$app" --opt z --lto full --strip-blame --emit cdylib -o "$out/$app-blood.so"
   small blood build "$app" --opt z --lto full --strip-blame --emit cdylib -o "$out/$app-small.so"
-  python3 platform/small/tests/compare.py "$out/$app-blood.so" "$out/$app-small.so" &
+  "$out/compare" "$out/$app-blood.so" "$out/$app-small.so" assets/WorkSans.fonts &
   checks="$checks $!"
 done
 # The same for the web, with wasm-ld and node. It also tells how long the frames took.

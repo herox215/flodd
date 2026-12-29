@@ -1,0 +1,123 @@
+/// Uses an app by itself, the shortest ways first, and says what goes wrong on the way: `flodd agent explore` for one window.
+namespace command.agent
+
+/// Screens to try in each window, and steps from the start.
+priv const SCREENS: u64 = 120
+priv const DEEP: u64 = 6
+priv const LONG: str = "Incomprehensibilities of an unusually long entry"
+
+/// The first time that something was wrong, with the steps that lead there.
+@derive(std.Json)
+pub struct Trouble { kind: str, key: str, name: str, what: str, where: str, steps: Vec<str> }
+
+@derive(std.Json)
+pub struct Explored { troubles: Vec<Trouble> = [], screens: u64 = 0 }
+
+/// Items that differ only in numbers count as one.
+priv fn plain(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let digits = false
+    for b in std.bytes.of_str(name) {
+        let digit = b >= '0' && b <= '9'
+        if !digit { out.push_byte(b) } else if !digits { out.push_byte('0') }
+        digits = digit
+    }
+    out.to_str() ?? name.clone()
+}
+
+/// The steps that this screen offers, at most three of a kind.
+priv fn moves(items: Vec<Item>) -> Vec<Vec<str>> {
+    let found: Vec<Vec<str>> = []
+    // Each kind with its number, and those of a role in a list.
+    let (seen, same): (Map<str, u64>, Map<str, u64>) = (Map.new(), Map.new())
+    for i in items {
+        if !i.is_control() && !i.has(TAPS) { continue }
+        let place = "${i.role} ${i.parent}"
+        let kind = "$place ${plain(if i.test_id.is_empty() { i.name } else { i.test_id })}"
+        let n = seen.get_cloned(kind) ?? 0
+        seen.insert(kind, n + 1)
+        let kinds = (same.get_cloned(place) ?? 0) + (if n == 0 { 1 } else { 0 })
+        same.insert(place, kinds)
+        let in_list = i.parent != NIL && (items[i.parent.to_u64()].role == "list" || items[i.parent.to_u64()].role == "row")
+        if n + 1 > 2 || (in_list && kinds > 3) { continue }
+        let twins = items.filter { o => if i.test_id.is_empty() { o.name == i.name } else { o.test_id == i.test_id } }
+        if i.role == "slider" { twins = twins.filter { o => o.role == "slider" } } else if i.test_id.is_empty() {
+            let controls = twins.filter { o => o.is_control() }
+            if !controls.is_empty() { twins = controls }
+        }
+        let name = if i.test_id.is_empty() { i.name.clone() } else { "#${i.test_id}" }
+        if name.is_empty() {
+            if i.has(AWAY) || i.role == "slider" || i.role == "field" { continue }
+            name = "${whole(i.x + i.w / 2.0)},${whole(i.y + i.h / 2.0)}"
+        } else if twins.len() > 1 {
+            let nth: u64 = 0
+            for n in 0..twins.len() { if twins[n].id == i.id { nth = n } }
+            name = "$name@${nth + 1}"
+        }
+        match i.role {
+            "field" => found.push(["tap $name", "type $LONG", "key Enter"])
+            "slider" => { found.push(["set $name 0"]); found.push(["set $name 1"]) }
+            _ => if i.has(TAPS) { found.push(["tap $name"]) }
+        }
+    }
+    // A form often wants all of its fields, one of them a number.
+    let fields = found.filter { move_ => move_.len() == 3 }
+    if fields.len() < 2 { return found }
+    let filled: Vec<str> = []
+    for n in 0..fields.len() { filled.push(fields[n][0].clone()); filled.push(if n == 0 { fields[n][1].clone() } else { "type 1234" }) }
+    let sent = filled.clone()
+    sent.push("key Enter")
+    found.push(sent)
+    let buttons: u64 = 0
+    for i in items {
+        if i.role != "button" || i.name.is_empty() || !i.has(TAPS) || buttons == 4 || items.filter({ o => o.name == i.name }).len() != 1 { continue }
+        buttons += 1
+        let sent = filled.clone()
+        sent.push("tap ${i.name}")
+        found.push(sent)
+    }
+    found
+}
+
+/// What a screen is like, but for its texts.
+priv fn shape_of(items: Vec<Item>) -> str {
+    let texts: u64 = 0
+    let out = ""
+    for i in items {
+        if i.role == "text" || i.role == "status" { texts += 1; continue }
+        out.push("\n${i.role} ${plain(i.name)} ${i.has(ON)} ${!i.content.is_empty()}")
+    }
+    "$texts$out"
+}
+
+fn explore(app: str, library: str, w: f64, h: f64) -> Explored needs { Agent } fails { std.sys.IoError } {
+    let (out, shapes): (Explored, Set<str>) = (Explored { }, Set.new())
+    let queue: Vec<Vec<str>> = [[]]
+    let known: Set<str> = Set.new()
+    let at: u64 = 0
+    while at < queue.len() && at < SCREENS {
+        let path = queue[at].clone()
+        at += 1
+        try {
+            let a = open(app, library, w, h)?
+            for step in path { a.play(step)? }
+            for f in a.warnings()? {
+                // No app has room for each word that this makes up.
+                if f.kind == "word" && LONG.split(" ").any({ word => word.len() > 9 && f.what.contains(word) }) { continue }
+                let key = if f.kind == "unnamed" { f.key.clone() } else { plain(f.key) }
+                if known.insert("${f.kind}\n$key") { out.troubles.push(Trouble { kind: f.kind.clone(), key, name: f.name.clone(), what: f.what.clone(), where: f.where.clone(), steps: path.clone() }) }
+            }
+            let items = a.items()?
+            if shapes.insert(shape_of(items)) && path.len() < DEEP {
+                for more in moves(items) { let next = path.clone(); next.append_cloned(more); queue.push(next) }
+            }
+            a.close()?
+        } catch {
+            // Any other step does not fit this screen, such as one on its way out.
+            Problem { why, .. } => if why.contains("the app ") && known.insert("crash\n$why") { out.troubles.push(Trouble { kind: "crash", key: why.clone(), name: "", what: why, where: "", steps: path.clone() }) }
+            _ => ?
+        }
+    }
+    out.screens = shapes.len()
+    out
+}

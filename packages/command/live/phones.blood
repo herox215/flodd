@@ -1,0 +1,75 @@
+/// The phones and emulators that adb can use, and which of them `flodd dev android` takes.
+namespace command.live
+
+@derive(Eq)
+pub struct Phone { serial: str, name: str }
+
+/// Those that are ready, and those that are not, with their state in place of a name.
+@derive(Eq)
+pub struct Phones { ready: Vec<Phone> = [], others: Vec<Phone> = [] }
+
+/// Reads what `adb devices -l` says. `title` answers what an emulator calls itself.
+fn phones_in(text: str, title: |str| -> str) -> Phones {
+    let out = Phones { }
+    let lines = text.lines()
+    for i in 1..std.num.max(lines.len(), 1) {
+        let line = lines[i].clone()
+        let words = std.text.split_whitespace(line)
+        if words.len() < 2 || line.starts_with("*") { continue }
+        let (serial, state) = (words[0].clone(), words[1].clone())
+        if state != "device" { out.others.push(Phone { serial, name: state }); continue }
+        let name = ""
+        for word in words { if word.starts_with("model:") { name = word[6..word.len()].clone().replace("_", " ") } }
+        if serial.starts_with("emulator-") {
+            let own = title(serial)
+            if !own.is_empty() { name = own.replace("_", " ") }
+            name = if name.is_empty() { "emulator" } else { "$name, emulator" }
+        }
+        out.ready.push(Phone { serial, name })
+    }
+    out
+}
+
+fn phones() -> Phones needs { std.sys.Process } fails { command.Refused, std.sys.IoError } {
+    let said = command.tools.ask(["adb", "devices", "-l"])?
+    if !said.ok { fail command.tools.refuse("adb devices: ${said.err.trim()}") }
+    phones_in(said.out) { serial =>
+        let avd = try command.tools.ask(["adb", "-s", serial.clone(), "emu", "avd", "name"])
+        if avd is .Ok(a) && a.ok && !a.out.trim().is_empty() { a.out.lines()[0].trim() } else { "" }
+    }
+}
+
+/// The device to use, or None when a person has to choose one of several.
+fn choice(all: Phones, wish: str) -> Option<Phone> fails { command.Refused } {
+    let rows = std.text.join(all.ready.map { p => p.row() }, "\n  ")
+    if !wish.is_empty() {
+        let low = wish.lower().replace("_", " ")
+        let fits = all.ready.filter { p => p.serial == wish }
+        if fits.is_empty() { fits = all.ready.filter { p => "${p.serial} ${p.name}".lower().contains(low) } }
+        if fits.len() == 1 { return .Some(fits[0].clone()) }
+        let start = "${if fits.is_empty() { "no device is" } else { "several devices are" }} called $wish. "
+        fail command.tools.refuse(if rows.is_empty() { "${start}None is connected." } else { "${start}Connected are:\n  $rows" })
+    }
+    if all.ready.is_empty() {
+        let why = "no phone or emulator is connected. Start an emulator in Android Studio, or connect a phone with USB debugging."
+        for p in all.others { why.push("\n  ${p.serial} is ${p.name}${if p.name == "unauthorized" { ": allow this computer on its screen" } else { "" }}") }
+        fail command.tools.refuse(why)
+    }
+    if all.ready.len() == 1 { .Some(all.ready[0].clone()) } else { .None }
+}
+
+fn Phone.row(p: Phone) -> str { "${p.serial}  ${p.name}" }
+
+/// With several it asks a person, and tells everybody else the option.
+fn choose(wish: str) -> Phone needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { command.Refused, std.sys.IoError } {
+    let all = phones()?
+    if choice(all, wish)? is .Some(one) { return one }
+    if !command.is_person() { fail command.tools.refuse("several devices are connected. Pick one with --device:\n  ${std.text.join(all.ready.map { p => p.row() }, "\n  ")}") }
+    command.say("Several devices are connected:")?
+    for i in 0..all.ready.len() { command.say("  ${i + 1} ${all.ready[i].row()}")? }
+    let typed = command.Typed { }
+    loop {
+        let n: u64 = typed.ask("Which one", "1")?.parse_u64() ?? 0
+        if n > 0 && n <= all.ready.len() { return all.ready[n - 1].clone() }
+    }
+}

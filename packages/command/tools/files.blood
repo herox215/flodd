@@ -1,0 +1,120 @@
+/// What the tools share: files, words and programs. They run in the folder of the workspace, so all paths begin there.
+namespace command.tools
+
+/// What a tool may use of the computer.
+pub bundle System = { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
+
+fn refuse(why: str) -> command.Refused { command.Refused { why: why.clone() } }
+
+/// The files below a folder whose names end so, in order. None when there is no such folder.
+fn walk(folder: str, ending: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    if !std.sys.Fs.exists(folder)? { return out }
+    for e in std.sys.Fs.list(folder)? {
+        let path = "$folder/${e.name}"
+        if e.kind is .Dir { out.append_move(walk(path, ending)?) } else if e.name.ends_with(ending) { out.push(path) }
+    }
+    out.sort()
+    out
+}
+
+/// The same for one folder, without those in it.
+fn listed(folder: str, ending: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    if !std.sys.Fs.exists(folder)? { return out }
+    for e in std.sys.Fs.list(folder)? { if !(e.kind is .Dir) && e.name.ends_with(ending) { out.push("$folder/${e.name}") } }
+    out.sort()
+    out
+}
+
+/// The last part of a path, and the folder it is in.
+fn name_of(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+
+fn folder_of(path: str) -> str {
+    let up = std.path.parent(path) ?? "."
+    if up.is_empty() { "." } else { up }
+}
+
+/// `App.blood` is `App`.
+fn stem_of(path: str) -> str {
+    let name = name_of(path)
+    match move try name.rfind(".") { .Ok(at) => name[0..at].clone(), .Err(_) => name }
+}
+
+fn is_word(b: u8) -> bool { b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+/// Where the word that begins at `from` ends.
+fn word_end(text: str, from: u64) -> u64 { text.skip_bytes(from, { b => is_word(b) }) }
+
+fn ends_in_word(text: str, word: str) -> bool { text.ends_with(word) && (text.len() == word.len() || !is_word(text.byte(text.len() - word.len() - 1))) }
+
+/// A part of a text, to keep.
+fn cut(text: str, from: u64, to: u64) -> str { text[from..to].clone() }
+
+/// Everything from `from` on.
+fn rest(text: str, from: u64) -> view str { text[from..text.len()] }
+
+fn find(text: str, what: str, from: u64) -> Option<u64> { match move try text.find_from(what, from) { .Ok(at) => .Some(at), .Err(_) => .None } }
+
+/// The part between `start` and the next `end`, and where that begins and ends.
+fn between(text: str, start: str, end: str) -> Option<(u64, u64)> {
+    let .Some(at) = find(text, start, 0) else { return .None }
+    let .Some(to) = find(text, end, at + start.len()) else { return .None }
+    .Some((at + start.len(), to))
+}
+
+/// Replaces the first `old`.
+fn replace_first(text: str, old: str, new: str) -> str {
+    let .Some(at) = find(text, old, 0) else { return text.clone() }
+    "${text[0..at]}$new${rest(text, at + old.len())}"
+}
+
+/// Replaces what stands in the text just once. With another number of them the tool is out of date.
+fn swap(text: str, old: str, new: str, place: str) -> str fails { command.Refused } {
+    if text.count(old) != 1 { fail refuse("$place: `${old.trim()}` has moved, so this tool needs a change") }
+    replace_first(text, old, new)
+}
+
+/// A text as it stands in quotes in JSON, and in most languages.
+fn quoted(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str(mut out, text)
+    out.to_str() ?? ""
+}
+
+/// A text for HTML and XML, also between quotes.
+fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#x27;") }
+
+fn var(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+
+/// Whether a program is on the path, and where.
+fn which(program: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } { std.sys.which(program, .AllowScripts) }
+
+/// What a program said, and whether it went well.
+pub struct Said { out: str, err: str, ok: bool }
+
+/// Where a program runs, and what it finds in its environment besides ours, as `NAME=value`.
+pub struct Place { cwd: str = ".", env: Vec<str> = [] }
+
+fn ask(words: Vec<str>, at: Place = Place { }) -> Said needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command("env")
+    for word in at.env { c.args.push(word.clone()) }
+    for word in words { c.args.push(word.clone()) }
+    c.cwd = at.cwd.clone()
+    let o = std.sys.Process.run_status(c)?
+    Said { ok: o.status is .Code { code } && code == 0, out: o.stdout.clone(), err: o.stderr.clone() }
+}
+
+/// Runs a program that has to go well, and answers what it said.
+fn must(words: Vec<str>, at: Place = Place { }) -> str needs { std.sys.Process } fails { command.Refused, std.sys.IoError } {
+    let said = ask(words, at)?
+    if !said.ok { fail refuse("${said.out}${said.err}".trim()) }
+    said.out
+}
+
+/// The first digits of a hash that only changes with the bytes.
+fn hash(bytes: [u8]) -> str {
+    let out: Vec<u8> = []
+    for b in std.hash.blake3(bytes) { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
+}

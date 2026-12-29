@@ -1,0 +1,253 @@
+/// `flodd api`: looks up what an app can call, in the sources of packages/flodd.
+namespace command.agent
+
+const API_USAGE: str = """
+Looks up what an app can call, in the sources of packages/flodd.
+
+    flodd api            every block and call in one line each, by topic
+    flodd api WORD...    those whose name contains a word, with all of their documentation and a use of it, and types with their
+                         fields. Names of Flutter and the web work too: `flodd api FilledButton`, `flodd api modal`
+"""
+
+/// A public item: `source` has the whole body of a type.
+pub struct Entry { file: str, kind: str, name: str, about: str, source: str }
+
+/// Files for hosts and renderers. A word still finds what is in them.
+priv const INNER: [str; 28] = ["app", "inspect", "parts", "picture", "icon", "cells", "decode", "edit", "font", "gestures", "grain", "history", "hover", "index", "keep", "keep_derive",
+    "kern", "overflow", "paint", "pixels", "runs", "said", "script", "selection", "snapshot", "table", "tree", "words"]
+
+/// The files of packages/flodd by what somebody looks for. The rest comes at the end.
+priv const TOPICS: [(str, str); 6] = [
+    ("Layout", "page build layouts columns style geometry"),
+    ("Controls", "widgets controls popups forms entry semantics"),
+    ("Bars, cards and rows", "bars reorder"),
+    ("Screens and dialogs", "layers swipe"),
+    ("Pictures, links and drawing", "media web rich mark draw fade warp zoom"),
+    ("Storage, network, time and device", "work database device dates"),
+]
+
+/// How others call things, beyond the names of Flutter, which stand in docs/flutter.md.
+priv const OTHER_NAMES: [(str, str); 52] = [
+    ("accordion", "expander"), ("a", "link_to"), ("anchor", "show"), ("autofocus", "focus"), ("scroll_to", "show"), ("scrollto", "show"), ("scrollintoview", "show"), ("jump", "show"),
+    ("alert", "dialog"), ("avatar", "image"), ("bottomsheet", "sheet"), ("carousel", "pager"), ("center", "Align"), ("checkbox", "checkbox"), ("combobox", "suggestions"),
+    ("container", "Style"), ("div", "column"), ("dropdown", "menu"), ("flex", "row"), ("gridview", "grid"), ("header", "app_bar"), ("hr", "divider"), ("img", "image"),
+    ("input", "text_field"), ("li", "list"), ("link", "link_to"), ("listview", "list"), ("loader", "spinner"), ("margin", "Insets"), ("modal", "dialog"), ("navbar", "nav_bar"),
+    ("navigate", "Routes"), ("padding", "Insets"), ("pill", "chip"), ("popover", "menu"), ("router", "Routes"), ("scrollview", "scroll"), ("searchbar", "search_field"),
+    ("select", "menu_choice"), ("sidebar", "nav_rail"), ("spacer", "grow"), ("span", "text"), ("svg", "Icon"), ("tag", "chip"), ("textarea", "text_area"), ("toast", "snackbar"),
+    ("toggle", "switch"), ("tooltip", "label"), ("date", "Moment"), ("clock", "Moment"), ("timer", "after"), ("http", "fetch"),
+]
+priv const MORE_NAMES: [(str, str); 7] = [
+    ("localstorage", "load save"), ("margins", "Insets"), ("color", "Color"), ("dark", "Theme"), ("theme", "Theme"), ("font", "TextStyle"), ("responsive", "window"),
+]
+
+priv fn Entry.is_named(e: Entry, name: str) -> bool { method_of(e.name).lower() == name.lower() }
+
+/// The part of a name behind its owner, and the owner: `Ui.text` has `text` and `Ui`.
+fn method_of(name: str) -> str { let parts = name.split("."); parts[parts.len() - 1].clone() }
+
+priv fn owner_of(name: str) -> str { if name.contains(".") { name[0..name.len() - method_of(name).len() - 1].clone() } else { "" } }
+
+/// Whether a word stands in a text by itself, in any case.
+priv fn stands_in(text: str, word: str) -> bool {
+    let (all, one) = (text.lower(), word.lower())
+    let from: u64 = 0
+    while command.tools.find(all, one, from) is .Some(at) {
+        let to = at + one.len()
+        if (at == 0 || (!command.tools.is_word(all.byte(at - 1)) && all.byte(at - 1) != '.')) && (to == all.len() || !command.tools.is_word(all.byte(to))) { return true }
+        from = at + 1
+    }
+    false
+}
+
+/// What Flodd has for a name of Flutter, as the line of docs/flutter.md says it, or for one of the web.
+fn translated(word: str) -> (str, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for line in read("docs/flutter.md")?.split("\n") {
+        if !line.starts_with("| ") { continue }
+        let inner = pattern("^\\|*(.*?)\\|*$$").find(line)
+        let cells = (if inner is .Some(i) { i.groups[0].clone() } else { "" }).split("|").map { c => c.trim() }
+        if cells.len() != 2 || !stands_in(cells[0], word) { continue }
+        let names = pattern("`(?:ui|w|flodd)\\.(\\w+)|`([A-Z]\\w+)`").all(cells[1]).map { f => if f.groups[0].is_empty() { f.groups[1].clone() } else { f.groups[0].clone() } }
+        return (cells[1].clone(), names)
+    }
+    for all in [OTHER_NAMES.to_vec(), MORE_NAMES.to_vec()] { for (theirs, ours) in all { if theirs == word.lower() { return ("", ours.split(" ")) } } }
+    ("", [])
+}
+
+/// What an app calls the first parameter, by its type.
+priv fn given(owner: str) -> str { match owner { "Ui" => "ui", "Work" => "w", "Drawing" => "d", _ => "" } }
+
+/// How one of the examples uses a call, in a few lines, with its place first.
+priv fn example(name: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let first = given(owner_of(name))
+    let best: Vec<str> = []
+    if first.is_empty() { return best }
+    let start = pattern("^\\s*(?:let [\\w ]+= )?$first\\.${method_of(name)}\\(")
+    let strings = pattern("\"(?:[^\"\\\\]|\\\\.)*\"")
+    for folder in in_order(std.sys.Fs.list("examples")?.map({ e => e.name.clone() })) {
+        for path in command.tools.listed("examples/$folder", ".blood")? {
+            let text = read(path)?
+            if !text.contains("$first.${method_of(name)}(") { continue }
+            let lines = text.split("\n")
+            for i in 0..lines.len() {
+                if !start.is_in(lines[i]) { continue }
+                let (depth, end) = (0i64, i)
+                for n in i..std.num.min(i + 7, lines.len()) {
+                    end = n
+                    for b in std.bytes.of_str(strings.replaced(lines[n], "")) { match b { '(' | '{' | '[' => depth += 1, ')' | '}' | ']' => depth -= 1, _ => {} } }
+                    if depth <= 0 { break }
+                }
+                if depth > 0 || (!best.is_empty() && end - i + 1 >= best.len()) { continue }
+                let indent = lines[i].len() - lines[i].trim_start().len()
+                best = ["$path:${i + 1}"]
+                for n in i..end + 1 { best.push(lines[n][std.num.min(indent, lines[n].len())..lines[n].len()].clone()) }
+            }
+        }
+    }
+    best
+}
+
+/// Each public item of the framework that an app can use. What only hosts and renderers use lies in namespaces of its own.
+fn documented() -> Vec<Entry> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<Entry> = []
+    for path in command.tools.listed("packages/flodd", ".blood")? {
+        if path.ends_with("_tests.blood") { continue }
+        let lines = read(path)?.split("\n")
+        if !lines.contains("namespace flodd") { continue }
+        let about: Vec<str> = []
+        for i in 0..lines.len() {
+            let line = lines[i]
+            if line.starts_with("///") { about.push(line[3..line.len()].clone().trim()); continue }
+            if line.starts_with("@") { continue }
+            for kind in ["fn", "struct", "enum", "const"] {
+                if !line.starts_with("pub $kind ") { continue }
+                let from = 5 + kind.len()
+                let end = line.skip_bytes(from, { b => command.tools.is_word(b) || b == '.' })
+                let source = line[4..line.len()].clone()
+                if kind == "fn" && source.ends_with("(") {
+                    // One parameter in each line, up to the body.
+                    for n in i + 1..lines.len() {
+                        source.push(if lines[n].trim().starts_with("body") { ", ${lines[n].trim()}" } else { if n == i + 1 { lines[n].trim() } else { "\n${lines[n]}" } })
+                        if lines[n].ends_with("{") { source = source[0..source.len() - 1].clone().trim(); break }
+                    }
+                }
+                if (kind == "struct" || kind == "enum") && source.ends_with("{") {
+                    for n in i + 1..lines.len() { source.push("\n${lines[n]}"); if lines[n].starts_with("}") { source = source[0..source.len() - lines[n].len() + 1].clone(); break } }
+                }
+                out.push(Entry { file: command.tools.stem_of(path), kind: kind.clone(), name: line[from..end].clone(), about: std.text.join(about, " "), source })
+            }
+            about = []
+        }
+    }
+    out
+}
+
+/// Up to four lines of the guide that have the word, each below its heading.
+priv fn guide(word: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (heading, found): (str, Vec<str>) = ("", [])
+    let wanted = word.lower().replace("_", " ")
+    for line in read("docs/guide.md")?.split("\n") {
+        if line.starts_with("#") { heading = trimmed_of(line, "# "); continue }
+        let low = line.lower()
+        let (from, has) = (0u64, false)
+        while !has && command.tools.find(low, wanted, from) is .Some(at) { has = at == 0 || !command.tools.is_word(low.byte(at - 1)); from = at + 1 }
+        if has && found.len() < 4 { found.push("//     $heading: ${first_letters(trimmed_of(line, " -|"), 200)}") }
+    }
+    found
+}
+
+/// How an app writes a call, such as `ui.button(label: str, th: Theme, msg: Msg)`.
+fn Entry.call(e: Entry) -> str {
+    let open = e.source.find("(") ?? return e.source.clone()
+    let (depth, end) = (0i64, open)
+    for i in open..e.source.len() {
+        match e.source.byte(i) { '(' => depth += 1, ')' => depth -= 1, _ => {} }
+        end = i
+        if depth == 0 { break }
+    }
+    let inside = e.source[open + 1..end].clone().trim().replace("move ", "")
+    let answer = if pattern("^( -> [^{]*[^{ ])?( fails \\{[^}]*\\})?").find(e.source[end + 1..e.source.len()]) is .Some(f) { "${f.groups[0]}${f.groups[1]}" } else { "" }
+    if pattern("(?:^|, )(?:body|send|row): \\(([^()]*)\\) -> (\\(\\)|Msg)$$").find(inside) is .Some(block) {
+        inside = inside[0..block.from].clone()
+        let names = block.groups[0].split(", ").map { p => match p { "mut Ui<Msg>" => "mut ui", "mut Drawing" => "mut d", _ => p.clone() } }
+        answer.push(" { ${std.text.join(names, ", ")} => ${if block.groups[1] == "()" { ".." } else { "Msg" }} }")
+    }
+    let owner = owner_of(e.name)
+    if !owner.is_empty() {
+        if pattern("^(mut )?\\w+: ${literally(owner)}(<[^>]*>)?(, |$$)").find(inside) is .Some(first) {
+            let name = given(owner)
+            return "${if name.is_empty() { owner.lower() } else { name }}.${method_of(e.name)}(${inside[first.to..inside.len()]})$answer"
+        }
+    }
+    "flodd.${e.name}($inside)$answer"
+}
+
+fn icons() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for line in read("packages/flodd/icons.blood")?.split("\n") { if line.starts_with("pub const ") { out.push(command.tools.cut(line, 10, command.tools.word_end(line, 10))) } }
+    out
+}
+
+priv fn everything(all: Vec<Entry>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let topics = TOPICS.to_vec()
+    topics.push(("More", ""))
+    let sorted = std.text.join(TOPICS.to_vec().map { t => t.1.clone() }, " ").split(" ")
+    for (topic, files) in topics {
+        print("## $topic")
+        let own = files.split(" ")
+        for e in all {
+            if e.kind != "fn" || one_of(INNER, e.file) || !(if topic == "More" { !sorted.contains(e.file) } else { own.contains(e.file) }) { continue }
+            let first = if command.tools.find(e.about, ". ", 0) is .Some(at) { e.about[0..at + 1].clone() } else { e.about.clone() }
+            print("${e.call()}${if first.is_empty() { "" } else { "  // $first" }}")
+        }
+        print("")
+    }
+    print("types, see `flodd api NAME`: ${std.text.join(all.filter({ e => (e.kind == "struct" || e.kind == "enum") && !one_of(INNER, e.file) }).map { e => e.name.clone() }, ", ")}")
+    print("flodd.icons: ${std.text.join(icons()?, ", ")}")
+}
+
+/// Answers the exit code.
+fn api(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.contains("-h") || args.contains("--help") { print(API_USAGE.trim()); return 0 }
+    let all = documented()?
+    if args.is_empty() { everything(all)?; return 0 }
+    let missing = false
+    for word in args {
+        let low = word.lower()
+        if low == "icon" || low == "icons" || low == "flodd.icon" || low == "flodd.icons" {
+            print("flodd.icons: ${std.text.join(icons()?, ", ")}")
+            print("// Any other is an SVG path in a constant of the app: `const BIKE: flodd.Icon = ..`, see \"Pictures and icons\" in docs/guide.md.\n")
+            if low.ends_with("icons") { continue }
+        }
+        let plain = pattern("^(ui|flodd|w)\\.|\\(.*$$").replaced(word, "")
+        let found = all.filter { e => e.name.lower().contains(plain.lower()) }
+        let (said, names): (str, Vec<str>) = if found.any({ e => e.is_named(plain) }) { ("", []) } else { translated(plain)? }
+        if !names.is_empty() {
+            print(if said.is_empty() { "// $word is this in Flodd:\n" } else { "// $word of Flutter: $said\n" })
+            let ours: Vec<Entry> = []
+            for i in 0..names.len() { if !names.slice(0, i).contains(names[i]) { for e in all { if method_of(e.name) == names[i] { ours.push(e.clone()) } } } }
+            if !ours.is_empty() { found = ours }
+        } else if !said.is_empty() {
+            print("// $word of Flutter: $said\n")
+            continue
+        }
+        // What has just this name comes first.
+        for exact in [true, false] {
+            for e in found {
+                if e.is_named(plain) != exact { continue }
+                if !e.about.is_empty() { print("// ${e.about}") }
+                print(if e.kind == "fn" { e.call() } else { e.source.clone() })
+                let use = if e.kind == "fn" { example(e.name)? } else { [] }
+                for i in 0..use.len() { print(if i == 0 { "// as in ${use[0]}" } else { "//     ${use[i]}" }) }
+                print("")
+            }
+        }
+        if found.is_empty() {
+            missing = true
+            let near = close(plain.lower(), distinct(all.map { e => method_of(e.name).lower() }), 5, 0.6)
+            let said = guide(plain)?
+            if !said.is_empty() { print("// $word in docs/guide.md:\n${std.text.join(said, "\n")}\n") }
+            print("nothing public is named $word${if near.is_empty() { "" } else { "; there is ${std.text.join(near, ", ")}" }}; `flodd api` lists everything")
+        }
+    }
+    if missing { 1 } else { 0 }
+}

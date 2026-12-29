@@ -1,5 +1,5 @@
 // Hot reload in a window, only in a build with RELOAD=1: platform/dev/core.c stands in for the app's code and takes a new version
-// from the folder FLODD_DEV with the next frame. This file asks for that frame. When a change does not compile, dev.py puts what
+// from the folder FLODD_DEV with the next frame. This file asks for that frame. When a change does not compile, `flodd dev` puts what
 // is wrong into the file `trouble` there, and the title of the window says it. The requests of an agent, see core.c, come the same
 // way. For a picture it puts the file `shoot` there, and gets `shot.png`.
 #include "desk.h"

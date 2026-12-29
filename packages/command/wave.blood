@@ -14,8 +14,8 @@ priv const LOGO_W: i64 = 43
 priv const SEA: i64 = 3
 
 /// From the crest down, in the 256 colours that every terminal has.
-priv const DEPTHS: [u8; 7] = [210, 203, 196, 160, 124, 88, 52]
-priv const FOAM: u8 = 224
+const DEPTHS: [u8; 7] = [210, 203, 196, 160, 124, 88, 52]
+const FOAM: u8 = 224
 priv const NAME: u8 = 196
 
 priv const FRAMES: u64 = 84
@@ -101,7 +101,7 @@ priv fn level(x: i64, w: i64, h: i64, t: f32) -> f32 {
     std.f32.max(0.0, height + swell * calm * come)
 }
 
-priv fn smooth(v: f32) -> f32 {
+fn smooth(v: f32) -> f32 {
     let c = std.f32.min(1.0, std.f32.max(0.0, v))
     c * c * (3.0 - 2.0 * c)
 }
@@ -118,7 +118,7 @@ priv fn logo_at(x: i64, y: i64) -> bool {
 
 /// 0 to 63, always the same for the same place.
 @overflow(wrap)
-priv fn noise(x: i64, y: i64, z: i64) -> u64 {
+fn noise(x: i64, y: i64, z: i64) -> u64 {
     // Never negative: the animation looks at most 60 columns to the left.
     let n = (x + 64).to_u64() * 374761393 + y.to_u64() * 668265263 + z.to_u64() * 1274126177
     let m = (n ^ (n >> 13)) * 1103515245

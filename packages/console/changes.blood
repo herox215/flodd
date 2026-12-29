@@ -1,4 +1,4 @@
-/// Hot reload, which only a development build has: `platform/dev/dev.py` builds the program again after a change. The old one
+/// Hot reload, which only a development build has: `flodd dev` builds the program again after a change. The old one
 /// then ends with [[RENEWED]], `platform/terminal/dev` keeps its state in a file, and the new one goes on from there.
 namespace console
 
@@ -26,7 +26,7 @@ pub layer Changes.None: Changes {
     fn answer(_number: u32, _screen: Vec<u8>) -> bool { true }
 }
 
-/// Hears from `dev.py` through files in this folder.
+/// Hears from `flodd dev` through files in this folder.
 pub layer Changes.In(folder: str): Changes needs { std.sys.Fs } {
     fn watched() -> bool { true }
     fn ready() -> bool { try { std.sys.Fs.exists("$folder/next")? } catch { std.sys.IoError { .. } => false } }

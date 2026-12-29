@@ -1,0 +1,274 @@
+/// `flodd mcp`: the command `flodd` for agents that have no shell, as a server of the Model Context Protocol on stdin and stdout. Each tool is
+/// a command of `flodd` and prints the same, so AGENTS.md holds for both.
+namespace command.agent
+
+priv const VERSIONS: [str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"]
+/// Characters of one answer.
+priv const LONGEST: u64 = 60000
+priv const HIDDEN: [str; 4] = [".flodd", "build", ".git", "out"]
+
+/// The folder in which the agent works, and that of Flodd.
+priv struct Server { base: str, home: str }
+
+/// What a tool answers, and pictures as PNG files.
+priv struct Reply { text: str, failed: bool = false, pictures: Vec<Vec<u8>> = [] }
+
+/// A page that `dev` shows, by the folder of the app, and the process that shows it.
+priv struct Page { folder: str, said: str, pid: u64 }
+
+/// A path below the folder of the server, also behind links.
+priv fn Server.inside(s: Server, from: str, path: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let at = if path.starts_with("/") { "" } else { from.clone() }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { at = command.tools.folder_of(at); continue }
+        at = "$at/$part"
+        if std.sys.Fs.exists(at)? { at = std.sys.Fs.resolve(at)? }
+    }
+    if at != s.base && !at.starts_with("${s.base}/") { fail problem("$path lies outside of ${s.base}") }
+    at
+}
+
+priv fn Server.app(s: Server, given: std.json.Value) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let name = command.tools.text_in(given, "app")
+    let path = s.inside(s.base, name)?
+    if std.sys.Fs.exists("$path/flodd.json")? { return path }
+    let apps: Vec<str> = []
+    for folder in in_order(std.sys.Fs.list(s.base)?.map { e => e.name.clone() }) { if std.sys.Fs.exists("${s.base}/$folder/flodd.json")? { apps.push(folder.clone()) } }
+    fail problem("there is no app in $name${if apps.is_empty() { "; `create` makes one" } else { ", only in ${std.text.join(apps, ", ")}" }}")
+}
+
+priv fn Server.file(s: Server, given: std.json.Value) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let (app, name) = (s.app(given)?, command.tools.text_in(given, "file"))
+    let path = s.inside(app, name)?
+    if !path.starts_with("$app/") || path[app.len()..path.len()].clone().split("/").any({ part => one_of(HIDDEN, part) }) { fail problem("$name is not a file of the app") }
+    path
+}
+
+/// Runs a command of `flodd` as if somebody typed it in that folder.
+priv fn Server.flodd(s: Server, folder: str, words: Vec<str>) -> Reply needs { std.sys.Process } fails { std.sys.IoError } {
+    // The client talks through the input of this process.
+    let all = ["env", "-u", "FLODD_HERE", "-u", "FLODD_SOURCE", "-u", "FLODD_HOME", "sh", "-c", "exec \"$$@\" </dev/null", "sh", "${s.home}/flodd"].to_vec()
+    all.append_cloned(words)
+    let said = command.tools.ask(all, cwd: folder.clone())?
+    let parts = [said.out.trim_end(), said.err.trim_end()].to_vec().filter { p => !p.is_empty() }
+    Reply { text: short_of(std.text.join(parts, "\n")), failed: !said.ok }
+}
+
+priv fn short_of(text: str) -> str {
+    let n = text.char_count()
+    if n <= LONGEST { text.clone() } else { "${first_letters(text, LONGEST)}\n.. and ${n - LONGEST} more characters" }
+}
+
+/// The texts of a list, or nothing when it is something else.
+priv fn texts_in(given: std.json.Value, name: str) -> Vec<str> fails { Problem } {
+    let out: Vec<str> = []
+    match command.tools.field(given, name) {
+        .None => {}
+        .Some(.List { items }) => for i in 0..items.len() { if items[i] is .Str { value } { out.push(value.clone()) } else { fail problem("$name is a list of texts") } }
+        .Some(_) => fail problem("$name is a list of texts")
+    }
+    out
+}
+
+/// A field as text, also a number.
+priv fn word_in(given: std.json.Value, name: str) -> str {
+    match command.tools.field(given, name) { .None | .Some(.Null) => "", .Some(.Str { value }) => value, .Some(other) => command.tools.written(other) }
+}
+
+/// `run` and `use`: what they print, and the pictures.
+priv fn Server.played(s: Server, tool: str, given: std.json.Value) -> Reply needs { Agent } fails { Problem, std.sys.IoError } {
+    let (folder, steps, words) = (s.app(given)?, texts_in(given, "steps")?, [tool.clone()].to_vec())
+    if steps.any({ step => step.starts_with("-") }) { fail problem("options such as size and large are fields beside steps") }
+    for name in ["size", "save"] { let value = word_in(given, name); if !value.is_empty() { words.append_cloned(["--$name", value]) } }
+    if word_in(given, "large") == "true" { words.push("--large") }
+    match word_in(given, "picture") { "window" => steps.push("shot"), "page" => steps.push("page"), _ => {} }
+    let place = "${s.home}/out/agent/mcp-${std.sys.Process.pid()}"
+    let files: Vec<str> = []
+    for step in steps {
+        let (word, rest) = word_of(step)
+        if word != "shot" && word != "page" { words.push(step.clone()); continue }
+        files.push("$place/${files.len()}.png")
+        // A name for the file is of no use here, but the widths of a page are.
+        let widths = std.text.split_whitespace(rest).filter { w => pattern("^\\d+$$").is_in(w) }
+        words.push("$word ${files[files.len() - 1]} ${std.text.join(widths, " ")}".trim())
+    }
+    std.sys.Fs.make_dir_all(place)?
+    let reply = s.flodd(folder, words)?
+    reply.text = std.text.join(reply.text.split("\n").filter { line => !line.contains(place) }, "\n")
+    for file in files { if std.sys.Fs.exists(file)? { reply.pictures.push(std.sys.Fs.read(file)?) } }
+    std.sys.Fs.remove_tree(place)?
+    reply
+}
+
+/// The files of an app, for `files`.
+priv fn list_files(folder: str, below: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in in_order(std.sys.Fs.list("$folder$below")?.map { e => e.name.clone() }) {
+        if one_of(HIDDEN, name) { continue }
+        let s = std.sys.Fs.stat("$folder$below/$name")?
+        if s.kind is .Dir { list_files(folder, "$below/$name", mut out)? } else { out.push("${without("$below/$name", "/")}  ${s.len} bytes") }
+    }
+}
+
+priv fn Server.guide(s: Server, topic: str) -> Reply needs { std.sys.Fs } fails { std.sys.IoError } {
+    if topic.is_empty() { return Reply { text: read("${s.home}/AGENTS.md")? } }
+    let parts = parts_of(read("${s.home}/docs/guide.md")?) { line => line.starts_with("## ") }
+    let names: Vec<str> = []
+    for part in parts {
+        if !part.starts_with("## ") { continue }
+        let title = part.split("\n")[0][3..part.split("\n")[0].len()].clone()
+        if title.lower().contains(topic.lower()) { return Reply { text: short_of(part) } }
+        names.push(title)
+    }
+    Reply { text: "The detailed guide has: ${std.text.join(names, ", ")}", failed: topic != "list" }
+}
+
+priv fn Server.edit(s: Server, given: std.json.Value) -> Reply needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let (path, file, old) = (s.file(given)?, command.tools.text_in(given, "file"), command.tools.text_in(given, "old"))
+    let text = command.read_text(path)?
+    let count = if old.is_empty() { 0 } else { text.count(old) }
+    if count != 1 { fail problem("`old` occurs $count times in $file, it must be there exactly once") }
+    let at = text.find(old) ?? 0
+    command.put(path, std.bytes.of_str("${text[0..at]}${command.tools.text_in(given, "new")}${text[at + old.len()..text.len()]}"))?
+    Reply { text: "changed $file:${text[0..at].clone().split("\n").len()}" }
+}
+
+/// Shows an app in the browser until this server ends.
+priv fn Server.dev(s: Server, given: std.json.Value, mut pages: Vec<Page>) -> Reply needs { Agent } fails { Problem, std.sys.IoError } {
+    let folder = s.app(given)?
+    for p in pages { if p.folder == folder && is_there(p.pid) { return Reply { text: p.said.clone() } } }
+    pages.retain { p => p.folder != folder }
+    let place = "${s.home}/out/agent"
+    std.sys.Fs.make_dir_all(place)?
+    let log = "$place/mcp-dev-${std.sys.Process.pid()}-${pages.len()}.txt"
+    // The shell says its number and becomes `flodd dev`, which goes on by itself, with its words in a file.
+    let port = word_in(given, "port")
+    let words = ["env", "-u", "FLODD_HERE", "-u", "FLODD_SOURCE", "-u", "FLODD_HOME", "sh", "-c",
+        "log=$$1; shift; \"$$@\" </dev/null >\"$$log\" 2>&1 & echo $$!", "sh", log.clone(), "${s.home}/flodd", "dev"].to_vec()
+    if !port.is_empty() { words.append_cloned(["--port", port]) }
+    let pid: u64 = command.tools.ask(words, cwd: folder.clone())?.out.trim().parse_u64() ?? fail problem("`flodd dev` did not start")
+    let end = command.live.now() + 120000
+    let said = ""
+    while !said.contains("http://") && is_there(pid) && command.live.now() < end { command.live.sleep(50); said = read(log) ?? "" }
+    let page = Page { folder, said: said.trim_end(), pid }
+    pages.push(page)
+    std.sys.Fs.remove(log)?
+    Reply { text: said.trim_end(), failed: !is_there(pid) }
+}
+
+priv fn is_there(pid: u64) -> bool needs { std.sys.Process } { let there: Option<()> = try std.sys.Process.kill(pid, 0); there is .Some(_) }
+
+/// Answers what a tool says.
+priv fn Server.call(s: Server, name: str, given: std.json.Value, mut pages: Vec<Page>) -> Reply needs { Agent } fails { Problem, std.sys.IoError } {
+    match name {
+        "run" | "use" => s.played(name, given)?
+        "guide" => s.guide(word_in(given, "topic"))?
+        // Without the lines that say how to call it in a shell.
+        "steps" => { let r = s.flodd(s.home, ["run", "-h"])?; let lines = r.text.split("\n"); r.text = std.text.join(lines.slice(std.num.min(7, lines.len()), lines.len()), "\n"); r }
+        "api" => { let words = ["api"].to_vec(); words.append_cloned(texts_in(given, "words")?); s.flodd(s.home, words)? }
+        "create" => {
+            let folder = s.inside(s.base, word_in(given, "app"))?
+            std.sys.Fs.make_dir_all(folder)?
+            let words = ["create", "--name", word_in(given, "name"), "--description", word_in(given, "description")].to_vec()
+            let platforms = word_in(given, "platforms")
+            if !platforms.is_empty() { words.append_cloned(["--platforms", platforms]) }
+            s.flodd(folder, words)?
+        }
+        "files" => { let out: Vec<str> = []; list_files(s.app(given)?, "", mut out)?; Reply { text: short_of(std.text.join(out, "\n")) } }
+        "read" => {
+            let file = s.file(given)?
+            let text: str = command.read_text(file) ?? fail problem("${word_in(given, "file")} is not text")
+            let (lines, out): (Vec<str>, Vec<str>) = (text.split("\n"), [])
+            for n in 0..lines.len() { let number = "${n + 1}"; out.push("${" ".repeat(4 - std.num.min(4, number.len()))}$number ${lines[n]}") }
+            Reply { text: short_of(std.text.join(out, "\n")) }
+        }
+        "write" => {
+            let path = s.file(given)?
+            std.sys.Fs.make_dir_all(command.tools.folder_of(path))?
+            command.put(path, std.bytes.of_str(command.tools.text_in(given, "text")))?
+            Reply { text: "wrote ${word_in(given, "file")}" }
+        }
+        "edit" => s.edit(given)?
+        "test" => { let words = ["test"].to_vec(); words.append_cloned(texts_in(given, "names")?); s.flodd(s.app(given)?, words)? }
+        "build" => s.flodd(s.app(given)?, ["build", word_in(given, "kind")])?
+        "dev" => s.dev(given, mut pages)?
+        _ => s.flodd(s.app(given)?, ["check"])?
+    }
+}
+
+/// The answer to one line of a client, or nothing for a notification.
+priv fn Server.answer(s: Server, line: str, mut pages: Vec<Page>) -> str needs { Agent } {
+    let asked = command.tools.json_from(line) ?? std.json.Value.Null
+    let method = command.tools.text_in(asked, "method")
+    if method.is_empty() { return error_of("null", -32700, "a line is one request of JSON-RPC") }
+    let .Some(id) = command.tools.field(asked, "id") else { return "" }
+    let (id, params) = (command.tools.written(id), command.tools.field(asked, "params") ?? std.json.Value.Null)
+    let result = match method {
+        "initialize" => {
+            let wish = command.tools.text_in(params, "protocolVersion")
+            "{\"protocolVersion\": \"${if one_of(VERSIONS, wish) { wish } else { VERSIONS[0] }}\", \"capabilities\": {\"tools\": {}}, \"serverInfo\": {\"name\": \"flodd\", \"version\": \"1\"}, \"instructions\": ${command.tools.quoted(MCP_ABOUT.trim())}}"
+        }
+        "ping" => "{}"
+        "tools/list" => "{\"tools\": ${MCP_TOOLS.trim().replace("\n", " ")}}"
+        "tools/call" => {
+            let name = command.tools.text_in(params, "name")
+            let .Some(needs) = needs_of(name) else { return error_of(id, -32601, "no tool $name") }
+            let given = command.tools.field(params, "arguments") ?? std.json.Value.Null
+            let lacks = needs.filter { n => command.tools.field(given, n) is .None }
+            let r = if !lacks.is_empty() { Reply { text: "$name needs ${std.text.join(lacks, ", ")}", failed: true } } else {
+                try { s.call(name, given, mut pages)? } catch { Problem { why, .. } => Reply { text: why, failed: true }, std.sys.IoError { path, kind, .. } => Reply { text: io_words(path, kind), failed: true } }
+            }
+            let content = ["{\"type\": \"text\", \"text\": ${command.tools.quoted(r.text)}}"].to_vec()
+            for p in r.pictures { content.push("{\"type\": \"image\", \"data\": \"${command.tools.b64(p)}\", \"mimeType\": \"image/png\"}") }
+            "{\"content\": [${std.text.join(content, ", ")}], \"isError\": ${r.failed}}"
+        }
+        _ => return error_of(id, -32601, "no method $method")
+    }
+    "{\"jsonrpc\": \"2.0\", \"id\": $id, \"result\": $result}"
+}
+
+priv fn error_of(id: str, code: i64, why: str) -> str { "{\"jsonrpc\": \"2.0\", \"id\": $id, \"error\": {\"code\": $code, \"message\": ${command.tools.quoted(why)}}}" }
+
+/// The fields that a tool cannot do without, or nothing when there is no such tool.
+priv fn needs_of(name: str) -> Option<Vec<str>> {
+    if command.tools.json_from(MCP_TOOLS) is .Some(.List { items }) {
+        for i in 0..items.len() {
+            if command.tools.text_in(items[i], "name") != name { continue }
+            let schema = command.tools.field(items[i], "inputSchema") ?? std.json.Value.Null
+            return .Some(texts_in(schema, "required") ?? [])
+        }
+    }
+    .None
+}
+
+/// Serves until the client closes its end. Answers the exit code.
+fn mcp(args: Vec<str>) -> u8 needs { Agent } fails { std.sys.IoError } {
+    if args.contains("-h") || args.contains("--help") { print(MCP_USAGE.trim()); return 0 }
+    let s = Server { base: std.sys.Fs.resolve(here(args.get_cloned(0) ?? "."))?, home: std.sys.Fs.resolve(".")? }
+    let (pages, typed): (Vec<Page>, std.bytes.Bytes) = ([], std.bytes.Bytes.new())
+    while next_line(mut typed)? is .Some(line) {
+        if line.trim().is_empty() { continue }
+        let said = s.answer(line, mut pages)
+        if !said.is_empty() { print(said) }
+    }
+    // 15 asks it to end.
+    for p in pages { std.sys.Process.kill(p.pid, 15) ?? () }
+    0
+}
+
+/// The next line of the input, or nothing at its end.
+priv fn next_line(mut typed: std.bytes.Bytes) -> Option<str> needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let seen: u64 = 0
+    loop {
+        for i in seen..typed.len() {
+            if typed.view_of()[i] != '\n' { continue }
+            let line = lossy(typed.view_of()[0..i])
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(typed.view_of()[i + 1..typed.len()])
+            typed = rest
+            return .Some(line)
+        }
+        seen = typed.len()
+        if std.sys.Stdio.read_in(mut typed)? == 0 { return .None }
+    }
+}

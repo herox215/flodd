@@ -1,0 +1,101 @@
+/// Links a released app for the web smaller than Blood does by itself. It stands between Blood and wasm-ld: BLOOD_WASM_LD is a script that
+/// calls `flodd tool wasm platform/small ...`.
+///
+///     FLODD_WASM_LD    the wasm-ld to use, with llvm-link, llvm-dis and llvm-as beside it
+///     FLODD_SMALL      0 changes nothing, to find out whether an error comes from here
+///
+/// Blood hands over all of the app as LLVM bitcode, and here goes out of it what a released app cannot use:
+///
+/// - A trap stops the module at once, without a note about where it was. A build with DEV=1 has that.
+/// - The memory around each call of the page for arenas and traps, and what makes variables the ones of a thread.
+/// - What Blood repeats at each change of a Vec becomes a function, see patterns.blood.
+///
+/// Several results of a function still go through memory. Giving them as such would save 3 % more, but LLVM 18 then compiles some
+/// functions wrongly: compare.mjs in platform/small/tests found it in `tasks`.
+///
+/// As link.blood, it changes only the runtime it was written for.
+namespace command.small
+
+/// As in link.blood, for Blood 0.0.26: `flodd tool known FILE.ll` prints it.
+priv const KNOWN_WASM: str = "08c7f70af45a9154"
+/// As FLAGS of link.blood. LLVM keeps the ways through a loop simple, because the browser compiles the module once more.
+priv const WASM_FLAGS: [str; 6] = ["-memssa-check-limit=2000", "-inline-threshold=-10", "-enable-merge-functions", "-disable-lsr", "-enable-load-pre=0", "-enable-pre=0"]
+
+fn shrink_wasm(text: str) -> str {
+    let out = std.text.with_capacity(text.len())
+    let (skipping, first) = (false, true)
+    for line in std.text.split_views(text, "\n") {
+        if skipping && line != "}" { continue }
+        skipping = false
+        if !first { out.push("\n") }
+        first = false
+        let new = line.clone().to_owned()
+        if line.starts_with("define") {
+            if define_of(line.clone().to_owned()) is .Some(d) {
+                if is_trap(d.name) || is_empty(d.name) {
+                    out.push(line)
+                    out.push(if is_trap(d.name) { "\n  call void @llvm.trap()\n  unreachable" } else { "\n  ret void" })
+                    skipping = true
+                    continue
+                }
+            }
+        }
+        if line.contains("thread_local") || line.contains("@llvm.threadlocal") { new = plain_variables(new) }
+        // Blood keeps a number of the call before in a way that lasts through a trap.
+        if line.contains(" volatile ") { new = new.replace("store volatile i64 %css_cur", "store i64 %css_cur").replace("load volatile i64, ptr %cs_save", "load i64, ptr %cs_save") }
+        out.push(new)
+    }
+    outline(out)
+}
+
+/// The folder with LLVM's programs for bitcode: beside the linker, or where Homebrew keeps them.
+priv fn tools_beside(linker: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    for folder in [command.tools.folder_of(linker), "/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin"] {
+        if std.sys.Fs.exists("$folder/llvm-link")? && std.sys.Fs.exists("$folder/llvm-dis")? && std.sys.Fs.exists("$folder/llvm-as")? { return .Some(folder.clone()) }
+    }
+    .None
+}
+
+/// Links the app. Answers why it could not.
+priv fn smaller(here: str, linker: str, args: Vec<str>) -> str needs { command.tools.System } fails { std.sys.IoError } {
+    let (listed, objects) = objects_in(args)?
+    for o in objects { if !is_bitcode(o)? { return "Blood gave no bitcode" } }
+    if objects.is_empty() { return "Blood gave no bitcode" }
+    let .Some(bin) = tools_beside(linker)? else { return "llvm-link, llvm-dis and llvm-as are not beside $linker" }
+    in_folder({ folder =>
+        let (whole, text, small) = ("$folder/whole.bc", "$folder/app.ll", "$folder/app.o")
+        let join = ["$bin/llvm-link"].to_vec()
+        join.append_cloned(objects)
+        join.append_cloned(["-o", whole.clone()])
+        if !went_well(join)? { return "llvm-link failed" }
+        if !went_well(["$bin/llvm-dis", whole, "-o", text.clone()])? { return "llvm-dis failed" }
+        let source = command.read_text(text)?
+        if fingerprint(source, heap_functions(command.read_text("$here/heap.c")?)) != KNOWN_WASM { return "this Blood has another runtime than $KNOWN_WASM" }
+        std.sys.Fs.write(text, std.bytes.of_str(shrink_wasm(source)))?
+        if !went_well(["$bin/llvm-as", text, "-o", small.clone()])? { return "llvm-as failed" }
+        let words: Vec<str> = [linker.clone(), small].to_vec()
+        for a in args { if a != listed && !a.starts_with("--rsp-quoting") { words.push(a.clone()) } }
+        for flag in WASM_FLAGS { words.push("--mllvm=$flag") }
+        if went_well(words)? { "" } else { "wasm-ld failed" }
+    })?
+}
+
+/// Runs a program and shows what it says.
+priv fn went_well(words: Vec<str>) -> bool needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let said = command.tools.ask(words)?
+    std.sys.Stdio.write_err_bytes(std.bytes.of_str(said.err))?
+    said.ok
+}
+
+/// Answers the exit code. `here` is the folder platform/small.
+fn wasm(here: str, args: Vec<str>) -> u8 needs { command.tools.System } fails { std.sys.IoError } {
+    let linker = command.tools.var("FLODD_WASM_LD")
+    if command.tools.var("FLODD_SMALL") != "0" {
+        let why = smaller(here, linker, args)?
+        if why.is_empty() { return 0 }
+        std.sys.Stdio.eprintln("platform/small: the app is larger than it could be, because $why.")
+    }
+    let words: Vec<str> = [linker]
+    words.append_cloned(args)
+    command.inherit(words, ".")?
+}

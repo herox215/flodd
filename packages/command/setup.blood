@@ -1,0 +1,100 @@
+/// `flodd setup`: finds what is missing on a computer and leads through getting it, one thing after the other. Nothing is installed
+/// without a yes, and the command that would run stands in the question. `build`, `dev` and `check` offer the same when they miss something.
+namespace command
+
+fn setup(words: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Tty } fails { Refused, std.sys.IoError } {
+    let person = is_person()
+    if person && has_color() { play_flood()? }
+    let typed = Typed { }
+    let here: Option<(Project, str)> = try find_project(std.sys.Fs.resolve(".")?)
+    let wanted: Vec<str> = if !words.is_empty() { chosen(std.text.join(words, ","))? } else if here is .Some((p, _)) { p.platforms.clone() } else { [] }
+    if person { while wanted.is_empty() { wanted = typed.platforms()? } }
+    if wanted.is_empty() { wanted = chosen(DEFAULTS)? }
+    report(wanted)?
+    if person { offer(wanted, true, mut typed)?; offer_path(mut typed)? }
+    let left = needed_for(wanted, true)?
+    if left.is_empty() { say("Everything is there. In a new folder, `flodd create` makes an app.")?; return 0 }
+    say("Still missing:\n  ${std.text.join(left.map { n => n.line() }, "\n  ")}\n`flodd setup` goes on from here.")?
+    1
+}
+
+/// A line for each platform.
+priv fn report(wanted: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    for platform in wanted {
+        let lacks = needed(platform, true, this_system())?
+        say("  ${mark(lacks.is_empty())} $platform  ${if lacks.is_empty() { "ready" } else { std.text.join(lacks.map { n => n.says.clone() }, " ") }}")?
+    }
+}
+
+priv fn mark(well: bool) -> str needs { std.sys.Env, std.sys.Stdio } {
+    let (sign, ink): (str, i32) = if well { ("✓", 114) } else { ("▲", 203) }
+    if is_person() && has_color() { "\x1b[38;5;${ink}m$sign\x1b[0m" } else { sign }
+}
+
+/// Goes through all that is missing for these platforms. What a person skips stays missing.
+fn offer(wanted: Vec<str>, release: bool, mut typed: Typed) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    for n in needed_for(wanted, release)? {
+        // Something before it can have brought it along, as Android Studio does with Java.
+        if (n.command.is_empty() && n.how.is_empty()) || !needed_for(wanted, release)?.contains(n) { continue }
+        say("\n${n.says}")?
+        while n.get(mut typed)? {
+            if !needed_for(wanted, release)?.contains(n) { say("${mark(true)} Now it is there.")?; break }
+            if std.text.lower(typed.ask("It is not there yet. Press Enter to try again, or type s to skip it", "")?) == "s" { break }
+        }
+    }
+}
+
+/// One try to get it. False when the person does not want to.
+priv fn Need.get(n: Need, mut typed: Typed) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    let words = runnable(n.command)?
+    if !words.is_empty() {
+        if !typed.yes("Run `${std.text.join(words, " ")}` now?")? { return false }
+        let _ = inherit(words, ".")?
+        // Apple's installer goes on in a window of its own.
+        if words[0] == "xcode-select" { let _ = typed.ask("Press Enter when it is installed", "")? }
+        return true
+    }
+    let (how, link): (str, str) = if n.command.starts_with("brew ") { ("It comes with Homebrew, which is not here either.", "https://brew.sh") }
+        else if !n.command.is_empty() { ("There is no apt here. The package manager of this system has the same: ${n.command.replace("sudo apt install ", "")}", "") }
+        else { (n.how.clone(), n.link.clone()) }
+    say(how)?
+    if !link.is_empty() && typed.yes("Open $link now?")? { command.live.show_address(link)? }
+    std.text.lower(typed.ask("Press Enter when it is installed, or type s to skip it", "")?) != "s"
+}
+
+fn Typed.yes(mut t: Typed, question: str) -> bool needs { std.sys.Env, std.sys.Stdio } fails { Refused, std.sys.IoError } { std.text.lower(t.ask(question, "Y/n")?).starts_with("y") }
+
+/// The words of a command as they run here, or none when its installer is not there.
+priv fn runnable(line: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    if line.is_empty() { return [] }
+    let words = line.split(" ")
+    // A container often has no sudo, and needs none.
+    if words[0] == "sudo" && command.tools.which("sudo") is .None { words = words.slice(1, words.len()) }
+    let at: u64 = if words[0] == "sudo" { 1 } else { 0 }
+    if command.tools.which(words[at]) is .Some(_) { return words }
+    // Homebrew that was just installed is not on the path of this terminal yet.
+    if words[at] == "brew" { for path in ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"] { if std.sys.Fs.exists(path)? { words[0] = path.clone(); return words } } }
+    []
+}
+
+/// Offers to make `flodd` a command of every new terminal.
+priv fn offer_path(mut typed: Typed) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    if command.tools.which("flodd") is .Some(_) { return }
+    let home = flodd_home()?
+    let shell = command.tools.name_of(command.tools.var("SHELL"))
+    let line = "export PATH=\"$home:$$PATH\""
+    let file = match shell { "zsh" => ".zshrc", "bash" => ".bashrc", _ => "" }
+    if file.is_empty() || std.bytes.of_str(home).any({ b => b == '"' || b == '$' || b == '`' || b == '\\' }) {
+        say("\nTo call `flodd` from everywhere, put $home on the path of your shell.")?
+        return
+    }
+    let path = "${command.tools.var("HOME")}/$file"
+    let old = if std.sys.Fs.exists(path)? { read_text(path)? } else { "" }
+    if old.contains(line) { say("\nA new terminal knows the command `flodd`.")?; return }
+    say("\nThis terminal does not know the command `flodd` yet.")?
+    if !typed.yes("Add `$line` to ~/$file?")? { return }
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer { let _ = try std.sys.Fs.close(move fd) }
+    std.sys.Fs.write_all(fd, std.bytes.of_str("${if old.is_empty() || old.ends_with("\n") { "" } else { "\n" }}$line\n"))?
+    say("${mark(true)} A new terminal knows it now.")?
+}

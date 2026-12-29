@@ -1,0 +1,73 @@
+/// Calls into libraries that are loaded while this runs: an app that was built as one, and SQLite.
+namespace command.agent
+
+/// Something the caller did or the app did, in words for them. `missing` is set when something is not on the screen: in a running app it can
+/// still come.
+@derive(Eq)
+pub struct Problem { why: str, missing: bool = false }
+
+pub extern service Linker {
+    fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    fn dlsym(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    fn dlerror() -> Option<std.ffi.CStr> = "dlerror"
+    fn copy(@ptr mut to: [u8], from: u64, len: std.ffi.CSize) -> u64 = "memcpy"
+    fn length(text: u64) -> std.ffi.CSize = "strlen"
+}
+
+/// The calls of platform/flodd_core.h and platform/database/database.h by what they take. `f` is where the function is.
+pub extern service Calls {
+    @indirect fn open(f: u64, w: f32, h: f32, scale: f32, fonts: [u8]) -> u64
+    @indirect fn plain(f: u64, app: u64) -> u32
+    @indirect fn wide(f: u64, app: u64) -> u64
+    @indirect fn give(f: u64, app: u64, text: [u8]) -> u32
+    @indirect fn give_two(f: u64, app: u64, name: [u8], bytes: [u8]) -> u32
+    @indirect fn event(f: u64, app: u64, kind: u32, id: u32, a: f32, b: f32, c: f32, now: f64) -> u32
+    @indirect fn action(f: u64, app: u64, id: u64, kind: u32, value: f32) -> u32
+    @indirect fn frame(f: u64, app: u64, now: f64, mut pixels: [u32], mut damage: [i32]) -> u32
+    @indirect fn take(f: u64, app: u64, mut out: [u8]) -> u64
+    @indirect fn take_one(f: u64, app: u64, one: u32, mut out: [u8]) -> u64
+    @indirect fn answer(f: u64, app: u64, id: u32, code: u32, head: [u8], body: [u8]) -> u32
+    @indirect fn semantics(f: u64, app: u64, mut words: [u32], mut text: [u8], mut info: [u32]) -> u32
+    @indirect fn pixels(f: u64, app: u64, id: u32, pixels: [u32]) -> u32
+    @indirect fn decode(f: u64, file: [u8], level: u32, mut out: [u32]) -> u32
+    @indirect fn code(f: u64) -> i32
+    @indirect fn text(f: u64) -> u64
+    @indirect fn database(f: u64, @ptr mut db: [u64], @ptr path: [u8], @ptr steps: [u8], steps_len: u64, change: u8, count: u32, @ptr body: [u8], body_len: u64,
+        @ptr mut answer: [u64], @ptr mut len: [u64], @ptr mut why: [u64]) -> u32
+}
+
+/// What the commands for agents need of the computer.
+pub bundle Agent = { command.live.Outside, Linker, Calls }
+
+/// A loaded library, and where its functions are.
+pub struct Library { handle: u64, priv found: Map<str, u64> = Map.new() }
+
+/// None with the first one that is there.
+fn load(paths: Vec<str>) -> Library needs { Linker } fails { Problem } {
+    let why = ""
+    for path in paths {
+        let handle = provide { std.mem.Arena } { Linker.dlopen(std.ffi.CStr.from_str(path) ?? c"", 2) }
+        if handle != 0 { return Library { handle } }
+        if Linker.dlerror() is .Some(said) { why = said.to_str() ?? "" }
+    }
+    fail Problem { why }
+}
+
+/// Where a function is, or 0.
+fn Library.at(mut l: Library, name: str) -> u64 needs { Linker } {
+    if l.found.get_cloned(name) is .Some(at) { return at }
+    let at = provide { std.mem.Arena } { Linker.dlsym(l.handle, std.ffi.CStr.from_str(name) ?? c"") }
+    l.found.insert(name.clone(), at)
+    at
+}
+
+/// Bytes at an address that a library gave.
+fn bytes_at(address: u64, len: u64) -> Vec<u8> needs { Linker } {
+    if address == 0 || len == 0 { return [] }
+    let out: Vec<u8> = std.Vec.filled(len, 0u8)
+    let _ = Linker.copy(mut out, address, std.ffi.CSize.from_u64(len))
+    out
+}
+
+/// A text of C at an address.
+fn text_at(address: u64) -> str needs { Linker } { if address == 0 { "" } else { lossy(bytes_at(address, Linker.length(address).to_u64())) } }

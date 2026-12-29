@@ -1,0 +1,50 @@
+/// Makes the workspace of a terminal build, which platform/terminal/build.sh calls: a copy as overlay.blood makes it, in which the app has
+/// the terminal's `main` and its pictures, and everything lies on whole cells: `flodd tool terminal APP FOLDER`.
+namespace command.tools
+
+priv const HERE: str = "platform/terminal"
+
+/// With `reload` the app makes room for its next version, see packages/console/changes.blood.
+fn terminal(app: str, folder: str, reload: bool) needs { std.sys.Fs, std.sys.Process } fails { command.Refused, std.sys.IoError } {
+    let c = gather(app, if reload { ["$HERE/dev/embed_terminal.blood", "platform/dev/embed_dev.blood"] } else { ["$HERE/embed_terminal.blood"] })?
+    let own = package(app)?
+    // A cell in the points that apps count in.
+    c.swap("packages/flodd/cells.blood", "pub const CELL_W: f32 = 0.0", "pub const CELL_W: f32 = 8.0")?
+    c.swap("packages/flodd/cells.blood", "pub const CELL_H: f32 = 0.0", "pub const CELL_H: f32 = 16.0")?
+    let manifest = "$own/package.blood"
+    let needs = "Dep { name: \"flodd\" }"
+    c.swap(manifest, needs, "$needs\n        Dep { name: \"console\", caps: [.Env, .Fs, .Net], allow_ffi: true }\n        Dep { name: \"terminal\", source: .Blood, caps: [.Env], allow_ffi: true }")?
+    // Only a package's entry may call what it exports.
+    let lines = std.text.join(c.text(manifest)?.split("\n").filter { line => !line.starts_with("    entry: ") }, "\n")
+    c.files.insert(manifest, replace_first(lines, "    deps: [", "    entry: \"$app.terminal.main\"\n    deps: ["))
+    let main = "$own/embed_terminal.blood"
+    c.files.insert(main.clone(), c.text(main)?.replace("APP", app))
+    if has_database(app)? {
+        add_databases(mut c)?
+        c.swap(main, "console.Databases.None", "console.Databases.System, console.Sqlite")?
+    }
+    let pictures = pictures_of(app)?
+    let calls = ""
+    for path in pictures { calls.push("    let _ = host.picture(\"${name_of(path)}\", ${literal(std.sys.Fs.read(path)?)}, $app.PARTS)\n") }
+    c.swap(main, "    PICTURES\n", if calls.is_empty() { "    \n" } else { calls })?
+    c.files.insert(main.clone(), c.text(main)?.replace("NAMES", std.text.join(pictures.map { path => "\"${name_of(path)}\"" }, ", ")))
+    c.lay(folder)?
+}
+
+priv fn literal(bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(bytes.len() * 4 + 3)
+    out.push_str("b\"")
+    for b in bytes { out.push_str("\\x"); out.push_hex(b.to_u64(), 2, .Lower) }
+    out.push_str("\"")
+    out.to_str() ?? ""
+}
+
+/// Gives the terminal's host the SQLite of the system.
+priv fn add_databases(mut c: Copy) needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    c.files.insert("packages/console/sqlite.blood", command.read_text("$HERE/database.blood")?)
+    for part in ["database.c", "database.h", "worker.c", "worker.h"] { c.files.insert("packages/console/sqlite/$part", command.read_text("platform/database/$part")?) }
+    c.swap("packages/console/package.blood", "    deps: [", """
+    ffi: Ffi { symbols: ["flodd_worker_*"], common: Link { c_sources: ["sqlite/database.c", "sqlite/worker.c"], libs: ["sqlite3"], ld_flags: ["-pthread"] } }
+    deps: [
+""".trim_end())?
+}

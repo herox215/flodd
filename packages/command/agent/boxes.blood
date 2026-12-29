@@ -1,0 +1,219 @@
+/// The boxes that make up the screen, and why each has its size and place. An app tells them with `App.inspect` of
+/// packages/flodd/inspect.blood, which only development builds contain. What looks wrong with them is in flaws.blood.
+namespace command.agent
+
+/// flodd.UNBOUNDED, which a float rounds.
+priv const NO_END: f64 = 1e29
+/// Less than this is rounding.
+const SLACK: f64 = 0.6
+
+/// `Seen` of inspect.blood. Colours are `0xrrggbbaa`.
+@derive(std.Json)
+priv struct Seen {
+    id: str, parent: i64, kind: str, source: u64, rect: Vec<f64>, clip: Vec<f64>, w: str, h: str, pad: Vec<f64>, gap: f64, main: str, cross: str, grow: f64, bg: u32, radius: f64,
+    border: f64, border_color: u32, offered: Vec<f64>, scroll: f64, content: f64, alpha: f64, inert: bool, label: str, test_id: str, text: str, size: f64, color: u32, bold: bool,
+    wrap: bool, most: u32, lines: Vec<u64>
+}
+
+/// One node of the tree. `up` is the place of its parent in the list, and `below` those of its children.
+pub struct Box {
+    id: u64
+    up: Option<u64>
+    below: Vec<u64>
+    kind: str
+    source: u64
+    x: f64
+    y: f64
+    wide: f64
+    high: f64
+    clip: Vec<f64>
+    w: Dim
+    h: Dim
+    seen: Seen
+}
+
+/// What an app wrote as a size: `Px`, `Least`, `Fill` or `Hug`, with its number.
+pub struct Dim { kind: str, value: f64 }
+
+/// `Dim.Px { 0: 40.0 }`, as Blood shows it.
+priv fn dim_of(text: str) -> Dim {
+    let said = text.replace("Dim.", "")
+    let .Some(at) = command.tools.find(said, " {", 0) else { return Dim { kind: said, value: 0.0 } }
+    let number = said[at + 2..said.len()].clone().replace("}", "").split(":")
+    Dim { kind: said[0..at].clone(), value: f64_of(number[number.len() - 1].trim()) ?? 0.0 }
+}
+
+/// All boxes from the back to the front.
+fn App.boxes(mut a: App) -> Vec<Box> needs { Agent } fails { Problem, std.sys.IoError } {
+    let all: Vec<Seen> = std.json.decode_bytes<Vec<Seen>>(a.boxes_text()?) ?? fail problem("the app described its boxes in a way that this version of flodd does not know")
+    let out: Vec<Box> = []
+    for s in all {
+        let up: Option<u64> = if s.parent >= 0 { .Some(s.parent.to_u64()) } else { .None }
+        if up is .Some(u) { out[u].below.push(out.len()) }
+        let seen = s.clone()
+        seen.main = method_of(s.main)
+        seen.cross = method_of(s.cross)
+        out.push(Box {
+            id: s.id.parse_u64() ?? 0, up, below: [], kind: method_of(s.kind), source: s.source, x: s.rect[0], y: s.rect[1], wide: s.rect[2], high: s.rect[3], clip: s.clip.clone(),
+            w: dim_of(s.w), h: dim_of(s.h), seen,
+        })
+    }
+    out
+}
+
+fn Box.in_sight(b: Box) -> bool { b.clip[2] > 1.0 && b.clip[3] > 1.0 }
+
+/// What it is called, its label or its text.
+fn Box.said(b: Box) -> str { if b.seen.label.is_empty() { b.seen.text.clone() } else { b.seen.label.clone() } }
+
+/// Everything in a box, from the back to the front.
+fn all_below(all: Vec<Box>, at: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for child in all[at].below {
+        out.push(child)
+        out.append_move(all_below(all, child))
+    }
+    out
+}
+
+/// What a box lies in, from the inside to the window.
+fn all_above(all: Vec<Box>, at: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let next = all[at].up
+    while next is .Some(up) {
+        out.push(up)
+        next = all[up].up
+    }
+    out
+}
+
+/// A size as people write it.
+fn px(n: f64) -> str {
+    let short = whole(n)
+    if std.f64.abs(n - (f64_of(short) ?? n)) < 0.05 { short } else { std.text.fmt_f64_fixed_ties_even(n, 1) }
+}
+
+/// Finds the line of the app that made a box.
+pub struct Lines { files: Vec<str> }
+
+fn lines_of(app: str) -> Lines needs { std.sys.Fs } fails { Problem, std.sys.IoError } { Lines { files: own_sources(app)? } }
+
+fn Lines.at(l: Lines, b: Box) -> str {
+    let line = b.source % command.tools.LINES
+    if line == 0 { "" } else { "${l.files[b.source / command.tools.LINES]}:$line" }
+}
+
+/// What a person would call the box.
+fn shown(all: Vec<Box>, at: u64) -> str {
+    let b = all[at]
+    if !b.seen.test_id.is_empty() { return "#${b.seen.test_id}" }
+    let name = b.said()
+    if name.is_empty() { for i in all_below(all, at) { if name.is_empty() { name = all[i].said() } } }
+    if name.is_empty() { "" } else { "\"${(if name.char_count() < 60 { name } else { "${first_letters(name, 57)}.." }).replace("\n", " ")}\"" }
+}
+
+/// `button "Add one", 80x40 at 20,30, examples/hello/app.blood:12`
+priv fn title(all: Vec<Box>, at: u64, lines: Lines) -> str {
+    let b = all[at]
+    let line = lines.at(b)
+    "${"${b.kind.lower()} ${shown(all, at)}".trim_end()}, ${px(b.wide)}x${px(b.high)} at ${px(b.x)},${px(b.y)}${if line.is_empty() { "" } else { ", $line" }}"
+}
+
+/// The share of free space that a child of a row (`across`) or column takes, as `weight` of layout.blood says.
+priv fn weight(b: Box, across: bool) -> f64 { if b.seen.grow != 0.0 { b.seen.grow } else { if (if across { b.w } else { b.h }).kind == "Fill" { 1.0 } else { 0.0 } } }
+
+/// Why a box is as wide (`across`) or as high as it is, in one sentence.
+priv fn side(all: Vec<Box>, at: u64, across: bool, lines: Lines) -> str {
+    let b = all[at]
+    let (word, size) = if across { ("w", b.wide) } else { ("h", b.high) }
+    let pad = if across { b.seen.pad[0] + b.seen.pad[2] } else { b.seen.pad[1] + b.seen.pad[3] }
+    let dim = if across { b.w } else { b.h }
+    let (kind, value) = (dim.kind.clone(), dim.value)
+    let (least, most) = if across { (b.seen.offered[0], b.seen.offered[1]) } else { (b.seen.offered[2], b.seen.offered[3]) }
+    let .Some(over) = b.up else { return "it fills the window" }
+    let up = all[over]
+    let along = (up.kind == "Row" && across) || ((up.kind == "Column" || up.kind == "Scroll") && !across)
+    let (row, grow) = (up.kind.lower(), b.seen.grow)
+    if kind == "Px" && std.f64.abs(size - value) < SLACK { return "`$word: .Px(${px(value)})`" }
+    let share = if along { weight(b, across) } else { 0.0 }
+    if share != 0.0 && most < NO_END && least > most - SLACK {
+        let sum = 0.0
+        for c in up.below { sum += weight(all[c], across) }
+        let part = if sum == share { "all" } else { "${px(share)} of ${px(sum)} shares" }
+        let through = if grow != 0.0 { "grow: ${px(grow)}" } else { "$word: .Fill" }
+        return "it takes $part of what the other children of the $row leave free, through `$through`${if grow != 0.0 && (kind == "Px" || kind == "Least") { ". `$word: .$kind` does not count then" } else { "" }}"
+    }
+    if least > 0.0 && std.f64.abs(size - least) < SLACK && least > most - SLACK && kind != "Fill" {
+        let who = if up.seen.cross == "Stretch" && !along { "`cross: .Stretch` of the $row" } else { "its $row" }
+        return "$who makes it ${px(least)}${if kind == "Px" { ", although it says `$word: .Px(${px(value)})`" } else { "" }}"
+    }
+    if kind == "Px" { return "it wants `$word: .Px(${px(value)})`, but its $row has only ${px(most)} left" }
+    let inside = if b.kind == "Text" { "its text" } else { "its content" }
+    if kind == "Fill" && most < NO_END { return "`$word: .Fill` takes the ${px(most)} that its $row offers" }
+    if kind == "Least" && std.f64.abs(size - value) < SLACK { return "`$word: .Least(${px(value)})`, and $inside needs no more" }
+    let why = "$inside needs ${px(std.f64.max(size - pad, 0.0))}${if pad != 0.0 { ", and ${px(pad)} are padding" } else { "" }}"
+    if kind == "Fill" || (grow != 0.0 && along) {
+        let ends = ""
+        let found = false
+        for i in all_above(all, at) { if !found && all[i].kind == (if across { "Side" } else { "Scroll" }) { found = true; ends = lines.at(all[i]) } }
+        let said = if kind == "Fill" { "`$word: .Fill`" } else { "`grow: ${px(grow)}`" }
+        return "$why. $said does nothing here, because ${if found { "the scroll around it" } else { "its $row" }} has no end in this direction${if ends.is_empty() { "" } else { " ($ends)" }}"
+    }
+    if across && b.kind == "Text" && b.wraps() { return "its text wraps, because its $row offers no more than ${px(most)}" }
+    if most < NO_END && size > most - SLACK { return "$why; its $row offers no more than ${px(most)}" }
+    why
+}
+
+/// Whether a line on the screen is not a whole line of the text.
+priv fn Box.wraps(b: Box) -> bool {
+    let whole = b.seen.text.split("\n")
+    for i in 0..std.num.min(b.seen.lines.len() / 2, whole.len()) { if b.seen.lines[i * 2 + 1] - b.seen.lines[i * 2] != whole[i].len() { return true } }
+    false
+}
+
+/// Why it lies where it lies in its parent, in one sentence.
+priv fn place(all: Vec<Box>, at: u64) -> str {
+    let .Some(over) = all[at].up else { return "" }
+    let up = all[over]
+    if !one_of(["Row", "Column", "Scroll", "Stack"], up.kind) { return "" }
+    let across = up.kind == "Row"
+    let nth: u64 = 0
+    for i in 0..up.below.len() { if up.below[i] == at { nth = i } }
+    let said: Vec<str> = ["it is ${if nth == 0 { "the first" } else { "number ${nth + 1} of ${up.below.len()}" }} in its ${up.kind.lower()}${if up.seen.gap != 0.0 && nth > 0 && up.kind != "Stack" { " with `gap: ${px(up.seen.gap)}`" } else { "" }}"]
+    if up.seen.main != "Start" { said.push("`main: .${up.seen.main}`") }
+    if up.seen.cross != "Start" && up.seen.cross != "Stretch" { said.push("`cross: .${up.seen.cross}` (${if across || up.kind == "Stack" { "height" } else { "width" }})") }
+    if up.seen.pad[0] != 0.0 || up.seen.pad[1] != 0.0 { said.push("padding ${px(up.seen.pad[0])},${px(up.seen.pad[1])}") }
+    std.text.join(said, ", ")
+}
+
+/// The box of an item of the screen and all it lies in, each with the reason for its size.
+fn App.why(mut a: App, item: Item) -> str needs { Agent } fails { Problem, std.sys.IoError } {
+    let (all, lines) = (a.boxes()?, lines_of(a.name)?)
+    let at = all.len()
+    for i in 0..all.len() { if at == all.len() && all[i].id == item.id { at = i } }
+    if at == all.len() { fail problem("its box is not drawn") }
+    let out: Vec<str> = [title(all, at, lines), "  wide: ${side(all, at, true, lines)}", "  high: ${side(all, at, false, lines)}"]
+    let where = place(all, at)
+    if !where.is_empty() { out.push("  place: $where") }
+    let b = all[at]
+    if b.kind == "Text" {
+        let n = b.seen.lines.len() / 2
+        let on = if background(all, at) is .Some(behind) { " on #${hex_of(behind)}, contrast ${std.text.fmt_f64_fixed_ties_even(contrast(over(b.seen.color, behind), behind), 1)}" } else { "" }
+        out.push("  text: size ${px(b.seen.size)}${if b.seen.bold { " bold" } else { "" }}, $n line${if n == 1 { "" } else { "s" }}, #${color_text(b.seen.color)}$on")
+    }
+    out.push("lies in")
+    for i in all_above(all, at) {
+        let up = all[i]
+        let style: Vec<str> = []
+        if up.seen.main != "Start" { style.push("main: .${up.seen.main}") }
+        if up.seen.cross != "Start" { style.push("cross: .${up.seen.cross}") }
+        if up.seen.gap != 0.0 { style.push("gap: ${px(up.seen.gap)}") }
+        if up.seen.pad.any({ p => p != 0.0 }) { style.push("pad: ${std.text.join(up.seen.pad.map { p => px(p) }, ",")}") }
+        out.push("  ${title(all, i, lines)}${if style.is_empty() { "" } else { " [${std.text.join(style, "; ")}]" }}")
+        if !((up.kind == "Stack" || up.kind == "Layer") && up.up is .None) {
+            out.push("    wide: ${side(all, i, true, lines)}")
+            out.push("    high: ${side(all, i, false, lines)}")
+        }
+    }
+    std.text.join(out, "\n")
+}

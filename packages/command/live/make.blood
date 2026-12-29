@@ -1,0 +1,109 @@
+/// Builds the next version of an app that `flodd dev` shows: `flodd tool make APP KIND SOURCE [send]`. It runs beside `flodd dev`, which
+/// goes on answering the browser meanwhile. SOURCE is `-` in the workspace of Flodd itself.
+namespace command.live
+
+const EMBED: str = "platform/dev/embed_dev.blood"
+
+fn make(app: str, kind: str, source: str, send: bool) needs { command.tools.System } fails { command.Refused, std.sys.IoError } {
+    let files = Files { app: app.clone(), source: if source == "-" { "" } else { source.clone() } }
+    let start = now()
+    try {
+        files.bring()?
+        let out = folder_for(app, kind)
+        std.sys.Fs.make_dir_all(out)?
+        match kind {
+            "web" => { compile(app, out, "$out/app.wasm", ["--target", "wasm32-unknown-unknown"])?; page(files, out)? }
+            "android" => {
+                compile(app, out, "$out/core.so", ["--target", "android-arm64"])?
+                if send { push(app, "$out/core.so", start)? }
+            }
+            "terminal" => {
+                command.tools.terminal(app, "$out/app", true)?
+                blood("$out/app", ["$app.terminal.main", "--dev", "-o", "${std.sys.Fs.resolve(out)?}/new"])?
+                std.sys.Fs.rename("$out/new", "$out/news/next")?
+            }
+            _ => {
+                compile(app, out, "$out/core.so", [])?
+                let old = command.tools.listed("$out/news", ".so")?
+                std.sys.Fs.rename("$out/core.so", "$out/news/core-${wall()}.so")?
+                for path in old { std.sys.Fs.remove(path)? }
+            }
+        }
+    } catch {
+        command.Refused { why, .. } => fail command.tools.refuse(files.own(why))
+        _ => ?
+    }
+}
+
+/// Builds in a copy of the workspace, in which paths are as in the workspace itself.
+priv fn blood(work: str, words: Vec<str>) needs { std.sys.Process } fails { command.Refused, std.sys.IoError } {
+    let all = ["blood", "build"].to_vec()
+    all.append_cloned(words)
+    let _ = command.tools.must(all, cwd: work.clone(), env: ["NO_COLOR=1"])?
+}
+
+/// Builds the app with the calls for hot reload.
+priv fn compile(app: str, out: str, target: str, options: Vec<str>) needs { command.tools.System } fails { command.Refused, std.sys.IoError } {
+    let words = [app.clone(), "--dev", "--emit", "cdylib"].to_vec()
+    words.append_cloned(options)
+    words.append_cloned(["-o", "${std.sys.Fs.resolve(out)?}/${command.tools.name_of(target)}"])
+    // With the line of the app that made each box, for `flodd use`. What the compiler says is about the sources as they are.
+    let numbered = command.tools.gather(app, [EMBED])?
+    command.tools.number_blocks(app, mut numbered)?
+    numbered.lay("$out/app")?
+    let done: Option<()> = try blood("$out/app", words)
+    if done is .Some(_) { return }
+    command.tools.overlay(app, "$out/app", [EMBED])?
+    blood("$out/app", words)?
+}
+
+/// Puts the page together, or only gives it the new module when nothing else of it has changed.
+priv fn page(files: Files, out: str) needs { command.tools.System } fails { command.Refused, std.sys.IoError } {
+    let app = files.app.clone()
+    let (module, site, mark) = ("$out/app.wasm", "$out/site", "$out/made")
+    let pictures: Vec<str> = []
+    for path in command.tools.listed("examples/$app", ".blood")? {
+        for part in command.read_text(path)?.split("\"") { if (part.ends_with(".png") || part.ends_with(".jpg")) && !pictures.contains(part) { pictures.push(part.clone()) } }
+    }
+    pictures.sort()
+    let made = "${files.stamps(PAGE.to_vec().filter { k => k != ".blood" })?} ${std.text.join(pictures, " ")}"
+    if std.sys.Fs.exists(mark)? && command.read_text(mark)? == made {
+        let bytes = std.sys.Fs.read(module)?
+        let old = command.tools.listed(site, ".wasm")?.filter { path => command.tools.name_of(path).starts_with("$app.") }
+        if old.len() == 1 {
+            let (name, new) = (command.tools.name_of(old[0]), "$app.${command.tools.cut(command.tools.sha256(bytes), 0, 10)}.wasm")
+            std.sys.Fs.remove(old[0])?
+            command.put("$site/$new", bytes)?
+            let index = command.read_text("$site/index.html")?
+            command.put("$site/index.html", std.bytes.of_str(index.replace(name, new)))?
+            return
+        }
+    }
+    drop_file(mark)?
+    command.tools.site(app, module, "$site/", "")?
+    command.put(mark, std.bytes.of_str(made))?
+}
+
+/// Gives a phone the new version.
+priv fn push(app: str, core: str, start: u64) needs { command.tools.System } fails { command.Refused, std.sys.IoError } {
+    let built = now()
+    adb(["push", core.clone(), "/data/local/tmp/flodd-core.so"])?
+    // Read-only, because newer Android versions load no library that the app could still change. Renamed when it is complete. The running
+    // core stays loaded without its file.
+    let steps = "cd code_cache/flodd && cp /data/local/tmp/flodd-core.so part && chmod 500 part && rm -f core-*.so && mv part core-${wall()}.so"
+    adb(["shell", "run-as ${package_of(app)?} sh -c '$steps'"])?
+    command.say("built in ${built - start} ms, sent in ${now() - built} ms")?
+}
+
+fn adb(words: Vec<str>) needs { std.sys.Process } fails { command.Refused, std.sys.IoError } {
+    let all = ["adb"].to_vec()
+    all.append_cloned(words)
+    let said = command.tools.ask(all)?
+    if !said.ok { fail command.tools.refuse("adb ${words[0]}: ${"${said.out}${said.err}".trim()}") }
+}
+
+/// What the development build is called on a phone.
+fn package_of(app: str) -> str needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let id = if command.tools.about(app)? is .Some(a) { a.id } else { "" }
+    "${if id.is_empty() { "dev.flodd.$app" } else { id }}.dev"
+}

@@ -34,11 +34,11 @@ fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) { match m { .Start => 
 
 ## Start
 
-You need Python 3, lld and Blood 0.0.26, which `tools/install/install.sh` in [Blood's repository](https://github.com/anomalyco/blood) installs.
-Then, in this folder:
+You need Blood 0.0.26, clang and lld. `flodd setup` finds what is missing and offers to install it, also for Android. In this folder:
 
 ```sh
 export PATH="$PWD:$PATH"
+flodd setup           # once, leads through everything that is missing
 mkdir ../my_app && cd ../my_app
 flodd create          # asks for the name and the platforms
 flodd dev             # opens the app and shows every change that you save

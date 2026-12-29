@@ -1,0 +1,22 @@
+namespace command.live
+
+priv const SAID: str = "List of devices attached\nemulator-5554          device product:sdk model:sdk_phone transport_id:1\nR58M  device usb:1-1 model:SM_G991B transport_id:2\nX1  unauthorized usb:1-2\n"
+
+test "of several phones a person chooses one" {
+    let all = phones_in(SAID, { _serial => "Pixel 8" })
+    assert all.ready.map { p => p.serial.clone() } == ["emulator-5554", "R58M"]
+    assert all.ready[0].name.contains("Pixel 8") && all.others.len() == 1 && all.others[0].serial == "X1"
+    assert choice(all, "")? is .None
+    assert choice(all, "R58M")? is .Some(p) && p.serial == "R58M"
+    assert (try choice(all, "nothing")).is_err()
+}
+
+test "a single phone needs no choice, and none is an error" {
+    let one = Phones { ready: [Phone { serial: "a", name: "A" }] }
+    assert choice(one, "")? is .Some(p) && p.serial == "a"
+    assert (try choice(Phones { }, "")).is_err()
+}
+
+test "an address means the file that a browser asks for" {
+    assert decoded("/a%20b.txt") == "/a b.txt" && decoded("/%C3%A4") == "/ä" && decoded("/100%") == "/100%"
+}

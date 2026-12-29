@@ -1,0 +1,30 @@
+/// `flodd agent follow APP`: the jobs of `flodd check` for `flodd dev`, which runs this beside itself after a change and shows how far it
+/// is. Each line on its output is one thing that happened, see `command.live.Watch`:
+///
+///     names compiler TAB lint TAB tests
+///     start 1
+///     end 1 {"lines":[],"note":""}
+///
+/// The size of an app is left to `flodd check`, because finding it out takes longer than all the rest.
+namespace command.agent
+
+fn follow(app: str) -> u8 needs { Agent } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(OUT)?
+    let args = [app.clone()].to_vec()
+    let jobs = jobs_for(args, args, has_chosen_parts()?)
+    print("names ${std.text.join(jobs.map { j => name_of_job(j) }, "\t")}")
+    let commands: Vec<std.sys.Command> = []
+    for j in jobs { let words = ["job"].to_vec(); words.append_cloned(j); commands.push(again(words)?) }
+    let started = std.num.min(AT_ONCE, jobs.len())
+    for n in 0..started { print("start $n") }
+    let (outputs, progress): (Vec<std.sys.Output>, std.sys.BatchProgress) = ([], std.sys.batch_progress())
+    let trouble = std.sys.run_batch_each(commands, AT_ONCE, mut outputs, mut progress) { p, o =>
+        let n = p.last_index
+        let r = if went_well(o) { o.stdout.trim() } else { std.json.encode(Result { lines: ["flodd agent ${std.text.join(jobs[n], " ")} ended: ${end_of(o)}"] }) }
+        print("end $n $r")
+        if started < jobs.len() { print("start $started"); started += 1 }
+        true
+    }
+    if trouble is .Some(e) { fail e }
+    0
+}

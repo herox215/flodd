@@ -1,0 +1,235 @@
+/// Small regular expressions, for tools that read code and names: `. [..] \w \d \s \S \b ^ $ | ( ) (?: ) * + ? {m,n}`, and a `?` behind a
+/// repeat for as little as possible. It goes back when it is stuck, and gives up on a text that needs too long.
+namespace command.agent
+
+pub struct Pattern { priv ops: Vec<Op>, priv sets: Vec<[u64; 4]>, priv groups: u64 }
+
+/// Jumps count from the op itself. `Or` tries `a` first and then `b`.
+@derive(Copy)
+priv enum Op { One { set: u64 }, Or { a: i64, b: i64 }, Go { by: i64 }, Save { slot: u64 }, Edge, Start, End }
+
+/// Where a pattern fits, and each of its groups. A group that took no part is empty.
+pub struct Found { from: u64, to: u64, groups: Vec<str> }
+
+/// A pattern of this program. One that is written wrongly fits nothing.
+fn pattern(text: str) -> Pattern {
+    let r = Reader { text: text.clone(), sets: [], groups: 0 }
+    let ops = r.either()
+    Pattern { ops, sets: r.sets, groups: r.groups }
+}
+
+priv struct Reader { text: str, at: u64 = 0, sets: Vec<[u64; 4]>, groups: u64 }
+
+priv fn Reader.next(r: Reader) -> u8 { if r.at < r.text.len() { r.text.byte(r.at) } else { 0 } }
+
+priv fn Reader.either(mut r: Reader) -> Vec<Op> {
+    let one: Vec<Op> = []
+    while r.at < r.text.len() && r.next() != ')' {
+        if r.next() == '|' {
+            r.at += 1
+            let other = r.either()
+            let out: Vec<Op> = [.Or { a: 1, b: one.len().to_i64() + 2 }]
+            out.append_cloned(one)
+            out.push(.Go { by: other.len().to_i64() + 1 })
+            out.append_cloned(other)
+            return out
+        }
+        one.append_cloned(r.repeated())
+    }
+    one
+}
+
+priv fn Reader.repeated(mut r: Reader) -> Vec<Op> {
+    let one = r.single()
+    let n = one.len().to_i64()
+    let (least, most): (u64, u64) = match r.next() {
+        '*' => (0, 0)
+        '+' => (1, 0)
+        '?' => (0, 1)
+        '{' if command.tools.find(r.text, "}", r.at) is .Some(_) => {
+            let end = r.text.find_from("}", r.at) ?? r.at
+            let said = r.text[r.at + 1..end].clone().split(",")
+            r.at = end
+            let first: u64 = said[0].parse_u64() ?? 0
+            (first, if said.len() > 1 { said[1].parse_u64() ?? 0 } else { first })
+        }
+        _ => return one
+    }
+    r.at += 1
+    let lazy = r.next() == '?'
+    if lazy { r.at += 1 }
+    let out: Vec<Op> = []
+    for _ in 0..least { out.append_cloned(one) }
+    if most == 0 {
+        // As often as it fits.
+        out.push(choice(lazy, 1, n + 2))
+        out.append_cloned(one)
+        out.push(.Go { by: -n - 1 })
+    } else { for i in least..most { out.push(choice(lazy, 1, (most - i).to_i64() * (n + 1))); out.append_cloned(one) } }
+    out
+}
+
+priv fn choice(lazy: bool, more: i64, over: i64) -> Op { if lazy { .Or { a: over, b: more } } else { .Or { a: more, b: over } } }
+
+priv fn Reader.single(mut r: Reader) -> Vec<Op> {
+    let b = r.next()
+    r.at += 1
+    match b {
+        '^' => [.Start]
+        '$' => [.End]
+        '.' => r.one(flipped(letters("\n")))
+        '(' => {
+            let plain = r.text[r.at..r.text.len()].starts_with("?:")
+            if plain { r.at += 2 }
+            let out: Vec<Op> = []
+            let slot = r.groups * 2
+            if !plain { r.groups += 1; out.push(.Save { slot }) }
+            out.append_cloned(r.either())
+            r.at += 1
+            if !plain { out.push(.Save { slot: slot + 1 }) }
+            out
+        }
+        '[' => {
+            let flip = r.next() == '^'
+            if flip { r.at += 1 }
+            let set = letters("")
+            let first = true
+            while r.at < r.text.len() && (first || r.next() != ']') {
+                first = false
+                let from = r.next()
+                r.at += 1
+                if from == '\\' { set = both(set, class(r.next())); r.at += 1; continue }
+                if r.next() == '-' && r.at + 1 < r.text.len() && r.text.byte(r.at + 1) != ']' {
+                    let to = r.text.byte(r.at + 1)
+                    r.at += 2
+                    for c in from.to_u64()..to.to_u64() + 1 { set = with(set, c.to_u8()) }
+                } else { set = with(set, from) }
+            }
+            r.at += 1
+            r.one(if flip { flipped(set) } else { set })
+        }
+        '\\' => {
+            let kind = r.next()
+            r.at += 1
+            if kind == 'b' { [.Edge] } else { r.one(class(kind)) }
+        }
+        _ => r.one(with(letters(""), b))
+    }
+}
+
+priv fn Reader.one(mut r: Reader, set: [u64; 4]) -> Vec<Op> {
+    r.sets.push(set)
+    [.One { set: r.sets.len() - 1 }]
+}
+
+/// Behind a backslash.
+priv fn class(kind: u8) -> [u64; 4] {
+    match kind {
+        'd' => letters("0123456789")
+        'w' => { let set = letters("0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"); for b in 128..256u64 { set = with(set, b.to_u8()) }; set }
+        's' => letters(" \t\n\r")
+        'S' => flipped(letters(" \t\n\r"))
+        'W' => flipped(class('w'))
+        'n' => letters("\n")
+        _ => with(letters(""), kind)
+    }
+}
+
+priv fn letters(text: str) -> [u64; 4] {
+    let set = [0u64, 0, 0, 0]
+    for i in 0..text.len() { set = with(set, text.byte(i)) }
+    set
+}
+
+priv fn with(set: [u64; 4], b: u8) -> [u64; 4] {
+    let out = set
+    out[b.to_u64() / 64] = out[b.to_u64() / 64] | (1u64 << (b.to_u64() % 64))
+    out
+}
+
+priv fn both(a: [u64; 4], b: [u64; 4]) -> [u64; 4] { [a[0] | b[0], a[1] | b[1], a[2] | b[2], a[3] | b[3]] }
+
+priv fn flipped(a: [u64; 4]) -> [u64; 4] { [~a[0], ~a[1], ~a[2], ~a[3]] }
+
+priv const TRIES: u64 = 2000000
+
+/// Tries the pattern at one place.
+priv fn Pattern.fits_at(p: Pattern, text: str, from: u64) -> Option<Vec<u64>> {
+    let slots: Vec<u64> = []
+    for _ in 0..p.groups * 2 { slots.push(from) }
+    // Where to go on when this way ends, as (op, place), or a slot to put back, as (ops + slot, value).
+    let back: Vec<(u64, u64)> = []
+    let (op, at, steps) = (0u64, from, 0u64)
+    loop {
+        steps += 1
+        if op == p.ops.len() { slots.push(from); slots.push(at); return .Some(slots) }
+        let good = true
+        match p.ops[op] {
+            .One { set } => if at < text.len() && p.sets[set][text.byte(at).to_u64() / 64] & (1u64 << (text.byte(at).to_u64() % 64)) != 0 { at += 1; op += 1 } else { good = false }
+            .Or { a, b } => { back.push(((op.to_i64() + b).to_u64(), at)); op = (op.to_i64() + a).to_u64() }
+            .Go { by } => op = (op.to_i64() + by).to_u64()
+            .Save { slot } => { back.push((p.ops.len() + 1 + slot, slots[slot])); slots[slot] = at; op += 1 }
+            .Edge => if word_at(text, at) != (at > 0 && word_at(text, at - 1)) { op += 1 } else { good = false }
+            .Start => if at == 0 { op += 1 } else { good = false }
+            .End => if at == text.len() { op += 1 } else { good = false }
+        }
+        while !good {
+            let .Some((to, value)) = back.try_pop() else { return .None }
+            if to > p.ops.len() { slots[to - p.ops.len() - 1] = value } else { op = to; at = value; good = true }
+        }
+        if steps > TRIES { return .None }
+    }
+}
+
+priv fn word_at(text: str, at: u64) -> bool { at < text.len() && (command.tools.is_word(text.byte(at)) || text.byte(at) >= 128) }
+
+/// The first place from `from` on where it fits.
+fn Pattern.find(p: Pattern, text: str, from: u64 = 0) -> Option<Found> {
+    let at = from
+    while at <= text.len() {
+        if p.fits_at(text, at) is .Some(slots) {
+            let groups: Vec<str> = []
+            for g in 0..p.groups { groups.push(if slots[g * 2 + 1] > slots[g * 2] { text[slots[g * 2]..slots[g * 2 + 1]].clone() } else { "" }) }
+            return .Some(Found { from: slots[slots.len() - 2], to: slots[slots.len() - 1], groups })
+        }
+        at += 1
+    }
+    .None
+}
+
+fn Pattern.is_in(p: Pattern, text: str) -> bool { p.find(text) is .Some(_) }
+
+/// Every place where it fits, none inside of another.
+fn Pattern.all(p: Pattern, text: str) -> Vec<Found> {
+    let out: Vec<Found> = []
+    let at: u64 = 0
+    while p.find(text, at) is .Some(f) {
+        at = if f.to == f.from { f.to + 1 } else { f.to }
+        out.push(f)
+    }
+    out
+}
+
+/// The text with `new` for each of them.
+fn Pattern.replaced(p: Pattern, text: str, new: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    for f in p.all(text) {
+        out.push(text[at..f.from])
+        out.push(new)
+        at = f.to
+    }
+    out.push(text[at..text.len()])
+    out
+}
+
+/// Letters that mean themselves in a pattern.
+fn literally(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if !command.tools.is_word(b) && b < 128 { out.push_byte('\\') }
+        out.push_byte(b)
+    }
+    out.to_str() ?? ""
+}

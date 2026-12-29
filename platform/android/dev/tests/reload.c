@@ -70,7 +70,7 @@ static void settle(void) {
     for (int i = 0; i < 200 && frame() & FL_ANIMATING; i++) { }
 }
 
-// Puts a core into the folder like dev.py does. A change waits for orders that nobody took, so a host takes them first.
+// Puts a core into the folder like `flodd dev` does. A change waits for orders that nobody took, so a host takes them first.
 static uint32_t order(uint32_t kind);
 static void change(const char *name) {
     char command[1024];

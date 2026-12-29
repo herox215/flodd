@@ -3,7 +3,7 @@
 const JOB = { timer: 2, forget: 6, decode: 7, words: 8, pieces: 9, open: 10, address: 11, visit: 12, texts: 13 }
 export const RESULT = { done: 0, offline: 1, timeout: 2, missing: 3, storage: 4, refused: 5, dismissed: 6, conflict: 7 }
 // The other orders of packages/flodd/work.blood, device.blood, gear.blood, safe.blood, record.blood, stream.blood, talk.blood, views.blood and database.blood by their number. Their files, such as fetch.js, keep.js and share.js, add themselves here,
-// and page.py takes only those that the app uses.
+// and `flodd tool page` takes only those that the app uses.
 export const DEVICE = {}
 const NONE = new Uint8Array(0)
 const ROOM = 4096

@@ -1,0 +1,85 @@
+/// What `flodd use` knows of an app that `flodd dev` shows, and how a request gets to it: files in out/dev/APP-KIND. `session.json` says
+/// where the app runs and which code it has. Requests and answers lie in the folder that the app watches anyway, see platform/dev/core.c,
+/// so no port is open for them.
+namespace command.live
+
+priv const OUT: str = "out/dev"
+
+/// Written by `flodd dev`, from its start to its end.
+@derive(Eq)
+pub struct Session {
+    app: str
+    kind: str
+    pid: u64
+    source: str = ""
+    /// The sign of the files whose code the app has, see `Files.stamps`.
+    digest: str = ""
+    /// Why the app goes on with older code, or nothing.
+    trouble: str = ""
+    /// The code with which the app ended, until it starts again.
+    stopped: u64 = 0
+    /// Of the page in the browser.
+    address: str = ""
+    /// Of the phone and the app on it.
+    serial: str = ""
+    package: str = ""
+}
+
+fn folder_for(app: str, kind: str) -> str { "$OUT/$app-$kind" }
+
+fn Session.folder(s: Session) -> str { folder_for(s.app, s.kind) }
+
+fn Session.write(s: Session) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let v = std.json.object()
+    for (name, value) in [("app", s.app.clone()), ("kind", s.kind.clone()), ("source", s.source.clone()), ("digest", s.digest.clone()), ("trouble", s.trouble.clone()),
+        ("address", s.address.clone()), ("serial", s.serial.clone()), ("package", s.package.clone())] { v.push(name, command.tools.text_value(value)) }
+    v.push("pid", command.tools.text_value("${s.pid}"))
+    v.push("stopped", command.tools.text_value("${s.stopped}"))
+    put(s.folder(), "session.json", std.bytes.of_str(command.tools.written(v.finish())))?
+}
+
+fn Session.start(s: Session) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(s.folder())?
+    // What `flodd use` did in the app before.
+    drop_file("${s.folder()}/steps")?
+    s.write()?
+}
+
+/// The app ended with an error, and starts again after the next change or a `restart`.
+fn Session.ended(mut s: Session, code: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    s.stopped = code
+    s.write()?
+}
+
+/// The app has the code of these files, or `trouble` says why it goes on with older code.
+fn Session.shows(mut s: Session, stamps: str, trouble: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    s.digest = stamps.clone()
+    s.trouble = trouble.clone()
+    if trouble.is_empty() { s.stopped = 0 }
+    s.write()?
+}
+
+/// The facts of a session, unless it has ended.
+fn session_in(folder: str) -> Option<Session> needs { std.sys.Fs, std.sys.Process } {
+    let text: str = command.read_text("$folder/session.json") ?? return .None
+    let v = command.tools.json_from(text) ?? return .None
+    let pid = command.tools.text_in(v, "pid").parse_u64() ?? return .None
+    let there: Option<()> = try std.sys.Process.kill(pid, 0)
+    if there is .None { return .None }
+    .Some(Session {
+        app: command.tools.text_in(v, "app"), kind: command.tools.text_in(v, "kind"), pid, source: command.tools.text_in(v, "source"), digest: command.tools.text_in(v, "digest"), trouble: command.tools.text_in(v, "trouble"),
+        stopped: command.tools.text_in(v, "stopped").parse_u64() ?? 0, address: command.tools.text_in(v, "address"), serial: command.tools.text_in(v, "serial"), package: command.tools.text_in(v, "package"),
+    })
+}
+
+/// All sessions that still run, the newest first.
+fn sessions() -> Vec<Session> needs { std.sys.Fs, std.sys.Process } {
+    let found: Vec<(i64, Session)> = []
+    let all = std.sys.Fs.list(OUT) ?? return []
+    for e in all {
+        let folder = "$OUT/${e.name}"
+        if session_in(folder) is .Some(s) { found.push((saved_at("$folder/session.json"), s)) }
+    }
+    found.sort_by_key({ f => -f.0 })
+    found.map { f => f.1.clone() }
+}

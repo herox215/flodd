@@ -1,0 +1,182 @@
+/// A small web server for this computer alone, which never waits: `turn` answers which requests came, and whoever calls it answers them
+/// when it likes. Each connection has one request.
+namespace command.live
+
+pub struct Request { from: u64, method: str, path: str, key: str = "", body: Vec<u8> = [] }
+
+priv struct Line { id: u64, fd: i32, got: std.bytes.Bytes, send: std.bytes.Bytes, sent: u64 = 0, asked: bool = false, stays: bool = false, over: bool = false }
+
+pub struct Http { port: u16, priv listener: i32, priv poller: std.sys.Poller, priv lines: Vec<Line> = [], priv next: u64 = 1 }
+
+/// No request needs more.
+priv const MOST: u64 = 64000000
+
+fn Http.open(port: u16) -> Http needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let raw = std.os.into_raw(move std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions { })?)
+    let poller = std.sys.Poll.open()?
+    never_wait(raw)?
+    std.sys.Poll.register(mut poller, raw, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+    Http { port, listener: raw, poller: move poller }
+}
+
+fn Http.close(mut h: Http) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    for line in h.lines { std.sys.Net.close_quiet(move std.os.from_raw(line.fd)) }
+    h.lines = []
+    std.sys.Net.close_quiet(move std.os.from_raw(h.listener))
+    std.sys.Poll.close(mut h.poller)?
+}
+
+// The calls that take a descriptor of ours, which stays open.
+
+priv fn never_wait(raw: i32) needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.os.from_raw(raw)
+    let done: Result<(), std.sys.IoError> = try std.sys.Net.set_nonblocking(fd, true)
+    let _ = std.os.into_raw(move fd)
+    if done is .Err(e) { fail e.clone() }
+}
+
+priv fn accept(listener: i32) -> Option<i32> needs { std.sys.Net } {
+    let fd = std.os.from_raw(listener)
+    let got: Option<i32> = match move try std.sys.Net.accept_nonblocking(fd) { .Ok(line) => .Some(std.os.into_raw(move line)), .Err(_) => .None }
+    let _ = std.os.into_raw(move fd)
+    got
+}
+
+priv fn receive(raw: i32, mut into: std.bytes.Bytes) -> Result<u64, std.sys.IoError> needs { std.sys.Net } {
+    let fd = std.os.from_raw(raw)
+    let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut into, 65536)
+    let _ = std.os.into_raw(move fd)
+    got
+}
+
+priv fn send(raw: i32, bytes: std.bytes.Bytes, from: u64) -> Result<u64, std.sys.IoError> needs { std.sys.Net } {
+    let fd = std.os.from_raw(raw)
+    let sent: Result<u64, std.sys.IoError> = try std.sys.Net.send_from(fd, bytes, from)
+    let _ = std.os.into_raw(move fd)
+    sent
+}
+
+/// Waits so many milliseconds at most for something to happen, and answers what was asked.
+fn Http.turn(mut h: Http, ms: u64) -> Vec<Request> needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let events: Vec<std.sys.PollEvent> = []
+    // What did not fit into the network goes on soon.
+    let full = h.lines.any({ l => l.sent < l.send.len() })
+    let _ = std.sys.Poll.wait(mut h.poller, mut events, .Some(if full { 1000000 } else { ms * 1000000 }))?
+    loop {
+        let .Some(raw) = accept(h.listener) else { break }
+        std.sys.Poll.register(mut h.poller, raw, std.sys.Token { raw: h.next }, std.sys.Interest.of(.Readable))?
+        h.lines.push(Line { id: h.next, fd: raw, got: std.bytes.Bytes.new(), send: std.bytes.Bytes.new() })
+        h.next += 1
+    }
+    let asked: Vec<Request> = []
+    for i in 0..h.lines.len() {
+        h.lines[i].hear()
+        if !h.lines[i].asked { if h.lines[i].request() is .Some(r) { h.lines[i].asked = true; asked.push(r) } }
+        h.lines[i].flush()
+    }
+    h.sweep()
+    asked
+}
+
+/// Closes what is done.
+priv fn Http.sweep(mut h: Http) needs { std.sys.Net, std.sys.Poll } {
+    let left: Vec<Line> = []
+    for line in h.lines {
+        if !line.over { left.push(line.clone()); continue }
+        std.sys.Poll.deregister(mut h.poller, line.fd) ?? ()
+        std.sys.Net.close_quiet(move std.os.from_raw(line.fd))
+    }
+    h.lines = left
+}
+
+priv fn Line.hear(mut l: Line) needs { std.sys.Net } {
+    while !l.over {
+        match move receive(l.fd, mut l.got) {
+            .Ok(n) => if n == 0 || l.got.len() > MOST { l.over = true }
+            .Err(e) => { if !(e.kind is .WouldBlock) { l.over = true }; return }
+        }
+    }
+}
+
+priv fn Line.flush(mut l: Line) needs { std.sys.Net } {
+    while !l.over && l.sent < l.send.len() {
+        match move send(l.fd, l.send, l.sent) {
+            .Ok(n) => l.sent += n
+            .Err(e) => { if !(e.kind is .WouldBlock) { l.over = true }; return }
+        }
+    }
+    if l.send.is_empty() { return }
+    l.send = std.bytes.Bytes.new()
+    l.sent = 0
+    if !l.stays { l.over = true }
+}
+
+/// The request, once all of it is there.
+priv fn Line.request(l: Line) -> Option<Request> {
+    let all = l.got.view_of()
+    let end: u64 = 0
+    while end + 4 <= all.len() && all[end..end + 4] != b"\r\n\r\n" { end += 1 }
+    if end + 4 > all.len() { return .None }
+    let head = std.text.from_utf8_lossy(all[0..end]).split("\r\n")
+    let words = head[0].split(" ")
+    if words.len() < 2 { return .Some(Request { from: l.id, method: "", path: "" }) }
+    let (size, key) = (0u64, "")
+    for line in head {
+        let colon = line.find(":") ?? continue
+        let value = line[colon + 1..line.len()].clone().trim()
+        match line[0..colon].clone().lower() { "content-length" => size = value.parse_u64() ?? 0, "x-key" => key = value, _ => { } }
+    }
+    if all.len() < end + 4 + size { return .None }
+    .Some(Request { from: l.id, method: words[0].clone(), path: words[1].split("?")[0].clone(), key, body: all[end + 4..end + 4 + size].to_vec() })
+}
+
+/// Sends an answer, after which the connection ends.
+fn Http.answer(mut h: Http, id: u64, status: str, kind: str, body: [u8], more: str = "Cache-Control: no-store\r\n") needs { std.sys.Net } {
+    for i in 0..h.lines.len() {
+        if h.lines[i].id != id { continue }
+        h.lines[i].send.push_str("HTTP/1.1 $status\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\n${more}Connection: close\r\n\r\n")
+        h.lines[i].send.push_bytes(body)
+        h.lines[i].flush()
+    }
+}
+
+fn Http.missing(mut h: Http, id: u64) needs { std.sys.Net } { h.answer(id, "404 Not Found", "text/plain", b"404\n") }
+
+/// Begins an answer without an end, which `say` goes on with.
+fn Http.stream(mut h: Http, id: u64) needs { std.sys.Net } {
+    for i in 0..h.lines.len() { if h.lines[i].id == id { h.lines[i].stays = true } }
+    h.say(id, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+}
+
+fn Http.say(mut h: Http, id: u64, text: str) needs { std.sys.Net } {
+    for i in 0..h.lines.len() { if h.lines[i].id == id { h.lines[i].send.push_str(text); h.lines[i].flush() } }
+}
+
+/// Whether somebody still listens there.
+fn Http.has(h: Http, id: u64) -> bool { h.lines.any({ l => l.id == id && !l.over }) }
+
+/// What the browser takes a file for.
+fn type_of(path: str) -> str {
+    let name = command.tools.name_of(path)
+    let dot = name.rfind(".") ?? return "application/octet-stream"
+    match name[dot + 1..name.len()].clone() {
+        "html" => "text/html; charset=utf-8"
+        "js" | "mjs" => "text/javascript"
+        "css" => "text/css"
+        "json" => "application/json"
+        "webmanifest" => "application/manifest+json"
+        "wasm" => "application/wasm"
+        "txt" | "md" => "text/plain; charset=utf-8"
+        "xml" => "text/xml"
+        "svg" => "image/svg+xml"
+        "png" => "image/png"
+        "jpg" | "jpeg" => "image/jpeg"
+        "gif" => "image/gif"
+        "webp" => "image/webp"
+        "ico" => "image/vnd.microsoft.icon"
+        "mp3" => "audio/mpeg"
+        "mp4" => "video/mp4"
+        "pdf" => "application/pdf"
+        _ => "application/octet-stream"
+    }.clone()
+}

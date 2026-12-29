@@ -32,6 +32,6 @@ priv fn Typed.line(mut t: Typed) -> str needs { std.sys.Stdio } fails { Refused,
             t.bytes = rest
             return line
         }
-        if std.sys.Stdio.read_in(mut t.bytes)? == 0 { fail Refused { why: "stopped, nothing was made" } }
+        if std.sys.Stdio.read_in(mut t.bytes)? == 0 { fail Refused { why: "stopped" } }
     }
 }

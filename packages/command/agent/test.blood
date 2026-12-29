@@ -1,0 +1,209 @@
+/// `flodd test`: plays the tests of an app, files tests/NAME.steps beside it, and says which passed.
+namespace command.agent
+
+/// How long a name or a text may take to come, in milliseconds.
+priv const PATIENCE: f64 = 3000.0
+/// Steps that no test needs.
+priv const QUIET: [str; 5] = ["see", "shot", "page", "state", "why"]
+
+/// What came of a test: what went wrong with the screen then, or why it was left out. Both are empty when it passed.
+struct Outcome { path: str, why: str = "", seen: str = "", left: str = "" }
+
+/// Where the person keeps the app. A project is built in a copy, see packages/command/stage.blood.
+priv fn source_of(app: str) -> str needs { std.sys.Env } {
+    let own = command.tools.var("FLODD_SOURCE")
+    if own.is_empty() { "examples/$app" } else { own }
+}
+
+/// A path as the person knows it.
+priv fn known_path(path: str) -> str needs { std.sys.Env } { let own = command.tools.var("FLODD_SOURCE"); if own.is_empty() { path.clone() } else { without(path, "$own/") } }
+
+fn tests_of(app: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } { command.tools.listed("${source_of(app)}/tests", ".steps")? }
+
+/// The answers of a test to requests, and its steps with their lines.
+priv struct Script { replies: Vec<(str, Vec<u8>)> = [], steps: Vec<(u64, str)> = [] }
+
+priv fn script_of(path: str) -> Script needs { std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let out = Script { }
+    let lines = read(path)?.split("\n")
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let (word, rest) = word_of(line)
+        if word != "reply" { out.steps.push((i + 1, line)); continue }
+        if !out.steps.is_empty() { fail problem("${known_path(path)}:${i + 1}: `reply` stands before all steps") }
+        let at = rest.rfind("=") ?? fail problem("${known_path(path)}:${i + 1}: write it as `reply PART=FILE`")
+        let file = "${command.tools.folder_of(path)}/${rest[at + 1..rest.len()]}"
+        let body = try { std.sys.Fs.read(file)? } catch { std.sys.IoError { kind, .. } => fail problem("${known_path(path)}:${i + 1}: `$line`: ${kind.message()}") }
+        out.replies.push((rest[0..at].clone(), body))
+    }
+    out
+}
+
+/// Plays a step. What is not on the screen may still come with a timer, so time goes on to that.
+priv fn App.play_on(mut a: App, step: str) needs { Agent } fails { Problem, std.sys.IoError } {
+    let end = a.now + PATIENCE
+    loop {
+        let why = try { a.play(step)?; return } catch { Problem { why, missing } => { if !missing { fail problem(why) }; why }, _ => ? }
+        let due = end + 1.0
+        for t in a.timers { due = std.f64.min(due, t.at) }
+        if due > end { fail missing(why) }
+        a.settle(std.f64.max(due - a.now, 0.0))?
+    }
+}
+
+/// Plays the steps of a test in an app that has just started.
+priv fn App.play_script(mut a: App, path: str, s: Script) needs { Agent } fails { Problem, std.sys.IoError } {
+    for (line, step) in s.steps {
+        // A running app keeps its window.
+        if a.is_live() && word_of(step).0 == "size" { continue }
+        try { if a.is_live() { a.play_patiently(step, PATIENCE / 1000.0)? } else { a.play_on(step)? } } catch { Problem { why, .. } => fail problem("${known_path(path)}:$line: `$step`: $why"), _ => ? }
+    }
+}
+
+/// What went wrong, with the screen at the end.
+priv fn App.failed(mut a: App, path: str, why: str) -> Outcome needs { Agent } fails { Problem, std.sys.IoError } {
+    Outcome { path: path.clone(), why: about(path, why), seen: if why.contains("crashed") { "" } else { a.screen()? } }
+}
+
+priv fn about(path: str, why: str) -> str needs { std.sys.Env } { if why.starts_with(known_path(path)) { why.clone() } else { "${known_path(path)}: $why" } }
+
+/// Plays one test in an app of its own, without a window.
+priv fn play_test(app: str, library: str, path: str) -> Outcome needs { Agent } fails { Problem, std.sys.IoError } {
+    let s = try { script_of(path)? } catch { Problem { why, .. } => return Outcome { path: path.clone(), why: about(path, why) }, _ => ? }
+    let with = no_host()
+    with.replies = s.replies.clone()
+    let a = try { open(app, library, 390.0, 720.0, with)? } catch { Problem { why, .. } => return Outcome { path: path.clone(), why: about(path, why) }, _ => ? }
+    let why = try { a.play_script(path, s)?; "" } catch { Problem { why, .. } => why, _ => ? }
+    if !why.is_empty() { return a.failed(path, why)? }
+    a.close()?
+    Outcome { path: path.clone() }
+}
+
+/// Plays all tests of an app without a window, for `flodd check`.
+fn results(app: str, library: str) -> Vec<Outcome> needs { Agent } fails { Problem, std.sys.IoError } {
+    let out: Vec<Outcome> = []
+    for path in tests_of(app)? { out.push(play_test(app, library, path)?) }
+    out
+}
+
+/// Plays tests in the running app, which `restart` gives a storage of its own for each.
+priv fn App.play_live(mut a: App, paths: Vec<str>, mut count: Count) needs { Agent } fails { Problem, std.sys.IoError } {
+    for path in paths {
+        let s = try { script_of(path)? } catch { Problem { why, .. } => { count.add(Outcome { path: path.clone(), why: about(path, why) }); continue }, _ => ? }
+        let alone = if !s.replies.is_empty() { "reply" } else { if s.steps.any({ step => word_of(step.1).0 == "open" }) { "open" } else { "" } }
+        if !alone.is_empty() { count.add(Outcome { path: path.clone(), left: "`$alone` works only without --on" }); continue }
+        let why = try { a.live_restart("test")?; a.settle()?; a.play_script(path, s)?; "" } catch { Problem { why, .. } => why, _ => ? }
+        count.add(if why.is_empty() { Outcome { path: path.clone() } } else { a.failed(path, why)? })
+    }
+}
+
+@derive(Copy)
+priv struct Count { passed: u64 = 0, failed: u64 = 0 }
+
+/// Counts a test and prints what came of it.
+priv fn Count.add(mut c: Count, o: Outcome) needs { std.sys.Env, std.sys.Stdio } {
+    if !o.left.is_empty() { return print("left out  ${known_path(o.path)}: ${o.left}") }
+    if o.why.is_empty() { c.passed += 1; print("passed    ${known_path(o.path)}") } else { c.failed += 1; print("FAILED    ${o.why}") }
+    if !o.seen.is_empty() { print("          ${o.seen.replace("\n", "\n          ")}") }
+}
+
+/// Writes a test, once it passes from the start. Answers its file.
+fn save(app: str, name: str, all: Vec<str>, w: f64, h: f64, replies: Vec<(str, str)>) -> str needs { Agent } fails { Problem, std.sys.IoError } {
+    if !pattern("^[\\w-]+$$").is_in(name) { fail problem("a test has a name of letters, digits, - and _, not ${quote(name)}") }
+    let steps = all.filter({ s => !one_of(QUIET, word_of(s).0) }).map { s => s.trim() }
+    if steps.any({ s => s.contains("\n") }) { fail problem("not saved: a step of a test is one line") }
+    if !steps.any({ s => word_of(s).0 == "expect" || word_of(s).0 == "gone" }) { fail problem("not saved: a test needs a step that says what must be on the screen, such as `expect Milk`") }
+    let folder = "${source_of(app)}/tests"
+    let path = "$folder/$name.steps"
+    if std.sys.Fs.exists(path)? { fail problem("not saved: ${known_path(path)} is there already. Change it, delete it or take another name") }
+    let new = !std.sys.Fs.exists(folder)?
+    std.sys.Fs.make_dir_all(folder)?
+    let lines: Vec<str> = []
+    for (part, file) in replies { lines.push("reply $part=${relative(std.sys.Fs.resolve(file)?, std.sys.Fs.resolve(folder)?)}") }
+    if w != 390.0 || h != 720.0 { lines.push("size ${whole(w)}x${whole(h)}") }
+    lines.append_cloned(steps)
+    command.put(path, std.bytes.of_str("${std.text.join(lines, "\n")}\n"))?
+    let o = play_test(app, build(app)?, path)?
+    if !o.why.is_empty() {
+        std.sys.Fs.remove(path)?
+        if new { std.sys.Fs.remove(folder)? }
+        fail problem("not saved, because the steps do not lead there when the app starts with nothing saved and without a network.\n${o.why}\n${o.seen}".trim_end())
+    }
+    known_path(path)
+}
+
+/// How to get to a file from a folder.
+priv fn relative(file: str, folder: str) -> str {
+    let (to, from) = (file.split("/"), folder.split("/"))
+    let same: u64 = 0
+    while same < to.len() && same < from.len() && to[same] == from[same] { same += 1 }
+    "${"../".repeat(from.len() - same)}${std.text.join(to.slice(same, to.len()), "/")}"
+}
+
+/// Plays the tests that are written in Blood. Answers what went wrong, or nothing, and how many passed.
+priv fn units(apps: Vec<str>) -> (str, u64) needs { command.tools.System } fails { std.sys.IoError } {
+    let words = ["test"].to_vec()
+    for app in apps { words.push("examples/$app") }
+    let said = try { blood(words)? } catch { Problem { why, .. } => return (if why.contains("no matching tests") { "" } else { why }, 0), _ => ? }
+    ("", passed_in(said))
+}
+
+/// How many tests passed, as the compiler says it.
+fn passed_in(said: str) -> u64 { if pattern("passed=(\\d+)").find(said) is .Some(f) { f.groups[0].parse_u64() ?? 0 } else { 0 } }
+
+priv fn test_all(args: Vec<str>) -> u8 needs { Agent } fails { Problem, std.sys.IoError } {
+    let (words, on): (Vec<str>, str) = ([], "")
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--on" { i += 1; on = args.get_cloned(i) ?? fail problem("--on needs a platform") } else {
+            if args[i].starts_with("--") { fail problem("no option ${args[i]}, see `flodd test -h`") }
+            words.push(args[i].clone())
+        }
+        i += 1
+    }
+    let apps: Vec<str> = []
+    if !words.is_empty() { apps.push(words[0].clone()) } else {
+        for folder in in_order(std.sys.Fs.list("examples")?.map { e => e.name.clone() }) { if !command.tools.listed("examples/$folder/tests", ".steps")?.is_empty() { apps.push(folder.clone()) } }
+    }
+    let names: Vec<str> = []
+    for n in 1..std.num.max(words.len(), 1) { names.push(command.tools.name_of(words[n]).replace(".steps", "")) }
+    let count = Count { }
+    if names.is_empty() && on.is_empty() {
+        let (why, done) = units(first_of(words, 1))?
+        count.passed += done
+        if done > 0 { print("passed    $done tests in *_tests.blood") }
+        if !why.is_empty() { count.failed += 1; print("FAILED    $why") }
+    }
+    for app in apps {
+        let paths = tests_of(app)?
+        let have = paths.map { p => command.tools.stem_of(p) }
+        let lost = in_order(distinct(names.filter { n => !have.contains(n) }))
+        if !lost.is_empty() { fail problem("there is no test ${std.text.join(lost, ", ")}, only: ${if have.is_empty() { "none" } else { std.text.join(have, ", ") }}") }
+        if !names.is_empty() { paths = paths.filter { p => names.contains(command.tools.stem_of(p)) } }
+        if paths.is_empty() { continue }
+        if on.is_empty() {
+            let library = build(app)?
+            for path in paths { count.add(play_test(app, library, path)?) }
+            continue
+        }
+        let a = connect(app, on)?
+        if !a.live.session.trouble.is_empty() { fail problem("the app still has older code, because the newest does not compile:\n${a.live.session.trouble}") }
+        a.take_turn()?
+        // Whatever happens, the person gets back what the app had saved.
+        let played: std.Result<(), str> = try { a.play_live(paths, mut count)?; .Ok(()) } catch { Problem { why, .. } => .Err(why), std.sys.IoError { path, kind, .. } => .Err(io_words(path, kind)) }
+        a.live_restart("own")?
+        if played is .Err(why) { fail problem(why) }
+    }
+    if count.passed + count.failed == 0 { fail problem("no test was played. `flodd run --save NAME STEP...` makes one, see `flodd test -h`") }
+    print(if count.failed > 0 { "${count.failed} of ${count.passed + count.failed} failed" } else { "ok, ${count.passed} passed" })
+    if count.failed > 0 { 1 } else { 0 }
+}
+
+/// Answers the exit code.
+fn test_app(args: Vec<str>) -> u8 needs { Agent } {
+    if args.contains("-h") || args.contains("--help") { print(TEST_USAGE.trim()); return 0 }
+    let why = try { return test_all(args)? } catch { Problem { why, .. } => why, std.sys.IoError { path, kind, .. } => io_words(path, kind) }
+    std.sys.Stdio.eprintln(why)
+    1
+}

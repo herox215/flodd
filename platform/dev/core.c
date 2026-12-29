@@ -1,8 +1,8 @@
 // Hot reload: takes the place of the app's code in a development build for Android, Linux and macOS. It passes every call on to the
-// real core, which it loads from a file. When a newer file arrives in the folder of dev.py, the next frame
+// real core, which it loads from a file. When a newer file arrives in the folder of `flodd dev`, the next frame
 // moves the app over: the old core gives its state as bytes, the new one goes on from them.
 // An agent also uses the app through that folder: it puts a request into the file `ask`, and finds the screen after the next frame
-// in the file `answer`, see platform/agent/live.py.
+// in the file `answer`, see packages/command/agent/live.blood.
 // The host notices nothing. Everything runs on the main thread. A replaced core stays in memory, because
 // unloading a library with thread-local data is not safe.
 #include "../flodd_core.h"
@@ -85,7 +85,7 @@ static bool set(Bytes *to, const uint8_t *from, size_t len) {
     return true;
 }
 
-// Where dev.py puts files for this app, NULL when it did not start the app.
+// Where `flodd dev` puts files for this app, NULL when it did not start the app.
 static const char *dev_folder(void) {
     const char *folder = getenv("FLODD_DEV");
 #ifdef __ANDROID__

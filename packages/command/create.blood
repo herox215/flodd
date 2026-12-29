@@ -46,7 +46,7 @@ fn create(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pr
 }
 
 /// Empty when the answer was no use, and then says why.
-priv fn Typed.platforms(mut t: Typed) -> Vec<str> needs { std.sys.Env, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+fn Typed.platforms(mut t: Typed) -> Vec<str> needs { std.sys.Env, std.sys.Stdio } fails { Refused, std.sys.IoError } {
     let all = platforms()
     say("Platforms:")?
     for i in 0..all.len() { say("  ${i + 1} ${all[i].name}, ${all[i].about}")? }

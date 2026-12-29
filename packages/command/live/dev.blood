@@ -1,0 +1,399 @@
+/// Hot reload: builds an app after every change to the code and shows it with its state kept.
+///
+///     flodd tool dev [APP] [--port N]    in the browser: open the address it prints
+///     flodd tool dev [APP] --android     on a phone or an emulator; --device picks one of several
+///     flodd tool dev [APP] --window      in a window of Linux or macOS
+///     flodd tool dev [APP] --terminal    in this terminal
+///
+/// A change that does not compile shows its error, and the app goes on as it was. The browser needs blood and wasm-ld; only this computer
+/// can open the page. The others need what their build.sh in platform/ needs, and Android also adb. Only on the web a change to other
+/// files than Blood's shows too; start the others again after one.
+///
+/// `flodd dev` starts this in the folder .flodd of an app, see packages/command/dev.blood. `--source` is then the app's own folder: its
+/// files are watched, and .flodd is brought up to date after a change. `flodd use` plays steps in the app that this shows, see
+/// session.blood.
+namespace command.live
+
+/// What this needs of the computer.
+pub bundle Outside = { command.tools.System, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, Parents, std.sys.Tty }
+
+pub extern service Parents {
+    /// Who started this. When that has ended, even during the first build, this ends too.
+    fn getppid() -> i32 = "getppid"
+}
+
+/// Milliseconds between two looks at the files, or ten times as long as a look takes.
+priv const LOOK: u64 = 20
+/// How a terminal's old version makes room, see packages/console/changes.blood.
+priv const RENEWED: u8 = 75
+
+/// The work is over, as the person or a program wished.
+@derive(Copy)
+pub struct Ended { code: u8 }
+
+linear struct Dev {
+    files: Files
+    session: Session
+    out: str
+    /// Where an app on this computer hears of changes: `trouble` says why the last one does not run.
+    news: str
+    parent: i32
+    signals: std.sys.SignalWatcher
+    /// The page, when the app is in the browser, and none elsewhere.
+    page: Vec<Page>
+    /// The program that runs on this computer, or none.
+    child: Vec<std.sys.IoChild> = []
+    /// The messages of a phone.
+    log: Vec<std.sys.IoChild> = []
+    program: str = ""
+    store: str = "own"
+    ndk: str = ""
+    /// Everything that is printed goes above the water.
+    tide: command.progress.Tide
+    watch: Watch
+}
+
+struct Wishes { app: str = "tasks", kind: str = "web", port: u64 = 0, device: str = "", source: str = "", open: bool = false, checks: bool = true }
+
+fn wishes(args: Vec<str>) -> Wishes fails { command.Refused } {
+    let w = Wishes { }
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        match arg {
+            "--android" => w.kind = "android"
+            "--window" => w.kind = if std.os.target() is .MacOs { "macos" } else { "linux" }
+            "--terminal" => w.kind = "terminal"
+            "--open" => w.open = true
+            "--no-check" => w.checks = false
+            "--port" | "--device" | "--source" => {
+                let value = args.get_cloned(i) ?? fail command.Refused { why: "$arg needs a value", usage: true }
+                i += 1
+                match arg { "--port" => w.port = value.parse_u64() ?? fail command.Refused { why: "--port needs a number", usage: true }, "--device" => w.device = value, _ => w.source = value }
+            }
+            _ => { if arg.starts_with("-") { fail command.Refused { why: "dev has no option $arg", usage: true } }; w.app = arg }
+        }
+    }
+    w
+}
+
+fn dev(args: Vec<str>) -> u8 needs { Outside } fails { command.Refused, std.sys.IoError } {
+    let w = wishes(args)?
+    let out = folder_for(w.app, w.kind)
+    let files = Files { app: w.app.clone(), source: if w.source.is_empty() { "" } else { std.sys.Fs.resolve(w.source)? } }
+    let session = Session { app: w.app.clone(), kind: w.kind.clone(), pid: std.sys.Process.pid().to_u64(), source: files.source.clone() }
+    if w.kind == "android" {
+        let phone = choose(if w.device.is_empty() { command.tools.var("ANDROID_SERIAL") } else { w.device })?
+        command.say("on ${if phone.name.is_empty() { phone.serial } else { phone.name }}")?
+        session.serial = phone.serial.clone()
+        session.package = package_of(w.app)?
+    }
+    let page: Vec<Page> = []
+    if w.kind == "web" {
+        let p = Page { http: listen(w.port)?, folder: out.clone() }
+        session.address = p.address()
+        command.say(session.address)?
+        std.sys.Fs.remove_tree(p.asks())?
+        std.sys.Fs.make_dir_all(p.asks())?
+        page.push(move p)
+    } else { std.sys.Fs.make_dir_all("$out/news")? }
+    // Whatever the page was made from before, somebody may have changed how.
+    drop_file("$out/made")?
+    let files_source = files.source.clone()
+    let d = Dev { files, session, out: std.sys.Fs.resolve(out)?, news: "${std.sys.Fs.resolve(out)?}/news", parent: Parents.getppid(), page: move page,
+        signals: std.sys.Signals.open([.Int, .Term, .Hup])?, ndk: if w.kind == "android" { newest_ndk()? } else { "" },
+        // An app in this terminal has the whole screen.
+        tide: if w.checks && w.kind != "terminal" { command.progress.Tide.open([]) } else { command.progress.Tide.hidden() },
+        watch: Watch { app: w.app.clone(), source: files_source } }
+    let code: u8 = try { d.session.start()?; if w.open { show_address(d.session.address)? }; d.run()?; 0 } catch {
+        Ended { code } => code
+        command.Refused { why, .. } => { d.tide.warn(d.files.own(why)); 1 }
+        std.sys.IoError { path, kind, .. } => { d.tide.warn("$path: ${kind.message()}"); 1 }
+    }
+    drop_file("$out/session.json") ?? ()
+    d.close_app()
+    d.end()
+    code
+}
+
+priv fn Dev.end(move d: Dev) needs { Outside } {
+    let Dev { signals, page, log, child, tide, watch, .. } = move d
+    watch.end()
+    tide.vanish()
+    for c in move log { c.abort() }
+    for c in move child { c.abort() }
+    for p in mut page { p.http.close() ?? () }
+    std.sys.Signals.close(move signals) ?? ()
+}
+
+/// Lets time pass, in which the page gets its answers. Fails when it is time to end.
+priv fn Dev.pause(mut d: Dev, ms: u64) needs { Outside } fails { Ended, std.sys.IoError } {
+    let until = now() + ms
+    loop {
+        let time = now()
+        let left = if until > time { until - time } else { 0 }
+        let signal = if !d.page.is_empty() { std.sys.Signals.try_recv(d.signals)? } else { std.sys.Signals.wait(d.signals, .Some(left * 1000000))? }
+        if signal is .Some(s) { fail Ended { code: if s is .Int { 0 } else { 143 } } }
+        if Parents.getppid() != d.parent { fail Ended { code: 0 } }
+        for p in mut d.page { p.turn(std.num.min(left, 10))? }
+        let _ = d.tide.tick()
+        if now() >= until { return }
+    }
+}
+
+/// Runs a program while the page still gets its answers. With `shown` it speaks for itself.
+priv fn Dev.runs(mut d: Dev, words: Vec<str>, env: Vec<str>, shown: bool) -> command.tools.Said needs { Outside } fails { Ended, std.sys.IoError } {
+    let c = command_of(words, env)
+    let to: std.sys.Stream = if shown { .Inherit } else { .Capture }
+    let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: to.clone(), stderr: to, own_group: false, reset_sigpipe: true })?
+    loop {
+        let over = try { let done = child.wait_within(5000000)? is .Some(_); if !done { d.pause(0)? }; done } catch { e => { child.abort(); fail e } }
+        if over { break }
+    }
+    let o = child.close()?
+    command.tools.Said { ok: o.status is .Code { code } && code == 0, out: o.stdout.clone(), err: o.stderr.clone() }
+}
+
+priv fn command_of(words: Vec<str>, env: Vec<str>) -> std.sys.Command {
+    let c = std.sys.command("env")
+    c.args.append_cloned(env)
+    c.args.append_cloned(words)
+    c
+}
+
+/// Makes the next version. Answers what is wrong with the code, or nothing.
+priv fn Dev.build(mut d: Dev, send: bool) -> str needs { Outside } fails { Ended, std.sys.IoError } {
+    let words = [std.sys.Process.self_path()?, "tool", "make", d.files.app.clone(), d.session.kind.clone(), if d.files.source.is_empty() { "-" } else { d.files.source.clone() }].to_vec()
+    if send { words.push("send") }
+    let env: Vec<str> = if d.session.serial.is_empty() { [] } else { ["ANDROID_SERIAL=${d.session.serial}", "ANDROID_NDK_HOME=${d.ndk}"] }
+    let said = d.runs(words, env, false)?
+    if !said.ok {
+        // Ctrl-C ends the build too, and then nothing is wrong with the code.
+        d.pause(0)?
+        let why = command.tools.replace_first("${said.out}${said.err}".trim(), "flodd: ", "")
+        return if why.is_empty() { "The build ended and did not say why." } else { why }
+    }
+    if !said.out.is_empty() { d.tide.say(said.out.trim())? }
+    ""
+}
+
+priv fn Dev.run(mut d: Dev) needs { Outside } fails { Ended, command.Refused, std.sys.IoError } {
+    let kinds = kinds_of(d.session.kind)
+    let seen = d.files.stamps(kinds)?
+    let trouble = ""
+    match d.session.kind {
+        "web" => trouble = d.changed()?
+        "android" => d.start_phone()?
+        _ => {
+            std.sys.Fs.remove_tree(d.news)?
+            std.sys.Fs.make_dir_all(d.news)?
+            // Until there is something to show.
+            loop {
+                let why = d.build(false)?
+                if why.is_empty() { break }
+                std.sys.Stdio.eprintln(why)
+                while d.files.stamps(kinds)? == seen { d.pause(LOOK)? }
+                seen = d.files.stamps(kinds)?
+            }
+            if d.session.kind == "terminal" { d.start_terminal()? } else { d.start_window()? }
+        }
+    }
+    d.session.shows(seen, trouble)?
+    if trouble.is_empty() { d.watch.ask(d.tide) }
+    let pause = LOOK
+    loop {
+        d.pause(pause)?
+        d.hear()?
+        d.watch.turn(d.tide)?
+        if !d.running()? { return }
+        // A step of `flodd use`, see use.blood.
+        let wish = "${d.out}/restart"
+        if d.session.kind != "android" && std.sys.Fs.exists(wish)? {
+            let store = command.read_text(wish)?
+            d.restart(store)?
+            d.session.ended(0)?
+            std.sys.Fs.remove(wish)?
+        }
+        let start = now()
+        let found = d.files.stamps(kinds)?
+        pause = std.num.max(LOOK, 10 * (now() - start))
+        if found == seen { continue }
+        // An editor may still be writing, or saving several files.
+        while found != seen {
+            seen = found
+            d.pause(LOOK)?
+            found = d.files.stamps(kinds)?
+        }
+        d.watch.give_way(d.tide)
+        let why = d.changed()?
+        d.session.shows(seen, why)?
+        if why.is_empty() { d.watch.ask(d.tide) } else { d.tide.words("Not reloaded: ${place_in(why)}") }
+    }
+}
+
+/// Brings a change to the app. Answers what is wrong with it.
+priv fn Dev.changed(mut d: Dev) -> str needs { Outside } fails { Ended, std.sys.IoError } {
+    let start = now()
+    let trouble = d.build(d.session.kind == "android")?
+    let took = now() - start
+    if d.session.kind == "terminal" {
+        // Nothing is printed while the app has the screen.
+        d.tell(trouble)?
+        if d.child.is_empty() { if trouble.is_empty() { d.start_terminal()? } else { std.sys.Stdio.eprintln(trouble) } }
+        return trouble
+    }
+    if !trouble.is_empty() { d.tide.warn(trouble) } else if d.session.kind != "android" { d.tide.say("built in $took ms")? }
+    for p in mut d.page { p.shows(took, trouble) }
+    if d.page.is_empty() && d.session.kind != "android" { d.tell(if trouble.is_empty() { "" } else { "Not reloaded: ${place_in(trouble)}" })? }
+    trouble
+}
+
+/// Where an error is, or its first line. A title has one line.
+fn place_in(trouble: str) -> str {
+    for word in std.text.split_whitespace(trouble) {
+        let at = word.find(".blood:") ?? continue
+        let end = word.skip_bytes(at + 7, { b => b >= '0' && b <= '9' })
+        if end > at + 7 { return word[0..end].clone() }
+    }
+    trouble.lines()[0].clone()
+}
+
+/// Says it to the app, or takes it back when it is empty.
+priv fn Dev.tell(d: Dev, trouble: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if trouble.is_empty() { drop_file("${d.news}/trouble")? } else { put(d.news, "trouble", std.bytes.of_str(trouble))? }
+}
+
+// An app that runs on this computer.
+
+priv fn Dev.open_app(mut d: Dev) needs { Outside } fails { std.sys.IoError } {
+    let env = ["FLODD_DEV=${d.news}"].to_vec()
+    // Where platform/desktop and packages/console look for the folder of the app.
+    if d.store == "test" { env.push("${if std.os.target() is .MacOs { "HOME" } else { "XDG_DATA_HOME" }}=${d.out}/saved") }
+    // Its words must not end up in the water.
+    let to: std.sys.Stream = if d.tide.is_live() { .Capture } else { .Inherit }
+    d.child.push(std.sys.spawn_io(command_of([d.program.clone()], env), std.sys.SpawnOptions { stdin: .Inherit, stdout: to.clone(), stderr: to, own_group: false, reset_sigpipe: true })?)
+}
+
+/// Takes what a program has said by now. A pipe with nothing in it fails, which must not keep the other one from being read.
+fn heard(mut c: std.sys.IoChild, mut said: std.bytes.Bytes) {
+    while (c.read_stdout_within(mut said, 0) ?? 0) > 0 { }
+    while (c.read_stderr_within(mut said, 0) ?? 0) > 0 { }
+}
+
+/// Passes on what the app or the phone says, when it cannot do so itself.
+priv fn Dev.hear(mut d: Dev) needs { Outside } fails { std.sys.IoError } {
+    if !d.tide.is_live() { return }
+    let said = std.bytes.Bytes.new()
+    if move d.child.try_pop() is .Some(c) { heard(mut c, mut said); d.child.push(move c) }
+    if move d.log.try_pop() is .Some(c) { heard(mut c, mut said); d.log.push(move c) }
+    let text = std.text.from_utf8_lossy(said.view_of()).trim_end()
+    if !text.is_empty() { d.tide.say(text)? }
+}
+
+priv fn Dev.close_app(mut d: Dev) needs { Outside } {
+    while d.child.try_pop() is .Some(c) {
+        std.sys.Process.kill(c.pid().to_u64(), 15) ?? ()
+        match move try c.wait() { .Ok(_) | .Err(_) => {} }
+    }
+}
+
+priv fn Dev.restart(mut d: Dev, store: str) needs { Outside } fails { std.sys.IoError } {
+    for p in mut d.page { p.restart(store); return }
+    d.close_app()
+    if !store.is_empty() { d.store = store.clone(); std.sys.Fs.remove_tree("${d.out}/saved")? }
+    // What a terminal's old version left for the next.
+    drop_file("${d.news}/state")?
+    d.open_app()?
+}
+
+priv fn Dev.start_window(mut d: Dev) needs { Outside } fails { Ended, command.Refused, std.sys.IoError } {
+    let (system, app) = (d.session.kind.clone(), d.files.app.clone())
+    let made = d.runs(["bash", "platform/$system/build.sh", app.clone()], ["RELOAD=1"], false)?
+    if !made.ok { fail command.tools.refuse("${made.out}${made.err}".trim()) }
+    let out = std.sys.Fs.resolve("out/$system/$app")?
+    d.program = "$out/$app"
+    if system == "macos" { for e in std.sys.Fs.list(out)? { if e.name.ends_with(".app") { d.program = "$out/${e.name}/Contents/MacOS/$app" } } }
+    d.open_app()?
+    d.tide.say("the window opens")?
+}
+
+/// The program of platform/terminal. It ends for each new version, which goes on from its state.
+priv fn Dev.start_terminal(mut d: Dev) needs { Outside } fails { std.sys.IoError } {
+    d.program = "${d.out}/${d.files.app}"
+    std.sys.Fs.rename("${d.news}/next", d.program)?
+    d.open_app()?
+}
+
+/// Whether there is still an app to bring changes to.
+priv fn Dev.running(mut d: Dev) -> bool needs { Outside } fails { std.sys.IoError } {
+    let ended: Option<std.sys.Exit> = .None
+    if move d.child.try_pop() is .Some(c) {
+        let asked: Result<Option<std.sys.Exit>, std.sys.IoError> = try c.try_wait()
+        d.child.push(move c)
+        match asked { .Ok(e) => ended = e, .Err(e) => fail e.clone() }
+    }
+    let .Some(exit) = ended else { return true }
+    d.close_app()
+    if d.session.kind != "terminal" { return false }
+    let code: u64 = match exit { .Code { code } => code.to_u64(), .Signal { number } => 128 + number.to_u64(), .Unknown => 1 }
+    if code == RENEWED.to_u64() { d.start_terminal()? } else if code == 0 { return false } else {
+        d.tide.warn("The app stopped with $code. It starts again after the next change.")
+        d.session.ended(code)?
+    }
+    true
+}
+
+/// Installs a development build, which takes each new version of the core, see platform/dev/core.c.
+priv fn Dev.start_phone(mut d: Dev) needs { Outside } fails { Ended, command.Refused, std.sys.IoError } {
+    // As every later version, so that `flodd use` knows the lines of the first one too.
+    let why = d.build(false)?
+    if !why.is_empty() { fail command.tools.refuse(why) }
+    let serial = ["ANDROID_SERIAL=${d.session.serial}"]
+    let made = d.runs(["bash", "platform/android/build.sh", d.files.app.clone()], ["DEV=${d.out}/core.so", serial[0].clone()], true)?
+    if !made.ok { fail command.tools.refuse("platform/android/build.sh failed") }
+    for step in [["install", "-r", "out/android/flodd.apk"].to_vec(), [], ["shell", "am", "start", "-n", "${d.session.package}/dev.flodd.FloddActivity"].to_vec()] {
+        if step.is_empty() {
+            let to: std.sys.Stream = if d.tide.is_live() { .Capture } else { .Inherit }
+            // From now on. Clearing the log instead fails on some devices.
+            d.log.push(std.sys.spawn_io(command_of(["adb", "logcat", "-T", "1", "-v", "raw", "-s", "Flodd"], serial.to_vec()), std.sys.SpawnOptions { stdin: .Null, stdout: to.clone(), stderr: to, own_group: false, reset_sigpipe: true })?)
+            continue
+        }
+        let words = ["adb"].to_vec()
+        words.append_cloned(step)
+        let said = d.runs(words, serial.to_vec(), false)?
+        if !said.ok { fail command.tools.refuse("adb ${step[0]}: ${"${said.out}${said.err}".trim()}") }
+    }
+    d.tide.say("the app opens")?
+}
+
+/// As platform/android/build.sh finds it.
+priv fn newest_ndk() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let given = command.tools.var("ANDROID_NDK_HOME")
+    if !given.is_empty() { return given }
+    let folder = "${command.tools.var("ANDROID_HOME")}/ndk"
+    let (best, found): (Vec<u64>, str) = ([], "")
+    if !std.sys.Fs.exists(folder)? { return "" }
+    for e in std.sys.Fs.list(folder)? {
+        let numbers: Vec<u64> = e.name.split(".").map { part => part.parse_u64() ?? 0 }
+        if e.kind is .Dir && (found.is_empty() || newer(numbers, best)) { best = numbers; found = "$folder/${e.name}" }
+    }
+    found
+}
+
+fn newer(a: Vec<u64>, b: Vec<u64>) -> bool {
+    for i in 0..std.num.min(a.len(), b.len()) { if a[i] != b[i] { return a[i] > b[i] } }
+    a.len() > b.len()
+}
+
+/// Opens a page in the person's browser. Without one the address is enough.
+fn show_address(address: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let own = command.tools.var("BROWSER")
+    for program in (if std.os.target() is .MacOs { ["open"].to_vec() } else { [own, "xdg-open", "sensible-browser", "x-www-browser", "firefox", "google-chrome", "chromium"].to_vec() }) {
+        if program.is_empty() || command.tools.which(program) is .None { continue }
+        // The browser goes on when this ends.
+        let child = std.sys.spawn_io(command_of([program.clone(), address.clone()], []), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })?
+        match move child.detach() { .Ok(_) => { }, .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; child.abort() } }
+        return
+    }
+}

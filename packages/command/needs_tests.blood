@@ -23,7 +23,7 @@ priv layer Home: std.sys.Env {
 }
 
 test "a new Mac learns at once what a website and an Android app need" {
-    provide { std.sys.MemFs, Home, Programs("python3") } {
+    provide { std.sys.MemFs, Home, Programs("xcode-select") } {
         assert missing("web", false, .Mac)? == ["wasm-ld is missing. Install it with: brew install lld"]
         assert missing("terminal", false, .Mac)?.is_empty() && missing("macos", false, .Mac)?.is_empty()
         assert missing("macos", true, .Mac)?.len() == 1
@@ -33,7 +33,7 @@ test "a new Mac learns at once what a website and an Android app need" {
 }
 
 test "what Homebrew and Android Studio keep off the path is found" {
-    provide { std.sys.MemFs, Home, Programs("python3") } {
+    provide { std.sys.MemFs, Home, Programs("xcode-select") } {
         for file in ["/opt/homebrew/opt/lld/bin/wasm-ld", "/Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/javac"] { put_new(file, [])? }
         for folder in ["build-tools/35.0.0", "platforms/android-35"] { std.sys.Fs.make_dir_all("/Users/ada/Library/Android/sdk/$folder")? }
         assert missing("web", true, .Mac)?.is_empty()
@@ -46,7 +46,7 @@ test "what Homebrew and Android Studio keep off the path is found" {
 }
 
 test "each system is told which apps it cannot build" {
-    provide { std.sys.MemFs, Home, Programs("python3") } {
+    provide { std.sys.MemFs, Home, Programs("xcode-select") } {
         assert missing("linux", false, .Mac)? == ["Apps for Linux can only be built on Linux."]
         assert missing("macos", false, .Linux)? == ["Apps for macOS can only be built on a Mac."]
     }

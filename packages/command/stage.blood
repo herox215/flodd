@@ -11,7 +11,7 @@ fn flodd_home() -> str needs { std.sys.Env } fails { Refused } {
 priv const SHARED: [str; 5] = ["packages", "platform", "tools", "assets", "examples/tasks/web"]
 priv const FILES: [str; 5] = ["workspace.blood", "package.lock", "docs/guide.md", "docs/flutter.md", "AGENTS.md"]
 /// The command itself is no part of an app, and the tests of Flodd would only be compiled again in each project.
-priv fn left_out(path: str) -> bool { path.starts_with("packages/") && path.ends_with("_tests.blood") || match path { "packages/command" | "out" | "build" | "__pycache__" => true, _ => false } }
+priv fn left_out(path: str) -> bool { path.starts_with("packages/") && path.ends_with("_tests.blood") || match path { "packages/command" | "out" | "build" => true, _ => false } }
 
 /// Brings `.flodd` up to date and answers its path. `lean` leaves out the parts of Flodd that the app never shows.
 fn stage(p: Project, dir: str, lean: bool) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
@@ -34,8 +34,8 @@ fn stage(p: Project, dir: str, lean: bool) -> str needs { std.sys.Env, std.sys.F
         put_new(std.path.join(to, embed), std.bytes.of_str(text.replace("flodd.Parts { ..flodd.Parts.none() }", "flodd.Parts { }")))?
         let _ = kept.insert(embed)
         if lean {
-            let fill = std.sys.command("python3")
-            fill.args = ["tools/parts.py", "--fill", p.name.clone()]
+            let fill = std.sys.command(std.sys.Process.self_path()?)
+            fill.args = ["tool", "fill", p.name.clone()]
             fill.cwd = to.clone()
             quiet(fill, p, "")?
         }

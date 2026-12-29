@@ -1,0 +1,138 @@
+# One line for each block that `flodd tool costs` measures: the name, what it needs from `flodd.Parts` in brackets, and the code. \n is a new
+# line. STYLE, FONT, WORDS, CELL and STOPS stand for the code at the end. A new block gets a line here.
+stack: ui.stack(STYLE) WORDS
+scroll: ui.scroll(STYLE) WORDS
+side_scroll: ui.side_scroll(STYLE) WORDS
+memo: ui.memo(1, STYLE) WORDS
+list: ui.list(1000, 40.0, STYLE) CELL
+feed: ui.feed(1000, flodd.Feed { }, STYLE) CELL
+theme_from: ui.stack(flodd.Style { bg: flodd.Theme.from(flodd.Color.hex(0x0b6e4f), false).page }) { mut _ui => () }
+raised [shadows]: ui.raised(4.0, STYLE) WORDS
+shaded [shadows]: ui.shaded(flodd.Shade { to: flodd.CLEAR }, STYLE) WORDS
+map [zoom web pictures icons]: ui.map(flodd.MapView { }, flodd.MapTiles { }, th, STYLE, { _ => .Start }) { mut ui => ui.pin(flodd.MapView { }, 48.0, 11.0) WORDS }
+moving_image: ui.moving_image("https://a.b/c.gif", STYLE)
+video [views]: ui.video("https://a.b/c.mp4", STYLE)
+markdown: ui.markdown("# Text", th) { _ => .Start }
+chart: ui.chart(flodd.Chart { names: ["One", "Two"], series: [flodd.Series { name: "Text", values: [1.0, 2.0] }] }, .None, th, STYLE) { i => Msg.At(i) }
+ring_chart: ui.ring_chart([(1.0, th.accent), (2.0, th.muted)], 90.0) WORDS
+steps: ui.steps(["One", "Two"], 0, th) { i => Msg.At(i) }
+animated_list: ui.animated_list([1, 2], STYLE) CELL
+cross_fade: ui.cross_fade(s.count, STYLE) WORDS
+hero: ui.hero(1, STYLE) WORDS; ui.flight { mut ui, _i => ui.text("Text", flodd.TextStyle { }) }
+italic: ui.text("Text", FONT.italic())
+underlined: ui.text("Text", FONT.underlined())
+on_show: ui.on_show(.Start)
+show: ui.show(1)
+touch: ui.touch(STYLE, { f => Msg.Part(f.x) }) WORDS
+draggable [carry]: ui.draggable(flodd.Drag { }, 1, STYLE, .Add, { d => Msg.Part(d.x) }) WORDS
+drop_zone: ui.drop_zone(flodd.Drag { }, STYLE, { i => Msg.At(i) }) CELL
+carried: ui.carried(flodd.Drag { }) CELL
+system_look: if ui.is_dark() { ui.text(ui.language(), flodd.TextStyle { size: 9.0 * ui.text_scale() }) }
+dates: ui.text(flodd.Day { year: 2026, month: 12, day: 28 }.plus(7).written("DE"), flodd.TextStyle { })
+number_text: ui.text(flodd.number_text(1234.5, 2, "DE"), flodd.TextStyle { })
+selectable [texts]: ui.selectable("Text", FONT, STYLE)
+selection [texts]: ui.selection(STYLE) WORDS
+rich: let rich = flodd.Rich.new(); rich.add("Text", FONT); rich.link("Text", FONT, 1); ui.rich(rich, FONT, STYLE) { i => Msg.At(i) }
+draw [icons drawing]: ui.draw(90.0, 90.0) { mut d => d.line([(5.0, 80.0), (45.0, 9.0), (85.0, 80.0)], 3.0, th.accent) }
+draw_text [icons drawing]: ui.draw(90.0, 90.0) { mut d => d.text("Text", 45.0, 45.0, FONT) }
+draw_fade [icons drawing]: ui.draw(90.0, 90.0) { mut d => d.circle(45.0, 45.0, 40.0, th.accent, flodd.Fade.round(45.0, 45.0, 40.0, flodd.CLEAR)) }
+turn [turn]: ui.turn(flodd.Pose { degrees: 30.0 }, STYLE) WORDS
+zoom [zoom]: ui.zoom(flodd.Zoom { }, 4.0, STYLE, { z => Msg.Part(z.scale) }) WORDS
+space [space]: ui.space(flodd.Camera { }, STYLE) { mut g => g.block(color: th.accent) }
+wrap: ui.wrap(STYLE) WORDS
+ratio: ui.ratio(1.5, STYLE) WORDS
+at_most: ui.at_most(300.0) WORDS
+grid: ui.grid(9, 3, 4.0) CELL
+grid_list: ui.grid_list(900, 3, 40.0, 4.0, STYLE) CELL
+section_feed: ui.section_feed(9, flodd.Feed { }, STYLE, { i => i / 3 * 3 }) CELL
+table: ui.table(["One", "Two"], [1.0, 2.0], 3, th) { mut ui, _row, _col => ui.text("Text", FONT) }
+page: ui.page("Text", .Some(.Add), th) WORDS
+card: ui.card(th) WORDS
+divider: ui.divider(th)
+image [pictures]: ui.image("photo.jpg", flodd.ImageStyle { }, STYLE)
+icon [icons]: ui.icon(flodd.icons.ADD, 24.0, th.text)
+icon_button [icons]: ui.icon_button(flodd.icons.ADD, th.text, .Add)
+mark [icons]: ui.mark(48.0, th)
+tonal_button [icons]: ui.tonal_button("Text", th, .Add)
+outlined_button: ui.outlined_button("Text", th, .Add)
+text_button: ui.text_button("Text", th, .Add)
+disabled_button: ui.disabled_button("Text", th)
+fab [icons]: ui.corner(16.0) { mut ui => ui.fab(flodd.icons.ADD, "Text", th, .Add) }
+switch: ui.switch(s.on, th, .Add)
+checkbox [icons]: ui.checkbox(s.on, th, .Add)
+radio: ui.radio(s.on, th, .Add)
+chip [icons]: ui.chip("Text", s.on, th, .Add)
+segment: ui.segment("Text", s.on, th, .Add)
+badge: ui.badge(s.count, th)
+slider: ui.slider(0.5, th) { v => Msg.Part(v) }
+range_slider: ui.range_slider(0.2, 0.5, ("One", "Two"), th) { _a, b => Msg.Part(b) }
+sort_heads: ui.sort_heads(["One", "Two"], [1.0, 2.0], flodd.Sorted { down: s.on }, th) { _to => Msg.Add }
+progress: ui.progress(0.5, th)
+spinner: ui.spinner(th)
+animate: let _ = ui.animate("a", if s.on { 1.0 } else { 0.0 }, 200.0)
+text_field [texts]: ui.text_field(s.text, "Hint", th) { t => Msg.Text(t.clone()) }
+text_area [texts]: ui.text_area(s.text, "Hint", th, 2, 5) { t => Msg.Text(t.clone()) }
+search_field [icons texts]: ui.search_field(s.text, "Hint", "Clear", th) { t => Msg.Text(t.clone()) }
+suggestions [texts]: ui.suggestions(flodd.matches(["One", "Two"], s.text, 4), th) { i => Msg.At(i) }
+checked_field [texts]: ui.checked_field(s.text, "Hint", "Wrong", th) { t => Msg.Text(t.clone()) }
+tile: ui.tile(flodd.Tile { title: "Text", detail: "More" }, th, .Add) { mut _ui => () }
+expander [icons]: ui.expander("Text", s.on, th, .Add) WORDS
+app_bar [icons]: ui.app_bar("Text", .Some(.Add), th) { mut _ui => () }
+tall_bar [icons]: ui.tall_bar("Text", .Some(.Add), th, { mut _ui => () }) { mut ui, top => ui.scroll(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { l: 0.0, t: top, r: 0.0, b: 0.0 } }) WORDS }
+nav_bar [icons]: STOPSui.nav_bar(stops, 0, th) { i => Msg.At(i) }
+nav_rail [icons]: STOPSui.nav_rail(stops, 0, th) { i => Msg.At(i) }
+tabs: ui.tabs(["One", "Two"], 0, th) { i => Msg.At(i) }
+holdable: ui.holdable(STYLE, .Add, .Start) WORDS
+swipe_row: ui.swipe_row(WORDS) WORDS
+pager: ui.pager(3, s.count, STYLE, { i => Msg.At(i) }) CELL
+dots: ui.dots(3, s.count, th)
+refresh [icons]: ui.refresh(s.on, th, .Add) WORDS
+reorder [icons]: ui.reorder(3, 40.0, th, { i => i }, { _i => "Move" }, { a, _b => Msg.At(a) }) CELL
+screens: ui.screens(flodd.Routes.new(s.count), th.page, .Add) CELL
+dialog: ui.dialog(s.on, th, .Add) WORDS
+sheet: ui.sheet(s.on, th, .Add) WORDS
+drawer: ui.drawer(s.on, th, .Add) WORDS
+menu: ui.menu(s.on, th, .Add) { mut ui => ui.menu_item("Text", .None, th, .Add) }
+snackbar: ui.snackbar(s.on, "Text", 0.0, th) { mut _ui => () }
+date_picker [icons]: ui.date_picker(flodd.Dates { shown: flodd.Day { year: 2026, month: 12, day: 28 } }, flodd.DateWords.english(), th) { _d => Msg.Add }
+time_picker: ui.time_picker(flodd.Time { hour: 9 }, 5, "Hour", "Minute", th) { _t => Msg.Add }
+
+# Orders of packages/flodd/device.blood, which stand in `on` instead. Their part of the host is not in these numbers.
+share: w.share(flodd.Share { text: "Text", url: "https://a.b" }, .Start)
+share_file: w.share_file("a.txt", "text/plain", std.bytes.of_str("Text"), .Start)
+photo: w.photo(.Camera, .Start)
+notify: w.notify(NOTE, .Start)
+remind: w.remind(NOTE, .At(flodd.Day { year: 2026, month: 12, day: 28 }, flodd.Time { hour: 9 }), .Start)
+locate: w.locate(.Start)
+locate_exactly: w.locate_exactly(.Start)
+scan: w.scan(flodd.Scan { }, .Start)
+pick_file: w.pick_file(".csv", .Start)
+copy_text: w.copy_text("Text")
+buzz: w.buzz(.Tick)
+full_screen: w.full_screen(.On)
+stay_awake: w.stay_awake(true)
+play: w.play(flodd.Sound { url: "a.mp3" }, .Start)
+shortcuts: w.shortcuts(["Mod+K"], .Start)
+when_back: w.when_back(.Start)
+when_online: w.when_online(.Start)
+keep_secret: w.keep_secret("a", s.text, .Start)
+secret: w.secret("a", .Start)
+confirm_person: w.confirm_person("Text", .Start)
+sign_in: w.sign_in(flodd.SignIn { url: "https://a.b?r={back}" }, .Start)
+param: match move w.reply() { .Ok(r) => if r.param("code") is .Some(_) { 1u32 } else { 0u32 }, .Err(_) => 0 }
+text: match move w.reply() { .Ok(r) => r.text().len(), .Err(_) => 0 }
+page_says: w.page_says(.Start)
+tell_page: w.tell_page("https://a.b", "Text")
+record: w.record(1000.0, .Start)
+stream: { let one = w.stream(flodd.Request { url: "https://a.b" }, .Start); match one.hear(mut w, .Start) { .Text(t) => t.len(), _ => 0 } }
+upload: { let all = flodd.Upload { }; all.text("a", s.text); all.file("b", "c.jpg", "image/jpeg", [1]); w.fetch(move all.request("https://a.b"), .Start) }
+events: { let all = flodd.Events { }; all.take(s.text).len() }
+connect: match move w.hear(w.connect("wss://a.b", .Start), .Start) { .Text(t) => t.len(), _ => 0 }
+
+# What stands for longer code.
+STOPS = let stops = [flodd.Stop { icon: flodd.icons.ADD, label: "One" }, flodd.Stop { icon: flodd.icons.HOME, label: "Two", count: 3 }]\n
+CELL = { mut ui, _i => ui.text("Text", FONT) }
+WORDS = { mut ui => ui.text("Text", FONT) }
+STYLE = flodd.Style { w: .Fill, h: .Px(90.0) }
+FONT = flodd.TextStyle { color: th.text }
+NOTE = flodd.Note { tag: "a", title: "Text", text: "More", address: "b" }

@@ -1,0 +1,91 @@
+/// Shows what each building block adds to the smallest app: `flodd tool costs [NAME...]`. Each line is the example `hello` with one more
+/// block of tools/costs.txt: bytes of compressed WebAssembly beyond `hello` itself, and then before compression. Blocks share code, so
+/// an app with several pays less than their sum.
+namespace command.tools
+
+priv const APP: str = """
+namespace hello
+
+@derive(Eq, flodd.Keep) enum Msg { Start, Add, At(u64), Part(f32), Text(str) }
+
+@derive(flodd.Keep) struct State { count: u64 = 0, on: bool = false, text: str = "" }
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match move m { .Start => { }, .Add => { s.on = !s.on; let _ = ORDER }, .At(i) => s.count = i, .Part(v) => s.on = v > 0.5, .Text(t) => s.text = t }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.light()
+    ui.column(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: flodd.Insets.all(24.0), bg: th.page }) { mut ui =>
+        ui.text("Count: $${s.count}", flodd.TextStyle { size: 24.0, color: th.text })
+        ui.button("Add one", th, .Add)
+        BLOCK
+    }
+}
+
+"""
+
+/// A line of tools/costs.txt. An order stands in `on`, and all else in `view`.
+struct Cost { name: str, parts: Vec<str> = [], code: str = "", order: bool = false }
+
+fn costs_in(text: str) -> Vec<Cost> {
+    let out: Vec<Cost> = []
+    let short: Vec<(str, str)> = []
+    let order = false
+    for line in text.lines() {
+        if line.starts_with("# Orders") { order = true }
+        if line.starts_with("#") || line.trim_view().is_empty() { continue }
+        let end = word_end(line, 0)
+        let name = cut(line, 0, end)
+        if rest(line, end).starts_with(" = ") { short.push((name, cut(line, end + 3, line.len()))); continue }
+        let .Some(at) = find(line, ": ", 0) else { continue }
+        let parts: Vec<str> = if between(line[0..at], "[", "]") is .Some((from, to)) { cut(line, from, to).split(" ") } else { [] }
+        out.push(Cost { name, parts, code: cut(line, at + 2, line.len()), order })
+    }
+    for c in mut out {
+        for (name, code) in short { c.code = c.code.replace(name, code) }
+        c.code = c.code.replace("\\n", "\n")
+    }
+    out
+}
+
+fn costs(names: Vec<str>) needs { System } fails { command.Refused, std.sys.IoError } {
+    let all = costs_in(command.read_text("tools/costs.txt")?)
+    for name in names { if !all.any({ c => c.name == name }) { fail refuse("there is no block $name in tools/costs.txt") } }
+    let wanted: Vec<Cost> = [Cost { name: "hello" }]
+    for c in all { if names.is_empty() || names.contains(c.name) { wanted.push(c.clone()) } }
+    let plain = gather("hello", [])?
+    let commands: Vec<std.sys.Command> = []
+    for c in wanted {
+        let copy = plain.clone()
+        let (block, order) = if c.order { ("", c.code.clone()) } else { (c.code.clone(), "w.after(9.0, .Start)") }
+        copy.files.insert("examples/hello/hello.blood", APP.replace("BLOCK", block).replace("ORDER", order))
+        let parts = c.parts.map { part => "$part: true, " }
+        copy.swap("examples/hello/embed.blood", "flodd.Parts { ..", "flodd.Parts { ${std.text.join(parts, "")}..")?
+        let folder = "out/costs/${c.name}"
+        copy.lay(folder)?
+        let build = std.sys.command("sh")
+        build.args = ["-c", "blood build hello --opt z --lto full --strip-blame --target wasm32-unknown-unknown --emit cdylib -o app.wasm >&2 && wc -c < app.wasm && gzip -9nc app.wasm | wc -c"]
+        build.cwd = folder
+        commands.push(build)
+    }
+    let sizes: Vec<(str, i64, i64)> = []
+    let at: u64 = 0
+    for o in std.sys.run_batch(commands, std.num.max(1, ask(["getconf", "_NPROCESSORS_ONLN"])?.out.trim().parse_u64() ?? 4))? {
+        let numbers = o.stdout.trim().lines()
+        if numbers.len() != 2 { fail refuse("${wanted[at].name}: ${o.stdout}${o.stderr}") }
+        sizes.push((wanted[at].name.clone(), numbers[1].trim().parse_i64() ?? 0, numbers[0].trim().parse_i64() ?? 0))
+        at += 1
+    }
+    let (first, small, large) = sizes[0].clone()
+    sizes = sizes.slice(1, sizes.len())
+    command.print("${wide(first)} ${right("$small")} ${right("$large")}")?
+    sizes.sort_by_key { s => -s.1 }
+    for (name, a, b) in sizes { command.print("${wide(name)} ${signed(a - small)} ${signed(b - large)}")? }
+}
+
+priv fn signed(n: i64) -> str { right(if n < 0 { "$n" } else { "+$n" }) }
+
+priv fn wide(name: str) -> str { "$name${" ".repeat(16 - std.num.min(16, name.len()))}" }
+
+priv fn right(number: str) -> str { "${" ".repeat(7 - std.num.min(7, number.len()))}$number" }

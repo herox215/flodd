@@ -1,0 +1,72 @@
+/// JSON whose shape the tools do not know beforehand.
+namespace command.tools
+
+fn json_of(path: str) -> std.json.Value needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } { json_from(command.read_text(path)?) ?? fail refuse("$path is not valid JSON") }
+
+fn json_from(text: str) -> Option<std.json.Value> { try std.json.decode_value_bytes(std.bytes.of_str(text), 200) }
+
+/// A field of an object, or nothing.
+fn field(v: std.json.Value, name: str) -> Option<std.json.Value> { try v.get(name) }
+
+/// A text of an object, or an empty one.
+fn text_in(v: std.json.Value, name: str) -> str { if field(v, name) is .Some(.Str { value }) { value } else { "" } }
+
+fn text_value(text: str) -> std.json.Value { .Str { value: text.clone() } }
+
+fn list_value(all: Vec<std.json.Value>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for v in all { items.push(v.clone()) }
+    .List { items }
+}
+
+/// The fields of both, where those of `more` count. The ones that `v` has keep their places.
+fn joined(v: std.json.Value, more: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    match (v, more) {
+        (.Object { keys, values }, .Object { keys: others, values: others_values }) => {
+            for i in 0..keys.len() { out.push(keys[i], field(more, keys[i]) ?? values[i].clone()) }
+            for i in 0..others.len() { if field(v, others[i]) is .None { out.push(others[i], others_values[i]) } }
+        }
+        _ => {}
+    }
+    out.finish()
+}
+
+/// How JSON is written: what stands between two values and behind a name, and whether other letters than those of ASCII become codes.
+pub struct Written { comma: str = ", ", colon: str = ": ", ascii: bool = false }
+
+fn written(v: std.json.Value, how: Written = Written { }) -> str {
+    let out = std.bytes.Bytes.new()
+    write(v, how, mut out)
+    out.to_str() ?? ""
+}
+
+priv fn write(v: std.json.Value, how: Written, mut out: std.bytes.Bytes) {
+    match v {
+        .Null => out.push_str("null")
+        .Bool { value } => out.push_str(if value { "true" } else { "false" })
+        .Number { value } => out.push_str(value.text)
+        .Str { value } => std.json.push_str_with(mut out, value, .{ escape_non_ascii: how.ascii })
+        .List { items } => {
+            out.push_byte('[')
+            for i in 0..items.len() {
+                if i > 0 { out.push_str(how.comma) }
+                write(items[i], how, mut out)
+            }
+            out.push_byte(']')
+        }
+        .Object { keys, values } => {
+            out.push_byte('{')
+            for i in 0..keys.len() {
+                if i > 0 { out.push_str(how.comma) }
+                std.json.push_str_with(mut out, keys[i], .{ escape_non_ascii: how.ascii })
+                out.push_str(how.colon)
+                write(values[i], how, mut out)
+            }
+            out.push_byte('}')
+        }
+    }
+}
+
+/// A list of texts.
+fn texts(all: Vec<str>) -> str { "[${std.text.join(all.map { t => quoted(t) }, ", ")}]" }
