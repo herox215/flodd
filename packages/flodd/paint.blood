@@ -18,6 +18,8 @@ pub enum Cmd {
     Picture { rect: Rect, key: u64, radius: f32, alpha: u8, stretch: bool }
     /// A turned part of the page from `DisplayList.leaves`; `m` leads from its corner to the window.
     Leaf { id: u64, m: Affine, alpha: u8 }
+    /// The scene with this id from `DisplayList.spaces`, see `space.blood`.
+    Space { rect: Rect, id: u64, radius: f32, alpha: u8 }
     /// Everything after this is cut to `rect`, which replaces the clip before it.
     Clip { rect: Rect }
 }
@@ -32,6 +34,8 @@ pub struct DisplayList {
     leaves: Vec<Leaf> = []
     /// How many of them come first and are from the picture before.
     old_leaves: u64 = 0
+    /// What the spaces on the page show.
+    spaces: Vec<SpaceView> = []
     /// How much larger than usual the page is painted right now.
     zoom: f32 = 1.0
     /// Pieces of words that the host should draw.
@@ -63,7 +67,7 @@ pub const WIRE_WORDS: u64 = 12
 /// 1 for bold and 2 for slanted, text offset, text length. An icon has its side in w and h and its unit in place of the
 /// radius. A picture has its opacity in the colour's alpha, 1 for bold when it is stretched, and
 /// the two halves of its key in the last words, as has a word. Grain has 1 for bold when it is flooded. Lengths
-/// are `f32`, colours are RGBA bytes. A turned part is left out, and so is the fade of a drawing.
+/// are `f32`, colours are RGBA bytes. A turned part and a space are left out, and so is the fade of a drawing.
 pub fn DisplayList.encode(l: DisplayList, mut out: std.bytes.Bytes) {
     out.clear()
     for c in l.cmds {
@@ -79,7 +83,7 @@ pub fn DisplayList.encode(l: DisplayList, mut out: std.bytes.Bytes) {
             .Grain { rect, color, radius, flooded } =>
                 wire(mut out, 5, rect, radius, 0.0, color, CLEAR, if flooded { 1 } else { 0 }, 0, 0)
             .Word { x, y, color, key } => wire(mut out, 6, Rect { x, y }, 0.0, 0.0, color, CLEAR, 0, key & 0xffffffff, key >> 32)
-            .Leaf { .. } => {}
+            .Leaf { .. } | .Space { .. } => {}
             .Clip { rect } => wire(mut out, 2, rect, 0.0, 0.0, CLEAR, CLEAR, 0, 0, 0)
         }
     }
@@ -152,13 +156,14 @@ priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, o
     if bg.a > 0 || s.border > 0.0 {
         out.cmds.push(.Fill { rect: r, color: bg.dim(over.alpha), radius: s.radius, border: s.border, border_color: s.border_color.dim(over.alpha) })
     }
-    let pressed = over.pressed != 0 && over.pressed == t.nodes[i].id && !(t.nodes[i].kind is .Layer)
+    let pressed = over.pressed != 0 && over.pressed == t.nodes[i].id && !(t.nodes[i].kind is .Layer) && !(parts.space && t.nodes[i].kind is .Spot)
     if s.grain.a > 0 {
         out.cmds.push(.Grain { rect: r, color: s.grain.dim(over.alpha), radius: s.radius, flooded: pressed })
     } else if pressed {
         out.fill(r, Color { a: 28 }.dim(over.alpha), s.radius)
     }
     if over.hovered != 0 && over.hovered == t.nodes[i].id && !pressed { out.fill(r, t.nodes[i].hover.dim(over.alpha), s.radius) }
+    if parts.space { paint_space(mut t, i, r, over.alpha, mut out) }
     let kind = t.nodes[i].kind
     assert parts.texts || !t.nodes[i].selects
     if kind is .Text | .Field | .Area {

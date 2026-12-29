@@ -1,0 +1,366 @@
+/// `flodd model FILE.glb` writes a shape as Blood code, so that an app has it from the first picture on and needs no code to read such
+/// files. It is as small as it can be there: numbers of twelve bits, and each corner once. `unpack_model` of packages/flodd reads it.
+namespace command
+
+/// The part of a glTF 2.0 file that says what is where. https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct Gltf {
+    scene: u64 = 0
+    scenes: Vec<Group> = []
+    nodes: Vec<Placed> = []
+    meshes: Vec<Parts> = []
+    skins: Vec<Skin> = []
+    accessors: Vec<Accessor> = []
+    buffer_views: Vec<Part> = []
+    materials: Vec<Material> = []
+    extensions_required: Vec<str> = []
+}
+
+@derive(std.Json) priv struct Group { nodes: Vec<u64> = [] }
+
+@derive(std.Json)
+priv struct Placed {
+    mesh: Option<u64>
+    skin: Option<u64>
+    children: Vec<u64> = []
+    matrix: Vec<f32> = []
+    translation: Vec<f32> = []
+    rotation: Vec<f32> = []
+    scale: Vec<f32> = []
+}
+
+/// What moves the corners of a figure: bones, and how each lay when the corners were made.
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Skin { joints: Vec<u64>, inverse_bind_matrices: Option<u64> }
+
+@derive(std.Json) priv struct Parts { primitives: Vec<Piece> = [] }
+
+@derive(std.Json) priv struct Piece { attributes: Lists, indices: Option<u64>, material: Option<u64>, mode: u32 = 4 }
+
+@derive(std.Json) @std.Json(rename_all: "UPPERCASE")
+priv struct Lists {
+    position: Option<u64>
+    normal: Option<u64>
+    @std.Json(rename: "COLOR_0") color: Option<u64>
+    @std.Json(rename: "JOINTS_0") joints: Option<u64>
+    @std.Json(rename: "WEIGHTS_0") weights: Option<u64>
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct Accessor { buffer_view: Option<u64>, byte_offset: u64 = 0, component_type: u32, count: u64, @std.Json(rename: "type") kind: str }
+
+@derive(std.Json, Copy) @std.Json(rename_all: "camelCase")
+priv struct Part { byte_offset: u64 = 0, byte_length: u64, byte_stride: u64 = 0 }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Material { pbr_metallic_roughness: Option<Look> }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct Look { base_color_factor: Vec<f32> = [1.0, 1.0, 1.0, 1.0], base_color_texture: Option<Picture> }
+
+@derive(std.Json, Copy) priv struct Picture { index: u64 }
+
+@derive(Copy) struct Dot { x: f32, y: f32, z: f32 }
+
+fn Dot.cross(a: Dot, b: Dot) -> Dot { Dot { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+fn Dot.minus(a: Dot, b: Dot) -> Dot { Dot { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+priv fn Dot.plus(a: Dot, b: Dot, k: f32) -> Dot { Dot { x: a.x + b.x * k, y: a.y + b.y * k, z: a.z + b.z * k } }
+priv fn Dot.dot(a: Dot, b: Dot) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+/// Three directions and a place.
+@derive(Copy) priv struct Frame { a: Dot, b: Dot, c: Dot, at: Dot }
+
+priv const STRAIGHT: Frame = Frame { a: Dot { x: 1.0, y: 0.0, z: 0.0 }, b: Dot { x: 0.0, y: 1.0, z: 0.0 }, c: Dot { x: 0.0, y: 0.0, z: 1.0 }, at: Dot { x: 0.0, y: 0.0, z: 0.0 } }
+
+priv fn Frame.way(f: Frame, v: Dot) -> Dot {
+    Dot { x: f.a.x * v.x + f.b.x * v.y + f.c.x * v.z, y: f.a.y * v.x + f.b.y * v.y + f.c.y * v.z, z: f.a.z * v.x + f.b.z * v.y + f.c.z * v.z }
+}
+priv fn Frame.point(f: Frame, v: Dot) -> Dot { let w = f.way(v); Dot { x: w.x + f.at.x, y: w.y + f.at.y, z: w.z + f.at.z } }
+priv fn Frame.with(f: Frame, g: Frame) -> Frame { Frame { a: f.way(g.a), b: f.way(g.b), c: f.way(g.c), at: f.point(g.at) } }
+
+/// A corner of a face where it lies in the end, with its colour as RGB.
+@derive(Copy) struct Tip { at: Dot, across: Dot, ink: u32 }
+
+/// What a file has, three corners for each face.
+struct Shape3 { tips: Vec<Tip> = [], textures: bool = false, others: bool = false }
+
+/// The file as text for a constant, and what a person wants to know of it.
+struct Packed { data: str, corners: u64, faces: u64, wide: f32, high: f32, deep: f32 }
+
+fn model(o: Options) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    if o.words.len() != 1 { fail Refused { why: "write `flodd model FILE.glb`", usage: true } }
+    let file = o.words[0].clone()
+    let stem = package_name((try std.path.file_name(file)).unwrap_or(file.clone()).replace(".glb", ""))
+    let (p, _dir) = find_project(".")?
+    let shape = read_glb(std.sys.Fs.read(file)?)?
+    let packed = shape.pack()?
+    let to = "$stem.blood"
+    if std.sys.Fs.exists(to)? && !read_text(to)?.contains("Made by `flodd model") { fail Refused { why: "$to is there already and is something else. Give $file another name." } }
+    put(to, std.bytes.of_str(packed.code(p.name, stem)))?
+    let left = if shape.textures { "\nIts pictures are left out: each part has the one colour of its material." } else { "" }
+    let lines = if shape.others { "\nIts lines and points are left out." } else { "" }
+    let large = if packed.data.len() > 200000 { "\nThat is a lot for a page to load. A modelling program can make it of fewer faces." } else { "" }
+    std.sys.Stdio.write_out("$to: ${packed.faces} faces, ${packed.data.len() / 1000 + 1} KB. Show it in a space with `g.model(${stem.upper()}, flodd.Solid { })`; its longest side is 1 then.$left$lines$large\n")?
+}
+
+fn Packed.code(p: Packed, app: str, stem: str) -> str {
+    // The same shape has the same number, and none of those of a block and a ball.
+    let id: u64 = 0xcbf29ce484222325
+    for b in std.bytes.of_str(p.data) { id = (id ^ b.to_u64()).wrapping_mul(0x100000001b3) }
+    "/// Made by `flodd model $stem.glb`: ${p.faces} faces and ${p.corners} corners, in the file ${p.wide} wide, ${p.high} high and ${p.deep} deep.\nnamespace $app\n\nconst ${stem.upper()}: flodd.Model = flodd.Model { id: ${id | 1 << 63}, data: \"${p.data}\" }\n"
+}
+
+priv fn broken(what: str) -> Refused { Refused { why: "this is not a complete .glb file: $what" } }
+
+fn read_glb(file: Vec<u8>) -> Shape3 fails { Refused } {
+    if file.len() < 28 || word(file, 0) != 0x46546c67 { fail Refused { why: "this is no .glb file. Modelling programs such as Blender export it as \"glTF binary\"." } }
+    if word(file, 4) != 2 { fail Refused { why: "this is glTF ${word(file, 4)}, and only version 2 is known here" } }
+    let len = word(file, 12).to_u64()
+    if word(file, 16) != 0x4e4f534a || 20 + len > file.len() { fail broken("its first part") }
+    let head: Vec<u8> = file[20..20 + len].to_vec()
+    let text = try { std.text.from_utf8(head)? } catch { std.Malformed { .. } => fail broken("its text") }
+    let g = try { std.json.decode<Gltf>(text)? } catch { std.json.Bad { .. } => fail broken("its text") }
+    for name in g.extensions_required { if name != "KHR_materials_unlit" && name != "KHR_texture_transform" { fail Refused { why: "it needs $name, which is not known here. Export it without compression." } } }
+    let start = 28 + len
+    let bin: Vec<u8> = if start < file.len() { file[start..file.len()].to_vec() } else { [] }
+    let out = Shape3 { }
+    let frames: Vec<Frame> = Vec.filled(g.nodes.len(), STRAIGHT)
+    let seen: Vec<u64> = []
+    if g.scene < g.scenes.len() { for n in g.scenes[g.scene].nodes { g.place(n, STRAIGHT, mut frames, mut seen)? } }
+    for i in seen {
+        let n = g.nodes[i]
+        let .Some(m) = n.mesh else { continue }
+        if m >= g.meshes.len() { fail broken("a mesh") }
+        let bones: Vec<Frame> = if n.skin is .Some(s) { g.bones(bin, s, frames)? } else { [] }
+        for p in g.meshes[m].primitives { g.add_piece(bin, p, frames[i], bones, mut out)? }
+    }
+    if out.tips.is_empty() { fail Refused { why: "it has no faces" } }
+    out
+}
+
+/// Where a node and all below it are.
+priv fn Gltf.place(g: Gltf, node: u64, outer: Frame, mut frames: Vec<Frame>, mut seen: Vec<u64>) fails { Refused } {
+    // One that lies in itself would never end.
+    if node >= g.nodes.len() || seen.len() > g.nodes.len() { fail broken("a node") }
+    frames[node] = outer.with(g.nodes[node].frame())
+    seen.push(node)
+    for child in g.nodes[node].children { g.place(child, frames[node], mut frames, mut seen)? }
+}
+
+/// What each bone does to the corners as the figure stands in the file.
+priv fn Gltf.bones(g: Gltf, bin: Vec<u8>, skin: u64, frames: Vec<Frame>) -> Vec<Frame> fails { Refused } {
+    if skin >= g.skins.len() { fail broken("the bones") }
+    let s = g.skins[skin]
+    let back: Vec<f32> = if s.inverse_bind_matrices is .Some(at) { g.numbers(bin, at, 16)? } else { [] }
+    let out: Vec<Frame> = []
+    for i in 0..s.joints.len() {
+        if s.joints[i] >= frames.len() { fail broken("the bones") }
+        let f = frames[s.joints[i]]
+        out.push(if back.len() >= (i + 1) * 16 { f.with(of_matrix(back[i * 16..i * 16 + 16])) } else { f })
+    }
+    out
+}
+
+priv fn of_matrix(m: [f32]) -> Frame { Frame { a: Dot { x: m[0], y: m[1], z: m[2] }, b: Dot { x: m[4], y: m[5], z: m[6] }, c: Dot { x: m[8], y: m[9], z: m[10] }, at: Dot { x: m[12], y: m[13], z: m[14] } } }
+
+/// The mean of the bones that a corner hangs on.
+priv fn mixed(bones: Vec<Frame>, joints: [f32], weights: [f32]) -> Frame {
+    let none = Dot { x: 0.0, y: 0.0, z: 0.0 }
+    let out = Frame { a: none, b: none, c: none, at: none }
+    let sum: f32 = 0.0
+    for k in 0..joints.len() {
+        let j = (joints[k] + 0.5).to_u64()
+        let w = weights[k]
+        if j >= bones.len() || w <= 0.0 { continue }
+        let f = bones[j]
+        sum += w
+        out = Frame { a: out.a.plus(f.a, w), b: out.b.plus(f.b, w), c: out.c.plus(f.c, w), at: out.at.plus(f.at, w) }
+    }
+    if sum <= 0.0 { return STRAIGHT }
+    let k = 1.0 / sum
+    Frame { a: none.plus(out.a, k), b: none.plus(out.b, k), c: none.plus(out.c, k), at: none.plus(out.at, k) }
+}
+
+priv fn Placed.frame(n: Placed) -> Frame {
+    let m = n.matrix
+    if m.len() == 16 { return of_matrix(m) }
+    let (sx, sy, sz) = if n.scale.len() == 3 { (n.scale[0], n.scale[1], n.scale[2]) } else { (1.0f32, 1.0f32, 1.0f32) }
+    let (x, y, z, w) = if n.rotation.len() == 4 { (n.rotation[0], n.rotation[1], n.rotation[2], n.rotation[3]) } else { (0.0f32, 0.0f32, 0.0f32, 1.0f32) }
+    let at = if n.translation.len() == 3 { Dot { x: n.translation[0], y: n.translation[1], z: n.translation[2] } } else { Dot { x: 0.0, y: 0.0, z: 0.0 } }
+    Frame {
+        a: Dot { x: (1.0 - 2.0 * (y * y + z * z)) * sx, y: 2.0 * (x * y + z * w) * sx, z: 2.0 * (x * z - y * w) * sx }
+        b: Dot { x: 2.0 * (x * y - z * w) * sy, y: (1.0 - 2.0 * (x * x + z * z)) * sy, z: 2.0 * (y * z + x * w) * sy }
+        c: Dot { x: 2.0 * (x * z + y * w) * sz, y: 2.0 * (y * z - x * w) * sz, z: (1.0 - 2.0 * (x * x + y * y)) * sz }
+        at
+    }
+}
+
+priv fn Gltf.add_piece(g: Gltf, bin: Vec<u8>, p: Piece, frame: Frame, bones: Vec<Frame>, mut out: Shape3) fails { Refused } {
+    if p.mode < 4 { out.others = true; return }
+    let .Some(positions) = p.attributes.position else { return }
+    let places = g.numbers(bin, positions, 3)?
+    let count = places.len() / 3
+    let normals: Vec<f32> = if p.attributes.normal is .Some(at) { g.numbers(bin, at, 3)? } else { [] }
+    let dyes: Vec<f32> = []
+    let by: u64 = 3
+    if p.attributes.color is .Some(at) {
+        if at < g.accessors.len() && g.accessors[at].kind == "VEC4" { by = 4 }
+        dyes = g.numbers(bin, at, by, true)?
+    }
+    let joints: Vec<f32> = if !bones.is_empty() && p.attributes.joints is .Some(at) { g.numbers(bin, at, 4)? } else { [] }
+    let weights: Vec<f32> = if p.attributes.weights is .Some(at) { g.numbers(bin, at, 4, true)? } else { [] }
+    let order: Vec<u64> = []
+    if p.indices is .Some(at) { for v in g.numbers(bin, at, 1)? { order.push(v.to_u64()) } } else { for i in 0..count { order.push(i) } }
+    for i in order { if i >= count { fail broken("the corners of a face") } }
+    let base: Vec<f32> = [1.0, 1.0, 1.0]
+    if p.material is .Some(m) && m < g.materials.len() {
+        if g.materials[m].pbr_metallic_roughness is .Some(look) {
+            if look.base_color_factor.len() >= 3 { base = look.base_color_factor.clone() }
+            if look.base_color_texture is .Some(_) { out.textures = true }
+        }
+    }
+    let faces = if p.mode == 4 { order.len() / 3 } else { order.len().saturating_sub(2) }
+    for k in 0..faces {
+        // A strip turns every second face around, and a fan has its first corner in each.
+        let (a, b, c) = match p.mode {
+            4 => (order[k * 3], order[k * 3 + 1], order[k * 3 + 2])
+            5 => if k % 2 == 0 { (order[k], order[k + 1], order[k + 2]) } else { (order[k + 1], order[k], order[k + 2]) }
+            _ => (order[0], order[k + 1], order[k + 2])
+        }
+        // A figure lies where its bones are, whatever its own place is.
+        let by_bones = joints.len() >= (a + 1) * 4 && weights.len() == joints.len()
+        let first = if by_bones { mixed(bones, joints[a * 4..a * 4 + 4], weights[a * 4..a * 4 + 4]) } else { frame }
+        // Turned inside out, a face shows its other side.
+        let turned = first.a.dot(first.b.cross(first.c)) < 0.0
+        let (b, c) = if turned { (c, b) } else { (b, c) }
+        let spots: Vec<Dot> = []
+        let ways: Vec<Frame> = []
+        for i in [a, b, c] {
+            let f = if by_bones { mixed(bones, joints[i * 4..i * 4 + 4], weights[i * 4..i * 4 + 4]) } else { frame }
+            ways.push(Frame { a: f.b.cross(f.c), b: f.c.cross(f.a), c: f.a.cross(f.b), at: f.at })
+            spots.push(f.point(Dot { x: places[i * 3], y: places[i * 3 + 1], z: places[i * 3 + 2] }))
+        }
+        let flat = spots[1].minus(spots[0]).cross(spots[2].minus(spots[0]))
+        let at: u64 = 0
+        for i in [a, b, c] {
+            let across = if normals.len() >= (i + 1) * 3 {
+                let n = ways[at].way(Dot { x: normals[i * 3], y: normals[i * 3 + 1], z: normals[i * 3 + 2] })
+                if turned { Dot { x: -n.x, y: -n.y, z: -n.z } } else { n }
+            } else { flat }
+            let ink: u32 = 0
+            for c in 0..3u64 { ink = ink << 8 | byte_of(base[c] * (if dyes.len() >= (i + 1) * by { dyes[i * by + c] } else { 1.0 })) }
+            out.tips.push(Tip { at: spots[at], across, ink })
+            at += 1
+        }
+    }
+}
+
+/// Linear light as a byte of a colour, which is about its root.
+priv fn byte_of(v: f32) -> u32 { (std.num.clamp(v, 0.0, 1.0).sqrt() * 255.0 + 0.5).to_u32() }
+
+/// All numbers of an accessor, `each` for one corner. Whole numbers go from 0 to 1, but not those that count something.
+priv fn Gltf.numbers(g: Gltf, bin: Vec<u8>, at: u64, each: u64, shares: bool = false) -> Vec<f32> fails { Refused } {
+    if at >= g.accessors.len() { fail broken("a list") }
+    let a = g.accessors[at]
+    let .Some(v) = a.buffer_view else { fail Refused { why: "it has a list with gaps, which is not known here" } }
+    if v >= g.buffer_views.len() { fail broken("a list") }
+    let part = g.buffer_views[v]
+    let size: u64 = match a.component_type { 5120 | 5121 => 1, 5122 | 5123 => 2, 5125 | 5126 => 4, _ => fail broken("a kind of number") }
+    let step = if part.byte_stride == 0 { size * each } else { part.byte_stride }
+    let start = part.byte_offset + a.byte_offset
+    if a.count > bin.len() || a.count > 0 && start + (a.count - 1) * step + size * each > bin.len() { fail broken("its numbers") }
+    let one: f32 = if !shares { 1.0 } else if size == 1 { 255.0 } else { 65535.0 }
+    let out: Vec<f32> = Vec.with_capacity(a.count * each)
+    for i in 0..a.count {
+        for k in 0..each {
+            let b = start + i * step + k * size
+            out.push(match a.component_type {
+                5121 => bin[b].to_f32() / one
+                5123 => (bin[b].to_u32() | bin[b + 1].to_u32() << 8).to_f32() / one
+                5125 => word(bin, b).to_f32()
+                5126 => std.f32.from_bits(word(bin, b))
+                _ => fail Refused { why: "it has corners in whole numbers, which is not known here. Export it without compression." }
+            })
+        }
+    }
+    out
+}
+
+priv fn word(b: Vec<u8>, at: u64) -> u32 { b[at].to_u32() | b[at + 1].to_u32() << 8 | b[at + 2].to_u32() << 16 | b[at + 3].to_u32() << 24 }
+
+/// Puts the middle at 0 and makes the longest side 1.
+fn Shape3.pack(s: Shape3) -> Packed fails { Refused } {
+    let low = s.tips[0].at
+    let top = low
+    for t in s.tips {
+        low = Dot { x: std.f32.min(low.x, t.at.x), y: std.f32.min(low.y, t.at.y), z: std.f32.min(low.z, t.at.z) }
+        top = Dot { x: std.f32.max(top.x, t.at.x), y: std.f32.max(top.y, t.at.y), z: std.f32.max(top.z, t.at.z) }
+    }
+    let size = top.minus(low)
+    let longest = std.f32.max(size.x, std.f32.max(size.y, size.z))
+    if !(longest > 0.0 && longest < 1e30) { fail broken("the places of its corners") }
+    let k = 4095.0 / longest
+    let inks: Vec<u32> = []
+    let known: Map<str, u64> = Map.new()
+    let corners = ""
+    let faces = ""
+    let count: u64 = 0
+    let whole: u64 = 0
+    for i in 0..s.tips.len() / 3 {
+        let names: Vec<str> = []
+        for t in s.tips[i * 3..i * 3 + 3] {
+            let ink: u64 = 0
+            while ink < inks.len() && inks[ink] != t.ink { ink += 1 }
+            if ink == inks.len() { if ink == 4095 { fail Refused { why: "it has more than 4,095 colours" } }; inks.push(t.ink) }
+            let name = ""
+            for v in [t.at.x - low.x, t.at.y - low.y, t.at.z - low.z] { digits(mut name, (v * k + 0.5).to_u32()) }
+            let (u, v) = unfold(t.across)
+            digits(mut name, u)
+            digits(mut name, v)
+            digits(mut name, ink.to_u32())
+            names.push(name)
+        }
+        // Too thin to see.
+        if names[0][0..6] == names[1][0..6] || names[1][0..6] == names[2][0..6] || names[0][0..6] == names[2][0..6] { continue }
+        whole += 1
+        for name in names {
+            let at = known.get(name) ?? count
+            let back = count - at
+            if back < 4095 { digits(mut faces, back.to_u32()) } else { digits(mut faces, 4095); digits(mut faces, (at >> 12).to_u32()); digits(mut faces, (at & 4095).to_u32()) }
+            if at < count { continue }
+            known.insert(name.clone(), count)
+            corners.push(name)
+            count += 1
+        }
+    }
+    if count == 0 { fail Refused { why: "all its faces are too thin to see" } }
+    if count >= 1 << 24 { fail Refused { why: "it has too many corners" } }
+    let out = ""
+    digits(mut out, inks.len().to_u32())
+    for v in [count, whole] { digits(mut out, (v >> 12).to_u32()); digits(mut out, (v & 4095).to_u32()) }
+    for v in [1.0f32 / 4095.0, size.x / longest * -0.5, size.y / longest * -0.5, size.z / longest * -0.5] {
+        let bits = v.to_bits()
+        for by in [24u32, 12, 0] { digits(mut out, bits >> by & 4095) }
+    }
+    for ink in inks { digits(mut out, ink >> 12); digits(mut out, ink & 4095) }
+    out.push(corners)
+    out.push(faces)
+    Packed { data: out, corners: count, faces: whole, wide: size.x, high: size.y, deep: size.z }
+}
+
+/// Twelve bits as two characters from `0` on without the backslash, which needs no other sign in a text of Blood.
+priv fn digits(mut to: str, v: u32) {
+    for part in [v >> 6 & 63, v & 63] {
+        let c = part + 48
+        to.push(std.text.from_scalar(if c > 91 { c + 1 } else { c }))
+    }
+}
+
+/// A direction as a point of the square that a ball unfolds to.
+priv fn unfold(n: Dot) -> (u32, u32) {
+    let sum = n.x.abs() + n.y.abs() + n.z.abs()
+    let k = if sum > 0.0 { 1.0 / sum } else { 0.0 }
+    let (x, y) = (n.x * k, n.y * k)
+    let (u, v) = if n.z < 0.0 { ((1.0 - y.abs()) * sign(x), (1.0 - x.abs()) * sign(y)) } else { (x, y) }
+    (((u + 1.0) * 2047.0 + 0.5).to_u32(), ((v + 1.0) * 2047.0 + 0.5).to_u32())
+}
+
+priv fn sign(v: f32) -> f32 { if v < 0.0 { -1.0 } else { 1.0 } }

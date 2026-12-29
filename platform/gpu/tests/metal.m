@@ -1,0 +1,75 @@
+// Compares a space of the Metal renderer with that of the software renderer, as space.c does for OpenGL. On a Mac:
+//   out=out/gpu; mkdir -p $out; blood build space --release --emit staticlib -o $out/libspace.a; sh platform/gpu/shaders.sh $out
+//   clang -fobjc-arc -O2 -Wall -Wextra -Werror -DSPACE -DRELOAD -I$out -Iplatform/gpu platform/gpu/tests/metal.m platform/gpu/metal.m \
+//     platform/gpu/batch.c $out/libspace.a -framework Foundation -framework Metal -framework QuartzCore -o $out/metal
+//   $out/metal assets/WorkSans.fonts [frame.ppm]
+#import "flodd_gpu.h"
+#import <Foundation/Foundation.h>
+#import <QuartzCore/CAMetalLayer.h>
+#include <stdlib.h>
+
+uint64_t fl_open(float w, float h, float scale, const uint8_t *fonts, size_t);
+uint32_t fl_event(uint64_t, uint32_t kind, uint32_t id, float a, float b, float c, double t);
+uint64_t fl_size(uint64_t);
+uint32_t fl_frame(uint64_t, double now, uint32_t *px, size_t, int32_t *damage, size_t);
+
+enum { DOWN = 1, UP = 3, W = 390, H = 720, FEW = 1000 };
+
+static bool still(NSData *fonts, float scale, const char *picture) {
+    const uint64_t app = fl_open(W, H, scale, fonts.bytes, fonts.length), twin = fl_open(W, H, scale, fonts.bytes, fonts.length), size = fl_size(app);
+    const int32_t w = (int32_t)(size >> 32), h = (int32_t)size;
+    const size_t count = (size_t)w * (size_t)h;
+    CAMetalLayer *layer = [CAMetalLayer layer];
+    layer.opaque = YES;
+    FloddGpu *gpu = flodd_gpu_open((__bridge void *)layer);
+    uint32_t *soft = calloc(count, 4);
+    uint8_t *hard = NULL;
+    if (!app || !twin || !gpu || !soft) { puts("it does not open"); return false; }
+    int32_t damage[4];
+    double now = 0;
+    int frames = 0;
+    for (int i = 0; i < 200; i++, now += 16) {
+        if (i == 30) for (int k = 0; k < 2; k++) { // Pause
+            fl_event(k ? twin : app, DOWN, 0, W / 2 - 50, H - 45, 0, now);
+            fl_event(k ? twin : app, UP, 0, W / 2 - 50, H - 45, 0, now);
+        }
+        const uint32_t bits = fl_frame(app, now, soft, count, damage, 4);
+        if (fl_frame(twin, now, NULL, 0, damage, 4) != bits) { puts("the two differ"); return false; }
+        if (!(bits & 1)) continue;
+        frames++;
+        free(hard);
+        hard = flodd_gpu_pixels(gpu, twin, w, h);
+        if (!hard) { puts("Metal could not draw a frame"); return false; }
+    }
+    size_t off = 0;
+    int worst = 0;
+    for (size_t i = 0; i < count; i++) {
+        const uint8_t *a = (const uint8_t *)(soft + i), b[3] = {hard[i * 4 + 2], hard[i * 4 + 1], hard[i * 4]};
+        int most = 0;
+        for (int c = 0; c < 3; c++) most = MAX(most, abs(a[c] - b[c]));
+        off += most > 1;
+        worst = MAX(worst, most);
+    }
+    printf("a space at scale %.2f: %d x %d, %d frames, in the last %zu pixels off by more than 1, at most %d\n", scale, w, h, frames, off, worst);
+    FILE *f = picture ? fopen(picture, "wb") : NULL;
+    if (f) {
+        fprintf(f, "P6 %d %d 255\n", w, h);
+        for (size_t i = 0; i < count; i++) fwrite((const uint8_t[]){hard[i * 4 + 2], hard[i * 4 + 1], hard[i * 4]}, 1, 3, f);
+        fclose(f);
+    }
+    flodd_gpu_close(gpu);
+    free(soft);
+    free(hard);
+    return off < count / FEW;
+}
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        NSData *fonts = argc > 1 ? [NSData dataWithContentsOfFile:@(argv[1])] : nil;
+        if (!fonts) return 2;
+        bool ok = still(fonts, 1, NULL);
+        ok &= still(fonts, 2, argc > 2 ? argv[2] : NULL);
+        puts(ok ? "ok" : "FAILED");
+        return !ok;
+    }
+}

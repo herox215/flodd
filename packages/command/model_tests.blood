@@ -1,0 +1,42 @@
+namespace command
+
+/// A .glb file with these lists of numbers, each its own list of the file.
+priv fn glb(text: str, numbers: [f32]) -> Vec<u8> {
+    let head = text.clone()
+    while head.len() % 4 != 0 { head.push(" ") }
+    let out: Vec<u8> = []
+    let whole = 28 + head.len() + numbers.len() * 4
+    for v in [0x46546c67u32, 2, whole.to_u32(), head.len().to_u32(), 0x4e4f534a] { put_word(mut out, v) }
+    for b in std.bytes.of_str(head) { out.push(b) }
+    put_word(mut out, (numbers.len() * 4).to_u32())
+    put_word(mut out, 0x004e4942)
+    for v in numbers { put_word(mut out, v.to_bits()) }
+    out
+}
+
+priv fn put_word(mut to: Vec<u8>, v: u32) { for by in [0u32, 8, 16, 24] { to.push((v >> by & 255).to_u8()) } }
+
+/// Two faces that make a square of side 1, on a node that is twice as large and mirrored.
+priv const SQUARE: str = "{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"children\":[1],\"scale\":[2,2,2]},{\"mesh\":0,\"scale\":[-1,1,1]}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,0.25,0,1]}}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":6,\"type\":\"VEC3\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":72}],\"buffers\":[{\"byteLength\":72}]}"
+priv const PLACES: [f32; 18] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0]
+
+test "a shape comes with its places, its colour and each corner once" {
+    let s = read_glb(glb(SQUARE, PLACES))?
+    assert s.tips.len() == 6 && s.tips[0].ink == 0xff8000
+    // Mirrored, it still shows its front.
+    let n = s.tips[1].at.minus(s.tips[0].at).cross(s.tips[2].at.minus(s.tips[0].at))
+    assert n.z > 0.0 && s.tips[0].across.z > 0.0
+    let p = s.pack()?
+    assert p.faces == 2 && p.corners == 4 && p.wide == 2.0 && p.high == 2.0 && p.deep == 0.0
+    // 5 numbers, 12 for the size, 2 of the colour, 6 for each corner and 1 for each of a face.
+    assert p.data.len() == (5 + 12 + 2 + 4 * 6 + 6) * 2
+    assert !p.data.contains("\\") && !p.data.contains("\"") && !p.data.contains("$")
+}
+
+test "a file that is broken or needs more is refused in words" {
+    let whole = glb(SQUARE, PLACES)
+    assert (try read_glb([])).is_err() && (try read_glb(whole[0..whole.len() - 9].to_vec())).is_err() && (try read_glb(whole[0..99].to_vec())).is_err()
+    assert (try read_glb(glb(SQUARE.replace("\"count\":6", "\"count\":4000000000"), PLACES))).is_err()
+    assert (try read_glb(glb(SQUARE.replace("\"children\":[1]", "\"children\":[0]"), PLACES))).is_err()
+    assert (try read_glb(glb(SQUARE.replace("\"asset\"", "\"extensionsRequired\":[\"KHR_draco_mesh_compression\"],\"asset\""), PLACES))).is_err()
+}

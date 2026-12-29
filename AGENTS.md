@@ -142,6 +142,7 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
   `if ui.has_mouse() { th = th.compact() }`. Only when the person wants it; the guide, "Native feel", has all of them.
 - An app in its own colour takes `flodd.Theme.from(flodd.Color.hex(0x0b6e4f), ui.is_dark())` in place of `Theme.light()` and `Theme.dark()`: all the colours follow and stay readable.
 - A map is `ui.map` with `ui.pin`, a soft shadow `ui.raised`: the guide, "Shadows and maps", and `examples/tour`.
+- Things in three dimensions, moving or to tap, are `ui.space` with `g.block`, `g.ball` and `g.model`, and `flodd model FILE.glb` brings a shape: the guide, "Things in three dimensions", and `examples/space`.
 - A video is `ui.video`, a web page inside the app `ui.web_page`, a GIF `ui.moving_image`: the guide, "Videos, moving pictures and web pages". An answer in Markdown is `ui.markdown`, numbers are `ui.chart`.
 - An answer that arrives in pieces, as from an AI, is `w.stream` with `s.stream.hear`: the guide, "Network, timers and storage", and `examples/chat`. No key of a provider goes into an app.
 - Links from outside open the app with `"links": ["greenhouse://"]` in `flodd.json`, and `w.visit` answers their address: the guide, "Links that open the app".

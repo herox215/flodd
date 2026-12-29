@@ -1,0 +1,133 @@
+/// A space for a graphics chip. The host draws it into a texture of its own, with smooth edges and a depth buffer that only
+/// apps with a space pay for, and that texture then lies on the page like a picture: clips, round corners and fading need nothing new.
+///
+/// A mesh and a space each hold a place of the shelf, and their numbers go through the same calls as the pixels of a picture. A `LOAD`
+/// step for one of them has a height of 0 and in place of the width how many words [[flodd.gpu.Batch.load]] has for it:
+///
+/// - a mesh, which stays until its place is dropped: 0, corners, indices, 0; then for each corner its place and its normal as three
+///   `f32` each and its colour as RGBA bytes; then the indices, three for each face, counterclockwise from outside.
+/// - a space, which replaces the one before: 1, width and height of its texture, and how many runs; the lens, the direction to the light, the light in
+///   the shade and the mist as six `f32`; how many of the runs are opaque; 0. Then for each run the place of its mesh, its first solid, how
+///   many, and 0. Then sixteen words for each solid: three directions and the place as three `f32` each before the eye, which looks
+///   along -z, its colour as RGBA bytes, `gloss`, `glow`, and 0.
+namespace flodd
+
+/// Longer sides are drawn coarser. Every graphics chip that Flodd runs on has textures of this size.
+priv const LONGEST_SPACE: f32 = 4096.0
+/// Keeps the keys of meshes apart from those of pictures.
+priv const MESH: u64 = 0x6d65_7368_0000_0000
+/// Keeps the stamps of meshes and spaces apart from those of pictures, which count from 1 and by which the shelf finds them.
+priv const NO_PICTURE: u64 = 1 << 63
+
+fn place_space(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8, scale: f32) {
+    for s in list.spaces { if s.id == id { s.place(mut b, mut boxes, clip, rect, radius, alpha, scale) } }
+}
+
+priv fn SpaceView.place(s: SpaceView, mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, rect: Rect, radius: f32, alpha: u8, scale: f32) {
+    let box = rect.snap(scale)
+    let seen = box.cut(clip)
+    if seen.is_empty() { return }
+    let (at, old) = b.pictures.keep_words(s.id, s.stamp | NO_PICTURE)
+    let w = (box.x1 - box.x0).to_f32()
+    let h = (box.y1 - box.y0).to_f32()
+    let k = std.f32.min(1.0, LONGEST_SPACE / std.f32.max(w, h))
+    let (w, h) = (std.f32.max(1.0, w * k).to_u32(), std.f32.max(1.0, h * k).to_u32())
+    let size = w << 16 | h
+    let words = scene_words(mut b, s, w, h, !old || b.pictures.places[at].level != size)
+    if !words.is_empty() {
+        b.pictures.places[at].level = size
+        b.pictures.places[at].set_words(move words)
+    }
+    b.bind(at)
+    b.push(mut boxes, seen, flodd.gpu.pair(flodd.gpu.near(box.x0), flodd.gpu.near(box.y0)), flodd.gpu.pair(flodd.gpu.near(box.x1), flodd.gpu.near(box.y1)), CLEAR.alpha(alpha), CLEAR, box.fit_radius(radius * scale), flodd.gpu.STRETCHED)
+}
+
+/// Lets go of what no space showed in this frame.
+fn drop_spaces(mut b: flodd.gpu.Batch) {
+    for i in 0..b.pictures.places.len() {
+        let p = b.pictures.places[i]
+        if p.h == 0 && p.used != b.pictures.frame && p.state is .Here | .Loaded { b.pictures.forget(i) }
+    }
+}
+
+/// The place with this key, a new one if need be, and whether it has this already.
+priv fn flodd.shelf.Shelf.keep_words(mut s: flodd.shelf.Shelf, key: u64, stamp: u64) -> (u64, bool) {
+    let free = s.places.len()
+    for i in 0..s.places.len() {
+        let empty = s.places[i].state is .Empty | .Gone
+        if empty { free = i; continue }
+        if s.places[i].key != key || s.places[i].h != 0 { continue }
+        let same = s.places[i].stamp == stamp
+        s.places[i].stamp = stamp
+        s.places[i].used = s.frame
+        return (i, same)
+    }
+    let next = flodd.shelf.Shown { key, stamp, level: 0, w: 0, h: 0, used: s.frame, state: .Loaded }
+    if free == s.places.len() { s.places.push(move next) } else { s.places[free] = move next }
+    (free, false)
+}
+
+priv fn flodd.shelf.Shown.set_words(mut p: flodd.shelf.Shown, move words: Vec<u32>) {
+    p.w = words.len().to_u32()
+    p.px = move words
+    p.state = .Here
+}
+
+priv fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, due: bool) -> Vec<u32> {
+    // The meshes stay as long as the space is seen, also when nothing in it changed.
+    let places: Vec<u64> = []
+    for m in s.meshes {
+        let used = for x in s.shapes { if x.mesh == m.id { break true } } else { false }
+        if !used { places.push(0); continue }
+        let (at, old) = b.pictures.keep_words(m.id ^ MESH, NO_PICTURE)
+        if !old { b.pictures.places[at].set_words(m.words()) }
+        places.push(at)
+    }
+    if !due { return [] }
+    let order = s.order()
+    let solid: u64 = 0
+    while solid < order.len() && s.shapes[order[solid]].color >> 24 == 255 { solid += 1 }
+    let runs: Vec<u32> = []
+    let bodies: Vec<u32> = Vec.with_capacity(order.len() * 16)
+    let count: u32 = 0
+    // Opaque ones can come mesh by mesh, which makes one call of many.
+    for m in 0..s.meshes.len() {
+        let first = count
+        for k in order[0..solid] { if s.shapes[k].mesh == s.meshes[m].id { s.shapes[k].words(mut bodies); count += 1 } }
+        if count > first { for v in [places[m].to_u32(), first, count - first, 0] { runs.push(v) } }
+    }
+    let opaque = (runs.len() / 4).to_u32()
+    for k in order[solid..] {
+        s.shapes[k].words(mut bodies)
+        let m: u64 = 0
+        while s.meshes[m].id != s.shapes[k].mesh { m += 1 }
+        for v in [places[m].to_u32(), count, 1, 0] { runs.push(v) }
+        count += 1
+    }
+    let e = s.eye
+    let out: Vec<u32> = Vec.with_capacity(12 + runs.len() + bodies.len())
+    for v in [1u32, w, h, (runs.len() / 4).to_u32()] { out.push(v) }
+    for v in [e.focus, e.sun.x, e.sun.y, e.sun.z, e.sky, e.mist] { out.push(v.to_bits()) }
+    out.push(opaque)
+    out.push(0)
+    for v in runs { out.push(v) }
+    for v in bodies { out.push(v) }
+    out
+}
+
+priv fn Shape.words(s: Shape, mut out: Vec<u32>) {
+    for v in [s.frame.a, s.frame.b, s.frame.c, s.frame.at] { v.words(mut out) }
+    out.push(s.color)
+    out.push(s.gloss.to_bits())
+    out.push(s.glow.to_bits())
+    out.push(0)
+}
+
+priv fn V3.words(v: V3, mut out: Vec<u32>) { out.push(v.x.to_bits()); out.push(v.y.to_bits()); out.push(v.z.to_bits()) }
+
+priv fn Mesh.words(m: Mesh) -> Vec<u32> {
+    let out: Vec<u32> = [0, m.corners.len().to_u32(), m.faces.len().to_u32(), 0]
+    for c in m.corners { c.p.words(mut out); c.n.words(mut out); out.push(c.color) }
+    for i in m.faces { out.push(i) }
+    out
+}

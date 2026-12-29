@@ -32,6 +32,7 @@ case " $uses " in *" all "*|*" secret "*) c+=(-DSECRETS); more+=("$here/secrets.
 case " $uses " in *" all "*|*" prove "*) c+=(-DPROVES); more+=("$here/prove.m" -framework LocalAuthentication) ;; esac
 case " $uses " in *" all "*|*" enter "*) c+=(-DENTERS); more+=("$here/enter.m" -framework AuthenticationServices -framework Security) ;; esac
 case " $uses " in *" all "*|*" stream "*) c+=(-DSTREAMS) ;; esac
+case " $uses " in *" all "*|*" space "*) c+=(-DSPACE) ;; esac
 case " $uses " in *" all "*|*" talk "*) case " $uses " in *" all "*|*" view "*) c+=(-DTALKS) ;; esac ;; esac
 case " $uses " in *" all "*|*" record "*) c+=(-DRECORDS); more+=("$here/record.m" -framework AVFoundation) ;; esac
 code=$made/app.a

@@ -513,12 +513,14 @@ static void rescaled(GObject *view, GParamSpec *what, gpointer none) {
 
 // Loading the graphics driver takes ten times as long as the rest of the start, and most of the memory. So the core draws, and
 // GTK without a GPU too, unless a screen asks for more than that. GTK decides before it knows the screens, so the program starts
-// again for the GPU, with FLODD_GPU. Set by a person, it does the same.
+// again for the GPU, with FLODD_GPU. Set by a person, it does the same. An app with `Ui.space` has much to draw and starts with the GPU.
 static const char *const SLIM[][2] = {{"GSK_RENDERER", "cairo"}, {"GDK_DEBUG", "gl-disable"}, {"GDK_DISABLE", "gl"}};
 static bool slim;
 
 static void go_slim(void) {
+#ifndef GPU
     slim = !g_getenv("FLODD_GPU") && !g_getenv("GSK_RENDERER");
+#endif
     if (!slim) return;
     for (size_t i = 0; i < G_N_ELEMENTS(SLIM); i++) g_setenv(SLIM[i][0], SLIM[i][1], TRUE);
     // Pictures come and go with each frame. Their memory stays here in between, which spares a fifth of the time.

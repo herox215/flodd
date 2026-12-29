@@ -17,6 +17,9 @@ struct FloddGl {
     uint32_t picture_room;
     FloddLoader *loader; // from the first picture on; NULL when the driver can't
     bool tried;            // whether there was a first picture
+#ifdef SPACE
+    struct FloddSpaces *spaces; // from the first on
+#endif
 };
 
 static GLuint compile(GLenum kind, const char *source) {
@@ -26,8 +29,8 @@ static GLuint compile(GLenum kind, const char *source) {
     return shader;
 }
 
-static GLuint link_program(void) {
-    GLuint vert = compile(GL_VERTEX_SHADER, BOX_VERT), frag = compile(GL_FRAGMENT_SHADER, BOX_FRAG);
+static GLuint link_program(const char *vertices, const char *pixels) {
+    GLuint vert = compile(GL_VERTEX_SHADER, vertices), frag = compile(GL_FRAGMENT_SHADER, pixels);
     GLuint program = glCreateProgram();
     glAttachShader(program, vert);
     glAttachShader(program, frag);
@@ -40,6 +43,10 @@ static GLuint link_program(void) {
     glDeleteProgram(program);
     return 0;
 }
+
+#ifdef SPACE
+#include "space.h"
+#endif
 
 static void field(GLuint at, GLint size, GLenum type, GLboolean normal, uintptr_t offset) {
     glEnableVertexAttribArray(at);
@@ -63,7 +70,7 @@ FloddGl *flodd_gl_open(void) {
     if (!gl) return NULL;
     GLint max_side = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_side);
-    gl->program = link_program();
+    gl->program = link_program(BOX_VERT, BOX_FRAG);
     if (!gl->program || !flodd_batch_open(&gl->batch, (uint32_t)max_side)) {
         flodd_gl_close(gl);
         return NULL;
@@ -118,6 +125,9 @@ static bool keep(FloddGl *gl, uint32_t place, GLuint texture) {
 }
 
 static bool load_picture(FloddGl *gl, uint64_t app, const FloddStep *step) {
+#ifdef SPACE
+    if (!step->b) return keep(gl, step->texture, 0); // do_spaces has done it
+#endif
     uint32_t *pixels = flodd_batch_pixels(app, step);
     if (!pixels) return false;
     GLuint texture;
@@ -134,6 +144,13 @@ static void draw_boxes(uint32_t from, uint32_t to) {
     glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, (GLsizei)(to - from));
 }
 
+static GLuint picture(const FloddGl *gl, uint32_t place) {
+#ifdef SPACE
+    if (!gl->pictures[place] && gl->spaces && place < gl->spaces->room) return gl->spaces->all[place].texture;
+#endif
+    return gl->pictures[place];
+}
+
 // Performs the steps on texture unit 1 and draws in between.
 static bool draw_steps(FloddGl *gl, uint64_t app, uint32_t drawn) {
     bool ok = true;
@@ -146,7 +163,7 @@ static bool draw_steps(FloddGl *gl, uint64_t app, uint32_t drawn) {
             keep(gl, step->texture, 0);
         } else {
             draw_boxes(drawn, step->a);
-            glBindTexture(GL_TEXTURE_2D, gl->pictures[step->texture]);
+            glBindTexture(GL_TEXTURE_2D, picture(gl, step->texture));
             drawn = step->a;
         }
     }
@@ -157,6 +174,12 @@ static bool draw_steps(FloddGl *gl, uint64_t app, uint32_t drawn) {
 
 bool flodd_gl_draw(FloddGl *gl, uint64_t app, int32_t width, int32_t height, const int32_t part[4]) {
     if (!flodd_batch_fetch(&gl->batch, app)) return false;
+#ifdef SPACE
+    if (!do_spaces(&gl->spaces, app, &gl->batch)) return false;
+    glBindVertexArray(gl->layout);
+    glBindBuffer(GL_ARRAY_BUFFER, gl->boxes);
+    glUseProgram(gl->program);
+#endif
     upload_atlas(gl);
     glViewport(0, 0, width, height);
     glUniform2f(gl->view, (float)width, (float)height);
@@ -207,6 +230,9 @@ bool flodd_gl_loads(FloddGl *gl, uint64_t app) {
 
 void flodd_gl_close(FloddGl *gl) {
     if (!gl) return;
+#ifdef SPACE
+    spaces_close(gl->spaces);
+#endif
     glDeleteTextures(1, &gl->atlas);
     glDeleteTextures((GLsizei)gl->picture_room, gl->pictures);
     free(gl->pictures);

@@ -8,7 +8,7 @@ namespace flodd
 /// A block gets to a part through a function `needs_NAME`, which is never inlined. `tools/parts.py` finds
 /// those that the finished app holds, so a build with a part missing stops with its name.
 ///
-/// With a 16th field the compiler no longer sees through the constant, and every app grows by 2 KB. A new part shares a field with another one.
+/// More fields can keep the compiler from seeing through the constant, so look at the size of `hello` after adding one.
 @derive(Copy, Eq)
 pub struct Parts {
     /// Text to write in or to select: fields, areas and `Ui.selectable`.
@@ -36,13 +36,15 @@ pub struct Parts {
     bounce: bool = true
     /// `Ui.swipe_back`.
     swipe: bool = true
+    /// `Ui.space`, about 8 KB.
+    space: bool = true
     /// The texts in the language that a browser translates the page to, about 1 KB. Nothing in `view` asks for it.
     translate: bool = true
     /// Marks what is larger than its box, see `overflow.blood`. Only development builds switch it on.
     checks: bool = false
 }
 
-pub fn Parts.none() -> Parts { Parts { texts: false, icons: false, drawing: false, pictures: false, web: false, turn: false, zoom: false, carry: false, shadows: false, strokes: false, views: false, bounce: false, swipe: false, translate: false } }
+pub fn Parts.none() -> Parts { Parts { texts: false, icons: false, drawing: false, pictures: false, web: false, turn: false, zoom: false, carry: false, shadows: false, strokes: false, views: false, bounce: false, swipe: false, space: false, translate: false } }
 
 /// How large the letters of a text are whose size is negative when it is slanted.
 fn Parts.size(p: Parts, size: f32) -> f32 { if p.strokes { size.abs() } else { size } }

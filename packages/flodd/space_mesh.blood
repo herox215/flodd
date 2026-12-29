@@ -1,0 +1,116 @@
+/// The shapes that solids are made of: corners, and three of them for each face, counterclockwise as seen from outside.
+namespace flodd
+
+/// `color` dyes the shape at this corner, white for not at all.
+@derive(Copy)
+struct Corner { p: V3, n: V3, color: u32 = 0xffffffff }
+
+struct Mesh { id: u64, corners: Vec<Corner> = [], faces: Vec<u32> = [] }
+
+const BLOCK: u64 = 1
+const BALL: u64 = 2
+
+fn knows(all: [Mesh], id: u64) -> bool {
+    for m in all { if m.id == id { return true } }
+    false
+}
+
+/// The mesh with this id. A scene has all that its shapes name.
+fn SpaceView.mesh(s: SpaceView, id: u64) -> view Mesh {
+    let at: u64 = 0
+    while at + 1 < s.meshes.len() && s.meshes[at].id != id { at += 1 }
+    s.meshes[at]
+}
+
+fn block_mesh() -> Mesh {
+    let m = Mesh { id: BLOCK }
+    for side in 0..6u32 {
+        let s: f32 = if side < 3 { 0.5 } else { -0.5 }
+        let first = m.corners.len().to_u32()
+        for k in 0..4u32 {
+            // Counterclockwise on both of two opposite sides.
+            let u = if k & 1 == 0 { -s } else { s }
+            let v: f32 = if k < 2 { -0.5 } else { 0.5 }
+            let n = s * 2.0
+            m.corners.push(match side % 3 {
+                0 => Corner { p: V3 { x: s, y: u, z: v }, n: V3 { x: n } }
+                1 => Corner { p: V3 { x: v, y: s, z: u }, n: V3 { y: n } }
+                _ => Corner { p: V3 { x: u, y: v, z: s }, n: V3 { z: n } }
+            })
+        }
+        for i in [0u32, 1, 2, 2, 1, 3] { m.faces.push(first + i) }
+    }
+    m
+}
+
+const ROWS: u32 = 24
+const COLUMNS: u32 = 48
+
+fn ball_mesh() -> Mesh {
+    let m = Mesh { id: BALL }
+    for r in 0..ROWS + 1 {
+        for c in 0..COLUMNS + 1 {
+            let e = r.to_f32() * (180.0 / ROWS.to_f32())
+            let a = c.to_f32() * (360.0 / COLUMNS.to_f32())
+            let n = V3 { x: sine(e) * sine(a), y: sine(e + 90.0), z: sine(e) * sine(a + 90.0) }
+            m.corners.push(Corner { p: V3 { }.plus(n, 0.5), n })
+            if r == ROWS || c == COLUMNS { continue }
+            let i = r * (COLUMNS + 1) + c
+            for d in [0u32, COLUMNS + 1, 1, 1, COLUMNS + 1, COLUMNS + 2] { m.faces.push(i + d) }
+        }
+    }
+    m
+}
+
+/// Reads what `flodd model` wrote, see `packages/command/model.blood`: numbers of twelve bits as two characters each, namely how many
+/// colours, corners and faces; the size of a step and the least x, y and z as bits of an `f32` in three numbers each; the colours in two
+/// numbers each; for each corner its place, its normal as two numbers and its colour; and for each corner of a face how far
+/// it is behind the highest one so far. A file that is cut short gives an empty shape.
+@inline(never)
+priv fn unpack_model(from: Model) -> Mesh {
+    let r = Digits { text: from.data.clone() }
+    let m = Mesh { id: from.id }
+    let (colors, corners, faces) = (r.next(), r.next() * 4096 + r.next(), r.next() * 4096 + r.next())
+    let (step, x, y, z) = (r.number(), r.number(), r.number(), r.number())
+    if from.data.len() < ((colors * 2 + corners * 6 + faces * 3).to_u64() + 17) * 2 { return m }
+    let inks: Vec<u32> = []
+    for _ in 0..colors { let high = r.next(); inks.push(0xff000000 | high << 12 | r.next()) }
+    for _ in 0..corners {
+        let p = V3 { x: x + r.next().to_f32() * step, y: y + r.next().to_f32() * step, z: z + r.next().to_f32() * step }
+        // A normal is a point on a ball unfolded to a square.
+        let u = r.next().to_f32() / 2047.0 - 1.0
+        let v = r.next().to_f32() / 2047.0 - 1.0
+        let k = 1.0 - u.abs() - v.abs()
+        let fold = std.f32.max(-k, 0.0)
+        let n = V3 { x: if u < 0.0 { u + fold } else { u - fold }, y: if v < 0.0 { v + fold } else { v - fold }, z: k }.unit()
+        let ink = r.next().to_u64()
+        m.corners.push(Corner { p, n, color: if ink < inks.len() { inks[ink] } else { 0xffffffff } })
+    }
+    let next: u32 = 0
+    for _ in 0..faces * 3 {
+        let back = r.next()
+        // Far behind, it says the corner itself in the two numbers after it.
+        let at = if back == 4095 { let high = r.next(); high * 4096 + r.next() } else { next - std.num.min(back, next) }
+        if at >= corners { m.faces.clear(); return m }
+        if at == next { next += 1 }
+        m.faces.push(at)
+    }
+    m
+}
+
+priv struct Digits { text: str, at: u64 = 0 }
+
+/// Twelve bits. The characters start at `0`, and leave out the backslash.
+priv fn Digits.next(mut d: Digits) -> u32 {
+    if d.at + 2 > d.text.len() { return 0 }
+    let v = digit(d.text.byte(d.at)) * 64 + digit(d.text.byte(d.at + 1))
+    d.at += 2
+    v & 4095
+}
+
+priv fn digit(b: u8) -> u32 { (if b > 92 { b - 1 } else { b }).to_u32() - 48 }
+
+priv fn Digits.number(mut d: Digits) -> f32 {
+    let bits = d.next() << 24 | d.next() << 12
+    std.f32.from_bits(bits | d.next())
+}

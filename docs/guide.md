@@ -24,7 +24,7 @@ python3 platform/agent/tests/use.py                  # tests `flodd use` and `fl
 python3 platform/dev/dev.py                          # hot reload in the browser, with --android on a device
 tools/size.sh                                        # how much apps grew since main
 platform/small/tests/run.sh                          # compares apps with and without what `platform/small` changes, natively and for the web, and tests its heap
-platform/gpu/tests/run.sh                            # compares the OpenGL with the software renderer
+platform/gpu/tests/run.sh                            # compares the OpenGL with the software renderer; tests/metal.m does it for spaces on a Mac
 platform/android/tests/run.sh                        # tests what TalkBack is told and how Android draws words, on a desktop JVM
 python3 platform/dev/program_test.py                 # hot reload in a terminal, and the choice between several phones; needs tmux
 platform/android/dev/tests/run.sh                    # changes the code of a running app, as hot reload on Android and in windows does
@@ -37,6 +37,7 @@ examples/tasks/web/build.sh gear && NODE_PATH=$(npm root -g) node examples/tasks
 examples/tasks/web/build.sh vault && NODE_PATH=$(npm root -g) node examples/tasks/web/vault_test.mjs  # keeps a secret, signs in and records
 examples/tasks/web/build.sh chat && NODE_PATH=$(npm root -g) node examples/tasks/web/chat_test.mjs    # hears an answer in pieces
 examples/tasks/web/build.sh cinema && NODE_PATH=$(npm root -g) node examples/tasks/web/views_test.mjs  # a video and a web page inside the app
+examples/tasks/web/build.sh space && NODE_PATH=$(npm root -g) node examples/tasks/web/space_test.mjs  # catches blocks, and compares the graphics chip with the core
 examples/tasks/web/build.sh notes && NODE_PATH=$(npm root -g) node examples/tasks/web/database_test.mjs  # keeps notes, in several tabs and on a full disk
 platform/database/tests/run.sh                       # tests the SQLite of the native hosts
 node platform/first/picture_test.mjs                  # tests the ready-made first picture
@@ -524,6 +525,33 @@ ui.map(s.map, flodd.MapTiles { }, th, flodd.Style { w: .Fill, h: .Fill }, { m =>
 - `ui.raised` and `ui.shaded` cost 1 KB together and `ui.map` 20 KB, of which 17 KB are for pictures from the internet and for zooming.
 - `examples/tour` has both, a chat with `ui.feed`, a board with `ui.draggable`, and a sheet to draw on with `ui.touch`.
 
+## Things in three dimensions
+
+```blood
+let t = ui.seconds(!s.paused)                                  // for what moves on its own
+ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut g =>
+    g.block(flodd.Solid { at: flodd.V3.of(-1.5, 0.0, 0.0), turn: flodd.V3.of(0.0, t * 40.0, 0.0), color: th.accent })
+    g.tappable("Ball", .Caught) { mut g => g.ball(flodd.Solid { at: flodd.V3.of(1.5, 0.0, 0.0), size: flodd.V3.all(1.4), color: th.muted }) }
+    g.model(SHIP, flodd.Solid { size: flodd.V3.all(3.0) })     // from `flodd model ship.glb`
+}
+```
+
+- x goes to the right, y up and z towards the eye. A block, a ball and a model are 1 wide before `size`, and `turn` is in degrees. The camera is 8 in front of
+  the middle unless `at` and `to` say something else. `g.group(solid) { mut g => .. }` moves several as one.
+- It is a box like any other: in a `ui.stack` it lies behind a page or in front of it, and corners, clips and fading work. Where there is no solid, one sees what is behind it.
+- `view` says where everything is right now, for each picture anew. `ui.animate` brings a thing from one place to another, and `ui.seconds` keeps it going. A
+  space in which nothing moves is not drawn again. For someone who wants no movement `ui.seconds` stays at 0, so things should look good there, too.
+- `g.tappable` is a button with a name for a finger, a mouse, a screen reader and a test. A tap meets what is seen in front, by its shape and not by the box around it. Give
+  a name to what matters, because each is a stop for a screen reader; the space as a whole takes `ui.label` like a picture.
+- `flodd model FILE.glb` writes `file.blood` with a constant in capital letters. Colours of materials and corners come along, and a figure stands as it does in the file.
+  Pictures on the surface and movements of the file do not. 1,000 faces are about 7 KB of a compressed web app.
+- The light comes from `sun`, seen from the camera, and `sky` is the light in the shade. There are no shadows and no mirrors. A `color` with an alpha lets one see through.
+- The graphics chip draws, with four samples a pixel, and it looks the same on all platforms. Without one the core draws the same picture,
+  coarser while something moves. On Linux an app with a space starts with the graphics driver, which takes more time and memory than one without.
+  A terminal leaves the space out.
+- On a Nothing A024 the chip needs 2.6 ms for a picture of `examples/space` with its 36 solids over the whole screen, and the APK has 131 KB.
+- It costs 8 KB of a compressed web app, and an app without `ui.space` has none of it. `examples/space` is a small game.
+
 ## Videos, moving pictures and web pages
 
 ```blood
@@ -933,7 +961,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 
 - Say in `embed.blood` what the app has, and it does not carry the rest: `const PARTS: flodd.Parts = flodd.Parts { icons: true,
   ..flodd.Parts.none() }`. Writing and selecting text is 13 KB of a compressed web app, icons 3 KB, `ui.draw` 3 KB more, pictures 7 KB, `ui.web_image` 3 KB more, `ui.turn` 7 KB,
-  `ui.zoom` 4 KB, `translate` for the translation by a browser 1 KB. `flodd.Parts { }` is everything. The web and Android
+  `ui.zoom` 4 KB, `ui.space` 8 KB, `translate` for the translation by a browser 1 KB. `flodd.Parts { }` is everything. The web and Android
   builds stop with a message when the app shows a part it left out; `tools/parts.py APP` also names the parts it never shows.
 - A release for Android or Linux is linked by `platform/small/link.py`: the app and its host become one library, and a heap of 150 lines takes
   the place of the one in Blood's runtime, which has caches for many threads, guards and a profiler, 45 KB of machine code. The app

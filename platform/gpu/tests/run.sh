@@ -8,10 +8,14 @@ mkdir -p $out
 blood build tasks --release --emit staticlib -o $out/libtasks.a
 # The prefix keeps the runtimes of the two libraries apart.
 blood build decoder --release --emit staticlib --rt-prefix decoder -o $out/libdecoder.a
+blood build space --release --emit staticlib -o $out/libspace.a
 platform/gpu/shaders.sh $out
 strict="-std=c17 -O2 -Wall -Wextra -Werror"
 clang $strict -I$out platform/gpu/tests/compare.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libtasks.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/compare
+clang $strict -DSPACE -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libspace.a $out/libdecoder.a \
+  -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/space
 clang $strict -I$out platform/gpu/tests/parts.c -o $out/parts
 $out/parts
 $out/compare assets/WorkSans.fonts assets/valley.jpg assets/drop.png ${1:-}
+$out/space assets/WorkSans.fonts

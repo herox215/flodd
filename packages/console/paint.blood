@@ -108,6 +108,7 @@ priv fn Painter.sort(mut p: Painter, cmds: [flodd.Cmd], list: flodd.DisplayList,
             .Grain { rect, color, radius, flooded } => if flooded && !turned { shapes.push(.Fill { rect, color, radius, border: 0.0, border_color: flodd.CLEAR }) }
             .Word { .. } => {}
             .Picture { rect, alpha } => if !turned { p.cover(rect.intersect(clip), flodd.Color { a: alpha }); shapes.push(c) }
+            .Space { .. } => if !turned { shapes.push(c) }
             .Leaf { id, m: turn } => {
                 shapes.push(c)
                 for l in list.leaves { if l.id == id { p.sort(l.cmds, list, flodd.Rect { }, turn, mut shapes) } }

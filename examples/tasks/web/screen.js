@@ -1,5 +1,7 @@
 // The two ways to show a frame: WebGL 2, or pixels that the core drew on the CPU.
 // Both offer size(width, height) for a new canvas size and frame(now), which answers the bits of fl_frame.
+import { DEVICE } from "./jobs.js"
+
 export const CHANGED = 1
 // Nothing to draw yet: the frame waits for words of the system.
 export const AGAIN = 64
@@ -109,7 +111,7 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
   const info = e.blood_alloc(12, 16) >>> 0
   let boxes = 0, room = 0, atlas = 0, side = 0, fresh = 1, lost = false, stale = true
   let steps = 0, step_room = 0
-  let view, texture_side = 0, pictures = []
+  let view, texture_side = 0, pictures = [], space
 
   const boxRoom = count => {
     if (boxes) e.blood_free(boxes, room * BOX)
@@ -163,6 +165,7 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
     gl.activeTexture(gl.TEXTURE1)
     picture(1, 1, null)
     pictures = []
+    space = DEVICE.space?.(gl, e, app)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
@@ -224,6 +227,8 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
       const rows = new Uint8Array(e.memory.buffer, atlas + from * side, (to - from) * side)
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, from, side, to - from, gl.RED, gl.UNSIGNED_BYTE, rows)
     }
+    const todo = fetchSteps()
+    space?.(todo, pictures)
     gl.viewport(0, 0, canvas.width, canvas.height)
     gl.uniform2f(view, canvas.width, canvas.height)
     // A page over the whole canvas costs the GPU nothing as the colour to clear with, see gl.c.
@@ -232,7 +237,6 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
     gl.clearColor(...[0, 8, 16].map(by => drawn ? (ink >> by & 255) / 255 : 1), 1)
     gl.clear(gl.COLOR_BUFFER_BIT)
     gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(e.memory.buffer, boxes, count * BOX), gl.STREAM_DRAW)
-    const todo = fetchSteps()
     gl.activeTexture(gl.TEXTURE1)
     for (let i = 0; i < todo.length; i += 4) {
       const [op, slot, a, b] = todo.subarray(i, i + 4)

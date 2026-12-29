@@ -1,0 +1,161 @@
+namespace flodd
+
+const RED_SOLID: u32 = 0xff0000ff
+/// A square of 12 faces with colours of its own, as `flodd model` wrote it.
+const DYED: Model = Model { id: 7, data: "08000H000<0jP0P12p00002p00002p00000000ppm0pa000?m0pa3p0?pp003ppppp000000popo00pppp00popo01pp0000popo0200pp00popo03pp00ppOpOp0400ppppOpOp050000ppOpOp06ppppppOpOp07pp0000poOp02pppppppoOp07pp00pppoOp04pppp00poOp010000pp00Op0600pp0000Op0300000000Op0000pppp00Op0500pp00Oppo03ppppppOppo07pppp00Oppo0100ppppOppo050000ppOp0006pp0000Op0002pp00ppOp0004000000Op0000000000030003000000030003000000030003000000030003000000030003000000030003" }
+
+/// `level` is the place of a green block behind a red one, `on` lets a ball turn, and `rev` shows a model in place of all.
+priv fn stage_page(s: Demo, mut ui: Ui<Say>) {
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui => stage_space(s, ui.seconds(s.on), mut ui) }
+}
+
+priv fn stage_space(s: Demo, t: f32, mut ui: Ui<Say>) {
+    ui.space(Camera { sun: V3.of(0.0, 0.0, 1.0), sky: 1.0 }, Style { w: .Fill, h: .Fill, bg: Color.hex(0xffffff) }) { mut g =>
+        if s.rev > 0 { g.model(DYED, Solid { gloss: 0.0, glow: 1.0 }); return }
+        g.tappable("Red", .Hit(1)) { mut g => g.block(Solid { size: V3.all(2.0), color: Color.hex(0xff0000), gloss: 0.0 }) }
+        g.tappable("Green", .Hit(2)) { mut g => g.group(Solid { at: V3.of(s.level, 0.0, -2.0) }) { mut g => g.block(Solid { size: V3.all(2.0), color: Color.hex(0x00ff00), gloss: 0.0 }) } }
+        g.tappable("Speck", .Hit(3)) { mut g => g.ball(Solid { at: V3.of(-2.0 + t * 0.001, -2.0, 0.0), size: V3.all(0.2) }) }
+    }
+}
+
+priv struct Set3 { app: App<Demo, Say>, canvas: flodd.raster.Canvas, px: Vec<u32> }
+
+/// The page as the software renderer draws it, 100 by 100. One unit in the middle is 15 pixels.
+priv fn set3(move s: Demo) -> Set3 needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let e = Set3 { app: App.new<Demo, Say>(move s, test_fonts()?, 100.0, 100.0), canvas: flodd.raster.Canvas.new(100.0, 100.0, 1.0), px: Vec.filled(10000, 0) }
+    e.show(0.0)
+    e.show(16.0)
+    e
+}
+
+priv fn Set3.show(mut e: Set3, now: f64) -> bool {
+    if !e.app.frame(now, stage_page, demo_on).changed { return false }
+    let _ = e.canvas.draw(e.app.list, e.app.fonts, mut e.px)
+    true
+}
+
+priv fn Set3.at(e: Set3, x: u64, y: u64) -> u32 { e.px[y * 100 + x] }
+
+priv fn Set3.click(mut e: Set3, x: f32, y: f32) {
+    let _ = e.app.event(.Down { x, y, t: 0.0 }, stage_page, demo_on)
+    let _ = e.app.event(.Up { x, y, t: 9.0 }, stage_page, demo_on)
+}
+
+test "what is nearer covers what is behind it, whatever comes first" {
+    provide { std.sys.Host } {
+        let e = set3(Demo { level: 2.0 })?
+        assert e.at(50, 50) == RED_SOLID && e.at(66, 50) == RED_SOLID && e.at(80, 50) == 0xff00ff00
+        assert e.at(5, 5) == 0xffffffff && e.at(50, 30) == 0xffffffff
+    }
+}
+
+test "a tap meets what is seen there, and beside it nothing" {
+    provide { std.sys.Host } {
+        let e = set3(Demo { level: 2.0 })?
+        e.click(66.0, 50.0)
+        e.click(80.0, 50.0)
+        // Inside the box around the green one there is only the red one's corner; above both there is nothing.
+        e.click(50.0, 20.0)
+        assert e.app.state.hits == [1, 2]
+        // The speck is 3 pixels wide, and a finger beside it still counts.
+        e.click(24.0, 84.0)
+        assert e.app.state.hits == [1, 2, 3]
+    }
+}
+
+test "a screen reader hears the parts by name and can press them" {
+    provide { std.sys.Host } {
+        let e = set3(Demo { level: 2.0 })?
+        let list = Semantics { }
+        e.app.semantics(mut list)
+        let red: Option<u64> = .None
+        for s in list.items { if s.role == .Button && list.label(s) == "Red" { red = .Some(s.id) } }
+        let .Some(id) = red else { assert false; return }
+        assert e.app.event(.Act { id, act: .Tap }, stage_page, demo_on)
+        assert e.app.state.hits == [1]
+    }
+}
+
+test "a space at rest asks for nothing, and its clock holds for a pause" {
+    provide { std.sys.Host } {
+        let e = set3(Demo { })?
+        assert !e.app.frame(48.0, stage_page, demo_on).animating
+        assert !e.show(64.0)
+        e.app.state.on = true
+        e.app.refresh()
+        assert e.app.frame(1000.0, stage_page, demo_on).animating
+        assert e.app.frame(3000.0, stage_page, demo_on).changed
+        let before = e.app.ui.tree.spaces[0].shapes.clone()
+        assert before[2].frame.at.x > -2.0
+        e.app.state.on = false
+        e.app.refresh()
+        let _ = e.app.frame(9000.0, stage_page, demo_on)
+        assert e.app.ui.tree.spaces[0].shapes == before
+    }
+}
+
+test "a model has the colours of its corners, and one cut short is empty" {
+    provide { std.sys.Host } {
+        let m = unpack_model(DYED)
+        assert m.corners.len() == 24 && m.faces.len() == 36
+        for c in m.corners { assert (c.p.x.abs() - 0.5).abs() < 0.001 && (c.n.length() - 1.0).abs() < 0.001 }
+        assert unpack_model(Model { id: 7, data: DYED.data[0..200].clone() }).faces.is_empty() && unpack_model(Model { id: 7, data: "" }).faces.is_empty()
+        let e = set3(Demo { rev: 1 })?
+        assert e.at(50, 50) != 0xffffffff && e.at(30, 50) == 0xffffffff
+    }
+}
+
+test "a block around the eye is cut and draws nothing wild" {
+    let s = SpaceView { id: 1, meshes: [block_mesh()], eye: Eye { sky: 1.0 } }
+    // A long floor that begins behind the eye.
+    let f = Solid { at: V3.of(0.0, -1.0, 0.0), size: V3.of(2.0, 1.0, 40.0), gloss: 0.0 }.frame()
+    s.shapes.push(Shape { mesh: 1, frame: f, color: 0xffffffff, gloss: 0.0, glow: 0.0 })
+    let px = s.pixels(40, 40)
+    // Below the horizon there is floor, above there is none.
+    assert px[39 * 40 + 20] >> 24 == 255 && px[5 * 40 + 20] == 0
+}
+
+test "the chip gets meshes once, spaces when they change, and drops both with them" {
+    provide { std.sys.Host } {
+        let e = set3(Demo { level: 2.0 })?
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(800, 0)
+        let atlas: Vec<u8> = Vec.filled(4096, 0)
+        let steps: [u32; 32] = [0; 32]
+        let view = Box2 { x0: 0, y0: 0, x1: 100, y1: 100 }
+        let _ = b.build(e.app.list, e.app.fonts, view, 1.0, mut boxes, mut atlas, 64, true)
+        drop_spaces(mut b)
+        // The block, the ball and the space, and one picture to bind.
+        let n = b.steps(mut steps)
+        assert n == 16
+        for k in 0..3u64 {
+            assert steps[k * 4] == flodd.gpu.LOAD && steps[k * 4 + 3] == 0
+            let words: Vec<u32> = Vec.filled(steps[k * 4 + 2].to_u64(), 9)
+            assert b.load(steps[k * 4 + 1].to_u64(), mut words) && words[0] <= 1
+            if words[0] == 1 { assert words[1] == 100 && words[2] == 100 && words.len() == 12 + words[3].to_u64() * 4 + 3 * 16 }
+        }
+        let _ = b.build(e.app.list, e.app.fonts, view, 1.0, mut boxes, mut atlas, 64, false)
+        drop_spaces(mut b)
+        assert b.steps(mut steps) == 4
+        e.app.list.cmds.clear()
+        let _ = b.build(e.app.list, e.app.fonts, view, 1.0, mut boxes, mut atlas, 64, false)
+        drop_spaces(mut b)
+        assert b.steps(mut steps) == 12 && steps[0] == flodd.gpu.DROP
+    }
+}
+
+test "a picture beside a space keeps a place of its own" {
+    provide { std.sys.Host } {
+        let e = set3(Demo { level: 2.0 })?
+        let _ = e.app.list.pictures.add("a", image.png_encode(image.Image { w: 4, h: 4, pixels: Vec.filled(64, 255) })?)?
+        e.app.list.cmds.push(.Picture { rect: Rect { w: 4.0, h: 4.0 }, key: key_of("a"), radius: 0.0, alpha: 255, stretch: false })
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(800, 0)
+        let atlas: Vec<u8> = Vec.filled(4096, 0)
+        let steps: [u32; 32] = [0; 32]
+        let view = Box2 { x0: 0, y0: 0, x1: 100, y1: 100 }
+        let _ = b.build(e.app.list, e.app.fonts, view, 1.0, mut boxes, mut atlas, 64, true)
+        // Its file has yet to be read, so only the space is bound.
+        assert b.pictures.can_ask() && b.steps(mut steps) == 16
+    }
+}

@@ -23,6 +23,8 @@ pub struct Canvas {
     priv glyphs: flodd.Table<Mask> = flodd.Table.new()
     priv masks: Vec<u8> = []
     priv pen: flodd.coverage.Rasterizer = flodd.coverage.Rasterizer.new()
+    /// Finished pictures of spaces, each kept until something in it changes.
+    stills: Vec<flodd.shelf.Shown> = []
     /// Draw again after filling it.
     shelf: flodd.shelf.Shelf = flodd.shelf.Shelf.new()
 }
@@ -90,6 +92,9 @@ priv fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, 
             .Leaf { id, m, alpha } => {
                 if parts.turn { flodd.lay_leaf(c, mut px, clip, list, id, m, alpha) }
             }
+            .Space { rect, id, radius, alpha } => {
+                if parts.space { flodd.lay_space(mut c, mut px, clip, list, id, rect, radius, alpha) }
+            }
             .Word { x, y, color, key } => {
                 if fonts.system.piece(key) is .Some(p) { word(c, mut px, clip, p, std.f32.round(x * c.scale).to_i32() + p.dx, std.f32.round(y * c.scale).to_i32() + p.dy, color) }
             }
@@ -113,7 +118,7 @@ priv fn Canvas.opaque_first(c: Canvas, list: flodd.DisplayList, area: flodd.Box2
             .Clip { rect } => if c.outer(rect).cut(area) != area { return false }
             .Fill { rect, color, radius } =>
                 return color.a == 255 && radius == 0.0 && rect.snap(c.scale).cut(area) == area
-            .Text { } | .Word { } | .Icon { } | .Picture { } | .Grain { } | .Leaf { } => return false
+            .Text { } | .Word { } | .Icon { } | .Picture { } | .Grain { } | .Leaf { } | .Space { } => return false
         }
     }
     false

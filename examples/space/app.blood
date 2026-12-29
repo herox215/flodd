@@ -1,0 +1,64 @@
+/// Blocks and balls that fly through space behind a page. Whoever taps one catches it.
+namespace space
+
+const COUNT: u64 = 36
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Catch(u64), Again, Pause }
+
+@derive(flodd.Keep) struct State {
+    /// The numbers of the solids that were caught.
+    caught: Vec<u64> = []
+    paused: bool = false
+}
+
+fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
+    match m {
+        .Catch(i) => if !s.caught.contains(i) { s.caught.push(i) }
+        .Again => s.caught.clear()
+        .Pause => s.paused = !s.paused
+    }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
+        sky(s, mut ui)
+        let edge = ui.insets
+        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: flodd.Insets { l: 24.0, t: edge.t + 40.0, r: 24.0, b: edge.b + 24.0 } }) { mut ui =>
+            ui.column(flodd.Style { cross: .Center, gap: 8.0 }) { mut ui =>
+                ui.heading("Catch the blocks", flodd.TextStyle { align: .Center, ..th.title() })
+                ui.text(if s.caught.len() == COUNT { "You have them all." } else { "${s.caught.len()} of $COUNT" }, flodd.TextStyle { align: .Center, ..th.body() })
+            }
+            ui.row(flodd.Style { gap: 12.0 }) { mut ui =>
+                ui.button(if s.paused { "Go on" } else { "Pause" }, th, .Pause)
+                ui.button("Start again", th, .Again)
+            }
+        }
+    }
+}
+
+const INKS: [u32; 6] = [0xc31432, 0xf2a541, 0x2f9c95, 0x4062bb, 0x9b5de5, 0xf4d6cc]
+
+priv fn sky(s: State, mut ui: flodd.Ui<Msg>) {
+    let t = ui.seconds(!s.paused) + 7.0
+    // A narrow window shows less to the sides, so the eye goes further away.
+    let far = if ui.window().w < ui.window().h { 3.0 } else { 0.0 }
+    let sizes: Vec<f32> = []
+    for i in 0..COUNT { sizes.push(ui.animate("size $i", if s.caught.contains(i) { 0.0 } else { 1.0 }, 350.0)) }
+    ui.space(flodd.Camera { at: flodd.V3.of(0.0, 0.0, far), to: flodd.V3.of(0.0, 0.0, -10.0), lens: 50.0, mist: 17.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut g =>
+        for i in 0..COUNT {
+            if sizes[i] <= 0.0 { continue }
+            // Each has its own way, made of steps that never repeat together.
+            let k = i.to_f32()
+            let (x, y, z) = (part(k * 0.618), part(k * 0.414 + 0.3), part(k * 0.732 + t * 0.02))
+            let solid = flodd.Solid {
+                at: flodd.V3.of(x * 12.0 - 6.0, y * 9.0 - 4.5, z * 13.0 - 15.0), size: flodd.V3.all((0.5 + part(k * 0.271) * 0.7) * sizes[i])
+                turn: flodd.V3.of(k * 40.0 + t * 25.0, k * 70.0 + t * (10.0 + x * 30.0), 0.0), color: flodd.Color.hex(INKS[i % 6]), gloss: 0.6
+            }
+            g.tappable(if i % 4 == 3 { "Ball ${i + 1}" } else { "Block ${i + 1}" }, .Catch(i)) { mut g => if i % 4 == 3 { g.ball(solid) } else { g.block(solid) } }
+        }
+    }
+}
+
+/// What is behind the point.
+priv fn part(v: f32) -> f32 { v - std.f32.floor(v) }

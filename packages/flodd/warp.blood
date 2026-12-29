@@ -289,6 +289,7 @@ priv fn Cmd.scaled(c: Cmd, k: f32, dx: f32, dy: f32) -> Cmd {
         .Icon { x, y, size, color, unit, key, at, len, fade } => .Icon { x: x * k + dx, y: y * k + dy, size: size * k, color, unit, key, at, len, fade: fade.scaled(k) }
         .Picture { rect, key, radius, alpha, stretch } => .Picture { rect: rect.scaled(k, dx, dy), key, radius: radius * k, alpha, stretch }
         .Leaf { id, m, alpha } => .Leaf { id, m: m.then(k, dx, dy), alpha }
+        .Space { rect, id, radius, alpha } => .Space { rect: rect.scaled(k, dx, dy), id, radius: radius * k, alpha }
         .Clip { rect } => .Clip { rect: rect.scaled(k, dx, dy) }
     }
 }

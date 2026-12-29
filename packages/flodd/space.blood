@@ -1,0 +1,383 @@
+/// Things in three dimensions, drawn into a box of the page: blocks, balls and models, with a camera, a light and movement.
+///
+/// The app describes the space anew in each build, like everything else, and [[Ui.seconds]] moves it. The box is see-through, so it can
+/// lie behind or in front of other content. An app says with [[Parts]] whether it has any of this, so that the others do not carry it.
+///
+/// `space_paint.blood` draws it on the CPU, `space_gpu.blood` hands it to a graphics chip.
+namespace flodd
+
+/// A place or a direction: `x` to the right, `y` up, `z` towards the viewer. The unit is up to the app.
+@derive(Copy, Eq, Show, Keep)
+pub struct V3 { x: f32 = 0.0, y: f32 = 0.0, z: f32 = 0.0 }
+
+pub fn V3.of(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+/// The same in all three directions, for the size of a cube.
+pub fn V3.all(v: f32) -> V3 { V3 { x: v, y: v, z: v } }
+/// `a` and `k` times `b`.
+@inline
+pub fn V3.plus(a: V3, b: V3, k: f32 = 1.0) -> V3 { V3 { x: a.x + b.x * k, y: a.y + b.y * k, z: a.z + b.z * k } }
+@inline
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+/// At a right angle to both.
+pub fn V3.cross(a: V3, b: V3) -> V3 { V3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+pub fn V3.length(a: V3) -> f32 { a.dot(a).sqrt() }
+/// The same direction with the length 1.
+@inline
+pub fn V3.unit(a: V3) -> V3 { V3 { }.plus(a, 1.0 / std.f32.max(a.length(), 1.0e-9)) }
+
+/// Where a solid is and how it looks.
+@derive(Copy, Eq, Show)
+pub struct Solid {
+    /// The place of its middle.
+    at: V3 = V3 { }
+    /// Its sides. A ball with three different ones is an egg.
+    size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// Degrees about x, then about y, then about z.
+    turn: V3 = V3 { }
+    /// What is clearer than opaque shows what lies behind it. A model has colours of its own, which this one dyes.
+    color: Color = Color { r: 255, g: 255, b: 255 }
+    /// How bright the light mirrors on it, 0 for chalk and 1 for lacquer.
+    gloss: f32 = 0.3
+    /// How much of its colour it has without any light, 1 for a lamp.
+    glow: f32 = 0.0
+}
+
+/// Who looks, and the light. Without a word it is 8 in front of the middle.
+@derive(Copy, Eq, Show, Keep)
+pub struct Camera {
+    at: V3 = V3 { z: 8.0 }
+    /// What is in the middle of the picture.
+    to: V3 = V3 { }
+    /// How many degrees of the space the height of the box shows: 20 as through a telescope, 90 very wide.
+    lens: f32 = 45.0
+    /// The direction the light comes from.
+    sun: V3 = V3 { x: 0.5, y: 0.7, z: 0.6 }
+    /// How bright the shadow side is, 0 to 1.
+    sky: f32 = 0.3
+    /// How far away a solid has faded into what lies behind the box. 0 for never.
+    mist: f32 = 0.0
+}
+
+/// A shape from a file, which `flodd model FILE.glb` writes into the app as a constant.
+@derive(Eq)
+pub struct Model { id: u64, data: str }
+
+/// Three directions and a place: how something lies in what is around it.
+@derive(Copy, Eq)
+struct Pose3 { a: V3, b: V3, c: V3, at: V3 }
+
+const STRAIGHT: Pose3 = Pose3 { a: V3 { x: 1.0 }, b: V3 { y: 1.0 }, c: V3 { z: 1.0 }, at: V3 { } }
+
+@inline
+fn Pose3.way(f: Pose3, v: V3) -> V3 { V3 { }.plus(f.a, v.x).plus(f.b, v.y).plus(f.c, v.z) }
+@inline
+fn Pose3.point(f: Pose3, v: V3) -> V3 { f.at.plus(f.a, v.x).plus(f.b, v.y).plus(f.c, v.z) }
+/// What lies in `f` as `g` says.
+fn Pose3.with(f: Pose3, g: Pose3) -> Pose3 { Pose3 { a: f.way(g.a), b: f.way(g.b), c: f.way(g.c), at: f.point(g.at) } }
+
+fn Solid.frame(s: Solid) -> Pose3 {
+    let (sx, cx) = (sine(s.turn.x), sine(s.turn.x + 90.0))
+    let (sy, cy) = (sine(s.turn.y), sine(s.turn.y + 90.0))
+    let (sz, cz) = (sine(s.turn.z), sine(s.turn.z + 90.0))
+    let none = V3 { }
+    Pose3 {
+        a: none.plus(V3 { x: cy * cz, y: cy * sz, z: -sy }, s.size.x)
+        b: none.plus(V3 { x: sx * sy * cz - cx * sz, y: sx * sy * sz + cx * cz, z: sx * cy }, s.size.y)
+        c: none.plus(V3 { x: cx * sy * cz + sx * sz, y: cx * sy * sz - sx * cz, z: cx * cy }, s.size.z)
+        at: s.at
+    }
+}
+
+/// From the space to the eye, which looks along -z.
+fn Camera.frame(c: Camera) -> Pose3 {
+    let back = c.at.plus(c.to, -1.0).unit()
+    // Straight up or down there is no other way to tell what is up in the picture.
+    let up = if back.y.abs() > 0.9999 { V3 { z: -back.y } } else { V3 { y: 1.0 } }
+    let right = up.cross(back).unit()
+    let over = back.cross(right)
+    let turned = Pose3 { a: V3 { x: right.x, y: over.x, z: back.x }, b: V3 { x: right.y, y: over.y, z: back.y }, c: V3 { x: right.z, y: over.z, z: back.z }, at: V3 { } }
+    Pose3 { at: turned.way(V3 { }.plus(c.at, -1.0)), ..turned }
+}
+
+/// A solid as the renderers get it: `frame` leads to the eye.
+@derive(Eq)
+struct Shape { mesh: u64, frame: Pose3, color: u32, gloss: f32, glow: f32 }
+
+/// What the light and the lens are, for the eye.
+@derive(Copy, Eq)
+struct Eye { focus: f32 = 1.0, sun: V3 = V3 { z: 1.0 }, sky: f32 = 0.0, mist: f32 = 0.0 }
+
+/// The shapes `from` to `to` belong to the node `id`, which can be tapped or has a name.
+@derive(Copy, Eq)
+struct SpacePart { id: u64, from: u64, to: u64 }
+
+/// What a [[Ui.space]] shows. The tree has one for each, and the display list a copy.
+struct SpaceView {
+    id: u64
+    shapes: Vec<Shape> = []
+    eye: Eye = Eye { }
+    parts: Vec<SpacePart> = []
+    meshes: Vec<Mesh> = []
+    /// Another number for another picture.
+    stamp: u64 = 0
+    /// It is about to change again, so a renderer without a graphics chip may draw it coarser.
+    moves: bool = false
+}
+
+/// What the body of [[Ui.space]] puts its solids into.
+pub struct Space<Msg> {
+    priv shapes: Vec<Shape> = []
+    priv meshes: Vec<Mesh> = []
+    priv inside: Pose3 = STRAIGHT
+    priv named: Vec<Named<Msg>> = []
+}
+
+priv struct Named<Msg> { label: str, msg: Msg, from: u64, to: u64 }
+
+/// A box of the page that shows a space. Give both sides in `style`, or `.Fill`. Nothing is drawn where no solid is, so what lies below
+/// shines through, and a touch goes there as well unless it meets something that can be tapped.
+///
+/// `ui.space(flodd.Camera { }, flodd.Style { w: .Fill, h: .Px(300.0) }) { mut g => g.block(turn: flodd.V3.of(20.0, t * 40.0, 0.0), color: th.accent) }`
+///
+/// Behind a page it is the first child of a [[Ui.stack]], with the page after it. Read [[Ui.seconds]] before it for movement.
+@inline
+pub fn Ui.space<Msg>(mut ui: Ui<Msg>, camera: Camera, style: Style, body: (mut Space<Msg>) -> ()) {
+    let place = open(mut ui, .Stack, style)
+    let g = Space<Msg> { meshes: needs_space(mut ui.tree, place.node) }
+    g.inside = camera.frame()
+    body(mut g)
+    ui.end_space(place.node, camera, move g)
+    close(mut ui, place)
+}
+
+/// A block with sides of 1 before `Solid.size`.
+pub fn Space.block<Msg>(mut g: Space<Msg>, s: Solid) {
+    g.add(BLOCK, s)
+}
+
+/// A ball 1 wide before `Solid.size`.
+pub fn Space.ball<Msg>(mut g: Space<Msg>, s: Solid) {
+    g.add(BALL, s)
+}
+
+/// A shape from a file. Its longest side is 1 before `Solid.size`.
+pub fn Space.model<Msg>(mut g: Space<Msg>, m: Model, s: Solid) {
+    if !knows(g.meshes, m.id) { g.meshes.push(unpack_model(m)) }
+    g.add(m.id, s)
+}
+
+/// Moves, turns and scales all that `body` adds, as one thing. The colour and light of `s` have no meaning here.
+@inline
+pub fn Space.group<Msg>(mut g: Space<Msg>, s: Solid, body: (mut Space<Msg>) -> ()) {
+    let before = g.inside
+    g.inside = before.with(s.frame())
+    body(mut g)
+    g.inside = before
+}
+
+/// What `body` adds is one thing that can be tapped, for a finger, the keyboard, a screen reader and a test. `label` is its name.
+@inline
+pub fn Space.tappable<Msg>(mut g: Space<Msg>, label: str, move msg: Msg, body: (mut Space<Msg>) -> ()) {
+    let from = g.shapes.len()
+    body(mut g)
+    g.named.push(Named { label: label.clone(), msg, from, to: g.shapes.len() })
+}
+
+fn Space.add<Msg>(mut g: Space<Msg>, mesh: u64, s: Solid) {
+    if s.color.a > 0 { add_shape(mut g.shapes, g.inside, mesh, s) }
+}
+
+@inline(never)
+priv fn add_shape(mut to: Vec<Shape>, inside: Pose3, mesh: u64, s: Solid) {
+    to.push(Shape { mesh, frame: inside.with(s.frame()), color: s.color.packed(), gloss: s.gloss, glow: s.glow })
+}
+
+/// Seconds since the box around it was built first, for things that move on their own. While `runs` is false it holds the time, for a
+/// pause; else it asks for the next picture all the time, so leave it out while nothing has to move. It stays at 0 for someone who wants
+/// no movement, and outside of any container, as with [[Ui.animate]].
+pub fn Ui.seconds<Msg>(mut ui: Ui<Msg>, runs: bool) -> f32 {
+    if ui.parent == NIL || ui.around.still { return 0.0 }
+    if runs { ui.animating = true }
+    let i = ui.parent.to_u64()
+    let at: u64 = 0
+    while at < ui.tree.nodes[i].anims.len() && ui.tree.nodes[i].anims[at].key != CLOCK { at += 1 }
+    if at == ui.tree.nodes[i].anims.len() { ui.tree.nodes[i].anims.push(Anim { key: CLOCK, from: 0.0, target: 0.0, start: NEXT_FRAME, ms: 0.0 }) }
+    let now = if ui.in_frame { ui.now } else { NEXT_FRAME }
+    // `from` is the time it showed last.
+    let a = ui.tree.nodes[i].anims[at]
+    if !runs { a.start = NEXT_FRAME } else if a.start == NEXT_FRAME && now != NEXT_FRAME { a.start = now - a.from.to_f64() * 1000.0 }
+    if a.start != NEXT_FRAME { a.from = std.f32.max(a.from, ((ui.now - a.start) / 1000.0).to_f32()) }
+    let shown = a.from
+    ui.tree.nodes[i].anims[at] = a
+    shown
+}
+
+const CLOCK: u64 = 0x5ec5
+
+/// Its name tells the build that the host needs code for this.
+@inline(never)
+priv fn device_space(id: u64) -> SpaceView { SpaceView { id, meshes: [block_mesh(), ball_mesh()] } }
+
+/// Finds the scene of a node, or makes one, and lends its meshes.
+@inline(never)
+priv fn needs_space(mut t: Tree, n: u32) -> Vec<Mesh> {
+    let id = t.nodes[n.to_u64()].id
+    let k = t.scene(id)
+    if k == t.spaces.len() {
+        // That of a node that is gone makes room.
+        k = 0
+        while k < t.spaces.len() && t.find(t.spaces[k].id) != NIL { k += 1 }
+        let next = device_space(id)
+        if k == t.spaces.len() { t.spaces.push(move next) } else { t.spaces[k] = move next }
+    }
+    std.mem.take(mut t.spaces[k].meshes)
+}
+
+/// The place in `Tree.spaces` for the node with this id, the length for any other node.
+fn Tree.scene(t: Tree, id: u64) -> u64 {
+    let at: u64 = 0
+    while at < t.spaces.len() && t.spaces[at].id != id { at += 1 }
+    at
+}
+
+priv fn Ui.end_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera, move g: Space<Msg>) {
+    let id = ui.tree.nodes[n.to_u64()].id
+    let size = ui.tree.nodes[n.to_u64()].size
+    let k = ui.tree.scene(id)
+    ui.tree.spaces[k].meshes = std.mem.take(mut g.meshes)
+    let sun = c.frame().way(c.sun).unit()
+    let eye = Eye { focus: sine(90.0 - c.lens * 0.5) / std.f32.max(sine(c.lens * 0.5), 0.001), sun, sky: c.sky, mist: c.mist }
+    let moves = ui.animating
+    ui.tree.set_scene(k, n, std.mem.take(mut g.shapes), eye, moves)
+    ui.tree.spaces[k].parts.clear()
+    // The layout has not been there yet, so where they are is known in another round.
+    if !g.named.is_empty() && size.w <= 0.0 { ui.tree.short_list = true }
+    let turned = ui.turned
+    ui.right_to_left(false)
+    let i: u64 = 0
+    for one in move g.named {
+        let r = ui.tree.spaces[k].around(one.from, one.to, size)
+        ui.key(i)
+        i += 1
+        let spot = with_arg(mut ui, .Spot, Style { w: .Fill, h: .Fill, pad: Insets { l: r.x, t: r.y + r.h * 0.5 } }, 0.0)
+        ui.label(one.label)
+        let node = open(mut ui, .Spot, Style { w: .Px(r.w), h: .Px(r.h) })
+        let at = node.node.to_u64()
+        ui.tree.nodes[at].hover = CLEAR
+        ui.tree.spaces[k].parts.push(SpacePart { id: ui.tree.nodes[at].id, from: one.from, to: one.to })
+        ui.taps[at] = .Some(one.msg)
+        close(mut ui, node)
+        close(mut ui, spot)
+    }
+    ui.right_to_left(turned)
+}
+
+@inline(never)
+priv fn Tree.set_scene(mut t: Tree, k: u64, n: u32, move shapes: Vec<Shape>, eye: Eye, moves: bool) {
+    // A last picture without movement is due when it ends, see [[SpaceView.moves]].
+    if t.spaces[k].stamp != 0 && t.spaces[k].eye == eye && t.spaces[k].shapes == shapes && t.spaces[k].moves == moves { return }
+    t.spaces[k].shapes = move shapes
+    t.spaces[k].eye = eye
+    t.spaces[k].moves = moves
+    t.spaces[k].stamp += 1
+    t.nodes[n.to_u64()].repaint = true
+}
+
+/// Puts the space into the list. Its copy there gets what is new.
+fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList) {
+    let k = t.scene(t.nodes[i].id)
+    if k == t.spaces.len() || t.spaces[k].shapes.is_empty() { return }
+    let at: u64 = 0
+    while at < out.spaces.len() && out.spaces[at].id != t.spaces[k].id { at += 1 }
+    if at == out.spaces.len() {
+        // The list has no more of them than the tree.
+        if at >= t.spaces.len() && at > 0 { out.spaces.clear(); at = 0 }
+        out.spaces.push(SpaceView { id: t.spaces[k].id })
+    }
+    if out.spaces[at].stamp != t.spaces[k].stamp {
+        out.spaces[at].stamp = t.spaces[k].stamp
+        out.spaces[at].shapes = t.spaces[k].shapes.clone()
+        out.spaces[at].eye = t.spaces[k].eye
+        out.spaces[at].moves = t.spaces[k].moves
+        for m in out.spaces[at].meshes.len()..t.spaces[k].meshes.len() { out.spaces[at].meshes.push(t.spaces[k].meshes[m].clone()) }
+    }
+    out.cmds.push(.Space { rect: r, id: t.spaces[k].id, radius: t.nodes[i].style.radius, alpha: (clampf(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() })
+}
+
+/// A corner on the screen: pixels from the upper left of the box, and one by its distance.
+@derive(Copy)
+struct Spot3 { x: f32, y: f32, w: f32 }
+
+/// Nearer than this nothing is drawn.
+const NEAREST: f32 = 0.05
+
+/// Where a point before the eye is seen in a box of `w` by `h`. It must be further away than [[NEAREST]].
+@inline
+fn Eye.see(e: Eye, p: V3, w: f32, h: f32) -> Spot3 {
+    let d = -1.0 / p.z
+    let k = e.focus * h * 0.5 * d
+    Spot3 { x: w * 0.5 + p.x * k, y: h * 0.5 - p.y * k, w: d }
+}
+
+/// The box around some of the shapes, as much of it as the space shows, and large enough for a finger.
+fn SpaceView.around(s: SpaceView, from: u64, to: u64, size: Size) -> Rect {
+    let (x0, y0, x1, y1) = (size.w, size.h, 0.0f32, 0.0f32)
+    for i in from..to {
+        let one = s.shapes[i]
+        for c in s.mesh(one.mesh).corners {
+            let p = one.frame.point(c.p)
+            if p.z > -NEAREST { continue }
+            let at = s.eye.see(p, size.w, size.h)
+            x0 = std.f32.min(x0, at.x); x1 = std.f32.max(x1, at.x)
+            y0 = std.f32.min(y0, at.y); y1 = std.f32.max(y1, at.y)
+        }
+    }
+    let r = Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }.intersect(Rect { w: size.w, h: size.h })
+    if r.is_empty() { return r }
+    let (dx, dy) = (std.f32.max(TOUCH - r.w, 0.0), std.f32.max(TOUCH - r.h, 0.0))
+    Rect { x: clampf(r.x - dx * 0.5, 0.0, std.f32.max(size.w - r.w - dx, 0.0)), y: clampf(r.y - dy * 0.5, 0.0, std.f32.max(size.h - r.h - dy, 0.0)), w: r.w + dx, h: r.h + dy }
+}
+
+/// Whether a touch meets a node that lies in a space.
+fn Tree.meets(t: Tree, i: u64, x: f32, y: f32) -> bool {
+    for s in t.spaces { for p in s.parts { if p.id == t.nodes[i].id { return hits_space(t, s, i, x, y) } } }
+    true
+}
+
+/// Whether a touch at `x`, `y` of the window meets the part with the node `i`, and nothing before it. Beside a small one it counts as well,
+/// as long as it meets nothing else.
+priv fn hits_space(t: Tree, s: SpaceView, i: u64, x: f32, y: f32) -> bool {
+    let n = t.find(s.id)
+    if n == NIL { return true }
+    let r = t.nodes[n.to_u64()].drawn
+    let own = SpacePart { id: 0, from: 0, to: 0 }
+    for p in s.parts { if p.id == t.nodes[i].id { own = p } }
+    if s.front(x - r.x, y - r.y, Size { w: r.w, h: r.h }) is .Some(k) { return k >= own.from && k < own.to }
+    t.nodes[i].size.w <= TOUCH && t.nodes[i].size.h <= TOUCH
+}
+
+/// The shape that is seen at a point of the box.
+priv fn SpaceView.front(s: SpaceView, x: f32, y: f32, size: Size) -> Option<u64> {
+    let found: Option<u64> = .None
+    let best: f32 = 0.0
+    for k in 0..s.shapes.len() {
+        let a = s.around(k, k + 1, size)
+        if !a.contains(x, y) { continue }
+        let m = s.mesh(s.shapes[k].mesh)
+        let f = s.shapes[k].frame
+        let i: u64 = 0
+        while i < m.faces.len() {
+            let (p, q, r) = (f.point(m.corners[m.faces[i].to_u64()].p), f.point(m.corners[m.faces[i + 1].to_u64()].p), f.point(m.corners[m.faces[i + 2].to_u64()].p))
+            i += 3
+            if p.z > -NEAREST || q.z > -NEAREST || r.z > -NEAREST { continue }
+            let (a, b, c) = (s.eye.see(p, size.w, size.h), s.eye.see(q, size.w, size.h), s.eye.see(r, size.w, size.h))
+            let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+            if area >= 0.0 { continue }
+            let kb = ((x - a.x) * (c.y - a.y) - (y - a.y) * (c.x - a.x)) / area
+            let kc = ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)) / area
+            let d = a.w + (b.w - a.w) * kb + (c.w - a.w) * kc
+            if kb >= 0.0 && kc >= 0.0 && kb + kc <= 1.0 && d > best { best = d; found = .Some(k) }
+        }
+    }
+    found
+}

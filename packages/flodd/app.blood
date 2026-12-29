@@ -503,6 +503,7 @@ priv fn hit_test<Msg>(ui: Ui<Msg>, n: u32, x: f32, y: f32, parts: Parts) -> u32 
     if n == NIL { return NIL }
     let i = n.to_u64()
     if ui.tree.nodes[i].layer.inert || !ui.tree.nodes[i].painted.contains(x, y) { return NIL }
+    if parts.space && ui.tree.nodes[i].kind is .Spot && ui.taps[i] is .Some(_) && !ui.tree.meets(i, x, y) { return NIL }
     let child = ui.tree.nodes[i].last
     let (inner_x, inner_y) = if parts.warps() { ui.tree.into(n, x, y) } else { (x, y) }
     while child != NIL {

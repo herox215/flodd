@@ -26,6 +26,12 @@ struct FloddGpu {
 @property(nonatomic, strong) NSMutableArray<id<MTLBuffer>> *boxes;
 @property(nonatomic, strong) dispatch_semaphore_t slots;
 @property(nonatomic) NSUInteger turn;
+#ifdef SPACE
+@property(nonatomic, strong) id<MTLRenderPipelineState> solids, clear; // `clear` mixes with what lies behind
+@property(nonatomic, strong) id<MTLDepthStencilState> depth;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSData *> *spaces; // that wait to be drawn, by their pictures
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, id<MTLBuffer>> *meshes;
+#endif
 @end
 
 @implementation FloddRenderer
@@ -99,10 +105,108 @@ struct FloddGpu {
     return texture != nil;
 }
 
+#ifdef SPACE
+// Spaces, see packages/flodd/space_gpu.blood: drawn into pictures of their own, with a depth buffer and four samples a pixel.
+- (bool)openSpaces {
+    if (self.solids) return true;
+    NSError *error = nil;
+    id<MTLLibrary> library = [self.device newLibraryWithSource:@(SPACE_METAL) options:nil error:&error];
+    if (!library) { NSLog(@"Flodd: no spaces: %@", error); return false; }
+    MTLRenderPipelineDescriptor *want = [MTLRenderPipelineDescriptor new];
+    want.vertexFunction = [library newFunctionWithName:@"space_vertex"];
+    want.fragmentFunction = [library newFunctionWithName:@"space_fragment"];
+    want.rasterSampleCount = 4;
+    want.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+    MTLRenderPipelineColorAttachmentDescriptor *color = want.colorAttachments[0];
+    color.pixelFormat = MTLPixelFormatRGBA8Unorm;
+    self.solids = [self.device newRenderPipelineStateWithDescriptor:want error:&error];
+    color.blendingEnabled = YES;
+    color.sourceRGBBlendFactor = color.sourceAlphaBlendFactor = MTLBlendFactorOne;
+    color.destinationRGBBlendFactor = color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    self.clear = [self.device newRenderPipelineStateWithDescriptor:want error:&error];
+    MTLDepthStencilDescriptor *near = [MTLDepthStencilDescriptor new];
+    near.depthCompareFunction = MTLCompareFunctionLess;
+    near.depthWriteEnabled = YES;
+    self.depth = [self.device newDepthStencilStateWithDescriptor:near];
+    self.spaces = [NSMutableDictionary dictionary];
+    self.meshes = [NSMutableDictionary dictionary];
+    return self.solids && self.clear && self.depth;
+}
+
+- (bool)loadWords:(const FloddStep *)step app:(uint64_t)app {
+    uint32_t *words = [self openSpaces] ? flodd_batch_pixels(app, step) : NULL;
+    if (!words) return false;
+    NSNumber *place = @(step->texture);
+    const NSUInteger size = (NSUInteger)step->a * 4;
+    if (words[0]) self.spaces[place] = [NSData dataWithBytes:words length:size];
+    else self.meshes[place] = [self.device newBufferWithBytes:words length:size options:MTLResourceStorageModeShared];
+    free(words);
+    return true;
+}
+
+- (id<MTLTexture>)textureOf:(MTLPixelFormat)format wide:(uint32_t)w high:(uint32_t)h samples:(NSUInteger)samples {
+    MTLTextureDescriptor *want = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w height:h mipmapped:NO];
+    if (samples > 1) want.textureType = MTLTextureType2DMultisample;
+    want.sampleCount = samples;
+    // What has several samples lives only on the chip.
+    want.storageMode = samples > 1 ? MTLStorageModeMemoryless : MTLStorageModePrivate;
+    want.usage = samples > 1 ? MTLTextureUsageRenderTarget : MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    return [self.device newTextureWithDescriptor:want];
+}
+
+- (bool)drawSpaces:(id<MTLCommandBuffer>)commands {
+    for (NSNumber *place in self.spaces) {
+        const uint32_t *words = self.spaces[place].bytes, w = words[1], h = words[2], runs = words[3], *run = words + 12;
+        const NSUInteger start = 12 + (NSUInteger)runs * 4, size = self.spaces[place].length - start * 4;
+        id<MTLTexture> into = self.pictures[place];
+        if (!into || into.width != w || into.height != h || !(into.usage & MTLTextureUsageRenderTarget)) into = [self textureOf:MTLPixelFormatRGBA8Unorm wide:w high:h samples:1];
+        self.pictures[place] = into;
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = [self textureOf:MTLPixelFormatRGBA8Unorm wide:w high:h samples:4];
+        pass.colorAttachments[0].resolveTexture = into;
+        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+        pass.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
+        pass.depthAttachment.texture = [self textureOf:MTLPixelFormatDepth32Float wide:w high:h samples:4];
+        pass.depthAttachment.loadAction = MTLLoadActionClear;
+        pass.depthAttachment.clearDepth = 1;
+        pass.depthAttachment.storeAction = MTLStoreActionDontCare;
+        id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
+        if (!into || !encoder) return false;
+        if (runs) {
+            const float wide = (float)w / (float)h;
+            [encoder setRenderPipelineState:self.solids];
+            [encoder setDepthStencilState:self.depth];
+            [encoder setCullMode:MTLCullModeBack];
+            [encoder setFrontFacingWinding:MTLWindingCounterClockwise];
+            [encoder setVertexBuffer:[self.device newBufferWithBytes:words + start length:size options:MTLResourceStorageModeShared] offset:0 atIndex:1];
+            [encoder setVertexBytes:words + 4 length:24 atIndex:2];
+            [encoder setVertexBytes:&wide length:sizeof wide atIndex:3];
+            [encoder setFragmentBytes:words + 4 length:24 atIndex:0];
+        }
+        for (uint32_t i = 0; i < runs; i++, run += 4) {
+            id<MTLBuffer> mesh = self.meshes[@(run[0])];
+            const uint32_t *head = mesh.contents;
+            if (i == words[10]) [encoder setRenderPipelineState:self.clear];
+            [encoder setVertexBuffer:mesh offset:16 atIndex:0];
+            [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:head[2] indexType:MTLIndexTypeUInt32 indexBuffer:mesh
+                         indexBufferOffset:16 + (NSUInteger)head[1] * 28 instanceCount:run[2] baseVertex:0 baseInstance:run[1]];
+        }
+        [encoder endEncoding];
+    }
+    [self.spaces removeAllObjects];
+    return true;
+}
+#endif
+
 - (bool)loadPictures:(const FloddBatch *)b app:(uint64_t)app {
     for (uint32_t i = 0; i < b->step_count; i++) {
         const FloddStep *step = &b->steps[i];
         if (step->op == FLODD_DROP) [self.pictures removeObjectForKey:@(step->texture)];
+#ifdef SPACE
+        if (step->op == FLODD_DROP) [self.meshes removeObjectForKey:@(step->texture)];
+        if (step->op == FLODD_LOAD && !step->b) { if (![self loadWords:step app:app]) return false; continue; }
+#endif
         if (step->op == FLODD_LOAD && ![self loadPicture:step app:app]) return false;
     }
     return true;
@@ -134,6 +238,9 @@ struct FloddGpu {
     id<MTLBuffer> boxes = [self fillBoxes:b];
     id<MTLCommandBuffer> commands = [self.queue commandBuffer];
     if (!boxes || !commands) { dispatch_semaphore_signal(slots); return false; }
+#ifdef SPACE
+    if (![self drawSpaces:commands]) { dispatch_semaphore_signal(slots); return false; }
+#endif
 
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture = target ?: drawable.texture;

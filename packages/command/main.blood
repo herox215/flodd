@@ -19,6 +19,7 @@ flodd creates and builds apps.
   flodd test [NAME...]    plays the tests that `flodd run --save` made, --on PLATFORM in the running app; `flodd test -h` tells more
   flodd check             compiles, tests and tries out the app, and prints what to fix
   flodd api [WORD...]     looks up what an app can be made of
+  flodd model FILE.glb    writes a shape as code for `Ui.space`, into the current folder
   flodd mcp [FOLDER]      does all of this for an agent that has no shell, as an MCP server; `flodd mcp -h` tells more
   flodd help
 
@@ -54,6 +55,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs
         "stage" => { let (p, dir) = find_project(std.sys.Fs.resolve(".")?)?; let _ = stage(p, dir, false)? }
         "run" | "use" | "test" | "check" | "api" => return look(command, args.slice(1, args.len()))?
         "mcp" => return serve(args.slice(1, args.len()))?
+        "model" => model(Options.read(args, [])?)?
         "help" | "--help" | "-h" => std.sys.Stdio.write_out(help_text())?
         _ => fail Refused { why: "there is no command $command. `flodd help` lists them.", usage: true }
     }

@@ -32,10 +32,10 @@ from letters import fonts_of  # noqa: E402
 from piece import piece  # noqa: E402
 SCRIPTS = ("screen.js", "typing.js", "history.js", "jobs.js", "decoder.js", "words.js", "reader.js", "translation.js", "print.js", "host.js")
 # What build.sh found in the app, see tools/parts.py. Without a word from it a page can do everything.
-DEVICE = os.environ.get("DEVICE", "share file photo note reminder place exact scan now database pick clip buzz awake keys back online sound socket view secret prove enter record stream talk full fetch keep").split()
+DEVICE = os.environ.get("DEVICE", "share file photo note reminder place exact scan now database pick clip buzz awake keys back online sound socket view secret prove enter record stream talk full fetch keep space").split()
 FOR_DEVICE = {"fetch.js": {"fetch"}, "keep.js": {"keep", "secret"}, "share.js": {"share", "file"}, "photo.js": {"photo"}, "note.js": {"note"}, "place.js": {"place", "exact"}, "scan.js": {"scan"}, "now.js": {"now"}, "database.js": {"database"},
               "gear.js": {"pick", "clip", "buzz", "awake", "full", "keys", "back", "online"}, "sound.js": {"sound"}, "socket.js": {"socket"}, "views.js": {"view"},
-              "secret.js": {"secret"}, "prove.js": {"prove"}, "enter.js": {"enter"}, "record.js": {"record"}, "stream.js": {"stream"}, "talk.js": {"talk"}}
+              "secret.js": {"secret"}, "prove.js": {"prove"}, "enter.js": {"enter"}, "record.js": {"record"}, "stream.js": {"stream"}, "talk.js": {"talk"}, "space.js": {"space"}}
 SCRIPTS += tuple(file for file, uses in FOR_DEVICE.items() if uses & set(DEVICE))
 # What stands in for a script when the app is built without the part of `flodd.Parts` that needs it.
 WITHOUT = {"typing.js": ("texts", (WEB / "no_typing.js").read_text()), "decoder.js": ("pictures", "const decoder = () => {}"),
@@ -102,6 +102,7 @@ def template(app, name, extra=""):
     text = text.replace("/*HOST*/", "\n".join([*(l.removeprefix("export ") for l in lines), extra]))
     for part in ("vert", "frag"):
         text = text.replace(f"/*{part.upper()}*/", without_notes((ROOT / f"platform/gpu/box.{part}").read_text()))
+        text = text.replace(f"/*SPACE_{part.upper()}*/", without_notes((ROOT / f"platform/gpu/space.{part}").read_text()))
     return text
 
 
