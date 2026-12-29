@@ -52,7 +52,7 @@ priv struct Reading { app: App<Sheet, Ask>, list: Semantics = Semantics { }, now
 /// 300 x 332 leaves 100 pixels for the list, which are exactly 5 rows.
 priv fn reading(move s: Sheet) -> Reading needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
     let fonts = test_fonts()?
-    let line = fonts.regular.line_height(12.0)
+    let line = fonts.faces[0].line_height(12.0)
     let r = Reading { app: App.new<Sheet, Ask>(move s, move fonts, 300.0, 276.0 + line * 2.0) }
     r.read()
     r.read()

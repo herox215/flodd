@@ -32,6 +32,13 @@ struct FloddGpu {
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSData *> *spaces; // that wait to be drawn, by their pictures
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, id<MTLBuffer>> *meshes;
 #endif
+#ifdef LOOKS
+@property(nonatomic, strong) id<MTLRenderPipelineState> looks;
+#endif
+#ifdef BEHIND
+@property(nonatomic, strong) id<MTLRenderPipelineState> blur;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, id<MTLTexture>> *copies; // by their pass, as large as the last glass needed them
+#endif
 @end
 
 @implementation FloddRenderer
@@ -62,7 +69,12 @@ struct FloddGpu {
     // Only now, so that a host can still use the layer when Metal fails.
     layer.device = _device;
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+#ifdef BEHIND
+    _copies = [NSMutableDictionary dictionary];
+    layer.framebufferOnly = NO; // glass reads what is under it
+#else
     layer.framebufferOnly = YES;
+#endif
     return self;
 }
 
@@ -104,6 +116,89 @@ struct FloddGpu {
     self.pictures[@(step->texture)] = texture;
     return texture != nil;
 }
+
+#ifdef LOOKS
+// The layers of looks, see packages/flodd/look_gpu.blood. `boxes` holds them among all others, three places for each.
+- (bool)openLooks {
+    if (self.looks) return true;
+    NSError *error = nil;
+    id<MTLLibrary> library = [self.device newLibraryWithSource:@(LOOK_METAL) options:nil error:&error];
+    if (!library) { NSLog(@"Flodd: no looks: %@", error); return false; }
+    MTLRenderPipelineDescriptor *want = [MTLRenderPipelineDescriptor new];
+    want.vertexFunction = [library newFunctionWithName:@"look_vertex"];
+    want.fragmentFunction = [library newFunctionWithName:@"look_fragment"];
+    MTLRenderPipelineColorAttachmentDescriptor *color = want.colorAttachments[0];
+    color.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    color.blendingEnabled = YES;
+    color.sourceRGBBlendFactor = color.sourceAlphaBlendFactor = MTLBlendFactorOne;
+    color.destinationRGBBlendFactor = color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    self.looks = [self.device newRenderPipelineStateWithDescriptor:want error:&error];
+    if (!self.looks) NSLog(@"Flodd: no looks: %@", error);
+    return self.looks != nil;
+}
+#endif
+
+#ifdef BEHIND
+// Copies what is drawn so far, for glass and for layers that mix with it, see packages/flodd/behind.blood.
+- (bool)openBlur {
+    if (self.blur) return true;
+    NSError *error = nil;
+    id<MTLLibrary> library = [self.device newLibraryWithSource:@(BEHIND_METAL) options:nil error:&error];
+    if (!library) { NSLog(@"Flodd: no blur: %@", error); return false; }
+    MTLRenderPipelineDescriptor *want = [MTLRenderPipelineDescriptor new];
+    want.vertexFunction = [library newFunctionWithName:@"behind_vertex"];
+    want.fragmentFunction = [library newFunctionWithName:@"behind_fragment"];
+    want.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+    self.blur = [self.device newRenderPipelineStateWithDescriptor:want error:&error];
+    if (!self.blur) NSLog(@"Flodd: no blur: %@", error);
+    return self.blur != nil;
+}
+
+// The texture of pass `n`. It stays from frame to frame as long as the glass keeps its size.
+- (id<MTLTexture>)copy:(uint32_t)n width:(NSUInteger)w height:(NSUInteger)h {
+    id<MTLTexture> old = self.copies[@(n)];
+    if (old && old.width == w && old.height == h) return old;
+    MTLTextureDescriptor *want = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
+    want.storageMode = MTLStorageModePrivate;
+    want.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    id<MTLTexture> texture = [self.device newTextureWithDescriptor:want];
+    self.copies[@(n)] = texture;
+    return texture;
+}
+
+// Nothing else may be encoding. Answers the copy, and in `spot` how a pixel of the window finds its place there.
+- (id<MTLTexture>)behind:(const FloddStep *)step of:(id<MTLTexture>)window in:(id<MTLCommandBuffer>)commands spot:(float[4])spot {
+    const uint32_t x0 = step->texture & 0xffff, y0 = step->texture >> 16, halves = step->b & 0xff, passes = halves + (step->b >> 8 ? 2 : 0);
+    uint32_t w = (step->a & 0xffff) - x0, h = (step->a >> 16) - y0;
+    id<MTLTexture> last = [self copy:0 width:w height:h];
+    if (!last || ![self openBlur]) return nil;
+    id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+    [blit copyFromTexture:window sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(x0, y0, 0) sourceSize:MTLSizeMake(w, h, 1)
+                toTexture:last destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [blit endEncoding];
+    for (uint32_t n = 1; n <= passes; n++) {
+        if (n <= halves) { w = (w + 1) / 2; h = (h + 1) / 2; }
+        id<MTLTexture> next = [self copy:n width:w height:h];
+        if (!next) return nil;
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = next;
+        pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
+        // The `Way` of behind.metal.
+        const struct { int32_t next[2]; float sigma, unused; } way = {{n == halves + 1, n == halves + 2}, (float)(step->b >> 8) / 4096, 0};
+        [encoder setRenderPipelineState:self.blur];
+        [encoder setFragmentTexture:last atIndex:0];
+        [encoder setFragmentBytes:&way length:sizeof way atIndex:0];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [encoder endEncoding];
+        last = next;
+    }
+    const float sx = (float)(w << halves), sy = (float)(h << halves);
+    spot[0] = 1 / sx; spot[1] = 1 / sy; spot[2] = -(float)x0 / sx; spot[3] = -(float)y0 / sy;
+    return last;
+}
+#endif
 
 #ifdef SPACE
 // Spaces, see packages/flodd/space_gpu.blood: drawn into pictures of their own, with a depth buffer and four samples a pixel.
@@ -217,6 +312,24 @@ struct FloddGpu {
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:to - from baseInstance:from];
 }
 
+// Boxes can be drawn with this from now on.
+- (id<MTLRenderCommandEncoder>)encode:(MTLRenderPassDescriptor *)pass in:(id<MTLCommandBuffer>)commands boxes:(id<MTLBuffer>)boxes width:(int32_t)width height:(int32_t)height {
+    id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
+    const float view[2] = {(float)width, (float)height};
+    [encoder setViewport:(MTLViewport){0, 0, width, height, 0, 1}];
+    [encoder setRenderPipelineState:self.pipeline];
+    [encoder setVertexBuffer:boxes offset:0 atIndex:0];
+    [encoder setVertexBytes:view length:sizeof view atIndex:1];
+    [encoder setFragmentTexture:self.atlas atIndex:0];
+    [encoder setFragmentTexture:self.atlas atIndex:1]; // unused until a picture takes its place
+#ifdef BEHIND
+    const float spot[4] = {0};
+    [encoder setVertexBytes:spot length:sizeof spot atIndex:2];
+    [encoder setFragmentTexture:self.atlas atIndex:2]; // unused until there is a copy
+#endif
+    return encoder;
+}
+
 - (id<MTLBuffer>)fillBoxes:(const FloddBatch *)b {
     NSUInteger size = MAX((NSUInteger)b->count, 1024u) * FLODD_BOX, turn = self.turn++ % IN_FLIGHT;
     if (turn == self.boxes.count || self.boxes[turn].length < size) {
@@ -249,18 +362,40 @@ struct FloddGpu {
     bool page = flodd_batch_page(b, width, height, c);
     pass.colorAttachments[0].clearColor = page ? MTLClearColorMake(c[0], c[1], c[2], 1) : self.layer.opaque ? MTLClearColorMake(1, 1, 1, 1) : MTLClearColorMake(0, 0, 0, 0);
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-    id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
+    id<MTLRenderCommandEncoder> encoder = [self encode:pass in:commands boxes:boxes width:width height:height];
     if (b->count) {
-        const float view[2] = {(float)width, (float)height};
-        [encoder setViewport:(MTLViewport){0, 0, width, height, 0, 1}];
-        [encoder setRenderPipelineState:self.pipeline];
-        [encoder setVertexBuffer:boxes offset:0 atIndex:0];
-        [encoder setVertexBytes:view length:sizeof view atIndex:1];
-        [encoder setFragmentTexture:self.atlas atIndex:0];
-        [encoder setFragmentTexture:self.atlas atIndex:1]; // unused until a picture takes its place
         uint32_t drawn = page;
         for (uint32_t i = 0; i < b->step_count; i++) {
             const FloddStep *step = &b->steps[i];
+#ifdef BEHIND
+            if (step->op == FLODD_BEHIND) {
+                // The look after it needs all that is under it.
+                [self drawBoxesFrom:drawn to:step[1].a with:encoder];
+                drawn = step[1].a;
+                [encoder endEncoding];
+                float spot[4] = {0};
+                id<MTLTexture> copy = [self behind:step of:pass.colorAttachments[0].texture in:commands spot:spot];
+                pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+                encoder = [self encode:pass in:commands boxes:boxes width:width height:height];
+                [encoder setVertexBytes:spot length:sizeof spot atIndex:2];
+                if (copy) [encoder setFragmentTexture:copy atIndex:2];
+                continue;
+            }
+#endif
+#ifdef LOOKS
+            if (step->op == FLODD_LOOK) {
+                [self drawBoxesFrom:drawn to:step->a with:encoder];
+                drawn = step->a + step->b;
+                if (![self openLooks]) continue;
+                if (step->texture != FLODD_NO_TEXTURE) [encoder setFragmentTexture:self.pictures[@(step->texture)] atIndex:1];
+                [encoder setRenderPipelineState:self.looks];
+                [encoder setVertexBufferOffset:(NSUInteger)step->a * FLODD_BOX atIndex:0];
+                [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:step->b / 3];
+                [encoder setVertexBufferOffset:0 atIndex:0];
+                [encoder setRenderPipelineState:self.pipeline];
+                continue;
+            }
+#endif
             if (step->op != FLODD_BIND) continue;
             [self drawBoxesFrom:drawn to:step->a with:encoder];
             [encoder setFragmentTexture:self.pictures[@(step->texture)] atIndex:1];
@@ -315,7 +450,7 @@ uint8_t *flodd_gpu_pixels(FloddGpu *g, uint64_t app, int32_t width, int32_t heig
                                                                                        height:(NSUInteger)height
                                                                                     mipmapped:NO];
         want.storageMode = MTLStorageModeShared;
-        want.usage = MTLTextureUsageRenderTarget;
+        want.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
         id<MTLTexture> target = [renderer.device newTextureWithDescriptor:want];
         if (!target || !flodd_batch_fetch(&g->batch, app) || ![renderer draw:&g->batch app:app width:width height:height into:target]) return NULL;
         uint8_t *pixels = malloc((size_t)width * (size_t)height * 4);

@@ -2,7 +2,7 @@
 /// number that `Coder` wrote.
 namespace command.fonts
 
-priv const VERSION: u32 = 1
+priv const VERSION: u32 = 2
 priv const START: str = "Flodd fonts. "
 
 /// Finds a file that is damaged, was cut short or has another version.
@@ -14,7 +14,7 @@ priv fn checksum(made: [u8]) -> u32 {
 }
 
 /// The bytes of a file, after a look whether they are the same fonts when they are read again.
-fn to_file(fonts: Fonts, notice: str) -> Vec<u8> fails { command.Refused } {
+fn to_file(fonts: Vec<Family>, notice: str) -> Vec<u8> fails { command.Refused } {
     let made = pack(fonts)
     if unpack(made) != fonts { fail command.Refused { why: "The packed fonts differ, do not use them." } }
     let out = std.bytes.of_str("$START$notice\n")
@@ -24,7 +24,7 @@ fn to_file(fonts: Fonts, notice: str) -> Vec<u8> fails { command.Refused } {
 }
 
 /// The fonts in a file, and its notice.
-fn from_file(file: [u8]) -> (Fonts, str) fails { command.Refused } {
+fn from_file(file: [u8]) -> (Vec<Family>, str) fails { command.Refused } {
     let bad = command.Refused { why: "this is no file with packed fonts" }
     let end = std.bytes.find_byte(file, 0, file.len(), '\n')
     if !std.bytes.starts_with(file, START) || end + 5 > file.len() { fail bad }

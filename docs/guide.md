@@ -39,6 +39,7 @@ examples/tasks/web/build.sh vault && NODE_PATH=$(npm root -g) node examples/task
 examples/tasks/web/build.sh chat && NODE_PATH=$(npm root -g) node examples/tasks/web/chat_test.mjs    # hears an answer in pieces
 examples/tasks/web/build.sh cinema && NODE_PATH=$(npm root -g) node examples/tasks/web/views_test.mjs  # a video and a web page inside the app
 examples/tasks/web/build.sh space && NODE_PATH=$(npm root -g) node examples/tasks/web/space_test.mjs  # catches blocks, and compares the graphics chip with the core
+examples/tasks/web/build.sh design && NODE_PATH=$(npm root -g) node examples/tasks/web/look_test.mjs  # compares looks, glass and mixed layers of the graphics chip with those of the core
 examples/tasks/web/build.sh notes && NODE_PATH=$(npm root -g) node examples/tasks/web/database_test.mjs  # keeps notes, in several tabs and on a full disk
 platform/database/tests/run.sh                       # tests the SQLite of the native hosts
 node platform/first/picture_test.mjs                  # tests the ready-made first picture
@@ -512,6 +513,43 @@ let w = ui.animate("bar", if s.open { 240.0 } else { 80.0 }, 200.0)             
   right after `ui.screens` then moves it from one place to the other when the screen changes, forwards and back. What `ui.flight` builds fills the box it gets.
 - Screens, dialogs, sheets and menus move by themselves, see "Screens and dialogs".
 
+## Looks from a design tool
+
+What Figma and its like draw, on any block. `ui.look` stands right after the block that wears it:
+
+```blood
+ui.stack(flodd.Style { w: .Fill, h: .Px(170.0) }) { mut ui => .. }
+ui.look(flodd.Look {
+    corners: .Some(flodd.Corners { tl: 48.0, tr: 14.0, br: 48.0, bl: 14.0 })
+    fill: .Some(flodd.Gradient.line(135.0, [(0.0, AMBER), (0.35, ROSE), (1.0, SKY)]))
+    shadows: [flodd.Shadow { color: ROSE.alpha(120), y: 18.0, blur: 40.0, spread: -6.0 }]
+    edges: .Some(flodd.Edges { width: flodd.Insets.all(2.0), color: PLUM, dash: 10.0, gap: 6.0 })
+})
+
+ui.box(card)
+ui.look(flodd.Look { }.frosted(16.0))                                      // frosted glass over what is behind it
+
+ui.clip(.Oval, style) { mut ui => .. }                                     // or .Corners(..), or .Path { d, w, h } with an SVG path
+ui.blend(.Multiply, style) { mut ui => .. }                                // mixes all inside with what is behind it
+
+ui.text("Aurora", flodd.TextStyle { size: 48.0, weight: 300, spacing: -0.5 }.family("Lora"))
+```
+
+- A gradient has any number of colours and runs along a line at any angle, between two points, or `.Round`, `.Diamond` and `Gradient.sweep` around a
+  middle. `flodd.evenly([..])` spreads the colours. `Edges.paint` puts one on a border.
+- There can be several shadows, the first on top, and `inside: true` lets one fall inwards. The numbers are those of Figma and CSS.
+- Each side has its own border width. `dash` and `gap` are fitted, so that a dash begins and ends each side.
+- `frosted(blur)` takes the number of "Background blur" in Figma. A half clear `Style.bg` tints the glass. It costs the graphics chip a copy of what
+  is behind the block, so a list should not have a sheet of glass in every row.
+- `Blend` has the ways to mix that Figma and CSS know, and `.Plus`.
+- `ui.clip` and `ui.blend` keep pixels of their own, as `ui.turn` does, and cut off what reaches beyond their box. Round corners of a block or a picture
+  need no `ui.clip`: `Style.radius` and `Look.corners` cost less. A look on a `ui.turn` does nothing; put it on the block inside.
+- `weight` goes from 100 to 900, and `spacing` is in pixels. "The app's font" below says how an app gets its families. Words that the system draws have
+  no spacing.
+- An app that uses none of this carries none of it. `ui.look` costs 12 KB of a compressed web app, glass 4 KB more, `ui.clip`
+  10 KB more with what it shares with `ui.turn`, and `ui.blend` 3 KB on top of that.
+- `examples/design` shows them all.
+
 ## Shadows and maps
 
 ```blood
@@ -689,7 +727,7 @@ ui.snackbar(s.gone, "Deleted", 0.0, th) { mut ui => ui.snackbar_action("Undo", t
 - `ui.wrap`, `ui.grid`, `ui.grid_list`, `ui.side_scroll`, `ui.ratio` and `ui.at_most` arrange what rows and columns cannot.
 - `TextStyle { lines: 2, align: .Center }` limits a text to two lines with an ellipsis and centres them.
 - `font.italic()`, `font.underlined()` and `font.crossed()` change a `TextStyle`, for a whole text or a part of `ui.rich`. The letters are slanted from
-  the upright ones, so an app carries no third font for them.
+  the upright ones, unless the app has a slanted font of that family.
 - `TextStyle { size: 18.0, lead: 9.0 }` adds space between the lines of a long text. `examples/blog` is a website made of such texts.
 - `ui.holdable` has a second message for a resting finger, `ui.swipe_row` hides actions behind its right edge, `ui.pager` turns
   pages, and `ui.refresh` lets a finger pull a list down to load it again.
@@ -968,7 +1006,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 
 - Say in `embed.blood` what the app has, and it does not carry the rest: `const PARTS: flodd.Parts = flodd.Parts { icons: true,
   ..flodd.Parts.none() }`. Writing and selecting text is 13 KB of a compressed web app, icons 3 KB, `ui.draw` 3 KB more, pictures 7 KB, `ui.web_image` 3 KB more, `ui.turn` 7 KB,
-  `ui.zoom` 4 KB, `ui.space` 8 KB, `translate` for the translation by a browser 1 KB. `flodd.Parts { }` is everything. The web and Android
+  `ui.zoom` 4 KB, `ui.space` 8 KB, `ui.look` 12 KB, `translate` for the translation by a browser 1 KB. `flodd.Parts { }` is everything. The web and Android
   builds stop with a message when the app shows a part it left out; `tools/flodd parts APP` also names the parts it never shows.
 - A release for Android or Linux is linked by `packages/command/small/link.blood`: the app and its host become one library, and a heap of 150 lines takes
   the place of the one in Blood's runtime, which has caches for many threads, guards and a profiler, 45 KB of machine code. The app
@@ -998,8 +1036,12 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
   translates the Java names in a crash report.
 - `assets/WorkSans.fonts` has the regular and the bold font in 20 KB, instead of 39 KB for two compressed TrueType files. It loses
   nothing: every outline, width and kerning pair is the same. `tools/flodd font REGULAR.ttf BOLD.ttf OUT.fonts` makes such a file, `packages/command/fonts/model.blood` explains the
-  format, and `packages/flodd/unpack.blood` reads it, faster than the TrueType files before: `hello` opens in 3.3 ms instead of 8.0. The bold font is kept as what differs from
-  the regular one, so both need the same characters.
+  format, and `packages/flodd/unpack.blood` reads it, faster than the TrueType files before: `hello` opens in 3.3 ms instead of 8.0. Every further font of a
+  family is kept as what differs from the one before it.
+- `"fonts": ["assets/Inter-Regular.ttf", "assets/Inter-Bold.ttf", "assets/Lora-Regular.ttf"]` in `flodd.json` gives an app fonts of its own, as many families,
+  weights and slants as it names. The files say their family and weight themselves, and the first one's family is what a text has without `.family(..)`.
+  Only the letters that the app's languages need are packed: a font costs 3 to 10 KB. Take TrueType files (.ttf) with one weight each; the build says so if a
+  file is of another kind, and when the code asks for a family that no file has.
 - `"letters": ["de", "en"]` in an app's `flodd.json` leaves the fonts only the letters of these languages: 12 KB for those two instead of 20. A word
   with another letter, such as a Polish name, then comes from the fonts of the system. `packages/command/fonts/letters.blood` knows the languages.
 - `tools/flodd font` takes fonts as their makers give them. It leaves out hinting and glyphs that no

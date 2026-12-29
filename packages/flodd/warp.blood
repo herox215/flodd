@@ -37,6 +37,8 @@ struct Leaf {
     /// Empty while something on it changed.
     px: Vec<u32> = []
     stamp: u64 = 0
+    /// Only what lies in this stays.
+    cut: Option<Hole> = .None
 }
 
 /// How `Ui.turn` places what is inside. Angles are in degrees, clockwise.
@@ -218,7 +220,8 @@ fn paint_warped(mut t: Tree, fonts: Fonts, above: Overlay, i: u64, k: u64, r: Re
     let m = t.warps[k].map(t.nodes[i].size).then(1.0, r.x, r.y)
     t.warps[k].out = m
     let own = Rect { w: r.w, h: r.h }
-    let plain = parts.zoom && m.b == 0.0 && m.c == 0.0 && m.a == m.d && m.a > 0.0
+    let layer = parts.groups && t.grouped(i)
+    let plain = !layer && parts.zoom && m.b == 0.0 && m.c == 0.0 && m.a == m.d && m.a > 0.0
     // Its edge is soft and may touch one more pixel.
     let seen = (if cut { r } else { grow(m.around(own), 1.0) }).intersect(clip)
     let saved = t.damage
@@ -226,12 +229,14 @@ fn paint_warped(mut t: Tree, fonts: Fonts, above: Overlay, i: u64, k: u64, r: Re
     if !seen.is_empty() {
         t.stats.painted += 1
         let scales = plain || !parts.turn
+        let style = t.nodes[i].style
         let from = out.cmds.len()
         let zoom = out.zoom
         let fine = clampf(std.f32.ceil((m.a * m.d - m.b * m.c).abs().sqrt() * zoom - 0.01), 1.0, 3.0)
         let view = if scales { m.back().around(seen) } else { own }
         out.zoom = if scales { zoom * m.a } else { fine }
         out.cmds.push(.Clip { rect: view })
+        if layer && (style.bg.a > 0 || style.border > 0.0) { out.cmds.push(.Fill { rect: own, color: style.bg, radius: style.radius, border: style.border, border_color: style.border_color }) }
         paint_children(mut t, fonts, if scales { above } else { Overlay { alpha: 1.0, ..above } }, i, view, mut out, parts)
         out.zoom = zoom
         if scales {
@@ -245,10 +250,11 @@ fn paint_warped(mut t: Tree, fonts: Fonts, above: Overlay, i: u64, k: u64, r: Re
             let id = t.nodes[i].id
             // Its commands move from the page's list to its own.
             let leaf = Leaf { id, cmds: out.cmds[from..].to_vec(), size: t.nodes[i].size, fine }
+            if layer && t.looks.get(id) is .Some(w) { leaf.cut = w.look.cut.clone() }
             out.cmds.truncate(from)
             if t.damage.is_empty() {
                 for old in 0..out.old_leaves {
-                    if out.leaves[old].id == id && out.leaves[old].size == leaf.size && out.leaves[old].fine == fine {
+                    if out.leaves[old].id == id && out.leaves[old].size == leaf.size && out.leaves[old].fine == fine && (!parts.groups || out.leaves[old].cut == leaf.cut) {
                         leaf.px = out.leaves[old].px.clone()
                         leaf.w = out.leaves[old].w
                         leaf.h = out.leaves[old].h
@@ -258,7 +264,7 @@ fn paint_warped(mut t: Tree, fonts: Fonts, above: Overlay, i: u64, k: u64, r: Re
             }
             // Behind the leaves inside it, which it needs first.
             out.leaves.push(move leaf)
-            out.cmds.push(.Leaf { id, m, alpha: (clampf(above.alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() })
+            if layer { paint_layer(t, i, r, above.alpha, mut out) } else { out.cmds.push(.Leaf { id, m, alpha: (clampf(above.alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() }) }
         }
     }
     if !t.damage.is_empty() || t.nodes[i].repaint || t.nodes[i].drawn != r || t.nodes[i].painted != seen {
@@ -284,12 +290,13 @@ priv fn Cmd.scaled(c: Cmd, k: f32, dx: f32, dy: f32) -> Cmd {
     match c {
         .Fill { rect, color, radius, border, border_color } => .Fill { rect: rect.scaled(k, dx, dy), color, radius: radius * k, border: border * k, border_color }
         .Grain { rect, color, radius, flooded } => .Grain { rect: rect.scaled(k, dx, dy), color, radius: radius * k, flooded }
-        .Text { x, y, size, color, bold, at, len } => .Text { x: x * k + dx, y: y * k + dy, size: size * k, color, bold, at, len }
+        .Text { x, y, size, color, face, gap, at, len } => .Text { x: x * k + dx, y: y * k + dy, size: size * k, color, face, gap: gap * k, at, len }
         .Word { x, y, color, key } => .Word { x: x * k + dx, y: y * k + dy, color, key }
         .Icon { x, y, size, color, unit, key, at, len, fade } => .Icon { x: x * k + dx, y: y * k + dy, size: size * k, color, unit, key, at, len, fade: fade.scaled(k) }
         .Picture { rect, key, radius, alpha, stretch } => .Picture { rect: rect.scaled(k, dx, dy), key, radius: radius * k, alpha, stretch }
         .Leaf { id, m, alpha } => .Leaf { id, m: m.then(k, dx, dy), alpha }
         .Space { rect, id, radius, alpha } => .Space { rect: rect.scaled(k, dx, dy), id, radius: radius * k, alpha }
+        .Look { rect, at, k: own, alpha } => .Look { rect: rect.scaled(k, dx, dy), at, k: own * k, alpha }
         .Clip { rect } => .Clip { rect: rect.scaled(k, dx, dy) }
     }
 }

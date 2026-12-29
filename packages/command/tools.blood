@@ -9,7 +9,7 @@ flodd tool NAME ..., in the folder of the workspace:
   parts APP [TARGET]            checks the PARTS of an app, and prints what its host needs
   fill APP                      gives an app just the parts that it shows
   letters APP                   the file with the fonts of an app
-  piece FILE.fonts              how large its letters are
+  piece FILE.fonts              how large the letters of each face are
   font REGULAR.ttf BOLD.ttf OUT.fonts [CHARACTERS [NOTICE]]
   cells WIDTHS                  the font of a terminal
   desktop APP FOLDER            what a desktop build is made with
@@ -36,7 +36,9 @@ fn tool(args: Vec<str>) -> u8 needs { command.live.Outside } fails { Refused, st
         ("letters", 1) => print(command.fonts.fonts_of(given[0])?)?
         ("piece", 1) => {
             let (fonts, _) = command.fonts.from_file(std.sys.Fs.read(given[0])?)?
-            print(std.text.join(fonts.sizes[0].map { n => "$n" }, " "))?
+            let sizes: Vec<str> = []
+            for f in fonts { for face in f.sizes { for n in face { sizes.push("$n") } } }
+            print(std.text.join(sizes, " "))?
         }
         ("font", 3 | 4 | 5) => print(command.fonts.make(given[0], given[1], given[2], given.get_cloned(3) ?? "", given.get_cloned(4) ?? "")?)?
         ("cells", 1) => put("packages/console/cell_font.blood", std.bytes.of_str(command.tools.cells(std.sys.Fs.read(given[0])?)?))?

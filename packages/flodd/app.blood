@@ -174,6 +174,7 @@ pub fn App.frame<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, now: f6
         app.paint_page(parts)
         if parts.texts { app.paint_tools(parts) }
         if parts.checks { app.paint_overflows() }
+        if parts.behind { app.list.widen(app.ui.window) }
         damage = app.list.damage
         app.waiting = !app.list.wanted.is_empty() || !app.ui.tree.wanted.is_empty()
         app.repaint = app.waiting
@@ -398,7 +399,7 @@ priv fn App.up<S, Msg: std.Clone>(mut app: App<S, Msg>, x: f32, y: f32, t: f64, 
     let n = app.ui.tree.find(app.pressed)
     app.release_press()
     if n == NIL { return }
-    let there = if parts.warps() { app.ui.tree.under(n, x, y) } else { app.ui.tree.nodes[n.to_u64()].painted.contains(x, y) }
+    let there = if parts.warps() { app.ui.tree.under(n, x, y) } else { app.ui.tree.meets_at(n.to_u64(), x, y, parts) }
     if !there { return }
     let _ = app.send_tap(n)
 }
@@ -497,12 +498,18 @@ priv fn App.coast<S, Msg>(mut app: App<S, Msg>, now: f64, parts: Parts) -> bool 
     true
 }
 
+/// Whether a point lies on what is to be seen of the node. A shadow of its look is painted too, and does not count.
+@inline
+fn Tree.meets_at(t: Tree, i: u64, x: f32, y: f32, parts: Parts) -> bool {
+    t.nodes[i].painted.contains(x, y) && !(parts.looks && t.looks.get(t.nodes[i].id) is .Some(_) && !t.nodes[i].drawn.contains(x, y))
+}
+
 /// The topmost node under a point. Later siblings lie above earlier ones. A plain container without
 /// a colour is only an arrangement: beside its children, touch reaches what lies below it.
 priv fn hit_test<Msg>(ui: Ui<Msg>, n: u32, x: f32, y: f32, parts: Parts) -> u32 {
     if n == NIL { return NIL }
     let i = n.to_u64()
-    if ui.tree.nodes[i].layer.inert || !ui.tree.nodes[i].painted.contains(x, y) { return NIL }
+    if ui.tree.nodes[i].layer.inert || !ui.tree.meets_at(i, x, y, parts) { return NIL }
     if parts.space && ui.tree.nodes[i].kind is .Spot && ui.taps[i] is .Some(_) && !ui.tree.meets(i, x, y) { return NIL }
     let child = ui.tree.nodes[i].last
     let (inner_x, inner_y) = if parts.warps() { ui.tree.into(n, x, y) } else { (x, y) }

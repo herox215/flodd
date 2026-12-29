@@ -11,7 +11,10 @@ const KINDS = { ".html": "text/html", ".wasm": "application/wasm", ".fonts": "ap
 const root = new URL("../../../out/space/", import.meta.url)
 const server = createServer(async (req, res) => {
   const path = req.url === "/" ? "index.html" : req.url.slice(1)
-  try { res.writeHead(200, { "Content-Type": KINDS[extname(path)] }).end(await readFile(new URL(path, root))) } catch { res.writeHead(404).end() }
+  try {
+    const file = await readFile(new URL(path, root))
+    res.writeHead(200, { "Content-Type": KINDS[extname(path)] }).end(file)
+  } catch { res.writeHead(404).end() }
 })
 await new Promise(done => server.listen(0, "127.0.0.1", done))
 const browser = await chromium.launch({ channel: "chromium", args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] })

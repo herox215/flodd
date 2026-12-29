@@ -60,8 +60,13 @@ pub struct TextStyle {
     size: f32 = 16.0
     color: Color = Color { r: 0, g: 0, b: 0, a: 255 }
     bold: bool = false
-    /// Slanted, and lines at the letters: see [[TextStyle.italic]] and its neighbours.
-    look: u8 = 0
+    /// From 100 for thin to 900 for black, or 0 for what `bold` says. An app without fonts of its own has only 400 and 700, and a text gets
+    /// the nearest that there is.
+    weight: u16 = 0
+    /// Space added behind each letter, or taken away. Words that the system draws have none.
+    spacing: f32 = 0.0
+    /// Slanted, and lines at the letters: see [[TextStyle.italic]] and its neighbours. From `FAMILY` on it is the sign of the family.
+    look: u32 = 0
     wrap: bool = true
     /// Places the lines in a box that is wider than they are. The start is on the right for a paragraph that reads from
     /// right to left, and for all in such a layout.
@@ -74,4 +79,24 @@ pub struct TextStyle {
     lines: u32 = 0
     /// Colour of selected text and its handles.
     mark: Color = Color { r: 47, g: 111, b: 214, a: 255 }
+}
+
+/// Writes in another font of the app, `font.family("Lora")`. The app names the files of its fonts in `flodd.json`.
+pub fn TextStyle.family(font: TextStyle, name: str) -> TextStyle {
+    // packages/command/fonts/model.blood makes the same sign.
+    let sign: u32 = 0
+    for i in 0..name.len() { sign = (sign * 31 + name.byte(i).to_u32()) & 0x1fffff }
+    TextStyle { look: std.num.max(sign, 1) * FAMILY + font.look % FAMILY, ..font }
+}
+
+/// The weight from 100 to 900.
+fn TextStyle.strength(font: TextStyle) -> u32 { if font.weight != 0 { font.weight.to_u32() } else if font.bold { 700 } else { 400 } }
+
+/// How the system draws words that the font has no letters for.
+fn TextStyle.heavy(font: TextStyle) -> bool { font.strength() >= 600 }
+
+/// True when a text needs the same room in both.
+fn TextStyle.same_room(a: TextStyle, b: TextStyle) -> bool {
+    a.size == b.size && a.bold == b.bold && a.weight == b.weight && a.spacing == b.spacing && (a.look ^ b.look) & ~(UNDER | THROUGH) == 0
+        && a.wrap == b.wrap && a.lines == b.lines && a.lead == b.lead
 }

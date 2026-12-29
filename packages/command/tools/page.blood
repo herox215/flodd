@@ -15,12 +15,12 @@ namespace command.tools
 priv const FROM: str = "examples/tasks/web"
 priv const SCRIPTS: [str; 10] = ["screen.js", "typing.js", "history.js", "jobs.js", "decoder.js", "words.js", "reader.js", "translation.js", "print.js", "host.js"]
 /// Without a word from build.sh in DEVICE, see parts.blood, a page can do everything.
-priv const EVERYTHING: str = "share file photo note reminder place exact scan now database pick clip buzz awake keys back online sound socket view secret prove enter record stream talk full fetch keep space"
+priv const EVERYTHING: str = "share file photo note reminder place exact scan now database pick clip buzz awake keys back online sound socket view secret prove enter record stream talk full fetch keep space looks behind"
 /// The script for each of them.
-priv const FOR_DEVICE: [(str, str); 20] = [
+priv const FOR_DEVICE: [(str, str); 22] = [
     ("fetch.js", "fetch"), ("keep.js", "keep secret"), ("share.js", "share file"), ("photo.js", "photo"), ("note.js", "note"), ("place.js", "place exact"), ("scan.js", "scan"),
     ("now.js", "now"), ("database.js", "database"), ("gear.js", "pick clip buzz awake full keys back online"), ("sound.js", "sound"), ("socket.js", "socket"), ("views.js", "view"),
-    ("secret.js", "secret"), ("prove.js", "prove"), ("enter.js", "enter"), ("record.js", "record"), ("stream.js", "stream"), ("talk.js", "talk"), ("space.js", "space"),
+    ("secret.js", "secret"), ("prove.js", "prove"), ("enter.js", "enter"), ("record.js", "record"), ("stream.js", "stream"), ("talk.js", "talk"), ("space.js", "space"), ("look.js", "looks"), ("behind.js", "behind"),
 ]
 priv const PICTURES: [(str, str); 2] = [("VALLEY", "valley.jpg"), ("DROP", "drop.png")]
 priv const SQLITE: str = "platform/database/web/sqlite.wasm"
@@ -90,6 +90,16 @@ priv fn smaller(text: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Proce
 /// A shader without comments, indentation and empty lines.
 fn without_notes(shader: str) -> str { std.text.join(shader.lines().map({ line => line.split("//")[0].trim() }).filter({ line => !line.is_empty() }), "\n") }
 
+/// A shader without what stands between `#ifdef BEHIND` and `#endif`, unless the app uses that part.
+fn without_parts(shader: str, uses: Vec<str>) -> str {
+    let out: Vec<str> = []
+    let open = true
+    for line in shader.lines() {
+        if line.starts_with("#ifdef ") { open = uses.contains(cut(line, 7, line.len()).lower()) } else if line == "#endif" { open = true } else if open { out.push(line.clone()) }
+    }
+    std.text.join(out, "\n")
+}
+
 /// The page with its script and shaders, but without its files. An app may bring its own in web/.
 priv fn template(app: str, name: str, extra: str, uses: Vec<str>) -> str needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
     let own = "examples/$app/web/$name"
@@ -111,8 +121,8 @@ priv fn template(app: str, name: str, extra: str, uses: Vec<str>) -> str needs {
     }
     lines.push(extra.clone())
     text = text.replace("/*HOST*/", std.text.join(lines, "\n"))
-    for (mark, file) in [("VERT", "box.vert"), ("FRAG", "box.frag"), ("SPACE_VERT", "space.vert"), ("SPACE_FRAG", "space.frag")] {
-        text = text.replace("/*$mark*/", without_notes(command.read_text("platform/gpu/$file")?))
+    for (mark, file) in [("VERT", "box.vert"), ("FRAG", "box.frag"), ("SPACE_VERT", "space.vert"), ("SPACE_FRAG", "space.frag"), ("LOOK_VERT", "look.vert"), ("LOOK_FRAG", "look.frag"), ("BEHIND_VERT", "behind.vert"), ("BEHIND_FRAG", "behind.frag")] {
+        text = text.replace("/*$mark*/", without_notes(without_parts(command.read_text("platform/gpu/$file")?, uses)))
     }
     text
 }
@@ -286,10 +296,13 @@ priv fn in_url(path: str) -> str {
     out
 }
 
-/// The ready-made picture with a small font that has just its letters, so that it looks like the app from the start.
-priv fn in_its_font(first: str, fonts: command.fonts.Fonts) -> str {
+/// The ready-made picture with small fonts that have just its letters, so that it looks like the app from the start. A text says with its
+/// class which face it has, and without one it is in the first.
+priv fn in_its_font(first: str, fonts: Vec<command.fonts.Family>) -> str {
     let faces = ""
-    for (tag, bold) in [("<p ", false), ("<b ", true)] {
+    let count = fonts.fold(0u64) { n, f => n + f.faces.len() }
+    for face in 0..count {
+        let tag = if face == 0 { "<p style" } else { "<p class=f$face " }
         let letters = ""
         let from: u64 = 0
         while find(first, tag, from) is .Some(at) {
@@ -298,16 +311,19 @@ priv fn in_its_font(first: str, fonts: command.fonts.Fonts) -> str {
             from = find(first, "<", start) ?? first.len()
             letters.push(first[start + 1..from])
         }
+        if letters.is_empty() { continue }
         letters = letters.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
-        if !letters.is_empty() {
-            faces.push("@font-face { font-family: first; font-weight: ${if bold { 700u64 } else { 400u64 }}; src: url(data:font/ttf;base64,${b64(command.fonts.piece(fonts, bold, letters))}) }\n")
-        }
+        let (family, place) = command.fonts.face_at(fonts, face)
+        let weight = fonts[family].weights[place]
+        let look = "font-weight: ${weight.hundreds * 100}${if weight.slanted { "; font-style: italic" } else { "" }}"
+        faces.push("@font-face { font-family: f$face; $look; src: url(data:font/ttf;base64,${b64(command.fonts.piece(fonts[family], place, letters))}) }\n")
+        faces.push("#first ${if face == 0 { "p" } else { ".f$face" }} { font-family: f$face, system-ui, sans-serif; $look }\n")
     }
-    replace_first(first, "<style>\n", "<style>\n$faces")
+    replace_first(first, "</style>\n", "$faces</style>\n")
 }
 
 /// One page of a website. All have the same app, which starts at the page's address.
-priv fn put_page(folder: str, shared: str, p: Page, fonts: command.fonts.Fonts) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+priv fn put_page(folder: str, shared: str, p: Page, fonts: Vec<command.fonts.Family>) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let depth = if p.address.is_empty() { 0 } else { p.address.count("/") + 1 }
     let text = shared.clone()
     if !p.title.is_empty() { if between(text, "<title>", "</title>") is .Some((from, to)) { text = "${text[0..from]}${escaped(p.title)}${rest(text, to)}" } }

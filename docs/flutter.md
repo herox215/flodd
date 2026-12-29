@@ -28,6 +28,11 @@ The order inside "Missing" is the order in which typical apps need it.
 | InteractiveViewer | `ui.zoom` with a `Zoom` that the app keeps |
 | CustomPaint | `ui.draw`: lines, areas, circles, SVG paths and texts |
 | LinearGradient, RadialGradient | `Fade.line`, `Fade.round` for the shapes of `ui.draw`, between two colours |
+| `BorderRadius.only`, `Border` with four sides, SweepGradient, `BoxShadow` with colour and spread | `ui.look` with `Corners`, `Edges`, `Gradient` and `Shadow`; dashed borders and shadows inside as well |
+| BackdropFilter with a blur | `Look.frosted` |
+| ClipOval, ClipRRect, ClipPath | `ui.clip` |
+| BlendMode, ShaderMask, ColorFiltered | `ui.blend`, with the 16 ways of Figma and CSS and `.Plus` |
+| `fontFamily`, `fontWeight`, `letterSpacing`, the fonts in pubspec.yaml | `font.family(..)`, `TextStyle.weight`, `TextStyle.spacing`, `"fonts"` in `flodd.json`; no variable fonts |
 | AspectRatio, ConstrainedBox | `ui.ratio`, `ui.at_most` |
 | Scaffold, CustomScrollView | `ui.page` |
 | TextTheme | `th.title()`, `th.heading()`, `th.body()`, `th.note()` |
@@ -65,8 +70,8 @@ The order inside "Missing" is the order in which typical apps need it.
 | sqflite, drift, sqlite3 | `w.query` and `w.change` with a `flodd.Database`, see [Databases](guide.md#databases) |
 | The packages share_plus, image_picker, flutter_local_notifications, geolocator, mobile_scanner | `w.share`, `w.share_file`, `w.photo`, `w.notify`, `w.remind`, `w.locate`, `w.locate_exactly`, `w.scan` |
 | The packages flutter_map and google_maps_flutter | `ui.map` with `ui.pin`, from any server of tiles; without turning, 3D and offline maps |
-| BoxShadow, Material elevation | `ui.raised(height, style)` |
-| `BoxDecoration.gradient` | `ui.shaded(flodd.Shade { to: color }, style)`, downwards or across |
+| Material elevation | `ui.raised(height, style)`; any other BoxShadow is `ui.look` |
+| `BoxDecoration.gradient` | `ui.shaded(flodd.Shade { to: color }, style)`, downwards or across; any other is `ui.look` |
 | `Image.network` with a GIF | `ui.moving_image` |
 | The packages video_player and webview_flutter | `ui.video`, `ui.web_page`, with `w.page_says` and `w.tell_page` for JavaScriptChannel |
 | The packages flutter_markdown and fl_chart, Stepper | `ui.markdown`; `ui.chart`, `ui.chart_key`, `ui.ring_chart`; `ui.steps` |

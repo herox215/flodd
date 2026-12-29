@@ -36,15 +36,16 @@ test "parts are drawn in their own look beside each other on one baseline" {
         let app = show_article(move t, TextStyle { }, 400.0)?
         let seen: Vec<(f32, f32, bool, f32)> = []
         for c in app.list.cmds {
-            if c is .Text { x, y, size, bold, color, .. } {
+            if c is .Text { x, y, size, face, color, .. } {
+                let bold = face == 1
                 seen.push((x, size, bold, y))
                 assert bold == (color == red)
             }
         }
         assert seen.len() == 3 && seen[0].0 == 0.0 && seen[1].2 && seen[2].1 == 32.0
-        assert seen[1].0 == app.fonts.regular.width("plain ", 16.0)
-        assert (seen[2].0 - seen[1].0 - app.fonts.bold.width("bold", 16.0)).abs() < 0.01
-        assert seen[0].3 == seen[2].3 && seen[0].3 >= std.f32.round(app.fonts.regular.ascent * 32.0)
+        assert seen[1].0 == app.fonts.faces[0].width("plain ", 16.0)
+        assert (seen[2].0 - seen[1].0 - app.fonts.faces[1].width("bold", 16.0)).abs() < 0.01
+        assert seen[0].3 == seen[2].3 && seen[0].3 >= std.f32.round(app.fonts.faces[0].ascent * 32.0)
     }
 }
 
@@ -58,7 +59,7 @@ test "a line breaks at the same places as in plain text" {
         let app = show_article(move t, TextStyle { }, 120.0)?
         let rich = node_with(app.ui.tree, words)
         let plain: Vec<Line> = []
-        let _ = break_lines(app.fonts.regular, words, 16.0, 120.0, mut plain)
+        let _ = break_lines(app.fonts.faces[0], words, 16.0, 0.0, 120.0, mut plain)
         assert app.ui.tree.nodes[rich.to_u64()].lines.len() == plain.len() && plain.len() > 2
         for i in 0..plain.len() { assert app.ui.tree.nodes[rich.to_u64()].lines[i].to == plain[i].to }
     }
@@ -74,7 +75,7 @@ test "a link is a button where its words are, also after the window changed" {
         let app = show_article(move t, TextStyle { }, 400.0)?
         let found = links(mut app)
         assert found.len() == 2 && found[0].0 == "terms of use" && found[1].0 == "rules"
-        assert found[0].1.x == app.fonts.regular.width("Read the ", 16.0)
+        assert found[0].1.x == app.fonts.faces[0].width("Read the ", 16.0)
         let x = found[1].1.x + 5.0
         let _ = app.event(.Down { x, y: 10.0, t: 0.0 }, article, article_on)
         let _ = app.event(.Up { x, y: 10.0, t: 10.0 }, article, article_on)

@@ -1,15 +1,15 @@
 namespace command.fonts
 
-priv fn all_fonts() -> Fonts needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } { from_file(std.sys.Fs.read(ALL)?)?.0 }
+priv fn all_fonts() -> Family needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } { from_file(std.sys.Fs.read(ALL)?)?.0[0].clone() }
 
 /// The letter of `some`, and the same one in `all`.
-priv fn pairs(all: Fonts, some: Fonts) -> Vec<(u64, u64)> {
+priv fn pairs(all: Family, some: Family) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
     for l in some.letters { for m in all.letters { if m.char == l.char { out.push((m.glyph, l.glyph)) } } }
     out
 }
 
-priv fn distance(f: Fonts, face: u64, a: u64, b: u64) -> i64 { f.kerning[face][f.kern_at(f.left[a], f.right[b])] }
+priv fn distance(f: Family, face: u64, a: u64, b: u64) -> i64 { f.kerning[face][f.kern_at(f.left[a], f.right[b])] }
 
 test "fonts with fewer letters are the same for those they have" {
     provide { std.sys.Host } {
@@ -27,7 +27,7 @@ test "fonts with fewer letters are the same for those they have" {
                     for (after, now) in letters { assert distance(all, face, old, after) == distance(some, face, new, now) }
                 }
             }
-            assert unpack(pack(some)) == some
+            assert unpack(pack([some.clone()])) == [some]
         }
     }
 }
@@ -35,13 +35,12 @@ test "fonts with fewer letters are the same for those they have" {
 test "the font of a ready-made first picture has the outlines of the app" {
     provide { std.sys.Host } {
         let all = all_fonts()?
-        for (bold, text) in [(false, "Hello, ä Wörld!"), (true, "Tap me")] {
-            let font = TrueType.open(piece(all, bold, text))?
+        for (face, text) in [(0u64, "Hello, ä Wörld!"), (1, "Tap me")] {
+            let font = TrueType.open(piece(all, face, text))?
             let chars: Set<u64> = Set.new()
             for c in text.chars() { let _ = chars.insert(c.to_u64()) }
             let letters = font.characters(font.table("cmap")?)?
             assert letters.len() == chars.len()
-            let face: u64 = if bold { 1 } else { 0 }
             for l in letters {
                 assert chars.contains(l.char)
                 for old in all.letters {
@@ -57,4 +56,23 @@ test "the font of a ready-made first picture has the outlines of the app" {
 test "a damaged file with fonts is refused" {
     assert (try from_file(b"Flodd fonts. x\n1234")).is_err() && (try from_file(b"")).is_err()
     assert (try letters_of(["xx"])).is_err()
+}
+
+test "an app has the families and weights of its files" {
+    provide { std.sys.Host } {
+        let files: Vec<str> = ["assets/WorkSans-Bold.ttf", "docs/art/fonts/EBGaramond.ttf", "assets/WorkSans-Regular.ttf", "docs/art/fonts/EBGaramond-Italic.ttf"]
+        let all = families_of(files, letters_of(["en"])?)?
+        assert all.len() == 3 && all.map({ f => f.name }) == [sign_of("Work Sans"), sign_of("EB Garamond"), sign_of("EB Garamond")]
+        assert all[0].weights == [Weight { hundreds: 4 }, Weight { hundreds: 7 }] && all[2].weights == [Weight { hundreds: 4, slanted: true }]
+        assert unpack(pack(all)) == all
+        assert face_at(all, 1) == (0, 1) && face_at(all, 3) == (2, 0)
+        let twice: Vec<str> = ["assets/WorkSans-Bold.ttf", "assets/WorkSans-Bold.ttf"]
+        let refused: Option<Vec<Family>> = try families_of(twice, letters_of(["en"])?)
+        let missing: Option<Vec<Family>> = try families_of(["assets/none.ttf"], letters_of(["en"])?)
+        assert refused.is_none() && missing.is_none()
+    }
+}
+
+test "the families that a text names are found in the code" {
+    assert named_in("a.family(\"Lora\") b.family(\"EB Garamond\").italic() c.family(name) d.family(\"Lora\")") == ["Lora", "EB Garamond"]
 }

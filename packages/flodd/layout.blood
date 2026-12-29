@@ -266,7 +266,7 @@ const CARET: f32 = 2.0
 priv fn paragraph(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
     let i = n.to_u64()
     let style = t.nodes[i].font
-    let face = fonts.pick(style.bold)
+    let face = fonts.pick(style)
     let kind = t.nodes[i].kind
     // An area keeps room for the caret at the end of a full line.
     let limit = match kind { .Field => UNBOUNDED, .Area => shrink(c.max_w, CARET), _ => if style.wrap { c.max_w } else { UNBOUNDED } }
@@ -276,16 +276,16 @@ priv fn paragraph(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
     let plain = t.nodes[i].runs.is_empty()
     let most = if kind is .Text { style.lines.to_u64() } else { 0 }
     let widest = if plain {
-        break_lines(face, t.nodes[i].text, style.size, limit, mut lines)
+        break_lines(face, t.nodes[i].text, style.size, style.spacing, limit, mut lines)
     } else {
         break_runs(t.nodes[i], fonts, limit, mut lines)
     }
     t.nodes[i].more = 0.0
     if most > 0 && lines.len() > most {
         lines.truncate(most)
-        t.nodes[i].more = face.width(MORE, style.size)
+        t.nodes[i].more = face.width(MORE, style.size, style.spacing)
         let from = lines[most - 1].from
-        lines[most - 1] = if plain { shorten(face, t.nodes[i].text, style.size, limit, from) } else { shorten_runs(t.nodes[i], fonts, limit, from) }
+        lines[most - 1] = if plain { shorten(face, t.nodes[i].text, style, limit, from) } else { shorten_runs(t.nodes[i], fonts, limit, from) }
         widest = 0.0
         for l in lines { widest = std.f32.max(widest, l.w) }
     }
@@ -299,7 +299,7 @@ priv fn paragraph(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
     Size { w: std.f32.ceil(widest), h }
 }
 
-priv fn break_lines(face: Font, text: str, size: f32, limit: f32, mut lines: Vec<Line>) -> f32 {
+priv fn break_lines(face: Font, text: str, size: f32, spacing: f32, limit: f32, mut lines: Vec<Line>) -> f32 {
     let widest: f32 = 0.0
     let from: u64 = 0
     let w: f32 = 0.0
@@ -322,7 +322,7 @@ priv fn break_lines(face: Font, text: str, size: f32, limit: f32, mut lines: Vec
         }
         let kern = face.kern(before, c) * size
         if before == ' ' { word_at = w + kern }
-        let step = kern + face.advance(face.glyph(c)) * size
+        let step = kern + face.advance(face.glyph(c)) * size + spacing
         before = c
         if c == ' ' {
             space = .Some((at, w))
@@ -355,8 +355,8 @@ priv fn break_lines(face: Font, text: str, size: f32, limit: f32, mut lines: Vec
 const MORE: str = "…"
 
 /// The line from `from` with room for [[MORE]], which its width includes.
-priv fn shorten(face: Font, text: str, size: f32, limit: f32, from: u64) -> Line {
-    let more = face.width(MORE, size)
+priv fn shorten(face: Font, text: str, font: TextStyle, limit: f32, from: u64) -> Line {
+    let more = face.width(MORE, font.size, font.spacing)
     let w: f32 = 0.0
     let at = from
     let to = from
@@ -364,7 +364,7 @@ priv fn shorten(face: Font, text: str, size: f32, limit: f32, from: u64) -> Line
     let last: std.text.Char = 0
     while at < text.len() {
         let d = std.text.decode_char(text, at)
-        w += face.step(last, d.c) * size
+        w += face.step(last, d.c) * font.size + font.spacing
         if d.c == '\n' || w + more > limit { break }
         at += d.len
         last = d.c

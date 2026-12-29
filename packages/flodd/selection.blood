@@ -111,7 +111,7 @@ priv fn line_end(n: Node, row: u64) -> u64 {
 
 /// The left end and top of the caret at byte `at`, measured from the node's corner.
 priv fn caret_spot(n: Node, fonts: Fonts, at: u64) -> (f32, f32) {
-    let face = fonts.pick(n.font.bold)
+    let face = fonts.pick(n.font)
     let (row, from, to) = line_of(n, at)
     let x = line_start(n, row) + caret_x(n, fonts, from, to, std.num.clamp(at, from, to))
     let top = n.style.pad.t + row.to_f32() * row_height(n, face)
@@ -125,7 +125,7 @@ priv fn caret_spot(n: Node, fonts: Fonts, at: u64) -> (f32, f32) {
 
 /// The byte offset nearest to a point measured from the node's corner.
 priv fn offset_at(n: Node, fonts: Fonts, x: f32, y: f32) -> u64 {
-    let face = fonts.pick(n.font.bold)
+    let face = fonts.pick(n.font)
     let edge = n.style.pad.l
     let at: u64 = 0
     let to = n.text.len()
@@ -157,7 +157,7 @@ priv fn field_scroll(n: Node, fonts: Fonts, sel: Option<Selection>) -> f32 {
 /// Draws what lies under the glyphs of one line: the selection and the preview's underline.
 priv fn paint_marks(n: Node, fonts: Fonts, s: Selection, from: u64, to: u64, x: f32, y: f32, alpha: f32, mut out: DisplayList) {
     let size = n.font.size
-    let face = fonts.pick(n.font.bold)
+    let face = fonts.pick(n.font)
     let h = row_height(n, face)
     let a = std.num.clamp(s.start(), from, to)
     let b = std.num.clamp(s.end(), from, to)
@@ -225,7 +225,7 @@ fn App.spot<S, Msg>(app: App<S, Msg>, n: u32, at: u64, parts: Parts = Parts { })
     if n == NIL { return Rect { } }
     let (x, y) = caret_spot(app.ui.tree.nodes[n.to_u64()], app.fonts, at)
     let (ox, oy) = app.ui.tree.origin(n)
-    let face = app.fonts.pick(app.ui.tree.nodes[n.to_u64()].font.bold)
+    let face = app.fonts.pick(app.ui.tree.nodes[n.to_u64()].font)
     app.ui.tree.outward(n, Rect { x: ox + x, y: oy + y, w: CARET, h: row_height(app.ui.tree.nodes[n.to_u64()], face) }, parts)
 }
 
@@ -391,7 +391,7 @@ priv fn beside(n: Node, fonts: Fonts, at: u64, x: f32, up: bool) -> u64 {
     let rows = if n.kind is .Field { 1 } else { n.lines.len() }
     if up && row == 0 { return 0 }
     if !up && row + 1 >= rows { return n.text.len() }
-    let step = row_height(n, fonts.pick(n.font.bold))
+    let step = row_height(n, fonts.pick(n.font))
     let y = caret_spot(n, fonts, at).1 + step * 0.5
     offset_at(n, fonts, x, if up { y - step } else { y + step })
 }
@@ -669,8 +669,8 @@ fn App.paint_tools<S, Msg>(mut app: App<S, Msg>, parts: Parts) {
     }
     if t.bar.is_empty() { return }
     app.list.cmds.push(.Fill { rect: t.bar, color: Color.hex(0x2b2c30), radius: 10.0, border: 1.0, border_color: Color.hex(0x4a4c52) })
-    let face = app.fonts.regular.line_height(t.size)
-    let base = t.bar.y + std.f32.round((BAR_H - face) * 0.5 + app.fonts.regular.ascent * t.size)
+    let face = app.fonts.pick(TextStyle { })
+    let base = t.bar.y + std.f32.round((BAR_H - face.line_height(t.size)) * 0.5 + face.ascent * t.size)
     for item in ITEMS {
         let (from, to) = t.span(item)
         if to <= from { continue }

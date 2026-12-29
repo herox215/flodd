@@ -8,8 +8,9 @@
 enum { FLODD_BOX = 32 };
 
 // What to do with textures, in order: free one, fill one with FloddBatch pixels, or use one from
-// the box `a` on. packages/flodd/gpu.blood describes the fields.
-enum { FLODD_DROP = 0, FLODD_LOAD = 1, FLODD_BIND = 2 };
+// the box `a` on, or draw the next `b` as layers of looks, or copy what is behind the look that follows. packages/flodd/gpu.blood describes the fields.
+enum { FLODD_DROP = 0, FLODD_LOAD = 1, FLODD_BIND = 2, FLODD_LOOK = 4, FLODD_BEHIND = 5 };
+#define FLODD_NO_TEXTURE 0xffffffffu
 typedef struct { uint32_t op, texture, a, b; } FloddStep;
 
 typedef struct {

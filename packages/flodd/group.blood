@@ -1,0 +1,65 @@
+/// Parts of the page that are one layer: cut to any shape, or mixed with what lies behind them.
+///
+/// Such a layer has pixels of its own as the inside of `ui.turn`, see `warp.blood`, and keeps them until something on it changes. What reaches
+/// beyond its box is cut off, so a shadow inside needs padding around it.
+namespace flodd
+
+/// What of a box stays, see [[Ui.clip]].
+@derive(Eq, Show)
+pub enum Cutout {
+    Corners(Corners)
+    /// The largest ellipse in the box; a circle in a square.
+    Oval
+    /// The inside of an SVG path, drawn in a box of `w` by `h` and stretched to this one.
+    Path { d: str, w: f32, h: f32 }
+}
+
+/// Shows what is inside only within a shape: `ui.clip(.Corners(flodd.Corners.all(16.0)), style) { mut ui => .. }`. A box that needs just round corners
+/// for itself or its picture has `Style.radius` or `ui.look` for them, which cost less.
+@inline
+pub fn Ui.clip<Msg>(mut ui: Ui<Msg>, move to: Cutout, style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Stack, style)
+    needs_groups(mut ui.tree, place.node, move to, Look { })
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// Mixes all that is inside with what lies behind it: `ui.blend(.Multiply, style) { mut ui => .. }`.
+@inline
+pub fn Ui.blend<Msg>(mut ui: Ui<Msg>, mix: Blend, style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Stack, style)
+    needs_groups(mut ui.tree, place.node, .Corners(Corners { }), needs_behind(Look { mix }, 0.0))
+    body(mut ui)
+    close(mut ui, place)
+}
+
+@inline(never)
+priv fn needs_groups(mut t: Tree, n: u32, move to: Cutout, move look: Look) {
+    let worn = look
+    worn.group = true
+    match move to {
+        .Corners(c) => worn.corners = .Some(c)
+        .Oval => worn.cut = .Some(Hole { d: "M0 .5A.5.5 0 0 1 1 .5A.5.5 0 0 1 0 .5Z", w: 1.0, h: 1.0 })
+        .Path { d, w, h } => worn.cut = .Some(Hole { d, w, h })
+    }
+    needs_turn(mut t, n, Pose { })
+    needs_looks(mut t, n, move worn)
+}
+
+/// The path of a [[Cutout]].
+@derive(Eq, Show)
+struct Hole { d: str, w: f32, h: f32 }
+
+/// Takes the pixels of a leaf away where the path does not cover them.
+fn flodd.raster.Canvas.cut_leaf(mut c: flodd.raster.Canvas, h: Hole, mut px: [u32]) {
+    let wide = c.w.to_u64()
+    let s = c.pen.cutout(h.d, h.w, h.h, c.w.to_f32(), c.h.to_f32())
+    let mask: Vec<u8> = Vec.filled((s.w * s.h).to_u64(), 0)
+    c.pen.write(s, mut mask, 0, s.w.to_u64())
+    for i in 0..px.len() {
+        let x = (i % wide).to_i32() - s.dx
+        let y = (i / wide).to_i32() - s.dy
+        let cover = if x >= 0 && y >= 0 && x < s.w.to_i32() && y < s.h.to_i32() { mask[(y * s.w.to_i32() + x).to_u64()] } else { 0 }
+        if cover < 255 { px[i] = weaken(px[i], cover.to_u32()) }
+    }
+}

@@ -45,6 +45,17 @@ try {
   await said("Reloaded")
   await shows("Add one")
   assert.equal(await page.locator("#error").innerText(), "")
+
+  // A browser has six connections for all tabs of an address, so tabs that were left open must not keep a new one from starting.
+  const context = await browser.newContext()
+  for (let n = 0; n < 8; n++) {
+    const tab = await context.newPage()
+    await tab.goto(address, { timeout: 10_000 })
+    await tab.locator("#say", { hasText: "Running" }).waitFor({ timeout: 10_000 })
+  }
+  await said("Paused")
+  await page.locator("#say").click()
+  await said("Reloaded")
   console.log("ok")
 } finally {
   await browser.close()

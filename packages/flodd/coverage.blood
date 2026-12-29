@@ -23,8 +23,9 @@ pub fn quarters(pen: f32) -> (i32, u32) {
 }
 
 /// Names one drawn glyph in a cache.
-pub fn key(bold: bool, glyph: u32, size: f32, quarter: u32) -> u64 {
-    (size.to_bits().to_u64() << 32) | (glyph.to_u64() << 3) | (quarter.to_u64() << 1) | (if bold { 1u64 } else { 0u64 })
+/// `face` is the place of its font.
+pub fn key(face: u32, glyph: u32, size: f32, quarter: u32) -> u64 {
+    (size.to_bits().to_u64() << 32) | (face.to_u64() << 18) | (glyph.to_u64() << 2) | quarter.to_u64()
 }
 
 /// The same for an icon, given the hash of its path. A glyph's key never has the highest bit.
@@ -53,6 +54,15 @@ pub fn Rasterizer.icon(mut r: Rasterizer, path: str, unit: f32, size: f32) -> Sh
     r.edges.clear()
     flodd.icon_outline(path, unit, std.num.clamp((size / 8.0).to_u32(), 4, 24), false, mut r.edges)
     r.accumulate_all(size, 0.0)
+}
+
+/// Prepares the inside of a path that is stretched to `w` by `h` pixels.
+pub fn Rasterizer.cutout(mut r: Rasterizer, path: str, unit_w: f32, unit_h: f32, w: f32, h: f32) -> Shape {
+    r.edges.clear()
+    flodd.icon_outline(path, 1.0, std.num.clamp((std.f32.max(w, h) / 8.0).to_u32(), 8, 64), false, mut r.edges)
+    let (x, y) = (w / std.f32.max(unit_w, 0.001), h / std.f32.max(unit_h, 0.001))
+    for e in mut r.edges { e.x0 *= x; e.x1 *= x; e.y0 *= y; e.y1 *= y }
+    r.accumulate_all(1.0, 0.0)
 }
 
 priv fn Rasterizer.accumulate_all(mut r: Rasterizer, size: f32, shift: f32) -> Shape {

@@ -2,12 +2,14 @@
 ///
 ///     flodd tool font REGULAR.ttf BOLD.ttf OUT.fonts [CHARACTERS [NOTICE]]
 ///
+/// An app names its own fonts in `flodd.json` instead, see [[families_of]].
+///
 /// CHARACTERS is a list of code points and ranges as in U+0020-007E,U+20AC, `european` for all languages of Europe in Latin letters, or
 /// `all` for what the font has, which is the default. The system's fonts draw what is left out. NOTICE, such as a copyright, stands at the
 /// start of the file. The two fonts should be faces of one family, see model.blood.
 namespace command.fonts
 
-priv const EUROPEAN: str = "U+0020-007E,U+00A0-017F,U+0218-021B,U+02C6-02DD,U+1E9E,U+2010-2026,U+2030,U+2032,U+2033,U+2039,U+203A,U+20AC,U+2122,U+2190-2193,U+2212,U+2215,U+221E,U+2248,U+2260,U+2264,U+2265"
+const EUROPEAN: str = "U+0020-007E,U+00A0-017F,U+0218-021B,U+02C6-02DD,U+1E9E,U+2010-2026,U+2030,U+2032,U+2033,U+2039,U+203A,U+20AC,U+2122,U+2190-2193,U+2212,U+2215,U+221E,U+2248,U+2260,U+2264,U+2265"
 
 /// The code points of such a list.
 fn characters_in(list: str) -> Set<u64> fails { command.Refused } {
@@ -31,31 +33,63 @@ priv fn hex(digits: str) -> Option<u64> {
 fn make(regular: str, bold: str, out: str, characters: str, notice: str) -> str needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
     let given: Vec<TrueType> = [TrueType.open(std.sys.Fs.read(regular)?)?, TrueType.open(std.sys.Fs.read(bold)?)?]
     let wanted: Option<Set<u64>> = match characters { "" | "all" => .None, "european" => .Some(characters_in(EUROPEAN)?), _ => .Some(characters_in(characters)?) }
+    if !same_letters(given[0], given[1]) { fail command.Refused { why: "The two fonts need the same glyphs for the same characters." } }
     let fonts = read(given, wanted)?
-    let made = to_file(fonts, notice)?
+    fonts.weights[1].hundreds = 7
+    let count = fonts.letters.len()
+    let made = to_file([fonts], notice)?
     command.put(out, made)?
-    "$out: ${made.len()} bytes, ${fonts.letters.len()} characters"
+    "$out: ${made.len()} bytes, $count characters"
 }
 
-/// The two fonts as the model has them.
-priv fn read(given: Vec<TrueType>, wanted: Option<Set<u64>>) -> Fonts fails { command.Refused } {
-    if given[0].count != given[1].count || given[0].letters != given[1].letters { fail command.Refused { why: "The two fonts need the same glyphs for the same characters." } }
+priv fn same_letters(a: TrueType, b: TrueType) -> bool { a.count == b.count && a.letters == b.letters }
+
+/// The families in these files, with the characters that are wanted. The first file's family comes first, and its lightest face.
+fn families_of(files: Vec<str>, wanted: Set<u64>) -> Vec<Family> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let given: Vec<(str, Weight, TrueType)> = []
+    for file in files {
+        if !std.sys.Fs.exists(file)? { fail command.Refused { why: "flodd.json: there is no font $file" } }
+        let t = try { TrueType.open(std.sys.Fs.read(file)?)? } catch { command.Refused { why, .. } => fail command.Refused { why: "$file: $why" }, _ => ? }
+        if t.tables.contains("fvar") { fail command.Refused { why: "$file is a variable font. Take the files for single weights instead; a download from Google Fonts has them in the folder static." } }
+        let (name, weight) = (t.family()?, t.weight()?)
+        if given.any({ g => g.0 == name && g.1 == weight }) { fail command.Refused { why: "flodd.json: two fonts of $name have the weight ${weight.hundreds * 100}${if weight.slanted { " and are slanted" } else { "" }}, the second is $file" } }
+        if given.any({ g => g.0 != name && sign_of(g.0) == sign_of(name) }) { fail command.Refused { why: "flodd.json: Flodd cannot tell the font $name from another one, leave one of them out" } }
+        given.push((name, weight, t))
+    }
+    let out: Vec<Family> = []
+    while !given.is_empty() {
+        let name = given[0].0.clone()
+        let slanted = given[0].1.slanted
+        let like = given[0].2.clone()
+        let mine = given.filter { g => g.0 == name && g.1.slanted == slanted && same_letters(g.2, like) }
+        given = given.filter { g => !(g.0 == name && g.1.slanted == slanted && same_letters(g.2, like)) }
+        mine.sort_by { a, b => a.1.hundreds.cmp(b.1.hundreds) }
+        let family = read(mine.map { g => g.2.clone() }, .Some(wanted.clone()))?
+        family.name = sign_of(name)
+        family.weights = mine.map { g => g.1 }
+        out.push(family)
+    }
+    out
+}
+
+/// Fonts with the same letters as the model has them.
+priv fn read(given: Vec<TrueType>, wanted: Option<Set<u64>>) -> Family fails { command.Refused } {
     let letters = given[0].letters.filter { l => if wanted is .Some(chars) { chars.contains(l.char) } else { true } }
     letters.sort_by { a, b => a.char.cmp(b.char) }
-    let shapes: Vec<Vec<Shape>> = [[], []]
+    let shapes: Vec<Vec<Shape>> = given.map { _ => [] }
     let parts: Vec<Vec<u64>> = []
     for glyph in 0..given[0].count {
-        for face in 0..2u64 { shapes[face].push(given[face].shape(glyph)?) }
-        parts.push(same_parts(shapes[0][glyph], shapes[1][glyph]))
+        for face in 0..given.len() { shapes[face].push(given[face].shape(glyph)?) }
+        parts.push(same_parts(shapes.map { s => s[glyph].clone() }))
     }
     let kept = if wanted is .Some(_) { reached(letters, shapes) } else { Vec.from_fn(given[0].count) { i => i } }
     let order = in_order(kept, letters, parts)
     let number: Vec<u64> = Vec.filled<u64>(given[0].count, 0)
     for i in 0..order.len() { number[order[i]] = i }
-    let fonts = Fonts.new(order.len())
+    let fonts = Family.new(order.len(), given.map { _ => Weight { } })
     fonts.outlines = order.filter({ glyph => parts[glyph].is_empty() }).len()
     fonts.letters = letters.map { l => Letter { char: l.char, glyph: number[l.glyph] } }
-    for face in 0..2u64 {
+    for face in 0..given.len() {
         let t = given[face].clone()
         let (head, hhea) = (t.table("head")?, t.table("hhea")?)
         fonts.sizes[face] = [t.u16(head + 18).to_i64(), t.i16(hhea + 4), -t.i16(hhea + 6)]
@@ -70,14 +104,14 @@ priv fn read(given: Vec<TrueType>, wanted: Option<Set<u64>>) -> Fonts fails { co
     let beside = if wanted is .Some(_) { letters.map { l => l.glyph } } else { kept }
     beside.sort()
     beside.dedup()
-    add_kerning(mut fonts, [distances(given[0], beside, number), distances(given[1], beside, number)])
+    add_kerning(mut fonts, given.map { t => distances(t, beside, number) })
     fonts
 }
 
-/// The glyphs that this one is made of in both faces, or nothing when it has to be an outline.
-priv fn same_parts(a: Shape, b: Shape) -> Vec<u64> {
-    let of = a.parts.map { p => p.glyph }
-    if a.parts.all({ p => p.plain }) && b.parts.all({ p => p.plain }) && of == b.parts.map({ p => p.glyph }) { of } else { [] }
+/// The glyphs that this one is made of in all faces, or nothing when it has to be an outline.
+priv fn same_parts(faces: Vec<Shape>) -> Vec<u64> {
+    let of = faces[0].parts.map { p => p.glyph }
+    if faces.all({ f => f.parts.all({ p => p.plain }) && f.parts.map({ p => p.glyph }) == of }) { of } else { [] }
 }
 
 /// The glyphs of these characters with all that they are made of, and the first one, which stands for a character that is missing.
@@ -88,7 +122,7 @@ priv fn reached(letters: Vec<Letter>, shapes: Vec<Vec<Shape>>) -> Vec<u64> {
     while todo.try_pop() is .Some(glyph) {
         if out.contains(glyph) { continue }
         out.push(glyph)
-        for face in 0..2u64 { for p in shapes[face][glyph].parts { todo.push(p.glyph) } }
+        for face in 0..shapes.len() { for p in shapes[face][glyph].parts { todo.push(p.glyph) } }
     }
     out.sort()
     out
@@ -120,21 +154,21 @@ priv fn distances(t: TrueType, kept: Vec<u64>, number: Vec<u64>) -> Vec<Vec<i64>
 }
 
 /// Glyphs that kern alike share a class.
-priv fn add_kerning(mut f: Fonts, faces: Vec<Vec<Vec<i64>>>) {
+priv fn add_kerning(mut f: Family, faces: Vec<Vec<Vec<i64>>>) {
     let count = f.left.len()
     let rows: Vec<Vec<i64>> = []
     let columns: Vec<Vec<i64>> = []
     for one in 0..count {
         let row: Vec<i64> = []
         let column: Vec<i64> = []
-        for other in 0..count { for face in 0..2u64 { row.push(faces[face][one][other]); column.push(faces[face][other][one]) } }
+        for other in 0..count { for face in 0..faces.len() { row.push(faces[face][one][other]); column.push(faces[face][other][one]) } }
         rows.push(row)
         columns.push(column)
     }
     f.left = classes(rows)
     f.right = classes(columns)
     f.make_kerning()
-    for face in 0..2u64 {
+    for face in 0..faces.len() {
         for a in 0..count { for b in 0..count { if faces[face][a][b] != 0 { let at = f.kern_at(f.left[a], f.right[b]); f.kerning[face][at] = faces[face][a][b] } } }
     }
 }

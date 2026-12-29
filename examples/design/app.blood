@@ -1,0 +1,127 @@
+/// A page as a design tool draws it: corners that differ, gradients of many colours, coloured shadows and dashed borders. It also
+/// serves to compare the renderers.
+namespace design
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Next }
+
+@derive(Copy, flodd.Keep) struct State {
+    step: u64 = 0
+}
+
+fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) { match m { .Next => s.step += 1 } }
+
+const INK: flodd.Color = flodd.Color { r: 28, g: 27, b: 51 }
+const ROSE: flodd.Color = flodd.Color { r: 255, g: 94, b: 125 }
+const AMBER: flodd.Color = flodd.Color { r: 255, g: 184, b: 76 }
+const MINT: flodd.Color = flodd.Color { r: 52, g: 211, b: 178 }
+const SKY: flodd.Color = flodd.Color { r: 76, g: 130, b: 255 }
+const PLUM: flodd.Color = flodd.Color { r: 142, g: 68, b: 236 }
+
+/// Dark enough for white text wherever the gradient turns.
+priv fn deep() -> Vec<(f32, flodd.Color)> { [(0.0, flodd.Color { r: 194, g: 65, b: 12 }), (0.35, flodd.Color { r: 200, g: 30, b: 95 }), (0.7, flodd.Color { r: 126, g: 34, b: 206 }), (1.0, flodd.Color { r: 29, g: 78, b: 216 })] }
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let edge = ui.insets
+    ui.scroll(flodd.Style { w: .Fill, h: .Fill, bg: flodd.Color.hex(0xf4f2fb), gap: 28.0, pad: flodd.Insets { l: 24.0, t: edge.t + 24.0, r: 24.0, b: edge.b + 24.0 } }) { mut ui =>
+        head(s, mut ui)
+        tiles(mut ui)
+        borders(mut ui)
+        wells(mut ui)
+        glass(s, mut ui)
+        mixes(mut ui)
+    }
+}
+
+priv fn label(text: str, color: flodd.Color, mut ui: flodd.Ui<Msg>) { ui.text(text, flodd.TextStyle { size: 14.0, bold: true, color }) }
+
+/// A card whose gradient turns and whose shadow grows with each tap.
+priv fn head(s: State, mut ui: flodd.Ui<Msg>) {
+    let turn = ui.animate("turn", 135.0 + (s.step % 4).to_f32() * 45.0, 400.0)
+    let up = ui.animate("up", if s.step % 2 == 0 { 1.0 } else { 0.3 }, 400.0)
+    ui.tappable(flodd.Style { w: .Fill, h: .Px(170.0), pad: flodd.Insets.all(22.0), cross: .End }, .Next) { mut ui =>
+        ui.column(flodd.Style { gap: 4.0 }) { mut ui =>
+            ui.text("Aurora", flodd.TextStyle { size: 48.0, color: flodd.Color.hex(0xffffff) }.family("EB Garamond").italic())
+            ui.text("TAP TO TURN", flodd.TextStyle { size: 12.0, weight: 700, spacing: 2.5, color: flodd.Color.hex(0xffffff) })
+        }
+    }
+    ui.look(flodd.Look {
+        corners: .Some(flodd.Corners { tl: 48.0, tr: 14.0, br: 48.0, bl: 14.0 })
+        fill: .Some(flodd.Gradient.line(turn, deep()))
+        shadows: [flodd.Shadow { color: PLUM.alpha(120), y: 18.0 * up, blur: 40.0 * up, spread: -6.0 }, flodd.Shadow { color: ROSE.alpha(90), x: -4.0, y: 4.0, blur: 12.0 }]
+    })
+}
+
+/// One tile for each way that a gradient can run.
+priv fn tiles(mut ui: flodd.Ui<Msg>) {
+    let ways = [
+        flodd.Gradient { stops: [(0.0, flodd.Color.hex(0xffffff)), (0.5, MINT), (1.0, SKY)], way: .Round { x: 0.3, y: 0.3, rx: 0.8, ry: 0.8 } }
+        flodd.Gradient.sweep(flodd.evenly([ROSE, AMBER, MINT, SKY, PLUM, ROSE]))
+        flodd.Gradient { stops: [(0.0, AMBER), (1.0, ROSE)], way: .Diamond { x: 0.5, y: 0.5, rx: 0.5, ry: 0.5 } }
+        // Two colours at one place make a stripe.
+        flodd.Gradient { stops: [(0.0, INK), (0.4, INK), (0.4, AMBER), (0.6, AMBER), (0.6, INK), (1.0, SKY.alpha(0))], way: .Between { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 } }
+    ]
+    ui.row(flodd.Style { w: .Fill, gap: 14.0 }) { mut ui =>
+        for way in move ways {
+            ui.box(flodd.Style { grow: 1.0, h: .Px(74.0), radius: 20.0 })
+            ui.look(flodd.Look { fill: .Some(way) })
+        }
+    }
+}
+
+priv fn borders(mut ui: flodd.Ui<Msg>) {
+    let box = flodd.Style { w: .Fill, h: .Least(64.0), pad: flodd.Insets.all(16.0), main: .Center, cross: .Center }
+    ui.stack(box) { mut ui => label("Drop a file here", PLUM, mut ui) }
+    ui.look(flodd.Look { corners: .Some(flodd.Corners.all(22.0)), edges: .Some(flodd.Edges { width: flodd.Insets.all(2.0), color: PLUM, dash: 10.0, gap: 6.0 }) })
+    ui.row(flodd.Style { w: .Fill, gap: 14.0 }) { mut ui =>
+        ui.stack(flodd.Style { w: .Hug, grow: 1.0, bg: flodd.Color.hex(0xffffff), ..box }) { mut ui => label("One side", INK, mut ui) }
+        ui.look(flodd.Look { corners: .Some(flodd.Corners { tr: 16.0, br: 16.0 }), edges: .Some(flodd.Edges { width: flodd.Insets { l: 6.0 }, color: MINT }) })
+        ui.stack(flodd.Style { w: .Hug, grow: 1.0, bg: flodd.Color.hex(0xffffff), radius: 32.0, ..box }) { mut ui => label("Ring", INK, mut ui) }
+        ui.look(flodd.Look { edges: .Some(flodd.Edges { width: flodd.Insets.all(4.0), paint: .Some(flodd.Gradient.sweep(flodd.evenly([ROSE, AMBER, MINT, SKY, PLUM, ROSE]))) }) })
+        ui.stack(flodd.Style { w: .Hug, grow: 1.0, ..box }) { mut ui => label("Square", INK, mut ui) }
+        ui.look(flodd.Look { edges: .Some(flodd.Edges { width: flodd.Insets { t: 3.0, b: 3.0, l: 1.0, r: 5.0 }, color: SKY, dash: 12.0, gap: 5.0 }) })
+    }
+}
+
+/// Shadows that fall inside, and one with a sharp edge.
+priv fn wells(mut ui: flodd.Ui<Msg>) {
+    ui.row(flodd.Style { w: .Fill, gap: 20.0 }) { mut ui =>
+        ui.box(flodd.Style { grow: 1.0, h: .Px(90.0), radius: 24.0, bg: flodd.Color.hex(0xe6e2f4) })
+        ui.look(flodd.Look { shadows: [flodd.Shadow { color: INK.alpha(90), x: 4.0, y: 6.0, blur: 14.0, inside: true }, flodd.Shadow { color: flodd.Color.hex(0xffffff), x: -4.0, y: -6.0, blur: 10.0, inside: true }] })
+        ui.box(flodd.Style { grow: 1.0, h: .Px(90.0), radius: 10.0, bg: AMBER, border: 2.0, border_color: INK })
+        ui.look(flodd.Look { shadows: [flodd.Shadow { color: INK, x: 6.0, y: 6.0 }] })
+        ui.box(flodd.Style { grow: 1.0, h: .Px(90.0), radius: 45.0, bg: flodd.Color.hex(0xffffff) })
+        ui.look(flodd.Look { shadows: [flodd.Shadow { color: SKY.alpha(150), blur: 24.0, spread: 4.0 }] })
+    }
+}
+
+/// Glass over moving colours, and a picture of them cut to a star.
+priv fn glass(s: State, mut ui: flodd.Ui<Msg>) {
+    let x = ui.animate("glass", if s.step % 2 == 0 { 24.0 } else { 90.0 }, 400.0)
+    ui.tappable(flodd.Style { w: .Fill, h: .Px(150.0), radius: 24.0 }, .Next) { mut ui => ui.stack(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets.all(14.0) }) { mut ui =>
+        ui.text("Behind the glass", flodd.TextStyle { size: 30.0, bold: true, color: INK })
+        ui.stack(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { l: x, t: 16.0 } }) { mut ui =>
+            ui.stack(flodd.Style { w: .Px(180.0), h: .Px(80.0), bg: flodd.Color.hex(0xffffff).alpha(70), pad: flodd.Insets.all(16.0), main: .Center }) { mut ui => label("Frosted", INK, mut ui) }
+            ui.look(flodd.Look { corners: .Some(flodd.Corners { tl: 30.0, tr: 12.0, br: 30.0, bl: 12.0 }) }.frosted(16.0))
+        }
+        ui.stack(flodd.Style { w: .Fill, h: .Fill, main: .End, cross: .End }) { mut ui =>
+            ui.clip(.Path { d: "M12 1l3 8h8l-6.5 5 2.5 8-7-5-7 5 2.5-8L1 9h8z", w: 24.0, h: 24.0 }, flodd.Style { w: .Px(90.0), h: .Px(90.0) }) { mut ui =>
+                ui.box(flodd.Style { w: .Fill, h: .Fill })
+                ui.look(flodd.Look { fill: .Some(flodd.Gradient.sweep(flodd.evenly([ROSE, AMBER, PLUM, ROSE]))) })
+            }
+        }
+    } }
+    ui.look(flodd.Look { fill: .Some(flodd.Gradient.line(100.0, [(0.0, SKY), (0.5, MINT), (1.0, AMBER)])) })
+}
+
+const WAYS: [flodd.Blend; 17] = [.Normal, .Multiply, .Screen, .Overlay, .Darken, .Lighten, .ColorDodge, .ColorBurn, .HardLight, .SoftLight, .Difference, .Exclusion, .Hue, .Saturation, .Color, .Luminosity, .Plus]
+
+/// Each way to mix a colour with what lies behind it.
+priv fn mixes(mut ui: flodd.Ui<Msg>) {
+    ui.row(flodd.Style { w: .Fill, h: .Px(60.0), main: .Between, cross: .Center }) { mut ui =>
+        for way in WAYS { ui.blend(way, flodd.Style { w: .Px(14.0), h: .Px(44.0) }) { mut ui => ui.column(flodd.Style { w: .Fill }) { mut ui =>
+            ui.box(flodd.Style { w: .Fill, h: .Px(22.0), bg: ROSE })
+            ui.box(flodd.Style { w: .Fill, h: .Px(22.0), bg: SKY.alpha(150) })
+        } } }
+    }
+    ui.look(flodd.Look { fill: .Some(flodd.Gradient.line(90.0, [(0.0, INK), (0.3, PLUM), (0.6, MINT), (1.0, AMBER)])) })
+}

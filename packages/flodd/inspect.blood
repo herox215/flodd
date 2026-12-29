@@ -40,6 +40,8 @@ struct Seen {
     size: f32
     color: u32
     bold: bool
+    /// What lies behind the middle of a text, or 0 when nobody can tell: a picture, a drawing, or what is mixed with something else.
+    ground: u32
     wrap: bool
     most: u32
     /// Where each line of a text starts and ends, in bytes.
@@ -49,7 +51,8 @@ struct Seen {
 /// All boxes from the back to the front, as JSON.
 pub fn App.inspect<S, Msg>(app: App<S, Msg>) -> str {
     let all: Vec<Seen> = []
-    if app.ui.tree.root != NIL { app.ui.tree.see(app.ui.tree.root, -1, 0.0, 0.0, Rect { w: app.ui.window.w, h: app.ui.window.h }, mut all) }
+    let papers: Vec<Paper> = []
+    if app.ui.tree.root != NIL { app.ui.tree.see(app.ui.tree.root, -1, 0.0, 0.0, Rect { w: app.ui.window.w, h: app.ui.window.h }, false, mut papers, mut all) }
     std.json.encode(all)
 }
 
@@ -64,7 +67,7 @@ pub fn App.stats_bytes<S, Msg>(app: App<S, Msg>) -> Vec<u8> {
     out
 }
 
-priv fn Tree.see(t: Tree, n: u32, parent: i64, ox: f32, oy: f32, clip: Rect, mut all: Vec<Seen>) {
+priv fn Tree.see(t: Tree, n: u32, parent: i64, ox: f32, oy: f32, clip: Rect, mixed: bool, mut papers: Vec<Paper>, mut all: Vec<Seen>) {
     let i = n.to_u64()
     if t.nodes[i].layer.hidden { return }
     let (s, f, c, l) = (t.nodes[i].style, t.nodes[i].font, t.nodes[i].constraints, t.nodes[i].layer)
@@ -73,21 +76,55 @@ priv fn Tree.see(t: Tree, n: u32, parent: i64, ox: f32, oy: f32, clip: Rect, mut
     let lines: Vec<u64> = []
     for line in t.nodes[i].lines { lines.push(line.from); lines.push(line.to) }
     let place = all.len().to_i64()
+    let blurry = mixed || t.nodes[i].kind is .Image || t.looks.get(t.nodes[i].id) is .Some(w) && w.look.mix != .Normal
+    papers.push(Paper { node: i, rect: r, seen: r.intersect(clip), blurry })
+    let ground = if t.nodes[i].kind is .Text { t.ground(papers) } else { 0 }
     all.push(Seen {
         id: "${t.nodes[i].id}", parent, kind: "${t.nodes[i].kind}", source: 0, rect: four(r), clip: four(r.intersect(clip)), w: "${s.w}", h: "${s.h}"
         pad: [s.pad.l, s.pad.t, s.pad.r, s.pad.b], gap: s.gap, main: "${s.main}", cross: "${s.cross}", grow: s.grow
         bg: s.bg.number(), radius: s.radius, border: s.border, border_color: s.border_color.number()
         offered: [c.min_w, c.max_w, c.min_h, c.max_h], scroll: t.nodes[i].scroll, content: t.nodes[i].content, alpha: l.alpha, inert: l.inert
         label: t.nodes[i].label.clone(), test_id: t.nodes[i].test_id.clone(), text: if t.nodes[i].kind is .Icon { "" } else { t.nodes[i].text.clone() }
-        size: f.size, color: f.color.number(), bold: f.bold, wrap: f.wrap, most: f.lines, lines
+        size: f.size, color: f.color.number(), bold: f.heavy(), ground, wrap: f.wrap, most: f.lines, lines
     })
     let inner = if t.nodes[i].kind is .Scroll | .Side | .List | .Layer { r.intersect(clip) } else { clip }
     let (sx, sy) = shift(t.nodes[i])
     let child = t.nodes[i].first
     while child != NIL {
-        t.see(child, place, r.x - sx, r.y - sy, inner, mut all)
+        t.see(child, place, r.x - sx, r.y - sy, inner, blurry && !(t.nodes[i].kind is .Image), mut papers, mut all)
         child = t.nodes[child.to_u64()].next
     }
+}
+
+/// A box that may lie behind a text, and what is seen of it. Nobody can tell the colour of a `blurry` one.
+@derive(Copy)
+struct Paper { node: u64, rect: Rect, seen: Rect, blurry: bool }
+
+/// The colour behind the middle of the last one.
+priv fn Tree.ground(t: Tree, papers: Vec<Paper>) -> u32 {
+    let own = papers[papers.len() - 1].seen
+    let (x, y) = (own.x + own.w / 2.0, own.y + own.h / 2.0)
+    // Premultiplied, and 0 as long as nothing is known.
+    let ink: u32 = 0
+    for p in papers {
+        if !p.seen.contains(x, y) { continue }
+        if p.blurry { ink = 0; continue }
+        let c = t.nodes[p.node].style.bg
+        for one in [weaken(c.alpha(255).packed(), c.a.to_u32()), t.filled(p, x, y)] {
+            if one >> 24 == 255 || ink != 0 { ink = one + weaken(ink, 255 - (one >> 24)) }
+        }
+    }
+    if ink == 0 { 0 } else { (ink & 255) << 24 | (ink >> 8 & 255) << 16 | (ink >> 16 & 255) << 8 | 255 }
+}
+
+/// The colour there of the gradient that a node wears, premultiplied.
+priv fn Tree.filled(t: Tree, p: Paper, x: f32, y: f32) -> u32 {
+    let .Some(w) = t.looks.get(t.nodes[p.node].id) else { return 0 }
+    let .Some(g) = w.look.fill else { return 0 }
+    if g.stops.is_empty() { return 0 }
+    let l = DisplayList { }
+    let coat = l.graded(Coat { }, g)
+    shade(l.stops, coat.cut(p.rect, 1.0, 1.0).along(x.to_i32(), y.to_i32()))
 }
 
 priv fn four(r: Rect) -> Vec<f32> { [r.x, r.y, r.w, r.h] }

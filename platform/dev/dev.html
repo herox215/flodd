@@ -236,9 +236,34 @@ async function use(ask, key) {
 }
 
 let version = 0
-const news = new EventSource("/news")
-news.onmessage = ({ data }) => {
-  const { version: v, took = 0, error, ask, key, restart, store } = JSON.parse(data)
+let news = null
+// Hears of changes. Only a few tabs can do so at once, see packages/command/live/page.blood; the others rest until somebody looks at them.
+function listen() {
+  if (news) return
+  news = new EventSource(document.hidden ? "/changes?hidden" : "/changes")
+  news.onmessage = hear
+  news.onerror = () => {
+    news.close()
+    news = null
+    // A server that was started again counts its versions from the start.
+    version = 0
+    say("The server has stopped")
+    setTimeout(listen, 1000)
+  }
+}
+const wake = () => { if (!document.hidden) listen() }
+for (const [who, what] of [[document, "visibilitychange"], [window, "focus"], [window, "pointerdown"]]) who.addEventListener(what, wake)
+
+function hear({ data }) {
+  const { version: v, took = 0, error, ask, key, restart, store, rest } = JSON.parse(data)
+  if (rest) {
+    news.close()
+    news = null
+    // The next version shows even if it has the same number.
+    version = 0
+    say("Paused, because newer tabs show the app. Click here to go on")
+    return
+  }
   if (restart) {
     if (store) queue = queue.then(forget).catch(err => fail(err.message)).then(() => { home = store === "test" ? "/test/" : "/app/" })
     reload(0, false)
@@ -248,11 +273,10 @@ news.onmessage = ({ data }) => {
   if (ask) { queue = queue.then(() => use(ask, key)).catch(err => console.error(err)); return }
   if (error) { say("Not reloaded"); fail(error); return }
   if (!v) return
-  // After the server was started again, its versions count from the start.
   if (v !== version) { version = v; reload(took, true) }
 }
-news.onerror = () => say("The server has stopped")
 document.getElementById("restart").onclick = () => reload(0, false)
+listen()
 </script>
 </body>
 </html>

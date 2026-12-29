@@ -22,6 +22,7 @@ priv fn Index.slot(x: Index, key: u64) -> u64 {
     at
 }
 
+@inline
 fn Index.get(x: Index, key: u64) -> u32 { if x.len == 0 { ABSENT } else { x.values[x.slot(key)] } }
 
 fn Index.put(mut x: Index, key: u64, value: u32) {

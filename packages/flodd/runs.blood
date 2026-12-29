@@ -18,7 +18,7 @@ fn Node.look(n: Node, r: Run) -> TextStyle { if r.span == 0 { n.font } else { n.
 /// The width of the bytes `a..b` of run `r`.
 priv fn Run.span(r: Run, n: Node, fonts: Fonts, a: u64, b: u64) -> f32 {
     if r.word == DOTS { return dots(n, a, b) }
-    if r.word == 0 { let font = n.look(r); fonts.pick(font.bold).width(n.shown()[a..b], font.size) } else { r.reach(fonts, b) - r.reach(fonts, a) }
+    if r.word == 0 { let font = n.look(r); fonts.pick(font).width(n.shown()[a..b], font.size, font.spacing) } else { r.reach(fonts, b) - r.reach(fonts, a) }
 }
 
 /// The byte `at` as a distance from where reading of the word `r` starts.
@@ -89,7 +89,7 @@ fn reads_back(n: Node, at: u64) -> bool {
 
 /// [[shorten]] for text with runs. It leaves out whole letters.
 fn shorten_runs(n: Node, fonts: Fonts, limit: f32, from: u64) -> Line {
-    let more = fonts.pick(n.font.bold).width(MORE, n.font.size)
+    let more = fonts.pick(n.font).width(MORE, n.font.size, n.font.spacing)
     let before: f32 = 0.0
     let at = from
     let to = from
@@ -121,7 +121,7 @@ fn break_runs(n: Node, fonts: Fonts, limit: f32, mut lines: Vec<Line>) -> f32 {
     for r in n.runs {
         let word = fonts.system.word(r.word)
         let font = n.look(r)
-        let face = fonts.pick(font.bold)
+        let face = fonts.pick(font)
         let k: u64 = 0
         let at = r.from
         while at < r.to {
@@ -138,7 +138,7 @@ fn break_runs(n: Node, fonts: Fonts, limit: f32, mut lines: Vec<Line>) -> f32 {
             let may = at > from && (c == 0x200b || breaks_between(last, c))
             if r.word == 0 {
                 next = after(n.text, at)
-                step = face.step(if at == r.from { 0 } else { last }, c) * font.size
+                step = face.step(if at == r.from { 0 } else { last }, c) * font.size + font.spacing
             } else if word is .Some(known) && k < known.marks.len() {
                 let m = known.marks[k]
                 k += 1
@@ -265,13 +265,13 @@ fn byte_at_x(n: Node, fonts: Fonts, from: u64, to: u64, x: f32) -> u64 {
     let r = hit.run
     let left = if hit.back() { hit.x + hit.w - x } else { x - hit.x }
     let font = n.look(r)
-    let face = fonts.pick(font.bold)
+    let face = fonts.pick(font)
     let last: std.text.Char = 0
     let at = hit.from
     while at < hit.to {
         let next = std.num.min(r.next(n, fonts, at), hit.to)
         let c = std.text.decode_char(n.text, at).c
-        let w = if r.word == 0 { face.step(last, c) * font.size } else { r.span(n, fonts, at, next) }
+        let w = if r.word == 0 { face.step(last, c) * font.size + font.spacing } else { r.span(n, fonts, at, next) }
         if left < w * 0.5 { return at }
         left -= w
         at = next
@@ -318,7 +318,7 @@ fn paint_runs(n: Node, fonts: Fonts, from: u64, to: u64, x: f32, y: f32, view: R
         let font = n.look(r)
         let ink = if r.span == 0 { color } else { font.color.dim(color.a.to_f32() / std.f32.max(n.font.color.a.to_f32(), 1.0)) }
         if r.word == 0 {
-            if p.back() { push_text(mut out, reversed(part), left, y, font, ink) } else { push_text(mut out, part, left, y, font, ink) }
+            if p.back() { push_text(mut out, fonts, reversed(part), left, y, font, ink) } else { push_text(mut out, fonts, part, left, y, font, ink) }
             continue
         }
         if r.word == DOTS { paint_dots(font.size, left, y, p.w, ink, mut out) }
@@ -340,7 +340,7 @@ fn paint_runs(n: Node, fonts: Fonts, from: u64, to: u64, x: f32, y: f32, view: R
                 out.cmds.push(.Word { x: origin.to_f32() / scale, y, color: ink, key })
                 if fonts.system.piece_at.get(key) == ABSENT {
                     let open = (if x0 == 0 { OPEN_LEFT } else { 0 }) | (if x1 >= width { OPEN_RIGHT } else { 0 })
-                    want(mut out.wanted, WordOrder { key, text: text[r.from..r.to].clone(), size: font.size * scale, look: look_of(fonts.system, font.bold, r.back()) | open, x0, x1 })
+                    want(mut out.wanted, WordOrder { key, text: text[r.from..r.to].clone(), size: font.size * scale, look: look_of(fonts.system, font.heavy(), r.back()) | open, x0, x1 })
                 }
             }
             x0 = x1
@@ -367,13 +367,13 @@ fn loose_text(fonts: Fonts, text: str, font: TextStyle, mut wanted: Vec<WordOrde
     let n = Node { id: 0, kind: .Text, text: text.clone(), font }
     find_runs(mut n, fonts, mut wanted)
     let w: f32 = 0.0
-    if n.runs.is_empty() { w = fonts.pick(font.bold).width(text, font.size) }
+    if n.runs.is_empty() { w = fonts.pick(font).width(text, font.size, font.spacing) }
     for r in n.runs { w += r.w }
-    n.size = Size { w, h: row_height(n, fonts.pick(font.bold)) }
+    n.size = Size { w, h: row_height(n, fonts.pick(font)) }
     n
 }
 
 fn paint_loose(n: Node, fonts: Fonts, x: f32, y: f32, mut out: DisplayList) {
-    if n.runs.is_empty() { push_text(mut out, n.text, x, y, n.font, n.font.color); return }
+    if n.runs.is_empty() { push_text(mut out, fonts, n.text, x, y, n.font, n.font.color); return }
     paint_runs(n, fonts, 0, n.text.len(), x, y, Rect { x, y, w: n.size.w, h: 1.0 }, n.font.color, mut out)
 }

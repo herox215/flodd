@@ -135,7 +135,7 @@ priv fn airy(s: Demo, mut ui: Ui<Say>) {
 test "lead adds its space to every line and can change" {
     provide { std.sys.Host } {
         let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
-        let row = app.fonts.regular.line_height(16.0)
+        let row = app.fonts.faces[0].line_height(16.0)
         let _ = app.frame(0.0, airy, demo_on)
         assert app.ui.tree.nodes[0].content == row * 2.0
         app.state.on = true

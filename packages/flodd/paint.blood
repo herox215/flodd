@@ -9,7 +9,7 @@ pub enum Cmd {
     /// A pixel pattern over a rounded box, denser towards its lower edge. See `grain.blood`.
     Grain { rect: Rect, color: Color, radius: f32, flooded: bool }
     /// `len` bytes at `at` in `DisplayList.text`; `y` is the baseline.
-    Text { x: f32, y: f32, size: f32, color: Color, bold: bool, at: u64, len: u64 }
+    Text { x: f32, y: f32, size: f32, color: Color, face: u32, gap: f32, at: u64, len: u64 }
     /// A piece of a word that the system drew, [[System.piece]]; `x` and `y` are the left end of the whole word's baseline.
     Word { x: f32, y: f32, color: Color, key: u64 }
     /// A square icon of `len` bytes of path data at `at` in `DisplayList.text`; `key` is their hash. `fade` counts from its corner.
@@ -20,6 +20,8 @@ pub enum Cmd {
     Leaf { id: u64, m: Affine, alpha: u8 }
     /// The scene with this id from `DisplayList.spaces`, see `space.blood`.
     Space { rect: Rect, id: u64, radius: f32, alpha: u8 }
+    /// The layer `at` of `DisplayList.coats` on `rect`, `k` times as large as it says there. See `look.blood`.
+    Look { rect: Rect, at: u64, k: f32, alpha: f32 }
     /// Everything after this is cut to `rect`, which replaces the clip before it.
     Clip { rect: Rect }
 }
@@ -36,6 +38,9 @@ pub struct DisplayList {
     old_leaves: u64 = 0
     /// What the spaces on the page show.
     spaces: Vec<SpaceView> = []
+    /// The layers of looks, and the colours of all their gradients.
+    coats: Vec<Coat> = []
+    stops: Vec<GradientStop> = []
     /// How much larger than usual the page is painted right now.
     zoom: f32 = 1.0
     /// Pieces of words that the host should draw.
@@ -64,18 +69,18 @@ pub const WIRE_WORDS: u64 = 12
 
 /// Writes the list for a renderer outside Blood: 12 little-endian words per command, namely op
 /// (0 fill, 1 text, 2 clip, 3 icon, 4 picture, 5 grain, 6 word), x, y, w, h, radius, border or text size, colour, border colour,
-/// 1 for bold and 2 for slanted, text offset, text length. An icon has its side in w and h and its unit in place of the
-/// radius. A picture has its opacity in the colour's alpha, 1 for bold when it is stretched, and
-/// the two halves of its key in the last words, as has a word. Grain has 1 for bold when it is flooded. Lengths
-/// are `f32`, colours are RGBA bytes. A turned part and a space are left out, and so is the fade of a drawing.
+/// 1 for letters to slant and twice the place of the face, text offset, text length. An icon has its side in w and h and its unit in place of the
+/// radius. A picture has its opacity in the colour's alpha, 1 for the face when it is stretched, and
+/// the two halves of its key in the last words, as has a word. Grain has 1 for the face when it is flooded. Lengths
+/// are `f32`, colours are RGBA bytes. A turned part, a space and a look are left out, and so is the fade of a drawing.
 pub fn DisplayList.encode(l: DisplayList, mut out: std.bytes.Bytes) {
     out.clear()
     for c in l.cmds {
         match c {
             .Fill { rect, color, radius, border, border_color } =>
                 wire(mut out, 0, rect, radius, border, color, border_color, 0, 0, 0)
-            .Text { x, y, size, color, bold, at, len } =>
-                wire(mut out, 1, Rect { x, y }, 0.0, size.abs(), color, CLEAR, (if bold { 1u32 } else { 0 }) | (if size < 0.0 { 2u32 } else { 0 }), at, len)
+            .Text { x, y, size, color, face, at, len, .. } =>
+                wire(mut out, 1, Rect { x, y }, 0.0, size.abs(), color, CLEAR, face << 1 | (if size < 0.0 { 1u32 } else { 0 }), at, len)
             .Icon { x, y, size, color, unit, at, len, .. } =>
                 wire(mut out, 3, Rect { x, y, w: size, h: size }, unit, 0.0, color, CLEAR, 0, at, len)
             .Picture { rect, key, radius, alpha, stretch } =>
@@ -83,13 +88,13 @@ pub fn DisplayList.encode(l: DisplayList, mut out: std.bytes.Bytes) {
             .Grain { rect, color, radius, flooded } =>
                 wire(mut out, 5, rect, radius, 0.0, color, CLEAR, if flooded { 1 } else { 0 }, 0, 0)
             .Word { x, y, color, key } => wire(mut out, 6, Rect { x, y }, 0.0, 0.0, color, CLEAR, 0, key & 0xffffffff, key >> 32)
-            .Leaf { .. } | .Space { .. } => {}
+            .Leaf { .. } | .Space { .. } | .Look { .. } => {}
             .Clip { rect } => wire(mut out, 2, rect, 0.0, 0.0, CLEAR, CLEAR, 0, 0, 0)
         }
     }
 }
 
-priv fn wire(mut out: std.bytes.Bytes, op: u32, r: Rect, radius: f32, size: f32, color: Color, edge: Color, bold: u32, at: u64, len: u64) {
+priv fn wire(mut out: std.bytes.Bytes, op: u32, r: Rect, radius: f32, size: f32, color: Color, edge: Color, face: u32, at: u64, len: u64) {
     out.push_u32_le(op)
     out.push_u32_le(r.x.to_bits())
     out.push_u32_le(r.y.to_bits())
@@ -99,7 +104,7 @@ priv fn wire(mut out: std.bytes.Bytes, op: u32, r: Rect, radius: f32, size: f32,
     out.push_u32_le(size.to_bits())
     out.push_u32_le(color.packed())
     out.push_u32_le(edge.packed())
-    out.push_u32_le(bold)
+    out.push_u32_le(face)
     out.push_u32_le(at.to_u32())
     out.push_u32_le(len.to_u32())
 }
@@ -118,6 +123,7 @@ priv fn paint(mut t: Tree, fonts: Fonts, over: Overlay, window: Size, mut out: D
     if parts.turn { out.old_leaves = out.leaves.len() }
     out.cmds.clear()
     out.text.clear()
+    if parts.looks { out.coats.clear(); out.stops.clear() }
     if t.root != NIL {
         let clip = Rect { w: window.w, h: window.h }
         out.cmds.push(.Clip { rect: clip })
@@ -139,6 +145,8 @@ priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, o
     }
     let seen = r.intersect(clip)
     if parts.shadows && t.nodes[i].shadow() > 0.0 { seen = shadow_reach(r, t.nodes[i].shadow()).intersect(clip) }
+    let dressed = parts.looks && t.dressed(i)
+    if dressed { seen = t.look_reach(i, r).intersect(clip) }
     if t.nodes[i].repaint || t.nodes[i].drawn != r || t.nodes[i].painted != seen {
         t.damage = t.damage.union(t.nodes[i].painted).union(seen)
         // The system's glyphs may reach a little out of their line.
@@ -151,20 +159,27 @@ priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, o
     t.stats.painted += 1
     let over = Overlay { alpha: above.alpha * layer.alpha, ..above }
     let s = t.nodes[i].style
+    let kind = t.nodes[i].kind
     if parts.shadows && t.nodes[i].shadow() > 0.0 { out.shadow(r, t.nodes[i].shadow(), s.radius, over.alpha) }
     let bg = if parts.shadows && t.nodes[i].is_shaded() { out.shaded(t.nodes[i], r, clip, over.alpha); CLEAR } else { s.bg }
-    if bg.a > 0 || s.border > 0.0 {
+    if dressed {
+        paint_look(t, i, r, over.alpha, mut out)
+        if !parts.pictures || !(kind is .Image) { paint_look_top(t, i, r, over.alpha, mut out) }
+    } else if bg.a > 0 || s.border > 0.0 {
         out.cmds.push(.Fill { rect: r, color: bg.dim(over.alpha), radius: s.radius, border: s.border, border_color: s.border_color.dim(over.alpha) })
     }
     let pressed = over.pressed != 0 && over.pressed == t.nodes[i].id && !(t.nodes[i].kind is .Layer) && !(parts.space && t.nodes[i].kind is .Spot)
     if s.grain.a > 0 {
         out.cmds.push(.Grain { rect: r, color: s.grain.dim(over.alpha), radius: s.radius, flooded: pressed })
     } else if pressed {
-        out.fill(r, Color { a: 28 }.dim(over.alpha), s.radius)
+        let shade = Color { a: 28 }.dim(over.alpha)
+        if dressed { paint_look_flood(t, i, r, shade, mut out) } else { out.fill(r, shade, s.radius) }
     }
-    if over.hovered != 0 && over.hovered == t.nodes[i].id && !pressed { out.fill(r, t.nodes[i].hover.dim(over.alpha), s.radius) }
+    if over.hovered != 0 && over.hovered == t.nodes[i].id && !pressed {
+        let shade = t.nodes[i].hover.dim(over.alpha)
+        if dressed { paint_look_flood(t, i, r, shade, mut out) } else { out.fill(r, shade, s.radius) }
+    }
     if parts.space { paint_space(mut t, i, r, over.alpha, mut out) }
-    let kind = t.nodes[i].kind
     assert parts.texts || !t.nodes[i].selects
     if kind is .Text | .Field | .Area {
         let sel: Option<Selection> = if parts.texts { t.nodes[i].marked(over) } else { .None }
@@ -175,12 +190,13 @@ priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, o
     }
     if (parts.icons || parts.pictures) && kind is .Icon | .Image {
         paint_media(t.nodes[i], t.sizes, over.alpha, r, mut out)
+        if parts.pictures && dressed && kind is .Image { round_picture(t, i, mut out); paint_look_top(t, i, r, over.alpha, mut out) }
         return
     }
     let inner = clip
     let (sx, sy) = shift(t.nodes[i])
     if kind is .Scroll | .Side | .List | .Layer {
-        inner = seen
+        inner = if dressed { r.intersect(clip) } else { seen }
         out.cmds.push(.Clip { rect: inner })
     }
     let child = t.nodes[i].first
@@ -196,7 +212,7 @@ priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, o
 
 /// `parts` keeps what only a field needs out of other apps, however much code surrounds it.
 priv fn paint_text(n: Node, fonts: Fonts, over: Overlay, sel: Option<Selection>, r: Rect, clip: Rect, mut out: DisplayList, parts: Parts) {
-    let face = fonts.pick(n.font.bold)
+    let face = fonts.pick(n.font)
     let size = n.font.size
     let step = row_height(n, face)
     let x = r.x + n.style.pad.l
@@ -236,7 +252,7 @@ priv fn paint_text(n: Node, fonts: Fonts, over: Overlay, sel: Option<Selection>,
             if parts.texts && sel is .Some(s) { paint_marks(n, fonts, s, l.from, l.to, x, top, over.alpha, mut out) }
             paint_line(n, fonts, l.from, l.to, x, base + row * step, view, n.font.color.dim(over.alpha), mut out)
             if n.more > 0.0 && at + 1 == n.lines.len() {
-                push_text(mut out, MORE, if l.back { x - n.more } else { x + l.w - n.more }, base + row * step, n.font, n.font.color.dim(over.alpha))
+                push_text(mut out, fonts, MORE, if l.back { x - n.more } else { x + l.w - n.more }, base + row * step, n.font, n.font.color.dim(over.alpha))
             }
         }
         row += 1.0
@@ -253,13 +269,13 @@ priv fn paint_text(n: Node, fonts: Fonts, over: Overlay, sel: Option<Selection>,
 
 /// Draws the bytes `from..to` of the text of `n`, or of its hint while it is empty.
 priv fn paint_line(n: Node, fonts: Fonts, from: u64, to: u64, x: f32, y: f32, view: Rect, color: Color, mut out: DisplayList) {
-    if n.runs.is_empty() { push_text(mut out, n.shown()[from..to], x, y, n.font, color) } else { paint_runs(n, fonts, from, to, x, y, view, color, mut out) }
+    if n.runs.is_empty() { push_text(mut out, fonts, n.shown()[from..to], x, y, n.font, color) } else { paint_runs(n, fonts, from, to, x, y, view, color, mut out) }
 }
 
 /// Where the hint of an empty field starts.
 priv fn hint_start(n: Node, fonts: Fonts, x: f32) -> f32 {
     if !n.back && !reads_back(n, 0) { return x }
-    let w = if n.runs.is_empty() { fonts.pick(n.font.bold).width(n.hint, n.font.size) } else { 0.0 }
+    let w = if n.runs.is_empty() { fonts.pick(n.font).width(n.hint, n.font.size, n.font.spacing) } else { 0.0 }
     for r in n.runs { w += r.w }
     x + std.f32.max(0.0, n.size.w - n.style.pad.l - n.style.pad.r - w)
 }
@@ -269,8 +285,9 @@ fn DisplayList.fill(mut l: DisplayList, rect: Rect, color: Color, radius: f32) {
     l.cmds.push(.Fill { rect, color, radius, border: 0.0, border_color: CLEAR })
 }
 
-priv fn push_text(mut out: DisplayList, text: str, x: f32, y: f32, font: TextStyle, color: Color) {
+priv fn push_text(mut out: DisplayList, fonts: Fonts, text: str, x: f32, y: f32, font: TextStyle, color: Color) {
     if text.is_empty() { return }
-    out.cmds.push(.Text { x, y, size: font.sign_size(), color, bold: font.bold, at: out.text.len(), len: text.len() })
+    let face = fonts.face(font)
+    out.cmds.push(.Text { x, y, size: font.sign_size(fonts.faces[face]), color, face: face.to_u32(), gap: font.spacing, at: out.text.len(), len: text.len() })
     out.text.push(text)
 }

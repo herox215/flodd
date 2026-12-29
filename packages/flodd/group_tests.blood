@@ -1,0 +1,143 @@
+namespace flodd
+
+const HALF_TONE: Color = Color { r: 200, g: 40, b: 120 }
+
+/// Stripes, and glass over their middle that moves with `s`.
+priv fn stripes_and_glass(s: u32, mut ui: Ui<u32>) {
+    ui.stack(PAGE_LOOK) { mut ui =>
+        ui.row(PAGE_LOOK) { mut ui => for i in 0..10u32 { ui.box(Style { w: .Px(10.0), h: .Fill, bg: if i % 2 == s % 2 { Color { } } else { Color { r: 255, g: 255, b: 255 } } }) } }
+        ui.stack(Style { pad: Insets { l: 30.0, t: 30.0 } }) { mut ui =>
+            ui.box(Style { w: .Px(40.0), h: .Px(40.0) })
+            ui.look(Look { }.frosted(12.0))
+        }
+    }
+}
+
+test "glass blurs what is behind it and nothing else" {
+    provide { std.sys.Host } {
+        let px = shot(page_of(stripes_and_glass, 0)?)
+        for x in 0..100u64 {
+            let (above, within) = (px[20 * 100 + x] & 255, px[50 * 100 + x] & 255)
+            assert above == if x / 10 % 2 == 0 { 0 } else { 255 }
+            if x >= 30 && x < 70 { assert within > 90 && within < 165 } else { assert within == above }
+        }
+    }
+}
+
+test "glass is the same when a host draws the window in stripes" {
+    provide { std.sys.Host } {
+        let app = page_of(stripes_and_glass, 0)?
+        let whole = shot(app)
+        let c = flodd.raster.Canvas.new(100.0, 100.0, 1.0)
+        app.list.damage = Rect { w: 100.0, h: 100.0 }
+        for top in [0u32, 16, 32, 48, 64, 80, 96] {
+            let px: Vec<u32> = Vec.filled(1600, 0)
+            c.rows(app.list, app.fonts, mut px, top)
+            for i in 0..std.num.min(1600, (100 - top.to_u64()) * 100) { assert px[i] == whole[top.to_u64() * 100 + i] }
+        }
+    }
+}
+
+priv fn dot_and_glass(s: u32, mut ui: Ui<u32>) {
+    ui.stack(PAGE_LOOK) { mut ui =>
+        ui.stack(Style { pad: Insets { l: 24.0, t: 48.0 } }) { mut ui => ui.box(Style { w: .Px(4.0), h: .Px(4.0), bg: Color { r: s.to_u8() } }) }
+        ui.stack(Style { pad: Insets { l: 30.0, t: 30.0 } }) { mut ui =>
+            ui.box(Style { w: .Px(40.0), h: .Px(40.0) })
+            ui.look(Look { }.frosted(12.0))
+        }
+    }
+}
+
+test "glass is drawn again when something near it changes, but not for what is far away" {
+    provide { std.sys.Host } {
+        let app = page_of(dot_and_glass, 0)?
+        let c = flodd.raster.Canvas.new(100.0, 100.0, 1.0)
+        let px: Vec<u32> = Vec.filled(c.pixels(), 0)
+        let _ = c.draw(app.list, app.fonts, mut px)
+        app.send(255, dress_on)
+        let f = app.frame(16.0, dot_and_glass, dress_on)
+        assert f.damage.x + f.damage.w >= 70.0
+        let _ = c.draw(app.list, app.fonts, mut px)
+        assert px == shot(app)
+        app.list.damage = Rect { w: 2.0, h: 2.0 }
+        app.list.widen(Size { w: 100.0, h: 100.0 })
+        assert app.list.damage == Rect { w: 2.0, h: 2.0 }
+    }
+}
+
+test "a large blur works on a smaller copy, which does not move with the glass" {
+    let window = Box2 { x0: 0, y0: 0, x1: 1000, y1: 1000 }
+    let b = behind(Box2 { x0: 301, y0: 300, x1: 500, y1: 400 }, 20.0, window)
+    assert b.halves == 4 && b.sigma > 1.0 && b.sigma < 2.0 && b.area.x0 % 16 == 0 && b.area.y0 % 16 == 0
+    assert b.area.x0 <= 241 && b.area.x1 >= 560
+    assert behind(Box2 { x0: 1, y0: 1, x1: 9, y1: 9 }, 0.0, window) == Behind { area: Box2 { x0: 1, y0: 1, x1: 9, y1: 9 } }
+}
+
+test "a blur keeps a flat colour as it is" {
+    let b = behind(Box2 { x0: 0, y0: 0, x1: 33, y1: 21 }, 9.0, Box2 { x0: 0, y0: 0, x1: 33, y1: 21 })
+    let done = b.blur(Vec.filled(33 * 21, 0xff3c7801))
+    assert (done.w, done.h) == b.size() && done.px.all { p => p == 0xff3c7801 }
+}
+
+test "ways to mix give the numbers of the CSS standard" {
+    let (under, ink) = (0xff3366ccu32, 0xffcc9933u32)
+    // From red to blue, 204 102 51 below 51 153 204.
+    for (how, want) in [(Blend.Multiply, 0xff293d29u32), (.Screen, 0xffd6c2d6), (.Darken, 0xff336633), (.Lighten, 0xffcc99cc), (.Difference, 0xff993399), (.Plus, 0xffffffff), (.Exclusion, 0xffad85ad)] {
+        let got = mingled(how, under, ink)
+        for c in 0..4u32 { assert (((got >> (c * 8)) & 255).to_i32() - ((want >> (c * 8)) & 255).to_i32()).abs() <= 1 }
+    }
+    // What has the light of the one has the colours of the other.
+    assert mingled(.Luminosity, 0xff808080, 0xff808080) == 0xff808080
+    assert mingled(.Color, 0xff808080, 0xff404040) == 0xff808080
+    assert mingled(.Multiply, 0xffffffff, 0x80402010) == 0x80402010 && mingled(.Screen, 0xff123456, 0) == 0
+}
+
+priv fn cut_out(s: u32, mut ui: Ui<u32>) {
+    let half: Cutout = .Path { d: "M0 0L10 0L0 10Z", w: 10.0, h: 10.0 }
+    let to: Cutout = if s == 0 { .Oval } else if s == 1 { move half } else { .Corners(Corners { tl: 20.0 }) }
+    ui.stack(PAGE_LOOK) { mut ui =>
+        ui.clip(move to, Style { w: .Px(80.0), h: .Px(40.0), bg: HALF_TONE }) { mut ui => ui.box(Style { w: .Fill, h: .Fill, bg: Color { a: 0 } }) }
+    }
+}
+
+test "only what lies within the shape stays, and a new shape is seen at once" {
+    provide { std.sys.Host } {
+        let white: u32 = 0xffffffff
+        let app = page_of(cut_out, 0)?
+        let oval = shot(app)
+        assert oval[1 * 100 + 1] == white && oval[38 * 100 + 78] == white && oval[20 * 100 + 40] != white && oval[20 * 100 + 1] != white
+        app.send(1, dress_on)
+        assert app.frame(16.0, cut_out, dress_on).changed
+        let half = shot(app)
+        assert half[1 * 100 + 1] != white && half[38 * 100 + 78] == white && half[10 * 100 + 40] != white && half[30 * 100 + 40] == white
+        app.send(2, dress_on)
+        let _ = app.frame(32.0, cut_out, dress_on)
+        let corner = shot(app)
+        assert corner[1 * 100 + 1] == white && corner[38 * 100 + 78] != white && corner[38 * 100 + 1] != white
+    }
+}
+
+priv fn multiplied(_s: u32, mut ui: Ui<u32>) {
+    ui.stack(PAGE_LOOK) { mut ui =>
+        ui.box(Style { w: .Px(50.0), h: .Fill, bg: Color { r: 128, g: 128, b: 128 } })
+        ui.blend(.Multiply, Style { w: .Fill, h: .Px(50.0) }) { mut ui => ui.box(Style { w: .Fill, h: .Fill, bg: Color { r: 128, g: 255 } }) }
+    }
+}
+
+test "a mixed layer reaches a graphics chip with a copy of what is behind it" {
+    provide { std.sys.Host } {
+        let app = page_of(multiplied, 0)?
+        let px = shot(app)
+        assert px[10 * 100 + 10] == 0xff008040 && px[10 * 100 + 90] == 0xff00ff80 && px[90 * 100 + 10] == 0xff808080
+        let c = flodd.raster.Canvas.new(100.0, 100.0, 1.0)
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(400, 0)
+        let atlas: Vec<u8> = Vec.filled(4096, 0)
+        render_leaves(mut c, mut app.list, app.fonts, Parts { })
+        let _ = b.build(app.list, app.fonts, Box2 { x0: 0, y0: 0, x1: 100, y1: 100 }, 1.0, mut boxes, mut atlas, 64, true)
+        let steps: Vec<u32> = Vec.filled(40, 9)
+        let n = b.steps(mut steps)
+        assert n >= 8 && steps[n - 8] == flodd.gpu.BEHIND && steps[n - 4] == flodd.gpu.LOOK
+        assert steps[n - 7..n - 4] == [0, 50 << 16 | 100, 0]
+    }
+}

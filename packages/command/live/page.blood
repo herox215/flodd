@@ -4,6 +4,8 @@ namespace command.live
 
 priv const PORT: u16 = 8123
 priv const BEAT: u64 = 15000
+/// So many pages hear of changes. Each keeps a connection, and a browser has six for all its tabs, which the app needs too.
+priv const PAGES: u64 = 3
 
 pub struct Page {
     http: Http
@@ -11,7 +13,7 @@ pub struct Page {
     version: u64 = 0
     /// What a page hears when it opens.
     news: str = "{\"version\": 0}"
-    /// The page that was opened last is at the end.
+    /// The page that was opened last is at the end, and those that nobody saw when they asked are at the start.
     priv listeners: Vec<u64> = []
     /// What an answer has to know, so that no other page can give one.
     priv key: str = ""
@@ -70,10 +72,12 @@ priv fn Page.answer(mut p: Page, r: Request) needs { std.sys.Fs, std.sys.Net } f
         p.http.answer(r.from, "200 OK", "text/plain", b"")
     } else if r.method != "GET" { p.http.missing(r.from) } else if path == "/" {
         p.http.answer(r.from, "200 OK", "text/html; charset=utf-8", std.sys.Fs.read("platform/dev/dev.html")?)
-    } else if path == "/news" {
+    } else if path == "/changes" {
         p.http.stream(r.from)
         p.http.say(r.from, "data: ${p.news}\n\n")
-        p.listeners.push(r.from)
+        if r.query == "hidden" { let _ = try p.listeners.insert(0, r.from) } else { p.listeners.push(r.from) }
+        // The others ask again when somebody looks at them.
+        if p.listeners.len() > PAGES { if p.listeners.try_remove(0) is .Some(id) { p.http.finish(id, "data: {\"rest\": true}\n\n") } }
     } else if path.starts_with("/app/") { p.app(r.from, path[5..path.len()].clone(), false) } else if path.starts_with("/test/") {
         // The app with a storage for tests, see dev.html.
         p.app(r.from, path[6..path.len()].clone(), true)

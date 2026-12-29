@@ -49,17 +49,10 @@ fn contrast(one: Rgb, other: Rgb) -> f64 {
     (std.f64.max(a, b) + 0.05) / (std.f64.min(a, b) + 0.05)
 }
 
-/// The colour behind the middle of a text, or nothing when that is a picture or a drawing.
+/// The colour behind the middle of a text, or nothing when that is a picture or a drawing. The app knows it, with its gradients.
 fn background(all: Vec<Box>, at: u64) -> Option<Rgb> {
-    let own = all[at].clip.clone()
-    let (x, y) = (own[0] + own[2] / 2.0, own[1] + own[3] / 2.0)
-    let rgb: Option<Rgb> = .None
-    for i in 0..at + 1 {
-        let b = all[i]
-        if !(b.clip[0] <= x && x < b.clip[0] + b.clip[2] && b.clip[1] <= y && y < b.clip[1] + b.clip[3]) { continue }
-        if b.kind == "Image" { rgb = .None } else if b.seen.bg & 255 == 255 || (b.seen.bg & 255 != 0 && rgb is .Some(_)) { rgb = .Some(over(b.seen.bg, rgb ?? Rgb { r: 0, g: 0, b: 0 })) }
-    }
-    rgb
+    let c = all[at].seen.ground
+    if c == 0 { .None } else { .Some(over(c, Rgb { r: 0, g: 0, b: 0 })) }
 }
 
 priv fn is_space(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }

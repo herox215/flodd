@@ -24,7 +24,7 @@ test "lines lie under and through their letters only" {
             if c is .Fill { rect, color, .. } { bars += 1; if color.r == 255 { red = rect } }
         }
         assert bars == 1
-        let face = app.fonts.regular
+        let face = app.fonts.faces[0]
         assert (red.x - face.width("one ", 20.0)).abs() < 0.5 && (red.w - face.width("two", 20.0)).abs() < 0.5
         app.send(1, stroke_on)
         let _ = app.frame(16.0, stroke_view, stroke_on)
@@ -41,7 +41,7 @@ test "lines lie under and through their letters only" {
 
 test "slanted letters lean to the right" {
     provide { std.sys.Host } {
-        let face = test_fonts()?.regular
+        let face = test_fonts()?.faces[0]
         let pen = flodd.coverage.Rasterizer.new()
         let a = pen.shape(face, face.glyph('I'), 40.0, 0)
         let b = pen.shape(face, face.glyph('I'), -40.0, 0)

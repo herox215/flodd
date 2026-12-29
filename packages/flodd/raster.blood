@@ -19,10 +19,10 @@ pub struct Canvas {
     /// The colour under everything.
     paper: u32 = 0xffffffff
     /// The row that `px` begins with.
-    priv top: i32 = 0
+    top: i32 = 0
     priv glyphs: flodd.Table<Mask> = flodd.Table.new()
     priv masks: Vec<u8> = []
-    priv pen: flodd.coverage.Rasterizer = flodd.coverage.Rasterizer.new()
+    pen: flodd.coverage.Rasterizer = flodd.coverage.Rasterizer.new()
     /// Finished pictures of spaces, each kept until something in it changes.
     stills: Vec<flodd.shelf.Shown> = []
     /// Draw again after filling it.
@@ -41,7 +41,7 @@ pub fn Canvas.draw(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, m
     let area = c.outer(list.damage)
     if area.is_empty() { return (0, 0, 0, 0) }
     let answer = (area.x0.to_u32(), area.y0.to_u32(), (area.x1 - area.x0).to_u32(), (area.y1 - area.y0).to_u32())
-    if px.len() >= c.pixels() { c.shelf.frame += 1; c.top = 0; c.pass(list, fonts, mut px, area, parts) }
+    if px.len() >= c.pixels() { c.shelf.frame += 1; c.top = 0; c.pass(list, fonts, mut px, area, parts, std.u64.MAX) }
     answer
 }
 
@@ -53,11 +53,11 @@ pub fn Canvas.rows(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, m
     if area.is_empty() { return }
     if area.y0 == all.y0 { c.shelf.frame += 1 }
     c.top = top.to_i32()
-    c.pass(list, fonts, mut px, area, parts)
+    c.pass(list, fonts, mut px, area, parts, std.u64.MAX)
 }
 
-/// Draws what `area` shows.
-priv fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, mut px: [u32], area: flodd.Box2, parts: flodd.Parts) {
+/// Draws what `area` shows, up to the layer `until` of a look.
+fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, mut px: [u32], area: flodd.Box2, parts: flodd.Parts, until: u64) {
     if !c.opaque_first(list, area) { fill_solid(c, mut px, area, c.paper) }
     let clip = area
     for cmd in list.cmds {
@@ -76,8 +76,8 @@ priv fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, 
                 let b = rect.snap(c.scale)
                 grain(c, mut px, b, b.cut(clip), b.fit_radius(radius * c.scale), color, flooded)
             }
-            .Text { x, y, size, color, bold, at, len } =>
-                text(mut c, mut px, clip, list.text[at..at + len], fonts.pick(bold), bold, x, y, size, color, parts)
+            .Text { x, y, size, color, face, gap, at, len } =>
+                text(mut c, mut px, clip, list.text[at..at + len], fonts.faces[face.to_u64()], face, x, y, size, gap, color, parts)
             .Icon { x, y, size, color, unit, key, at, len, fade } => {
                 assert parts.icons
                 let m = c.icon_mask(list.text[at..at + len], unit, key, size * c.scale)
@@ -88,6 +88,10 @@ priv fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, 
                 if !parts.drawing || fade.is_none() { stamp(c, mut px, clip, c.masks, m, left, top, color); continue }
                 let v = flodd.Box2 { x0: left, y0: top, x1: left + m.shape.w.to_i32(), y1: top + m.shape.h.to_i32() }.cut(clip)
                 flodd.lay_fade(c, mut px, v, c.masks[m.at..], m.shape.w.to_i32(), left, top, color, fade.scaled(c.scale), x, y)
+            }
+            .Look { rect, at, k, alpha } => {
+                if parts.behind && at == until { return }
+                if parts.looks { flodd.lay_look(mut c, mut px, clip, list, fonts, at, rect, k, alpha, parts) }
             }
             .Leaf { id, m, alpha } => {
                 if parts.turn { flodd.lay_leaf(c, mut px, clip, list, id, m, alpha) }
@@ -118,7 +122,7 @@ priv fn Canvas.opaque_first(c: Canvas, list: flodd.DisplayList, area: flodd.Box2
             .Clip { rect } => if c.outer(rect).cut(area) != area { return false }
             .Fill { rect, color, radius } =>
                 return color.a == 255 && radius == 0.0 && rect.snap(c.scale).cut(area) == area
-            .Text { } | .Word { } | .Icon { } | .Picture { } | .Grain { } | .Leaf { } | .Space { } => return false
+            .Text { } | .Word { } | .Icon { } | .Picture { } | .Grain { } | .Leaf { } | .Space { } | .Look { } => return false
         }
     }
     false
@@ -290,7 +294,7 @@ priv fn ring_cover(row: Row, open: Row, hole: flodd.Box2, x: i32) -> f32 {
     std.f32.max(0.0, row.cover(x) - if x >= hole.x0 && x < hole.x1 { open.cover(x) } else { 0.0 })
 }
 
-priv fn text(mut c: Canvas, mut px: [u32], clip: flodd.Box2, run: str, face: flodd.Font, bold: bool, x: f32, y: f32, size: f32, color: flodd.Color, parts: flodd.Parts) {
+priv fn text(mut c: Canvas, mut px: [u32], clip: flodd.Box2, run: str, face: flodd.Font, number: u32, x: f32, y: f32, size: f32, gap: f32, color: flodd.Color, parts: flodd.Parts) {
     let px_size = size * c.scale
     let pen = x * c.scale
     let base = std.f32.round(y * c.scale).to_i32()
@@ -300,9 +304,9 @@ priv fn text(mut c: Canvas, mut px: [u32], clip: flodd.Box2, run: str, face: flo
         pen += face.kern(before, ch) * parts.size(px_size)
         before = ch
         let (column, quarter) = flodd.coverage.quarters(pen)
-        let m = c.mask(face, bold, g, px_size, quarter, parts)
+        let m = c.mask(face, number, g, px_size, quarter, parts)
         stamp(c, mut px, clip, c.masks, m, column + m.shape.dx, base + m.shape.dy, color)
-        pen += face.advance(g) * parts.size(px_size)
+        pen += face.advance(g) * parts.size(px_size) + gap * c.scale
     }
 }
 
@@ -351,8 +355,8 @@ priv fn over(dst: u32, rgba: [u8], a: u32) -> u32 {
 }
 
 /// The coverage of a glyph at `quarter` quarter-pixels right of the pen, cached.
-priv fn Canvas.mask(mut c: Canvas, face: flodd.Font, bold: bool, glyph: u32, size: f32, quarter: u32, parts: flodd.Parts) -> Mask {
-    let key = flodd.coverage.key(bold, glyph, size, quarter)
+priv fn Canvas.mask(mut c: Canvas, face: flodd.Font, number: u32, glyph: u32, size: f32, quarter: u32, parts: flodd.Parts) -> Mask {
+    let key = flodd.coverage.key(number, glyph, size, quarter)
     if c.glyphs.get(key) is .Some(m) { return m.to_owned() }
     let shape = c.pen.shape(face, glyph, size, quarter, parts)
     c.keep(key, shape)

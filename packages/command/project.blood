@@ -27,6 +27,9 @@ pub struct Project {
     window: Window = Window { }
     /// Languages such as `en` and `de`, whose letters the fonts of the app have. Without any they have those of Europe, and are 8 KB larger.
     letters: Vec<str> = []
+    /// Files of the fonts that the app writes with, such as `assets/Inter-Regular.ttf`. The family of the first one is that of all texts
+    /// that name no other. Without any it is Work Sans.
+    fonts: Vec<str> = []
 }
 
 /// The project in `dir` or in a folder above it, and where that is.

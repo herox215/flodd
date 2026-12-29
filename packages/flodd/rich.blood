@@ -119,7 +119,7 @@ fn find_spots(mut n: Node, fonts: Fonts, row_h: f32) -> bool {
         let to = n.spans[i].to
         if n.spans[i].link is .Some(_) {
             // Just below the baseline.
-            let line = n.up + std.f32.round(fonts.regular.ascent * n.font.size + n.spans[i].font.size * 0.14)
+            let line = n.up + std.f32.round(fonts.pick(n.font).ascent * n.font.size + n.spans[i].font.size * 0.14)
             for row in 0..n.lines.len() {
                 let l = n.lines[row]
                 for b in bands(n, fonts, l.from, l.to, std.num.max(from, l.from), std.num.min(to, l.to)) {

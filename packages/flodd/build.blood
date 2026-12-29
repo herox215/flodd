@@ -483,6 +483,6 @@ priv fn set_text(mut t: Tree, n: u32, text: str, asked: TextStyle) {
     if old != font {
         t.nodes[i].font = font
         t.nodes[i].repaint = true
-        if old.size != font.size || old.bold != font.bold || old.wrap != font.wrap || old.lines != font.lines || old.lead != font.lead { mark(mut t, n) }
+        if !old.same_room(font) { mark(mut t, n) }
     }
 }

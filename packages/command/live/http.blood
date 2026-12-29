@@ -2,7 +2,7 @@
 /// when it likes. Each connection has one request.
 namespace command.live
 
-pub struct Request { from: u64, method: str, path: str, key: str = "", body: Vec<u8> = [] }
+pub struct Request { from: u64, method: str, path: str, query: str = "", key: str = "", body: Vec<u8> = [] }
 
 priv struct Line { id: u64, fd: i32, got: std.bytes.Bytes, send: std.bytes.Bytes, sent: u64 = 0, asked: bool = false, stays: bool = false, over: bool = false }
 
@@ -127,7 +127,8 @@ priv fn Line.request(l: Line) -> Option<Request> {
         match line[0..colon].clone().lower() { "content-length" => size = value.parse_u64() ?? 0, "x-key" => key = value, _ => { } }
     }
     if all.len() < end + 4 + size { return .None }
-    .Some(Request { from: l.id, method: words[0].clone(), path: words[1].split("?")[0].clone(), key, body: all[end + 4..end + 4 + size].to_vec() })
+    let asked = words[1].split("?")
+    .Some(Request { from: l.id, method: words[0].clone(), path: asked[0].clone(), query: if asked.len() > 1 { asked[1].clone() } else { "" }, key, body: all[end + 4..end + 4 + size].to_vec() })
 }
 
 /// Sends an answer, after which the connection ends.
@@ -150,6 +151,12 @@ fn Http.stream(mut h: Http, id: u64) needs { std.sys.Net } {
 
 fn Http.say(mut h: Http, id: u64, text: str) needs { std.sys.Net } {
     for i in 0..h.lines.len() { if h.lines[i].id == id { h.lines[i].send.push_str(text); h.lines[i].flush() } }
+}
+
+/// Says the last words of an answer that `stream` began.
+fn Http.finish(mut h: Http, id: u64, text: str) needs { std.sys.Net } {
+    for i in 0..h.lines.len() { if h.lines[i].id == id { h.lines[i].stays = false } }
+    h.say(id, text)
 }
 
 /// Whether somebody still listens there.

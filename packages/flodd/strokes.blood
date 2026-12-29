@@ -1,9 +1,11 @@
 /// Slanted letters, and lines under or through a text.
 namespace flodd
 
-const SLANTED: u8 = 1
-const UNDER: u8 = 2
-const THROUGH: u8 = 4
+const UNDER: u32 = 1
+const THROUGH: u32 = 2
+/// More than any weight, and less than the sign of a family, see [[Font.fit]].
+const SLANTED: u32 = 1024
+const FAMILY: u32 = 2048
 
 /// Slants the letters: `font.italic()`. Letters that only the system has stay upright.
 pub fn TextStyle.italic(font: TextStyle) -> TextStyle { needs_strokes(font, SLANTED) }
@@ -15,15 +17,15 @@ pub fn TextStyle.underlined(font: TextStyle) -> TextStyle { needs_strokes(font, 
 pub fn TextStyle.crossed(font: TextStyle) -> TextStyle { needs_strokes(font, THROUGH) }
 
 @inline(never)
-priv fn needs_strokes(font: TextStyle, line: u8) -> TextStyle { TextStyle { look: font.look | line, ..font } }
+priv fn needs_strokes(font: TextStyle, line: u32) -> TextStyle { TextStyle { look: font.look | line, ..font } }
 
-/// The size as the painter hands it on, which is negative for slanted letters.
-fn TextStyle.sign_size(font: TextStyle) -> f32 { if font.look & SLANTED != 0 { -font.size } else { font.size } }
+/// The size as the painter hands it on, which is negative for letters to slant. A face for slanted text is drawn as it is.
+fn TextStyle.sign_size(font: TextStyle, face: Font) -> f32 { if font.look & SLANTED != 0 && face.fit & SLANTED == 0 { -font.size } else { font.size } }
 
 /// Draws the lines at a text whose upper left corner is at `x`, `y`.
 fn paint_strokes(n: Node, fonts: Fonts, x: f32, y: f32, clip: Rect, alpha: f32, mut out: DisplayList) {
     let from: u64 = 0
-    let face = fonts.pick(n.font.bold)
+    let face = fonts.pick(n.font)
     let step = row_height(n, face)
     for i in 0..std.num.max(n.spans.len(), 1) {
         let (font, to) = if n.spans.is_empty() { (n.font, n.text.len()) } else { (n.spans[i].font, n.spans[i].to) }

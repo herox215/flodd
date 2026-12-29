@@ -54,53 +54,58 @@ priv fn one(yes: bool) -> u64 { if yes { 1 } else { 0 } }
 priv fn sign_of(v: i32) -> u64 { if v < 0 { 0 } else if v == 0 { 1 } else { 2 } }
 priv fn size_of(v: i32) -> u64 { if v == 0 { 0 } else { std.num.min(5, 33 - v.abs().to_u32().leading_zeros().to_u64()) } }
 
-/// Reads both faces.
+/// Reads all faces.
 pub fn Fonts.unpack(data: [u8]) -> Fonts fails { BadFont } {
     let line: u64 = 0
     while line < data.len() && data[line] != 10 { line += 1 }
     // The checksum begins with the version of the format, so it refuses other files and damaged ones.
-    let sum: u64 = 1
+    let sum: u64 = 2
     for i in line + 5..std.num.max(data.len(), line + 5) { sum = (sum * 31 + data[i].to_u64()) & 0xffffffff }
     let u = Unpacker { from: data.to_vec(), at: line + 1, likely: Vec.filled(PLACES, 32768 << 5) }
     for _ in 0..4u64 { u.more() }
     if u.code.to_u64() != sum { fail BadFont { why: "this is no file of `flodd tool font`, or a damaged one" } }
     for _ in 0..4u64 { u.more() }
+    let faces: Vec<Font> = []
+    for _ in 0..u.count(0) { u.family(mut faces) }
+    Fonts { faces }
+}
+
+/// The faces of a family that have the same letters.
+@inline(never)
+priv fn Unpacker.family(mut u: Unpacker, mut faces: Vec<Font>) {
+    let family = u.count(0) << 10
+    family = (family | u.count(0)) * FAMILY
     let count = u.count(0).to_u64()
+    let many = u.count(0)
     let letters = Letters { outlines: u.count(0).to_u64() }
-    let regular = u.sizes()
-    let bold = u.sizes()
     u.characters(mut letters)
-    u.glyphs(count, letters.outlines, mut regular, Font { units: 0.0, ascent: 0.0, descent: 0.0, letters: Letters { } }, false)
-    u.glyphs(count, letters.outlines, mut bold, regular, true)
-    letters.left = u.classes(count, letters.outlines, regular)
-    letters.right = u.classes(count, letters.outlines, regular)
-    let rows = most(letters.left) + 1
-    let columns = most(letters.right) + 1
-    let thin = u.distances(rows, columns, [], false)
-    let wide = u.distances(rows, columns, thin, true)
-    regular.finish(letters.clone(), columns, thin)
-    bold.finish(move letters, columns, wide)
-    Fonts { regular, bold }
+    let columns: u64 = 0
+    let kerning: Vec<i32> = []
+    let nothing = Font { }
+    for i in 0..many {
+        let f = Font { fit: family + u.count(0), units: u.count(0).to_f32() }
+        f.ascent = u.count(0).to_f32() / f.units
+        f.descent = u.count(0).to_f32() / f.units
+        u.glyphs(count, letters.outlines, mut f, if i > 0 { faces[faces.len() - 1] } else { nothing }, i > 0)
+        if i == 0 {
+            letters.left = u.classes(count, letters.outlines, f)
+            letters.right = u.classes(count, letters.outlines, f)
+            columns = most(letters.right) + 1
+        }
+        kerning = u.distances(most(letters.left) + 1, columns, kerning, i > 0)
+        f.columns = columns
+        // From font units to em.
+        for v in kerning { f.kerning.push(v.to_f32() / f.units) }
+        for at in 0..f.advances.len() { f.advances[at] = f.advances[at] / f.units }
+        f.letters = letters.clone()
+        faces.push(move f)
+    }
 }
 
 priv fn most(of: [u32]) -> u64 {
     let most: u32 = 0
     for v in of { most = std.num.max(most, v) }
     most.to_u64()
-}
-
-/// From font units to em.
-priv fn Font.finish(mut f: Font, move letters: Letters, columns: u64, kerning: [i32]) {
-    f.letters = move letters
-    f.columns = columns
-    for v in kerning { f.kerning.push(v.to_f32() / f.units) }
-    for i in 0..f.advances.len() { f.advances[i] = f.advances[i] / f.units }
-}
-
-priv fn Unpacker.sizes(mut u: Unpacker) -> Font {
-    let units = u.count(0).to_f32()
-    let ascent = u.count(0).to_f32() / units
-    Font { units, ascent, descent: u.count(0).to_f32() / units, letters: Letters { } }
 }
 
 /// The next character mostly has the next outline or the next glyph with parts.
@@ -120,14 +125,17 @@ priv fn Unpacker.characters(mut u: Unpacker, mut l: Letters) {
     for c in 0..LATIN { l.latin.push(l.find(c.to_u32())) }
 }
 
-/// The bold face is written as the way from the regular one, `thin`.
+/// The advance of a finished face in font units again.
+priv fn Font.wide(f: Font, glyph: u64) -> f32 { std.f32.round(f.advances[glyph] * f.units) }
+
+/// A `bold` face is written as the way from the one before it, `thin`.
 priv fn Unpacker.glyphs(mut u: Unpacker, count: u64, outlines: u64, mut f: Font, thin: Font, bold: bool) {
     let before: f32 = 0.0
     let face = one(bold)
     for at in 0..outlines {
         f.starts.push(f.knots.len())
         before += u.number(13 + face, 0, 0).to_f32()
-        f.advances.push(if bold { before + thin.advances[at] } else { before })
+        f.advances.push(if bold { before + thin.wide(at) } else { before })
         if bold && u.bit(3) { u.bolder(mut f, thin, thin.starts[at], thin.starts[at + 1]) } else { u.outline(mut f.knots) }
     }
     f.starts.push(f.knots.len())
@@ -142,7 +150,7 @@ priv fn Unpacker.glyphs(mut u: Unpacker, count: u64, outlines: u64, mut f: Font,
             f.parts.push(p)
         }
         let first = f.parts[f.starts[at + 1]].glyph
-        let guess = f.advances[first] + (if bold { thin.advances[at] - thin.advances[first] } else { 0.0 })
+        let guess = f.advances[first] + (if bold { thin.wide(at) - thin.wide(first) } else { 0.0 })
         f.advances.push(guess + u.number(11 + face, 0, 0).to_f32())
     }
     f.starts.push(f.parts.len())
@@ -224,7 +232,7 @@ priv fn Unpacker.classes(mut u: Unpacker, count: u64, outlines: u64, f: Font) ->
     out
 }
 
-/// Mostly the distance of a class beside this one, or in the bold face the one of the regular face, `thin`.
+/// Mostly the distance of a class beside this one, or in a `bold` face the one of the face before it, `thin`.
 priv fn Unpacker.distances(mut u: Unpacker, rows: u64, columns: u64, thin: [i32], bold: bool) -> Vec<i32> {
     let out: Vec<i32> = Vec.filled(rows * columns, 0)
     for at in columns..rows * columns {

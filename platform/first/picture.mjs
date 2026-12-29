@@ -15,6 +15,8 @@ const USUAL = [360, 375, 384, 390, 393, 402, 412, 414, 428, 430, 440, 744, 768, 
 let app, seen, twofold // whether the picture also serves in the dark
 let fixed // the shapes that are the same in windows of different widths
 let charts // whether drawings made for one width, such as charts, are in the picture
+// A colour in the CSS of a look, see look_css.blood.
+const COLOR = /<[^>]*>/g
 // The commands of the first frame in a window of that size. `key` is what stays the same in every window.
 function picture(w, h) {
   const name = `${w} ${h}`
@@ -39,7 +41,7 @@ function draw(w, h) {
   const night = app.commands()
   app.shade(false)
   // Only colours may differ in the dark. An app that shows something else there gets no picture for it.
-  const bare = line => { const p = line.split(" "); if (p[0] !== "C") p.fill("", p[0] === "F" ? 5 : 4, p[0] === "F" ? 9 : 8).fill("", p[0] === "F" ? 11 : 8, p[0] === "F" ? 15 : 8); return p.join(" ") }
+  const bare = line => { const p = line.split(" "); if (p[0] === "L") return line.replace(COLOR, ""); if (p[0] !== "C") p.fill("", p[0] === "F" ? 5 : 4, p[0] === "F" ? 9 : 8).fill("", p[0] === "F" ? 11 : 8, p[0] === "F" ? 15 : 8); return p.join(" ") }
   if (lines.length !== night.length || lines.some((l, i) => bare(l) !== bare(night[i]))) twofold = false
   for (const [i, line] of lines.entries()) {
     const [kind, ...p] = line.split(" "), n = p.map(Number)
@@ -50,7 +52,8 @@ function draw(w, h) {
     if (kind === "F" && n[2] > 0 && n[3] > 0 && (n[7] || (n[9] && n[13]))) {
       items.push({ kind, place: n.slice(0, 4), clip, key: `F ${p.slice(4, 8)} ${p[8] > 0} ${p.slice(9)}`, look: n.slice(4), radius: n[8], dark: dark(5) })
     }
-    if (kind === "T") items.push({ kind, place: [n[0], n[1]], clip, key: line.replace(/^T \S+ \S+/, "T"), look: n.slice(2, 8), text: p.slice(8).join(" "), dark: dark(4) })
+    if (kind === "L" && n[2] > 0 && n[3] > 0) items.push({ kind, place: n.slice(0, 4), clip, key: `L ${p.slice(4)}`, look: p.slice(4).join(" "), dark: (night[i] ?? line).match(COLOR) })
+    if (kind === "T") items.push({ kind, place: [n[0], n[1]], clip, key: line.replace(/^T \S+ \S+/, "T"), look: n.slice(2, 9), text: p.slice(9).join(" "), dark: dark(4) })
     if (kind === "I" && drawn(n) && !fixed.has(shape(line))) {
       // Its corners have a place each, so they follow the width as all else does. One line runs through all outlines.
       const path = p.slice(8).join(" "), corners = path.match(/-?[\d.]+/g).map((v, k) => n[k % 2] + v / 64)
@@ -169,8 +172,9 @@ const both = (light, dark) => {
 const ink = ([r, g, b, a]) => "#" + [r, g, b, ...(a < 255 ? [a] : [])].map(v => v.toString(16).padStart(2, "0")).join("")
 
 // Where a browser puts the baseline of a line that is as high as its letters. It rounds what is above and below it.
-let em, up, down
-function baseline(size) {
+let sizes // of each face: an em, and how far its letters go up and down
+function baseline(size, face) {
+  const [em, up, down] = sizes.slice(face * 3)
   const above = Math.round(up * size / em), below = Math.round(down * size / em)
   return Math.floor((size - above - below) / 2) + above
 }
@@ -195,13 +199,19 @@ function element(x, from) {
     const line = border && edge[3] ? `;border:${short(border)}px solid ${both(edge, x.dark.slice(6))}` : ""
     return `<i style="left:${left};top:${css(top)};width:${css(x.place[2])};height:${css(x.place[3])}${a ? `;background:${both([r, g, b, a], x.dark)}` : ""}${radius ? `;border-radius:${short(radius)}px` : ""}${line}"></i>`
   }
-  const [size, r, g, b, a, last] = x.look
+  if (x.kind === "L") {
+    const parts = text => text.slice(1, -1).split(",").map(Number)
+    let at = 0
+    const look = x.look.replace(COLOR, one => both(parts(one), parts(x.dark[at++] ?? one)))
+    return `<i style="left:${left};top:${css(top)};width:${css(x.place[2])};height:${css(x.place[3])};${look}"></i>`
+  }
+  const [size, r, g, b, a, last, gap] = x.look
   if (x.kind === "I") {
     const box = `left:${left};top:${css(top)};width:${short(size)}px;height:${short(size)}px`
     return `<svg viewBox="0 0 ${short(last)} ${short(last)}" style="${box};fill:${both([r, g, b, a], x.dark)}"><path d="${x.text}"/></svg>`
   }
-  const line = [top[0] - baseline(size), top[1], top[2]]
-  return `<${last & 1 ? "b" : "p"} style="left:${left};top:${css(line)};font-size:${short(size)}px;color:${both([r, g, b, a], x.dark)}${last & 2 ? ";font-style:italic" : ""}">${safe(x.text)}</${last & 1 ? "b" : "p"}>`
+  const face = last >> 1, line = [top[0] - baseline(size, face), top[1], top[2]]
+  return `<p ${face ? `class=f${face} ` : ""}style="left:${left};top:${css(line)};font-size:${short(size)}px;color:${both([r, g, b, a], x.dark)}${gap ? `;letter-spacing:${short(gap)}px` : ""}${last & 1 ? ";font-style:italic" : ""}">${safe(x.text)}</p>`
 }
 
 function screen(laws) {
@@ -220,14 +230,14 @@ function screen(laws) {
   return html + (open && open !== window ? "</div>" : "")
 }
 
-// The picture for a start at `address`, or "" when the app fits no rule. `sizes` are those of the font.
+// The picture for a start at `address`, or "" when the app fits no rule. `letters` are the sizes of the fonts.
 // `words`: the app follows the language of the system, and the picture has the texts of only one.
-export function firstPicture(open, sizes, address, words) {
+export function firstPicture(open, letters, address, words) {
   app = open(address, NARROW, TALL)
   const [phone, desk] = [400, 1000].map(shapes)
   fixed = new Set([...phone].filter(s => desk.has(s)))
   twofold = true;
-  [em, up, down] = sizes
+  sizes = letters
   // Between two pixels no window is wide, so a range of one is served by its neighbours. A page of long texts breaks its lines
   // elsewhere at every few pixels, so only the ranges with a usual screen are kept, or the page would become large.
   const found = all => {
@@ -248,7 +258,7 @@ export function firstPicture(open, sizes, address, words) {
 #first { position: absolute; inset: 0; container-type: size; pointer-events: none }
 #first * { position: absolute; box-sizing: border-box; margin: 0; overflow: hidden }
 #first > div { inset: 0; display: none }
-#first :is(p, b) { font-family: first, system-ui, sans-serif; line-height: 1; white-space: pre; overflow: visible }
+#first p { font-family: system-ui, sans-serif; line-height: 1; white-space: pre; overflow: visible }
 ${shows.join("\n")}
 </style>
 <div id="first" aria-hidden="true"></div><template>${parts.map(p => `<div>${screen(p.laws)}</div>`).join("")}</template>

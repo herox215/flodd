@@ -22,6 +22,30 @@ fn TrueType.i16(t: TrueType, at: u64) -> i64 { std.bytes.load_i16_be(t.bytes, at
 
 fn TrueType.u32(t: TrueType, at: u64) -> u64 { std.bytes.load_u32_be(t.bytes, at).to_u64() }
 
+/// The name of the family, such as `Inter` for each of its weights.
+fn TrueType.family(t: TrueType) -> str fails { command.Refused } {
+    let at = t.table("name")?
+    let texts = at + t.u16(at + 4)
+    // Families with more than four faces name themselves in 16, and the others in 1.
+    for wanted in [16u64, 1] {
+        for i in 0..t.u16(at + 2) {
+            let entry = at + 6 + 12 * i
+            if t.u16(entry) != 3 || t.u16(entry + 4) != 0x409 || t.u16(entry + 6) != wanted { continue }
+            let out = ""
+            for j in 0..t.u16(entry + 8) / 2 { out.push(std.text.from_scalar(t.u16(texts + t.u16(entry + 10) + 2 * j).to_u32())) }
+            return out
+        }
+    }
+    fail command.Refused { why: "the font does not say what its family is called" }
+}
+
+fn TrueType.weight(t: TrueType) -> Weight fails { command.Refused } {
+    let at = t.table("OS/2")?
+    // Many thin fonts say 250 and 275 for 100 and 200, because old versions of Windows thickened all below.
+    let weight = match t.u16(at + 4) { 250 => 100, 275 => 200, w => w }
+    Weight { hundreds: std.num.clamp((weight + 50) / 100, 1, 9), slanted: t.u16(at + 62) & 1 != 0 }
+}
+
 fn TrueType.table(t: TrueType, name: str) -> u64 fails { command.Refused } { t.tables.get_cloned(name) ?? fail command.Refused { why: "the font has no table $name, so it is no TrueType font" } }
 
 fn TrueType.open(move bytes: Vec<u8>) -> TrueType fails { command.Refused } {
@@ -31,6 +55,7 @@ fn TrueType.open(move bytes: Vec<u8>) -> TrueType fails { command.Refused } {
         let at = 12 + 16 * i
         t.tables.insert(std.text.from_utf8_lossy(t.bytes.view_range(at, at + 4)), t.u32(at + 8))
     }
+    if t.tables.contains("CFF ") || t.tables.contains("CFF2") { fail command.Refused { why: "the font has outlines of the kind in most .otf files. Flodd reads .ttf files" } }
     t.count = t.u16(t.table("maxp")? + 4)
     t.letters = t.characters(t.table("cmap")?)?
     t

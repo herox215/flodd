@@ -1,8 +1,8 @@
-/// The packed fonts of an app: the regular and the bold face of one family, as one long number. `Coder` writes the bits, and this
-/// file is the format. It does both ways; packages/flodd/unpack.blood reads it in the app and follows it step by step.
+/// The packed fonts of an app: the faces of one or more families, as one long number. `Coder` writes the bits, and this file is the
+/// format. It does both ways; packages/flodd/unpack.blood reads it in the app and follows it step by step.
 ///
-/// The letters of the two faces should have the same points: then the bold one is written as the way from each regular point to the
-/// bold one. Other pairs work and are larger. Kerning stays as it is.
+/// The letters of a family's faces should have the same points: then each face is written as the way from the points of the one before,
+/// mostly the next lighter one. Other faces work and are larger. Kerning stays as it is.
 namespace command.fonts
 
 @derive(Copy, Eq)
@@ -16,49 +16,77 @@ pub struct Glyph { advance: i64 = 0, dots: Vec<Dot> = [], parts: Vec<Part> = [] 
 @derive(Copy, Eq)
 pub struct Letter { char: u64, glyph: u64 }
 
+/// The weight of a face, from 1 for thin to 9 for black, and whether it is slanted.
+@derive(Copy, Eq, Show)
+pub struct Weight { hundreds: u64 = 4, slanted: bool = false }
+
+/// Faces that have the same letters. A family whose slanted faces have others makes two of these with the same name.
 @derive(Eq)
-pub struct Fonts {
+pub struct Family {
+    /// What [[sign_of]] makes of the name; 0 for the font that comes with Flodd.
+    name: u64 = 0
+    weights: Vec<Weight> = []
     /// So many glyphs are outlines, and the ones behind them have parts.
     outlines: u64 = 0
     /// In the order of the characters.
     letters: Vec<Letter> = []
     faces: Vec<Vec<Glyph>>
     /// Units in an em, and how far letters go above and below the line, for each face.
-    sizes: Vec<Vec<i64>> = [[0, 0, 0], [0, 0, 0]]
+    sizes: Vec<Vec<i64>> = []
     /// The class of each glyph for kerning; 0 has none.
     left: Vec<u64>
     right: Vec<u64>
     /// Distances by two classes: `classes_right` of them for each left class.
-    kerning: Vec<Vec<i64>> = [[], []]
+    kerning: Vec<Vec<i64>> = []
 }
 
-fn Fonts.new(count: u64) -> Fonts {
+fn Family.new(count: u64, move weights: Vec<Weight>) -> Family {
     let empty: Vec<Glyph> = Vec.from_fn(count) { _ => Glyph { } }
-    Fonts { faces: [empty.clone(), empty], left: Vec.filled<u64>(count, 0), right: Vec.filled<u64>(count, 0) }
+    let faces = weights.map { _ => empty.clone() }
+    Family { sizes: weights.map { _ => [0i64, 0, 0].to_vec() }, weights: move weights, faces: move faces, left: Vec.filled<u64>(count, 0), right: Vec.filled<u64>(count, 0) }
+}
+
+/// The family with the face at this place among all, and its place there.
+fn face_at(all: Vec<Family>, face: u64) -> (u64, u64) {
+    let at = face
+    for i in 0..all.len() { if at < all[i].faces.len() { return (i, at) } else { at -= all[i].faces.len() } }
+    (0, 0)
 }
 
 fn highest(classes: Vec<u64>) -> u64 { classes.fold(0u64) { a, b => std.num.max(a, b) } }
 
 /// Room for the distances, once the classes are known.
-fn Fonts.make_kerning(mut f: Fonts) {
+fn Family.make_kerning(mut f: Family) {
     let size = (highest(f.left) + 1) * (highest(f.right) + 1)
-    f.kerning = [Vec.filled<i64>(size, 0), Vec.filled<i64>(size, 0)]
+    f.kerning = f.faces.map { _ => Vec.filled<i64>(size, 0) }
 }
 
-fn Fonts.kern_at(f: Fonts, a: u64, b: u64) -> u64 { a * (highest(f.right) + 1) + b }
+fn Family.kern_at(f: Family, a: u64, b: u64) -> u64 { a * (highest(f.right) + 1) + b }
 
-fn pack(fonts: Fonts) -> Vec<u8> {
+fn pack(fonts: Vec<Family>) -> Vec<u8> {
     let c = Coder.writer()
+    let _ = c.count(0, fonts.len())
     let copy = fonts.clone()
-    code(mut c, mut copy)
+    for f in mut copy { code(mut c, mut f) }
     c.done()
 }
 
-fn unpack(bytes: [u8]) -> Fonts {
+fn unpack(bytes: [u8]) -> Vec<Family> {
     let c = Coder.reader(bytes)
-    let f = Fonts.new(0)
-    code(mut c, mut f)
-    f
+    let out: Vec<Family> = []
+    for _ in 0..c.count(0, 0) {
+        let f = Family.new(0, [])
+        code(mut c, mut f)
+        out.push(f)
+    }
+    out
+}
+
+/// How a file and a text style name a family, in 21 bits. packages/flodd/style.blood does the same.
+fn sign_of(name: str) -> u64 {
+    let sign: u64 = 0
+    for b in std.bytes.of_str(name) { sign = (sign * 31 + b.to_u64()) & 0x1fffff }
+    std.num.max(sign, 1)
 }
 
 priv fn side(v: i64) -> u64 { if v > 0 { 2 } else if v < 0 { 0 } else { 1 } }
@@ -72,26 +100,33 @@ priv fn near(v: i64) -> u64 {
 }
 
 /// Goes through all that is in the file, in its order. A coder that reads fills in the values instead of writing them.
-priv fn code(mut c: Coder, mut f: Fonts) {
+priv fn code(mut c: Coder, mut f: Family) {
+    let name = c.count(0, f.name >> 10) << 10 | c.count(0, f.name & 0x3ff)
     let count = c.count(0, f.left.len())
-    if c.reads { f = Fonts.new(count) }
+    let faces = c.count(0, f.faces.len())
+    if c.reads { f = Family { name, ..Family.new(count, Vec.filled<Weight>(faces, Weight { })) } }
     f.outlines = c.count(0, f.outlines)
-    for face in 0..2u64 { for i in 0..3u64 { f.sizes[face][i] = c.count(0, f.sizes[face][i].to_u64()).to_i64() } }
     code_letters(mut c, mut f)
-    for face in 0..2u64 {
+    for face in 0..faces {
+        let w = f.weights[face]
+        let fit = c.count(0, w.hundreds * 100 + one(w.slanted) * 1024)
+        f.weights[face] = Weight { hundreds: fit % 1024 / 100, slanted: fit >= 1024 }
+        for i in 0..3u64 { f.sizes[face][i] = c.count(0, f.sizes[face][i].to_u64()).to_i64() }
         let before: i64 = 0
         for at in 0..count { before = code_glyph(mut c, mut f, face, at, before) }
+        if face == 0 {
+            let guides = f.faces[0].map { g => if g.parts.is_empty() { 0 } else { g.parts[0].glyph } }
+            code_classes(mut c, mut f.left, guides, f.outlines)
+            code_classes(mut c, mut f.right, guides, f.outlines)
+            if c.reads { f.make_kerning() }
+        }
+        let (rows, columns) = (highest(f.left) + 1, highest(f.right) + 1)
+        for a in 1..rows { for b in 1..columns { code_pair(mut c, mut f.kerning, face, a, b, columns) } }
     }
-    let guides = f.faces[0].map { g => if g.parts.is_empty() { 0 } else { g.parts[0].glyph } }
-    code_classes(mut c, mut f.left, guides, f.outlines)
-    code_classes(mut c, mut f.right, guides, f.outlines)
-    if c.reads { f.make_kerning() }
-    let (rows, columns) = (highest(f.left) + 1, highest(f.right) + 1)
-    for bold in 0..2u64 { for a in 1..rows { for b in 1..columns { code_pair(mut c, mut f.kerning, bold == 1, a, b, columns) } } }
 }
 
 /// The next character mostly has the next outline or the next glyph with parts.
-priv fn code_letters(mut c: Coder, mut f: Fonts) {
+priv fn code_letters(mut c: Coder, mut f: Family) {
     let next: [u64; 2] = [1, f.outlines]
     let char: u64 = 0
     for i in 0..c.count(0, f.letters.len()) {
@@ -105,10 +140,11 @@ priv fn code_letters(mut c: Coder, mut f: Fonts) {
     }
 }
 
-/// The bold face is written as the way from the regular one. Answers what the next outline guesses its advance with.
-priv fn code_glyph(mut c: Coder, mut f: Fonts, face: u64, at: u64, before: i64) -> i64 {
-    let bold = face == 1
-    let thin = f.faces[0][at].clone()
+/// Each face but the first is written as the way from the one before. Answers what the next outline guesses its advance with.
+priv fn code_glyph(mut c: Coder, mut f: Family, face: u64, at: u64, before: i64) -> i64 {
+    let bold = face > 0
+    let from = if bold { face - 1 } else { 0 }
+    let thin = f.faces[from][at].clone()
     let glyph = f.faces[face][at].clone()
     let answer = before
     if at >= f.outlines {
@@ -116,17 +152,17 @@ priv fn code_glyph(mut c: Coder, mut f: Fonts, face: u64, at: u64, before: i64) 
         for i in 0..count {
             let part = if c.reads { Part { } } else { glyph.parts[i] }
             let p = if bold { thin.parts[i] } else { Part { glyph: c.count(5 + one(i > 0), part.glyph) } }
-            p.x += c.number(7 + 2 * face, part.x - p.x, one(p.x == 0))
-            p.y += c.number(8 + 2 * face, part.y - p.y, one((if bold { p.y } else { p.x }) == 0))
+            p.x += c.number(7 + 2 * one(bold), part.x - p.x, one(p.x == 0))
+            p.y += c.number(8 + 2 * one(bold), part.y - p.y, one((if bold { p.y } else { p.x }) == 0))
             if c.reads { glyph.parts.push(p) }
         }
         let first = glyph.parts[0].glyph
         let guess = f.faces[face][first].advance
-        if bold { guess += thin.advance - f.faces[0][first].advance }
-        glyph.advance = guess + c.number(11 + face, glyph.advance - guess)
+        if bold { guess += thin.advance - f.faces[from][first].advance }
+        glyph.advance = guess + c.number(11 + one(bold), glyph.advance - guess)
     } else {
         let guess = before + if bold { thin.advance } else { 0 }
-        glyph.advance = guess + c.number(13 + face, glyph.advance - guess)
+        glyph.advance = guess + c.number(13 + one(bold), glyph.advance - guess)
         answer = glyph.advance - if bold { thin.advance } else { 0 }
         if bold && c.bit(3, alike(glyph.dots, thin.dots)) { code_bolder(mut c, mut glyph.dots, thin.dots) } else { code_outline(mut c, mut glyph.dots) }
     }
@@ -215,19 +251,20 @@ priv fn code_classes(mut c: Coder, mut classes: Vec<u64>, guides: Vec<u64>, outl
     }
 }
 
-/// Mostly the distance of a class beside this one, or in the bold face the one of the regular face.
-priv fn code_pair(mut c: Coder, mut kerning: Vec<Vec<i64>>, bold: bool, a: u64, b: u64, columns: u64) {
-    let face = one(bold)
+/// Mostly the distance of a class beside this one, or the one of the face before.
+priv fn code_pair(mut c: Coder, mut kerning: Vec<Vec<i64>>, face: u64, a: u64, b: u64, columns: u64) {
+    let bold = face > 0
+    let thin = if bold { face - 1 } else { 0 }
     let here = a * columns + b
     let (value, up, left, corner) = (kerning[face][here], kerning[face][here - columns], kerning[face][here - 1], kerning[face][here - columns - 1])
     let (at, delta, how) = (40u64, 0i64, one(left == corner) * 4 + one(up == corner) * 2 + one(up == left))
     let guesses: [i64; 3] = [up, left, 0]
     if bold {
         at = 42
-        delta = kerning[0][here]
-        let (as_up, as_left) = (delta == kerning[0][here - columns], delta == kerning[0][here - 1])
+        delta = kerning[thin][here]
+        let (as_up, as_left) = (delta == kerning[thin][here - columns], delta == kerning[thin][here - 1])
         guesses = if as_up { [up, delta, 0] } else if as_left { [left, delta, up] } else { [delta, up, left] }
-        how = one(as_up) * 4 + one(as_left) * 2 + one(up == kerning[0][here - columns])
+        how = one(as_up) * 4 + one(as_left) * 2 + one(up == kerning[thin][here - columns])
     }
     let place = at * 1024 + (near(guesses[0]) * 6 + near(guesses[1])) * 8 + how
     for i in 0..3u64 {
@@ -238,5 +275,5 @@ priv fn code_pair(mut c: Coder, mut kerning: Vec<Vec<i64>>, bold: bool, a: u64, 
             return
         }
     }
-    kerning[face][here] = delta + c.number(29 + face, value - delta, 0, side(guesses[0]) * 3 + side(guesses[1]))
+    kerning[face][here] = delta + c.number(29 + one(bold), value - delta, 0, side(guesses[0]) * 3 + side(guesses[1]))
 }

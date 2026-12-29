@@ -72,7 +72,7 @@ priv fn needed(t: Tree, fonts: Fonts, i: u64) -> Size {
         for l in t.nodes[i].lines { most.w = std.f32.max(most.w, l.w) }
         return Size { w: most.w + pad.l + pad.r, h: t.nodes[i].content + pad.t + pad.b }
     }
-    if kind is .Field { return Size { h: row_height(t.nodes[i], fonts.pick(t.nodes[i].font.bold)) + pad.t + pad.b } }
+    if kind is .Field { return Size { h: row_height(t.nodes[i], fonts.pick(t.nodes[i].font)) + pad.t + pad.b } }
     if kind is .Area | .Icon | .Image | .List | .Spot || t.warp(t.nodes[i].id) < t.warps.len() { return most }
     let child = t.nodes[i].first
     while child != NIL {
@@ -137,7 +137,7 @@ priv fn App.mark<S, Msg>(mut app: App<S, Msg>, o: Overflow) {
         app.dither(Rect { x: if o.back { r.x - GRAIN_DOT * GRAIN_ROWS.to_f32() } else { r.x + r.w }, y: r.y, w: GRAIN_DOT * GRAIN_ROWS.to_f32(), h: r.h }, true)
         much = std.f32.max(much, o.right)
     }
-    let face = app.fonts.bold
+    let face = app.fonts.pick(OVER_FONT)
     let text = "+${std.f32.ceil(much).to_u32()}"
     let w = face.width(text, OVER_FONT.size) + 12.0
     // Behind the end of the edge, where it hides little, and always in sight.
@@ -146,7 +146,7 @@ priv fn App.mark<S, Msg>(mut app: App<S, Msg>, o: Overflow) {
     let tag = Rect { x, y, w, h: TAG }
     app.list.fill(tag, OVER, TAG * 0.5)
     let base = y + std.f32.round((TAG - face.line_height(OVER_FONT.size)) * 0.5 + face.ascent * OVER_FONT.size)
-    push_text(mut app.list, text, x + 6.0, base, OVER_FONT, OVER_FONT.color)
+    push_text(mut app.list, app.fonts, text, x + 6.0, base, OVER_FONT, OVER_FONT.color)
 }
 
 /// A hairline and dots in the order of [[grain_rank]], fewer with each row away from the edge, so that the text

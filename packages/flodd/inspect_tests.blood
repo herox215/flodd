@@ -1,0 +1,31 @@
+namespace flodd
+
+priv fn on_colours(s: u32, mut ui: Ui<u32>) {
+    let (black, white, wide) = (Color { }, Color { r: 255, g: 255, b: 255 }, Style { w: .Fill, h: .Px(30.0) })
+    let ramp = Look { fill: .Some(Gradient.line(180.0, [(0.0, black), (1.0, white)])) }
+    ui.column(Style { bg: Color { r: 9, g: 9, b: 9 }, ..PAGE_LOOK }) { mut ui =>
+        if s == 0 {
+            ui.stack(wide) { mut ui => ui.text("plain", TextStyle { size: 12.0 }) }
+            ui.stack(Style { cross: .Center, ..wide }) { mut ui => ui.text("ramp", TextStyle { size: 12.0 }) }
+            ui.look(ramp)
+            ui.stack(Style { bg: Color { r: 255, a: 255 }, ..wide }) { mut ui => ui.text("glass", TextStyle { size: 12.0 }) }
+            ui.look(Look { }.frosted(8.0))
+        } else {
+            ui.blend(.Multiply, wide) { mut ui => ui.text("mixed", TextStyle { size: 12.0 }) }
+        }
+    }
+}
+
+test "the tools hear what colour is behind a text, on a gradient as well" {
+    provide { std.sys.Host } {
+        let said = page_of(on_colours, 0)?.inspect()
+        let grounds: Vec<u32> = []
+        for part in said.split("\"ground\":") { grounds.push((part.split(",")[0].parse_u64() ?? 1).to_u32()) }
+        let known = grounds.filter { g => g > 1 }
+        assert known.len() == 3 && known[0] == 0x090909ff && known[2] == 0xff0000ff
+        let middle = known[1] >> 24
+        assert middle > 110 && middle < 145 && known[1] == middle << 24 | middle << 16 | middle << 8 | 255
+        // Nobody can tell what a mixed layer comes to.
+        assert !page_of(on_colours, 1)?.inspect().contains("\"ground\":1") && page_of(on_colours, 1)?.inspect().split("\"ground\":0").len() > 3
+    }
+}

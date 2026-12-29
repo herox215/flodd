@@ -1,0 +1,81 @@
+/// The layers of a look for a graphics chip. They have a program of their own, `platform/gpu/look.vert` and `look.frag`, which only
+/// hosts of apps with a look carry. One layer takes the room of three instances of [[flodd.gpu.Batch]], 24 words:
+///
+/// 0, 1    the pixels to draw, as for a box
+/// 2, 3    the box, as for a box
+/// 4       its colour, RGBA bytes with straight alpha; of a gradient or a picture only the alpha counts
+/// 5       column and row of the gradient in the atlas, as two `u16`. Six bytes for each stop: its place in 65535ths, the high byte
+///         first, and its premultiplied RGBA
+/// 6       how many stops as `u16`, and as two `u8` what it is (1 fill, 2 edge, 3 shadow, 4 shadow that falls inside) and where its
+///         colours come from, see `FROM_COLOR` and its neighbours
+/// 7       the share of a dash in its period, in 65535ths, and a bit above it, so that no host takes this for a page to clear with; from
+///         bit 17 on how it mixes with what is behind, by the place in [[Blend]]
+/// 8-11    the radius of each corner, `Cut.round`
+/// 12-15   `Cut.wide`
+/// 16-21   the way from a pixel to the place in the gradient or picture: `a`, `c`, `x`, `b`, `d`, `y` of [[Affine]]
+/// 22, 23  the period of the dashes, and that for upright sides
+namespace flodd
+
+fn place_look(mut b: flodd.gpu.Batch, mut boxes: [u32], mut atlas: [u8], clip: Box2, list: DisplayList, at: u64, rect: Rect, k: f32, alpha: f32, scale: f32, view: Box2, parts: Parts) {
+    let l = list.coats[at]
+    let s = l.cut(rect, k, scale)
+    let seen = s.reach.cut(clip)
+    if seen.is_empty() || alpha <= 0.0 { return }
+    let place = flodd.gpu.NO_TEXTURE
+    let ramp: u32 = 0
+    if parts.groups && l.leaf != 0 {
+        let .Some(i) = list.leaf(l.leaf) else { return }
+        place = b.pictures.hold(list.leaves[i])
+        s.fit(list.leaves[i].w, list.leaves[i].h)
+        seen = s.box.cut(clip)
+        if seen.is_empty() { return }
+    }
+    if parts.pictures && l.picture is .Some(key) {
+        let .Some(p) = list.pictures.all.get(key) else { return }
+        let .Some(there) = b.pictures.place(p, key, s.box, l.stretch) else { return }
+        place = there
+        s.source = FROM_PICTURE
+        s.map = picture_map(s.box, b.pictures.places[there].w, b.pictures.places[there].h, l.stretch)
+    }
+    if l.count > 0 {
+        ramp = b.gradient(list.stops[l.from..l.from + l.count], mut atlas)
+        if b.full { return }
+    }
+    let what: u32 = match s.what { .Fill => 1, .Edge => 2, .Shadow => 3, .Inside => 4 }
+    let color = (if s.source == FROM_COLOR { l.color } else { CLEAR.alpha(255) }).dim(alpha)
+    let m = s.map
+    let box = s.box
+    if parts.behind && (l.frost > 0.0 || l.mix != .Normal) { b.look_behind(place, behind(seen, l.frost * 0.5 * k * scale, view)) } else { b.bind_look(place) }
+    b.push_words(mut boxes, [
+        flodd.gpu.pair(seen.x0, seen.y0), flodd.gpu.pair(seen.x1, seen.y1)
+        flodd.gpu.pair(flodd.gpu.near(box.x0), flodd.gpu.near(box.y0)), flodd.gpu.pair(flodd.gpu.near(box.x1), flodd.gpu.near(box.y1))
+        color.packed(), ramp, l.count.to_u32() | what << 16 | s.source << 24, (s.dash[0] * 65535.0 + 0.5).to_u32() | 1 << 16 | mix_number(l.mix) << 17
+        s.round[0].to_bits(), s.round[1].to_bits(), s.round[2].to_bits(), s.round[3].to_bits()
+        s.wide[0].to_bits(), s.wide[1].to_bits(), s.wide[2].to_bits(), s.wide[3].to_bits()
+        m.a.to_bits(), m.c.to_bits(), m.x.to_bits(), m.b.to_bits(), m.d.to_bits(), m.y.to_bits()
+        s.dash[1].to_bits(), s.dash[2].to_bits()
+    ])
+}
+
+fn mix_number(m: Blend) -> u32 {
+    match m { .Normal => 0, .Multiply => 1, .Screen => 2, .Overlay => 3, .Darken => 4, .Lighten => 5, .ColorDodge => 6, .ColorBurn => 7, .HardLight => 8, .SoftLight => 9, .Difference => 10, .Exclusion => 11, .Hue => 12, .Saturation => 13, .Color => 14, .Luminosity => 15, .Plus => 16 }
+}
+
+/// Where the stops are in the atlas, written there on first use.
+@overflow(wrap)
+priv fn flodd.gpu.Batch.gradient(mut b: flodd.gpu.Batch, stops: [GradientStop], mut atlas: [u8]) -> u32 {
+    let hash: u64 = stops.len()
+    for s in stops { hash = mix(hash, s.at.to_bits().to_u64() << 32 | s.color.to_u64()) }
+    let key = hash | 1 << 63
+    let (at, old) = b.strip(key, (stops.len() * 6).to_u32())
+    if old || b.full { return at.0 | at.1 << 16 }
+    let to = at.1.to_u64() * b.side.to_u64() + at.0.to_u64()
+    for s in stops {
+        let v = (s.at * 65535.0 + 0.5).to_u32()
+        atlas[to] = (v >> 8).to_u8()
+        atlas[to + 1] = v.to_u8()
+        for c in 0..4u32 { atlas[to + 2 + c.to_u64()] = (s.color >> (c * 8)).to_u8() }
+        to += 6
+    }
+    at.0 | at.1 << 16
+}

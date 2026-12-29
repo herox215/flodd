@@ -33,6 +33,8 @@ case " $uses " in *" all "*|*" secret "*) c+=(-DSECRETS); more+=($here/secrets.c
 case " $uses " in *" all "*|*" enter "*) c+=(-DENTERS); more+=($here/enter.c) ;; esac
 case " $uses " in *" all "*|*" stream "*) c+=(-DSTREAMS) ;; esac
 case " $uses " in *" all "*) c+=(-DSPACE) ;; *" space "*) c+=(-DSPACE -DGPU) ;; esac
+case " $uses " in *" all "*|*" looks "*) c+=(-DLOOKS) ;; esac
+case " $uses " in *" all "*|*" behind "*) c+=(-DBEHIND) ;; esac
 case " $uses " in *" all "*|*" record "*) c+=(-DRECORDS); more+=($here/record.c) ;; esac
 # The system's SQLite, only for an app with a database.
 if grep -q DATABASE "$made/app.h"; then libs="$libs sqlite3"; needs="$needs, libsqlite3-0"; more+=(platform/database/database.c platform/database/worker.c); fi

@@ -38,6 +38,7 @@ priv fn Leaf.draw(mut s: Leaf, mut c: flodd.raster.Canvas, mut list: DisplayList
         s.px[i] = (s.px[i] & 0xffffff) | ((255 - clear) << 24)
     }
     std.mem.swap(mut s.cmds, mut list.cmds)
+    if parts.groups && s.cut is .Some(h) { c.cut_leaf(h, mut s.px) }
     list.damage = damage
     c.w = old.0
     c.h = old.1
@@ -68,7 +69,7 @@ priv fn Leaf.seen(s: Leaf, m: Affine, scale: f32, clip: Box2) -> Box2 {
 }
 
 /// Its place in the list, once it has pixels.
-priv fn DisplayList.leaf(l: DisplayList, id: u64) -> Option<u64> {
+fn DisplayList.leaf(l: DisplayList, id: u64) -> Option<u64> {
     for i in 0..l.leaves.len() { if l.leaves[i].id == id && !l.leaves[i].px.is_empty() { return .Some(i) } }
     .None
 }
@@ -94,23 +95,23 @@ priv fn Leaf.lay(s: Leaf, c: flodd.raster.Canvas, mut px: [u32], clip: Box2, m: 
             let sy = (dx * r.vx.to_f32() + dy * r.vy.to_f32()) / 4096.0
             let cover = clampf(w * 0.5 - sx.abs() + 0.5, 0.0, 1.0) * clampf(h * 0.5 - sy.abs() + 0.5, 0.0, 1.0)
             if cover <= 0.0 { continue }
-            let color = weaken(s.read(sx + w * 0.5 - 0.5, sy + h * 0.5 - 0.5), (cover * alpha.to_f32() + 0.5).to_u32())
+            let color = weaken(read_between(s.px, s.w, s.h, sx + w * 0.5 - 0.5, sy + h * 0.5 - 0.5), (cover * alpha.to_f32() + 0.5).to_u32())
             let at = c.index(x, y)
             px[at] = color + weaken(px[at], 255 - (color >> 24))
         }
     }
 }
 
-/// The colour between four pixels.
-priv fn Leaf.read(s: Leaf, x: f32, y: f32) -> u32 {
+/// The colour between four of `w` by `h` pixels.
+fn read_between(px: [u32], w: u32, h: u32, x: f32, y: f32) -> u32 {
     let left = std.f32.floor(x)
     let top = std.f32.floor(y)
-    let x0 = std.num.clamp(left.to_i32(), 0, s.w.to_i32() - 1).to_u64()
-    let x1 = std.num.clamp(left.to_i32() + 1, 0, s.w.to_i32() - 1).to_u64()
-    let w = s.w.to_u64()
-    let y0 = std.num.clamp(top.to_i32(), 0, s.h.to_i32() - 1).to_u64() * w
-    let y1 = std.num.clamp(top.to_i32() + 1, 0, s.h.to_i32() - 1).to_u64() * w
-    flodd.sample.between(s.px[y0 + x0], s.px[y0 + x1], s.px[y1 + x0], s.px[y1 + x1], ((x - left) * 256.0).to_u64(), ((y - top) * 256.0).to_u64())
+    let x0 = std.num.clamp(left.to_i32(), 0, w.to_i32() - 1).to_u64()
+    let x1 = std.num.clamp(left.to_i32() + 1, 0, w.to_i32() - 1).to_u64()
+    let wide = w.to_u64()
+    let y0 = std.num.clamp(top.to_i32(), 0, h.to_i32() - 1).to_u64() * wide
+    let y1 = std.num.clamp(top.to_i32() + 1, 0, h.to_i32() - 1).to_u64() * wide
+    flodd.sample.between(px[y0 + x0], px[y0 + x1], px[y1 + x0], px[y1 + x1], ((x - left) * 256.0).to_u64(), ((y - top) * 256.0).to_u64())
 }
 
 /// The GPU's way: one instance that reads the leaf from a texture.

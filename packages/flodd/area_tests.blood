@@ -24,7 +24,7 @@ priv fn area_node(app: App<Demo, Say>) -> u64 { app.typing().to_u64() }
 test "Enter makes a line and an area grows from its least to its most rows" {
     provide { std.sys.Host } {
         let app = written("")?
-        let row = app.fonts.regular.line_height(16.0)
+        let row = app.fonts.faces[0].line_height(16.0)
         assert app.ui.tree.nodes[area_node(app)].size.h == row * 2.0
         write_area(mut app, "a")
         assert hit(mut app, .Enter)

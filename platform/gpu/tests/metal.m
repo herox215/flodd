@@ -3,6 +3,8 @@
 //   clang -fobjc-arc -O2 -Wall -Wextra -Werror -DSPACE -DRELOAD -I$out -Iplatform/gpu platform/gpu/tests/metal.m platform/gpu/metal.m \
 //     platform/gpu/batch.c $out/libspace.a -framework Foundation -framework Metal -framework QuartzCore -o $out/metal
 //   $out/metal assets/WorkSans.fonts [frame.ppm]
+// And looks, glass and mixed layers: the same with `design` in place of `space`, -DLOOKS -DBEHIND in place of -DSPACE (but still -DRELOAD), and the fonts that
+// `tools/flodd letters design` names.
 #import "flodd_gpu.h"
 #import <Foundation/Foundation.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -13,7 +15,12 @@ uint32_t fl_event(uint64_t, uint32_t kind, uint32_t id, float a, float b, float 
 uint64_t fl_size(uint64_t);
 uint32_t fl_frame(uint64_t, double now, uint32_t *px, size_t, int32_t *damage, size_t);
 
-enum { DOWN = 1, UP = 3, W = 390, H = 720, FEW = 1000 };
+enum { DOWN = 1, UP = 3, WHEEL = 5, W = 390, H = 720, FEW = 1000 };
+#ifdef LOOKS
+enum { NEAR = 3 }; // see look.c
+#else
+enum { NEAR = 1 };
+#endif
 
 static bool still(NSData *fonts, float scale, const char *picture) {
     const uint64_t app = fl_open(W, H, scale, fonts.bytes, fonts.length), twin = fl_open(W, H, scale, fonts.bytes, fonts.length), size = fl_size(app);
@@ -33,6 +40,10 @@ static bool still(NSData *fonts, float scale, const char *picture) {
             fl_event(k ? twin : app, DOWN, 0, W / 2 - 50, H - 45, 0, now);
             fl_event(k ? twin : app, UP, 0, W / 2 - 50, H - 45, 0, now);
         }
+#ifdef LOOKS
+        // The glass and the mixed layers are at the end of the page.
+        if (i == 100) for (int k = 0; k < 2; k++) fl_event(k ? twin : app, WHEEL, 0, 200, 400, 600, now);
+#endif
         const uint32_t bits = fl_frame(app, now, soft, count, damage, 4);
         if (fl_frame(twin, now, NULL, 0, damage, 4) != bits) { puts("the two differ"); return false; }
         if (!(bits & 1)) continue;
@@ -47,10 +58,10 @@ static bool still(NSData *fonts, float scale, const char *picture) {
         const uint8_t *a = (const uint8_t *)(soft + i), b[3] = {hard[i * 4 + 2], hard[i * 4 + 1], hard[i * 4]};
         int most = 0;
         for (int c = 0; c < 3; c++) most = MAX(most, abs(a[c] - b[c]));
-        off += most > 1;
+        off += most > NEAR;
         worst = MAX(worst, most);
     }
-    printf("a space at scale %.2f: %d x %d, %d frames, in the last %zu pixels off by more than 1, at most %d\n", scale, w, h, frames, off, worst);
+    printf("at scale %.2f: %d x %d, %d frames, in the last %zu pixels off by more than %d, at most %d\n", scale, w, h, frames, off, NEAR, worst);
     FILE *f = picture ? fopen(picture, "wb") : NULL;
     if (f) {
         fprintf(f, "P6 %d %d 255\n", w, h);

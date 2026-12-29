@@ -2,11 +2,11 @@
 namespace flodd
 
 @derive(Copy, Eq)
-priv enum Way { Slid(f32), Hit(u64), Page(u64), Open, Shut }
+priv enum Told { Slid(f32), Hit(u64), Page(u64), Open, Shut }
 
 priv struct Signs { back: bool = true, scene: u64 = 0, level: f32 = 0.3, page: u64 = 0, at: u64 = 1, asked: bool = false, text: str = "", hits: Vec<u64> = [] }
 
-priv fn signs_on(mut s: Signs, move m: Way, mut _w: Work<Way>) {
+priv fn signs_on(mut s: Signs, move m: Told, mut _w: Work<Told>) {
     match m {
         .Slid(v) => s.level = v
         .Hit(n) => s.hits.push(n)
@@ -17,7 +17,7 @@ priv fn signs_on(mut s: Signs, move m: Way, mut _w: Work<Way>) {
 }
 
 /// Most controls, in a window of 400 by 800.
-priv fn signs(s: Signs, mut ui: Ui<Way>) {
+priv fn signs(s: Signs, mut ui: Ui<Told>) {
     ui.right_to_left(s.back)
     let th = Theme.light()
     let plain = TextStyle { }
@@ -27,9 +27,9 @@ priv fn signs(s: Signs, mut ui: Ui<Way>) {
             ui.app_bar("Title", .Some(.Open), th) { mut ui => ui.icon_button(flodd.icons.MORE_VERT, th.text, .Hit(9)) }
             match s.scene {
                 0 => {
-                    ui.tabs(["one", "two", "three"], s.at, th) { i => Way.Hit(i) }
+                    ui.tabs(["one", "two", "three"], s.at, th) { i => Told.Hit(i) }
                     ui.tile(Tile { title: "tile", detail: "more", icon: .Some(flodd.icons.IMAGE) }, th, .Hit(1)) { mut ui => ui.icon(flodd.icons.CHEVRON_RIGHT, 24.0, th.muted) }
-                    ui.slider(s.level, th) { v => Way.Slid(v) }
+                    ui.slider(s.level, th) { v => Told.Slid(v) }
                     ui.progress(s.level, th)
                     ui.row(Style { w: .Fill, main: .Between, cross: .End }) { mut ui =>
                         ui.switch(true, th, .Hit(2)); ui.checkbox(true, th, .Hit(3)); ui.badge(7, th); ui.button("go", th, .Hit(4))
@@ -37,13 +37,13 @@ priv fn signs(s: Signs, mut ui: Ui<Way>) {
                     ui.wrap(Style { w: .Fill, gap: 8.0, main: .End }) { mut ui => for i in 0..7u64 { ui.chip("chip $i", i % 2 == 0, th, .Hit(i)) } }
                     ui.table(["name", "count"], [2.0, 1.0], 2, th) { mut ui, row, col => ui.text("$row $col", plain) }
                     ui.text_box("a long text that takes two lines, the last of them short", plain, Style { w: .Px(200.0), pad: Insets { l: 12.0, r: 4.0 } })
-                    ui.field(s.text, "hint", plain, Style { w: .Fill, h: .Px(40.0), pad: Insets { l: 18.0, r: 2.0 } }) { _t => Way.Open }
+                    ui.field(s.text, "hint", plain, Style { w: .Fill, h: .Px(40.0), pad: Insets { l: 18.0, r: 2.0 } }) { _t => Told.Open }
                 }
                 1 => {
                     ui.side_scroll(Style { w: .Fill, gap: 10.0, pad: Insets { l: 5.0 } }) { mut ui =>
                         for i in 0..9u64 { ui.tappable(Style { w: .Px(90.0), h: .Px(50.0) }, .Hit(i)) { mut ui => ui.text("s$i", plain) } }
                     }
-                    ui.pager(4, s.page, Style { w: .Fill, h: .Px(60.0), gap: 4.0 }, { i => Way.Page(i) }) { mut ui, i => ui.text("p$i", plain) }
+                    ui.pager(4, s.page, Style { w: .Fill, h: .Px(60.0), gap: 4.0 }, { i => Told.Page(i) }) { mut ui, i => ui.text("p$i", plain) }
                     ui.swipe_row({ mut ui => ui.tile(Tile { title: "swipe" }, th, .Hit(1)) { mut _ui => () } }) { mut ui => ui.button("gone", th, .Hit(8)) }
                     ui.grid(5, 3, 7.0) { mut ui, i => ui.box(Style { w: .Fill, h: .Px(20.0 + i.to_f32()) }) }
                     ui.at_most(120.0) { mut ui => ui.text("narrow", plain) }
@@ -54,22 +54,22 @@ priv fn signs(s: Signs, mut ui: Ui<Way>) {
                     words.add("Read ", plain)
                     words.link("this page", plain, 5)
                     words.add(" or not.", plain)
-                    ui.rich(words, plain, Style { w: .Fill }) { i => Way.Hit(i) }
+                    ui.rich(words, plain, Style { w: .Fill }) { i => Told.Hit(i) }
                     ui.right_to_left(false)
                     ui.row(Style { w: .Fill, pad: Insets { l: 3.0 } }) { mut ui => ui.text("left", plain); ui.text("next", plain) }
                     ui.right_to_left(s.back)
                     ui.memo(1, Style { w: .Fill }) { mut ui => ui.row(Style { w: .Fill }) { mut ui => ui.text("kept", plain) } }
                 }
             }
-            ui.nav_bar(stops, s.at, th) { i => Way.Hit(i) }
+            ui.nav_bar(stops, s.at, th) { i => Told.Hit(i) }
         }
         ui.corner(16.0) { mut ui => ui.fab(flodd.icons.ADD, "New", th, .Hit(6)) }
         ui.menu(s.asked, th, .Shut) { mut ui => ui.menu_item("item", .Some(flodd.icons.EDIT), th, .Hit(7)) }
     }
 }
 
-priv fn seen_as(move s: Signs) -> App<Signs, Way> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
-    let app = App.new<Signs, Way>(move s, test_fonts()?, 400.0, 800.0)
+priv fn seen_as(move s: Signs) -> App<Signs, Told> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Signs, Told>(move s, test_fonts()?, 400.0, 800.0)
     for i in 0..60u64 { let _ = app.frame(i.to_f64() * 16.0, signs, signs_on) }
     app
 }
@@ -101,7 +101,7 @@ priv fn strays(a: Tree, b: Tree, n: u32, m: u32) -> u64 {
     if c != d { out + 1 } else { out }
 }
 
-priv fn mirrors(a: App<Signs, Way>, b: App<Signs, Way>) -> bool { strays(a.ui.tree, b.ui.tree, a.ui.tree.root, b.ui.tree.root) == 0 }
+priv fn mirrors(a: App<Signs, Told>, b: App<Signs, Told>) -> bool { strays(a.ui.tree, b.ui.tree, a.ui.tree.root, b.ui.tree.root) == 0 }
 
 test "every control has its mirror image" {
     provide { std.sys.Host } {
@@ -116,7 +116,7 @@ test "every control has its mirror image" {
     }
 }
 
-priv fn point(app: App<Signs, Way>, text: str) -> (f32, f32) { app.ui.tree.origin(node_with(app.ui.tree, text)) }
+priv fn point(app: App<Signs, Told>, text: str) -> (f32, f32) { app.ui.tree.origin(node_with(app.ui.tree, text)) }
 
 test "a part can keep its order, a memo turns and a link stays on its words" {
     provide { std.sys.Host } {
@@ -138,7 +138,7 @@ test "a part can keep its order, a memo turns and a link stays on its words" {
     }
 }
 
-priv fn pull_by(mut app: App<Signs, Way>, x: f32, y: f32, dx: f32) {
+priv fn pull_by(mut app: App<Signs, Told>, x: f32, y: f32, dx: f32) {
     let t: f64 = 3000.0
     let _ = app.event(.Down { x, y, t }, signs, signs_on)
     for i in 1..11u64 { let _ = app.event(.Move { x: x + dx * i.to_f32() * 0.1, y, t: t + i.to_f64() * 8.0 }, signs, signs_on) }
@@ -203,14 +203,14 @@ test "arrows point the other way and numbers follow the page" {
         let app = seen_as(Signs { })?
         assert node_with(app.ui.tree, flodd.icons.ARROW_FORWARD.path) != NIL && node_with(app.ui.tree, flodd.icons.ARROW_BACK.path) == NIL
         assert node_with(app.ui.tree, flodd.icons.CHEVRON_LEFT.path) != NIL
-        let face = test_fonts()?.regular
+        let face = test_fonts()?.faces[0]
         // Spaces around the stroke let it turn, as the Unicode standard says; a time stays as it is.
         assert itemize(face, "3 / 5", Manner { back: true }).len() == 3 && itemize(face, "10:30", Manner { back: true }).len() == 1
         assert itemize(face, "Hi 5", Manner { back: true })[0].base == 0 && itemize(face, "3 / 5")[0].base == 0
     }
 }
 
-priv fn too_wide(_s: Signs, mut ui: Ui<Way>) {
+priv fn too_wide(_s: Signs, mut ui: Ui<Told>) {
     ui.right_to_left(true)
     ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
         ui.row(Style { w: .Px(100.0) }) { mut ui => ui.box(Style { w: .Px(80.0), h: .Px(9.0) }); ui.text("much too long", TextStyle { wrap: false }) }
@@ -219,7 +219,7 @@ priv fn too_wide(_s: Signs, mut ui: Ui<Way>) {
 
 test "what reaches out of its box on the left is found" {
     provide { std.sys.Host } {
-        let app = App.new<Signs, Way>(Signs { }, test_fonts()?, 400.0, 800.0)
+        let app = App.new<Signs, Told>(Signs { }, test_fonts()?, 400.0, 800.0)
         let _ = app.frame(0.0, too_wide, signs_on)
         assert app.overflows().len() == 1 && app.overflows()[0].right > 20.0
     }
@@ -227,13 +227,13 @@ test "what reaches out of its box on the left is found" {
 
 test "an invisible mark keeps the order of a phone number" {
     provide { std.sys.Host } {
-        let face = test_fonts()?.regular
+        let face = test_fonts()?.faces[0]
         for r in itemize(face, "\u{200e}+49 30 123", Manner { back: true }) { assert r.base == 0 && r.level == 0 }
         assert itemize(face, "+49 30 123", Manner { back: true })[0].base == 1
     }
 }
 
-priv fn drawing_beside(s: Signs, mut ui: Ui<Way>) {
+priv fn drawing_beside(s: Signs, mut ui: Ui<Told>) {
     ui.right_to_left(s.back)
     ui.row(Style { w: .Fill }) { mut ui =>
         ui.draw(100.0, 40.0) { mut d => d.text("Mo", 10.0, 5.0, TextStyle { }); d.text("Tu", 90.0, 5.0, TextStyle { align: .End }) }
@@ -242,9 +242,9 @@ priv fn drawing_beside(s: Signs, mut ui: Ui<Way>) {
 
 test "the texts of a drawing keep their places in it" {
     provide { std.sys.Host } {
-        let left = App.new<Signs, Way>(Signs { back: false }, test_fonts()?, 400.0, 800.0)
+        let left = App.new<Signs, Told>(Signs { back: false }, test_fonts()?, 400.0, 800.0)
         let _ = left.frame(0.0, drawing_beside, signs_on)
-        let right = App.new<Signs, Way>(Signs { }, test_fonts()?, 400.0, 800.0)
+        let right = App.new<Signs, Told>(Signs { }, test_fonts()?, 400.0, 800.0)
         let _ = right.frame(0.0, drawing_beside, signs_on)
         for word in ["Mo", "Tu"] {
             let a = left.ui.tree.origin(node_with(left.ui.tree, word)).0

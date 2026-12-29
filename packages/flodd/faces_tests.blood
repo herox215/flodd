@@ -1,0 +1,62 @@
+/// Families, weights and the space between letters.
+namespace flodd
+
+/// Work Sans in 300, 700 and slanted, and another family in 400 and 900. The outlines are those of Work Sans.
+priv fn many_faces() -> Fonts needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let f = test_fonts()?
+    let lora = TextStyle { }.family("Lora").look
+    let faces: Vec<Font> = []
+    for (from, fit) in [(0u64, 300u32), (1, 700), (0, 400 + SLANTED), (0, lora + 400), (1, lora + 900)] {
+        let one = f.faces[from].clone()
+        one.fit = fit
+        faces.push(move one)
+    }
+    f.faces = move faces
+    f
+}
+
+test "a text gets the face that is nearest to what it asks for" {
+    provide { std.sys.Host } {
+        let f = many_faces()?
+        let plain = TextStyle { }
+        assert f.face(plain) == 0 && f.face(TextStyle { bold: true }) == 1
+        assert f.face(TextStyle { weight: 100 }) == 0 && f.face(TextStyle { weight: 900 }) == 1
+        // As near to 300 as to 700.
+        assert f.face(TextStyle { weight: 500 }) == 1
+        assert f.face(TextStyle { weight: 300, bold: true }) == 0
+        assert f.face(plain.italic()) == 2 && f.face(plain.underlined()) == 0
+        assert f.face(plain.family("Lora")) == 3 && f.face(TextStyle { bold: true }.family("Lora").crossed()) == 4
+        // Lora has no slanted face, so its upright letters are slanted.
+        let slanted = plain.family("Lora").italic()
+        assert f.face(slanted) == 3 && slanted.sign_size(f.faces[3]) < 0.0 && plain.italic().sign_size(f.faces[2]) > 0.0
+        assert slanted.family("Work Sans").look & SLANTED != 0
+    }
+}
+
+priv fn spaced_view(s: f32, mut ui: Ui<f32>) {
+    ui.column(Style { cross: .Start }) { mut ui =>
+        ui.text("Wide words", TextStyle { size: 20.0, spacing: s })
+        ui.text("Wide words that need more than one line", TextStyle { size: 20.0, spacing: s })
+    }
+}
+
+priv fn spaced_on(mut s: f32, move m: f32, mut _w: Work<f32>) { s = m }
+
+test "space between letters widens a text, and it breaks earlier" {
+    provide { std.sys.Host } {
+        let app = App.new(0.0f32, test_fonts()?, 260.0, 200.0)
+        let _ = app.frame(0.0, spaced_view, spaced_on)
+        let (short, long) = (node_with(app.ui.tree, "Wide words").to_u64(), node_with(app.ui.tree, "Wide words that need more than one line").to_u64())
+        let w = app.fonts.faces[0].width("Wide words", 20.0)
+        assert app.ui.tree.nodes[short].size.w == std.f32.ceil(w)
+        let rows = app.ui.tree.nodes[long].lines.len()
+        app.send(4.0, spaced_on)
+        let _ = app.frame(16.0, spaced_view, spaced_on)
+        assert app.ui.tree.nodes[short].size.w == std.f32.ceil(app.fonts.faces[0].width("Wide words", 20.0, 4.0))
+        assert (app.fonts.faces[0].width("Wide words", 20.0, 4.0) - w - 40.0).abs() < 0.01
+        assert app.ui.tree.nodes[long].lines.len() > rows
+        let gaps: u64 = 0
+        for c in app.list.cmds { if c is .Text { gap, .. } { if gap == 4.0 { gaps += 1 } } }
+        assert gaps == 1 + app.ui.tree.nodes[long].lines.len()
+    }
+}

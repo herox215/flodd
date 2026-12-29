@@ -162,7 +162,7 @@ pub fn Ui.focus<Msg>(mut ui: Ui<Msg>, turn: u32) {
 }
 
 /// The widget built last under the same parent.
-priv fn Ui.before<Msg>(ui: Ui<Msg>) -> u32 {
+fn Ui.before<Msg>(ui: Ui<Msg>) -> u32 {
     if ui.parent == NIL { NIL } else if ui.cursor == NIL { ui.tree.nodes[ui.parent.to_u64()].last } else { ui.tree.nodes[ui.cursor.to_u64()].prev }
 }
 

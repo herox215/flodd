@@ -274,7 +274,7 @@ pub fn Host.boxes<S, Msg>(mut host: Host<S, Msg>, mut boxes: [u32], mut atlas: [
 /// Call it after `boxes` answered 0.
 pub fn Host.steps<S, Msg>(mut host: Host<S, Msg>, mut out: [u32], parts: flodd.Parts = flodd.Parts { }) -> u32 {
     if parts.space { flodd.drop_spaces(mut host.batch) }
-    if parts.pictures || parts.turn || parts.space { host.batch.steps(mut out).to_u32() } else { 0 }
+    if parts.pictures || parts.turn || parts.space || parts.looks { host.batch.steps(mut out, parts).to_u32() } else { 0 }
 }
 
 /// The pixels for a texture, see [[flodd.gpu.Batch.load]].

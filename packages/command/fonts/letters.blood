@@ -44,7 +44,7 @@ fn letters_of(wanted: Vec<str>) -> Set<u64> fails { command.Refused } {
 }
 
 /// The glyphs of these characters, with all that they are made of and the one for a character that is missing, in order.
-fn glyphs_of(fonts: Fonts, chars: Set<u64>) -> Vec<u64> {
+fn glyphs_of(fonts: Family, chars: Set<u64>) -> Vec<u64> {
     let kept: Vec<bool> = Vec.filled<bool>(fonts.left.len(), false)
     let todo: Vec<u64> = [0]
     for l in fonts.letters { if chars.contains(l.char) { todo.push(l.glyph) } }
@@ -69,13 +69,13 @@ fn classes_of(classes: Vec<u64>, kept: Vec<u64>) -> Vec<u64> {
 fn place_in(all: Vec<u64>, one: u64) -> u64 { all.binary_search(one) ?? 0 }
 
 /// The same fonts with just these characters and the glyphs that they are made of.
-fn fewer(fonts: Fonts, chars: Set<u64>) -> Fonts {
+fn fewer(fonts: Family, chars: Set<u64>) -> Family {
     let kept = glyphs_of(fonts, chars)
-    let out = Fonts.new(kept.len())
+    let out = Family { name: fonts.name, ..Family.new(kept.len(), fonts.weights.clone()) }
     out.sizes = fonts.sizes.clone()
     for glyph in kept { if glyph < fonts.outlines { out.outlines += 1 } }
     for l in fonts.letters { if chars.contains(l.char) { out.letters.push(Letter { char: l.char, glyph: place_in(kept, l.glyph) }) } }
-    for face in 0..2u64 {
+    for face in 0..fonts.faces.len() {
         for i in 0..kept.len() {
             let glyph = fonts.faces[face][kept[i]].clone()
             for part in mut glyph.parts { part.glyph = place_in(kept, part.glyph) }
@@ -88,19 +88,36 @@ fn fewer(fonts: Fonts, chars: Set<u64>) -> Fonts {
         out.right[i] = place_in(right, fonts.right[kept[i]])
     }
     out.make_kerning()
-    for face in 0..2u64 {
+    for face in 0..fonts.faces.len() {
         for a in 0..left.len() { for b in 0..right.len() { out.kerning[face][a * right.len() + b] = fonts.kerning[face][fonts.kern_at(left[a], right[b])] } }
     }
     out
 }
 
-/// The file with the fonts for an app: assets/WorkSans.fonts, or a smaller one in out/fonts.
+/// The families that the texts of an app name, as in `font.family("Lora")`.
+priv fn named_in(source: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let rest = source.split(".family(\"")
+    for i in 1..rest.len() {
+        let end = rest[i].find("\"") ?? continue
+        if !out.contains(rest[i][0..end]) { out.push(rest[i][0..end].clone()) }
+    }
+    out
+}
+
+/// The file with the fonts for an app: assets/WorkSans.fonts, a smaller one in out/fonts, or one there with the app's own fonts.
 fn fonts_of(app: str) -> str needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
-    let wanted = (command.tools.about(app)? ?? command.tools.About { }).letters
-    if wanted.is_empty() { return ALL }
-    let chars = letters_of(wanted)?
-    let (fonts, notice) = from_file(std.sys.Fs.read(ALL)?)?
+    let facts = command.tools.about(app)? ?? command.tools.About { }
+    let named = named_in(command.tools.source_of(app)?)
+    if facts.letters.is_empty() && facts.fonts.is_empty() && named.is_empty() { return ALL }
+    let chars = if facts.letters.is_empty() { characters_in(EUROPEAN)? } else { letters_of(facts.letters)? }
+    let (fonts, notice) = if facts.fonts.is_empty() { from_file(std.sys.Fs.read(ALL)?)? } else { (families_of(facts.fonts, chars)?, "") }
+    for name in named {
+        if fonts.any({ f => f.name == sign_of(name) }) { continue }
+        fail command.Refused { why: "$app writes in the font \"$name\", but `fonts` in its flodd.json names no file of it" }
+    }
+    if facts.letters.is_empty() && facts.fonts.is_empty() { return ALL }
     let out = "out/fonts/$app/${command.tools.name_of(ALL)}"
-    command.put_new(out, to_file(fewer(fonts, chars), notice)?)?
+    command.put_new(out, to_file(fonts.map { f => fewer(f, chars) }, notice)?)?
     out
 }

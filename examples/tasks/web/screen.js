@@ -38,7 +38,7 @@ export function pixelScreen(e, app, canvas) {
 }
 
 const BOX = 32 // bytes per box, see packages/flodd/gpu.blood
-const DROP = 0, LOAD = 1, BIND = 2, STEP = 16 // bytes per step for the textures of pictures
+const DROP = 0, LOAD = 1, BIND = 2, LAYERS = 4, BEHIND = 5, STEP = 16 // bytes per step for the textures of pictures
 
 // Hands the shaders to the graphics driver, which compiles them beside the page. Answers null without a graphics chip: then
 // the browser has no WebGL 2, or plays one on the processor, which takes several times as long as the pixels of the core.
@@ -50,7 +50,7 @@ function openGpu(canvas, { vert, frag }) {
     gl.getExtension("WEBGL_lose_context")?.loseContext()
     return null
   }
-  const link = () => {
+  const link = (vert, frag) => {
     const program = gl.createProgram()
     for (const [kind, source] of [[gl.VERTEX_SHADER, vert], [gl.FRAGMENT_SHADER, frag]]) {
       const shader = gl.createShader(kind)
@@ -61,8 +61,8 @@ function openGpu(canvas, { vert, frag }) {
     gl.linkProgram(program)
     return program
   }
-  const soon = gl.getExtension("KHR_parallel_shader_compile"), program = link()
-  return { gl, link, program, ready: () => !soon || gl.isContextLost() || gl.getProgramParameter(program, soon.COMPLETION_STATUS_KHR) }
+  const soon = gl.getExtension("KHR_parallel_shader_compile"), program = link(vert, frag)
+  return { gl, link, again: () => link(vert, frag), program, ready: () => !soon || gl.isContextLost() || gl.getProgramParameter(program, soon.COMPLETION_STATUS_KHR) }
 }
 
 const idle = window.requestIdleCallback ?? setTimeout
@@ -111,7 +111,7 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
   const info = e.blood_alloc(12, 16) >>> 0
   let boxes = 0, room = 0, atlas = 0, side = 0, fresh = 1, lost = false, stale = true
   let steps = 0, step_room = 0
-  let view, texture_side = 0, pictures = [], space
+  let view, texture_side = 0, pictures = [], space, looks, behind
 
   const boxRoom = count => {
     if (boxes) e.blood_free(boxes, room * BOX)
@@ -154,7 +154,8 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
     // Asking waits for the driver.
     if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error("the shaders do not link")
     view = gl.getUniformLocation(program, "u_view")
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+    const buffer = gl.createBuffer()
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
     for (let at = 0; at < 6; at++) {
       gl.enableVertexAttribArray(at)
       gl.vertexAttribDivisor(at, 1)
@@ -166,6 +167,8 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
     picture(1, 1, null)
     pictures = []
     space = DEVICE.space?.(gl, e, app)
+    looks = DEVICE.looks?.(gl, gpu.link, buffer)
+    behind = DEVICE.behind?.(gl, gpu.link)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
@@ -238,6 +241,7 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
     gl.clear(gl.COLOR_BUFFER_BIT)
     gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(e.memory.buffer, boxes, count * BOX), gl.STREAM_DRAW)
     gl.activeTexture(gl.TEXTURE1)
+    let more
     for (let i = 0; i < todo.length; i += 4) {
       const [op, slot, a, b] = todo.subarray(i, i + 4)
       if (op === DROP) { gl.deleteTexture(pictures[slot]); pictures[slot] = null }
@@ -247,13 +251,23 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
         gl.bindTexture(gl.TEXTURE_2D, pictures[slot])
         drawn = a
       }
+      if (op === BEHIND) {
+        // The layers after it need all that is under them.
+        drawBoxes(drawn, drawn = todo[i + 6])
+        more = behind(slot, a, b, gpu.program)
+      }
+      if (op === LAYERS) {
+        drawBoxes(drawn, a)
+        looks(a, b, gpu.program, pictures[slot], more)
+        drawn = a + b
+      }
     }
     drawBoxes(drawn, count)
     gl.activeTexture(gl.TEXTURE0)
   }
 
   canvas.addEventListener("webglcontextlost", ev => { ev.preventDefault(); lost = true })
-  canvas.addEventListener("webglcontextrestored", () => { lost = false; gpu.program = gpu.link(); prepare(); redraw() })
+  canvas.addEventListener("webglcontextrestored", () => { lost = false; gpu.program = gpu.again(); prepare(); redraw() })
   boxRoom(1024)
   atlasRoom(1024)
   prepare()

@@ -29,8 +29,8 @@ priv fn bounds(dots: Vec<Dot>) -> [i64; 4] {
 }
 
 /// A font with the characters of `text` that the app's font has.
-fn piece(all: Fonts, bold: bool, text: str) -> Vec<u8> {
-    let face = one(bold)
+fn piece(all: Family, face: u64, text: str) -> Vec<u8> {
+    let weight = all.weights[face]
     let glyphs = all.faces[face].clone()
     let wanted: Set<u64> = Set.new()
     for c in text.chars() { let _ = wanted.insert(c.to_u64()) }
@@ -59,12 +59,12 @@ fn piece(all: Fonts, bold: bool, text: str) -> Vec<u8> {
     }
     let box = bounds(every)
     let (units, ascent, descent) = (all.sizes[face][0], all.sizes[face][1], all.sizes[face][2])
-    let (heavy, count) = (one(bold).to_i64(), kept.len().to_i64())
+    let (heavy, count) = (one(weight.hundreds > 5).to_i64(), kept.len().to_i64())
     let (first, last) = if letters.is_empty() { (0i64, 0i64) } else { (letters[0].char.to_i64(), letters[letters.len() - 1].char.to_i64()) }
     let os2 = Table { }
-    os2.shorts([4, widest, if bold { 700 } else { 400 }, 5])
+    os2.shorts([4, widest, weight.hundreds.to_i64() * 100, 5])
     os2.zeros(27)
-    os2.shorts([if bold { 0x20 } else { 0x40 }, first, last, ascent, -descent, 0, ascent, descent])
+    os2.shorts([if weight.hundreds > 5 { 0x20 } else { 0x40 }, first, last, ascent, -descent, 0, ascent, descent])
     os2.zeros(7)
     os2.shorts([32, 0])
     let head = Table { }
@@ -149,7 +149,7 @@ priv fn characters(letters: Vec<Letter>) -> Table {
 }
 
 /// One table of classes for all scripts, which has every glyph.
-priv fn kerning_table(all: Fonts, face: u64, kept: Vec<u64>) -> Table {
+priv fn kerning_table(all: Family, face: u64, kept: Vec<u64>) -> Table {
     let (left, right) = (classes_of(all.left, kept), classes_of(all.right, kept))
     let (rows, columns, count) = (left.len().to_i64(), right.len().to_i64(), kept.len().to_i64())
     let first = 16 + 2 * rows * columns

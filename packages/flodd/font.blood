@@ -14,7 +14,7 @@ struct Knot { x: i32, y: i32, on: bool, ends: bool }
 @derive(Copy)
 struct Limb { glyph: u64, x: i32, y: i32 }
 
-/// Characters and glyphs, the same for both faces.
+/// Characters and glyphs, the same for faces that belong together.
 struct Letters {
     /// Sorted, with the glyph of each beside it.
     chars: Vec<u32> = []
@@ -29,11 +29,14 @@ struct Letters {
 }
 
 pub struct Font {
+    /// Its weight, with `SLANTED` for a slanted one, and above both the sign of its name, see [[TextStyle.family]]. The font that comes with
+    /// Flodd has the sign 0.
+    fit: u32 = 0
     /// Distances from the baseline in em; `descent` is positive.
-    ascent: f32
-    descent: f32
-    units: f32
-    letters: Letters
+    ascent: f32 = 0.0
+    descent: f32 = 0.0
+    units: f32 = 0.0
+    letters: Letters = Letters { }
     advances: Vec<f32> = []
     /// Where the knots of each outline begin, and their end; then the same for the parts of the other glyphs.
     starts: Vec<u64> = []
@@ -44,10 +47,26 @@ pub struct Font {
     kerning: Vec<f32> = []
 }
 
-/// Regular and bold faces used for all text of an app.
-pub struct Fonts { regular: Font, bold: Font, system: System = System { } }
+/// The faces for all text of an app. The family of the first one is that of texts that name none.
+pub struct Fonts { faces: Vec<Font>, system: System = System { } }
 
-pub fn Fonts.pick(f: Fonts, bold: bool) -> view Font { if bold { f.bold } else { f.regular } }
+/// The place of the face that fits a text best.
+pub fn Fonts.face(f: Fonts, font: TextStyle) -> u64 {
+    // Of two weights that are as near the heavier one wins.
+    let want = (font.look & ~(UNDER | THROUGH)) + font.strength() + 1
+    if want < FAMILY { want += f.faces[0].fit & ~(FAMILY - 1) }
+    let best: u64 = 0
+    let least = std.u32.MAX
+    for i in 0..f.faces.len() {
+        let fit = f.faces[i].fit
+        // Another family counts most, and then whether it is slanted.
+        let apart = (fit ^ want) & ~(SLANTED - 1) | ((fit % SLANTED).to_i32() - (want % SLANTED).to_i32()).abs().to_u32()
+        if apart < least { least = apart; best = i }
+    }
+    best
+}
+
+pub fn Fonts.pick(f: Fonts, font: TextStyle) -> view Font { f.faces[f.face(font)] }
 
 fn Letters.find(l: Letters, c: u32) -> u32 {
     let lo: u64 = 0
@@ -82,14 +101,15 @@ pub fn Font.step(f: Font, before: u32, c: u32) -> f32 {
     (if before == 0 { 0.0 } else { f.between(f.glyph(before), glyph) }) + f.advance(glyph)
 }
 
-pub fn Font.width(f: Font, text: str, size: f32) -> f32 {
+/// The width of a text with `spacing` behind each of its letters.
+pub fn Font.width(f: Font, text: str, size: f32, spacing: f32 = 0.0) -> f32 {
     let w: f32 = 0.0
     let before: std.text.Char = 0
     for c in text.chars() {
-        w += f.step(before, c)
+        w += f.step(before, c) * size + spacing
         before = c
     }
-    w * size
+    w
 }
 
 pub fn Font.line_height(f: Font, size: f32) -> f32 { std.f32.ceil((f.ascent + f.descent) * size) }

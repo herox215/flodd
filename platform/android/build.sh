@@ -38,10 +38,10 @@ start_with() { # CLASS: makes it the app's Application
   sed -i.bak "s/<application /&android:name=\"dev.flodd.$1\" /" "$manifest"
 }
 reads_codes() { case " $uses " in *" scan "*) host+=("$here/scan.c") ;; esac; draws_spaces; }
-draws_spaces() { case " $uses " in *" space "*) native_host+=(-DSPACE) ;; esac; }
+draws_spaces() { case " $uses " in *" space "*) native_host+=(-DSPACE) ;; esac; case " $uses " in *" looks "*) native_host+=(-DLOOKS) ;; esac; case " $uses " in *" behind "*) native_host+=(-DBEHIND) ;; esac; }
 scanner() { case " $uses " in *" scan "*) echo platform/scan/embed_scan.blood ;; esac; } # what an app that scans has more of
 # What the app uses of packages/flodd/device.blood and database.blood. A development build has all, because the next change may use it.
-uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online view secret prove enter record stream talk full fetch timer keep open texts pictures space"
+uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online view secret prove enter record stream talk full fetch timer keep open texts pictures space looks behind"
 
 cp "$here/AndroidManifest.xml" "$manifest"
 own=$(sh tools/flodd about "$name" "$manifest") # the app's own id, if it has one

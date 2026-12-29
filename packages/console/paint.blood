@@ -70,12 +70,12 @@ priv fn Painter.sort(mut p: Painter, cmds: [flodd.Cmd], list: flodd.DisplayList,
     for c in cmds {
         match c {
             .Clip { rect } => { clip = if turned { m.around(rect) } else { rect }; if !turned { shapes.push(c) } }
-            .Text { x, y, size, color, bold, at, len } => {
+            .Text { x, y, size, color, face, at, len, .. } => {
                 // In a turned part the text stays upright, around the same middle.
                 let text = list.text[at..at + len]
                 let half = if turned { width_of(text) * 0.5 } else { 0.0 }
                 let (x, y) = m.at(x + half, y - size * 0.25)
-                p.write(text, x - half, y - flodd.CELL_H * 0.5, color, bold, clip)
+                p.write(text, x - half, y - flodd.CELL_H * 0.5, color, face == 1, clip)
             }
             .Icon { x, y, size, color, key } => {
                 let sign: u32 = 0
@@ -109,6 +109,11 @@ priv fn Painter.sort(mut p: Painter, cmds: [flodd.Cmd], list: flodd.DisplayList,
             .Word { .. } => {}
             .Picture { rect, alpha } => if !turned { p.cover(rect.intersect(clip), flodd.Color { a: alpha }); shapes.push(c) }
             .Space { .. } => if !turned { shapes.push(c) }
+            .Look { rect, at } => if !turned {
+                let l = list.coats[at]
+                if l.what is .Fill { p.cover(rect.intersect(clip), if l.count > 0 || l.picture is .Some(_) { flodd.Color { } } else { l.color }) }
+                shapes.push(c)
+            }
             .Leaf { id, m: turn } => {
                 shapes.push(c)
                 for l in list.leaves { if l.id == id { p.sort(l.cmds, list, flodd.Rect { }, turn, mut shapes) } }

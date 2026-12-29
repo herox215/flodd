@@ -109,12 +109,21 @@ fn find_runs(mut n: Node, fonts: Fonts, mut wanted: Vec<WordOrder>) {
         n.runs.push(Run { from: 0, to, word: DOTS, w: dots(n, 0, to) })
         return
     }
-    let face = fonts.pick(n.font.bold)
-    let plain = fonts.system.scale <= 0.0 || (!n.back && !fonts.system.all && plain_text(face, n.shown()))
+    let face = fonts.pick(n.font)
+    let plain = fonts.system.scale <= 0.0
+    // The font that lacks a letter; another one in the text may have fewer than the first.
+    let poorest = n.font
+    if !plain && !n.back && !fonts.system.all {
+        plain = true
+        for i in 0..n.spans.len() + 1 {
+            let font = if i == 0 { n.font } else { n.spans[i - 1].font }
+            if (i == 0 || font.look >= FAMILY) && !plain_text(fonts.pick(font), n.shown()) { poorest = font; plain = false; break }
+        }
+    }
     if plain && n.spans.is_empty() { return }
     let text = "${n.shown()}"
     let runs: Vec<Run> = []
-    if plain { runs.push(Run { from: 0, to: text.len() }) } else { runs = itemize(face, text, Manner { back: n.back, all: fonts.system.all }) }
+    if plain { runs.push(Run { from: 0, to: text.len() }) } else { runs = itemize(fonts.pick(poorest), text, Manner { back: n.back, all: fonts.system.all }) }
     if !n.spans.is_empty() { runs = split_runs(runs, n.spans) }
     let size = n.font.size
     let above = std.f32.round(face.ascent * size)
@@ -123,8 +132,8 @@ fn find_runs(mut n: Node, fonts: Fonts, mut wanted: Vec<WordOrder>) {
         let r = runs[i]
         let font = n.look(r)
         if r.word == 0 {
-            let own = fonts.pick(font.bold)
-            runs[i].w = own.width(text[r.from..r.to], font.size)
+            let own = fonts.pick(font)
+            runs[i].w = own.width(text[r.from..r.to], font.size, font.spacing)
             if r.span > 0 {
                 let up = std.f32.round(own.ascent * font.size)
                 n.up = std.f32.max(n.up, up - above)
@@ -133,7 +142,7 @@ fn find_runs(mut n: Node, fonts: Fonts, mut wanted: Vec<WordOrder>) {
             continue
         }
         if !r.is_word() { continue }
-        let look = look_of(fonts.system, font.bold, r.back())
+        let look = look_of(fonts.system, font.heavy(), r.back())
         let px = font.size * fonts.system.scale
         let part = text[r.from..r.to]
         let key = word_key(part, px, look)

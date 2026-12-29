@@ -1,0 +1,428 @@
+/// How a box looks beyond what [[Style]] has: corners that differ, gradients of any number of colours in any direction,
+/// shadows of any colour, and borders by side or in dashes.
+///
+/// `ui.look` stands right after a block and dresses it, whatever it is: a stack, a picture, a button or a field.
+///
+///     ui.column(card) { mut ui => .. }
+///     ui.look(flodd.Look { fill: .Some(flodd.Gradient.line(90.0, [(0.0, a), (0.4, b), (1.0, c)])) })
+///
+/// Painting turns a look into layers, one command for each. What a layer means in pixels is worked out here for all renderers;
+/// `look_draw.blood` and `look_gpu.blood` put it on the screen.
+namespace flodd
+
+/// The radius of each corner: top left, top right, bottom right, bottom left. In a layout from right to left the sides change places.
+/// Corners that do not fit beside each other all get smaller by the same share.
+@derive(Copy, Eq, Show)
+pub struct Corners { tl: f32 = 0.0, tr: f32 = 0.0, br: f32 = 0.0, bl: f32 = 0.0 }
+
+pub fn Corners.all(r: f32) -> Corners { Corners { tl: r, tr: r, br: r, bl: r } }
+/// Round above and square below, as a sheet that comes up from the lower edge.
+pub fn Corners.top(r: f32) -> Corners { Corners { tl: r, tr: r } }
+pub fn Corners.bottom(r: f32) -> Corners { Corners { br: r, bl: r } }
+/// The corners of a box that lies `by` within this one.
+fn Corners.less(c: Corners, by: f32) -> Corners {
+    Corners { tl: std.f32.max(0.0, c.tl - by), tr: std.f32.max(0.0, c.tr - by), br: std.f32.max(0.0, c.br - by), bl: std.f32.max(0.0, c.bl - by) }
+}
+
+/// Where a gradient runs. Places are shares of the box: `0.0, 0.0` is its upper left corner and `1.0, 1.0` the lower right one.
+@derive(Copy, Eq, Show)
+pub enum Way {
+    /// At an angle as in CSS: 0 runs up, 90 to the right and 180 down. The ends are where the corners get the first and the last colour.
+    Line(f32)
+    /// From one place to another.
+    Between { x0: f32, y0: f32, x1: f32, y1: f32 }
+    /// From a middle to all sides. `rx` is a share of the width and `ry` of the height; with an `ry` of 0 it is a circle, and `rx` a share
+    /// of the shorter side.
+    Round { x: f32, y: f32, rx: f32, ry: f32 }
+    /// Around a middle, clockwise from an angle that counts as for `Line`.
+    Sweep { x: f32, y: f32, from: f32 }
+    /// Like `Round`, with straight sides.
+    Diamond { x: f32, y: f32, rx: f32, ry: f32 }
+}
+
+/// Colours and where each of them is, from 0 to 1 in rising order. Before the first and behind the last the colour stays, and two at
+/// the same place make a hard edge. At most 64 count.
+@derive(Eq, Show)
+pub struct Gradient { stops: Vec<(f32, Color)>, way: Way = .Line(180.0) }
+
+/// `Gradient.line(180.0, [(0.0, top), (1.0, bottom)])` runs down.
+pub fn Gradient.line(degrees: f32, move stops: Vec<(f32, Color)>) -> Gradient { Gradient { stops, way: .Line(degrees) } }
+/// From the middle of the box to its sides.
+pub fn Gradient.round(move stops: Vec<(f32, Color)>) -> Gradient { Gradient { stops, way: .Round { x: 0.5, y: 0.5, rx: 0.5, ry: 0.5 } } }
+/// Once around the middle of the box, clockwise from the top.
+pub fn Gradient.sweep(move stops: Vec<(f32, Color)>) -> Gradient { Gradient { stops, way: .Sweep { x: 0.5, y: 0.5, from: 0.0 } } }
+
+/// Colours at the same distance from each other, for a [[Gradient]].
+pub fn evenly(colors: [Color]) -> Vec<(f32, Color)> {
+    let out: Vec<(f32, Color)> = []
+    let last = std.num.max(colors.len(), 2) - 1
+    for i in 0..colors.len() { out.push((i.to_f32() / last.to_f32(), colors[i])) }
+    out
+}
+
+/// A shadow, with the numbers that a design names. It never shows through the box that throws it.
+@derive(Copy, Eq, Show)
+pub struct Shadow {
+    color: Color = Color { a: 64 }
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// How soft it is; 0 has a sharp edge.
+    blur: f32 = 0.0
+    /// How much larger than the box it is on each side.
+    spread: f32 = 0.0
+    /// Falls into the box instead, as if that were a hole.
+    inside: bool = false
+}
+
+/// A border with a width for each side, inside the box. It does not move the content, so give that some padding.
+@derive(Eq, Show)
+pub struct Edges {
+    /// `l` is the side where a layout starts, as for all [[Insets]].
+    width: Insets = Insets { }
+    color: Color = Color { }
+    /// Used in place of `color`.
+    paint: Option<Gradient> = .None
+    /// Length of a dash and of the gap behind it. Both give a little, so that a side or a round outline ends as it begins. 0 is a solid line.
+    dash: f32 = 0.0
+    gap: f32 = 0.0
+}
+
+/// See [[Ui.look]]. What is left out stays as `Style` says.
+@derive(Eq, Show)
+pub struct Look {
+    /// In place of `Style.radius`.
+    corners: Option<Corners> = .None
+    /// Lies over `Style.bg`.
+    fill: Option<Gradient> = .None
+    /// The first lies on top.
+    shadows: Vec<Shadow> = []
+    /// In place of `Style.border`.
+    edges: Option<Edges> = .None
+    /// See [[Look.frosted]].
+    frost: f32 = 0.0
+    /// See [[Ui.blend]] and [[Ui.clip]].
+    /// The block is a layer of its own.
+    group: bool = false
+    mix: Blend = .Normal
+    cut: Option<Hole> = .None
+}
+
+/// What a node wears, by its id in `Tree.looks`. It counts only for the build that said it.
+struct Worn { id: u64, epoch: u32, look: Look }
+
+/// Dresses the block built just before. Call it in each build, as the block itself; with [[Ui.animate]] its numbers can move.
+@inline
+pub fn Ui.look<Msg>(mut ui: Ui<Msg>, move look: Look) {
+    let n = ui.before()
+    if n != NIL { needs_looks(mut ui.tree, n, move look) }
+}
+
+@inline(never)
+priv fn needs_looks(mut t: Tree, n: u32, move look: Look) {
+    let i = n.to_u64()
+    let id = t.nodes[i].id
+    let same = if t.looks.get(id) is .Some(w) { w.look == look } else { false }
+    if !same { t.nodes[i].repaint = true }
+    // Each block has one at most, so with more of them than blocks some belong to blocks that are gone.
+    if t.looks.all.len() > t.live() {
+        let old = std.mem.take(mut t.looks)
+        for w in move old.all { let one = move w; if t.find(one.id) != NIL { let key = one.id; t.looks.put(key, move one) } }
+    }
+    t.looks.put(id, Worn { id, epoch: t.nodes[i].epoch, look })
+}
+
+/// Whether the node wears something. One that no longer does is drawn again.
+fn Tree.dressed(mut t: Tree, i: u64) -> bool {
+    if t.looks.all.is_empty() { return false }
+    let id = t.nodes[i].id
+    let .Some(w) = t.looks.get(id) else { return false }
+    if w.epoch == t.nodes[i].epoch { return true }
+    let _ = t.looks.remove(id)
+    t.nodes[i].repaint = true
+    false
+}
+
+fn Tree.grouped(mut t: Tree, i: u64) -> bool {
+    if !t.dressed(i) { return false }
+    if t.looks.get(t.nodes[i].id) is .Some(w) { w.look.group } else { false }
+}
+
+/// The corners of a node as seen.
+priv fn Tree.corners(t: Tree, i: u64) -> Corners {
+    let n = t.nodes[i]
+    let c = Corners.all(n.style.radius)
+    if t.looks.get(n.id) is .Some(w) { c = w.look.corners ?? c }
+    if n.back { Corners { tl: c.tr, tr: c.tl, br: c.bl, bl: c.br } } else { c }
+}
+
+/// The box of a node with all of its shadows.
+fn Tree.look_reach(t: Tree, i: u64, r: Rect) -> Rect {
+    let out = r
+    let .Some(w) = t.looks.get(t.nodes[i].id) else { return r }
+    for s in w.look.shadows {
+        if s.inside || s.color.a == 0 { continue }
+        // Three times the spread of the bell curve, whose spread is half of the blur.
+        let far = grow(r, s.spread + s.blur * 1.5 + 1.0)
+        out = out.union(Rect { x: far.x + s.x, y: far.y + s.y, ..far })
+    }
+    out
+}
+
+// Layers: what painting leaves for the renderers.
+
+@derive(Copy, Eq, Show)
+enum What { Fill, Edge, Shadow, Inside }
+
+/// One layer of a look in logical pixels. The command that names it has its box.
+@derive(Eq, Show)
+struct Coat {
+    what: What = .Fill
+    corners: Corners = Corners { }
+    color: Color = CLEAR
+    /// Its stops in `DisplayList.stops`. Without any it has only its colour.
+    from: u64 = 0
+    count: u64 = 0
+    way: Way = .Line(0.0)
+    /// Of an edge, or of the solid one that will cover the rim of a filling.
+    width: Insets = Insets { }
+    dash: f32 = 0.0
+    gap: f32 = 0.0
+    shadow: Shadow = Shadow { }
+    /// Fills it with this picture, stretched or cut to cover.
+    picture: Option<u64> = .None
+    stretch: bool = false
+    /// Fills it with what lies behind it, as soft as this says.
+    frost: f32 = 0.0
+    /// Fills it with the leaf of this node.
+    leaf: u64 = 0
+    mix: Blend = .Normal
+}
+
+/// The colour is premultiplied, so a clear end has no colour of its own.
+@derive(Copy, Eq, Show)
+struct GradientStop { at: f32, color: u32 }
+
+const MOST_STOPS: u64 = 64
+
+priv fn DisplayList.layer(mut l: DisplayList, rect: Rect, alpha: f32, move layer: Coat) {
+    if layer.count == 0 && layer.picture is .None && layer.color.a == 0 && layer.frost == 0.0 && layer.leaf == 0 { return }
+    l.cmds.push(.Look { rect, at: l.coats.len(), k: 1.0, alpha })
+    l.coats.push(move layer)
+}
+
+/// The same layer in the colours of a gradient.
+fn DisplayList.graded(mut l: DisplayList, layer: Coat, g: Gradient) -> Coat {
+    let from = l.stops.len()
+    let least: f32 = 0.0
+    for i in 0..std.num.min(g.stops.len(), MOST_STOPS) {
+        let (at, color) = g.stops[i]
+        least = clampf(at, least, 1.0)
+        l.stops.push(GradientStop { at: least, color: weaken(color.alpha(255).packed(), color.a.to_u32()) })
+    }
+    Coat { from, count: l.stops.len() - from, way: g.way, ..layer }
+}
+
+/// Everything of a dressed node that lies behind its content.
+fn paint_look(t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList) {
+    let n = t.nodes[i]
+    let .Some(w) = t.looks.get(n.id) else { return }
+    let plain = Coat { corners: t.corners(i) }
+    let k = w.look.shadows.len()
+    while k > 0 {
+        k -= 1
+        let s = w.look.shadows[k]
+        if !s.inside { out.layer(r, alpha, Coat { what: .Shadow, color: s.color, shadow: s, ..plain }) }
+    }
+    out.layer(r, alpha, Coat { frost: w.look.frost, ..plain })
+    let rim = if n.style.border_color.a == 255 { Insets.all(n.style.border) } else { Insets { } }
+    if w.look.edges is .Some(e) {
+        let solid = e.dash <= 0.0 && if e.paint is .Some(g) { g.stops.all { s => s.1.a == 255 } } else { e.color.a == 255 }
+        rim = if !solid { Insets { } } else if n.back { e.width.turned() } else { e.width }
+    }
+    plain.width = rim
+    out.layer(r, alpha, Coat { color: n.style.bg, ..plain })
+    if w.look.fill is .Some(g) {
+        let layer = out.graded(plain, g)
+        out.layer(r, alpha, move layer)
+    }
+}
+
+/// What lies over a picture as well: shadows that fall inside, and the border.
+fn paint_look_top(t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList) {
+    let n = t.nodes[i]
+    let .Some(w) = t.looks.get(n.id) else { return }
+    let plain = Coat { corners: t.corners(i) }
+    let k = w.look.shadows.len()
+    while k > 0 {
+        k -= 1
+        let s = w.look.shadows[k]
+        if s.inside { out.layer(r, alpha, Coat { what: .Inside, color: s.color, shadow: s, ..plain }) }
+    }
+    let edge = Coat { what: .Edge, color: n.style.border_color, width: Insets.all(n.style.border), ..plain }
+    if w.look.edges is .Some(e) {
+        edge = Coat { color: e.color, width: if n.back { e.width.turned() } else { e.width }, dash: e.dash, gap: e.gap, ..edge }
+        if e.paint is .Some(g) { edge = out.graded(edge, g) }
+    }
+    if w.look.edges is .Some(_) || n.style.border > 0.0 { out.layer(r, alpha, move edge) }
+}
+
+/// A colour over the whole box of a dressed node.
+fn paint_look_flood(t: Tree, i: u64, r: Rect, color: Color, mut out: DisplayList) { out.layer(r, 1.0, Coat { color, corners: t.corners(i) }) }
+
+/// The pixels of a node that has its own, as one layer.
+fn paint_layer(t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList) {
+    if t.looks.get(t.nodes[i].id) is .Some(w) { out.layer(r, alpha, Coat { corners: t.corners(i), leaf: w.id, mix: w.look.mix }) }
+}
+
+/// Gives the picture that was painted last the corners of its node.
+fn round_picture(t: Tree, i: u64, mut out: DisplayList) {
+    if out.cmds.is_empty() { return }
+    if out.cmds[out.cmds.len() - 1] is .Picture { rect, key, alpha, stretch, .. } {
+        out.cmds.truncate(out.cmds.len() - 1)
+        let p = t.nodes[i].style.pad
+        let inset = std.f32.min(std.f32.min(p.l, p.r), std.f32.min(p.t, p.b))
+        let c = t.corners(i).less(inset)
+        out.layer(rect, alpha.to_f32() / 255.0, Coat { corners: c, picture: .Some(key), stretch })
+    }
+}
+
+// Layers in physical pixels, the same for each renderer.
+
+/// Where a layer gets its colours, as the shaders number it.
+const FROM_COLOR: u32 = 0
+const FROM_LINE: u32 = 1
+const FROM_ROUND: u32 = 2
+const FROM_SWEEP: u32 = 3
+const FROM_DIAMOND: u32 = 4
+const FROM_PICTURE: u32 = 5
+const FROM_BEHIND: u32 = 6
+
+/// A layer on its way to the screen.
+struct Cut {
+    what: What
+    box: Box2
+    /// All that it can touch.
+    reach: Box2
+    /// Top left, top right, bottom right, bottom left.
+    round: [f32; 4]
+    /// Of an edge its widths left, above, right and below; of a shadow its offset, the spread of its bell curve, and how much larger it is.
+    wide: [f32; 4]
+    /// The share of a dash in its period, and the periods: along the whole outline with 0 in the last one, or else for the level and for the upright sides.
+    /// A share of 0 is a solid line.
+    dash: [f32; 3] = [0.0, 0.0, 0.0]
+    source: u32 = FROM_COLOR
+    /// From a pixel to the place in the gradient or the picture.
+    map: Affine = Affine { }
+    color: Color
+}
+
+/// The layer on `rect` at `scale` physical pixels per logical one, `k` times as large as it was painted.
+fn Coat.cut(l: Coat, rect: Rect, k: f32, scale: f32) -> Cut {
+    let box = rect.snap(scale)
+    let by = k * scale
+    let w = (box.x1 - box.x0).to_f32()
+    let h = (box.y1 - box.y0).to_f32()
+    let c = l.corners
+    let fit: f32 = by
+    for (side, both) in [(w, c.tl + c.tr), (w, c.bl + c.br), (h, c.tl + c.bl), (h, c.tr + c.br)] { if both * fit > side { fit = std.f32.max(0.0, side / both) } }
+    let out = Cut { what: l.what, box, reach: box, round: [c.tl * fit, c.tr * fit, c.br * fit, c.bl * fit], wide: [0.0, 0.0, 0.0, 0.0], color: l.color }
+    match l.what {
+        .Fill => {}
+        .Edge => {
+            out.wide = [thick(l.width.l, by), thick(l.width.t, by), thick(l.width.r, by), thick(l.width.b, by)]
+            if l.dash > 0.0 && l.gap > 0.0 { out.dash = out.dashes(l.dash * by, l.gap * by, w, h) }
+        }
+        .Shadow | .Inside => {
+            let s = l.shadow
+            out.wide = [s.x * by, s.y * by, s.blur * 0.5 * by, s.spread * by]
+            // A sharp one keeps to whole pixels.
+            if s.blur <= 0.0 { for v in mut out.wide { v = std.f32.round(v) } }
+            if l.what is .Shadow {
+                let far = std.f32.ceil(out.wide[3] + out.wide[2] * 3.0).to_i32() + 1
+                let (x, y) = (std.f32.round(out.wide[0]).to_i32(), std.f32.round(out.wide[1]).to_i32())
+                out.reach = Box2 { x0: box.x0 + x - far, y0: box.y0 + y - far, x1: box.x1 + x + far, y1: box.y1 + y + far }
+            }
+        }
+    }
+    if l.frost > 0.0 { out.source = FROM_BEHIND }
+    if l.count > 0 { let (source, map) = l.way.map(box); out.source = source; out.map = map }
+    // Both would be half clear at the outermost pixels of a round corner, and the filling would shine through there.
+    if l.what is .Fill && std.f32.min(std.f32.min(l.width.l, l.width.r), std.f32.min(l.width.t, l.width.b)) * by >= 1.5 {
+        out.box = Box2 { x0: box.x0 + 1, y0: box.y0 + 1, x1: box.x1 - 1, y1: box.y1 - 1 }
+        for one in mut out.round { one = std.f32.max(0.0, one - 1.0) }
+    }
+    out
+}
+
+priv fn thick(v: f32, by: f32) -> f32 { if v > 0.0 { border_px(v, by) } else { 0.0 } }
+
+/// Fits dashes to the outline, see `Cut.dash`.
+priv fn Cut.dashes(c: Cut, dash: f32, gap: f32, w: f32, h: f32) -> [f32; 3] {
+    let share = dash / (dash + gap)
+    let r = c.round
+    if r[0] + r[1] + r[2] + r[3] > 0.0 && c.wide[0] > 0.0 && c.wide[1] > 0.0 && c.wide[2] > 0.0 && c.wide[3] > 0.0 {
+        let long = 2.0 * (w + h)
+        for one in r { long += std.f32.max(0.0, one - c.wide[0] * 0.5) * std.f32.PI * 0.5 - 2.0 * one }
+        return [share, long / std.f32.max(1.0, std.f32.round(long / (dash + gap))), 0.0]
+    }
+    [share, period(w, dash, gap), period(h, dash, gap)]
+}
+
+/// The length of a dash and its gap on a side that begins and ends with a dash, so that corners are closed.
+priv fn period(side: f32, dash: f32, gap: f32) -> f32 { side / (std.f32.max(1.0, std.f32.round((side + gap) / (dash + gap))) - 1.0 + dash / (dash + gap)) }
+
+/// How a gradient on `box` is read: the kind of its source, and the way from a pixel to the place `u`, `v` in it. A line is at `u`, a round one at the distance
+/// from 0, one with straight sides at the sum of both, and a sweep at the angle from `u` to `v`.
+priv fn Way.map(w: Way, box: Box2) -> (u32, Affine) {
+    let x0 = box.x0.to_f32()
+    let y0 = box.y0.to_f32()
+    let wide = std.f32.max(1.0, (box.x1 - box.x0).to_f32())
+    let high = std.f32.max(1.0, (box.y1 - box.y0).to_f32())
+    match w {
+        .Line(degrees) => {
+            let dx = sine(degrees)
+            let dy = -sine(degrees + 90.0)
+            let long = (wide * dx).abs() + (high * dy).abs()
+            (FROM_LINE, line_map(x0 + wide * 0.5 - dx * long * 0.5, y0 + high * 0.5 - dy * long * 0.5, dx * long, dy * long))
+        }
+        .Between { x0: ax, y0: ay, x1: bx, y1: by } => (FROM_LINE, line_map(x0 + ax * wide, y0 + ay * high, (bx - ax) * wide, (by - ay) * high))
+        .Round { x, y, rx, ry } => (FROM_ROUND, around_map(x0 + x * wide, y0 + y * high, wide, high, rx, ry))
+        .Diamond { x, y, rx, ry } => (FROM_DIAMOND, around_map(x0 + x * wide, y0 + y * high, wide, high, rx, ry))
+        .Sweep { x, y, from } => {
+            let sin = sine(from)
+            let cos = sine(from + 90.0)
+            let mx = x0 + x * wide
+            let my = y0 + y * high
+            (FROM_SWEEP, Affine { a: sin, c: -cos, x: cos * my - sin * mx, b: cos, d: sin, y: -cos * mx - sin * my })
+        }
+    }
+}
+
+priv fn line_map(x: f32, y: f32, dx: f32, dy: f32) -> Affine {
+    let k = 1.0 / std.f32.max(1.0e-6, dx * dx + dy * dy)
+    Affine { a: dx * k, c: dy * k, x: -(x * dx + y * dy) * k, b: 0.0, d: 0.0, y: 0.0 }
+}
+
+priv fn around_map(x: f32, y: f32, w: f32, h: f32, rx: f32, ry: f32) -> Affine {
+    let across = std.f32.max(1.0e-3, if ry == 0.0 { rx * std.f32.min(w, h) } else { rx * w })
+    let down = if ry == 0.0 { across } else { std.f32.max(1.0e-3, ry * h) }
+    Affine { a: 1.0 / across, x: -x / across, d: 1.0 / down, y: -y / down }
+}
+
+/// The box of a leaf with `w` by `h` pixels, each on one of the window's unless something around it is scaled.
+fn Cut.fit(mut c: Cut, w: u32, h: u32) {
+    if (c.box.x1 - c.box.x0 - w.to_i32()).abs() <= 1 { c.box.x1 = c.box.x0 + w.to_i32() }
+    if (c.box.y1 - c.box.y0 - h.to_i32()).abs() <= 1 { c.box.y1 = c.box.y0 + h.to_i32() }
+    c.reach = c.box
+    c.source = FROM_PICTURE
+    c.map = picture_map(c.box, w, h, true)
+}
+
+/// From a pixel to the place in a picture of `w` by `h` on `box`, where 0 to 1 is all of it.
+fn picture_map(box: Box2, w: u32, h: u32, stretch: bool) -> Affine {
+    let kx = (box.x1 - box.x0).to_f32() / w.to_f32()
+    let ky = (box.y1 - box.y0).to_f32() / h.to_f32()
+    if !stretch { kx = std.f32.max(kx, ky); ky = kx }
+    let (a, d) = (1.0 / (kx * w.to_f32()), 1.0 / (ky * h.to_f32()))
+    Affine { a, x: 0.5 - (box.x0 + box.x1).to_f32() * 0.5 * a, d, y: 0.5 - (box.y0 + box.y1).to_f32() * 0.5 * d }
+}
