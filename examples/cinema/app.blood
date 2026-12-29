@@ -1,0 +1,57 @@
+/// A video and a web page between things that the app draws itself, see `flodd/views.blood`.
+namespace cinema
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Went, Plays, Page, Asks, Said }
+
+@derive(flodd.Keep) struct State { video: str = "https://media.w3.org/2010/05/sintel/trailer.mp4", moving: str = "https://upload.wikimedia.org/wikipedia/commons/2/2c/Rotating_earth_%28large%29.gif", plays: bool = false, page: bool = false, asks: bool = false, said: str = "" }
+
+/// A page made for the app would tell it here what was bought, see `flodd/talk.blood`.
+const TICKETS: str = "https://example.com/"
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { w.visit(.Went); let _ = w.page_says(.Said) }
+        // The address of the page may name another video or moving picture.
+        .Went => if w.reply() is .Ok(r) && r.text().starts_with("http") { if r.text().ends_with(".gif") { s.moving = r.text() } else { s.video = r.text() } }
+        .Plays => s.plays = !s.plays
+        .Page => s.page = !s.page
+        .Asks => s.asks = !s.asks
+        .Said => if w.reply() is .Ok(r) { s.said = r.text(); w.tell_page(TICKETS, "Enjoy the film"); let _ = w.page_says(.Said) }
+    }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.from(flodd.Color.hex(0x2f5bd0), ui.is_dark())
+    let safe = ui.insets
+    let body = flodd.TextStyle { size: th.text_size, color: th.muted }
+    ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
+        ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 16.0, pad: flodd.Insets { l: 20.0, t: safe.t + 20.0, r: 20.0, b: safe.b + 20.0 } }) { mut ui =>
+            ui.heading("Cinema", flodd.TextStyle { size: 28.0, color: th.text, bold: true })
+            ui.ratio(16.0 / 9.0, flodd.Style { w: .Fill }) { mut ui =>
+                ui.label("Trailer")
+                ui.video(s.video, flodd.Style { w: .Fill, h: .Fill, bg: flodd.Color { } }, flodd.VideoStyle { plays: s.plays, muted: true, loops: true })
+            }
+            ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+                ui.button(if s.plays { "Pause" } else { "Play" }, th, .Plays)
+                ui.button("Tickets", th, .Page)
+                ui.button("About", th, .Asks)
+            }
+            if s.page {
+                ui.label("Tickets")
+                ui.web_page(TICKETS, flodd.Style { w: .Fill, h: .Px(260.0), bg: th.surface })
+            }
+            if s.said != "" { ui.text("The page says: ${s.said}", body) }
+            if !ui.is_still() {
+                // The page above comes and goes, and this one stays the same.
+                ui.key(1)
+                ui.label("The earth turns")
+                ui.moving_image(s.moving, flodd.Style { w: .Fill, h: .Px(160.0) })
+            }
+            for i in 0..12u32 { ui.text("Row ${i + 1}. The video and the page move along when this scrolls, and a dialog hides them while it is open.", body) }
+        }
+        ui.dialog(s.asks, th, .Asks) { mut ui =>
+            ui.text("The app draws this dialog, so the video makes room for it.", flodd.TextStyle { size: th.text_size, color: th.text })
+            ui.button("Good", th, .Asks)
+        }
+    }
+}

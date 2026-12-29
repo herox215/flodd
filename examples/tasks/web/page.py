@@ -7,7 +7,7 @@ PAGES.json comes from platform/first: for each page its address, title, texts an
 works the same without it, but has one page, and nothing to see or to find before the app is there.
 
 The names of a website's files contain a hash of their content, so a server may let browsers keep all but
-index.html, manifest.json and sw.js for good. It should compress .wasm and .ttf and send .wasm as application/wasm.
+index.html, manifest.json and sw.js for good. It should compress .wasm and send .wasm as application/wasm.
 
 An app with a file web/manifest.json can be installed and starts without a network, see docs/guide.md.
 """
@@ -25,14 +25,21 @@ import urllib.parse
 
 WEB = pathlib.Path(__file__).resolve().parent
 ROOT = WEB.parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "platform/fonts")]
 from about import about  # noqa: E402
+from parts import known, named  # noqa: E402
+from letters import fonts_of  # noqa: E402
+from piece import piece  # noqa: E402
 SCRIPTS = ("screen.js", "typing.js", "history.js", "jobs.js", "decoder.js", "words.js", "reader.js", "translation.js", "print.js", "host.js")
 # What build.sh found in the app, see tools/parts.py. Without a word from it a page can do everything.
-DEVICE = os.environ.get("DEVICE", "share file photo note reminder place exact scan now database").split()
-FOR_DEVICE = {"share.js": {"share", "file"}, "photo.js": {"photo"}, "note.js": {"note"}, "place.js": {"place", "exact"}, "scan.js": {"scan"}, "now.js": {"now"}, "database.js": {"database"}}
+DEVICE = os.environ.get("DEVICE", "share file photo note reminder place exact scan now database pick clip buzz awake keys back online sound socket view secret prove enter record stream talk full fetch keep").split()
+FOR_DEVICE = {"fetch.js": {"fetch"}, "keep.js": {"keep", "secret"}, "share.js": {"share", "file"}, "photo.js": {"photo"}, "note.js": {"note"}, "place.js": {"place", "exact"}, "scan.js": {"scan"}, "now.js": {"now"}, "database.js": {"database"},
+              "gear.js": {"pick", "clip", "buzz", "awake", "full", "keys", "back", "online"}, "sound.js": {"sound"}, "socket.js": {"socket"}, "views.js": {"view"},
+              "secret.js": {"secret"}, "prove.js": {"prove"}, "enter.js": {"enter"}, "record.js": {"record"}, "stream.js": {"stream"}, "talk.js": {"talk"}}
 SCRIPTS += tuple(file for file, uses in FOR_DEVICE.items() if uses & set(DEVICE))
-FONTS = {"REGULAR": "WorkSans-Regular.ttf", "BOLD": "WorkSans-Bold.ttf"}
+# What stands in for a script when the app is built without the part of `flodd.Parts` that needs it.
+WITHOUT = {"typing.js": ("texts", (WEB / "no_typing.js").read_text()), "decoder.js": ("pictures", "const decoder = () => {}"),
+           "translation.js": ("translate", "const translation = () => () => {}")}
 PICTURES = {"VALLEY": "valley.jpg", "DROP": "drop.png"}
 
 
@@ -74,6 +81,12 @@ DEVICE.database = {
 }"""
 
 
+def without_notes(shader):
+    """A shader without comments, indentation and empty lines."""
+    lines = (line.split("//")[0].strip() for line in shader.splitlines())
+    return "\n".join(line for line in lines if line)
+
+
 def template(app, name, extra=""):
     """The page with its script and shaders, but without its files. An app may bring its own in web/."""
     own = ROOT / "examples" / app / "web" / name
@@ -83,10 +96,12 @@ def template(app, name, extra=""):
         text = text.replace('lang="de"', f'lang="{html.escape(facts["language"])}"').replace("Flodd Demo", html.escape(facts["title"]))
     elif app != "tasks":
         text = text.replace("Flodd Demo", f"Flodd {app}")
-    lines = [l for f in SCRIPTS for l in (WEB / f).read_text().splitlines() if not l.startswith("import ")]
+    parts = named(app, known())
+    scripts = [WITHOUT[f][1] if f in WITHOUT and WITHOUT[f][0] not in parts else (WEB / f).read_text() for f in SCRIPTS]
+    lines = [l for script in scripts for l in script.splitlines() if not l.startswith("import ")]
     text = text.replace("/*HOST*/", "\n".join([*(l.removeprefix("export ") for l in lines), extra]))
     for part in ("vert", "frag"):
-        text = text.replace(f"/*{part.upper()}*/", (ROOT / f"platform/gpu/box.{part}").read_text())
+        text = text.replace(f"/*{part.upper()}*/", without_notes((ROOT / f"platform/gpu/box.{part}").read_text()))
     return text
 
 
@@ -94,11 +109,15 @@ def scanner():
     """The reader of codes, for browsers that have none. None for an app that never scans."""
     if "scan" not in DEVICE:
         return None
-    file = ROOT / "out" / "scanner.wasm"
-    subprocess.run(["blood", "build", "scanner", "--opt", "z", "--lto", "full", "--strip-blame", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", str(file)],
-                   cwd=ROOT, stdout=subprocess.DEVNULL, check=True)
-    if shutil.which("wasm-opt"):
-        subprocess.run(["wasm-opt", "-Oz", "--all-features", str(file), "-o", str(file)], check=True)
+    file, key = ROOT / "out" / "scanner.wasm", ROOT / "out" / "scanner.key"
+    # It is the same for every app, so it is built again only when the framework has changed.
+    sources = b"".join(p.read_bytes() for p in sorted([*(ROOT / "packages").rglob("*.blood"), *(ROOT / "platform/small").glob("*.*")])) + str(shutil.which("wasm-opt")).encode()
+    now = hashlib.sha256(sources).hexdigest()
+    if file.is_file() and key.is_file() and key.read_text() == now:
+        return file
+    key.unlink(missing_ok=True)
+    subprocess.run(["sh", "platform/small/web.sh", "scanner", str(file)], cwd=ROOT, stdout=subprocess.DEVNULL, check=True)
+    key.write_text(now)
     return file
 
 
@@ -118,20 +137,20 @@ def page(app, module):
     if reader:
         text = text.replace("/*SCANNER*/", "data:application/wasm;base64," + b64(reader))
     here = shown(app)
-    for name, file in (FONTS | PICTURES).items():
-        text = text.replace(f"/*{name}*/", b64(ROOT / "assets" / file) if name in FONTS or file in here else "")
+    text = text.replace("/*FONTS*/", b64(fonts_of(app)))
+    for name, file in PICTURES.items():
+        text = text.replace(f"/*{name}*/", b64(ROOT / "assets" / file) if file in here else "")
     return text
 
 
 # What a page with a ready-made picture does: it shows it before anything else keeps the browser busy (a page in the
-# background is never asked to draw), gives it the app's fonts as soon as they are here, and drops it below the app.
+# background is never asked to draw), and drops it below the app.
 # A tap on it reaches the app when that is ready.
 BEFORE = """const first = document.getElementById("first")
 let early = null
 const tapped = ev => { early = ev }
 if (first) {
   addEventListener("click", tapped)
-  for (const [file, weight] of [[regular, "400"], [bold, "700"]]) file.then(bytes => document.fonts.add(new FontFace("first", bytes, { weight })))
   await new Promise(done => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, 100) })
 }"""
 AFTER = """
@@ -202,19 +221,19 @@ def site(app, module, folder, pages=None):
     reader = scanner()
     extra = [put(reader, "scanner")] if reader else []
     text = text.replace("/*SCANNER*/", "".join(extra))
-    fonts = {name: put(ROOT / "assets" / file, pathlib.Path(file).stem) for name, file in FONTS.items()}
-    for name, file in fonts.items():
-        text = text.replace(f"/*{name}*/", file)
+    letters = fonts_of(app)
+    fonts = put(letters, letters.stem)
+    text = text.replace("/*FONTS*/", fonts)
     files = {file: put(ROOT / "assets" / file, pathlib.Path(file).stem) for file in shown(app)}
     fetches = ", ".join(f'{json.dumps(file)}: fetch({json.dumps(name)}, {{ priority: "low" }})' for file, name in files.items())
     text = smaller(text.replace("/*PICTURES*/", f"{{ {fetches} }}"))
     for page in pages:
-        put_page(folder, text, page)
+        put_page(folder, text, page, letters)
     if about_app:
         (folder / "manifest.json").write_text(about_app)
     if worker:
         script = "\n".join((WEB / part).read_text() for part in worker)
-        script = script.replace("/*FILES*/", json.dumps([code, *extra, *fonts.values(), *files.values(), *data]))
+        script = script.replace("/*FILES*/", json.dumps([code, *extra, fonts, *files.values(), *data]))
         script = script.replace("/*PAGES*/", json.dumps([urllib.parse.quote(page["address"], safe="/!*'()&=+$,;:@~") for page in pages]))
         # Browsers look for a new version by comparing this file, so it changes with the page.
         mark = hashlib.sha256((folder / "index.html").read_bytes()).hexdigest()[:10]
@@ -241,7 +260,18 @@ def data_block(page, language):
     return f'<script type="application/ld+json">{text}</script>\n'
 
 
-def put_page(folder, text, page):
+def in_its_font(first, fonts):
+    """The ready-made picture with a small font that has just its letters, so that it looks like the app from the start."""
+    faces = ""
+    for bold, tag in enumerate("pb"):
+        letters = html.unescape("".join(re.findall(f"<{tag} [^>]*>([^<]*)", first)))
+        if letters:
+            font = base64.b64encode(piece(fonts, bold, letters)).decode()
+            faces += f"@font-face {{ font-family: first; font-weight: {700 if bold else 400}; src: url(data:font/ttf;base64,{font}) }}\n"
+    return first.replace("<style>\n", "<style>\n" + faces, 1)
+
+
+def put_page(folder, text, page, fonts):
     """One page of a website. All have the same app, which starts at the page's address."""
     depth = len(page["address"].split("/")) if page["address"] else 0
     title, about = html.escape(page["title"]), html.escape(page["about"])
@@ -253,7 +283,7 @@ def put_page(folder, text, page):
         ("ABOUT", f'<meta name="description" content="{about}">\n' if about else ""),
         ("DATA", data_block(page, language and language[1])),
         ("TEXT", f'<main id="text" dir="auto">\n{page["text"]}\n</main>\n' if page["text"] else ""),
-        ("FIRST", page["first"]),
+        ("FIRST", in_its_font(page["first"], fonts)),
     ):
         text = text.replace(f"/*{name}*/", part, 1)
     place = folder / page["address"]

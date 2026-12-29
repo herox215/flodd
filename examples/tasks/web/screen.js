@@ -3,42 +3,51 @@
 export const CHANGED = 1
 // Nothing to draw yet: the frame waits for words of the system.
 export const AGAIN = 64
+// The core draws so many rows at a time, which need little memory and stay in the cache of the processor.
+const STRIPE = 64
 
 export function pixelScreen(e, app, canvas) {
   const paint = canvas.getContext("2d", { alpha: false })
   const damage = e.blood_alloc(16, 16) >>> 0
-  let px = 0, len = 0, w = 0, h = 0
+  let px = 0, len = 0
   return {
     size(width, height) {
       if (px) e.blood_free(px, len * 4)
-      w = canvas.width = width
-      h = canvas.height = height
-      len = w * h
+      canvas.width = width
+      canvas.height = height
+      len = width * STRIPE
       px = e.blood_alloc(len * 4, 16) >>> 0
     },
     frame(now) {
-      const bits = e.fl_frame(app, now, px, len, damage, 4)
+      const bits = e.fl_frame(app, now, 0, 0, damage, 4)
       if (bits & CHANGED) {
-        // Memory may have grown, so views are made after the call.
-        const [x, y, dw, dh] = new Int32Array(e.memory.buffer, damage, 4)
-        const pixels = new Uint8ClampedArray(e.memory.buffer, px, len * 4)
-        if (dw && dh) paint.putImageData(new ImageData(pixels, w, h), 0, 0, x, y, dw, dh)
+        const [x, y, w, h] = new Int32Array(e.memory.buffer, damage, 4)
+        for (let top = y; w && top < y + h; top += STRIPE) {
+          e.fl_rows(app, top, px, len)
+          // Memory may have grown, so views are made after the call.
+          const pixels = new Uint8ClampedArray(e.memory.buffer, px, len * 4)
+          paint.putImageData(new ImageData(pixels, canvas.width, STRIPE), 0, top, x, 0, w, Math.min(STRIPE, y + h - top))
+        }
       }
       return bits
     },
+    close() { e.blood_free(px, len * 4) },
   }
 }
 
 const BOX = 32 // bytes per box, see packages/flodd/gpu.blood
 const DROP = 0, LOAD = 1, BIND = 2, STEP = 16 // bytes per step for the textures of pictures
 
-// Hands the shaders to the graphics driver, which compiles them beside the page. So call it before anything that
-// takes time. Answers null when the browser has no WebGL 2; the canvas can then still show pixels.
-export function openGpu(canvas, { vert, frag }) {
+// Hands the shaders to the graphics driver, which compiles them beside the page. Answers null without a graphics chip: then
+// the browser has no WebGL 2, or plays one on the processor, which takes several times as long as the pixels of the core.
+function openGpu(canvas, { vert, frag }) {
   const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false })
   if (!gl) return null
-  // Its first picture would be black.
-  canvas.style.visibility = "hidden"
+  const real = gl.getExtension("WEBGL_debug_renderer_info")
+  if (/swiftshader|llvmpipe|softpipe|basic render/i.test(gl.getParameter(real ? real.UNMASKED_RENDERER_WEBGL : gl.RENDERER))) {
+    gl.getExtension("WEBGL_lose_context")?.loseContext()
+    return null
+  }
   const link = () => {
     const program = gl.createProgram()
     for (const [kind, source] of [[gl.VERTEX_SHADER, vert], [gl.FRAGMENT_SHADER, frag]]) {
@@ -50,7 +59,48 @@ export function openGpu(canvas, { vert, frag }) {
     gl.linkProgram(program)
     return program
   }
-  return { gl, link, program: link() }
+  const soon = gl.getExtension("KHR_parallel_shader_compile"), program = link()
+  return { gl, link, program, ready: () => !soon || gl.isContextLost() || gl.getProgramParameter(program, soon.COMPLETION_STATUS_KHR) }
+}
+
+const idle = window.requestIdleCallback ?? setTimeout
+
+// Starts with pixels of the core, so that nobody waits for the graphics driver, and goes on with the GPU once that is ready.
+// Without one it stays with the pixels. They have a canvas of their own over `canvas`, because one canvas cannot do both.
+export function quickScreen(e, app, canvas, shaders, redraw) {
+  const over = canvas.cloneNode()
+  over.removeAttribute("id")
+  over.ariaHidden = true
+  let screen = pixelScreen(e, app, over), size, gpu, shown, ready
+  const wait = () => {
+    if (!gpu.ready()) return setTimeout(wait, 20)
+    screen.close()
+    screen = gpuScreen(e, app, canvas, gpu, redraw)
+    screen.size(...size)
+    ready = true
+    redraw()
+  }
+  return {
+    size(...now) {
+      size = now
+      screen.size(...size)
+      const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = canvas
+      over.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;pointer-events:none;border-radius:${getComputedStyle(canvas).borderRadius}`
+    },
+    frame(now) {
+      const bits = screen.frame(now)
+      if (bits & AGAIN) return bits
+      if (!shown) {
+        shown = true
+        canvas.after(over)
+        idle(() => { if (gpu = openGpu(canvas, shaders)) wait() })
+      } else if (ready && over.width) {
+        over.remove()
+        over.width = 0 // gives its memory back now
+      }
+      return bits
+    },
+  }
 }
 
 // `gpu` is the answer of openGpu.
@@ -120,7 +170,6 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-    gl.clearColor(1, 1, 1, 1)
     texture_side = 0
     fresh = 1
     stale = true
@@ -177,9 +226,12 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
     }
     gl.viewport(0, 0, canvas.width, canvas.height)
     gl.uniform2f(view, canvas.width, canvas.height)
+    // A page over the whole canvas costs the GPU nothing as the colour to clear with, see gl.c.
+    const [lt, rb, , , ink, , round, kind] = new Uint32Array(e.memory.buffer, boxes, 8)
+    let drawn = +(count && !lt && rb === (canvas.width | canvas.height << 16) >>> 0 && ink >>> 24 === 255 && !round && !kind)
+    gl.clearColor(...[0, 8, 16].map(by => drawn ? (ink >> by & 255) / 255 : 1), 1)
     gl.clear(gl.COLOR_BUFFER_BIT)
     gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(e.memory.buffer, boxes, count * BOX), gl.STREAM_DRAW)
-    let drawn = 0
     const todo = fetchSteps()
     gl.activeTexture(gl.TEXTURE1)
     for (let i = 0; i < todo.length; i += 4) {
@@ -212,7 +264,6 @@ export function gpuScreen(e, app, canvas, gpu, redraw) {
       if (!lost && !(bits & AGAIN) && (stale || bits & CHANGED)) {
         stale = false
         draw()
-        canvas.style.visibility = ""
       }
       return bits
     },

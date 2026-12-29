@@ -10,13 +10,14 @@ What is different in a running app:
 - It goes on from where it is, for the next call too. `restart` starts it again, with what it saved.
 - Time is real, and so are its requests and its storage. A name or a text that is not there yet gets a few seconds to come.
 - After a change to the code it waits until the app has it. If that does not compile, it uses the app as it was, says so and fails.
-- `size` and `open` do not work, and an app in a terminal gives no picture.
+- `size`, `open`, `page`, `hear`, `system` and shortcuts of the app do not work, and an app in a terminal gives no picture.
 - The steps go into the app itself. They need no permission, and leave the mouse, the keyboard and the clipboard alone.
 
 Options:
     --on PLATFORM       web, macos, linux, android or terminal, when the app runs on several
     --wait SECONDS      how long a name or a text may take to come, 3 by default
     --rects             prints places and sizes
+    --all               prints a long screen whole, also what is out of sight
     --save NAME         keeps what was done in the app since it was opened as a test, see `flodd test -h`
 """
 import sys
@@ -33,7 +34,7 @@ def main(args):
         return 0
     # In a project its name comes first; `-` stands for any app.
     name, *args = args or ["-"]
-    wish, rects, patience, steps, app, trouble, keep = None, False, 3.0, [], None, "", ""
+    wish, rects, whole, patience, steps, app, trouble, keep = None, False, False, 3.0, [], None, "", ""
     try:
         while args:
             word = args.pop(0)
@@ -49,6 +50,8 @@ def main(args):
                     patience = run.number(value)
             elif word == "--rects":
                 rects = True
+            elif word == "--all":
+                whole = True
             elif word.startswith("--"):
                 raise Problem(f"no option {word}, see `flodd use -h`")
             else:
@@ -58,15 +61,17 @@ def main(args):
         with app.turn():
             app.settle()
             for n, step in enumerate(steps):
+                before = run.Before(app)
                 try:
                     app = live.patiently(run.play, app, step, patience)
                 except Problem as p:
                     raise Problem(f"step {n + 1} `{step}`: {p}") from None
                 app.done(step)
+                run.tell(step, before.changes(app))
                 if step.strip() == "see" and n + 1 < len(steps):
-                    run.report(app, rects)
+                    run.report(app, rects, whole)
                     print()
-            run.report(app, rects)
+            run.report(app, rects, whole or not steps)
             if keep:
                 if trouble:
                     raise Problem("not saved: the newest code does not compile")
@@ -74,7 +79,7 @@ def main(args):
                 print(f"> saved {test.save(app.facts['app'], keep, app.all_done(), size)}")
     except (Problem, OSError) as p:
         if app and getattr(app, "list", None) and "crashed" not in str(p):
-            run.report(app, rects)
+            run.report(app, rects, whole)
         print(p, file=sys.stderr)
         return 1
     finally:

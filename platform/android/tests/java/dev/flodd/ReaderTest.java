@@ -43,6 +43,7 @@ public class ReaderTest {
     private Reader reader;
     private long app;
     private double now;
+    private Rect marked = new Rect();
 
     @Before
     public void start() throws Exception {
@@ -58,9 +59,9 @@ public class ReaderTest {
         window.addView(view);
         window.layout(0, 0, 800, 1600);
         view.layout(0, 0, 800, 1600);
-        app = open(400, 800, SCALE, Files.readAllBytes(Path.of(System.getProperty("fonts"), "WorkSans-Regular.ttf")), Files.readAllBytes(Path.of(System.getProperty("fonts"), "WorkSans-Bold.ttf")));
+        app = open(400, 800, SCALE, Files.readAllBytes(Path.of(System.getProperty("fonts"), "WorkSans.fonts")));
         assertTrue(app != 0);
-        reader = new Reader(view, app, SCALE, () -> { });
+        reader = new Reader(view, app, SCALE, () -> { }, box -> marked = box);
         frame();
         // The app starts empty until storage answers.
         assertTrue(act(find("Neue Aufgabe"), CLICK));
@@ -185,6 +186,10 @@ public class ReaderTest {
         assertTrue(reader.createAccessibilityNodeInfo(last).isVisibleToUser());
         assertTrue(reader.createAccessibilityNodeInfo(last).isAccessibilityFocused());
         assertNotNull(reader.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY));
+        // The app marks the place itself, and takes the mark away again.
+        assertFalse(marked.isEmpty());
+        assertTrue(act(last, AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS));
+        assertTrue(marked.isEmpty());
     }
 
     @Test
@@ -257,7 +262,7 @@ public class ReaderTest {
         assertEquals(0, events.size());
     }
 
-    private static native long open(float w, float h, float scale, byte[] regular, byte[] bold);
+    private static native long open(float w, float h, float scale, byte[] fonts);
     private static native int draw(long app, double now);
     private static native void type(long app, byte[] utf8);
 }

@@ -22,10 +22,7 @@ test "grain starts below the upper two fifths, grows, and is always less than wh
 }
 
 priv fn drawn(rect: Rect, clip: Rect) -> Vec<u32> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
-    let fonts = Fonts {
-        regular: Font.parse(std.sys.Fs.read("assets/WorkSans-Regular.ttf")?)?
-        bold: Font.parse(std.sys.Fs.read("assets/WorkSans-Bold.ttf")?)?
-    }
+    let fonts = Fonts.unpack(std.sys.Fs.read("assets/WorkSans.fonts")?)?
     let l = DisplayList { damage: Rect { w: 60.0, h: 60.0 } }
     l.cmds.push(.Clip { rect: clip })
     l.cmds.push(.Grain { rect, color: Color { }, radius: 20.0, flooded: false })

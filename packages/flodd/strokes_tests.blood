@@ -1,0 +1,50 @@
+namespace flodd
+
+priv fn stroke_view(s: u64, mut ui: Ui<u64>) {
+    let font = TextStyle { size: 20.0, color: Color.hex(0x111111) }
+    ui.column(Style { }) { mut ui =>
+        ui.text("price", if s == 0 { font } else { font.crossed() })
+        let r = Rich.new()
+        r.add("one ", font)
+        r.add("two", TextStyle { color: Color.hex(0xff0000), ..font }.underlined())
+        ui.rich(r, font, Style { }) { _ => 0 }
+        ui.text("slanted", font.italic())
+    }
+}
+
+priv fn stroke_on(mut s: u64, move m: u64, mut _w: Work<u64>) { s = m }
+
+test "lines lie under and through their letters only" {
+    provide { std.sys.Host } {
+        let app = App.new(0u64, test_fonts()?, 300.0, 200.0)
+        let _ = app.frame(0.0, stroke_view, stroke_on)
+        let bars = 0u64
+        let red = Rect { }
+        for c in app.list.cmds {
+            if c is .Fill { rect, color, .. } { bars += 1; if color.r == 255 { red = rect } }
+        }
+        assert bars == 1
+        let face = app.fonts.regular
+        assert (red.x - face.width("one ", 20.0)).abs() < 0.5 && (red.w - face.width("two", 20.0)).abs() < 0.5
+        app.send(1, stroke_on)
+        let _ = app.frame(16.0, stroke_view, stroke_on)
+        let sizes = 0u64
+        let through = 0u64
+        for c in app.list.cmds {
+            if c is .Fill { .. } { through += 1 }
+            // Slanted letters have the same place and width.
+            if c is .Text { size, .. } { if size == -20.0 { sizes += 1 } }
+        }
+        assert through == 2 && sizes == 1
+    }
+}
+
+test "slanted letters lean to the right" {
+    provide { std.sys.Host } {
+        let face = test_fonts()?.regular
+        let pen = flodd.coverage.Rasterizer.new()
+        let a = pen.shape(face, face.glyph('I'), 40.0, 0)
+        let b = pen.shape(face, face.glyph('I'), -40.0, 0)
+        assert a.h == b.h && a.dy == b.dy && b.w > a.w + 4
+    }
+}

@@ -19,14 +19,13 @@
 <script type="text/plain" id="vert">/*VERT*/</script>
 <script type="text/plain" id="frag">/*FRAG*/</script>
 <script type="text/plain" id="wasm">/*WASM*/</script>
-<script type="text/plain" id="regular">/*REGULAR*/</script>
-<script type="text/plain" id="bold">/*BOLD*/</script>
+<script type="text/plain" id="fonts">/*FONTS*/</script>
 <script type="module">
 /*HOST*/
 const bytes = id => Uint8Array.from(atob(document.getElementById(id).textContent.trim()), c => c.charCodeAt(0))
 const text = id => document.getElementById(id).textContent
 start({
-  wasm: bytes("wasm"), regular: bytes("regular"), bold: bytes("bold"),
+  wasm: bytes("wasm"), fonts: bytes("fonts"),
   shaders: location.hash === "#cpu" ? null : { vert: text("vert"), frag: text("frag") },
   canvas: document.getElementById("app"), input: document.getElementById("input"),
 }).then(app => { window.flodd = app }, err => { document.body.textContent = "It could not start: " + err.message })

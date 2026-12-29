@@ -27,3 +27,16 @@ test "only web addresses are fetched" {
 test "control characters in a text have no width, so none reaches the terminal" {
     for c in [0x7fu32, 0x80u32, 0x9bu32, 0x9fu32] { assert ui.tokens.scalar_width(c) == 0 }
 }
+
+test "every character is as wide as its cells" {
+    provide { std.sys.Host } {
+        let widths: Vec<u8> = []
+        for c in 32..0xffffu32 { widths.push(if c >= 0xd800 && c < 0xe000 { 9 } else { ui.tokens.scalar_width(c).to_u8() }) }
+        if std.sys.Env.var("CELLS") is .Some(path) { std.sys.Fs.write(path, widths)? }
+        let font = flodd.Fonts.unpack(cell_font())?.bold
+        for i in 0..widths.len() {
+            let c = i.to_u32() + 32
+            if widths[i] != 9 { assert font.advance(font.glyph(c)) == widths[i].to_f32() * 0.5 }
+        }
+    }
+}

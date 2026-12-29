@@ -6,7 +6,39 @@ namespace flodd
 
 /// What a host says of its system. It may change while the app runs.
 @derive(Copy, Eq)
-struct Around { accent: Option<Color> = .None, glass: bool = false, mouse: bool = false }
+struct Around {
+    accent: Option<Color> = .None
+    glass: bool = false
+    mouse: bool = false
+    dark: bool = false
+    still: bool = false
+    text_scale: f32 = 1.0
+    /// Two letters of the language and two of the region, five bits each, `a` being 1.
+    language: u32 = 0
+}
+
+/// True while the person has chosen a dark look for the system: `let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }`.
+/// It changes while the app runs, and the screen with it.
+pub fn Ui.is_dark<Msg>(ui: Ui<Msg>) -> bool { ui.around.dark }
+
+/// How much larger the person wants texts in all apps, 1 for as they are. `th.with_text(ui.text_scale())` follows it.
+pub fn Ui.text_scale<Msg>(ui: Ui<Msg>) -> f32 { ui.around.text_scale }
+
+/// True when the person asked the system for less movement. [[Ui.animate]], screens and dialogs then change at once by themselves; this is
+/// for movements that an app makes in another way.
+pub fn Ui.is_still<Msg>(ui: Ui<Msg>) -> bool { ui.around.still }
+
+/// The language of the system as two small letters, such as `de`, and empty when it is not known.
+pub fn Ui.language<Msg>(ui: Ui<Msg>) -> str { device_language(ui.around.language >> 10, 96) }
+
+/// The region of the system as two capitals, such as `AT`, which decides how people write dates and prices. Empty when it is not known.
+pub fn Ui.region<Msg>(ui: Ui<Msg>) -> str { device_language(ui.around.language & 1023, 64) }
+
+@inline(never)
+priv fn device_language(two: u32, before: u32) -> str {
+    if two == 0 { return "" }
+    text_from([(two >> 5).to_u8() + before.to_u8(), (two & 31).to_u8() + before.to_u8()])
+}
 
 /// The accent colour that the person chose for the whole system, if there is one: `th.with_accent(ui.system_accent())`.
 pub fn Ui.system_accent<Msg>(ui: Ui<Msg>) -> Option<Color> { ui.around.accent }
@@ -42,6 +74,9 @@ pub fn Theme.with_accent(th: Theme, accent: Option<Color>) -> Theme {
     let .Some(c) = accent else { return th }
     Theme { accent: c, on_accent: if lightness(c) > 0.65 { Color { } } else { Color.hex(0xffffff) }, grain: CLEAR, ..th }
 }
+
+/// The theme with texts `scale` times as large, for [[Ui.text_scale]]. Controls grow with their text.
+pub fn Theme.with_text(th: Theme, scale: f32) -> Theme { Theme { text_size: th.text_size * scale, ..th } }
 
 /// The theme in the sizes that a mouse needs, about three quarters of those for a finger.
 pub fn Theme.compact(th: Theme) -> Theme {

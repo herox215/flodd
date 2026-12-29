@@ -1,0 +1,75 @@
+namespace flodd
+
+test "places in degrees become shares of the world and back" {
+    let m = MapView.at(48.137, 11.575, 12.0)
+    // From the formula of OpenStreetMap: tile 2179, 1421 at closeness 12.
+    assert (m.x * 4096.0).to_u64() == 2179 && (m.y * 4096.0).to_u64() == 1421
+    let (latitude, longitude) = m.position()
+    assert (latitude - 48.137).abs() < 0.000001 && (longitude - 11.575).abs() < 0.000001
+    let (south_pole, _) = MapView.at(-90.0, 0.0, 1.0).position()
+    assert (south_pole + 85.0511).abs() < 0.001
+}
+
+test "powers of two" {
+    assert (power(3.5) - 11.313708).abs() < 0.001 && (power(-1.0) - 0.5).abs() < 0.0001
+    assert (steps_of(1.4142135) - 0.5).abs() < 0.0001 && (steps_of(0.5) + 1.0).abs() < 0.0001
+}
+
+test "the address of a picture" {
+    assert tile_url("https://a.b/{z}/{x}/{y}.png?{k}", 3, 4, 5) == "https://a.b/3/4/5.png?{k}"
+}
+
+@derive(Copy)
+priv enum Mapping { Moved(MapView) }
+
+@derive(Copy)
+priv struct Atlas { m: MapView, moved: u32 = 0 }
+
+priv fn atlas_on(mut s: Atlas, move m: Mapping, mut _w: Work<Mapping>) { match m { .Moved(to) => { s.m = to; s.moved += 1 } } }
+
+priv fn atlas(s: Atlas, mut ui: Ui<Mapping>) {
+    ui.map(s.m, MapTiles { url: "https://a.b/{z}/{x}/{y}" }, Theme.light(), Style { w: .Fill, h: .Fill }, { m => Mapping.Moved(m) }) { mut ui =>
+        ui.pin(s.m, 48.137, 11.575) { mut ui => ui.box(Style { w: .Px(20.0), h: .Px(30.0), bg: Color.hex(0xff0000) }) }
+    }
+}
+
+priv fn pin_of(app: App<Atlas, Mapping>) -> Rect {
+    for c in app.list.cmds { if c is .Fill { rect, color, .. } && color == Color.hex(0xff0000) { return rect } }
+    Rect { }
+}
+
+priv fn move_atlas() needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Atlas, Mapping>(Atlas { m: MapView.at(48.137, 11.575, 12.0) }, test_fonts()?, 400.0, 300.0)
+    let _ = app.frame(0.0, atlas, atlas_on, Parts { })
+    assert pin_of(app) == Rect { x: 190.0, y: 120.0, w: 20.0, h: 30.0 }
+    let pictures: u32 = 0
+    for c in app.ui.tree.nodes { if c.kind is .Image && c.id != 0 { pictures += 1 } }
+    assert pictures >= 6
+    // The upper left corner of picture 2179, 1421 is where the formula puts it.
+    let (x, y) = MapShown { m: app.state.m, next: app.state.m, size: Size { }, world: 1048576.0 }.way(2179.0 / 4096.0, 1421.0 / 4096.0)
+    let corner = false
+    for n in app.ui.tree.nodes {
+        if !n.text.is_empty() && n.text == "https://a.b/12/2179/1421" {
+            let r = app.ui.tree.warps[0].out.around(n.drawn)
+            corner = (r.x - 200.0 - x).abs() < 1.0 && (r.y - 150.0 - y).abs() < 1.0 && (r.w - 256.0).abs() < 0.1
+        }
+    }
+    assert corner
+
+    let view = app.zoom_at(50.0, 60.0, 1.0)
+    assert view != 0
+    app.zoom_by(view, (200.0, 150.0), (230.0, 140.0), 1.0)
+    let _ = app.frame(16.0, atlas, atlas_on, Parts { })
+    assert app.state.moved == 1
+    assert (pin_of(app).x - 220.0).abs() < 0.1 && (pin_of(app).y - 110.0).abs() < 0.1
+
+    // Twice as close about the lower end of the pin, which so stays where it is.
+    app.zoom_by(view, (230.0, 140.0), (230.0, 140.0), 2.0)
+    let _ = app.frame(32.0, atlas, atlas_on, Parts { })
+    assert (app.state.m.close - 13.0).abs() < 0.001
+    assert (pin_of(app).x - 220.0).abs() < 0.2 && (pin_of(app).y - 110.0).abs() < 0.2
+}
+
+test "fingers move a map and bring it closer, and a pin stays at its place" {
+    provide { std.sys.Host } { move_atlas()? }
+}

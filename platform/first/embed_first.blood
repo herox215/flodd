@@ -17,7 +17,7 @@ priv fn first_lines(l: flodd.DisplayList) -> str {
             .Fill { rect, color, radius, border, border_color } =>
                 out.push("F ${box_of(rect)} ${ink_of(color)} $radius $border ${ink_of(border_color)}\n")
             .Text { x, y, size, color, bold, at, len } =>
-                out.push("T $x $y $size ${ink_of(color)} ${if bold { 1u32 } else { 0 }} ${l.text[at..at + len]}\n")
+                out.push("T $x $y ${size.abs()} ${ink_of(color)} ${(if bold { 1u32 } else { 0 }) | (if size < 0.0 { 2u32 } else { 0 })} ${l.text[at..at + len]}\n")
             .Icon { x, y, size, color, unit, at, len, fade } if fade.dx == 0.0 && fade.dy == 0.0 =>
                 out.push("I $x $y $size ${ink_of(color)} $unit ${l.text[at..at + len]}\n")
             .Clip { rect } => out.push("C ${box_of(rect)}\n")

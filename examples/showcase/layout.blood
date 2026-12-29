@@ -1,0 +1,85 @@
+/// Ways to arrange things, below a large title that makes room.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep) enum LayoutMsg { Turn(u64), Sorted(flodd.Sorted), Prices(f32, f32), Star }
+
+@derive(Copy, flodd.Keep)
+struct Layout { turn: u64 = 0, sorted: flodd.Sorted = flodd.Sorted { }, low: f32 = 0.0, high: f32 = 1.0, starred: bool = false }
+
+/// Name, count and price in cents.
+priv const WARES: [(str, u32, u32); 6] = [("Bread", 2, 580), ("Coffee", 1, 749), ("Apples", 6, 320), ("Honey", 1, 899), ("Milk", 3, 145), ("Tea", 2, 410)]
+
+fn Layout.on(mut l: Layout, m: LayoutMsg) {
+    match m {
+        .Turn(i) => l.turn = i
+        .Sorted(to) => l.sorted = to
+        .Prices(a, b) => { l.low = a; l.high = b }
+        .Star => l.starred = !l.starred
+    }
+}
+
+fn layouts(l: Layout, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.tall_bar("Layouts", .Some(.Back), th, { mut ui =>
+        ui.label("Star")
+        ui.icon_button(flodd.icons.STAR, if l.starred { th.accent } else { th.muted }, .Layout(.Star))
+    }) { mut ui, top =>
+        ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 14.0, pad: flodd.Insets { l: 16.0, t: top, r: 16.0, b: 24.0 + ui.insets.b } }) { mut ui =>
+            ui.text("The title gets small when this page scrolls. Turn the phone: the grid gets more columns.", th.note())
+            ui.heading("Pages side by side", th.heading())
+            ui.column(flodd.Style { w: .Fill, gap: 10.0, cross: .Center }) { mut ui =>
+                ui.pager(4, l.turn, flodd.Style { w: .Fill, h: .Px(150.0), gap: 12.0, radius: 20.0 }, { i => Msg.Layout(.Turn(i)) }) { mut ui, i =>
+                    ui.stack(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center, radius: 20.0, bg: th.accent, grain: th.grain }) { mut ui =>
+                        ui.text("Page ${i + 1}", flodd.TextStyle { size: 22.0, color: th.on_accent, bold: true })
+                    }
+                }
+                ui.dots(4, l.turn, th)
+            }
+            ui.heading("Scrolls to the side", th.heading())
+            ui.side_scroll(flodd.Style { w: .Fill, gap: 12.0 }) { mut ui =>
+                for i in 1..10u64 {
+                    ui.stack(flodd.Style { w: .Px(132.0), h: .Px(88.0), pad: flodd.Insets.all(14.0), cross: .End, radius: th.panel_radius, bg: if i % 2 == 0 { th.accent } else { th.surface } }) { mut ui => ui.text("Card $i", flodd.TextStyle { color: if i % 2 == 0 { th.on_accent } else { th.text }, bold: true }) }
+                }
+            }
+            ui.heading("Grid", th.heading())
+            ui.grid(6, flodd.columns(ui.window().w, 180.0), 12.0) { mut ui, i =>
+                ui.ratio(1.6, flodd.Style { w: .Fill, radius: th.panel_radius, bg: th.surface }) { mut ui =>
+                    ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center, gap: 6.0 }) { mut ui =>
+                        ui.icon(if i % 2 == 0 { flodd.icons.FAVORITE } else { flodd.icons.STAR }, 26.0, th.accent)
+                        ui.text("Field ${i + 1}", th.note())
+                    }
+                }
+            }
+            part("Table", "Tap a head to sort, again to turn it around.", th, mut ui) { mut ui =>
+                ui.text("From ${(l.low * 10.0).round().to_u32()} to ${(l.high * 10.0).round().to_u32()} €", th.note())
+                ui.range_slider(l.low, l.high, ("Lowest price", "Highest price"), th) { a, b => Msg.Layout(.Prices(a, b)) }
+                let shares = [2.0f32, 1.0, 1.0]
+                ui.sort_heads(["Item", "Count", "Price"], shares, l.sorted, th) { to => Msg.Layout(.Sorted(to)) }
+                for (name, count, price) in wares(l) {
+                    ui.divider(th)
+                    ui.key(price.to_u64())
+                    ui.cells(shares) { mut ui, col =>
+                        ui.text(if col == 0 { name.clone() } else if col == 1 { "$count" } else { flodd.number_text(price.to_f64() / 100.0, 2, ui.region()) }, th.body())
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The rows of the table within the prices, in its order.
+priv fn wares(l: Layout) -> Vec<(str, u32, u32)> {
+    let out: Vec<(str, u32, u32)> = []
+    for one in WARES {
+        let share = one.2.to_f32() / 1000.0
+        if share < l.low || share > l.high { continue }
+        let at = out.len()
+        while at > 0 && before(one, out[at - 1], l.sorted) { at -= 1 }
+        let _ = (try out.insert(at, one.clone())).is_ok()
+    }
+    out
+}
+
+priv fn before(a: (str, u32, u32), b: (str, u32, u32), sorted: flodd.Sorted) -> bool {
+    let (less, same) = if sorted.by == 0 { (a.0 < b.0, a.0 == b.0) } else if sorted.by == 1 { (a.1 < b.1, a.1 == b.1) } else { (a.2 < b.2, a.2 == b.2) }
+    !same && less != sorted.down
+}

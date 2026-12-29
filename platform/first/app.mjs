@@ -2,7 +2,7 @@
 import fs from "node:fs"
 
 // The numbers are those of jobs.js and reader.js.
-const JOB = { load: 3, address: 11, visit: 12 }, DONE = 0, MISSING = 3, RESIZE = 7
+const JOB = { load: 3, address: 11, visit: 12 }, DONE = 0, MISSING = 3, RESIZE = 7, AROUND = 13, DARK = 4
 const WORDS = 18, MOST = 20000, NONE = 0xffffffff
 
 // Answers `open(address, w, h)`, which gives the app in a window of that size after its first frame.
@@ -17,7 +17,7 @@ export async function opener(module, fonts) {
       return [at, bytes.length]
     }
     const text = (at, length) => new TextDecoder().decode(new Uint8Array(e.memory.buffer, at, length))
-    const app = e.fl_open(w, h, 1, ...fonts.flatMap(put))
+    const app = e.fl_open(w, h, 1, ...put(fonts))
     const named = greet(e, app, put, text, address)
     e.fl_frame(app, 0, 0, 0, 0, 0)
     return {
@@ -26,6 +26,11 @@ export async function opener(module, fonts) {
       // Much faster than another start.
       resize(w, h) {
         e.fl_event(app, RESIZE, 0, w, h, 1, 0)
+        e.fl_frame(app, 0, 0, 0, 0, 0)
+      },
+      // Lets the system be dark, or light again.
+      shade(on) {
+        e.fl_event(app, AROUND, on ? DARK : 0, -1, 0, 0, 0)
         e.fl_frame(app, 0, 0, 0, 0, 0)
       },
       // The frame as lines, see embed_first.blood.

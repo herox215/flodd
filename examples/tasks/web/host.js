@@ -1,5 +1,5 @@
 // Browser host for a Flodd app: moves events in and frames out, and sleeps while nothing moves.
-import { AGAIN, CHANGED, gpuScreen, openGpu, pixelScreen } from "./screen.js"
+import { AGAIN, CHANGED, pixelScreen, quickScreen } from "./screen.js"
 import { MAC, USED, typing } from "./typing.js"
 import { pages } from "./history.js"
 import { jobs } from "./jobs.js"
@@ -14,7 +14,7 @@ const HELD = 8, HAND = 16, BEAM = 32
 const ANIMATING = 2, EDITED = 8, BACKS = 8
 const GLIDE = 45 // ms in which about two thirds of the way are done
 const LINE = 40, NOTCH = 120
-const PAD_HELD = 4, PAD_ROLLS = 8, LULL = 100, MOUSE = 2 // see packages/flodd/embed.blood
+const PAD_HELD = 4, PAD_ROLLS = 8, LULL = 100, MOUSE = 2, DARK = 4, STILL = 8 // see packages/flodd/embed.blood
 
 // A file is given as its bytes or as what `fetch` answers.
 async function bytesOf(file) {
@@ -36,10 +36,8 @@ async function moduleOf(file) {
 // `paths` lists the addresses that have a page of their own, see history.js.
 // `service` is a promise of the registered service worker, for note.js. A single file has none.
 // `pictures` maps names for `ui.image` to encoded files. Those that are fetched may come after the first frame.
-export async function start({ wasm, regular: regularFile, bold: boldFile, pictures = {}, canvas, input, shaders, paths, service, onFrame }) {
-  // The graphics driver works on the shaders while the files are on their way.
-  const gpu = shaders && openGpu(canvas, shaders)
-  const [e, regular, bold] = await Promise.all([moduleOf(wasm), bytesOf(regularFile), bytesOf(boldFile)])
+export async function start({ wasm, fonts, pictures = {}, canvas, input, shaders, paths, service, onFrame }) {
+  const [e, given] = await Promise.all([moduleOf(wasm), bytesOf(fonts)])
   e.__wasm_call_ctors?.()
 
   // Runs `use` with `bytes` copied into the module's memory.
@@ -53,9 +51,9 @@ export async function start({ wasm, regular: regularFile, bold: boldFile, pictur
   const box = () => canvas.getBoundingClientRect()
   const scale = () => Math.min(3, window.devicePixelRatio || 1)
   let { width: w, height: h } = box(), dense = scale()
-  const app = lend(regular, (r, rn) => lend(bold, (b, bn) => e.fl_open(w, h, scale(), r, rn, b, bn)))
+  const app = lend(given, (at, n) => e.fl_open(w, h, scale(), at, n))
   if (!app) throw new Error("the fonts could not be read")
-  const words = systemWords(regular, bold)
+  const words = systemWords()
   const useSystem = () => e.fl_event(app, KIND.system, 0, scale(), 0, 0, 0)
   useSystem()
   const addPicture = (name, bytes) => {
@@ -74,7 +72,7 @@ export async function start({ wasm, regular: regularFile, bold: boldFile, pictur
     // The clock of requestAnimationFrame, which must not run backwards.
     frame(document.timeline.currentTime)
   }
-  const screen = (gpu && gpuScreen(e, app, canvas, gpu, ask)) || pixelScreen(e, app, canvas)
+  const screen = shaders ? quickScreen(e, app, canvas, shaders, ask) : pixelScreen(e, app, canvas)
   const surface = () => {
     const size = e.fl_size(app)
     screen.size(Number(size >> 32n), Number(size & 0xffffffffn))
@@ -99,16 +97,23 @@ export async function start({ wasm, regular: regularFile, bold: boldFile, pictur
   }
 
   // What the system is like. Some browsers keep its accent colour to themselves.
-  const fine = matchMedia("(hover: hover) and (pointer: fine)")
+  const fine = matchMedia("(hover: hover) and (pointer: fine)"), night = matchMedia("(prefers-color-scheme: dark)")
+  // Two letters as ten bits, see embed.blood.
+  const letters = two => /^[a-z]{2}$/i.test(two) ? (two.charCodeAt(0) & 31) << 5 | two.charCodeAt(1) & 31 : 0
   const tellAround = () => {
     const ink = document.createElement("canvas").getContext("2d")
     ink.fillStyle = "#000001"
     ink.fillStyle = "AccentColor"
     const known = /^#(?!000001)(\w{6})$/.exec(ink.fillStyle)
-    e.fl_event(app, KIND.around, fine.matches ? MOUSE : 0, known ? parseInt(known[1], 16) : -1, 0, 0, 0)
+    const is = (fine.matches && MOUSE) | (night.matches && DARK) | (calm.matches && STILL)
+    // The size of texts that the person set in the browser, whose usual one is 16.
+    const text = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
+    const [language, ...more] = navigator.language.split("-")
+    e.fl_event(app, KIND.around, is, known ? parseInt(known[1], 16) : -1, text, letters(language) << 10 | letters(more.at(-1) ?? ""), 0)
   }
   tellAround()
-  fine.addEventListener("change", () => { tellAround(); ask() })
+  for (const wish of [fine, night, calm]) wish.addEventListener("change", () => { tellAround(); ask() })
+  addEventListener("languagechange", () => { tellAround(); ask() })
 
   function frame(now) {
     asked = 0
@@ -141,7 +146,7 @@ export async function start({ wasm, regular: regularFile, bold: boldFile, pictur
     send(KIND.key, 0, BACK, 0, 0)
     keyboard.mirror()
   }, paths)
-  const work = jobs({ e, app, lend, ask, decode: decoder(), words, places, service, texts: all => translated(all) })
+  const work = jobs({ e, app, canvas, lend, ask, decode: decoder(), words, places, service, texts: all => translated(all) })
   const keyboard = typing({ e, app, canvas, input, lend, send, ask })
   const voice = reader({ e, app, canvas, now, keyboard, link: places.link, acted: () => { work(); ask() }, leave: () => send(KIND.key, 0, ESCAPE, 0, 0) })
   printing({ voice, resize: high => { send(KIND.resize, 0, w, high ?? h, scale()); now() } })

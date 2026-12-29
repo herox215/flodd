@@ -31,11 +31,15 @@ pub const SYSTEM_TEXT: u32 = 11
 /// changed something. The answer has `HAND` or `BEAM`, and `USED` when a frame is due.
 pub const HOVER: u32 = 12
 /// What the system is like, for apps that ask, see `native.blood`: `id` is a sum of the bits below, and `a` its accent colour
-/// as the number 0xRRGGBB, or -1 without one. Send it after the start and when something changed.
+/// as the number 0xRRGGBB, or -1 without one. `b` is how much larger texts should be, 0 or 1 for as they are, and `c` the language and region:
+/// four letters of five bits each, `a` being 1 and a missing one 0, so `de-AT` is 4, 5, 1, 20. Send it after the start and when something changed.
 pub const AROUND: u32 = 13
 /// The window lets the desktop shine through where the app paints nothing.
 pub const GLASS: u32 = 1
 pub const MOUSE: u32 = 2
+/// The person has chosen a dark look, or less movement.
+pub const DARK: u32 = 4
+pub const STILL: u32 = 8
 /// The Back gesture of the system: how far it has come in `a`, from 0 to 1. `id` is 0 while it moves, 1 when it goes back and 2
 /// when it does not. Without `USED` in the answer no screen follows it, and the host sends `KEY` for Back as always.
 pub const BACK_SWIPE: u32 = 14
@@ -98,13 +102,9 @@ pub struct Host<S, Msg> {
     priv dark: u32 = 0
 }
 
-/// Opens an app. The font bytes are copied.
-pub fn Host.open<S, Msg>(move state: S, w: f32, h: f32, scale: f32, regular: [u8], bold: [u8]) -> Host<S, Msg> fails { flodd.BadFont } {
-    let fonts = flodd.Fonts {
-        regular: flodd.Font.parse(regular.to_vec())?
-        bold: flodd.Font.parse(bold.to_vec())?
-    }
-    Host { app: flodd.App.new<S, Msg>(move state, move fonts, w, h), canvas: flodd.raster.Canvas.new(w, h, scale) }
+/// Opens an app with the fonts of platform/fonts/pack.py.
+pub fn Host.open<S, Msg>(move state: S, w: f32, h: f32, scale: f32, fonts: [u8]) -> Host<S, Msg> fails { flodd.BadFont } {
+    Host { app: flodd.App.new<S, Msg>(move state, flodd.Fonts.unpack(fonts)?, w, h), canvas: flodd.raster.Canvas.new(w, h, scale) }
 }
 
 /// Feeds one event. The answer lacks `USED` for a key the app did not use, so the host can act on Back.
@@ -117,7 +117,7 @@ pub fn Host.event<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, kind
     }
     if kind == AROUND {
         let accent: Option<flodd.Color> = if a < 0.0 { .None } else { .Some(flodd.Color.hex(a.to_u32())) }
-        host.app.look_around(flodd.Around { accent, glass: id & GLASS != 0, mouse: id & MOUSE != 0 })
+        host.app.look_around(flodd.Around { accent, glass: id & GLASS != 0, mouse: id & MOUSE != 0, dark: id & DARK != 0, still: id & STILL != 0, text_scale: if b > 0.0 { b } else { 1.0 }, language: c.to_u32() })
         return USED
     }
     if kind == BACK_SWIPE { return if parts.swipe && host.app.back_swipe(id, a, t, view, on, parts) { USED } else { 0 } }
@@ -232,7 +232,7 @@ pub fn Host.picture<S, Msg>(mut host: Host<S, Msg>, name: str, bytes: [u8], part
 
 /// Builds, lays out and paints. `px` is the host's buffer of `canvas.pixels()` RGBA pixels, kept
 /// between frames; an empty one skips drawing, for a host that renders the display list itself.
-/// `damage` receives x, y, width and height of the changed part in physical pixels.
+/// `damage` receives x, y, width and height of the changed part in physical pixels, also without `px`.
 pub fn Host.frame<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, now: f64, mut px: [u32], mut damage: [i32], view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts = flodd.Parts { }) -> u32 {
     let f = host.app.frame(now, view, on, parts)
     if parts.turn && !f.waits { flodd.render_leaves(mut host.canvas, mut host.app.list, host.app.fonts, parts) }
@@ -253,6 +253,11 @@ pub fn Host.frame<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, now:
     bits |= host.dark
     bits |= std.num.min(f.backs, 255) << BACKS
     bits
+}
+
+/// Draws the rows from `top` on of what the last frame changed, see [[flodd.raster.Canvas.rows]].
+pub fn Host.rows<S, Msg>(mut host: Host<S, Msg>, top: u32, mut px: [u32], parts: flodd.Parts = flodd.Parts { }) {
+    host.canvas.rows(host.app.list, host.app.fonts, mut px, top, parts)
 }
 
 /// Writes the last frame for a GPU, see [[flodd.gpu.Batch.build]]. `info` receives the number of

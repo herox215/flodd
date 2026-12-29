@@ -72,6 +72,8 @@ test "a wrap fills lines and places each one" {
         assert box_of(app, 3) == Rect { x: 5.0, y: 55.0, w: 80.0, h: 20.0 }
         assert box_of(laid(.Wrap(.End))?, 4).x == 215.0
         assert box_of(laid(.Wrap(.Center))?, 3).x == 65.0
+        // The ends of a line touch both sides.
+        assert box_of(laid(.Wrap(.Between))?, 2).x == 215.0 && box_of(laid(.Wrap(.Between))?, 4).x == 215.0
     }
 }
 

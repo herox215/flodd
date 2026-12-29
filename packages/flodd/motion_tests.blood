@@ -1,0 +1,160 @@
+/// Rows that come, go and change places, and one thing in place of another.
+namespace flodd
+
+priv enum Shift { Set(Vec<u64>), Step(u64), Tap(u64) }
+
+priv struct Moves { ids: Vec<u64>, step: u64 = 1, tapped: Vec<u64> = [] }
+
+priv fn moves_on(mut s: Moves, move m: Shift, mut _w: Work<Shift>) {
+    match move m { .Set(ids) => s.ids = move ids, .Step(n) => s.step = n, .Tap(n) => s.tapped.push(n) }
+}
+
+priv fn moves(s: Moves, mut ui: Ui<Shift>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.animated_list(s.ids, Style { w: .Fill, gap: 10.0 }) { mut ui, i =>
+            ui.tappable(Style { w: .Fill, h: .Px(40.0) }, .Tap(s.ids[i])) { mut ui => ui.text("row ${s.ids[i]}", TextStyle { size: 10.0 }) }
+        }
+        ui.cross_fade(s.step, Style { w: .Fill }) { mut ui => ui.text("step ${s.step}", TextStyle { size: 10.0 }) }
+    }
+}
+
+priv struct Mover { app: App<Moves, Shift>, now: f64 = 0.0 }
+
+priv fn mover(still: bool) -> Mover needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let d = Mover { app: App.new<Moves, Shift>(Moves { ids: [1, 2, 3] }, test_fonts()?, 200.0, 400.0) }
+    if still { d.app.ui.around.still = true }
+    let _ = d.step(0.0)
+    d
+}
+
+priv fn Mover.step(mut d: Mover, ms: f64) -> Frame {
+    d.now += ms
+    d.app.frame(d.now, moves, moves_on)
+}
+
+/// Where a text is painted and how opaque, or nothing.
+priv fn Mover.seen(d: Mover, text: str) -> Option<(f32, u8)> {
+    for c in d.app.list.cmds {
+        if c is .Text { y, color, at, len, .. } { if d.app.list.text[at..at + len] == text { return .Some((y, color.a)) } }
+    }
+    .None
+}
+
+test "a row that is gone fades out, and the others close the gap" {
+    provide { std.sys.Host } {
+        let d = mover(false)?
+        let .Some(second) = d.seen("row 2") else { assert false; return }
+        let .Some(third) = d.seen("row 3") else { assert false; return }
+        let .Some(below) = d.seen("step 1") else { assert false; return }
+        assert second.1 == 255 && !d.step(16.0).animating
+        d.app.send(.Set([1, 3]), moves_on)
+        assert d.step(16.0).animating
+        let _ = d.step(100.0)
+        // Half gone, and nothing has moved yet.
+        assert d.seen("row 2") is .Some(s) && s.0 == second.0 && s.1 < 200 && s.1 > 0
+        assert d.seen("row 3") is .Some(s) && s.0 == third.0
+        // It takes no tap any more.
+        let _ = d.app.event(.Down { x: 20.0, y: 70.0, t: d.now }, moves, moves_on)
+        let _ = d.app.event(.Up { x: 20.0, y: 70.0, t: d.now }, moves, moves_on)
+        assert d.app.state.tapped.is_empty()
+        // It is gone, and the next one is still where it was in this very frame.
+        let _ = d.step(100.0)
+        assert d.seen("row 2") is .None
+        assert d.seen("row 3") is .Some(s) && s.0 == third.0
+        let _ = d.step(60.0)
+        assert d.seen("row 3") is .Some(s) && s.0 < third.0 && s.0 > second.0
+        assert d.seen("step 1") is .Some(s) && s.0 < below.0 && s.0 > below.0 - 50.0
+        let _ = d.step(300.0)
+        assert d.seen("row 3") is .Some(s) && s.0 == second.0
+        assert d.seen("step 1") is .Some(s) && s.0 == below.0 - 50.0
+        assert !d.step(16.0).animating
+    }
+}
+
+test "a new row fades in where it belongs, and one that changes its place glides" {
+    provide { std.sys.Host } {
+        let d = mover(false)?
+        let .Some(first) = d.seen("row 1") else { assert false; return }
+        let .Some(third) = d.seen("row 3") else { assert false; return }
+        d.app.send(.Set([4, 3, 1, 2]), moves_on)
+        let _ = d.step(16.0)
+        assert d.seen("row 1") is .Some(s) && s.0 == first.0
+        assert d.seen("row 3") is .Some(s) && s.0 == third.0
+        let _ = d.step(100.0)
+        assert d.seen("row 4") is .Some(s) && s.0 == first.0 && s.1 > 0 && s.1 < 255
+        // It changes its mind on the way: from where they are, everything goes on without a jump.
+        let .Some(on_the_way) = d.seen("row 3") else { assert false; return }
+        assert on_the_way.0 < third.0 && on_the_way.0 > first.0
+        d.app.send(.Set([4, 1, 2, 3]), moves_on)
+        let _ = d.step(0.0)
+        assert d.seen("row 3") is .Some(s) && (s.0 - on_the_way.0).abs() < 0.6
+        let _ = d.step(400.0)
+        let _ = d.step(16.0)
+        assert d.seen("row 4") is .Some(s) && s.0 == first.0 && s.1 == 255
+        assert d.seen("row 3") is .Some(s) && s.0 == third.0 + 50.0
+    }
+}
+
+test "a row that comes back while it leaves stays the same" {
+    provide { std.sys.Host } {
+        let d = mover(false)?
+        d.app.send(.Set([1, 3]), moves_on)
+        let _ = d.step(16.0)
+        let _ = d.step(100.0)
+        d.app.send(.Set([1, 2, 3]), moves_on)
+        let _ = d.step(16.0)
+        let _ = d.step(400.0)
+        assert d.seen("row 2") is .Some(s) && s.1 == 255
+        let _ = d.app.event(.Down { x: 20.0, y: 70.0, t: d.now }, moves, moves_on)
+        let _ = d.app.event(.Up { x: 20.0, y: 70.0, t: d.now }, moves, moves_on)
+        let _ = d.step(16.0)
+        assert d.app.state.tapped == [2]
+    }
+}
+
+test "all rows can go, and nothing moves when the person wants it still" {
+    provide { std.sys.Host } {
+        let d = mover(true)?
+        let .Some(second) = d.seen("row 2") else { assert false; return }
+        d.app.send(.Set([3, 1]), moves_on)
+        let _ = d.step(16.0)
+        assert d.seen("row 2") is .None && d.seen("row 1") is .Some(s) && s.0 == second.0 && s.1 == 255
+        d.app.send(.Set([]), moves_on)
+        let _ = d.step(16.0)
+        assert d.seen("row 1") is .None && !d.step(16.0).animating
+        d.app.send(.Set([7]), moves_on)
+        let _ = d.step(16.0)
+        assert d.seen("row 7") is .Some(s) && s.1 == 255
+    }
+}
+
+test "one thing fades into another in the same place" {
+    provide { std.sys.Host } {
+        let d = mover(false)?
+        let .Some(old) = d.seen("step 1") else { assert false; return }
+        d.app.send(.Step(2), moves_on)
+        let _ = d.step(16.0)
+        let _ = d.step(60.0)
+        assert d.seen("step 1") is .Some(s) && s.0 == old.0 && s.1 < 255
+        assert d.seen("step 2") is .Some(s) && s.0 == old.0 && s.1 < 255 && s.1 > 0
+        let _ = d.step(200.0)
+        assert d.seen("step 1") is .None && d.seen("step 2") is .Some(s) && s.1 == 255
+        assert !d.step(16.0).animating
+    }
+}
+
+test "a list that was empty grows at once and leaves no gap" {
+    provide { std.sys.Host } {
+        let d = mover(false)?
+        let .Some(below) = d.seen("step 1") else { assert false; return }
+        d.app.send(.Set([]), moves_on)
+        for _ in 0..6u64 { let _ = d.step(150.0) }
+        assert d.seen("step 1") is .Some(s) && s.0 == below.0 - 140.0
+        d.app.send(.Set([5]), moves_on)
+        let _ = d.step(16.0)
+        assert d.seen("step 1") is .Some(s) && s.0 == below.0 - 100.0
+        let _ = d.step(300.0)
+        assert d.seen("step 1") is .Some(s) && s.0 == below.0 - 100.0
+        assert !d.step(16.0).animating
+    }
+}

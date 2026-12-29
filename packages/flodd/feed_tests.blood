@@ -1,0 +1,213 @@
+/// Tests of lists with rows of any height, and of moving to a place.
+namespace flodd
+
+@derive(Copy, Eq)
+priv enum Post { More, Tall(u64) }
+
+priv struct Posts { rows: u64, feed: Feed, more: u64 = 0, tall: u64 = 999999999, focus: u32 = 0, show: u32 = 0, form: bool = false, bounces: bool = false }
+
+priv fn posts_on(mut s: Posts, move m: Post, mut _w: Work<Post>) {
+    match m { .More => s.more += 1, .Tall(row) => s.tall = row }
+}
+
+/// Heights from 20 to 116, always the same for the same row as it was counted at first.
+priv fn post_height(s: Posts, row: u64) -> f32 {
+    let old = (1000000 + row - s.feed.older) * 7919
+    if row == s.tall { 300.0 } else { 20.0 + (old % 97).to_f32() }
+}
+
+/// A window of 200 by 300.
+priv fn posts(s: Posts, mut ui: Ui<Post>) {
+    ui.bounce(s.bounces)
+    if s.form {
+        ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
+            ui.box(Style { h: .Px(900.0) })
+            ui.field("abc", "", TextStyle { }, Style { }) { _ => Post.More }
+            ui.focus(s.focus)
+            ui.text("target", TextStyle { })
+            ui.show(s.show)
+            ui.box(Style { h: .Px(900.0) })
+        }
+        return
+    }
+    ui.feed(s.rows, s.feed, Style { w: .Fill, h: .Fill }) { mut ui, row =>
+        if row + 1 == s.rows { ui.on_show(.More) }
+        ui.text_box("p${1000000 + row - s.feed.older}", TextStyle { }, Style { h: .Px(post_height(s, row)) })
+    }
+}
+
+priv struct FeedReader { app: App<Posts, Post>, now: f64 = 1000.0 }
+
+priv fn feed_reader(move s: Posts) -> FeedReader needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let r = FeedReader { app: App.new<Posts, Post>(move s, test_fonts()?, 200.0, 300.0) }
+    r.frame()
+    r
+}
+
+/// Draws until nothing moves.
+priv fn FeedReader.frame(mut r: FeedReader) {
+    r.app.refresh()
+    for _ in 0..40u64 {
+        r.now += 16.0
+        if !r.app.frame(r.now, posts, posts_on).animating { return }
+    }
+    assert false
+}
+
+priv fn FeedReader.wheel(mut r: FeedReader, by: f32) {
+    let _ = r.app.event(.Wheel { x: 100.0, y: 150.0, dy: by }, posts, posts_on)
+    r.now += 16.0
+    let _ = r.app.frame(r.now, posts, posts_on)
+}
+
+priv fn FeedReader.y(r: FeedReader, row: u64) -> f32 {
+    let n = node_with(r.app.ui.tree, "p${1000000 + row}")
+    if n == NIL { 9999.0 } else { std.f32.round(r.app.ui.tree.origin(n).1) }
+}
+
+/// The rows on the screen follow each other without a gap, from its upper to its lower edge.
+priv fn FeedReader.whole(r: FeedReader) {
+    let t = r.app.ui.tree
+    let page = t.nodes[t.root.to_u64()]
+    let child = t.nodes[page.first.to_u64()].next
+    let at = t.origin(child).1
+    assert at <= 0.0 || page.row_at == 0
+    while child != page.last {
+        assert (t.origin(child).1 - at).abs() < 0.01
+        at += t.nodes[child.to_u64()].size.h
+        child = t.nodes[child.to_u64()].next
+    }
+    assert at >= 300.0 || page.row_at + (t.live() - 3) / 2 >= page.rows
+}
+
+test "rows of any height scroll without a gap or a jump, there and back" {
+    provide { std.sys.Host } {
+        let r = feed_reader(Posts { rows: 100000, feed: Feed { } })?
+        assert r.y(0) == 0.0 && r.app.ui.tree.live() < 40
+        for step in 0..600u64 {
+            let watched = r.app.ui.tree.nodes[r.app.ui.tree.root.to_u64()].rev ?? 0
+            let before = r.y(watched)
+            let by: f32 = if step < 300 { 37.0 } else { -41.0 }
+            let top = r.app.ui.tree.nodes[r.app.ui.tree.root.to_u64()].scroll + by <= 0.0
+            r.wheel(by)
+            r.whole()
+            // What was on the screen moved by exactly the turn of the wheel.
+            if !top && r.y(watched) != 9999.0 && r.y(0) != 0.0 { assert (r.y(watched) - (before - by)).abs() <= 1.0 }
+        }
+        for _ in 0..10u64 { r.wheel(-41.0) }
+        assert r.y(0) == 0.0 && r.app.ui.tree.live() < 40
+    }
+}
+
+test "a chat stays at its end until its reader scrolls up" {
+    provide { std.sys.Host } {
+        let r = feed_reader(Posts { rows: 500, feed: Feed { end: true } })?
+        let last = r.y(499)
+        assert last + 1.0 >= 300.0 - post_height(r.app.state, 499) && last < 300.0
+        r.app.state.rows = 503
+        r.frame()
+        r.whole()
+        assert (r.y(502) + post_height(r.app.state, 502) - 300.0).abs() <= 1.0
+        r.wheel(-200.0)
+        let y = r.y(498)
+        r.app.state.rows = 510
+        r.frame()
+        assert r.y(498) == y
+        // The last row that is there says when it comes into sight.
+        assert r.app.state.more == 2
+        // Sending a message goes to the end again.
+        r.app.state.feed.at = 510
+        r.app.state.feed.turn = 1
+        r.frame()
+        assert (r.y(509) + post_height(r.app.state, 509) - 300.0).abs() <= 1.0 && r.app.state.more == 3
+    }
+}
+
+priv fn FeedReader.bottom(r: FeedReader, row: u64) -> f32 { r.y(row) + post_height(r.app.state, row) }
+
+test "a chat gives way beyond its end, also while a row comes, and springs back" {
+    provide { std.sys.Host } {
+        let r = feed_reader(Posts { rows: 50, bounces: true, feed: Feed { end: true } })?
+        let _ = r.app.event(.Down { x: 100.0, y: 250.0, t: r.now }, posts, posts_on)
+        for i in 1..21u64 {
+            r.now += 16.0
+            let _ = r.app.event(.Move { x: 100.0, y: 250.0 - i.to_f32() * 10.0, t: r.now }, posts, posts_on)
+            if i == 15 { r.app.state.rows = 51; r.app.refresh() }
+            let _ = r.app.frame(r.now, posts, posts_on)
+            if i > 4 { assert r.bottom(r.app.state.rows - 1) < 299.0 && r.bottom(r.app.state.rows - 1) > 150.0 }
+        }
+        let _ = r.app.event(.Up { x: 100.0, y: 50.0, t: r.now + 200.0 }, posts, posts_on)
+        for _ in 0..100u64 { r.now += 16.0; let _ = r.app.frame(r.now, posts, posts_on) }
+        assert (r.bottom(50) - 300.0).abs() <= 1.0
+    }
+}
+
+test "rows put before the others do not move what is read" {
+    provide { std.sys.Host } {
+        let r = feed_reader(Posts { rows: 50, feed: Feed { } })?
+        r.wheel(15.0)
+        let y = r.y(1)
+        r.app.state.rows = 80
+        r.app.state.feed.older = 30
+        r.frame()
+        r.whole()
+        assert r.y(1) == y
+        for _ in 0..40u64 { r.wheel(-100.0); r.whole() }
+        assert r.app.ui.tree.nodes[r.app.ui.tree.root.to_u64()].scroll == 0.0 && r.app.ui.tree.nodes[r.app.ui.tree.root.to_u64()].row_at == 0
+    }
+}
+
+test "a list goes to a row, and a row above that grows does not push the others" {
+    provide { std.sys.Host } {
+        let r = feed_reader(Posts { rows: 2000, feed: Feed { at: 700, turn: 1 } })?
+        assert r.y(700) == 0.0
+        r.wheel(30.0)
+        r.app.state.feed.at = 1999
+        r.frame()
+        assert r.y(700) == -30.0
+        r.app.state.tall = 699
+        r.frame()
+        assert r.y(700) == -30.0
+        r.app.state.feed.turn = 2
+        r.frame()
+        assert r.y(1999) < 300.0
+        r.whole()
+        r.app.state.feed.at = 0
+        r.app.state.feed.turn = 3
+        r.frame()
+        assert r.y(0) == 0.0
+        // Fewer rows than the place that was looked at.
+        r.app.state.feed.at = 1500
+        r.app.state.feed.turn = 4
+        r.frame()
+        r.app.state.rows = 3
+        r.frame()
+        assert r.y(0) == 0.0 && r.y(2) != 9999.0
+        r.app.state.rows = 0
+        r.frame()
+    }
+}
+
+test "a turn moves the page to a widget and the cursor into a field, once each" {
+    provide { std.sys.Host } {
+        let r = feed_reader(Posts { rows: 0, feed: Feed { }, form: true })?
+        let page = r.app.ui.tree.root.to_u64()
+        assert r.app.ui.tree.nodes[page].scroll == 0.0 && r.app.ui.focus == 0
+        r.app.state.show = 1
+        r.frame()
+        let there = r.app.ui.tree.nodes[page].scroll
+        assert there > 600.0 && there < 700.0
+        r.wheel(-500.0)
+        r.frame()
+        assert r.app.ui.tree.nodes[page].scroll == there - 500.0 && r.app.ui.focus == 0
+        r.app.state.focus = 1
+        r.frame()
+        assert r.app.ui.focus != 0 && r.app.ui.sel == Selection.at(3) && r.app.ui.tree.nodes[page].scroll > 600.0
+        r.app.blur()
+        r.frame()
+        assert r.app.ui.focus == 0
+        r.app.state.focus = 2
+        r.frame()
+        assert r.app.ui.focus != 0
+    }
+}

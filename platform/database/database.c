@@ -11,6 +11,7 @@ struct flodd_database {
     sqlite3 *sql;
     size_t steps_len; // of the steps that have run
     struct { char *text; sqlite3_stmt *run; uint64_t used; } kept[KEPT]; // prepared statements, for the next time
+    sqlite3_stmt *begin, *commit; // the same for every change
     uint64_t clock;
     buffer cells, heap; // stay for the next answer
     uint32_t code; // why the order failed, for the app
@@ -186,7 +187,16 @@ static bool statements(flodd_database *db, bool change, uint32_t count, reader *
     return true;
 }
 
+static bool again(flodd_database *db, sqlite3_stmt **run, const char *text) {
+    if (!*run && sqlite3_prepare_v3(db->sql, text, -1, SQLITE_PREPARE_PERSISTENT, run, NULL) != SQLITE_OK) return failed(db);
+    sqlite3_step(*run);
+    return sqlite3_reset(*run) == SQLITE_OK || failed(db);
+}
+
 static void forget(flodd_database *db) {
+    sqlite3_finalize(db->begin);
+    sqlite3_finalize(db->commit);
+    db->begin = db->commit = NULL;
     for (int i = 0; i < KEPT; i++) {
         sqlite3_finalize(db->kept[i].run);
         free(db->kept[i].text);
@@ -242,9 +252,9 @@ static bool order(flodd_database *db, const uint8_t *steps, size_t steps_len, bo
     db->cells.len = db->heap.len = 0;
     if (!more(&db->cells, HEAD)) return refuse(db, FLODD_STORAGE, "no memory");
     uint32_t head[4] = {0};
-    if (change && !simple(db, "BEGIN IMMEDIATE")) return false;
+    if (change && !again(db, &db->begin, "BEGIN IMMEDIATE")) return false;
     bool good = statements(db, change, count, r, &head[0], &head[1], &head[2]);
-    if (change && good) good = simple(db, "COMMIT");
+    if (change && good) good = again(db, &db->commit, "COMMIT");
     // A conflict can have ended the transaction already.
     if (change && !good && !sqlite3_get_autocommit(db->sql)) sqlite3_exec(db->sql, "ROLLBACK", NULL, NULL, NULL);
     if (!good) return false;

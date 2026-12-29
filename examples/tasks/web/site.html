@@ -6,8 +6,7 @@
 /*BASE*/<title>Flodd Demo</title>
 /*ABOUT*//*DATA*//*MANIFEST*/<link rel="icon" href="data:,">
 <link rel="preload" href="/*WASM*/" as="fetch" type="application/wasm" crossorigin>
-<link rel="preload" href="/*REGULAR*/" as="fetch" type="font/ttf" crossorigin>
-<link rel="preload" href="/*BOLD*/" as="fetch" type="font/ttf" crossorigin>
+<link rel="preload" href="/*FONTS*/" as="fetch" crossorigin>
 <style>
   :root { color-scheme: light dark }
   html, body { margin: 0 }
@@ -28,10 +27,9 @@
 <script type="module">
 /*HOST*/
 const text = id => document.getElementById(id).textContent
-const [regular, bold] = [fetch("/*REGULAR*/"), fetch("/*BOLD*/")].map(bytesOf)
 /*BEFORE*/
 start({
-  wasm: fetch("/*WASM*/"), regular, bold,
+  wasm: fetch("/*WASM*/"), fonts: fetch("/*FONTS*/"),
   pictures: /*PICTURES*/,
   shaders: location.hash === "#cpu" ? null : { vert: text("vert"), frag: text("frag") },
   canvas: document.getElementById("app"), input: document.getElementById("input"),

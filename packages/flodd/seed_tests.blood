@@ -1,0 +1,33 @@
+namespace flodd
+
+test "a theme from any colour can be read, light and dark" {
+    for seed in [0x0b6e4fu32, 0xc31432, 0xffe600, 0x0000ff, 0x00ff00, 0x808080, 0x000000, 0xffffff, 0xff00ff, 0x00e5ff] {
+        for dark in [false, true] {
+            let th = Theme.from(Color.hex(seed), dark)
+            for ground in [th.page, th.surface] {
+                assert contrast(th.text, ground) >= 10.0
+                assert contrast(th.muted, ground) >= 4.5
+                assert contrast(th.accent, ground) >= 4.65
+            }
+            assert contrast(th.on_accent, th.accent) >= 4.4
+            assert light_of(th.page) > 0.8 != dark
+        }
+    }
+}
+
+test "a colour that can be read stays the accent, and a grey one gives a theme without colour" {
+    assert Theme.from(Color.hex(0x0b6e4f), false).accent == Color.hex(0x0b6e4f)
+    let c = Theme.from(Color.hex(0x606060), true)
+    assert c.page.r - c.page.b <= 1 && c.text.g - c.text.r <= 1
+}
+
+test "a colour comes back from OKLab as it was" {
+    for hex in [0xc31432u32, 0x0b6e4f, 0x3366cc, 0xffffff, 0x101010] {
+        let c = Color.hex(hex)
+        let s = as_seen(c)
+        let back = s.tone(s.l, 1.0)
+        assert std.f32.abs(back.r.to_f32() - c.r.to_f32()) < 6.0
+        assert std.f32.abs(back.g.to_f32() - c.g.to_f32()) < 6.0
+        assert std.f32.abs(back.b.to_f32() - c.b.to_f32()) < 6.0
+    }
+}

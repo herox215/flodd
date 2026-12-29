@@ -60,6 +60,12 @@ uint32_t *flodd_batch_pixels(uint64_t app, const FloddStep *step) {
     return NULL;
 }
 
+bool flodd_batch_page(const FloddBatch *b, int32_t width, int32_t height, float color[3]) {
+    const uint32_t *box = b->boxes, ink = b->count ? box[4] : 0;
+    for (int i = 0; i < 3; i++) color[i] = (float)(ink >> i * 8 & 255) / 255;
+    return b->count && !box[0] && box[1] == ((uint32_t)width | (uint32_t)height << 16) && ink >> 24 == 255 && !box[6] && !box[7];
+}
+
 bool flodd_batch_fetch(FloddBatch *b, uint64_t app) {
     for (;;) {
         uint32_t info[3] = {0};

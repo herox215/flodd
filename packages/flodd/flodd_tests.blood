@@ -302,7 +302,18 @@ test "redrawing only the damage gives the same picture as drawing everything" {
                 let _ = app.event(.Up { x, y, t: now }, mixed, demo_on)
             }
             let _ = app.frame(now, mixed, demo_on)
-            let _ = canvas.draw(app.list, app.fonts, mut px)
+            let (left, top, wide, high) = canvas.draw(app.list, app.fonts, mut px)
+            // Rows drawn a few at a time are the same.
+            let stripe: Vec<u32> = Vec.filled(canvas.w.to_u64() * 7, 0)
+            for part in 0..(high + 6) / 7 {
+                let from = top + part * 7
+                canvas.rows(app.list, app.fonts, mut stripe, from)
+                for y in from..std.num.min(from + 7, top + high) {
+                    let row = y.to_u64() * canvas.w.to_u64()
+                    let at = (y - from).to_u64() * canvas.w.to_u64()
+                    for x in left.to_u64()..(left + wide).to_u64() { assert stripe[at + x] == px[row + x] }
+                }
+            }
             let full: Vec<u32> = Vec.filled(canvas.pixels(), 0)
             app.list.damage = Rect { w: 160.0, h: 240.0 }
             let _ = canvas.draw(app.list, app.fonts, mut full)
@@ -324,8 +335,15 @@ test "the encoded list has one record per command" {
 }
 
 test "a file that is not a font is refused" {
-    let refused = try Font.parse([1, 2, 3])
+    let refused = try Fonts.unpack([1, 2, 3])
     assert refused.is_err()
-    let empty = try Font.parse(Vec.filled(64, 0))
-    assert empty.is_err()
+    provide { std.sys.Host } {
+        let broken = std.sys.Fs.read("assets/WorkSans.fonts")?
+        broken[9000] = broken[9000] ^ 1
+        assert (try Fonts.unpack(broken)).is_err()
+        // A file that the network cut short.
+        broken[9000] = broken[9000] ^ 1
+        broken.truncate(12000)
+        assert (try Fonts.unpack(broken)).is_err()
+    }
 }

@@ -45,18 +45,18 @@ priv fn handled(s: Hand, mut ui: Ui<Move>) {
     }
 }
 
-priv struct Finger { app: App<Hand, Move>, now: f64 = 1000.0 }
+priv struct Fingertip { app: App<Hand, Move>, now: f64 = 1000.0 }
 
-priv fn finger(scene: Scene) -> Finger needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
-    let f = Finger { app: App.new<Hand, Move>(Hand { scene }, test_fonts()?, 200.0, 300.0) }
+priv fn finger(scene: Scene) -> Fingertip needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let f = Fingertip { app: App.new<Hand, Move>(Hand { scene }, test_fonts()?, 200.0, 300.0) }
     let _ = f.app.frame(f.now, handled, hand_on)
     f
 }
 
-priv fn Finger.send(mut f: Finger, move e: Event) -> bool { f.app.event(move e, handled, hand_on) }
+priv fn Fingertip.send(mut f: Fingertip, move e: Event) -> bool { f.app.event(move e, handled, hand_on) }
 
 /// Moves the finger in ten steps of 8 ms. It stays down.
-priv fn Finger.drag(mut f: Finger, x: f32, y: f32, dx: f32, dy: f32) {
+priv fn Fingertip.drag(mut f: Fingertip, x: f32, y: f32, dx: f32, dy: f32) {
     let _ = f.send(.Down { x, y, t: f.now })
     for i in 1..11u64 {
         f.now += 8.0
@@ -66,14 +66,14 @@ priv fn Finger.drag(mut f: Finger, x: f32, y: f32, dx: f32, dy: f32) {
     }
 }
 
-priv fn Finger.lift(mut f: Finger, wait: f64) {
+priv fn Fingertip.lift(mut f: Fingertip, wait: f64) {
     f.now += wait
     let _ = f.send(.Up { x: 100.0, y: 100.0, t: f.now })
     f.rest()
 }
 
 /// Runs frames until nothing moves, at most four seconds.
-priv fn Finger.rest(mut f: Finger) {
+priv fn Fingertip.rest(mut f: Fingertip) {
     for _ in 0..250u64 {
         let more = f.app.frame(f.now, handled, hand_on).animating
         f.now += 16.0
@@ -81,7 +81,7 @@ priv fn Finger.rest(mut f: Finger) {
     }
 }
 
-priv fn Finger.at(f: Finger, text: str) -> (f32, f32) {
+priv fn Fingertip.at(f: Fingertip, text: str) -> (f32, f32) {
     let n = node_with(f.app.ui.tree, text)
     if n == NIL { (1000.0, 1000.0) } else { f.app.ui.tree.origin(n) }
 }

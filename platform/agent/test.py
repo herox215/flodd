@@ -1,6 +1,7 @@
 """Plays the tests of an app and says which passed.
 
-    flodd test [NAME...]                    # all of them, or those named
+    flodd test                              # all of them, and the tests written in Blood, `*_tests.blood`
+    flodd test NAME...                      # only those named
     flodd test [NAME...] --on PLATFORM      # in the real app that `flodd dev PLATFORM` shows: web, macos, linux, android, terminal
 
 A test is a file tests/NAME.steps beside the app, with a step of `flodd run` in each line:
@@ -20,6 +21,8 @@ starts at the test; it stands before all steps. To make a test from steps that w
 
 Both play the test once more from the start before they save it, and want an `expect` or `gone` in it.
 
+`expect` also takes states: `expect Dark mode is on`, `expect state.dark is true`, see `flodd run -h`.
+
 Each test starts with an app that has saved nothing. Without --on there is no window, no network and no waiting: time jumps to the
 next timer when a text is not there yet. With --on the app opens again for each test, with a storage of its own, and at the end with
 what the person had saved. There `size` changes nothing, and a test with `reply` or `open` is left out.
@@ -35,7 +38,7 @@ from host import ROOT, Missing, Problem
 
 PATIENCE = 3000.0  # how long a name or a text may take to come, in milliseconds
 WINDOW = (390.0, 720.0)
-QUIET = ("see", "shot")  # steps that no test needs
+QUIET = ("see", "shot", "page", "state", "why")  # steps that no test needs
 
 
 def source(app):
@@ -173,6 +176,15 @@ def live_ones(app, wish, paths):
             running.restart("own")
 
 
+def units(apps):
+    """Plays the tests that are written in Blood. Answers what went wrong, or nothing, and how many passed."""
+    try:
+        said = host.blood("test", *[f"examples/{app}" for app in apps])
+    except Problem as p:
+        return ("", 0) if "no matching tests" in str(p) else (str(p), 0)
+    return "", int(re.search(r"passed=(\d+)", said)[1])
+
+
 def headless(app, paths):
     library = host.build(app)
     for path in paths:
@@ -197,6 +209,13 @@ def main(args):
         apps = args[:1] or [p.parent.name for p in sorted((ROOT / "examples").glob("*/tests")) if any(p.glob("*.steps"))]
         names = {pathlib.PurePath(name).name.removesuffix(".steps") for name in args[1:]}
         passed = failed = 0
+        if not names and not wish:
+            why, done = units(args[:1])
+            passed, failed = passed + done, failed + bool(why)
+            if done:
+                print(f"passed    {done} tests in *_tests.blood")
+            if why:
+                print(f"FAILED    {why}")
         for app in apps:
             paths = files(app)
             if lost := names - {path.stem for path in paths}:

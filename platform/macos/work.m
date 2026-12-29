@@ -26,10 +26,16 @@ static uint32_t code_of(NSError *error) {
     }
 }
 
-void face_fetch(uint32_t id, uint32_t ms, const char *url, char *head, const uint8_t *body, size_t len) {
-    if (!running) running = [NSMutableDictionary dictionary];
+static NSData *headers_of(NSURLResponse *response) {
+    NSMutableData *headers = [NSMutableData data];
+    NSDictionary *fields = ((NSHTTPURLResponse *)response).allHeaderFields;
+    for (NSString *name in fields) [headers appendData:[[NSString stringWithFormat:@"%@: %@\n", name, fields[name]] dataUsingEncoding:NSUTF8StringEncoding]];
+    return headers;
+}
+
+static NSURLRequest *request_of(uint32_t ms, const char *url, char *head, const uint8_t *body, size_t len) {
     NSURL *to = [NSURL URLWithString:@(url)];
-    if (!to) { fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0); return; }
+    if (!to) return nil;
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:to];
     NSArray<NSString *> *lines = [@(head) componentsSeparatedByString:@"\n"];
     request.HTTPMethod = lines[0];
@@ -40,14 +46,18 @@ void face_fetch(uint32_t id, uint32_t ms, const char *url, char *head, const uin
                          forHTTPHeaderField:[lines[i] substringToIndex:colon.location]];
     }
     if (len) request.HTTPBody = [NSData dataWithBytes:body length:len];
+    return request;
+}
+
+void face_fetch(uint32_t id, uint32_t ms, const char *url, char *head, const uint8_t *body, size_t len) {
+    if (!running) running = [NSMutableDictionary dictionary];
+    NSURLRequest *request = request_of(ms, url, head, body, len);
+    if (!request) { fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0); return; }
     __block __weak NSURLSessionTask *own;
     NSURLSessionTask *task = [NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        NSMutableData *headers = [NSMutableData data];
-        NSDictionary *fields = ((NSHTTPURLResponse *)response).allHeaderFields;
-        for (NSString *name in fields) [headers appendData:[[NSString stringWithFormat:@"%@: %@\n", name, fields[name]] dataUsingEncoding:NSUTF8StringEncoding]];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (error) finish(id, own, code_of(error), nil, nil);
-            else finish(id, own, (uint32_t)((NSHTTPURLResponse *)response).statusCode, headers, data);
+            else finish(id, own, (uint32_t)((NSHTTPURLResponse *)response).statusCode, headers_of(response), data);
         });
     }];
     running[@(id)] = own = task;
@@ -59,6 +69,46 @@ void face_fetch(uint32_t id, uint32_t ms, const char *url, char *head, const uin
     });
     [task resume];
 }
+
+#ifdef STREAMS
+// Answers in pieces. A task has its order's number as its description, and all of this runs on the main thread.
+@interface Pieces : NSObject <NSURLSessionDataDelegate>
+@end
+
+@implementation Pieces
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))go {
+    (void)session;
+    uint32_t id = (uint32_t)task.taskDescription.longLongValue;
+    NSData *head = headers_of(response);
+    if (running[@(id)] == task) desk_answer(id, (uint32_t)((NSHTTPURLResponse *)response).statusCode, head.bytes, head.length, NULL, 0);
+    go(NSURLSessionResponseAllow);
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
+    (void)session;
+    uint32_t id = (uint32_t)task.taskDescription.longLongValue;
+    if (data.length && running[@(id)] == task) desk_answer(id, PIECE, NULL, 0, data.bytes, data.length);
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    (void)session;
+    finish((uint32_t)task.taskDescription.longLongValue, task, error ? code_of(error) : DONE, nil, nil);
+}
+@end
+
+// The system's own limit starts again with every byte, which is what an answer in pieces wants.
+void face_stream(uint32_t id, uint32_t ms, const char *url, char *head, const uint8_t *body, size_t len) {
+    static NSURLSession *session;
+    if (!session) session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.defaultSessionConfiguration delegate:[Pieces new] delegateQueue:NSOperationQueue.mainQueue];
+    if (!running) running = [NSMutableDictionary dictionary];
+    NSURLRequest *request = request_of(ms, url, head, body, len);
+    if (!request) { fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0); return; }
+    NSURLSessionTask *task = [session dataTaskWithRequest:request];
+    task.taskDescription = @(id).stringValue;
+    running[@(id)] = task;
+    [task resume];
+}
+#endif
 
 void face_hang_up(uint32_t id) {
     NSURLSessionTask *task = running[@(id)];
@@ -107,23 +157,11 @@ void face_decode(uint32_t id, uint32_t w, uint32_t h, uint8_t *file, size_t len)
 
 // Words
 
-// The app's font comes first, for a letter of its own with an accent it lacks, and the fonts of the system behind it.
-static CTFontRef font(float size, bool bold, bool system) {
-    static CTFontDescriptorRef faces[2];
-    static CTFontRef last[2], theirs[2];
-    if (system) {
-        if (theirs[bold] && CTFontGetSize(theirs[bold]) == size) return theirs[bold];
-        if (theirs[bold]) CFRelease(theirs[bold]);
-        return theirs[bold] = CTFontCreateUIFontForLanguage(bold ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem, size, NULL);
-    }
-    if (!faces[bold]) {
-        const DeskFile *f = &desk_files[bold];
-        NSData *data = [NSData dataWithBytes:f->from length:(NSUInteger)(f->to - f->from)];
-        faces[bold] = CTFontManagerCreateFontDescriptorFromData((__bridge CFDataRef)data);
-    }
+static CTFontRef font(float size, bool bold) {
+    static CTFontRef last[2];
     if (last[bold] && CTFontGetSize(last[bold]) == size) return last[bold];
     if (last[bold]) CFRelease(last[bold]);
-    return last[bold] = CTFontCreateWithFontDescriptor(faces[bold], size, NULL);
+    return last[bold] = CTFontCreateUIFontForLanguage(bold ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem, size, NULL);
 }
 
 static CTLineRef lay(NSString *text, float size, uint32_t look) CF_RETURNS_RETAINED;
@@ -131,7 +169,7 @@ static CTLineRef lay(NSString *text, float size, uint32_t look) {
     CTWritingDirection way = look & WORD_BACK ? kCTWritingDirectionRightToLeft : kCTWritingDirectionLeftToRight;
     CTParagraphStyleSetting setting = {kCTParagraphStyleSpecifierBaseWritingDirection, sizeof way, &way};
     CTParagraphStyleRef style = CTParagraphStyleCreate(&setting, 1);
-    NSDictionary *how = @{(id)kCTFontAttributeName: (__bridge id)font(size, look & WORD_BOLD, look & WORD_SYSTEM), (id)kCTParagraphStyleAttributeName: (__bridge id)style};
+    NSDictionary *how = @{(id)kCTFontAttributeName: (__bridge id)font(size, look & WORD_BOLD), (id)kCTParagraphStyleAttributeName: (__bridge id)style};
     CFRelease(style);
     return CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:text attributes:how]);
 }

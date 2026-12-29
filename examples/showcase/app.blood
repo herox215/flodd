@@ -1,0 +1,231 @@
+/// Everything that Flodd can do, a page for each subject. This file has the start page, the settings for the look and the way between the
+/// pages. Each other file is one page, or a few that belong together, with its own state, its own messages and its own `on`.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep)
+enum Route { Home, Controls, Fields, Words, Lists, Rows, Popups, Layout, Motion, Card(u64), Touch, Report, Assistant, Map, Cinema, Phone, Safe, Net, Notes, Look }
+
+@derive(Eq, flodd.Keep)
+enum Msg {
+    Start, Went, Open(Route), Back, Web(str), Nothing, Looked
+    Controls(ControlMsg), Fields(FieldMsg), Lists(ListMsg), Rows(RowMsg), Popups(PopupMsg), Layout(LayoutMsg), Motion(MotionMsg)
+    Touch(TouchMsg), Report(ReportMsg), Assistant(AssistantMsg), Map(MapMsg), Cinema(CinemaMsg), Phone(PhoneMsg), Safe(SafeMsg), Net(NetMsg)
+    Notes(NoteMsg), Look(LookMsg)
+}
+
+@derive(flodd.Keep)
+struct State {
+    routes: flodd.Routes<Route> = flodd.Routes.new<Route>(.Home)
+    /// What came of the last order on the pages that talk to the device.
+    said: str = READY
+    look: Look = Look { }
+    controls: Controls = Controls { }
+    fields: Fields = Fields { }
+    lists: Lists = Lists { }
+    rows: Rows = Rows { }
+    popups: Popups = Popups { }
+    layout: Layout = Layout { }
+    motion: Motion = Motion { }
+    touch: Touch = Touch { }
+    report: Report = Report { }
+    assistant: Assistant = Assistant { }
+    map: Map = Map { }
+    cinema: Cinema = Cinema { }
+    phone: Phone = Phone { }
+    safe: Safe = Safe { }
+    net: Net = Net { }
+    notes: Notes = Notes { }
+}
+
+const READY: str = "The answer appears here"
+
+struct Place { route: Route, name: str, detail: str, icon: flodd.Icon }
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match move m {
+        .Start => {
+            let _ = w.load("look", .Looked)
+            w.visit(.Went)
+            let _ = w.when_back(.Phone(.Returned))
+        }
+        .Looked => if w.reply() is .Ok(r) { s.look.read(r.text()) }
+        // A notification or a link such as floddshow://charts leads to a page.
+        .Went => {
+            if w.reply() is .Ok(r) {
+                let to: Option<Route> = match r.text() { "charts" => .Some(.Report), "map" => .Some(.Map), "phone" => .Some(.Phone), "look" => .Some(.Look), _ => .None }
+                if to is .Some(route) { if s.routes.top() != route { s.routes.push(route) } }
+            }
+            w.visit(.Went)
+        }
+        .Open(route) => { s.said = READY; s.routes.push(route); if route is .Notes { s.notes.look(mut w) } }
+        .Back => {
+            s.net.leave(mut w)
+            s.assistant.leave(mut w)
+            if s.cinema.full { s.cinema.full = false; w.full_screen(.Off); return }
+            let _ = s.routes.pop()
+        }
+        .Web(url) => w.open(url)
+        .Nothing => {}
+        .Controls(c) => s.controls.on(c)
+        .Fields(c) => s.fields.on(move c)
+        .Lists(c) => s.lists.on(c, mut w)
+        .Rows(c) => s.rows.on(c)
+        .Popups(c) => s.popups.on(c, mut w)
+        .Layout(c) => s.layout.on(c)
+        .Motion(c) => s.motion.on(c)
+        .Touch(c) => s.touch.on(c)
+        .Report(c) => s.report.on(c)
+        .Assistant(c) => s.assistant.on(move c, mut w)
+        .Map(c) => s.map.on(c, mut w)
+        .Cinema(c) => s.cinema.on(c, mut w)
+        .Phone(c) => on_phone(mut s, c, mut w)
+        .Safe(c) => on_safe(mut s, c, mut w)
+        .Net(c) => on_net(mut s, c, mut w)
+        .Notes(c) => s.notes.on(move c, mut w)
+        .Look(c) => s.look.on(c, mut w)
+    }
+}
+
+/// Why something did not work, for a person.
+fn told(why: flodd.Trouble) -> str {
+    match why { .Dismissed => "Refused or closed", .Offline => "No connection", .Timeout => "No answer in time", .Missing => "There is none", _ => "Not possible here" }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    ui.right_to_left(s.look.turned)
+    ui.bounce(s.look.bounce)
+    ui.swipe_back(true)
+    ui.system_font(s.look.system_font)
+    let th = s.look.theme(ui)
+    ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
+        ui.screens(s.routes, th.page, .Back) { mut ui, route =>
+            match route {
+                .Home => home(th, mut ui)
+                .Controls => controls(s.controls, th, mut ui)
+                .Fields => fields(s.fields, th, mut ui)
+                .Words => words(th, mut ui)
+                .Lists => lists(s.lists, th, mut ui)
+                .Rows => rows(s.rows, th, mut ui)
+                .Popups => popups(s.popups, th, mut ui)
+                .Layout => layouts(s.layout, th, mut ui)
+                .Motion => motion(s.motion, th, mut ui)
+                .Card(i) => postcard(i, th, mut ui)
+                .Touch => touch(s.touch, th, mut ui)
+                .Report => report(s.report, th, mut ui)
+                .Assistant => assistant(s.assistant, th, mut ui)
+                .Map => town(s.map, th, mut ui)
+                .Cinema => cinema(s.cinema, th, mut ui)
+                .Phone => phone(s, th, mut ui)
+                .Safe => safe(s, th, mut ui)
+                .Net => net(s, th, mut ui)
+                .Notes => notes(s.notes, th, mut ui)
+                .Look => look(s.look, th, mut ui)
+            }
+        }
+        ui.flight { mut ui, i => scene(i, 0.0, mut ui) }
+        overlays(s.popups, th, mut ui)
+    }
+}
+
+priv fn home(th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let safe = ui.insets
+    // Nothing scrolls below the status bar of a phone or the buttons of a window.
+    ui.column(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { t: safe.t } }) { mut ui => ui.scroll(flodd.Style { w: .Fill, h: .Fill, cross: .Center, pad: flodd.Insets { l: 16.0 + safe.l, t: 20.0, r: 16.0 + safe.r, b: safe.b + 24.0 } }) { mut ui =>
+        ui.at_most(720.0) { mut ui =>
+            ui.column(flodd.Style { w: .Fill, gap: 14.0 }) { mut ui =>
+                ui.row(flodd.Style { w: .Fill, gap: 14.0, cross: .Center }) { mut ui =>
+                    ui.mark(52.0, th)
+                    ui.column(flodd.Style { grow: 1.0 }) { mut ui =>
+                        ui.heading("Flodd Showcase", th.title())
+                        ui.text("Everything that works so far, to try by hand", th.note())
+                    }
+                }
+                group("The screen", [
+                    Place { route: .Controls, name: "Buttons and controls", detail: "Buttons, chips, switches, sliders", icon: flodd.icons.CHECK }
+                    Place { route: .Fields, name: "Fields and forms", detail: "Keyboard, password, search, checks", icon: flodd.icons.EDIT }
+                    Place { route: .Words, name: "Text and languages", detail: "Styles, links, copying, emoji, all scripts", icon: flodd.icons.INFO }
+                    Place { route: .Popups, name: "Dialogs and pickers", detail: "Sheet, menu, drawer, message, date, time", icon: flodd.icons.TODAY }
+                    Place { route: .Layout, name: "Layouts and tables", detail: "Paging, grid, sorting, a bar that shrinks", icon: flodd.icons.MENU }
+                    Place { route: .Look, name: "Look and system", detail: "Colour, dark, right to left, system font", icon: flodd.icons.SETTINGS }
+                ], th, mut ui)
+                group("Lists and movement", [
+                    Place { route: .Lists, name: "Lists to work with", detail: "Pull, swipe, sort, rows that move", icon: flodd.icons.DRAG_HANDLE }
+                    Place { route: .Rows, name: "Very long lists", detail: "10,000 rows, sections, a chat", icon: flodd.icons.EXPAND_MORE }
+                    Place { route: .Motion, name: "Animation", detail: "Flying pictures, fading, turning, zoom", icon: flodd.icons.PLAY_ARROW }
+                    Place { route: .Touch, name: "Drawing and dragging", detail: "Draw, carry cards, shapes, shadows", icon: flodd.icons.FAVORITE }
+                ], th, mut ui)
+                group("Content", [
+                    Place { route: .Report, name: "Markdown and charts", detail: "A report, four charts, a ring, steps", icon: flodd.icons.STAR }
+                    Place { route: .Assistant, name: "Answer word by word", detail: "How a chat with an AI looks", icon: flodd.icons.MAIL }
+                    Place { route: .Map, name: "Map", detail: "OpenStreetMap, pins, your place", icon: flodd.icons.HOME }
+                    Place { route: .Cinema, name: "Video and web page", detail: "Film, moving picture, website, full screen", icon: flodd.icons.IMAGE }
+                ], th, mut ui)
+                group("The phone and the network", [
+                    Place { route: .Phone, name: "Phone", detail: "Share, camera, notes, place, codes, sound", icon: flodd.icons.NOTIFICATIONS }
+                    Place { route: .Safe, name: "Secrets and signing in", detail: "Fingerprint, keystore, OAuth, microphone", icon: flodd.icons.LOCK }
+                    Place { route: .Net, name: "Network", detail: "Requests, live data, web socket, upload", icon: flodd.icons.DOWNLOAD }
+                    Place { route: .Notes, name: "Database", detail: "SQLite with 10,000 notes and a search", icon: flodd.icons.SEARCH }
+                ], th, mut ui)
+            }
+        }
+    } }
+}
+
+priv fn group(name: str, places: [Place], th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.heading(name, th.heading())
+    ui.column(flodd.Style { w: .Fill, radius: th.panel_radius, bg: th.surface, pad: flodd.Insets.xy(6.0, 6.0) }) { mut ui =>
+        for p in places {
+            ui.tile(flodd.Tile { title: p.name.clone(), detail: p.detail.clone(), icon: .Some(p.icon.clone()) }, th, .Open(p.route)) { mut ui =>
+                ui.icon(flodd.icons.CHEVRON_RIGHT, 22.0, th.muted)
+            }
+        }
+    }
+}
+
+/// A page whose middle fills the window, below a bar with the way back.
+fn full(title: str, th: flodd.Theme, mut ui: flodd.Ui<Msg>, body: (mut flodd.Ui<Msg>) -> ()) {
+    ui.column(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
+        ui.app_bar(title, .Some(.Back), th) { mut _ui => }
+        body(mut ui)
+    }
+}
+
+/// A page of cards whose upper edge always shows what came of the last order.
+fn answers(title: str, said: str, th: flodd.Theme, mut ui: flodd.Ui<Msg>, body: (mut flodd.Ui<Msg>) -> ()) {
+    full(title, th, mut ui) { mut ui =>
+        ui.stack(flodd.Style { w: .Fill, pad: flodd.Insets { l: 16.0, r: 16.0, b: 8.0 } }) { mut ui =>
+            ui.raised(2.0, flodd.Style { w: .Fill, bg: th.surface, radius: th.panel_radius, pad: flodd.Insets.xy(16.0, 12.0) }) { mut ui =>
+                ui.meaning(flodd.Meaning { role: .Status })
+                ui.text(said, flodd.TextStyle { bold: true, ..th.body() })
+            }
+        }
+        ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: flodd.Insets { l: 16.0, t: 8.0, r: 16.0, b: 24.0 + ui.insets.b } }) { mut ui => body(mut ui) }
+    }
+}
+
+/// A card with a heading and a line on what to try.
+fn part(title: str, hint: str, th: flodd.Theme, mut ui: flodd.Ui<Msg>, body: (mut flodd.Ui<Msg>) -> ()) {
+    ui.card(th) { mut ui =>
+        ui.column(flodd.Style { w: .Fill, gap: 10.0 }) { mut ui =>
+            ui.heading(title, th.heading())
+            if hint != "" { ui.text(hint, th.note()) }
+            body(mut ui)
+        }
+    }
+}
+
+fn buttons(all: [(str, Msg)], th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui => for (label, msg) in all { ui.tonal_button(label, th, msg.clone()) } }
+}
+
+/// A line with a switch at its end.
+fn option(name: str, detail: str, is_on: bool, th: flodd.Theme, mut ui: flodd.Ui<Msg>, msg: Msg) {
+    ui.row(flodd.Style { w: .Fill, h: .Least(52.0), cross: .Center, gap: 10.0 }) { mut ui =>
+        ui.column(flodd.Style { grow: 1.0 }) { mut ui =>
+            ui.text(name, th.body())
+            if detail != "" { ui.text(detail, th.note()) }
+        }
+        ui.label(name)
+        ui.switch(is_on, th, msg.clone())
+    }
+}

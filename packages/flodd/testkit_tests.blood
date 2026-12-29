@@ -2,10 +2,7 @@
 namespace flodd
 
 priv fn test_fonts() -> Fonts needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
-    Fonts {
-        regular: Font.parse(std.sys.Fs.read("assets/WorkSans-Regular.ttf")?)?
-        bold: Font.parse(std.sys.Fs.read("assets/WorkSans-Bold.ttf")?)?
-    }
+    Fonts.unpack(std.sys.Fs.read("assets/WorkSans.fonts")?)?
 }
 
 @derive(Eq)

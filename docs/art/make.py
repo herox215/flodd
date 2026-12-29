@@ -110,7 +110,8 @@ def versus(rows):
 
 
 ROWS = [
-    ("ANDROID APP", "36× SMALLER", 0.49, "0.49 MB", 17.8, "17.8 MB"),
+    ("ANDROID APP", "78× SMALLER", 0.227, "0.23 MB", 17.8, "17.8 MB"),
+    ("WEBSITE", "11× SMALLER", 0.182, "0.18 MB", 2.0, "2.0 MB"),
     ("MEMORY", "2.5× LESS", 41, "41 MB", 101, "101 MB"),
     ("COLD START", "1.3× FASTER", 131, "131 MS", 168, "168 MS"),
 ]

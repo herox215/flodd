@@ -42,7 +42,12 @@ fn Ui.show_drawing<Msg>(mut ui: Ui<Msg>, w: f32, h: f32, d: Drawing) {
         let own = needs_drawing(d, from, p.1)
         from = p.1
         match p.0 {
-            .Shape(color, fade) => ui.faded_icon(Icon { path: own, unit: side * 64.0 }, side, color, fade)
+            .Shape(color, fade) => {
+                // It hangs at the middle, which stays where it is when a box around the drawing leaves it less room.
+                let spot = with_arg(mut ui, .Spot, Style { w: .Fill, h: .Fill, pad: Insets { l: w * 0.5, t: h * 0.5 } }, 0.5)
+                ui.faded_icon(Icon { path: own, unit: side * 64.0 }, side, color, fade)
+                close(mut ui, spot)
+            }
             .Words { font, x, y } => ui.words_at(own, font, x, y)
         }
     }
@@ -68,7 +73,7 @@ priv fn hang(mut t: Tree, fonts: Fonts, n: u32) {
     if child == NIL { return }
     let z = measure(mut t, fonts, child, Constraints { })
     let at = t.nodes[n.to_u64()].style.pad
-    place(mut t, child, at.l - z.w * t.nodes[n.to_u64()].arg, at.t - z.h * 0.5)
+    place(mut t, child, at.l - z.w * t.nodes[n.to_u64()].arg, at.t - z.h * (0.5 + t.nodes[n.to_u64()].up))
 }
 
 /// Writes a text. `TextStyle.align` says whether it starts at `x`, has its middle there or ends there, and `y` is the

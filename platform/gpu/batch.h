@@ -27,6 +27,9 @@ typedef struct {
 bool flodd_batch_open(FloddBatch *b, uint32_t max_side);
 void flodd_batch_close(FloddBatch *b);
 
+// Whether the first box is a page over the whole window. As the colour to clear with, red, green and blue, it costs the GPU nothing.
+bool flodd_batch_page(const FloddBatch *b, int32_t width, int32_t height, float color[3]);
+
 // Fetches the last frame of `app`. False: no memory, or its glyphs do not fit the largest atlas.
 bool flodd_batch_fetch(FloddBatch *b, uint64_t app);
 

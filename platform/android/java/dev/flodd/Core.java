@@ -6,8 +6,13 @@ import android.view.Surface;
 final class Core {
     static { System.loadLibrary("flodd_host"); }
 
+    /** Starts the graphics driver, on a thread of its own. */
+    static native void prepare();
+
     // Events
     static final int DOWN = 1, MOVE = 2, UP = 3, CANCEL = 4, WHEEL = 5, KEY = 6, RESIZE = 7, INSETS_START = 8, INSETS_END = 9, PAUSE = 10, SYSTEM_TEXT = 11, HOVER = 12, AROUND = 13, BACK_SWIPE = 14;
+    /** The id of AROUND. */
+    static final int DARK = 4, STILL = 8;
     // Keys
     static final int BACKSPACE = 0, DELETE = 1, LEFT = 2, RIGHT = 3, HOME = 4, END = 5, ENTER = 6, ESCAPE = 7, BACK = 8,
             SELECT_ALL = 9, COPY_KEY = 10, CUT_KEY = 11, PASTE_KEY = 12, WORD_LEFT = 13, WORD_RIGHT = 14,
@@ -18,11 +23,15 @@ final class Core {
     static final int CHANGED = 1, ANIMATING = 2, KEYBOARD = 4, EDITED = 8, DARK_TOP = 16, DARK_BOTTOM = 32, AGAIN = 64;
 
     /** Answers a handle for the other calls, or 0. */
-    static native long open(byte[] regular, byte[] bold, float w, float h, float scale);
+    static native long open(byte[] fonts, float w, float h, float scale);
     static native void close(long host);
     static native boolean picture(long host, byte[] name, byte[] picture);
     /** `surface` is null when the window goes away. */
     static native void surface(long host, Surface surface, boolean gpu);
+    /** Gives back the memory of the graphics driver while there is no window. */
+    static native void forget(long host);
+    /** Marks a part of the window, in pixels, with a frame `line` thick; none with 0. */
+    static native void ring(long host, int left, int top, int right, int bottom, int line);
     static native int event(long host, int kind, int id, float a, float b, float c, double time);
     /** `showAt` is when the frame shall be on the screen, 0 for as soon as possible. `again` shows the last one if nothing changed. */
     static native int frame(long host, double now, long showAt, boolean again);

@@ -1,0 +1,46 @@
+/// Slanted letters, and lines under or through a text.
+namespace flodd
+
+const SLANTED: u8 = 1
+const UNDER: u8 = 2
+const THROUGH: u8 = 4
+
+/// Slants the letters: `font.italic()`. Letters that only the system has stay upright.
+pub fn TextStyle.italic(font: TextStyle) -> TextStyle { needs_strokes(font, SLANTED) }
+
+/// Draws a line under the letters.
+pub fn TextStyle.underlined(font: TextStyle) -> TextStyle { needs_strokes(font, UNDER) }
+
+/// Crosses the letters out, such as an old price or a task that is done.
+pub fn TextStyle.crossed(font: TextStyle) -> TextStyle { needs_strokes(font, THROUGH) }
+
+@inline(never)
+priv fn needs_strokes(font: TextStyle, line: u8) -> TextStyle { TextStyle { look: font.look | line, ..font } }
+
+/// The size as the painter hands it on, which is negative for slanted letters.
+fn TextStyle.sign_size(font: TextStyle) -> f32 { if font.look & SLANTED != 0 { -font.size } else { font.size } }
+
+/// Draws the lines at a text whose upper left corner is at `x`, `y`.
+fn paint_strokes(n: Node, fonts: Fonts, x: f32, y: f32, clip: Rect, alpha: f32, mut out: DisplayList) {
+    let from: u64 = 0
+    let face = fonts.pick(n.font.bold)
+    let step = row_height(n, face)
+    for i in 0..std.num.max(n.spans.len(), 1) {
+        let (font, to) = if n.spans.is_empty() { (n.font, n.text.len()) } else { (n.spans[i].font, n.spans[i].to) }
+        if font.look & (UNDER | THROUGH) != 0 {
+            let pen = std.f32.max(1.0, std.f32.round(font.size * 0.07))
+            for at in 0..n.lines.len() {
+                let l = n.lines[at]
+                let top = y + at.to_f32() * step
+                if top > clip.y + clip.h || top + step < clip.y { continue }
+                let base = top + n.up + std.f32.round(face.ascent * n.font.size)
+                for band in bands(n, fonts, l.from, l.to, std.num.max(from, l.from), std.num.min(to, l.to)) {
+                    let left = x + line_start(n, at) + band.0
+                    if font.look & UNDER != 0 { out.fill(Rect { x: left, y: base + std.f32.round(font.size * 0.12), w: band.1, h: pen }, font.color.dim(alpha), 0.0) }
+                    if font.look & THROUGH != 0 { out.fill(Rect { x: left, y: base - std.f32.round(font.size * 0.3), w: band.1, h: pen }, font.color.dim(alpha), 0.0) }
+                }
+            }
+        }
+        from = to
+    }
+}

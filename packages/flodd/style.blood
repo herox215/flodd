@@ -6,7 +6,8 @@ namespace flodd
 pub enum Dim {
     /// As small as the content allows.
     Hug
-    /// All the space the parent offers. Along a row or column this shares the free space.
+    /// All the space the parent offers. Along a row or column this shares the free space. Where there is no end, as
+    /// for a height inside a scroll, it is `Hug`.
     Fill
     Px(f32)
     /// This much, or more when the content needs it. The height for a box with text in it.
@@ -15,7 +16,14 @@ pub enum Dim {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Align { Start, Center, End, Stretch }
+pub enum Align {
+    Start
+    Center
+    End
+    /// Every child is as high as the box, or as the highest child when the box has no height of its own, so cards in a
+    /// row end at the same line. In a column it is about widths. `Px` keeps its size.
+    Stretch
+}
 
 @derive(Copy, Eq, Show)
 pub enum Justify { Start, Center, End, Between }
@@ -30,7 +38,8 @@ pub struct Style {
     main: Justify = .Start
     /// Placement across the main axis; the vertical axis of a stack.
     cross: Align = .Start
-    /// Share of the free space in the parent row or column.
+    /// Share of the space that the other children of the row or column leave free. Children with the same number get
+    /// the same size, whatever is in them. Without a free end, as in a scroll, there is nothing to share.
     grow: f32 = 0.0
     bg: Color = CLEAR
     /// Darkens the background towards the lower edge in a fine pixel pattern. Its opacity is the strength.
@@ -51,6 +60,8 @@ pub struct TextStyle {
     size: f32 = 16.0
     color: Color = Color { r: 0, g: 0, b: 0, a: 255 }
     bold: bool = false
+    /// Slanted, and lines at the letters: see [[TextStyle.italic]] and its neighbours.
+    look: u8 = 0
     wrap: bool = true
     /// Places the lines in a box that is wider than they are. The start is on the right for a paragraph that reads from
     /// right to left, and for all in such a layout.

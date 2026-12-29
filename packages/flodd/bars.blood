@@ -1,7 +1,7 @@
 /// The frame around a screen's content: bars, tabs, cards and rows.
 namespace flodd
 
-/// A box for things that belong together.
+/// A box for things that belong together, with 16 px of padding. For another look, take a [[Ui.column]] with `bg: th.surface` and `radius: th.panel_radius`.
 @inline
 pub fn Ui.card<Msg>(mut ui: Ui<Msg>, th: Theme, body: (mut Ui<Msg>) -> ()) {
     ui.column(Style { w: .Fill, pad: Insets.all(16.0), gap: 10.0, radius: th.panel_radius, bg: th.surface }) { mut ui => body(mut ui) }

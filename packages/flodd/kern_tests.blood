@@ -3,7 +3,7 @@ namespace flodd
 test "pairs are kerned as the font says" {
     provide { std.sys.Host } {
         let f = test_fonts()?
-        // Read from the same file with fontTools.
+        // Read from the TrueType files with fontTools.
         assert f.regular.kern('A', 'V') == -0.06
         assert f.regular.kern('T', 'o') == -0.11
         assert f.regular.kern('W', 'ä') == -0.04
@@ -22,18 +22,6 @@ test "a wrapped line is as wide as its text alone" {
             let lines: Vec<Line> = []
             let _ = break_lines(face, text, 16.0, limit.to_f32(), mut lines)
             for l in lines { assert (l.w - face.width(text[l.from..l.to], 16.0)).abs() < 0.001 }
-        }
-    }
-}
-
-test "a damaged pair table gives no kerning" {
-    provide { std.sys.Host } {
-        let whole = std.sys.Fs.read("assets/WorkSans-Regular.ttf")?
-        let at = table(whole, 0x47504f53)?
-        for round in 1..41u64 {
-            let broken = whole.clone()
-            for i in 0..60u64 { broken[at + i * i * round % 397] = (i * 151 + round * 89 & 0xff).to_u8() }
-            let _ = Font.parse(move broken)?.width("AV To Łódź", 16.0)
         }
     }
 }

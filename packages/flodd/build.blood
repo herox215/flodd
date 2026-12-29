@@ -28,6 +28,8 @@ pub struct Ui<Msg> {
     priv swipes: bool = false
     priv swiper: u64 = 0
     priv swiped: f32 = 0.0
+    /// It moved the screen that is still on its way.
+    priv dragged: bool = false
     priv window: Size = Size { }
     /// Everything built now is laid out from right to left.
     priv turned: bool = false
@@ -85,6 +87,7 @@ pub struct Ui<Msg> {
 @derive(Copy)
 struct Place { parent: u32, cursor: u32, auto: u64, node: u32 }
 
+/// The size of the window, to choose between layouts: `let wide = ui.window().w >= 720.0`.
 pub fn Ui.window<Msg>(ui: Ui<Msg>) -> Size { ui.window }
 
 /// Lays out what is built after it from right to left, for Arabic, Hebrew or Persian: rows start on the
@@ -102,6 +105,8 @@ pub fn Ui.key<Msg>(mut ui: Ui<Msg>, key: u64) { ui.next_key = .Some(key) }
 
 pub fn Ui.key_str<Msg>(mut ui: Ui<Msg>, key: str) { ui.next_key = .Some(key_of(key)) }
 
+/// Children side by side. Those with `grow` or `w: .Fill` share what the others leave. A text without them takes the width it
+/// wants, and what comes after it gets the rest, so a text before a button needs `grow: 1.0`.
 @inline
 pub fn Ui.row<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Row, style)
@@ -109,6 +114,7 @@ pub fn Ui.row<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
     close(mut ui, place)
 }
 
+/// Children below each other. It is as wide as its widest child, unless it has `w: .Fill`.
 @inline
 pub fn Ui.column<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Column, style)
@@ -124,7 +130,8 @@ pub fn Ui.stack<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
     close(mut ui, place)
 }
 
-/// A column that scrolls when its content is taller than the space it gets.
+/// A column that scrolls when its content is taller than the space it gets. Inside it a height has no end, so `h: .Fill` and
+/// `grow` are as high as their content there.
 @inline
 pub fn Ui.scroll<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Scroll, style)
@@ -141,7 +148,7 @@ pub fn Ui.side_scroll<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) ->
     close(mut ui, place)
 }
 
-/// A row that sends `msg` when tapped.
+/// A row that sends `msg` when tapped. For texts below each other, put a [[Ui.column]] into it.
 @inline
 pub fn Ui.tappable<Msg>(mut ui: Ui<Msg>, style: Style, move msg: Msg, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Row, style)
@@ -197,8 +204,10 @@ pub fn Ui.list<Msg>(mut ui: Ui<Msg>, rows: u64, height: f32, style: Style, body:
     close(mut ui, place)
 }
 
+/// Text as wide as it wants, in several lines when there is less room.
 pub fn Ui.text<Msg>(mut ui: Ui<Msg>, text: str, font: TextStyle) { ui.text_box(text, font, Style { }) }
 
+/// Text in a box with a size, padding and background: `flodd.Style { grow: 1.0 }` beside a button, `w: .Fill` to align it.
 pub fn Ui.text_box<Msg>(mut ui: Ui<Msg>, text: str, font: TextStyle, style: Style) {
     let n = touch(mut ui, .Text)
     set_style(mut ui.tree, n, style)
@@ -286,7 +295,7 @@ pub fn Ui.drag_area<Msg>(mut ui: Ui<Msg>, style: Style, send: (f32) -> Msg, body
     ui.tree.nodes[i].drags = true
     if ui.drag is .Some(d) && d.0 == ui.tree.nodes[i].id {
         ui.drag = .None
-        ui.out.push(send(d.1))
+        ui.out.push(send(clampf(d.1, 0.0, 1.0)))
     }
     body(mut ui)
     close(mut ui, place)
@@ -301,7 +310,8 @@ pub fn Ui.animate<Msg>(mut ui: Ui<Msg>, key: str, target: f32, ms: f64) -> f32 {
 }
 
 /// [[Ui.animate]] for the node `n`. The first build starts at `first`.
-priv fn animate_on<Msg>(mut ui: Ui<Msg>, n: u32, k: u64, first: f32, target: f32, ms: f64) -> f32 {
+priv fn animate_on<Msg>(mut ui: Ui<Msg>, n: u32, k: u64, first: f32, target: f32, asked: f64) -> f32 {
+    let ms = if ui.around.still { 0.0 } else { asked }
     let now = ui.now
     let start = if ui.in_frame { now } else { NEXT_FRAME }
     let moving = false

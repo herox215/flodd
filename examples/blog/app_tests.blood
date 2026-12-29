@@ -1,10 +1,7 @@
 namespace blog
 
 priv fn open_blog() -> flodd.App<State, Msg> needs { std.sys.Fs } fails { std.sys.IoError, flodd.BadFont } {
-    let fonts = flodd.Fonts {
-        regular: flodd.Font.parse(std.sys.Fs.read("assets/WorkSans-Regular.ttf")?)?
-        bold: flodd.Font.parse(std.sys.Fs.read("assets/WorkSans-Bold.ttf")?)?
-    }
+    let fonts = flodd.Fonts.unpack(std.sys.Fs.read("assets/WorkSans.fonts")?)?
     flodd.App.new<State, Msg>(State { }, move fonts, 390.0, 780.0)
 }
 

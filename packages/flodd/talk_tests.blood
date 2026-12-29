@@ -1,0 +1,32 @@
+namespace flodd
+
+@derive(Copy)
+priv enum Chatter { Start, Said }
+
+priv fn chatter_on(mut s: str, move m: Chatter, mut w: Work<Chatter>) {
+    match m {
+        .Start => { let _ = w.page_says(.Said) }
+        .Said => if w.reply() is .Ok(r) {
+            s = "${r.header("From") ?? "nobody"}: ${r.text()}"
+            w.tell_page("https://a.b/form", "thanks")
+            let _ = w.page_says(.Said)
+        }
+    }
+}
+
+priv fn chatter(_s: str, mut _ui: Ui<Chatter>) { }
+
+test "the app hears what a page says, answers its website, and listens again" {
+    provide { std.sys.Host } {
+        let app = App.new<str, Chatter>("", test_fonts()?, 100.0, 100.0)
+        app.send(.Start, chatter_on)
+        let .Some(first) = app.next_order() else { assert false; return }
+        assert first.job is .Talk && first.ms == 0
+        assert app.answer(first.id, .Ok(Reply { status: 200, headers: [Header { name: "From", value: "https://a.b" }], body: std.bytes.of_str("paid") }), chatter_on)
+        assert app.state == "https://a.b: paid"
+        let .Some(told) = app.next_order() else { assert false; return }
+        assert told.job is .Talk && told.ms == 1 && told.name == "https://a.b/form" && text_from(told.body) == "thanks"
+        let .Some(next) = app.next_order() else { assert false; return }
+        assert next.ms == 0 && next.id != first.id
+    }
+}

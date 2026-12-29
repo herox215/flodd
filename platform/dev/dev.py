@@ -16,7 +16,9 @@ folder: its files are watched, and `flodd stage` brings .flodd up to date after 
 `flodd use` plays steps in the app that this shows, see session.py.
 """
 import argparse
+import atexit
 import base64
+import hashlib
 import http.server
 import json
 import mimetypes
@@ -42,10 +44,11 @@ import session  # noqa: E402
 from about import about  # noqa: E402
 from terminal import overlay as terminal  # noqa: E402
 
-LOOK = 0.1  # seconds between two looks at the files
+LOOK = 0.02  # seconds between two looks at the files, or ten times as long as a look takes
 BLOOD = {".blood"}
-PAGE = BLOOD | {".js", ".html", ".vert", ".frag", ".py", ".ttf", ".png", ".jpg", ".json"}
+PAGE = BLOOD | {".js", ".html", ".vert", ".frag", ".py", ".fonts", ".png", ".jpg", ".json"}
 PORT = 8123
+PARENT = os.getppid()  # who started this; when that has ended, even during the first build, this ends too
 
 
 class Files:
@@ -75,19 +78,25 @@ class Files:
         """Calls `changed` whenever a file differs from `seen`, until the app or the program that started this one has ended. It
         answers what is wrong with the change, which `live` keeps. `restart` is for the step of that name, see Live.restart in live.py."""
         kinds = live.kinds
-        parent = os.getppid()
+        pause = LOOK
         while True:
-            time.sleep(LOOK)
-            if os.getppid() != parent or not running():
+            time.sleep(pause)
+            if os.getppid() != PARENT or not running():
                 return
             wish = live.folder / "restart"
             if restart and wish.exists():
                 restart(wish.read_text())
                 live.stopped(0)
                 wish.unlink()
+            start = time.monotonic()
             now = self.stamps(kinds)
+            pause = max(LOOK, 10 * (time.monotonic() - start))
             if now != seen:
-                seen = now
+                # An editor may still be writing, or saving several files.
+                while now != seen:
+                    seen = now
+                    time.sleep(LOOK)
+                    now = self.stamps(kinds)
                 live.shows(seen, changed())
 
     def bring(self):
@@ -110,12 +119,26 @@ def find_ndk():
         os.environ.setdefault("ANDROID_NDK_HOME", str(newest))
 
 
+def forget(work, env):
+    if work.is_dir():
+        subprocess.run(["blood", "daemon", "stop"], cwd=work, env=env, capture_output=True)
+
+
 def compile_app(app, folder, target, *options):
     """Builds the app with the calls for hot reload. Raises RuntimeError with what the compiler says."""
     work = folder / "app"
-    overlay.lay(app, work, [HERE / "embed_dev.blood"])
-    run = subprocess.run(["blood", "build", app, "--dev", "--emit", "cdylib", *options, "-o", str(target)],
-                         cwd=work, env={**os.environ, "NO_COLOR": "1"}, capture_output=True, text=True)
+    # Blood then keeps what it knows of the app from one build to the next. That process ends with this one, or by itself after five
+    # minutes without a build.
+    env = {"BLOOD_DAEMON": "1", **os.environ, "NO_COLOR": "1"}
+    atexit.unregister(forget)
+    atexit.register(forget, work, env)  # each environment has a process of its own
+    # With the line of the app that made each box, for `flodd use`. What the compiler says is about the sources as they are.
+    for change in (overlay.number_blocks, None):
+        overlay.lay(app, work, [HERE / "embed_dev.blood"], change)
+        run = subprocess.run(["blood", "build", app, "--dev", "--emit", "cdylib", *options, "-o", str(target)],
+                             cwd=work, env=env, capture_output=True, text=True)
+        if not run.returncode:
+            break
     if run.returncode:
         raise RuntimeError((run.stdout + run.stderr).strip())
 
@@ -135,7 +158,9 @@ class Android:
             raise RuntimeError(f"adb {command[0]}: {(run.stdout + run.stderr).strip()}")
 
     def start(self):
-        subprocess.run(["bash", ROOT / "platform" / "android" / "build.sh", self.app], env={**os.environ, "DEV": "1"}, check=True)
+        # As every later version, so that `flodd use` knows the lines of the first one too.
+        core = self.compile()
+        subprocess.run(["bash", ROOT / "platform" / "android" / "build.sh", self.app], env={**os.environ, "DEV": str(core)}, check=True)
         self.adb("install", "-r", str(ROOT / "out" / "android" / "flodd.apk"))
         # From now on. Clearing the log instead fails on some devices.
         log = subprocess.Popen(["adb", "logcat", "-T", "1", "-v", "raw", "-s", "Flodd"])
@@ -147,13 +172,18 @@ class Android:
         print("the app opens", flush=True)
         return log
 
+    def compile(self):
+        core = self.out / "core.so"
+        compile_app(self.app, self.out, core, "--target", "android-arm64")
+        return core
+
     def send(self):
         start = time.monotonic()
         try:
             self.files.bring()
-            compile_app(self.app, self.out, self.out / "core.so", "--target", "android-arm64")
+            core = self.compile()
             built = time.monotonic()
-            self.adb("push", str(self.out / "core.so"), "/data/local/tmp/flodd-core.so")
+            self.adb("push", str(core), "/data/local/tmp/flodd-core.so")
             # Read-only, because newer Android versions load no library that the app could still change. Renamed
             # when it is complete. The running core stays loaded without its file.
             name = f"core-{time.time_ns() // 1_000_000}.so"
@@ -286,11 +316,10 @@ class Program:
         shutil.rmtree(self.folder, ignore_errors=True)
         self.folder.mkdir(parents=True)
         self.seen = self.files.stamps(BLOOD)
-        parent = os.getppid()
         while trouble := self.build():
             print(trouble, file=sys.stderr, flush=True)
             while (now := self.files.stamps(BLOOD)) == self.seen:
-                if os.getppid() != parent:
+                if os.getppid() != PARENT:
                     return False
                 time.sleep(LOOK)
             self.seen = now
@@ -403,6 +432,7 @@ class Page:
         self.files = files
         self.out = ROOT / "out" / "dev" / f"{app}-web"
         self.site = self.out / "site"
+        self.made_from = None  # what the page was made from, without the module
         self.news = {"version": 0}
         self.listeners = []  # the page that was opened last is at the end
         self.asks = self.out / "asks"
@@ -414,11 +444,7 @@ class Page:
         try:
             self.files.bring()
             compile_app(self.app, self.out, self.out / "app.wasm", "--target", "wasm32-unknown-unknown")
-            # A process of its own, so that changes to the script count too.
-            maker = ROOT / "examples" / "tasks" / "web" / "page.py"
-            made = subprocess.run([sys.executable, maker, self.app, self.out / "app.wasm", f"{self.site}/"], capture_output=True, text=True)
-            if made.returncode:
-                raise RuntimeError(made.stderr.strip())
+            self.make()
         except (RuntimeError, OSError) as err:
             why = self.files.own(str(err))
             print(why, file=sys.stderr, flush=True)
@@ -428,6 +454,28 @@ class Page:
         print(f"built in {took} ms", flush=True)
         self.tell({"version": self.news["version"] + 1, "took": took})
         return ""
+
+    def make(self):
+        """Puts the page together, or only gives it the new module when nothing else of it has changed."""
+        module = self.out / "app.wasm"
+        code = b"".join(p.read_bytes() for p in (ROOT / "examples" / self.app).glob("*.blood"))
+        now = self.files.stamps(PAGE - BLOOD), set(re.findall(rb'"[^"\n]*\.(?:png|jpg)"', code))
+        if now == self.made_from:
+            data = module.read_bytes()
+            old, = self.site.glob(f"{self.app}.*.wasm")
+            new = f"{self.app}.{hashlib.sha256(data).hexdigest()[:10]}.wasm"
+            old.unlink()
+            (self.site / new).write_bytes(data)
+            page = self.site / "index.html"
+            page.write_text(page.read_text().replace(old.name, new))
+            return
+        self.made_from = None
+        # A process of its own, so that changes to the script count too.
+        maker = ROOT / "examples" / "tasks" / "web" / "page.py"
+        made = subprocess.run([sys.executable, maker, self.app, module, f"{self.site}/"], capture_output=True, text=True)
+        if made.returncode:
+            raise RuntimeError(made.stderr.strip())
+        self.made_from = now
 
     def tell(self, news):
         with self.lock:

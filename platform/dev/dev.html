@@ -199,8 +199,9 @@ function reload(took, keep) {
 const drawn = w => new Promise(done => w.requestAnimationFrame(() => w.requestAnimationFrame(done)))
 
 // What the app drew, taken in the frame that draws it, because a canvas of the GPU is empty after that.
+// The last canvas is the one in front: the first frames are drawn above the canvas of the GPU.
 function picture({ window: w, app: { exports: e, app, draw } }) {
-  const canvas = w.document.querySelector("canvas"), { width, height } = canvas.getBoundingClientRect()
+  const canvas = [...w.document.querySelectorAll("canvas")].at(-1), { width, height } = canvas.getBoundingClientRect()
   // A size makes the app draw everything again, even the same one.
   e.fl_event(app, 7, 0, width, height, Math.min(3, w.devicePixelRatio || 1), w.performance.now())
   draw()

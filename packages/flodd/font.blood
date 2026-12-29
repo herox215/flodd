@@ -1,26 +1,47 @@
-/// TrueType fonts: character lookup, advances and outlines, read straight from the file bytes.
-/// Shaping is one glyph per character plus the kerning in `kern.blood`; what needs more goes to the system, see `words.blood`.
+/// The fonts of an app: character lookup, advances, kerning and outlines. They come from one packed file, see `unpack.blood`.
+/// Shaping is one glyph per character plus kerning; what needs more goes to the system, see `words.blood`.
 namespace flodd
 
 const LATIN: u64 = 384
 
 pub struct BadFont { why: str }
 
+/// A knot, a point of an outline, in font units, y up.
+@derive(Copy)
+struct Knot { x: i32, y: i32, on: bool, ends: bool }
+
+/// Another glyph inside of a glyph, such as the accent of a letter.
+@derive(Copy)
+struct Limb { glyph: u64, x: i32, y: i32 }
+
+/// Characters and glyphs, the same for both faces.
+struct Letters {
+    /// Sorted, with the glyph of each beside it.
+    chars: Vec<u32> = []
+    glyphs: Vec<u32> = []
+    /// Glyphs of the first `LATIN` characters, so common text skips the search.
+    latin: Vec<u32> = []
+    /// So many glyphs are outlines. The others have parts.
+    outlines: u64 = 0
+    /// The classes of each glyph for kerning, as the left and as the right one of a pair. Class 0 has none.
+    left: Vec<u32> = []
+    right: Vec<u32> = []
+}
+
 pub struct Font {
-    priv data: Vec<u8>
-    priv units: f32
     /// Distances from the baseline in em; `descent` is positive.
     ascent: f32
     descent: f32
-    priv long_loca: bool
-    priv glyf: u64
-    priv loca: u64
-    priv cmap: u64
-    priv glyphs: u64
-    priv advances: Vec<f32>
-    /// Glyphs of the first `LATIN` characters, so common text skips the cmap search.
-    priv latin: Vec<u32>
-    priv kerning: Kerning
+    units: f32
+    letters: Letters
+    advances: Vec<f32> = []
+    /// Where the knots of each outline begin, and their end; then the same for the parts of the other glyphs.
+    starts: Vec<u64> = []
+    knots: Vec<Knot> = []
+    parts: Vec<Limb> = []
+    /// What to add between two classes in em, row by row for the left one.
+    columns: u64 = 0
+    kerning: Vec<f32> = []
 }
 
 /// Regular and bold faces used for all text of an app.
@@ -28,95 +49,38 @@ pub struct Fonts { regular: Font, bold: Font, system: System = System { } }
 
 pub fn Fonts.pick(f: Fonts, bold: bool) -> view Font { if bold { f.bold } else { f.regular } }
 
-priv fn be16(d: [u8], at: u64) -> u32 { (d[at].to_u32() << 8) | d[at + 1].to_u32() }
-priv fn be32(d: [u8], at: u64) -> u32 { (be16(d, at) << 16) | be16(d, at + 2) }
-priv fn bes16(d: [u8], at: u64) -> i32 { be16(d, at).to_i16().to_i32() }
-
-priv fn table(d: [u8], tag: u32) -> u64 fails { BadFont } {
-    let count = be16(d, 4).to_u64()
-    for i in 0..count {
-        let at = 12 + i * 16
-        if at + 16 > d.len() { break }
-        if be32(d, at) == tag {
-            let off = be32(d, at + 8).to_u64()
-            if off + be32(d, at + 12).to_u64() > d.len() { fail BadFont { why: "a table lies outside the file" } }
-            return off
-        }
-    }
-    fail BadFont { why: "a required table is missing" }
-}
-
-/// Reads the tables Flodd needs. The bytes must be a TrueType (`glyf`) font.
-pub fn Font.parse(move data: Vec<u8>) -> Font fails { BadFont } {
-    if data.len() < 12 { fail BadFont { why: "the file is too short" } }
-    let head = table(data, 0x68656164)?
-    let hhea = table(data, 0x68686561)?
-    let hmtx = table(data, 0x686d7478)?
-    let maxp = table(data, 0x6d617870)?
-    let loca = table(data, 0x6c6f6361)?
-    let glyf = table(data, 0x676c7966)?
-    let cmap = unicode_map(data, table(data, 0x636d6170)?)?
-    let units = be16(data, head + 18).to_f32()
-    let glyphs = be16(data, maxp + 4).to_u64()
-    let measured = be16(data, hhea + 34).to_u64()
-    if units < 16.0 || measured == 0 { fail BadFont { why: "the header is damaged" } }
-    if hmtx + measured * 4 > data.len() { fail BadFont { why: "the advance table is cut short" } }
-    let advances: Vec<f32> = Vec.with_capacity(glyphs)
-    for g in 0..glyphs {
-        let row = std.num.min(g, measured - 1)
-        advances.push(be16(data, hmtx + row * 4).to_f32() / units)
-    }
-    let latin: Vec<u32> = Vec.with_capacity(LATIN)
-    for c in 0..LATIN { latin.push(map_char(data, cmap, c.to_u32())) }
-    let ascent = bes16(data, hhea + 4).to_f32() / units
-    let descent = -bes16(data, hhea + 6).to_f32() / units
-    let long_loca = be16(data, head + 50) == 1
-    let kerning = read_kerning(data, latin, units)
-    Font { data: move data, units, ascent, descent, long_loca, glyf, loca, cmap, glyphs, advances: move advances, latin: move latin, kerning: move kerning }
-}
-
-/// The offset of a format 4 subtable, which covers the Basic Multilingual Plane.
-priv fn unicode_map(d: [u8], cmap: u64) -> u64 fails { BadFont } {
-    for i in 0..be16(d, cmap + 2).to_u64() {
-        let at = cmap + be32(d, cmap + 4 + i * 8 + 4).to_u64()
-        if at + 14 < d.len() && be16(d, at) == 4 { return at }
-    }
-    fail BadFont { why: "no Unicode character map" }
-}
-
-priv fn map_char(d: [u8], cmap: u64, c: u32) -> u32 {
-    if c > 0xffff { return 0 }
-    let seg2 = be16(d, cmap + 6).to_u64()
-    let ends = cmap + 14
-    let starts = ends + seg2 + 2
+fn Letters.find(l: Letters, c: u32) -> u32 {
     let lo: u64 = 0
-    let hi: u64 = seg2 / 2
+    let hi = l.chars.len()
     while lo < hi {
         let mid = (lo + hi) / 2
-        if be16(d, ends + mid * 2) < c { lo = mid + 1 } else { hi = mid }
+        if l.chars[mid] < c { lo = mid + 1 } else { hi = mid }
     }
-    if lo * 2 >= seg2 { return 0 }
-    let start = be16(d, starts + lo * 2)
-    if start > c { return 0 }
-    let delta = be16(d, starts + seg2 + lo * 2)
-    let range_at = starts + seg2 * 2 + lo * 2
-    let range = be16(d, range_at)
-    if range == 0 { return (c + delta) & 0xffff }
-    let at = range_at + range.to_u64() + (c - start).to_u64() * 2
-    if at + 2 > d.len() { return 0 }
-    let g = be16(d, at)
-    if g == 0 { 0 } else { (g + delta) & 0xffff }
+    if lo < l.chars.len() && l.chars[lo] == c { l.glyphs[lo] } else { 0 }
 }
 
 /// Glyph 0 is the font's "missing character" box.
 pub fn Font.glyph(f: Font, c: u32) -> u32 {
-    let g = if c.to_u64() < LATIN { f.latin[c.to_u64()] } else { map_char(f.data, f.cmap, c) }
-    if g.to_u64() < f.glyphs { g } else { 0 }
+    if c.to_u64() < LATIN { f.letters.latin[c.to_u64()] } else { f.letters.find(c) }
 }
 
 /// Advance width in em.
 @inline
 pub fn Font.advance(f: Font, glyph: u32) -> f32 { f.advances[glyph.to_u64()] }
+
+priv fn Font.between(f: Font, left: u32, right: u32) -> f32 {
+    f.kerning[f.letters.left[left.to_u64()].to_u64() * f.columns + f.letters.right[right.to_u64()].to_u64()]
+}
+
+/// What to add to the pen between the characters `a` and `b`, in em. `a` is 0 at the start of a line.
+pub fn Font.kern(f: Font, a: u32, b: u32) -> f32 { if a == 0 { 0.0 } else { f.between(f.glyph(a), f.glyph(b)) } }
+
+/// How far the pen moves for `c` after `before`, in em.
+@inline
+pub fn Font.step(f: Font, before: u32, c: u32) -> f32 {
+    let glyph = f.glyph(c)
+    (if before == 0 { 0.0 } else { f.between(f.glyph(before), glyph) }) + f.advance(glyph)
+}
 
 pub fn Font.width(f: Font, text: str, size: f32) -> f32 {
     let w: f32 = 0.0
@@ -134,130 +98,29 @@ pub fn Font.line_height(f: Font, size: f32) -> f32 { std.f32.ceil((f.ascent + f.
 @derive(Copy)
 pub struct Edge { x0: f32, y0: f32, x1: f32, y1: f32 }
 
-@derive(Copy, Eq, Show)
-struct Affine { a: f32 = 1.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 1.0, x: f32 = 0.0, y: f32 = 0.0 }
-
 @derive(Copy)
 struct Dot { x: f32, y: f32, on: bool }
 
 /// Appends the outline of `glyph` with curves flattened into `steps` pieces each.
-pub fn Font.outline(f: Font, glyph: u32, steps: u32, mut out: Vec<Edge>) {
-    outline_at(f, glyph, steps, Affine { }, 0, mut out)
-}
+pub fn Font.outline(f: Font, glyph: u32, steps: u32, mut out: Vec<Edge>) { f.outline_at(glyph.to_u64(), steps, 0, 0, mut out) }
 
-priv fn glyph_span(f: Font, glyph: u32) -> (u64, u64) {
-    let g = glyph.to_u64()
-    if g >= f.glyphs { return (0, 0) }
-    let (from, to) = if f.long_loca {
-        (be32(f.data, f.loca + g * 4).to_u64(), be32(f.data, f.loca + g * 4 + 4).to_u64())
-    } else {
-        (be16(f.data, f.loca + g * 2).to_u64() * 2, be16(f.data, f.loca + g * 2 + 2).to_u64() * 2)
-    }
-    if to <= from || f.glyf + to > f.data.len() { (0, 0) } else { (f.glyf + from, f.glyf + to) }
-}
-
-priv fn outline_at(f: Font, glyph: u32, steps: u32, m: Affine, depth: u32, mut out: Vec<Edge>) {
-    let (at, end) = glyph_span(f, glyph)
-    if end == 0 || depth > 4 { return }
-    let contours = bes16(f.data, at)
-    if contours >= 0 {
-        simple(f, at + 10, contours.to_u64(), steps, m, mut out)
-    } else {
-        composite(f, at + 10, end, steps, m, depth, mut out)
-    }
-}
-
-/// Accented letters are built from other glyphs, each moved and possibly scaled.
-priv fn composite(f: Font, from: u64, end: u64, steps: u32, m: Affine, depth: u32, mut out: Vec<Edge>) {
-    let d = f.data.view_of()
-    let at = from
-    while at + 6 <= end {
-        let flags = be16(d, at)
-        let part = be16(d, at + 2)
-        at += 4
-        let dx: f32 = 0.0
-        let dy: f32 = 0.0
-        if flags & 1 != 0 {
-            if flags & 2 != 0 { dx = bes16(d, at).to_f32(); dy = bes16(d, at + 2).to_f32() }
-            at += 4
-        } else {
-            if flags & 2 != 0 { dx = d[at].to_i8().to_f32(); dy = d[at + 1].to_i8().to_f32() }
-            at += 2
+priv fn Font.outline_at(f: Font, glyph: u64, steps: u32, x: i32, y: i32, mut out: Vec<Edge>) {
+    if glyph >= f.letters.outlines {
+        // A part is an earlier glyph, so this ends.
+        for i in f.starts[glyph + 1]..f.starts[glyph + 2] {
+            let p = f.parts[i]
+            f.outline_at(p.glyph, steps, x + p.x, y + p.y, mut out)
         }
-        let p = Affine { }
-        if flags & 8 != 0 {
-            p.a = f2dot14(d, at); p.d = p.a
-            at += 2
-        } else if flags & 64 != 0 {
-            p.a = f2dot14(d, at); p.d = f2dot14(d, at + 2)
-            at += 4
-        } else if flags & 128 != 0 {
-            p.a = f2dot14(d, at); p.b = f2dot14(d, at + 2); p.c = f2dot14(d, at + 4); p.d = f2dot14(d, at + 6)
-            at += 8
-        }
-        let next = Affine {
-            a: p.a * m.a + p.b * m.c, b: p.a * m.b + p.b * m.d
-            c: p.c * m.a + p.d * m.c, d: p.c * m.b + p.d * m.d
-            x: dx * m.a + dy * m.c + m.x, y: dx * m.b + dy * m.d + m.y
-        }
-        outline_at(f, part, steps, next, depth + 1, mut out)
-        if flags & 32 == 0 { break }
+        return
     }
-}
-
-priv fn f2dot14(d: [u8], at: u64) -> f32 { bes16(d, at).to_f32() / 16384.0 }
-
-priv fn simple(f: Font, from: u64, contours: u64, steps: u32, m: Affine, mut out: Vec<Edge>) {
-    if contours == 0 { return }
-    let d = f.data.view_of()
-    let count = be16(d, from + contours * 2 - 2).to_u64() + 1
-    let at = from + contours * 2
-    at += 2 + be16(d, at).to_u64()
-    let flags: Vec<u8> = Vec.with_capacity(count)
-    while flags.len() < count {
-        let flag = d[at]
-        at += 1
-        flags.push(flag)
-        if flag & 8 != 0 {
-            for _ in 0..d[at].to_u64() { flags.push(flag) }
-            at += 1
+    let dots: Vec<Dot> = []
+    for i in f.starts[glyph]..f.starts[glyph + 1] {
+        let s = f.knots[i]
+        dots.push(Dot { x: (s.x + x).to_f32() / f.units, y: -(s.y + y).to_f32() / f.units, on: s.on })
+        if s.ends {
+            if dots.len() > 1 { contour(dots, steps, mut out) }
+            dots.clear()
         }
-    }
-    let dots: Vec<Dot> = Vec.with_capacity(count)
-    let v: i32 = 0
-    for i in 0..count {
-        let flag = flags[i]
-        if flag & 2 != 0 {
-            let step = d[at].to_i32()
-            v += if flag & 16 != 0 { step } else { -step }
-            at += 1
-        } else if flag & 16 == 0 {
-            v += bes16(d, at)
-            at += 2
-        }
-        dots.push(Dot { x: v.to_f32(), y: 0.0, on: flag & 1 != 0 })
-    }
-    v = 0
-    for i in 0..count {
-        let flag = flags[i]
-        if flag & 4 != 0 {
-            let step = d[at].to_i32()
-            v += if flag & 32 != 0 { step } else { -step }
-            at += 1
-        } else if flag & 32 == 0 {
-            v += bes16(d, at)
-            at += 2
-        }
-        let x = dots[i].x
-        let y = v.to_f32()
-        dots[i].x = (x * m.a + y * m.c + m.x) / f.units
-        dots[i].y = -(x * m.b + y * m.d + m.y) / f.units
-    }
-    let first: u64 = 0
-    for c in 0..contours {
-        let last = be16(d, from + c * 2).to_u64()
-        if last >= first + 1 && last < count { contour(dots[first..last + 1], steps, mut out) }
-        first = last + 1
     }
 }
 

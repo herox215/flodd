@@ -5,9 +5,9 @@
 One code for Android, the web, macOS, Linux and the terminal. Flodd is Flutter's idea, built anew in
 [Blood](https://github.com/anomalyco/blood). An app carries only the parts that it shows.
 
-<img src="docs/art/versus.png" alt="Flodd next to Flutter: Android app 0.49 MB and 17.8 MB, memory 41 MB and 101 MB, cold start 131 ms and 168 ms." width="100%">
+<img src="docs/art/versus.png" alt="Flodd next to Flutter: Android app 0.23 MB and 17.8 MB, website 0.18 MB and 2.0 MB, memory 41 MB and 101 MB, cold start 131 ms and 168 ms." width="100%">
 
-<sub>The same app in Flodd and in Flutter 3.50.4 on one Nothing Phone 3, December 2026. [How this was measured](docs/guide.md#on-a-phone-next-to-flutter)</sub>
+<sub>The same app in Flodd and in Flutter 3.50.4, December 2026. Memory and start are from one Nothing Phone 3. [How this was measured](docs/guide.md#on-a-phone-next-to-flutter)</sub>
 
 ## Save, and see it
 
@@ -50,6 +50,7 @@ flodd build           # makes the app for its platforms
 
 ## Read on
 
+- [examples/showcase](examples/showcase): everything that Flodd has, in one app to try by hand
 - [The guide](docs/guide.md): screens, network, databases, pictures, controls, platforms, size and measurements
 - [Flodd and Flutter](docs/flutter.md): what is called what, and what is missing
 - [AGENTS.md](AGENTS.md): the short guide to write an app, for agents and people

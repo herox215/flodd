@@ -1,12 +1,15 @@
 package dev.flodd;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Display;
+import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
@@ -16,11 +19,29 @@ public final class FloddActivity extends Activity {
     private FloddView view;
 
     @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(base);
+        // Servers such as those of OpenStreetMap refuse the name that Android gives to every app. A header of a request still wins.
+        System.setProperty("http.agent", base.getPackageName() + " (Flodd; Android " + Build.VERSION.RELEASE + ")");
+        FloddView.start(base);
+    }
+
+    @Override
     @SuppressWarnings("deprecation") // Android 15 draws behind the bars by itself; older versions need these calls
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         view = new FloddView(this, !getIntent().getBooleanExtra("cpu", false)); // am start --ez cpu true
-        setContentView(view);
+        // The core draws right into the window. Without this Android starts a renderer of its own, with its memory, and puts the two together.
+        // A window that was taken no longer shows views, so with videos or web pages the core draws below them.
+        if (Has.VIEW) {
+            SurfaceView below = new SurfaceView(this);
+            below.getHolder().addCallback(view);
+            setContentView(below);
+            addContentView(view, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            getWindow().takeSurface(view);
+            setContentView(view);
+        }
         askForFastestFrames();
         // With this in the manifest Android 13 and newer no longer call onBackPressed.
         if (Has.SWIPE && Build.VERSION.SDK_INT >= 33) {
@@ -52,25 +73,45 @@ public final class FloddActivity extends Activity {
 
     @Override
     protected void onActivityResult(int id, int result, Intent data) {
-        if (Has.PHOTO && view.jobs() != null) view.jobs().result(id, result == RESULT_OK, data);
+        if ((Has.PHOTO || Has.PICK) && view.jobs() != null) view.jobs().result(id, result == RESULT_OK, data);
     }
 
     @Override
     public void onRequestPermissionsResult(int id, String[] permissions, int[] granted) {
-        if (Has.NOTE || Has.PLACE || Has.EXACT || Has.SCAN) Allow.answered(this);
+        if (Has.NOTE || Has.PLACE || Has.EXACT || Has.SCAN || Has.RECORD) Allow.answered(this);
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
-        if (!Has.NOTE) return;
+        if (Has.ENTER && view.jobs() != null && view.jobs().entered(intent)) return;
+        if (!Has.NOTE && !Has.LINK) return;
         if (view.jobs() == null) setIntent(intent);
         else view.jobs().visit(intent);
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (Has.BACK && view.jobs() != null) view.jobs().back();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (Has.ENTER && view.jobs() != null) view.jobs().here();
+    }
+
+    @Override
     protected void onPause() {
+        if (Has.ENTER && view.jobs() != null) view.jobs().left();
         view.pause();
         super.onPause();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_BACKGROUND) view.forget();
     }
 
     @Override
@@ -82,6 +123,7 @@ public final class FloddActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation") // the replacement needs API 33
     public void onBackPressed() {
+        if (Has.VIEW && view.jobs() != null && view.jobs().wentBack()) return;
         if (!view.back()) super.onBackPressed();
     }
 }

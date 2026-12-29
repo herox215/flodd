@@ -133,14 +133,13 @@ static uint8_t *file(const char *path, size_t *len) {
 }
 
 int main(int argc, char **argv) {
-    CHECK(argc == 5);
+    CHECK(argc == 4);
     built = argv[1];
-    size_t regular_len, bold_len, drop_len;
-    uint8_t *regular = file(argv[2], &regular_len), *bold = file(argv[3], &bold_len), *drop = file(argv[4], &drop_len);
-    app = fl_open(W, H, 1, regular, regular_len, bold, bold_len);
+    size_t fonts_len, drop_len;
+    uint8_t *fonts = file(argv[2], &fonts_len), *drop = file(argv[3], &drop_len);
+    app = fl_open(W, H, 1, fonts, fonts_len);
     CHECK(app && fl_picture(app, (const uint8_t *)"drop.png", 8, drop, drop_len));
-    free(regular);
-    free(bold);
+    free(fonts);
     free(drop);
     fl_event(app, FL_SYSTEM_TEXT, 0, 1, 0, 0, now);
     fl_event(app, FL_INSETS_START, 0, 0, 24, 0, now);

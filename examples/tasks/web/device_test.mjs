@@ -8,7 +8,7 @@ import { extname } from "node:path"
 import { createRequire } from "node:module"
 const { chromium } = createRequire(import.meta.url)("playwright")
 
-const KINDS = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".ttf": "font/ttf" }
+const KINDS = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".fonts": "application/octet-stream" }
 const root = new URL("../../../", import.meta.url)
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://x").pathname.replace(/\/$/, "/index.html")

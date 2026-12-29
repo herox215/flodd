@@ -46,7 +46,7 @@ final class Photo {
             Uri uri = data == null ? null : data.getData();
             if (uri == null) return null;
             if (KNOWN.contains(context.getContentResolver().getType(uri))) {
-                try (InputStream in = context.getContentResolver().openInputStream(uri)) { return Jobs.readAll(in); }
+                return all(context, uri);
             }
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.getContentResolver(), uri),
@@ -55,6 +55,11 @@ final class Photo {
         } finally {
             file.delete();
         }
+    }
+
+    /** The bytes of a file that the person picked. */
+    static byte[] all(Context context, Uri uri) throws IOException {
+        try (InputStream in = context.getContentResolver().openInputStream(uri)) { return Jobs.readAll(in); }
     }
 
     private Photo() { }

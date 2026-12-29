@@ -8,9 +8,13 @@ const NARROW = 320, WIDE = 2560, LOW = 300, TALL = 1400
 const CLOSE = 0.75 // logical pixels that a position may be off
 const LEAST = 1 // a range of widths that would have to be split further is left out: a line breaks elsewhere there
 // Widths of phones, tablets and computers.
+// Corners in the drawings of a picture. With more they would make the page too large and wait for the app.
+const CORNERS = 1200
 const USUAL = [360, 375, 384, 390, 393, 402, 412, 414, 428, 430, 440, 744, 768, 800, 810, 820, 834, 1024, 1180, 1280, 1366, 1440, 1536, 1728, 1920]
 
-let app, seen
+let app, seen, twofold // whether the picture also serves in the dark
+let fixed // the shapes that are the same in windows of different widths
+let charts // whether drawings made for one width, such as charts, are in the picture
 // The commands of the first frame in a window of that size. `key` is what stays the same in every window.
 function picture(w, h) {
   const name = `${w} ${h}`
@@ -18,19 +22,40 @@ function picture(w, h) {
   return seen.get(name)
 }
 
+// A drawing counts in 64ths of a pixel, an icon in units of its own.
+const drawn = n => n[7] === n[2] * 64
+const shape = line => line.split(" ").slice(3).join(" ")
+function shapes(w) {
+  app.resize(w, TALL)
+  return new Set(app.commands().filter(l => l[0] === "I").map(shape))
+}
+
 function draw(w, h) {
   const items = []
   let clip = [0, 0, w, h]
   app.resize(w, h)
-  for (const line of app.commands()) {
+  const lines = app.commands()
+  app.shade(true)
+  const night = app.commands()
+  app.shade(false)
+  // Only colours may differ in the dark. An app that shows something else there gets no picture for it.
+  const bare = line => { const p = line.split(" "); if (p[0] !== "C") p.fill("", p[0] === "F" ? 5 : 4, p[0] === "F" ? 9 : 8).fill("", p[0] === "F" ? 11 : 8, p[0] === "F" ? 15 : 8); return p.join(" ") }
+  if (lines.length !== night.length || lines.some((l, i) => bare(l) !== bare(night[i]))) twofold = false
+  for (const [i, line] of lines.entries()) {
     const [kind, ...p] = line.split(" "), n = p.map(Number)
+    // The colour at that place of the line in the dark.
+    const dark = at => (night[i] ?? line).split(" ").slice(at).map(Number)
     if (kind === "C") clip = n
     // Boxes: place, colour, radius, border and its colour. Empty ones and clear ones show nothing.
     if (kind === "F" && n[2] > 0 && n[3] > 0 && (n[7] || (n[9] && n[13]))) {
-      items.push({ kind, place: n.slice(0, 4), clip, key: `F ${p.slice(4, 8)} ${p[8] > 0} ${p.slice(9)}`, look: n.slice(4), radius: n[8] })
+      items.push({ kind, place: n.slice(0, 4), clip, key: `F ${p.slice(4, 8)} ${p[8] > 0} ${p.slice(9)}`, look: n.slice(4), radius: n[8], dark: dark(5) })
     }
-    if (kind === "T") items.push({ kind, place: [n[0], n[1]], clip, key: line.replace(/^T \S+ \S+/, "T"), look: n.slice(2, 8), text: p.slice(8).join(" ") })
-    if (kind === "I") items.push({ kind, place: [n[0], n[1]], clip, key: line.replace(/^I \S+ \S+/, "I"), look: n.slice(2, 8), text: p.slice(8).join(" ") })
+    if (kind === "T") items.push({ kind, place: [n[0], n[1]], clip, key: line.replace(/^T \S+ \S+/, "T"), look: n.slice(2, 8), text: p.slice(8).join(" "), dark: dark(4) })
+    if (kind === "I" && drawn(n) && !fixed.has(shape(line))) {
+      // Its corners have a place each, so they follow the width as all else does. One line runs through all outlines.
+      const path = p.slice(8).join(" "), corners = path.match(/-?[\d.]+/g).map((v, k) => n[k % 2] + v / 64)
+      if (charts) items.push({ kind: "D", place: corners, clip, key: `D ${n.slice(3, 7)} ${path.replace(/[^A-Z]/g, "")}`, look: n.slice(3, 7), starts: path.match(/[ML]/g).map(l => l === "M"), dark: dark(4) })
+    } else if (kind === "I") items.push({ kind, place: [n[0], n[1]], clip, key: line.replace(/^I \S+ \S+/, "I"), look: n.slice(2, 8), text: p.slice(8).join(" "), dark: dark(4) })
   }
   // What lies over a list is never taken for something in it.
   for (const x of items) x.key += x.clip[2] === w && x.clip[3] === h
@@ -137,34 +162,46 @@ function css(length) {
   if (parts.length === 1) return short(parts[0][0]) + parts[0][1]
   return `calc(${parts.map(([v, unit]) => short(v) + unit).join(" + ")})`
 }
+const both = (light, dark) => {
+  const [day, night] = [ink(light), ink(dark)]
+  return day === night || !twofold ? day : `light-dark(${day},${night})`
+}
 const ink = ([r, g, b, a]) => "#" + [r, g, b, ...(a < 255 ? [a] : [])].map(v => v.toString(16).padStart(2, "0")).join("")
 
 // Where a browser puts the baseline of a line that is as high as its letters. It rounds what is above and below it.
-const table = (f, name) => { for (let at = 12; ; at += 16) if (f.toString("latin1", at, at + 4) === name) return f.readUInt32BE(at + 8) }
 let em, up, down
-function measure(font) {
-  const lines = table(font, "hhea")
-  ;[em, up, down] = [font.readUInt16BE(table(font, "head") + 18), font.readInt16BE(lines + 4), -font.readInt16BE(lines + 6)]
-}
 function baseline(size) {
   const above = Math.round(up * size / em), below = Math.round(down * size / em)
   return Math.floor((size - above - below) / 2) + above
 }
 
+// The outlines as one: from the end of each the line goes back to where the first began, and on to the next.
+function outline(x, from) {
+  const all = x.starts.map((_, i) => [0, 1].map(k => css(minus(x.place[i * 2 + k], from[k]))).join(" ")), out = []
+  let begun
+  all.forEach((at, i) => {
+    if (x.starts[i] && i) out.push(begun, all[0])
+    if (x.starts[i]) begun = at
+    out.push(at)
+  })
+  return [...out, begun].join()
+}
+
 function element(x, from) {
+  if (x.kind === "D") return `<i style="inset:0;background:${both(x.look, x.dark)};clip-path:polygon(${outline(x, from)})"></i>`
   const left = css(minus(x.place[0], from[0])), top = minus(x.place[1], from[1])
   if (x.kind === "F") {
     const [r, g, b, a, radius, border, ...edge] = x.look
-    const line = border && edge[3] ? `;border:${short(border)}px solid ${ink(edge)}` : ""
-    return `<i style="left:${left};top:${css(top)};width:${css(x.place[2])};height:${css(x.place[3])}${a ? `;background:${ink([r, g, b, a])}` : ""}${radius ? `;border-radius:${short(radius)}px` : ""}${line}"></i>`
+    const line = border && edge[3] ? `;border:${short(border)}px solid ${both(edge, x.dark.slice(6))}` : ""
+    return `<i style="left:${left};top:${css(top)};width:${css(x.place[2])};height:${css(x.place[3])}${a ? `;background:${both([r, g, b, a], x.dark)}` : ""}${radius ? `;border-radius:${short(radius)}px` : ""}${line}"></i>`
   }
   const [size, r, g, b, a, last] = x.look
   if (x.kind === "I") {
     const box = `left:${left};top:${css(top)};width:${short(size)}px;height:${short(size)}px`
-    return `<svg viewBox="0 0 ${short(last)} ${short(last)}" style="${box}" fill="${ink([r, g, b, a])}"><path d="${x.text}"/></svg>`
+    return `<svg viewBox="0 0 ${short(last)} ${short(last)}" style="${box};fill:${both([r, g, b, a], x.dark)}"><path d="${x.text}"/></svg>`
   }
   const line = [top[0] - baseline(size), top[1], top[2]]
-  return `<${last ? "b" : "p"} style="left:${left};top:${css(line)};font-size:${short(size)}px;color:${ink([r, g, b, a])}">${safe(x.text)}</${last ? "b" : "p"}>`
+  return `<${last & 1 ? "b" : "p"} style="left:${left};top:${css(line)};font-size:${short(size)}px;color:${both([r, g, b, a], x.dark)}${last & 2 ? ";font-style:italic" : ""}">${safe(x.text)}</${last & 1 ? "b" : "p"}>`
 }
 
 function screen(laws) {
@@ -183,14 +220,25 @@ function screen(laws) {
   return html + (open && open !== window ? "</div>" : "")
 }
 
-// The picture for a start at `address`, or "" when the app fits no rule. `font` is the regular one.
-export function firstPicture(open, font, address) {
+// The picture for a start at `address`, or "" when the app fits no rule. `sizes` are those of the font.
+// `words`: the app follows the language of the system, and the picture has the texts of only one.
+export function firstPicture(open, sizes, address, words) {
   app = open(address, NARROW, TALL)
-  seen = new Map()
-  measure(font)
+  const [phone, desk] = [400, 1000].map(shapes)
+  fixed = new Set([...phone].filter(s => desk.has(s)))
+  twofold = true;
+  [em, up, down] = sizes
   // Between two pixels no window is wide, so a range of one is served by its neighbours. A page of long texts breaks its lines
   // elsewhere at every few pixels, so only the ranges with a usual screen are kept, or the page would become large.
-  const parts = grown(joined(ranges(NARROW, WIDE)).filter((p, i, all) => p.b - p.a > 1 || all[i - 1]?.b !== p.a || all[i + 1]?.a !== p.b)).filter(p => USUAL.some(w => w >= p.a && w <= p.b)).map(p => ({ ...p, low: lowest(p) })).filter(p => p.low < TALL)
+  const found = all => {
+    charts = all
+    seen = new Map()
+    const list = grown(joined(ranges(NARROW, WIDE)).filter((p, i, all) => p.b - p.a > 1 || all[i - 1]?.b !== p.a || all[i + 1]?.a !== p.b)).filter(p => USUAL.some(w => w >= p.a && w <= p.b)).map(p => ({ ...p, low: lowest(p) })).filter(p => p.low < TALL)
+    return all && list.flatMap(p => p.laws).reduce((n, x) => n + (x.starts?.length ?? 0), 0) > CORNERS ? [] : list
+  }
+  // An app with drawings that follow no rule has a picture without them.
+  let parts = found(true)
+  if (!parts.length) parts = found(false)
   const shows = parts.map(({ a, b, low }, i) => `@container (width >= ${a}px) and (width ${parts[i + 1]?.a === b ? "<" : "<="} ${b}px) and (height >= ${low}px) and (height <= ${TALL}px) { #first > :nth-child(${i + 1}) { display: block } }`)
   console.error(`first picture of "${address}": ${parts.map(p => `${p.a} to ${p.b} wide, from ${p.low} high, ${p.laws.length} pieces`).join("; ") || "none, because this app fits no rule"}`)
   if (!parts.length) return ""
@@ -208,7 +256,7 @@ ${shows.join("\n")}
   const first = document.getElementById("first"), parts = first.nextElementSibling
   let saved
   try { saved = localStorage.flodd } catch { /* nothing can be saved here */ }
-  if (location.hash.length > 1 || saved) first.remove()
+  if (location.hash.length > 1 || saved${twofold ? "" : ' || matchMedia("(prefers-color-scheme: dark)").matches'}${words ? ` || !navigator.language.startsWith(document.documentElement.lang)` : ""}) first.remove()
   else first.append(parts.content)
   parts.remove()
 }</script>`

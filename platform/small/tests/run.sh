@@ -1,0 +1,32 @@
+#!/bin/sh
+# Uses each app in two forms in the same random way, as Blood links it and as platform/small does, and compares every frame,
+# answer and text for screen readers. Needs Linux, blood, python3, and clang with lld and LLVM's tools beside it.
+#   platform/small/tests/run.sh [APP...]    default hello tasks gallery notes
+set -eu
+cd "$(dirname "$0")/../../.."
+out=$PWD/out/small-tests; bin=$(dirname "$(readlink -f "$(command -v clang)")")
+mkdir -p "$out/cc"; ln -sf "$bin/ld.lld" "$out/cc/"
+printf '#!/bin/sh\n# %s\nexec python3 "%s" "$@"\n' "$(cat platform/small/*.* | cksum)" "$PWD/platform/small/link.py" > "$out/cc/clang"; chmod +x "$out/cc/clang"
+echo '{ global: fl_*; local: *; };' > "$out/exports.txt"
+printf '%s\n' -shared -fPIC -Oz -flto -fuse-ld=lld -lm -Wl,--gc-sections "-Wl,--version-script=$out/exports.txt" > "$out/link.txt"
+small() { FLODD_CLANG="$bin/clang" FLODD_LINK="$out/link.txt" BLOOD_CC="$out/cc/clang" "$@"; }
+# The heap by itself: a long time, and with the threads that an app with a scanner has.
+for with in "" -DTHREADS; do
+  clang -std=c17 -Wall -Wextra -Werror -O2 $with platform/small/tests/heap.c -lpthread -o "$out/heap" && "$out/heap"
+done
+checks=
+for app in ${@:-hello tasks gallery notes}; do
+  blood build "$app" --opt z --lto full --strip-blame --emit cdylib -o "$out/$app-blood.so"
+  small blood build "$app" --opt z --lto full --strip-blame --emit cdylib -o "$out/$app-small.so"
+  python3 platform/small/tests/compare.py "$out/$app-blood.so" "$out/$app-small.so" &
+  checks="$checks $!"
+done
+# The same for the web, with wasm-ld and node. It also tells how long the frames took.
+for app in ${@:-hello tasks gallery notes}; do
+  command -v node wasm-ld >/dev/null || break
+  FLODD_SMALL=0 sh platform/small/web.sh "$app" "$out/$app-blood.wasm"
+  sh platform/small/web.sh "$app" "$out/$app-small.wasm"
+  node platform/small/tests/compare.mjs "$out/$app-blood.wasm" "$out/$app-small.wasm" &
+  checks="$checks $!"
+done
+for check in $checks; do wait "$check"; done

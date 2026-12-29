@@ -3,7 +3,16 @@
 #include "../gpu/gl.h"
 #include "window.h"
 #include <gtk/gtk.h>
+#include <malloc.h>
 #include <math.h>
+#include <unistd.h>
+
+// So many rows of the core's pixels go to GTK at a time, and only those that changed.
+enum { ROWS = 64 };
+
+// The pixels a second that a screen may ask for and the core still draws, a bit more than those of 1920 x 1080 at 120 Hz. X11 needs
+// twice the time for them, because they go to it as a copy.
+#define LIGHT 255e6
 
 // What a notch of the wheel moves and how long it glides, and how long a touchpad's page rolls on.
 enum { NOTCH = 100, GLIDE = 45, ROLL = 325 };
@@ -18,9 +27,10 @@ static struct {
     GtkIMContext *input;
     bool input_on; // the input method hears the keys
     FloddGl *gl;
-    // Without OpenGL ES the core draws into these pixels.
+    // Without OpenGL ES the core draws into these pixels. `rows` holds their textures, or NULL where they changed.
     uint32_t *pixels;
-    int width, height;
+    int width, height, scale;
+    GPtrArray *rows;
     guint tick, alarm;
     double x, y; // the mouse
     double pinch;
@@ -28,6 +38,8 @@ static struct {
     int dark;
     graphene_rect_t ring;
     const char *address;
+    char **words;
+    GSettings *desktop;
 } win = {.dark = -1};
 
 GtkWidget *window_view(void) { return win.view; }
@@ -36,10 +48,16 @@ GtkWidget *window_view(void) { return win.view; }
 
 double face_now(void) { return (double)g_get_monotonic_time() / 1000; }
 
+static void renew(int top, int bottom) {
+    for (int at = top / (ROWS * win.scale); at * ROWS * win.scale < bottom; at++) g_clear_object(&win.rows->pdata[at]);
+}
+
 static void frame(double now) {
     if (!desk_app) return;
-    uint32_t bits = win.pixels ? desk_frame(now, win.pixels, (size_t)win.width * (size_t)win.height, (int32_t[4]){0}) : desk_frame(now, NULL, 0, NULL);
+    int32_t damage[4] = {0};
+    uint32_t bits = win.pixels ? desk_frame(now, win.pixels, (size_t)win.width * (size_t)win.height, damage) : desk_frame(now, NULL, 0, NULL);
     if (bits & FL_AGAIN) return;
+    if (win.pixels && bits & FL_CHANGED) renew(damage[1], damage[1] + damage[3]);
     if (bits & FL_CHANGED) {
         if (win.gl) gtk_gl_area_queue_render(GTK_GL_AREA(win.area));
         gtk_widget_queue_draw(win.view);
@@ -101,7 +119,7 @@ void face_soon(void) { g_idle_add_full(G_PRIORITY_DEFAULT, stored, NULL, NULL); 
 static gboolean draw(GtkGLArea *area, GdkGLContext *context, gpointer none) {
     (void)context; (void)none;
     int scale = gtk_widget_get_scale_factor(GTK_WIDGET(area));
-    if (win.gl && !flodd_gl_draw(win.gl, desk_app, gtk_widget_get_width(GTK_WIDGET(area)) * scale, gtk_widget_get_height(GTK_WIDGET(area)) * scale))
+    if (win.gl && !flodd_gl_draw(win.gl, desk_app, gtk_widget_get_width(GTK_WIDGET(area)) * scale, gtk_widget_get_height(GTK_WIDGET(area)) * scale, NULL))
         g_warning("the GPU could not draw a frame");
     desk_work();
     return TRUE;
@@ -121,34 +139,84 @@ static void close_gl(GtkGLArea *area, gpointer none) {
     win.gl = NULL;
 }
 
+// GNOME keeps the wish for a dark look here. Other desktops have only GTK's settings.
+static void open_settings(void) {
+    GSettingsSchemaSource *all = g_settings_schema_source_get_default();
+    GSettingsSchema *known = all ? g_settings_schema_source_lookup(all, "org.gnome.desktop.interface", TRUE) : NULL;
+    if (known && g_settings_schema_has_key(known, "color-scheme")) win.desktop = g_settings_new("org.gnome.desktop.interface");
+    if (known) g_settings_schema_unref(known);
+}
+
+// What the person chose for the desktop. `gtk-application-prefer-dark-theme` is what `frame` made of the app's own look, so it tells nothing.
+static void tell_around(void) {
+    GtkSettings *settings = gtk_settings_get_default();
+    gboolean dark = FALSE, moves = TRUE;
+    int dpi = 0;
+    char *theme = NULL;
+    g_object_get(settings, "gtk-enable-animations", &moves, "gtk-xft-dpi", &dpi, "gtk-theme-name", &theme, NULL);
+    // 96 dots to an inch, in 1024ths, are the usual size.
+    float text = dpi > 0 ? (float)dpi / (96 * 1024) : 1;
+    const char *language = *pango_language_to_string(pango_language_get_default()) ? pango_language_to_string(pango_language_get_default()) : "";
+    if (theme && g_str_has_suffix(theme, "-dark")) dark = TRUE;
+    g_free(theme);
+    if (win.desktop) {
+        if (g_settings_get_enum(win.desktop, "color-scheme") == 1) dark = TRUE;
+        text = (float)g_settings_get_double(win.desktop, "text-scaling-factor");
+    }
+    desk_around(-1, (dark ? FL_DARK : 0) | (moves ? 0 : FL_STILL), text, language);
+}
+
 static void view_size_allocate(GtkWidget *view, int width, int height, int baseline) {
-    gtk_widget_allocate(win.area, width, height, baseline, NULL);
+    if (win.area) gtk_widget_allocate(win.area, width, height, baseline, NULL);
     reader_place();
     if (win.menu) gtk_popover_present(GTK_POPOVER(win.menu));
     int scale = gtk_widget_get_scale_factor(view);
     if (width < 1 || height < 1) return;
     if (!desk_app) {
         if (!desk_open((float)width, (float)height, (float)scale, win.address)) g_error("the app did not open");
-        desk_around(-1, false);
+        open_settings();
+        tell_around();
+        if (win.desktop) g_signal_connect(win.desktop, "changed", G_CALLBACK(tell_around), NULL);
+        for (const char *const *name = (const char *[]){"notify::gtk-theme-name", "notify::gtk-enable-animations", "notify::gtk-xft-dpi", NULL}; *name; name++)
+            g_signal_connect(gtk_settings_get_default(), *name, G_CALLBACK(tell_around), NULL);
     } else desk_resize((float)width, (float)height, (float)scale);
     if (!win.gl && (width * scale != win.width || height * scale != win.height)) {
         win.width = width * scale;
         win.height = height * scale;
+        win.scale = scale;
         win.pixels = g_realloc_n(win.pixels, (size_t)win.width * (size_t)win.height, 4);
+        g_ptr_array_set_size(win.rows, 0);
+        g_ptr_array_set_size(win.rows, (height + ROWS - 1) / ROWS);
     }
     // The new size shows with the right content at once.
     frame(face_now());
 }
 
+// A copy of `n` of the core's pixels with red and blue swapped, the order that GTK draws without a second pass.
+static GBytes *picture(const uint32_t *from, size_t n) {
+    #define SWAPPED(p) (((p) & 0xff00ff00u) | ((p) >> 16 & 0xffu) | ((p) & 0xffu) << 16)
+    typedef uint32_t Eight __attribute__((vector_size(32), aligned(4), may_alias));
+    size_t i = 0;
+    uint32_t *to = g_malloc_n(n, 4);
+    for (; i + 8 <= n; i += 8) *(Eight *)(to + i) = SWAPPED(*(const Eight *)(from + i));
+    for (; i < n; i++) to[i] = SWAPPED(from[i]);
+    return g_bytes_new_take(to, n * 4);
+}
+
 static void view_snapshot(GtkWidget *view, GtkSnapshot *snapshot) {
     if (win.gl) gtk_widget_snapshot_child(view, win.area, snapshot);
     else if (win.pixels) {
-        gsize stride = (gsize)win.width * 4;
-        GBytes *bytes = g_bytes_new(win.pixels, stride * (gsize)win.height);
-        GdkTexture *texture = gdk_memory_texture_new(win.width, win.height, GDK_MEMORY_R8G8B8A8_PREMULTIPLIED, bytes, stride);
-        gtk_snapshot_append_texture(snapshot, texture, &GRAPHENE_RECT_INIT(0, 0, (float)gtk_widget_get_width(view), (float)gtk_widget_get_height(view)));
-        g_object_unref(texture);
-        g_bytes_unref(bytes);
+        for (guint at = 0; at < win.rows->len; at++) {
+            int top = (int)at * ROWS * win.scale, high = MIN(ROWS * win.scale, win.height - top);
+            if (!win.rows->pdata[at]) {
+                size_t line = (size_t)win.width;
+                GBytes *bytes = picture(win.pixels + (size_t)top * line, (size_t)high * line);
+                win.rows->pdata[at] = gdk_memory_texture_new(win.width, high, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, bytes, line * 4);
+                g_bytes_unref(bytes);
+            }
+            float scale = (float)win.scale;
+            gtk_snapshot_append_texture(snapshot, win.rows->pdata[at], &GRAPHENE_RECT_INIT(0, (float)top / scale, (float)win.width / scale, (float)high / scale));
+        }
     }
     if (win.ring.size.width <= 0) return;
     GskRoundedRect box;
@@ -283,10 +351,27 @@ void face_look(uint32_t bits) {
 
 // Keys and input methods
 
+#ifdef GEAR
+static void turned_active(GtkWindow *window, GParamSpec *what, gpointer none) {
+    (void)what; (void)none;
+    if (gtk_window_is_active(window) && desk_app) desk_back();
+}
+#endif
+
 static gboolean key(GtkEventControllerKey *controller, guint value, guint code, GdkModifierType held, gpointer none) {
     (void)controller; (void)code; (void)none;
     bool shift = held & GDK_SHIFT_MASK, ctrl = held & GDK_CONTROL_MASK;
     int k = -1;
+#ifdef GEAR
+    static const struct { guint value; const char *name; } named[] = {{GDK_KEY_Return, "Enter"}, {GDK_KEY_Delete, "Delete"}, {GDK_KEY_space, "Space"},
+        {GDK_KEY_Up, "Up"}, {GDK_KEY_Down, "Down"}, {GDK_KEY_Left, "Left"}, {GDK_KEY_Right, "Right"}};
+    char name[8] = "";
+    gunichar letter = gdk_keyval_to_unicode(gdk_keyval_to_upper(value));
+    if (letter > ' ') name[g_unichar_to_utf8(letter, name)] = 0;
+    else if (value >= GDK_KEY_F1 && value <= GDK_KEY_F12) snprintf(name, sizeof name, "F%u", value - GDK_KEY_F1 + 1);
+    for (size_t i = 0; i < G_N_ELEMENTS(named); i++) if (named[i].value == value) g_strlcpy(name, named[i].name, sizeof name);
+    if (desk_shortcut(ctrl, held & GDK_ALT_MASK, shift, name)) return TRUE;
+#endif
     if (ctrl && (value == GDK_KEY_BackSpace || value == GDK_KEY_Delete)) {
         desk_erase(value == GDK_KEY_Delete ? KEY_WORD_RIGHT : KEY_WORD_LEFT);
         return TRUE;
@@ -426,8 +511,40 @@ static void rescaled(GObject *view, GParamSpec *what, gpointer none) {
     gtk_widget_queue_allocate(GTK_WIDGET(view));
 }
 
-static void view_init(View *self) {
-    GtkWidget *view = win.view = GTK_WIDGET(self);
+// Loading the graphics driver takes ten times as long as the rest of the start, and most of the memory. So the core draws, and
+// GTK without a GPU too, unless a screen asks for more than that. GTK decides before it knows the screens, so the program starts
+// again for the GPU, with FLODD_GPU. Set by a person, it does the same.
+static const char *const SLIM[][2] = {{"GSK_RENDERER", "cairo"}, {"GDK_DEBUG", "gl-disable"}, {"GDK_DISABLE", "gl"}};
+static bool slim;
+
+static void go_slim(void) {
+    slim = !g_getenv("FLODD_GPU") && !g_getenv("GSK_RENDERER");
+    if (!slim) return;
+    for (size_t i = 0; i < G_N_ELEMENTS(SLIM); i++) g_setenv(SLIM[i][0], SLIM[i][1], TRUE);
+    // Pictures come and go with each frame. Their memory stays here in between, which spares a fifth of the time.
+    mallopt(M_MMAP_THRESHOLD, 1 << 25);
+    mallopt(M_TRIM_THRESHOLD, 1 << 25);
+}
+
+// Not for the programs that this one starts.
+static void forget_slim(void) { for (size_t i = 0; slim && i < G_N_ELEMENTS(SLIM); i++) g_unsetenv(SLIM[i][0]); }
+
+static bool light(void) {
+    GdkDisplay *display = gdk_display_get_default();
+    GListModel *all = gdk_display_get_monitors(display);
+    double most = 0, limit = strstr(G_OBJECT_TYPE_NAME(display), "X11") ? LIGHT / 2 : LIGHT;
+    for (guint at = 0; at < g_list_model_get_n_items(all); at++) {
+        GdkMonitor *screen = g_list_model_get_item(all, at);
+        GdkRectangle box;
+        gdk_monitor_get_geometry(screen, &box);
+        double scale = gdk_monitor_get_scale_factor(screen), rate = MAX(gdk_monitor_get_refresh_rate(screen), 60000) / 1000.0;
+        most = MAX(most, box.width * scale * box.height * scale * rate);
+        g_object_unref(screen);
+    }
+    return most <= limit;
+}
+
+static void add_area(GtkWidget *view) {
     win.area = gtk_gl_area_new();
 G_GNUC_BEGIN_IGNORE_DEPRECATIONS // its successor needs GTK 4.12
     gtk_gl_area_set_use_es(GTK_GL_AREA(win.area), TRUE);
@@ -438,6 +555,13 @@ G_GNUC_END_IGNORE_DEPRECATIONS
     g_signal_connect(win.area, "realize", G_CALLBACK(open_gl), NULL);
     g_signal_connect(win.area, "unrealize", G_CALLBACK(close_gl), NULL);
     g_signal_connect(win.area, "render", G_CALLBACK(draw), NULL);
+}
+
+static void drop(gpointer texture) { if (texture) g_object_unref(texture); }
+
+static void view_init(View *self) {
+    GtkWidget *view = win.view = GTK_WIDGET(self);
+    win.rows = g_ptr_array_new_with_free_func(drop);
     g_signal_connect(view, "notify::scale-factor", G_CALLBACK(rescaled), NULL);
 
     GtkEventController *all = gtk_event_controller_legacy_new(), *motion = gtk_event_controller_motion_new();
@@ -460,28 +584,64 @@ G_GNUC_END_IGNORE_DEPRECATIONS
     g_signal_connect(win.input, "delete-surrounding", G_CALLBACK(delete_near), NULL);
 }
 
+#if defined DEVICE || defined LINKS
+// An address from a notification, or from a link that started the program again.
+static void visit(GSimpleAction *action, GVariant *address, gpointer none) {
+    (void)action; (void)none;
+    gtk_window_present(GTK_WINDOW(win.window));
+    if (*g_variant_get_string(address, NULL)) desk_visit(g_variant_get_string(address, NULL));
+}
+
+static void hear_visits(void) {
+    GSimpleAction *action = g_simple_action_new("visit", G_VARIANT_TYPE_STRING);
+    g_signal_connect(action, "activate", G_CALLBACK(visit), NULL);
+    g_action_map_add_action(G_ACTION_MAP(g_application_get_default()), G_ACTION(action));
+    g_object_unref(action);
+}
+#endif
+
 static void activate(GApplication *app, gpointer none) {
     (void)none;
     // A second start brings the window to the front.
     if (win.window) { gtk_window_present(GTK_WINDOW(win.window)); return; }
-#ifdef DEVICE
-    device_start();
+#if defined DEVICE || defined LINKS
+    hear_visits();
 #endif
+    if (slim && !light()) {
+        forget_slim();
+        g_setenv("FLODD_GPU", "1", TRUE);
+        execv("/proc/self/exe", win.words);
+        slim = false;
+    }
     win.window = gtk_application_window_new(GTK_APPLICATION(app));
     gtk_window_set_default_size(GTK_WINDOW(win.window), 960, 720);
     gtk_widget_set_size_request(win.window, 320, 320);
     face_title(TITLE);
+#ifdef GEAR
+    g_signal_connect(win.window, "notify::is-active", G_CALLBACK(turned_active), NULL);
+#endif
     // Before the window's own keys, which would move GTK's focus.
     win.keys = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(win.keys, GTK_PHASE_CAPTURE);
     g_signal_connect(win.keys, "key-pressed", G_CALLBACK(key), NULL);
     gtk_widget_add_controller(win.window, win.keys);
-    gtk_window_set_child(GTK_WINDOW(win.window), g_object_new(view_get_type(), NULL));
+    GtkWidget *view = g_object_new(view_get_type(), NULL);
+    if (!slim) add_area(view);
+#ifdef VIEW
+    GtkWidget *over = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(over), view);
+    gtk_window_set_child(GTK_WINDOW(win.window), over);
+#else
+    gtk_window_set_child(GTK_WINDOW(win.window), view);
+#endif
     gtk_window_present(GTK_WINDOW(win.window));
+    forget_slim();
 }
 
 int main(int count, char **words) {
     win.address = count > 1 ? words[1] : "";
+    win.words = words;
+    go_slim();
 #ifdef RELOAD
     GApplicationFlags flags = G_APPLICATION_NON_UNIQUE; // beside the installed app
 #else
@@ -489,6 +649,11 @@ int main(int count, char **words) {
 #endif
     GtkApplication *app = gtk_application_new(APP_ID, flags);
     g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
+#ifdef LINKS
+    // The window that is open already takes the link.
+    if (*win.address && g_application_register(G_APPLICATION(app), NULL, NULL) && g_application_get_is_remote(G_APPLICATION(app)))
+        g_action_group_activate_action(G_ACTION_GROUP(app), "visit", g_variant_new_string(win.address));
+#endif
     int code = g_application_run(G_APPLICATION(app), 1, words);
     g_object_unref(app);
     return code;

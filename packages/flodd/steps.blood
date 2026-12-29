@@ -1,0 +1,32 @@
+/// Where someone is on a way of several steps, such as an order or a setup.
+namespace flodd
+
+/// A row of numbered steps with `at` as the current one. The steps before it carry a tick, and a tap on one of them sends its number.
+/// In a narrow window only the current step shows its name. What a step asks for comes below, usually as `match s.step { .. }`.
+///
+/// `ui.steps(["Address", "Payment", "Check"], s.step, th) { i => .Step(i) }`
+pub fn Ui.steps<Msg>(mut ui: Ui<Msg>, names: [str], at: u64, th: Theme, send: (u64) -> Msg) {
+    let n = names.len()
+    let side = th.part(28.0)
+    let letters: u64 = 0
+    for name in names { letters += name.len() }
+    let wide = ui.window.w > letters.to_f32() * th.text_size * 0.6 + n.to_f32() * (side + 50.0)
+    ui.row(Style { w: .Fill, cross: .Center, gap: 8.0 }) { mut ui =>
+        for i in 0..n {
+            if i > 0 { ui.box(Style { grow: 1.0, h: .Px(2.0), radius: 1.0, bg: if i <= at { th.accent } else { th.line } }) }
+            ui.key(i)
+            ui.label("${i + 1}/$n ${names[i]}")
+            ui.meaning(Meaning { role: if i < at { .Button } else { .Text } })
+            let look = Style { h: .Least(th.touch), gap: 8.0, cross: .Center, radius: 8.0 }
+            let named = wide || i == at
+            if i < at { ui.tappable(look, send(i)) { mut ui => step_look(mut ui, names[i], i, at, side, named, th) } } else { ui.row(look) { mut ui => step_look(mut ui, names[i], i, at, side, named, th) } }
+        }
+    }
+}
+
+priv fn step_look<Msg>(mut ui: Ui<Msg>, name: str, i: u64, at: u64, side: f32, named: bool, th: Theme) {
+    ui.row(Style { w: .Px(side), h: .Px(side), main: .Center, cross: .Center, radius: th.round(side), bg: if i <= at { th.accent } else { th.line } }) { mut ui =>
+        if i < at { ui.icon(flodd.icons.CHECK, side * 0.65, th.on_accent) } else { ui.text("${i + 1}", TextStyle { size: th.text_size * 0.85, color: if i == at { th.on_accent } else { th.muted }, bold: true, wrap: false }) }
+    }
+    if named { ui.text(name, TextStyle { size: th.text_size * 0.9, color: if i == at { th.text } else { th.muted }, bold: i == at, wrap: false }) }
+}

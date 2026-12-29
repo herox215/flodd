@@ -1,0 +1,91 @@
+/// Buttons and all that is switched, chosen or moved.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep) enum ControlMsg { Count, Filter(u64), Size(u64), Turn, Check, Level(f32), Stretch(f32, f32), View(u64), Load }
+
+@derive(flodd.Keep)
+struct Controls {
+    count: u64 = 3
+    filters: [bool; 5] = [true, false, false, true, false]
+    size: u64 = 1
+    turned: bool = true
+    checked: bool = false
+    level: f32 = 0.4
+    low: f32 = 0.2
+    high: f32 = 0.7
+    view: u64 = 0
+    loading: bool = true
+}
+
+fn Controls.on(mut c: Controls, m: ControlMsg) {
+    match m {
+        .Count => c.count += 1
+        .Filter(i) => c.filters[i] = !c.filters[i]
+        .Size(i) => c.size = i
+        .Turn => c.turned = !c.turned
+        .Check => c.checked = !c.checked
+        .Level(v) => c.level = v
+        .Stretch(a, b) => { c.low = a; c.high = b }
+        .View(i) => c.view = i
+        .Load => c.loading = !c.loading
+    }
+}
+
+fn controls(c: Controls, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.page("Buttons and controls", .Some(.Back), th) { mut ui =>
+            part("Buttons", "Hold one: the grain rises. Each adds to the count.", th, mut ui) { mut ui =>
+                ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+                    ui.button("Filled", th, .Controls(.Count))
+                    ui.tonal_button("Tonal", th, .Controls(.Count))
+                    ui.outlined_button("Outlined", th, .Controls(.Count))
+                    ui.text_button("Text", th, .Controls(.Count))
+                    ui.disabled_button("Disabled", th)
+                }
+                ui.row(flodd.Style { gap: 10.0, cross: .Center }) { mut ui =>
+                    ui.text("Count", th.body())
+                    ui.badge(c.count, th)
+                }
+            }
+            part("Chips", "Several can be on.", th, mut ui) { mut ui =>
+                let names = ["New", "Open", "Shared", "With a file", "Important"]
+                ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui => for i in 0..5u64 { ui.chip(names[i], c.filters[i], th, .Controls(.Filter(i))) } }
+            }
+            part("One of three", "", th, mut ui) { mut ui =>
+                ui.row(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+                    let views = ["Day", "Week", "Month"]
+                    for i in 0..3u64 { ui.segment(views[i], c.view == i, th, .Controls(.View(i))) }
+                }
+                let names = ["Small", "Medium", "Large"]
+                for i in 0..3u64 {
+                    ui.meaning(flodd.Meaning { role: .Choice, on: c.size == i })
+                    ui.tile(flodd.Tile { title: names[i].clone() }, th, .Controls(.Size(i))) { mut ui => ui.radio_mark(c.size == i, th) }
+                }
+            }
+            part("On and off", "", th, mut ui) { mut ui =>
+                option("Switch", "", c.turned, th, mut ui, .Controls(.Turn))
+                ui.row(flodd.Style { w: .Fill, cross: .Center }) { mut ui =>
+                    ui.text_box("Checkbox", th.body(), flodd.Style { grow: 1.0 })
+                    ui.label("Checkbox")
+                    ui.checkbox(c.checked, th, .Controls(.Check))
+                }
+            }
+            part("Sliders", "The bar follows the first one.", th, mut ui) { mut ui =>
+                ui.label("Level")
+                ui.slider(c.level, th) { v => Msg.Controls(.Level(v)) }
+                ui.label("Progress")
+                ui.progress(c.level, th)
+                ui.text("From ${(c.low * 100.0).round().to_u32()} to ${(c.high * 100.0).round().to_u32()}", th.note())
+                ui.range_slider(c.low, c.high, ("Lowest", "Highest"), th) { a, b => Msg.Controls(.Stretch(a, b)) }
+            }
+            part("Waiting", "", th, mut ui) { mut ui =>
+                ui.row(flodd.Style { gap: 16.0, cross: .Center }) { mut ui =>
+                    ui.outlined_button(if c.loading { "Stop" } else { "Load" }, th, .Controls(.Load))
+                    if c.loading { ui.label("Loading"); ui.spinner(th) }
+                }
+            }
+            ui.box(flodd.Style { h: .Px(72.0) })
+        }
+        ui.corner(16.0 + ui.insets.b) { mut ui => ui.fab(flodd.icons.ADD, "Add to the count", th, .Controls(.Count)) }
+    }
+}

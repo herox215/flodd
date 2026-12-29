@@ -1,0 +1,68 @@
+/// Fields for every kind of text, and a form that says what is wrong.
+namespace showcase
+
+@derive(Eq, flodd.Keep) enum FieldMsg { Name(str), Mail(str), Password(str), Peek, Check, Land(str), Take(u64), Note(str), Number(str), Jump }
+
+@derive(flodd.Keep)
+struct Fields {
+    name: str = ""
+    mail: str = ""
+    password: flodd.Secret = flodd.Secret { }
+    peek: bool = false
+    tried: bool = false
+    land: str = ""
+    note: str = "Hold a finger on a word to select it.\nThis field grows with its text."
+    number: str = ""
+    jump: u32 = 0
+}
+
+priv const LANDS: [str; 12] = ["Austria", "Belgium", "Denmark", "Finland", "France", "Germany", "Iceland", "Ireland", "Netherlands", "Poland", "Portugal", "Switzerland"]
+
+fn Fields.on(mut f: Fields, move m: FieldMsg) {
+    match move m {
+        .Name(t) => f.name = t
+        .Mail(t) => f.mail = t
+        .Password(t) => f.password.text = t
+        .Peek => f.peek = !f.peek
+        .Check => f.tried = true
+        .Land(t) => f.land = t
+        .Take(i) => { let found = flodd.matches(LANDS, f.land, 4); f.land = found[i].clone() }
+        .Note(t) => f.note = t
+        .Number(t) => f.number = t
+        .Jump => f.jump += 1
+    }
+}
+
+fn fields(f: Fields, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.page("Fields and forms", .Some(.Back), th) { mut ui =>
+        part("Form", "Enter in the first field leads to the second. Press Check with an address without @.", th, mut ui) { mut ui =>
+            ui.entry(.User)
+            ui.text_field(f.name, "Name", th) { t => Msg.Fields(.Name(t.clone())) }
+            ui.on_enter(.Fields(.Jump))
+            let wrong = if f.tried && !f.mail.contains("@") { "The @ is missing here." } else { "" }
+            ui.entry(.Mail)
+            ui.checked_field(f.mail, "E-mail", wrong, th) { t => Msg.Fields(.Mail(t.clone())) }
+            ui.focus(f.jump)
+            ui.row(flodd.Style { w: .Fill, gap: 8.0, cross: .Center }) { mut ui =>
+                ui.row(flodd.Style { grow: 1.0 }) { mut ui =>
+                    ui.entry(if f.peek { .Shown } else { .Password })
+                    ui.text_field(f.password.text, "Password", th) { t => Msg.Fields(.Password(t.clone())) }
+                }
+                ui.label(if f.peek { "Hide the password" } else { "Show the password" })
+                ui.icon_button(if f.peek { flodd.icons.VISIBILITY_OFF } else { flodd.icons.VISIBILITY }, th.text, .Fields(.Peek))
+            }
+            ui.row(flodd.Style { }) { mut ui => ui.button("Check", th, .Fields(.Check)) }
+        }
+        part("Number", "Opens the keyboard for numbers.", th, mut ui) { mut ui =>
+            ui.entry(.Number)
+            ui.text_field(f.number, "Amount", th) { t => Msg.Fields(.Number(t.clone())) }
+        }
+        part("Search with suggestions", "Type \"land\".", th, mut ui) { mut ui =>
+            ui.search_field(f.land, "Country", "Clear search", th) { t => Msg.Fields(.Land(t.clone())) }
+            ui.suggestions(flodd.matches(LANDS, f.land, 4), th) { i => Msg.Fields(.Take(i)) }
+        }
+        part("Several lines", "Try autocorrection, emoji and swiping over the keyboard.", th, mut ui) { mut ui =>
+            ui.text_area(f.note, "Note", th, 3, 8) { t => Msg.Fields(.Note(t.clone())) }
+        }
+    }
+}

@@ -1,0 +1,57 @@
+/// Tests of lists whose heads stay in sight.
+namespace flodd
+
+@derive(Copy, Eq)
+priv enum Tapped { Row(u64) }
+
+@derive(Copy)
+priv struct Names { rows: u64 = 100 }
+
+/// Every tenth row is a head of 30, the others are 20 high. A window of 200 by 300.
+priv fn names(s: Names, mut ui: Ui<Tapped>) {
+    ui.section_feed(s.rows, Feed { guess: 21.0 }, Style { w: .Fill, h: .Fill }, { i => i / 10 * 10 }) { mut ui, i =>
+        ui.text_box(if i % 10 == 0 { "head $i" } else { "row $i" }, TextStyle { }, Style { w: .Fill, h: .Px(if i % 10 == 0 { 30.0 } else { 20.0 }) })
+    }
+}
+
+priv fn names_on(mut _s: Names, move _m: Tapped, mut _w: Work<Tapped>) { }
+
+/// The places of all texts `text` from the top.
+priv fn tops(app: App<Names, Tapped>, text: str) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..app.ui.tree.nodes.len() {
+        if app.ui.tree.nodes[i].text == text && app.ui.tree.nodes[i].id != 0 { out.push(app.ui.tree.origin(i.to_u32()).1.round()) }
+    }
+    out
+}
+
+test "the head of a section stays until the next one pushes it away" {
+    provide { std.sys.Host } {
+        let app = App.new<Names, Tapped>(Names { }, test_fonts()?, 200.0, 300.0)
+        let now: f64 = 1000.0
+        let _ = app.frame(now, names, names_on)
+        assert tops(app, "head 0") == [0.0]
+        let pushed = 0u64
+        for step in 0..60u64 {
+            let _ = app.event(.Wheel { x: 100.0, y: 150.0, dy: if step < 40 { 37.0 } else { -31.0 } }, names, names_on)
+            for _ in 0..40u64 { now += 16.0; if !app.frame(now, names, names_on).animating { break } }
+            // Whose section reaches over the upper edge, and where the next one begins.
+            let first: u64 = 0
+            let next: f32 = 1000.0
+            for i in 0..100u64 {
+                let at = tops(app, if i % 10 == 0 { "head $i" } else { "row $i" })
+                if at.is_empty() { continue }
+                if at[0] <= 0.0 { first = i / 10 * 10 } else if i % 10 == 0 && next == 1000.0 { next = at[0] }
+            }
+            let seen = tops(app, "head $first")
+            assert seen.contains(std.f32.min(0.0, next - 30.0).round())
+            if next < 30.0 { pushed += 1 }
+            let list = Semantics { }
+            app.semantics(mut list)
+            let heads: u64 = 0
+            for s in list.items { if list.label(s) == "head $first" { heads += 1 } }
+            assert heads <= 1
+        }
+        assert pushed > 0
+    }
+}

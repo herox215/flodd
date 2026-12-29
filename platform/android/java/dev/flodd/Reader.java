@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Tells TalkBack and other accessibility services what the app shows, from the core's semantics list. Without such a
@@ -66,6 +67,7 @@ final class Reader extends AccessibilityNodeProvider {
     private final long host;
     private final float scale;
     private final Runnable acted;
+    private final Consumer<Rect> mark;
     private final AccessibilityManager manager;
     private final AccessibilityManager.AccessibilityStateChangeListener listener;
     private final int[] info = new int[2];
@@ -78,16 +80,19 @@ final class Reader extends AccessibilityNodeProvider {
         @Override protected boolean removeEldestEntry(Map.Entry<Long, Integer> eldest) { return size() > 2000; }
     };
     private int next = 1, reading = NOBODY, hovered = NOBODY;
+    private Rect marked = new Rect();
     private boolean dirty = true, waiting, closed;
     private long last;
     private final Runnable later = () -> { waiting = false; refresh(); };
 
-    /** scale is physical pixels per logical pixel. acted runs after a request changed the app and asks for a frame. */
-    Reader(View view, long host, float scale, Runnable acted) {
+    /** scale is physical pixels per logical pixel. acted runs after a request changed the app and asks for a frame.
+     * mark shows where the service reads; the box is empty while it reads nothing. */
+    Reader(View view, long host, float scale, Runnable acted, Consumer<Rect> mark) {
         this.view = view;
         this.host = host;
         this.scale = scale;
         this.acted = acted;
+        this.mark = mark;
         manager = view.getContext().getSystemService(AccessibilityManager.class);
         listener = on -> { if (on) { dirty = true; refresh(); } };
         manager.addAccessibilityStateChangeListener(listener);
@@ -182,6 +187,12 @@ final class Reader extends AccessibilityNodeProvider {
         return true;
     }
 
+    private void mark() {
+        Entry e = byNumber.get(reading);
+        Rect box = e == null ? new Rect() : seen(e);
+        if (!box.equals(marked)) mark.accept(marked = box);
+    }
+
     private String part(int at, int length) {
         if (length == 0) return "";
         byte[] bytes = new byte[length];
@@ -196,6 +207,7 @@ final class Reader extends AccessibilityNodeProvider {
         Map<Long, Entry> before = byId;
         if (!read()) return;
         if (reading != NOBODY && byNumber.get(reading) == null) reading = NOBODY;
+        mark();
         if (hovered != NOBODY && byNumber.get(hovered) == null) hovered = NOBODY;
         AccessibilityEvent all = event(View.NO_ID, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
         all.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
@@ -420,14 +432,14 @@ final class Reader extends AccessibilityNodeProvider {
             if (reading == number) return false;
             reading = number;
             if (e.is(AWAY)) act(e, SHOW, 0);
-            view.invalidate();
+            mark();
             send(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED);
             return true;
         }
         if (action == AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS) {
             if (reading != number) return false;
             reading = NOBODY;
-            view.invalidate();
+            mark();
             send(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED);
             return true;
         }

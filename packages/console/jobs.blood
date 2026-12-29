@@ -5,8 +5,14 @@ namespace console
 @derive(Copy)
 priv struct Timer { id: u32, at: f64 }
 
+/// Orders and answers between two looks at the keyboard. An app whose every answer brings the next order can still be left.
+priv const ROUNDS: u64 = 1000
+
+/// Milliseconds until an app that waits for the network may try again, because nobody tells a terminal when there is one.
+priv const AGAIN: f64 = 5000.0
+
 /// A request that `curl` runs. Its files lie in a folder that only this user can read.
-priv struct Request { id: u32, child: std.sys.ReadPipeChild, dir: str, said: std.bytes.Bytes }
+priv struct Request { id: u32, child: std.sys.ReadPipeChild, dir: str, said: std.bytes.Bytes, pieces: bool = false, begun: bool = false, read: u64 = 0 }
 
 struct Jobs {
     priv name: str
@@ -15,6 +21,8 @@ struct Jobs {
     priv requests: Vec<Request> = []
     /// Orders to databases that have no answer yet.
     priv asked: u32 = 0
+    /// The last [[Jobs.run]] left orders behind.
+    priv more: bool = false
     /// The address to open with was handed out.
     priv visited: bool = false
 }
@@ -27,6 +35,7 @@ fn Jobs.new(name: str) -> Jobs needs { std.sys.Env } {
 
 /// When to look again, none for not before the next input.
 fn Jobs.due(j: Jobs, now: f64) -> Option<f64> {
+    if j.more { return .Some(now) }
     // A database is much faster than the network, and nobody should wait for the next frame.
     if j.asked > 0 { return .Some(now + 1.0) }
     let at: Option<f64> = if j.requests.is_empty() { .None } else { .Some(now + FRAME.to_f64()) }
@@ -36,11 +45,12 @@ fn Jobs.due(j: Jobs, now: f64) -> Option<f64> {
 
 /// Carries out what is ordered or due, and what follows from that.
 fn Jobs.run<S, Msg: std.Storable + std.Clone>(mut j: Jobs, mut host: flodd.embed.Host<S, Msg>, mut tty: terminal.Host, mux: terminal.Mux, now: f64, on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts) needs { Databases, std.sys.Clock, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Fs, std.sys.Process } {
-    loop {
+    j.more = false
+    for _ in 0..ROUNDS {
         if host.app.next_order() is .Some(o) {
             match o.job {
                 .Timer => j.timers.push(Timer { id: o.id, at: now + o.ms.to_f64() })
-                .Fetch => match move try fetch(o) {
+                .Fetch | .Stream => match move try fetch(o) {
                     .Ok(r) => j.requests.push(move r)
                     .Err(_) => { let _ = host.answer(o.id, flodd.embed.REFUSED, [], [], on, parts) }
                 }
@@ -62,7 +72,10 @@ fn Jobs.run<S, Msg: std.Storable + std.Clone>(mut j: Jobs, mut host: flodd.embed
                     let address = if args.is_empty() { "" } else { args[0].clone() }
                     let _ = host.answer(o.id, flodd.embed.DONE, [], std.bytes.of_str(address), on, parts)
                 }
-                .Texts => {}
+                .Online => j.timers.push(Timer { id: o.id, at: now + AGAIN })
+                // These wait for what never comes here: a page that says something, a shortcut, and the person's return. A no would make
+                // the app ask again at once. And the terminal has its size.
+                .Texts | .Talk | .Full | .Keys | .Returned => {}
                 .Query | .Change => {
                     if (try std.sys.Fs.make_dir_all(j.store)).is_ok() && Databases.ask("${j.store}/${file_name(o.name)}", o) { j.asked += 1 }
                     else { let _ = host.answer(o.id, flodd.embed.REFUSED, [], [], on, parts) }
@@ -73,7 +86,7 @@ fn Jobs.run<S, Msg: std.Storable + std.Clone>(mut j: Jobs, mut host: flodd.embed
                     let _ = host.answer(o.id, if text == "" { flodd.embed.REFUSED } else { flodd.embed.DONE }, [], std.bytes.of_str(text), on, parts)
                 }
                 // A terminal has none of them.
-                .Share | .File | .Photo | .Note | .Place | .Scan => { let _ = host.answer(o.id, flodd.embed.REFUSED, [], [], on, parts) }
+                .Share | .File | .Photo | .Note | .Place | .Scan | .Pick | .Clip | .Buzz | .Awake | .Sound | .Socket | .Tell | .Views | .Secret | .Prove | .Enter | .Record | .Recorded => { let _ = host.answer(o.id, flodd.embed.REFUSED, [], [], on, parts) }
             }
             continue
         }
@@ -89,6 +102,7 @@ fn Jobs.run<S, Msg: std.Storable + std.Clone>(mut j: Jobs, mut host: flodd.embed
         }
         return
     }
+    j.more = true
 }
 
 priv fn Jobs.ripe(mut j: Jobs, now: f64) -> Option<u32> {
@@ -148,8 +162,12 @@ priv fn fetch(o: flodd.Order) -> Request needs { std.sys.Env, std.sys.Fs, std.sy
     let dir = folder()?
     let lines = o.head.split("\n")
     let method = lines[0].clone()
-    let ask = "url = ${quoted(o.name)}\ngloboff\nlocation\nproto = \"=http,https\"\nproto-redir = \"=http,https\"\nsilent\ncompressed\nheader = \"Expect:\"\nmax-time = ${o.ms.to_f64() / 1000.0}\ndump-header = ${quoted("$dir/head")}\noutput = ${quoted("$dir/body")}\nwrite-out = \"%{exitcode} %{http_code}\"\n"
+    let seconds = o.ms.to_f64() / 1000.0
+    // An answer in pieces has no limit as a whole.
+    let limit = if o.job is .Stream { "connect-timeout = $seconds\nspeed-limit = 1\nspeed-time = ${std.num.max(seconds.ceil().to_u32(), 1)}" } else { "max-time = $seconds" }
+    let ask = "url = ${quoted(o.name)}\ngloboff\nlocation\nproto = \"=http,https\"\nproto-redir = \"=http,https\"\nsilent\ncompressed\nheader = \"Expect:\"\n$limit\ndump-header = ${quoted("$dir/head")}\noutput = ${quoted("$dir/body")}\nwrite-out = \"%{exitcode} %{http_code}\"\n"
     if method == "HEAD" { ask.push("head\n") } else if method != "GET" || !o.body.is_empty() { ask.push("request = ${quoted(method)}\n") }
+    if o.job is .Stream { ask.push("no-buffer\n") }
     let typed = false
     for i in 1..lines.len() {
         if lines[i].is_empty() { continue }
@@ -165,7 +183,7 @@ priv fn fetch(o: flodd.Order) -> Request needs { std.sys.Env, std.sys.Fs, std.sy
     let argv: Vec<std.bytes.Bytes> = []
     for word in ["curl", "-q", "-K", "$dir/ask"] { let one = std.bytes.Bytes.new(); one.push_str(word); argv.push(move one) }
     let child = std.sys.spawn_stdout_raw(std.sys.RawCommand.new(move argv), std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Null, own_group: true, reset_sigpipe: true })?
-    Request { id: o.id, child: move child, dir, said: std.bytes.Bytes.new() }
+    Request { id: o.id, child: move child, dir, said: std.bytes.Bytes.new(), pieces: o.job is .Stream }
 }
 
 /// A new folder that nobody else can look into. An existing one is an error, so nobody can put one there before.
@@ -179,19 +197,50 @@ priv fn folder() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoErro
 
 pub struct Arrival { id: u32, code: u32, head: Vec<u8> = [], body: Vec<u8> = [] }
 
-/// The first request that is finished.
+/// The first request that is finished, or has more of an answer in pieces.
 priv fn Jobs.arrived(mut j: Jobs) -> Option<Arrival> needs { std.sys.Fs, std.sys.Process } {
     for i in 0..j.requests.len() {
+        if j.requests[i].pieces && j.requests[i].piece() is .Some(a) { return .Some(move a) }
         let done = loop {
             let n: Option<u64> = try { .Some(j.requests[i].child.read_within(mut j.requests[i].said, 0)?) } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { .None } else { .Some(0) } }
             match n { .None => break false, .Some(0) => break true, .Some(_) => {} }
         }
         if !done { continue }
+        // What came between the look at its file and its end.
+        if j.requests[i].pieces && j.requests[i].piece() is .Some(a) { return .Some(move a) }
         let a = arrival(j.requests[i])
+        // An answer without a body has its status first as well, and its end the next time.
+        if j.requests[i].pieces && !j.requests[i].begun && a.code >= 100 { j.requests[i].begun = true; return .Some(move a) }
+        if j.requests[i].begun { a = Arrival { id: a.id, code: if a.code >= 100 { flodd.embed.DONE } else { a.code } } }
         if j.requests.try_remove(i) is .Some(r) { hang_up(move r) }
         return .Some(move a)
     }
     .None
+}
+
+/// What is new of an answer in pieces: its status and headers, then what `curl` wrote to its file since the last look.
+priv fn Request.piece(mut r: Request) -> Option<Arrival> needs { std.sys.Fs } {
+    let all = (try std.sys.Fs.read("${r.dir}/body")).ok() ?? []
+    if !r.begun {
+        // With the first byte the headers are there, and no redirect follows any more.
+        if all.is_empty() { return .None }
+        r.begun = true
+        let a = Arrival { id: r.id, code: flodd.embed.OFFLINE, head: last_head(r) }
+        let words = flodd.text_from(a.head).split(" ")
+        if words.len() > 1 { a.code = std.num.parse_u32(words[1][0..std.num.min(3, words[1].len())]) ?? a.code }
+        return .Some(move a)
+    }
+    if all.len() <= r.read { return .None }
+    let from = std.mem.replace(mut r.read, all.len())
+    .Some(Arrival { id: r.id, code: flodd.embed.PIECE, body: all[from..].to_vec() })
+}
+
+/// Each redirect has headers of its own. Those of the last answer count.
+priv fn last_head(r: Request) -> Vec<u8> needs { std.sys.Fs } {
+    let head = (try std.sys.Fs.read("${r.dir}/head")).ok() ?? []
+    let text = flodd.text_from(head)
+    let last: Option<u64> = try text.rfind("HTTP/")
+    if last is .Some(at) { std.bytes.of_str(text[at..]) } else { head }
 }
 
 priv fn arrival(r: Request) -> Arrival needs { std.sys.Fs } {
@@ -204,12 +253,8 @@ priv fn arrival(r: Request) -> Arrival needs { std.sys.Fs } {
     else if said[0] == "0" {
         let status = std.num.parse_u32(said[1]) ?? 0
         if status >= 100 { a.code = status }
-        a.head = (try std.sys.Fs.read("${r.dir}/head")).ok() ?? []
+        a.head = last_head(r)
         a.body = (try std.sys.Fs.read("${r.dir}/body")).ok() ?? []
-        // Each redirect has headers of its own. Those of the last answer count.
-        let text = flodd.text_from(a.head)
-        let last: Option<u64> = try text.rfind("HTTP/")
-        if last is .Some(at) { a.head = std.bytes.of_str(text[at..]) }
     }
     a
 }

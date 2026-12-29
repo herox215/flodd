@@ -101,7 +101,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
         ui.list(s.found.len(), th.text_size * 2.0 + 24.0, flodd.Style { w: .Fill, h: .Fill, radius: th.panel_radius, bg: th.surface }) { mut ui, i =>
             let n = s.found[i]
             ui.row(flodd.Style { w: .Fill, h: .Fill, gap: 8.0, cross: .Center, main: .Between, pad: flodd.Insets.xy(16.0, 0.0) }) { mut ui =>
-                ui.text(n.text, flodd.TextStyle { size: th.text_size, color: th.text, lines: 1 })
+                ui.text_box(n.text, flodd.TextStyle { size: th.text_size, color: th.text, lines: 1 }, flodd.Style { grow: 1.0 })
                 ui.label("Delete ${n.text}")
                 ui.icon_button(flodd.icons.DELETE, th.muted, .Remove(n.id))
             }

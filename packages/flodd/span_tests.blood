@@ -1,0 +1,94 @@
+/// The slider for a stretch, twelve hours, sorted tables and uploads.
+namespace flodd
+
+@derive(Copy, Eq)
+priv enum Pick { Between(f32, f32), At(Time), Sort(Sorted) }
+
+@derive(Copy)
+priv struct Picked { low: f32 = 0.25, high: f32 = 0.75, time: Time = Time { hour: 0, minute: 5 }, sorted: Sorted = Sorted { }, page: u32 = 0 }
+
+priv fn pick(mut s: Picked, move m: Pick, mut _w: Work<Pick>) {
+    match m { .Between(a, b) => { s.low = a; s.high = b }, .At(t) => s.time = t, .Sort(by) => s.sorted = by }
+}
+
+priv fn picks(s: Picked, mut ui: Ui<Pick>) {
+    let th = Theme.light()
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        if s.page == 0 { ui.range_slider(s.low, s.high, ("From", "To"), th) { a, b => Pick.Between(a, b) } }
+        if s.page == 1 { ui.time_picker_12(s.time, 5, "Hour", "Minute", th) { t => Pick.At(t) } }
+        if s.page == 2 { ui.sort_heads(["Name", "Price"], [2.0, 1.0], s.sorted, th) { to => Pick.Sort(to) } }
+    }
+}
+
+priv fn choosing(page: u32) -> App<Picked, Pick> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Picked, Pick>(Picked { page }, test_fonts()?, 200.0, 600.0)
+    let _ = app.frame(0.0, picks, pick)
+    move app
+}
+
+/// Does `act` to what a screen reader calls `name`; false when it is not there.
+priv fn does(mut app: App<Picked, Pick>, name: str, act: Act) -> bool {
+    let list = Semantics { }
+    app.semantics(mut list)
+    for item in list.items { if list.label(item) == name { let used = app.event(.Act { id: item.id, act }, picks, pick); let _ = app.frame(0.0, picks, pick); return used } }
+    false
+}
+
+test "the nearer end of a stretch follows the finger, and no end passes the other" {
+    provide { std.sys.Host } {
+        let app = choosing(0)?
+        let _ = app.event(.Down { x: 20.0, y: 20.0, t: 0.0 }, picks, pick)
+        assert app.state.low == 0.1 && app.state.high == 0.75
+        // Beyond the other end it goes on with that one.
+        for x in [80.0f32, 120.0, 160.0, 200.0] { let _ = app.event(.Move { x, y: 20.0, t: 5.0 }, picks, pick) }
+        assert app.state.low <= app.state.high && app.state.high == 1.0
+        let _ = app.event(.Up { x: 200.0, y: 20.0, t: 9.0 }, picks, pick)
+        app.state.low = 0.5
+        app.state.high = 0.5
+        app.refresh()
+        let _ = app.event(.Down { x: 60.0, y: 20.0, t: 0.0 }, picks, pick)
+        assert app.state.low == 0.3 && app.state.high == 0.5
+    }
+}
+
+test "a screen reader meets two sliders" {
+    provide { std.sys.Host } {
+        let app = choosing(0)?
+        assert does(mut app, "From", .Set(0.5)) && app.state.low == 0.5
+        assert does(mut app, "To", .Set(0.1)) && app.state.high == 0.5
+        assert does(mut app, "To", .Set(0.9)) && app.state.high == 0.9
+    }
+}
+
+test "twelve hours are chosen twice a day" {
+    provide { std.sys.Host } {
+        let app = choosing(1)?
+        assert does(mut app, "PM", .Tap) && app.state.time.hour == 12
+        assert does(mut app, "Hour 1", .Tap) && app.state.time.hour == 13
+        assert does(mut app, "Hour 12", .Tap) && app.state.time.hour == 12
+        assert does(mut app, "AM", .Tap) && app.state.time.hour == 0
+        assert does(mut app, "Minute 30", .Tap) && app.state.time == Time { hour: 0, minute: 30 }
+        assert twelve_hours("US") && !twelve_hours("DE")
+    }
+}
+
+test "a second tap on a head turns the order around" {
+    provide { std.sys.Host } {
+        let app = choosing(2)?
+        assert does(mut app, "Name ↑", .Tap) && app.state.sorted == Sorted { by: 0, down: true }
+        assert does(mut app, "Price", .Tap) && app.state.sorted == Sorted { by: 1 }
+        assert does(mut app, "Price ↑", .Tap) && does(mut app, "Price ↓", .Tap) && app.state.sorted == Sorted { by: 1 }
+    }
+}
+
+test "an upload is a form that every server reads" {
+    let all = Upload { }
+    all.text("title", "Käse")
+    all.file("photo", "a\"b\r\n.jpg", "image/jpeg", [1, 0, 255])
+    let r = all.request("https://a.b")
+    let b = "flodd-7MA4YWxkTrZu0gWq3hVnLs9e"
+    let want = std.bytes.of_str("--$b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nKäse\r\n--$b\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"a%22b%0D%0A.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n")
+    for x in [1u8, 0, 255] { want.push(x) }
+    for x in std.bytes.of_str("\r\n--$b--\r\n") { want.push(x) }
+    assert r.body == want && r.method == "POST" && r.headers[0].value == "multipart/form-data; boundary=$b"
+}

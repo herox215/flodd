@@ -77,6 +77,30 @@ test "routes keep their first entry" {
     assert r.len() == 1 && r.top() == 1
 }
 
+test "in a wide window a new screen fades in from close by, and the old one stands still" {
+    provide { std.sys.Host } {
+        let d = Drive { app: App.new<Site, Go>(Site { routes: Routes.new<u64>(1) }, test_fonts()?, 1200.0, 300.0) }
+        let _ = d.step(0.0)
+        d.go(.Open(2))
+        let last: f32 = 2000.0
+        for i in 0..20u64 {
+            let _ = d.step(20.0)
+            let x = d.at("screen 2")
+            assert x <= std.f32.min(last, 40.01) && x >= 0.0
+            last = x
+            // The old one is gone from sight only once the new one covers it.
+            assert x == 0.0 || d.at("screen 1") == 0.0
+        }
+        assert last == 0.0 && !d.step(20.0).animating
+        d.go(.Back)
+        let _ = d.step(20.0)
+        let _ = d.step(100.0)
+        assert d.at("screen 2") > 0.0 && d.at("screen 2") < 40.0
+        let _ = d.step(400.0)
+        assert d.at("screen 2") == 1000.0 && d.at("screen 1") == 0.0
+    }
+}
+
 test "a new screen slides in, covers the old one and slides out again" {
     provide { std.sys.Host } {
         let d = drive()?

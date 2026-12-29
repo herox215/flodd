@@ -55,6 +55,7 @@ struct Touch {
     side: u64 = 0
     slider: u64
     moving: bool = false
+    mouse: bool = false
     /// It started at the edge of a screen that can be swiped away.
     edge: bool = false
 }
@@ -161,7 +162,7 @@ pub fn App.frame<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, now: f6
     let sprung = parts.bounce && app.spring_on(now)
     let flinging = app.coast(now, parts) || gliding || sprung
     if parts.texts { app.hold(now); app.follow(now, parts) }
-    app.hold_press(now)
+    app.hold_press(now, parts)
     let work = app.stale || app.repaint || flinging
     app.settle(view, on, parts)
     app.ui.in_frame = false
@@ -178,6 +179,7 @@ pub fn App.frame<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, now: f6
         app.repaint = app.waiting
         if app.waiting { app.ui.tree.damage = damage; return Frame { waits: true } }
         if parts.web { app.load_pictures() }
+        if parts.views { app.place_views() }
     }
     let n = if parts.texts { app.typing() } else { NIL }
     let reworded = app.ui.reworded
@@ -219,7 +221,7 @@ priv fn App.arrive<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, view:
 
 /// Builds and lays out until state, screen and layout agree.
 fn App.settle<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, view: (S, mut Ui<Msg>) -> (), on: (mut S, move Msg, mut Work<Msg>) -> (), parts: Parts) {
-    // A message from a build needs a second round, a list that grew a third.
+    // A message from a build needs a second round, and so does a list that grew or that has rows of unknown height.
     for _ in 0..4u64 {
         app.deliver(on, parts)
         if !app.stale { break }
@@ -238,6 +240,7 @@ fn App.settle<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, view: (S, 
         if parts.bounce { app.ui.tree.bounces = false }
         if parts.swipe { app.ui.swipes = false; app.ui.swiper = 0 }
         app.ui.tree.stats.builds += 1
+        app.ui.tree.short_list = false
         view(app.state, mut app.ui)
         app.choose_font()
         app.ui.right_to_left(false)
@@ -246,7 +249,6 @@ fn App.settle<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, view: (S, 
         app.ui.drag = .None
         app.ui.nudge = .None
         app.drop_input(parts)
-        app.ui.tree.short_list = false
         layout(mut app.ui.tree, app.fonts, app.ui.window.w, app.ui.window.h)
         if app.ui.tree.short_list { app.stale = true }
     }
@@ -313,7 +315,7 @@ priv fn App.down<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, t: f64, mouse: bo
     app.fling = .None
     if parts.texts && app.grab(x, y, parts) { return }
     let hit = hit_test(app.ui, app.ui.tree.root, x, y, parts)
-    let touch = Touch { x, y, last_x: x, last_y: y, last_t: t, scroller: 0, slider: 0, edge: parts.swipe && !mouse && app.at_edge(x) }
+    let touch = Touch { x, y, last_x: x, last_y: y, last_t: t, scroller: 0, slider: 0, mouse, edge: parts.swipe && !mouse && app.at_edge(x) }
     let at = hit
     let text: u64 = 0
     while at != NIL {
@@ -347,6 +349,7 @@ priv fn App.drag_to<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, t: f64, parts:
         let across = (x - touch.x).abs()
         let far = (y - touch.y).abs()
         if far <= SLOP && across <= SLOP { return }
+        if parts.carry && touch.mouse && app.pick_up(parts) { return }
         app.release_press()
         app.grip = .Free
         if touch.side != 0 && across > far {
@@ -441,12 +444,12 @@ fn App.touch_up_pixels<S, Msg>(mut app: App<S, Msg>, id: u64) {
     app.repaint = true
 }
 
-priv fn App.slide<S, Msg>(mut app: App<S, Msg>, id: u64, x: f32, y: f32, parts: Parts) {
+fn App.slide<S, Msg>(mut app: App<S, Msg>, id: u64, x: f32, y: f32, parts: Parts) {
     let n = app.ui.tree.find(id)
     if n == NIL { app.touch = .None; return }
     let w = app.ui.tree.nodes[n.to_u64()].size.w
     let (ix, iy) = app.ui.tree.local(n, x, y, parts)
-    let at = clampf((ix - app.ui.tree.origin(n).0) / w, 0.0, 1.0)
+    let at = (ix - app.ui.tree.origin(n).0) / w
     if w > 0.0 { app.ui.drag = .Some((id, if app.ui.tree.nodes[n.to_u64()].back { 1.0 - at } else { at }, .Some(iy))) }
 }
 

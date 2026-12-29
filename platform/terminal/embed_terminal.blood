@@ -3,8 +3,7 @@ namespace APP.terminal
 
 /// Opens the app like every other host, and takes it over from there.
 pub fn main() -> u8 {
-    let font = console.cell_font()
-    let raw = APP.fl_open(640.0, 384.0, console.dot_scale(), font, font)
+    let raw = APP.fl_open(640.0, 384.0, console.dot_scale(), console.cell_font())
     let .Some(taken) = std.hot.try_box_take<APP.Handle>(raw) else { return 1 }
     let APP.Handle { host } = move taken
     PICTURES

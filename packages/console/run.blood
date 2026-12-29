@@ -35,7 +35,7 @@ struct Desk {
 }
 
 /// Shows an app until the person leaves it, and answers the exit code.
-pub fn run<S, Msg: std.Storable + std.Clone>(name: str, mut host: flodd.embed.Host<S, Msg>, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts) -> u8 needs { Changes, std.sys.Clock, Databases, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn run<S: flodd.Keep, Msg: std.Storable + std.Clone>(name: str, mut host: flodd.embed.Host<S, Msg>, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts) -> u8 needs { Changes, std.sys.Clock, Databases, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let tty = terminal.Host.open()
     if !tty.is_tty() {
         let _ = terminal.Host.close(move tty)

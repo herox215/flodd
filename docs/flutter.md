@@ -9,17 +9,27 @@ The order inside "Missing" is the order in which typical apps need it.
 |---|---|
 | Row, Column, Stack, Expanded, Spacer | `ui.row`, `ui.column`, `ui.stack`, `Style.grow` |
 | Container, Padding, Center, Align, SizedBox, DecoratedBox | fields of `Style` |
-| Positioned, Scaffold's floating button place | a `ui.stack` that fills its parent, or `ui.corner` |
+| Positioned, FloatingActionButton's place | a `ui.stack` that fills its parent, or `ui.corner` |
 | SingleChildScrollView, ListView, ListView.builder | `ui.scroll`, `ui.list` |
+| ListView.builder with rows of any height, `reverse`, ScrollController, infinite_scroll_pagination, scrollable_positioned_list | `ui.feed`, `ui.on_show` |
+| `Scrollable.ensureVisible`, FocusNode's `requestFocus` | `ui.show`, `ui.focus` |
+| GestureDetector's `onPanStart` and the like, Listener | `ui.touch` |
+| Draggable, LongPressDraggable, DragTarget | `ui.draggable`, `ui.drop_zone`, `ui.carried` |
+| SliverPersistentHeader, the package sticky_headers | `ui.section_feed` |
 | Horizontal ListView, Wrap | `ui.side_scroll`, `ui.wrap` |
 | GridView.count, GridView.builder | `ui.grid`, `ui.grid_list` |
 | Table | `ui.table`, `ui.cells` |
+| DataTable with `sortColumnIndex` | `ui.sort_heads` above `ui.cells`, with a `flodd.Sorted` |
+| RangeSlider | `ui.range_slider` |
+| `http.MultipartRequest` | `flodd.Upload` |
 | Tooltip | `ui.label`; a browser shows the name of a button to a resting mouse |
 | Transform, RotatedBox | `ui.turn` with a `Pose`: angle, scale, slant, distance |
 | InteractiveViewer | `ui.zoom` with a `Zoom` that the app keeps |
 | CustomPaint | `ui.draw`: lines, areas, circles, SVG paths and texts |
 | LinearGradient, RadialGradient | `Fade.line`, `Fade.round` for the shapes of `ui.draw`, between two colours |
 | AspectRatio, ConstrainedBox | `ui.ratio`, `ui.at_most` |
+| Scaffold, CustomScrollView | `ui.page` |
+| TextTheme | `th.title()`, `th.heading()`, `th.body()`, `th.note()` |
 | SafeArea, MediaQuery | `ui.insets`, `ui.window()` |
 | `textAlign`, `maxLines`, `TextOverflow.ellipsis` | `TextStyle.align`, `TextStyle.lines` |
 | Text, SelectableText, SelectionArea, TextField | `ui.text`, `ui.selectable`, `ui.selection`, `ui.text_field`, `ui.text_area`; `ui.entry` for the keyboard and passwords |
@@ -28,6 +38,7 @@ The order inside "Missing" is the order in which typical apps need it.
 | SearchBar, Autocomplete, TextFormField's `validator` | `ui.search_field`, `ui.suggestions` with `matches`, `ui.checked_field` |
 | Hover of buttons and InkWell, mouse cursors | Automatic for everything that can be tapped; `ui.hover` is its colour |
 | TextField's `onSubmitted` | `ui.on_enter` |
+| `FontStyle.italic`, `TextDecoration.underline`, `TextDecoration.lineThrough` | `font.italic()`, `font.underlined()`, `font.crossed()` |
 | RichText, `Text.rich`, links | `ui.rich` with `Rich` |
 | Image, Icon | `ui.image`, `ui.icon` |
 | FilledButton, FilledButton.tonal, OutlinedButton, TextButton, disabled | `ui.button`, `ui.tonal_button`, `ui.outlined_button`, `ui.text_button`, `ui.disabled_button` |
@@ -40,24 +51,40 @@ The order inside "Missing" is the order in which typical apps need it.
 | ReorderableListView | `ui.reorder` with `move_item` |
 | AlertDialog, BottomSheet, SnackBar, MenuAnchor, PopupMenuButton | `ui.dialog`, `ui.sheet`, `ui.snackbar`, `ui.menu` |
 | GestureDetector's `onLongPress`, Dismissible, RefreshIndicator, PageView | `ui.holdable`, `ui.swipe_row`, `ui.refresh`, `ui.pager` with `ui.dots` |
-| DatePicker, TimePicker (24 hours) | `ui.date_picker`, `ui.time_picker` |
+| DatePicker, TimePicker | `ui.date_picker`, `ui.time_picker`, `ui.time_picker_12` |
 | Navigator, PopScope | `Routes`, `ui.screens`, `ui.on_back` |
 | AnimatedContainer, TweenAnimationBuilder | `ui.animate` |
+| AnimatedList, AnimatedSwitcher, AnimatedSize | `ui.animated_list`, `ui.cross_fade` |
+| `SystemChrome.setEnabledSystemUIMode` and `setPreferredOrientations` | `w.full_screen` |
+| Hero | `ui.hero` with `ui.flight` |
+| `ThemeMode.system`, `MediaQuery.platformBrightnessOf`, `textScalerOf`, `disableAnimationsOf`, `Localizations.localeOf` | `ui.is_dark`, `ui.text_scale`, `ui.is_still`, `ui.language`, `ui.region` |
+| The package intl's DateFormat and NumberFormat, `DateTime.add` and `difference`, `Uri.encodeComponent` | `Day.written`, `Time.written`, `number_text`, `Day.plus`, `Day.plus_months`, `Day.since`, `url_part` |
 | ThemeData, Semantics | `Theme`, `ui.label`, `ui.meaning` |
 | FutureBuilder, Timer, http, shared_preferences | `Work` |
 | sqflite, drift, sqlite3 | `w.query` and `w.change` with a `flodd.Database`, see [Databases](guide.md#databases) |
 | The packages share_plus, image_picker, flutter_local_notifications, geolocator, mobile_scanner | `w.share`, `w.share_file`, `w.photo`, `w.notify`, `w.remind`, `w.locate`, `w.locate_exactly`, `w.scan` |
+| The packages flutter_map and google_maps_flutter | `ui.map` with `ui.pin`, from any server of tiles; without turning, 3D and offline maps |
+| BoxShadow, Material elevation | `ui.raised(height, style)` |
+| `BoxDecoration.gradient` | `ui.shaded(flodd.Shade { to: color }, style)`, downwards or across |
+| `Image.network` with a GIF | `ui.moving_image` |
+| The packages video_player and webview_flutter | `ui.video`, `ui.web_page`, with `w.page_says` and `w.tell_page` for JavaScriptChannel |
+| The packages flutter_markdown and fl_chart, Stepper | `ui.markdown`; `ui.chart`, `ui.chart_key`, `ui.ring_chart`; `ui.steps` |
+| `http.Client.send` with a StreamedResponse, server-sent events | `w.stream` with `Stream.hear`, `flodd.Events` |
+| Deep links, the package app_links | `"links"` in `flodd.json`, with `w.visit` |
+| ColorScheme.fromSeed | `Theme.from(color, ui.is_dark())` |
+| Clipboard, HapticFeedback, Shortcuts and CallbackShortcuts, AppLifecycleListener | `w.copy_text`, `w.buzz`, `w.shortcuts`, `w.when_back` |
+| The packages file_picker, audioplayers, web_socket_channel, wakelock_plus, connectivity_plus | `w.pick_file`, `w.play`, `w.connect` with `w.hear` and `w.say`, `w.stay_awake`, `w.when_online` |
+| The packages flutter_secure_storage, local_auth, flutter_web_auth_2, record | `w.keep_secret` with `w.secret` and `w.forget_secret`, `w.confirm_person`, `w.sign_in`, `w.record` with `w.finish_recording` |
 
 ## Missing, in the order of work
 
-Nothing at the moment.
+Microsoft Windows, and iPhone and iPad.
 
 ## Topics of their own
 
 | Topic | Recommendation |
 |---|---|
 | Hot reload | Being worked on. |
-| Video, maps | Later, when an app needs them. |
 | Keeping the whole state when Android ends the app | With hot reload, since both need the state in bytes. |
 
 ## Left out on purpose
@@ -65,7 +92,6 @@ Nothing at the moment.
 | Flutter | Why |
 |---|---|
 | Cupertino widgets, Material's looks | There is one set of controls. An app changes colours, shapes and sizes in its `Theme`, or writes controls from the same primitives. |
-| Elevation and shadows | The theme separates areas by colour and lines, and the renderers stay smaller. |
 | InheritedWidget, Provider, StatefulWidget, GlobalKey | One state and one `on` function replace them. |
 | Opacity, ClipRRect, Offstage, IndexedStack and other single-purpose widgets | `Style`, `Routes` and an `if` in the view do the same. |
-| Stepper, DataTable, CarouselView | Rare, and an app builds them from rows and lists. |
+| CarouselView | An app builds it from `ui.pager`. |

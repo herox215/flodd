@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Tests `flodd use` and `flodd test --on` in real apps: python3 platform/agent/tests/use.py [linux|terminal|web]...
-Needs blood, and xvfb and the files of GTK for linux, tmux for terminal, and playwright and node for web."""
+"""Tests `flodd use` and `flodd test --on` in real apps: python3 platform/agent/tests/use.py [android|linux|macos|terminal|web]...
+Needs blood, a Mac for macos, xvfb and the files of GTK for linux, tmux for terminal, and playwright and node for web. For android
+it needs what platform/android/build.sh does, adb, and a phone or an emulator, which ANDROID_SERIAL names when there are several."""
+import json
 import os
 import pathlib
 import shutil
@@ -41,7 +43,11 @@ def steps(kind, file):
     source = file.read_text()
     check(kind, parts=['text "Count: 0"'])
     check(kind, "tap Add one", "tap Add one", parts=['text "Count: 2"', 'button "Add one"'])
+    check(kind, "tap Add one", "tap Add one", "state", "why Add one", "expect state.count is 4", parts=["state count: 3 -> 4", '~ text "Count: 3" -> "Count: 4"', "  count: 4", "in its column"] + [".blood:"] * (kind != "terminal"))
+    check(kind, "restart", "tap Add one", "tap Add one")
     check(kind, "tap Nothing", "--wait", "0", code=1, parts=['step 1 `tap Nothing`: nothing on the screen is named "Nothing"', "Count: 2"])
+    for step, why in (("key Mod+K", 'no key "Mod+K"'), ("hear Hi", "its real server"), ("system dark", "its real system")):
+        check(kind, step, code=1, parts=[f"step 1 `{step}`: ", why])
     # A step after a change is for the new code.
     file.write_text(source.replace("Add one", "Add more"))
     check(kind, "tap Add more", parts=['text "Count: 3"'])
@@ -83,6 +89,10 @@ def tmux(*words):
     return subprocess.run(["tmux", *words], capture_output=True, text=True)
 
 
+def adb(serial, *words):
+    return subprocess.run(["adb", "-s", serial, *words], capture_output=True, text=True).stdout
+
+
 def main(kinds):
     # What the copies save on this computer goes here.
     with tempfile.TemporaryDirectory() as home:
@@ -95,25 +105,36 @@ def session(kinds, example, play):
     app = ROOT / "examples" / APP
     if app.exists():
         raise SystemExit(f"{app} is in the way")
+    # An app saves here on a Mac, whatever XDG_DATA_HOME says.
+    mac = [pathlib.Path.home() / "Library" / "Application Support" / "flodd" / APP] if "macos" in kinds else []
+    for path in mac:
+        if path.exists():
+            raise SystemExit(f"{path} is in the way")
     shutil.copytree(ROOT / "examples" / example, app)
     for path in app.glob("*.blood"):
         path.write_text(path.read_text().replace(f"namespace {example}", f"namespace {APP}").replace(f'name: "{example}"', f'name: "{APP}"'))
     dev = [sys.executable, "platform/dev/dev.py", APP]
     try:
         for kind in kinds:
-            started, page = None, None
+            started, page, phone = None, None, None
             if kind == "linux":
                 started = subprocess.Popen(["xvfb-run", "-a", *dev, "--window"], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            elif kind == "macos":
+                started = subprocess.Popen([*dev, "--window"], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            elif kind == "android":
+                started = subprocess.Popen([*dev, "--android"], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             elif kind == "terminal":
                 tmux("new-session", "-d", "-s", SCREEN, "-x", "90", "-y", "24", f"cd {ROOT} && XDG_DATA_HOME={os.environ['XDG_DATA_HOME']} {' '.join(dev)} --terminal")
             else:
                 started = subprocess.Popen([*dev, "--port", "8291"], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             try:
                 session = ROOT / "out" / "dev" / f"{APP}-{kind}" / "session.json"
-                end = time.monotonic() + 20
+                end = time.monotonic() + (120 if kind == "android" else 20)
                 while not session.exists():
                     assert time.monotonic() < end, f"{kind} did not start"
                     time.sleep(0.05)
+                if kind == "android":
+                    phone = json.loads(session.read_text())
                 if kind == "web":
                     check(kind, code=1, parts=["no page shows the app. Open http://localhost:8291"])
                     root = subprocess.run(["npm", "root", "-g"], capture_output=True, text=True, check=True).stdout.strip()
@@ -128,16 +149,21 @@ def session(kinds, example, play):
                 if started:
                     os.killpg(started.pid, signal.SIGTERM)
                     started.wait()
-                tmux("kill-session", "-t", SCREEN)
+                if kind == "terminal":
+                    tmux("kill-session", "-t", SCREEN)
+                if phone:
+                    # With all that it saved, so that the next example starts with nothing.
+                    adb(phone["serial"], "uninstall", phone["package"])
             end = time.monotonic() + 5
             while session.exists() and time.monotonic() < end:
                 time.sleep(0.05)
             code, out = use(kind)
             assert code == 1 and "no app runs on" in out, out
-            for left in (app / "tests", pathlib.Path(os.environ["XDG_DATA_HOME"], "flodd")):
+            for left in (app / "tests", pathlib.Path(os.environ["XDG_DATA_HOME"], "flodd"), *mac):
                 shutil.rmtree(left, ignore_errors=True)
     finally:
-        shutil.rmtree(app)
+        for path in (app, *mac):
+            shutil.rmtree(path, ignore_errors=True)
 
 
 if __name__ == "__main__":

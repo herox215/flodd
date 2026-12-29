@@ -1,0 +1,56 @@
+/// The orders of `safe.blood` and `record.blood`, and the values of an address.
+namespace flodd
+
+@derive(Copy, Eq)
+priv enum Safely { Keep, Read, Drop, Prove, Enter, Hear, Enough, Over }
+
+priv struct Safed { heard: str = "", take: u32 = 0 }
+
+priv fn safely(mut s: Safed, move m: Safely, mut w: Work<Safely>) {
+    match m {
+        .Keep => { let _ = w.keep_secret("token", "ä1", .Over) }
+        .Read => { let _ = w.secret("token", .Over) }
+        .Drop => w.forget_secret("token")
+        .Prove => { let _ = w.confirm_person("Show it", .Over) }
+        .Enter => { let _ = w.sign_in(SignIn { url: "https://a.b/?r={back}" }, .Over) }
+        .Hear => s.take = w.record(1500.5, .Over)
+        .Enough => w.finish_recording(s.take)
+        .Over => s.heard = match move w.reply() { .Ok(r) => r.text(), .Err(why) => "$why" }
+    }
+}
+
+test "secrets, proof, signing in and recordings are orders with an answer" {
+    provide { std.sys.Host } {
+        let app = App.new<Safed, Safely>(Safed { }, test_fonts()?, 100.0, 100.0)
+        app.send(.Keep, safely)
+        assert app.next_order() is .Some(o) && o.job == .Secret && o.ms == 1 && o.name == "token" && o.body == std.bytes.of_str("ä1")
+        app.send(.Read, safely)
+        let .Some(read) = app.next_order() else { assert false; return }
+        assert read.job == .Secret && read.ms == 0 && read.body.is_empty()
+        assert app.answer(read.id, .Ok(Reply { body: std.bytes.of_str("ä1") }), safely) && app.state.heard == "ä1"
+        app.send(.Drop, safely)
+        assert app.next_order() is .Some(o) && o.job == .Secret && o.ms == 2 && !app.answer(o.id, .Ok(Reply { }), safely)
+        app.send(.Prove, safely)
+        let .Some(prove) = app.next_order() else { assert false; return }
+        assert prove.job == .Prove && prove.name == "Show it"
+        assert app.answer(prove.id, .Err(.Dismissed), safely) && app.state.heard == "Trouble.Dismissed"
+        app.send(.Enter, safely)
+        assert app.next_order() is .Some(o) && o.job == .Enter && o.name == "https://a.b/?r={back}" && o.head != ""
+        app.send(.Hear, safely)
+        assert app.next_order() is .Some(o) && o.job == .Record && o.ms == 1501 && o.id == app.state.take
+        app.send(.Enough, safely)
+        assert app.next_order() is .Some(o) && o.job == .Recorded && o.ms == app.state.take
+    }
+}
+
+test "the values of an address are read as they were meant" {
+    let r = Reply { body: std.bytes.of_str("app:/in?code=a%20b%2Bc+d&state=&more&x=1=2&half=5%&bad=%zz&u=%C3%A4#token=T%3d&code=late") }
+    assert r.param("code") == .Some("a b+c d")
+    assert r.param("state") == .Some("") && r.param("more") == .Some("")
+    assert r.param("x") == .Some("1=2")
+    assert r.param("half") == .Some("5%") && r.param("bad") == .Some("%zz")
+    assert r.param("u") == .Some("ä")
+    assert r.param("token") == .Some("T=")
+    assert r.param("app:/in") is .None && r.param("cod") is .None
+    assert Reply { body: std.bytes.of_str("app:/in") }.param("code") is .None
+}

@@ -1,6 +1,6 @@
 // Measures and draws the words that the app's own font cannot, such as emoji, Arabic or Hindi, with the fonts of the
 // system. packages/flodd/embed_words.blood describes the bytes.
-const LOOK = { bold: 1, back: 2, openLeft: 4, openRight: 8, system: 16 }, MAY_BREAK = 0x80000000
+const LOOK = { bold: 1, back: 2, openLeft: 4, openRight: 8 }, MAY_BREAK = 0x80000000
 const TALLEST = 4096
 // Scripts without spaces between their words, and scripts whose letters join.
 const UNSPACED = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u1950-\u1aad]/
@@ -8,18 +8,15 @@ const JOINING = /[\u0600-\u08ff\ufb50-\ufdff\ufe70-\ufefe]/
 
 // Most apps need none of this on their first screen, so nothing happens before `load`. Its promise ends when words can
 // be measured and drawn, and `ready` answers true from then on.
-export function systemWords(regular, bold) {
+export function systemWords() {
   let paint, letters, loading
   const prepare = async () => {
-    // The app's fonts come first, for a letter of theirs with an accent they lack.
-    const own = [[regular, "400"], [bold, "700"]].map(([bytes, weight]) => new FontFace("flodd-app", bytes, { weight }).load())
-    for (const font of await Promise.allSettled(own)) if (font.value) document.fonts.add(font.value)
     letters = new Intl.Segmenter(undefined, { granularity: "grapheme" })
     paint = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
   }
   let speech
   const use = ({ size, flags }) => {
-    paint.font = `${flags & LOOK.bold ? 700 : 400} ${size}px ${flags & LOOK.system ? "" : "flodd-app, "}system-ui, sans-serif`
+    paint.font = `${flags & LOOK.bold ? 700 : 400} ${size}px system-ui, sans-serif`
     paint.direction = flags & LOOK.back ? "rtl" : "ltr"
     paint.textAlign = "left"
   }

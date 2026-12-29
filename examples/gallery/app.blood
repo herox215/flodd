@@ -2,7 +2,7 @@
 namespace gallery
 
 @derive(Eq, flodd.Keep)
-pub enum Msg { Start, Web, Find(str), Take(u64), Mail(str), Password(str), Peek, Send, Page(u64), Dark, RightToLeft, Count, Filter(u64), Size(u64), Tab(u64), More, Turn(u64), Refresh, Fresh, Held, Remove(u64), AskDay(bool), Day(flodd.DateStep), AskTime(bool), Time(flodd.Time), Menu(bool), Sort(u64), Drawer(bool), Go(u64), Move(u64, u64), Archive, Undo, Quiet, Load, Zoom(flodd.Zoom), Tilt(f32) }
+pub enum Msg { Start, Web, Find(str), Take(u64), Mail(str), Password(str), Peek, Send, Page(u64), Dark, RightToLeft, Count, Filter(u64), Size(u64), Tab(u64), More, Turn(u64), Refresh, Fresh, Held, Remove(u64), AskDay(bool), Day(flodd.DateStep), AskTime(bool), Time(flodd.Time), Menu(bool), Sort(u64), Drawer(bool), Go(u64), Move(u64, u64), Archive, Undo, Quiet, Load, Zoom(flodd.Zoom), Tilt(f32), Sorted(flodd.Sorted), Prices(f32, f32) }
 
 @derive(flodd.Keep)
 pub struct State {
@@ -37,6 +37,10 @@ pub struct State {
     loading: bool = false
     zoom: flodd.Zoom = flodd.Zoom { }
     tilt: f32 = 0.6
+    /// The table: its order, and the lowest and the highest price it shows as parts of 10 €.
+    sorted: flodd.Sorted = flodd.Sorted { }
+    cheapest: f32 = 0.0
+    dearest: f32 = 1.0
     land: str = ""
     mail: str = ""
     password: flodd.Secret = flodd.Secret { }
@@ -51,6 +55,8 @@ const WEB: u64 = 100
 const SITE: str = "https://blood-lang.org"
 const TITLES: [str; 5] = ["Galerie", "Listen", "Raster", "Gesten", "Hinweise"]
 const GOODS: [str; 5] = ["Brot", "Milch", "Äpfel", "Kaffee", "Nudeln"]
+/// Name, count and price in cents.
+const WARES: [(str, u32, u32); 4] = [("Brot", 2, 580), ("Kaffee", 1, 749), ("Äpfel", 6, 320), ("Honig", 1, 899)]
 const LANDS: [str; 8] = ["Belgien", "Dänemark", "Deutschland", "Finnland", "Frankreich", "Niederlande", "Österreich", "Schweiz"]
 const SORTS: [str; 3] = ["Nach Name", "Nach Datum", "Nach Größe"]
 
@@ -68,6 +74,8 @@ pub fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
         .Dark => s.dark = !s.dark
         .RightToLeft => { s.rtl = !s.rtl; s.menu = false }
         .Count => s.count += 1
+        .Sorted(to) => s.sorted = to
+        .Prices(from, to) => { s.cheapest = (from * 10.0).round() / 10.0; s.dearest = (to * 10.0).round() / 10.0 }
         .Filter(i) => s.filters[i] = !s.filters[i]
         .Size(i) => s.size = i
         .Tab(i) => s.tab = i
@@ -237,9 +245,16 @@ priv fn grids(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     }
     ui.card(th) { mut ui =>
         title("Tabelle", th, mut ui)
-        let cells = ["Brot", "2", "5,80 €", "Kaffee", "1", "7,49 €", "Äpfel", "6", "3,20 €"]
-        ui.table(["Ware", "Menge", "Preis"], [2.0, 1.0, 1.0], 3, th) { mut ui, row, col =>
-            ui.text(cells[row * 3 + col], flodd.TextStyle { color: th.text })
+        ui.text("Von ${(s.cheapest * 10.0).round().to_u32()} bis ${(s.dearest * 10.0).round().to_u32()} €", flodd.TextStyle { size: 14.0, color: th.muted })
+        ui.range_slider(s.cheapest, s.dearest, ("Kleinster Preis", "Größter Preis"), th) { from, to => Msg.Prices(from, to) }
+        let shares = [2.0f32, 1.0, 1.0]
+        ui.sort_heads(["Ware", "Menge", "Preis"], shares, s.sorted, th) { to => Msg.Sorted(to) }
+        for (name, count, price) in wares(s) {
+            ui.divider(th)
+            ui.key(price.to_u64())
+            ui.cells(shares) { mut ui, col =>
+                ui.text(if col == 0 { name.clone() } else if col == 1 { "$count" } else { "${flodd.number_text(price.to_f64() / 100.0, 2, "DE")} €" }, flodd.TextStyle { color: th.text })
+            }
         }
     }
     ui.card(th) { mut ui =>
@@ -376,4 +391,22 @@ priv fn notes(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             }
         }
     }
+}
+
+/// The rows of the table within the prices, in its order.
+priv fn wares(s: State) -> Vec<(str, u32, u32)> {
+    let out: Vec<(str, u32, u32)> = []
+    for one in WARES {
+        let part = one.2.to_f32() / 1000.0
+        if part < s.cheapest || part > s.dearest { continue }
+        let at = out.len()
+        while at > 0 && before(one, out[at - 1], s.sorted) { at -= 1 }
+        let _ = (try out.insert(at, one.clone())).is_ok()
+    }
+    out
+}
+
+priv fn before(a: (str, u32, u32), b: (str, u32, u32), sorted: flodd.Sorted) -> bool {
+    let (less, same) = if sorted.by == 0 { (a.0 < b.0, a.0 == b.0) } else if sorted.by == 1 { (a.1 < b.1, a.1 == b.1) } else { (a.2 < b.2, a.2 == b.2) }
+    !same && less != sorted.down
 }

@@ -1,0 +1,86 @@
+namespace flodd
+
+@derive(Copy)
+priv enum Cinema { Sheet }
+
+@derive(Copy)
+priv struct Film { sheet: bool = false }
+
+priv fn film_on(mut s: Film, move m: Cinema, mut _w: Work<Cinema>) { match m { .Sheet => s.sheet = !s.sheet } }
+
+priv fn film(s: Film, mut ui: Ui<Cinema>) {
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
+            ui.box(Style { h: .Px(50.0) })
+            ui.label("Trailer")
+            ui.video("https://a.b/c.mp4", Style { w: .Px(200.0), h: .Px(100.0) }, VideoStyle { loops: true })
+            ui.box(Style { h: .Px(900.0) })
+        }
+        ui.sheet(s.sheet, Theme.light(), .Sheet) { mut ui => ui.web_page("https://a.b/", Style { w: .Fill, h: .Px(80.0) }) }
+    }
+}
+
+/// Whether another space comes before `at` in its line.
+priv fn in_line(text: str, at: u64) -> bool {
+    let i = at
+    while i > 0 && text.byte(i - 1) != 10 { i -= 1; if text.byte(i) == 32 { return true } }
+    false
+}
+
+/// The orders since the last call, without the numbers of the views.
+priv fn told_views(mut app: App<Film, Cinema>) -> Vec<str> {
+    let out: Vec<str> = []
+    while app.next_order() is .Some(o) {
+        if o.job is .Views {
+            let text = text_from(o.body)
+            let from: u64 = 0
+            for i in 0..text.len() {
+                if text.byte(i) == 32 && from <= i && (i == 0 || !in_line(text, i)) { from = i + 1 }
+                if text.byte(i) == 10 { out.push(text[from..i].clone()); from = i + 1 }
+            }
+            out.push(".")
+        }
+    }
+    out
+}
+
+test "the host hears where a video is, only when that changes, and that a sheet covers it" {
+    provide { std.sys.Host } {
+        let app = App.new<Film, Cinema>(Film { }, test_fonts()?, 300.0, 400.0)
+        let _ = app.frame(0.0, film, film_on, Parts { })
+        assert told_views(mut app) == ["10 0 50 200 100 0 0 0 0\thttps://a.b/c.mp4\tTrailer", "."]
+        let _ = app.frame(16.0, film, film_on, Parts { })
+        assert told_views(mut app).is_empty()
+
+        let _ = app.event(.Wheel { x: 100.0, y: 200.0, dy: 80.0, t: 20.0 }, film, film_on, Parts { })
+        for i in 0..60u64 { let _ = app.frame(32.0 + i.to_f64() * 16.0, film, film_on, Parts { }) }
+        let moved = told_views(mut app)
+        assert moved[moved.len() - 2] == "10 0 -30 200 100 0 30 0 0\thttps://a.b/c.mp4\tTrailer"
+
+        app.send(.Sheet, film_on, Parts { })
+        for i in 0..60u64 { let _ = app.frame(2000.0 + i.to_f64() * 16.0, film, film_on, Parts { }) }
+        let both = told_views(mut app)
+        assert both[both.len() - 3].starts_with("42 0 -30 200") && both[both.len() - 2].ends_with("https://a.b/\t")
+    }
+}
+
+test "a page that comes before a moving picture is another view" {
+    provide { std.sys.Host } {
+        let app = App.new(false, test_fonts()?, 300.0, 400.0)
+        let _ = app.frame(0.0, moving_view, moving_on)
+        let picture = app.ui.tree.views.split(" ")[0].clone()
+        app.send(true, moving_on)
+        let _ = app.frame(16.0, moving_view, moving_on)
+        assert app.ui.tree.views.contains("https://a.b/\t") && !app.ui.tree.views.starts_with(picture)
+    }
+}
+
+priv fn moving_on(mut s: bool, move m: bool, mut _w: Work<bool>) { s = m }
+
+priv fn moving_view(s: bool, mut ui: Ui<bool>) {
+    ui.column(Style { }) { mut ui =>
+        if s { ui.web_page("https://a.b/", Style { w: .Px(90.0), h: .Px(90.0) }) }
+        ui.label("Cat")
+        ui.moving_image("https://a.b/c.gif", Style { w: .Px(90.0), h: .Px(90.0) })
+    }
+}

@@ -18,4 +18,4 @@ sed -i '/let none: /d; /if none\[/d; s/\.Dark => .*/.Dark => { let none: Vec<u64
 core late
 clang -std=c17 -D_GNU_SOURCE -g -Wall -Wextra -Werror platform/dev/core.c platform/android/dev/tests/reload.c -ldl -o "$out/reload"
 rm -rf "$out/new"; mkdir "$out/new"
-FLODD_APP="$out/first.so" FLODD_DEV="$out/new" "$out/reload" "$out" assets/WorkSans-Regular.ttf assets/WorkSans-Bold.ttf assets/drop.png
+FLODD_APP="$out/first.so" FLODD_DEV="$out/new" "$out/reload" "$out" assets/WorkSans.fonts assets/drop.png

@@ -157,14 +157,27 @@ fn App.can_hold<S, Msg>(app: App<S, Msg>) -> bool {
     n != NIL && !t.moving && app.ui.tree.nodes[n.to_u64()].holds
 }
 
-fn App.hold_press<S, Msg>(mut app: App<S, Msg>, now: f64) {
+fn App.hold_press<S, Msg>(mut app: App<S, Msg>, now: f64, parts: Parts) {
     let .Some(t) = app.touch else { return }
-    if !app.can_hold() || now - t.last_t < HOLD { return }
+    if !app.can_hold() || now - t.last_t < HOLD || (parts.carry && app.pick_up(parts)) { return }
     app.nudge(app.pressed, 0.0, true)
     app.ui.tapped = app.ui.tree.nodes[app.ui.tree.find(app.pressed).to_u64()].painted
     app.touch = .None
     app.grip = .Free
     app.release_press()
+}
+
+/// Hands the finger to a node that can be carried away, which wants to know both when it is held and where it goes.
+fn App.pick_up<S, Msg>(mut app: App<S, Msg>, parts: Parts) -> bool {
+    let .Some(old) = app.touch else { return false }
+    let n = app.ui.tree.find(app.pressed)
+    if n == NIL || !app.ui.tree.nodes[n.to_u64()].holds || !app.ui.tree.nodes[n.to_u64()].snaps { return false }
+    app.touch = .Some(Touch { slider: app.pressed, scroller: 0, side: 0, ..old })
+    // From the place where it went down, for the hold on it.
+    app.slide(app.pressed, old.x, old.y, parts)
+    app.release_press()
+    app.stale = true
+    true
 }
 
 /// How long after the last turn of a wheel a node counts as left.

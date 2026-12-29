@@ -1,0 +1,66 @@
+/// Answers in pieces, and the events in them.
+namespace flodd
+
+@derive(Copy, Eq)
+priv enum Flow { Ask, Piece, Stop }
+
+priv struct Flowed { stream: Stream = Stream { }, heard: Vec<str> = [] }
+
+priv fn flow(mut s: Flowed, move m: Flow, mut w: Work<Flow>) {
+    match m {
+        .Ask => s.stream = w.stream(Request { url: "https://a.b", method: "POST", body: [1], timeout: 5000.0, headers: [Header { name: "X", value: "y" }] }, .Piece)
+        .Piece => s.heard.push(match move s.stream.hear(mut w, .Piece) { .Start(r) => "start ${r.status} ${r.header("a") ?? "-"}", .Text(t) => t.clone(), .End => "end", .Broken(e) => "$e" })
+        .Stop => w.cancel(s.stream.id)
+    }
+}
+
+test "an answer comes piece by piece, and no letter is torn" {
+    provide { std.sys.Host } {
+        let app = App.new<Flowed, Flow>(Flowed { }, test_fonts()?, 100.0, 100.0)
+        app.send(.Ask, flow)
+        let .Some(o) = app.next_order() else { assert false; return }
+        assert o.job == .Stream && o.ms == 5000 && o.name == "https://a.b" && o.head == "POST\nX: y" && o.body == [1]
+        assert app.answer(o.id, .Ok(Reply { status: 200, headers: [Header { name: "A", value: "b" }] }), flow)
+        let bytes = std.bytes.of_str("Käse 🧀!")
+        for b in bytes { assert app.answer(o.id, .Ok(Reply { status: 100, body: [b] }), flow) }
+        assert app.answer(o.id, .Ok(Reply { }), flow)
+        assert !app.answer(o.id, .Ok(Reply { }), flow)
+        assert app.state.heard[0] == "start 200 b" && app.state.heard[app.state.heard.len() - 1] == "end"
+        let all = ""
+        for t in app.state.heard[1..app.state.heard.len() - 1] { all.push(t) }
+        assert all == "Käse 🧀!"
+    }
+}
+
+test "a broken answer says so, and a stopped one is quiet" {
+    provide { std.sys.Host } {
+        let app = App.new<Flowed, Flow>(Flowed { }, test_fonts()?, 100.0, 100.0)
+        app.send(.Ask, flow)
+        let .Some(o) = app.next_order() else { assert false; return }
+        let _ = app.answer(o.id, .Ok(Reply { status: 429 }), flow)
+        let _ = app.answer(o.id, .Err(.Offline), flow)
+        assert app.state.heard == ["start 429 -", "Trouble.Offline"]
+        app.send(.Ask, flow)
+        let .Some(o) = app.next_order() else { assert false; return }
+        let _ = app.answer(o.id, .Ok(Reply { }), flow)
+        app.send(.Stop, flow)
+        assert app.next_order() is .Some(c) && c.job == .Cancel && c.id == o.id
+        assert !app.answer(o.id, .Ok(Reply { status: 100 }), flow)
+    }
+}
+
+test "events are found, however the pieces fall" {
+    let text = ": hello\r\n\r\nevent: delta\r\ndata: {\"a\": 1}\r\n\r\ndata:one\ndata: two\n\nid: 7\ndata\n\nevent: x\ndatabase: no\n\ndata: open"
+    for size in [1u64, 3, 7, 1000] {
+        let e = Events { }
+        let all: Vec<ServerEvent> = []
+        let at: u64 = 0
+        while at < text.len() {
+            let to = std.num.min(at + size, text.len())
+            for one in move e.take(text[at..to]) { all.push(move one) }
+            at = to
+        }
+        assert all == [ServerEvent { name: "delta", data: "{\"a\": 1}" }, ServerEvent { data: "one\ntwo" }, ServerEvent { }]
+        assert e.take("\n\n") == [ServerEvent { data: "open" }]
+    }
+}

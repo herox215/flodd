@@ -54,10 +54,16 @@ priv fn rich_box<Msg>(mut ui: Ui<Msg>, rich: Rich, font: TextStyle, style: Style
 
 /// The same with what stands for each part.
 @inline(never)
-priv fn Rich.saying(r: Rich, t: Tree) -> Rich {
+fn Rich.saying(r: Rich, t: Tree) -> Rich {
     let out = Rich { urls: r.urls.clone() }
     for i in 0..r.spans.len() { out.put(t.saying(r.link_text(i)), r.spans[i]) }
     out
+}
+
+/// The web address of the part `i`, empty without one.
+fn Rich.address_of(r: Rich, i: u64) -> str {
+    for u in r.urls { if u.0 == i { return u.1.clone() } }
+    ""
 }
 
 priv fn Rich.link_text(r: Rich, i: u64) -> str { r.text[if i == 0 { 0 } else { r.spans[i - 1].to }..r.spans[i].to].clone() }
@@ -67,7 +73,7 @@ priv fn Rich.link_text(r: Rich, i: u64) -> str { r.text[if i == 0 { 0 } else { r
 @derive(Copy, Eq)
 struct LinkSpot { span: u64, row: u64, x: f32, y: f32, w: f32, h: f32, line: f32 }
 
-priv fn rich_text<Msg>(mut ui: Ui<Msg>, rich: Rich, font: TextStyle, w: Dim) -> u32 {
+fn rich_text<Msg>(mut ui: Ui<Msg>, rich: Rich, font: TextStyle, w: Dim) -> u32 {
     // No plain text gets this node, which would keep the spans.
     ui.key(key_of("rich"))
     let n = touch(mut ui, .Text)
@@ -91,7 +97,7 @@ priv fn same_spans(a: [Span], b: [Span]) -> bool {
 }
 
 /// Something to tap over spot number `k` of the text `n`.
-priv fn link_area<Msg>(mut ui: Ui<Msg>, n: u32, k: u64, rich: Rich, i: u64, first: bool, move msg: Msg) {
+fn link_area<Msg>(mut ui: Ui<Msg>, n: u32, k: u64, rich: Rich, i: u64, first: bool, move msg: Msg) {
     let s = ui.tree.nodes[n.to_u64()].spots[k]
     let x = s.x + line_start(ui.tree.nodes[n.to_u64()], s.row)
     if ui.turned { x = ui.tree.nodes[n.to_u64()].size.w - x - s.w }

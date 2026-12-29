@@ -7,10 +7,10 @@ const PARTS: flodd.Parts = flodd.Parts { texts: true, icons: true, translate: tr
 
 struct Handle { host: flodd.embed.Host<State, Msg> }
 
-/// Opens the app and answers a handle, or 0 when a font cannot be read.
+/// Opens the app and answers a handle, or 0 when the fonts cannot be read.
 @export("fl_open")
-pub fn fl_open(w: f32, h: f32, scale: f32, regular: [u8], bold: [u8]) -> u64 {
-    match move try flodd.embed.Host.open<State, Msg>(State { }, w, h, scale, regular, bold) {
+pub fn fl_open(w: f32, h: f32, scale: f32, fonts: [u8]) -> u64 {
+    match move try flodd.embed.Host.open<State, Msg>(State { }, w, h, scale, fonts) {
         .Ok(opened) => {
             let host = opened
             host.app.ui.labels = flodd.Labels { cut: "Ausschneiden", copy: "Kopieren", paste: "Einfügen", all: "Alles", back: "Zurück" }
@@ -116,6 +116,14 @@ pub fn fl_semantics(raw: u64, mut words: [u32], mut text: [u8], mut info: [u32])
 @export("fl_action")
 pub fn fl_action(raw: u64, id: u64, kind: u32, value: f32) -> u32 {
     std.hot.try_with_box_mut<Handle, u32>(raw) { h => h.host.act(id, kind, value, view, on, PARTS) } ?? 0
+}
+
+/// Rows of the last frame as pixels, see `flodd.embed.Host.rows`.
+@export("fl_rows")
+pub fn fl_rows(raw: u64, top: u32, mut px: [u32]) {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return }
+    h.host.rows(top, mut px, PARTS)
+    let _ = std.hot.try_box_put(raw, move h)
 }
 
 /// The last frame as boxes for a GPU, see `flodd.embed.Host.boxes`; `fresh` is 1 for a new atlas.

@@ -1,0 +1,17 @@
+namespace flodd
+
+test "the lines of a chart are at round numbers" {
+    assert chart_scale(0.0, 87.0, 5.0) == (0.0, 100.0, 20.0)
+    assert chart_scale(0.0, 1000.0, 4.0) == (0.0, 1000.0, 500.0)
+    assert chart_scale(-3.0, 4.0, 4.0) == (-4.0, 4.0, 2.0)
+    // All numbers alike.
+    let (low, high, _) = chart_scale(5.0, 5.0, 4.0)
+    assert low <= 5.0 && high >= 5.9
+}
+
+test "numbers of a chart are short, and a screen reader hears all of them" {
+    assert short_number(12.0) == "12" && short_number(0.5) == "0.5" && short_number(-1.25) == "-1.25" && short_number(-0.001) == "0"
+    let c = Chart { names: ["Mon", "Tue"], unit: " km", series: [Series { name: "Run", values: [3.5, 4.0] }, Series { name: "Walk", values: [1.0] }] }
+    assert c.words() == "Run: Mon 3.5 km, Tue 4 km. Walk: Mon 1 km"
+    assert Chart { kind: .Stacked, ..c }.ends() == (0.0, 4.5)
+}

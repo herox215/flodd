@@ -135,8 +135,7 @@ static void draw_boxes(uint32_t from, uint32_t to) {
 }
 
 // Performs the steps on texture unit 1 and draws in between.
-static bool draw_steps(FloddGl *gl, uint64_t app) {
-    uint32_t drawn = 0;
+static bool draw_steps(FloddGl *gl, uint64_t app, uint32_t drawn) {
     bool ok = true;
     glActiveTexture(GL_TEXTURE1);
     for (uint32_t i = 0; ok && i < gl->batch.step_count; i++) {
@@ -156,15 +155,38 @@ static bool draw_steps(FloddGl *gl, uint64_t app) {
     return ok;
 }
 
-bool flodd_gl_draw(FloddGl *gl, uint64_t app, int32_t width, int32_t height) {
+bool flodd_gl_draw(FloddGl *gl, uint64_t app, int32_t width, int32_t height, const int32_t part[4]) {
     if (!flodd_batch_fetch(&gl->batch, app)) return false;
     upload_atlas(gl);
     glViewport(0, 0, width, height);
     glUniform2f(gl->view, (float)width, (float)height);
+    if (part) {
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(part[0], height - part[1] - part[3], part[2], part[3]);
+    }
+    float c[3];
+    bool page = flodd_batch_page(&gl->batch, width, height, c);
+    if (page) glClearColor(c[0], c[1], c[2], 1);
     glClear(GL_COLOR_BUFFER_BIT);
+    if (page) glClearColor(1, 1, 1, 1);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)gl->batch.count * FLODD_BOX, gl->batch.boxes, GL_STREAM_DRAW);
-    if (!draw_steps(gl, app)) return false;
-    return glGetError() == GL_NO_ERROR;
+    bool ok = draw_steps(gl, app, page);
+    if (part) glDisable(GL_SCISSOR_TEST);
+    return ok && glGetError() == GL_NO_ERROR;
+}
+
+void flodd_gl_ring(const int32_t b[4], int32_t line, int32_t height) {
+    glEnable(GL_SCISSOR_TEST);
+    glClearColor(0.10f, 0.45f, 0.91f, 1);
+    const int32_t sides[4][4] = {{b[0], b[1], b[2], b[1] + line}, {b[0], b[3] - line, b[2], b[3]}, {b[0], b[1], b[0] + line, b[3]}, {b[2] - line, b[1], b[2], b[3]}};
+    for (int i = 0; i < 4; i++) {
+        const int32_t *s = sides[i];
+        if (s[2] <= s[0] || s[3] <= s[1]) continue;
+        glScissor(s[0], height - s[3], s[2] - s[0], s[3] - s[1]);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+    glClearColor(1, 1, 1, 1);
+    glDisable(GL_SCISSOR_TEST);
 }
 
 bool flodd_gl_load(FloddGl *gl, uint32_t order, const uint32_t *pixels, uint32_t w, uint32_t h, void (*release)(void *owner), void *owner) {

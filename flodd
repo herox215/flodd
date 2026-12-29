@@ -11,7 +11,7 @@ tool=$FLODD_HOME/out/flodd
 if [ ! -x "$tool" ] || [ -n "$(find "$FLODD_HOME/packages/command" "$FLODD_HOME/workspace.blood" -newer "$tool")" ]; then
   command -v blood >/dev/null || { echo "flodd: needs Blood, https://blood-lang.org" >&2; exit 1; }
   mkdir -p "$FLODD_HOME/out"
-  (cd "$FLODD_HOME" && blood build command.main -o "$tool" >&2)
+  (cd "$FLODD_HOME" && blood pkg fetch >/dev/null && blood build command.main -o "$tool" >&2)
   touch "$tool"
 fi
 exec "$tool" "$@"

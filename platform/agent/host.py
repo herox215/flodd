@@ -10,7 +10,9 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zlib
 
@@ -22,21 +24,27 @@ import overlay  # noqa: E402
 from database import Database  # noqa: E402
 
 # The numbers of packages/flodd/embed.blood, embed_work.blood and reader.blood.
-DOWN, UP, WHEEL, KEY, RESIZE = 1, 3, 5, 6, 7
+DOWN, UP, WHEEL, KEY, RESIZE, AROUND = 1, 3, 5, 6, 7, 13
 KEYS = ("Backspace Delete Left Right Home End Enter Escape Back SelectAll Copy Cut Paste WordLeft WordRight "
         "Up Down Top Bottom Undo Redo").split()
 USED, COPY, PASTE = 1, 2, 4
+# A tenth of a second of a microphone that hears nothing.
+SILENCE = b"RIFF" + struct.pack("<I", 836) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 8000, 1, 8) + b"data" + struct.pack("<I", 800) + b"\x80" * 800
 # When an app starts here, a Wednesday.
 START = datetime.datetime(2026, 1, 7, 9, 0)
 ANIMATING, AGAIN = 2, 64
 FETCH, TIMER, LOAD, SAVE, REMOVE, FORGET, DECODE = range(1, 8)
-OPEN, ADDRESS, VISIT, TEXTS, SHARE, FILE, PHOTO, NOTE, QUERY, CHANGE, PLACE, SCAN, NOW = range(10, 23)
-DONE, OFFLINE, MISSING, REFUSED = 0, 1, 3, 5
+OPEN, ADDRESS, VISIT, TEXTS, SHARE, FILE, PHOTO, NOTE, QUERY, CHANGE, PLACE, SCAN, NOW, \
+    PICK, CLIP, BUZZ, AWAKE, SOUND, SOCKET, TELL, SHORTCUTS, RETURNED, ONLINE, VIEWS, \
+    SECRET, PROVE, ENTER, RECORD, RECORDED, STREAM, TALK, FULL = range(10, 42)
+DONE, OFFLINE, MISSING, REFUSED, PIECE = 0, 1, 3, 5, 100
 TAP, SET, SCROLL, SHOW, FOCUS, HOLD = range(1, 7)
 ROLES = ("auto hidden text heading status button checkbox switch choice slider progress field image group scroll list "
          "row dialog link").split()
 ON, TAPS, FOCUSED, AWAY, LINES, HOLDS = 1, 2, 4, 8, 16, 32
 NIL = 0xffffffff
+# What `fl_dev_seen` answers instead of the screen, see packages/flodd/drive.blood.
+STATE, BOXES, STATS = 0x80000006, 0x80000007, 0x80000008
 CONTROLS = {"button", "checkbox", "switch", "choice", "slider", "field", "link"}
 
 FRAME = 16.0  # milliseconds
@@ -70,9 +78,11 @@ def blood(*command, cwd=ROOT):
     return said
 
 
-def change(large):
+def change(large, numbered=False):
     """What differs in the copy of the sources that is built here."""
     def apply(app, files):
+        if numbered:
+            overlay.number_blocks(app, files)
         # With every part, so that a missing one does not look like a crash. `check` compares them.
         embed = overlay.package(app) / "embed.blood"
         files[embed] = files[embed].replace(b", ..flodd.Parts.none() }", b" }")
@@ -90,16 +100,22 @@ def build(app, large=False):
     name = app + ("-large" if large else "")
     folder = OUT / name
     library = OUT / f"{name}.so"
-    overlay.lay(app, folder, [ROOT / "platform" / "dev" / "embed_dev.blood"], change(large))
     # A new file each time: a process may still have the old one.
     fresh = OUT / f"{name}.{os.getpid()}.so"
-    try:
-        blood("build", app, "--dev", "--emit", "cdylib", "-o", str(fresh), cwd=folder)
+    # First with the lines that made each box. What the compiler says is about the sources as they are.
+    for numbered in (True, False):
+        overlay.lay(app, folder, [ROOT / "platform" / "dev" / "embed_dev.blood"], change(large, numbered))
+        try:
+            blood("build", app, "--dev", "--emit", "cdylib", "-o", str(fresh), cwd=folder)
+        except Problem as p:
+            if numbered:
+                continue
+            # The copy has the same lines as the sources.
+            import hints  # needs this file
+
+            raise Problem(hints.add(app, str(p).replace(f"{folder}/", ""))) from None
         fresh.replace(library)
-    except Problem as p:
-        # The copy has the same lines as the sources.
-        raise Problem(str(p).replace(f"{folder}/", "")) from None
-    return library
+        return library
 
 
 def sources(app):
@@ -110,6 +126,16 @@ def pictures(app):
     """The files of assets/ that the app names, as the Android build packs them."""
     text = "".join(p.read_text() for p in sources(app))
     return [p for p in sorted((ROOT / "assets").iterdir()) if p.suffix in (".png", ".jpg", ".webp", ".gif") and p.name in text]
+
+
+PAGE = 12000.0  # the highest page in a picture
+
+
+def png(wide, high, pixels):
+    line = wide * 4
+    rows = b"".join(b"\0" + pixels[y * line:(y + 1) * line] for y in range(high))
+    chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", wide, high, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b"")
 
 
 def data(raw):
@@ -129,7 +155,9 @@ def items_of(entries, count, text):
 class App:
     """One run of an app. `replies` are pairs of a part of a URL and the body to answer with."""
 
-    decoder = None
+    decoder = judge = None  # `judge` answers what is wrong on a screen, see boxes.warnings
+    seen_at = {}  # what it said of each width of `pages`
+    counts, cost, before = False, None, (0, 0, 0)
 
     def __init__(self, app, library, w=390.0, h=720.0, address="", store=None, databases=None, net=False, replies=()):
         self.app, self.library, self.w, self.h, self.address = app, library, w, h, address
@@ -138,12 +166,16 @@ class App:
         self.net, self.replies = net, replies
         self.now, self.clip, self.title, self.place = 0.0, "", "", address
         self.timers, self.told, self.pictures = {}, [], []
+        self.began = None  # when the last step started its first timer, for `wait`
+        self.secrets, self.takes = {}, set() # by name, and the recordings that run
         self.visit = None
+        self.lines, self.shortcuts, self.returned = [], (0, []), 0
+        self.around = {"dark": False, "still": False, "text": 1.0, "language": ""}
         self.lib = ctypes.CDLL(str(library))
         self.lib.blood_last_trap_msg.restype = ctypes.c_char_p
-        fonts = [(ROOT / "assets" / f"WorkSans-{n}.ttf").read_bytes() for n in ("Regular", "Bold")]
+        fonts = (ROOT / "assets" / "WorkSans.fonts").read_bytes()
         self.handle = 0
-        self.handle = self.call("fl_open", w, h, 1.0, *data(fonts[0]), *data(fonts[1]), answer=ctypes.c_uint64)
+        self.handle = self.call("fl_open", w, h, 1.0, *data(fonts), answer=ctypes.c_uint64)
         if not self.handle:
             raise Problem(f"{app} does not open")
         for p in pictures(app):
@@ -182,13 +214,33 @@ class App:
             self.clip = self.read("fl_copied").decode()
         if bits & PASTE:
             self.type(self.clip)
+        self.count()
         return bits & USED
 
     def act(self, id, kind, value=0.0):
-        return self.do("fl_action", ctypes.c_uint64(id), kind, float(value)) & USED
+        used = self.do("fl_action", ctypes.c_uint64(id), kind, float(value)) & USED
+        self.count()
+        return used
+
+    def look_around(self, words):
+        """Tells the app about its system, in words such as `dark`, `still`, `text 1.3` and `de-AT`. The others keep."""
+        words = iter(words)
+        for word in words:
+            if word in ("dark", "light", "still", "moves"):
+                self.around["dark" if word in ("dark", "light") else "still"] = word in ("dark", "still")
+            elif word == "text":
+                self.around["text"] = float(next(words))
+            elif re.fullmatch("[a-z]{2}(-[A-Z]{2})?", word):
+                self.around["language"] = word
+            else:
+                raise ValueError(word)
+        letters = [ord(letter) & 31 for letter in self.around["language"].replace("-", "").ljust(4, "@")]
+        language = letters[0] << 15 | letters[1] << 10 | letters[2] << 5 | letters[3]
+        self.event(AROUND, -1, self.around["text"], language, id=self.around["dark"] * 4 | self.around["still"] * 8)
 
     def type(self, text):
         self.do("fl_text", *data(text.encode()))
+        self.count()
 
     def resize(self, w, h):
         self.w, self.h = w, h
@@ -206,12 +258,44 @@ class App:
         order, self.visit = self.visit, None
         self.answer(order, DONE, body=address.encode())
 
+    def hear(self, text):
+        """The server says something over the line that was opened last."""
+        if not self.lines:
+            raise Problem("the app has no open line, see Work.connect")
+        self.answer(self.lines[-1], 200, body=text.encode())
+
+    def press(self, name):
+        """A key, or a shortcut that the app listens for."""
+        id, wanted = self.shortcuts
+        if name in wanted:
+            self.shortcuts = 0, []
+            return self.answer(id, DONE, body=name.encode())
+        names = {k.lower(): n for n, k in enumerate(KEYS)}
+        if name.lower() not in names:
+            raise Problem(f'no key "{name}", there are {", ".join([*KEYS, *wanted])}')
+        self.event(KEY, names[name.lower()])
+
     # Time
 
     def frame(self, pixels=None):
         damage = (ctypes.c_int32 * 4)()
         size = len(pixels) if pixels else 0
-        return self.do("fl_frame", ctypes.c_double(self.now), pixels, ctypes.c_size_t(size), damage, ctypes.c_size_t(4))
+        start = time.perf_counter()
+        bits = self.do("fl_frame", ctypes.c_double(self.now), pixels, ctypes.c_size_t(size), damage, ctypes.c_size_t(4))
+        if self.counts:
+            took = (time.perf_counter() - start) * 1000
+            self.before = 0, 0, 0
+            self.count()
+            self.cost[0], self.cost[4] = self.cost[0] + 1, max(self.cost[4], took)
+        return bits
+
+    def count(self):
+        """Adds what the app did since the last look to `cost`. Input can build a screen too, and each frame begins to count anew."""
+        if self.counts:
+            now = struct.unpack("<3I", self.read("fl_dev_seen", STATS)[:12])
+            for i, (new, old) in enumerate(zip(now, self.before)):
+                self.cost[i + 1] += new - old
+            self.before = now
 
     def settle(self, least=0.0):
         """Goes on until nothing moves, and at least `least` milliseconds."""
@@ -258,10 +342,12 @@ class App:
             parts.append(raw[at + 4:at + 4 + size])
             at += 4 + size
         name, head, body = parts[0].decode(), parts[1].decode(), parts[2]
-        if kind == FETCH:
-            self.fetch(id, ms, name, head, body)
+        if kind in (FETCH, STREAM):
+            self.fetch(id, ms, name, head, body, kind == STREAM)
         elif kind == TIMER:
             self.timers[id] = (self.now + ms, ms)
+            if self.began is None:
+                self.began = self.now
         elif kind == LOAD:
             self.answer(id, DONE if name in self.store else MISSING, body=self.store.get(name, b""))
         elif kind == SAVE:
@@ -272,6 +358,10 @@ class App:
             self.answer(id, DONE)
         elif kind == FORGET:
             self.timers.pop(id, None)
+            self.takes.discard(id)
+            if id in self.lines:
+                self.lines.remove(id)
+                self.told.append("closed the line")
         elif kind == DECODE:
             self.pictures.append((id, ms, *struct.unpack("<2I", body)))
         elif kind == OPEN:
@@ -291,17 +381,85 @@ class App:
         elif kind == NOW:
             t = START + datetime.timedelta(milliseconds=self.now)
             self.answer(id, DONE, body=f"{t.year} {t.month} {t.day} {t.hour} {t.minute}".encode())
-        elif kind in (SHARE, FILE, PHOTO, NOTE, PLACE, SCAN):
-            what = {SHARE: "share", FILE: "share a file", PHOTO: "take a photo", NOTE: "notify", PLACE: "tell the place", SCAN: "scan a code"}[kind]
+        elif kind == CLIP:
+            self.clip = body.decode()
+            self.told.append(f'copied "{self.clip}"')
+        elif kind == BUZZ:
+            self.told.append("trembled")
+        elif kind == AWAKE:
+            self.told.append("keeps the screen on" if ms else "lets the screen go dark")
+        elif kind == FULL:
+            self.told.append("takes the whole screen" + (" on its side" if ms & 2 else "") if ms else "gives the whole screen back")
+        elif kind == SOUND:
+            # Nobody hears it, so it is over at once, but for one that goes on until it is stopped.
+            self.told.append(f"played {name or f'{len(body)} bytes'}")
+            if not head.endswith("1"):
+                self.answer(id, DONE)
+        elif kind == SOCKET:
+            self.told.append(f"called {name}; `hear TEXT` lets the server say something")
+            self.lines.append(id)
+            self.answer(id, 101)
+        elif kind == TELL:
+            self.told.append(f"said {len(body)} bytes" if head else f'said "{body.decode()}"')
+        elif kind == SHORTCUTS:
+            self.shortcuts = id, body.decode().split()
+        elif kind == RETURNED:
+            self.returned = id
+        elif kind == VIEWS:
+            for line in body.decode().splitlines():
+                numbers, url, _ = line.split("\t")
+                flags = int(numbers.split()[1])
+                said = f"shows {'the web page' if flags & 1 else 'the video'} {url}, which is an empty place in a picture of this host"
+                if said not in self.told:
+                    self.told.append(said)
+        elif kind == TALK:
+            if ms:
+                self.told.append(f'said "{body.decode()}" to the web page {name}')
+        elif kind == SECRET:
+            if ms == 0:
+                self.answer(id, DONE if name in self.secrets else MISSING, body=self.secrets.get(name, b""))
+            else:
+                self.told.append(f"kept the secret {name}" if ms == 1 else f"forgot the secret {name}")
+                if ms == 1:
+                    self.secrets[name] = body
+                else:
+                    self.secrets.pop(name, None)
+                self.answer(id, DONE)
+        elif kind == PROVE:
+            self.told.append(f'asked the person to prove who they are: "{name}", and they did')
+            self.answer(id, DONE)
+        elif kind == ENTER:
+            back, state = "app:/signed-in", "state"
+            address = name.replace("{back}", urllib.parse.quote(back, "")).replace("{state}", state).replace("{challenge}", "challenge")
+            self.told.append(f"opened {address} to sign in, and came back with the code `code`")
+            self.answer(id, DONE, f"Back: {back}\nVerifier: verifier".encode(), f"{back}?code=code&state={state}".encode())
+        elif kind == RECORD:
+            self.takes.add(id)
+        elif kind == RECORDED:
+            if ms in self.takes:
+                self.takes.remove(ms)
+                self.told.append("recorded nothing but silence")
+                self.answer(ms, DONE, b"Type: audio/wav", SILENCE)
+        elif kind == ONLINE:
+            self.answer(id, DONE)
+        elif kind in (SHARE, FILE, PHOTO, NOTE, PLACE, SCAN, PICK):
+            what = {PICK: "choose a file", SHARE: "share", FILE: "share a file", PHOTO: "take a photo", NOTE: "notify", PLACE: "tell the place", SCAN: "scan a code"}[kind]
             self.told.append(f"asked to {what}: refused, this host has no device")
             self.answer(id, REFUSED)
 
-    def fetch(self, id, ms, url, head, body):
+    def fetch(self, id, ms, url, head, body, pieces=False):
+        def give(code, heads, got):
+            """Nothing takes time here, so an answer in pieces has only one."""
+            self.answer(id, code, heads, b"" if pieces else got)
+            if pieces and got:
+                self.answer(id, PIECE, body=got)
+            if pieces:
+                self.answer(id, DONE)
         method, *lines = head.split("\n")
         for part, reply in self.replies:
             if part in url:
                 self.told.append(f"{method} {url}: 200 from --reply")
-                return self.answer(id, 200, body=reply)
+                return give(200, b"", reply)
         if not self.net or not url.startswith(("http://", "https://")):
             self.told.append(f"{method} {url}: offline, use --net or --reply")
             return self.answer(id, OFFLINE)
@@ -315,7 +473,7 @@ class App:
             self.told.append(f"{method} {url}: {e}")
             return self.answer(id, OFFLINE)
         self.told.append(f"{method} {url}: {code}, {len(got)} bytes")
-        self.answer(id, code, "\n".join(f"{k}: {v}" for k, v in heads.items()).encode(), got)
+        give(code, "\n".join(f"{k}: {v}" for k, v in heads.items()).encode(), got)
 
     # Output
 
@@ -337,6 +495,14 @@ class App:
     def overflows(self):
         return self.read("fl_dev_overflows").decode()
 
+    def boxes(self):
+        """What packages/flodd/inspect.blood says of each box, as JSON."""
+        return self.read("fl_dev_seen", BOXES)
+
+    def state(self):
+        """The bytes of the app's state, see state.py."""
+        return self.read("fl_dev_seen", STATE)
+
     def twins(self):
         return self.do("fl_dev_twins")
 
@@ -344,26 +510,18 @@ class App:
         """The app from the start, with what it saved."""
         self.close()
         new = App(self.app, self.library, self.w, self.h, store=self.store, databases=self.databases, net=self.net, replies=self.replies)
-        new.told = self.told
+        new.told, new.counts, new.cost = self.told, self.counts, self.cost
+        new.around = self.around
+        new.look_around([])
         return new
-
-    def warnings(self):
-        """What is wrong on this screen, as (kind, key, name, sentence). The key stays when the same thing is wrong again."""
-        found = [("wide" if " px too wide" in line else "tall", *[re.match(r'"(.*)" is ', line, re.S)[1]] * 2, line) for line in self.overflows().split("\n") if line]
-        before, nameless = "", 0
-        for i in self.items():
-            if i.role in CONTROLS and not i.name:
-                where = f' after "{before}"' if before else ""
-                nameless += 1
-                found.append(("unnamed", f"{i.role} {nameless}", before, f"{i.role}{where} at {i.x:.0f},{i.y:.0f} has no name"))
-            before = i.name or before
-        if self.twins():
-            found.append(("keys", "", "", "two items of one list have the same key"))
-        return found
 
     def picture(self):
         """The screen as a PNG."""
-        w, h, scale = self.w, self.h, 2
+        return png(*self.pixels(2.0))
+
+    def pixels(self, scale):
+        """Width, height and pixels of the screen, with so many of them for each of the app's."""
+        w, h = self.w, self.h
         self.event(RESIZE, w, h, float(scale))
         size = self.do("fl_size", answer=ctypes.c_uint64)
         wide, high = size >> 32, size & NIL
@@ -377,10 +535,33 @@ class App:
                 self.decode(*self.pictures.pop(0))
                 self.work()
         self.event(RESIZE, w, h, 1.0)
-        raw, line = bytes(pixels), wide * 4
-        rows = b"".join(b"\0" + raw[y * line:(y + 1) * line] for y in range(high))
-        chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
-        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", wide, high, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b"")
+        return wide, high, bytes(pixels)
+
+    def pages(self, widths):
+        """The whole page in windows of these widths, each as high as all of its content, side by side as a PNG."""
+        w, h, shots = self.w, self.h, []
+        self.seen_at = {}
+        for width in widths:
+            self.resize(width, h)
+            self.settle()
+            # What scrolls gets the room for all of it, which can take more than once.
+            for _ in range(4):
+                more = max((i.reach for i in self.items() if i.role == "scroll" and i.parent == NIL or i.role in ("scroll", "list")), default=0.0)
+                if more <= 0 or self.h + more > PAGE:
+                    break
+                self.resize(width, self.h + more)
+                self.settle()
+            shots.append(self.pixels(1.0))
+            self.seen_at[width] = self.judge(self) if self.judge else []
+        self.resize(w, h)
+        self.settle()
+        gap = 24
+        high, total = max(s[1] for s in shots), sum(s[0] for s in shots) + gap * (len(shots) - 1)
+        rows = []
+        for y in range(high):
+            parts = [s[2][y * s[0] * 4:(y + 1) * s[0] * 4] if y < s[1] else b"\x80\x80\x80\xff" * s[0] for s in shots]
+            rows.append((b"\x80\x80\x80\xff" * gap).join(parts))
+        return png(total, high, b"".join(rows))
 
     def decode(self, id, level, w, h):
         if App.decoder is None:

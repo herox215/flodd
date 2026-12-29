@@ -1,0 +1,121 @@
+/// What a finger draws and carries, and shapes with shadows.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep) enum TouchMsg { Page(u64), Draw(flodd.Finger), Clear, Card(u64), Lift(flodd.Drag), Drop(u64, u64), Hold, Tap }
+
+@derive(flodd.Keep)
+struct Touch {
+    page: u64 = 0
+    /// The lines of the drawing, one after the other, and where each begins.
+    points: Vec<(f32, f32)> = []
+    starts: Vec<u64> = []
+    drag: flodd.Drag = flodd.Drag { }
+    cards: [u64; 7] = [0, 0, 0, 1, 1, 2, 2]
+    held: u64 = 0
+    tapped: u64 = 0
+}
+
+priv const CARDS: [str; 7] = ["Sketch the logo", "Write the invitation", "Ask Jonas about the van", "Book the hall", "Print the menus", "Choose the songs", "Order the flowers"]
+priv const COLUMNS: [str; 3] = ["To do", "Doing", "Done"]
+
+fn Touch.on(mut t: Touch, m: TouchMsg) {
+    match m {
+        .Page(i) => t.page = i
+        .Draw(f) => {
+            if f.phase is .Down { t.starts.push(t.points.len()) }
+            if f.phase is .Down | .Move { t.points.push((f.x, f.y)) }
+        }
+        .Clear => { t.points.clear(); t.starts.clear() }
+        .Card(i) => t.cards[i] = (t.cards[i] + 1) % 3
+        .Lift(d) => t.drag = d
+        .Drop(i, c) => t.cards[i] = c
+        .Hold => t.held += 1
+        .Tap => t.tapped += 1
+    }
+}
+
+fn touch(t: Touch, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+        full("Drawing and dragging", th, mut ui) { mut ui =>
+            ui.stack(flodd.Style { w: .Fill, pad: flodd.Insets.xy(16.0, 0.0) }) { mut ui => ui.tabs(["Draw", "Board", "Shapes"], t.page, th) { i => Msg.Touch(.Page(i)) } }
+            ui.key(t.page)
+            ui.column(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { b: ui.insets.b } }) { mut ui => match t.page { 0 => sheet(t, th, mut ui), 1 => board(t, th, mut ui), _ => shapes(t, th, mut ui) } }
+        }
+        ui.carried(t.drag) { mut ui, i => card(i, 9.0, th, mut ui) }
+    }
+}
+
+priv fn sheet(t: Touch, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.column(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets.all(16.0), gap: 12.0 }) { mut ui =>
+        ui.raised(3.0, flodd.Style { w: .Fill, h: .Fill, bg: th.surface, radius: 16.0 }) { mut ui =>
+            ui.label("Sheet to draw on")
+            ui.touch(flodd.Style { w: .Fill, h: .Fill }, { f => Msg.Touch(.Draw(f)) }) { mut ui =>
+                ui.draw(1000.0, 1000.0) { mut d =>
+                    for i in 0..t.starts.len() {
+                        let to = if i + 1 < t.starts.len() { t.starts[i + 1] } else { t.points.len() }
+                        d.line(t.points[t.starts[i]..to], 5.0, th.accent)
+                    }
+                }
+            }
+        }
+        ui.tonal_button("Clear", th, .Touch(.Clear))
+    }
+}
+
+priv fn board(t: Touch, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let small = flodd.TextStyle { size: th.text_size * 0.9, color: th.text }
+    let least = th.text_size * 7.0
+    let third = (ui.window().w - 40.0) / 3.0
+    let wide = if third >= least { third } else { std.f32.min(least * 1.4, ui.window().w * 0.8) }
+    ui.text_box("Hold a card, then carry it to another column.", th.note(), flodd.Style { pad: flodd.Insets { l: 16.0, t: 12.0, r: 16.0 } })
+    ui.side_scroll(flodd.Style { w: .Fill, h: .Fill, gap: 8.0, pad: flodd.Insets.all(12.0) }) { mut ui =>
+        for c in 0..COLUMNS.len() {
+            ui.key(c)
+            ui.drop_zone(t.drag, flodd.Style { w: .Px(wide), h: .Fill, radius: 16.0, bg: th.line.dim(0.6), pad: flodd.Insets.all(8.0) }, { i => Msg.Touch(.Drop(i, c)) }) { mut ui, over =>
+                ui.column(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+                    ui.text(COLUMNS[c], flodd.TextStyle { bold: true, color: if over { th.accent } else { th.text }, ..small })
+                    for i in 0..CARDS.len() {
+                        if t.cards[i] != c { continue }
+                        ui.key(100 + i)
+                        ui.draggable(t.drag, i, flodd.Style { w: .Fill }, .Touch(.Card(i)), { d => Msg.Touch(.Lift(d)) }) { mut ui =>
+                            if t.drag.has(i) {
+                                ui.box(flodd.Style { w: .Fill, h: .Px(64.0), radius: 10.0, border: 1.0, border_color: th.accent })
+                            } else {
+                                card(i, 1.5, th, mut ui)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn card(i: u64, high: f32, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.raised(high, flodd.Style { w: .Fill, h: .Least(64.0), bg: th.surface, radius: 10.0, pad: flodd.Insets.all(10.0) }) { mut ui => ui.text(CARDS[i], flodd.TextStyle { size: th.text_size * 0.9, color: th.text }) }
+}
+
+priv fn shapes(t: Touch, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 14.0, pad: flodd.Insets.all(16.0) }) { mut ui =>
+        part("Hold a finger", "Tapped ${t.tapped}, held ${t.held}", th, mut ui) { mut ui =>
+            ui.holdable(flodd.Style { w: .Fill, h: .Least(64.0), main: .Center, cross: .Center, radius: 20.0, bg: th.page }, .Touch(.Tap), .Touch(.Hold)) { mut ui => ui.text("Tap or hold me", th.body()) }
+        }
+        part("Shadows", "", th, mut ui) { mut ui =>
+            ui.row(flodd.Style { w: .Fill, gap: 20.0, pad: flodd.Insets.xy(4.0, 12.0) }) { mut ui =>
+                for h in [2.0f32, 6.0, 12.0] { ui.raised(h, flodd.Style { grow: 1.0, h: .Px(70.0), bg: th.surface, radius: 14.0, main: .Center, cross: .Center }) { mut ui => ui.text("${h.to_u32()}", th.body()) } }
+            }
+        }
+        part("Colours that run into each other", "", th, mut ui) { mut ui =>
+            ui.shaded(flodd.Shade { to: flodd.Color.hex(0xffb347), across: true }, flodd.Style { w: .Fill, h: .Px(90.0), radius: 16.0, bg: flodd.Color.hex(0xc31432) }) { mut _ui => }
+        }
+        part("Free shapes", "", th, mut ui) { mut ui =>
+            ui.label("A wave, an area and a dot")
+            ui.draw(260.0, 120.0) { mut d =>
+                d.area([(0.0, 118.0), (50.0, 70.0), (110.0, 92.0), (180.0, 40.0), (260.0, 84.0), (260.0, 118.0)], th.accent, flodd.Fade.line(0.0, 40.0, 0.0, 118.0, th.surface))
+                d.stroke("M5 50 C45 -10 85 110 130 50 S215 -10 255 50", 4.0, th.text)
+                d.circle(130.0, 50.0, 9.0, th.accent)
+                d.text("Flodd", 6.0, 22.0, flodd.TextStyle { size: 14.0, color: th.text })
+            }
+        }
+    }
+}

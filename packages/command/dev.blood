@@ -27,9 +27,6 @@ fn dev(o: Options) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.s
     if o.given.get_cloned("port") is .Some(port) { words.push("--port"); words.push(port) }
     if o.given.get_cloned("device") is .Some(device) { words.push("--device"); words.push(device) }
     if is_person() { if where == "web" { words.push("--open") }; say("Every change that you save shows at once. Ctrl-C ends it.")? }
-    let c = std.sys.RawCommand.new(words.map { w => std.bytes.Bytes.from_vec(std.bytes.of_str(w)) })
-    c.cwd = stage(p, dir, false)?
-    // It runs until the person ends it, and speaks for itself.
-    let ended = std.sys.run_raw_inherit(c, std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: false })?
-    if ended is .Code { code } { code } else { 1 }
+    // It runs until the person ends it.
+    inherit(words, stage(p, dir, false)?)?
 }

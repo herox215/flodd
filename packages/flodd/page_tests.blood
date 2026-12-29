@@ -1,0 +1,35 @@
+namespace flodd
+
+@derive(Copy, Eq)
+priv enum PageMsg { Back }
+
+@derive(Copy)
+priv struct PageState { bar: bool }
+
+priv fn page_on(mut s: PageState, move _m: PageMsg, mut _w: Work<PageMsg>) { s.bar = false }
+
+priv fn page_view(s: PageState, mut ui: Ui<PageMsg>) {
+    let th = Theme.light()
+    ui.page("Title", if s.bar { .Some(PageMsg.Back) } else { .None }, th) { mut ui => ui.text("Words", th.body()) }
+}
+
+priv fn page_spot(app: App<PageState, PageMsg>, text: str) -> Rect {
+    let n = node_with(app.ui.tree, text)
+    if n == NIL { return Rect { } }
+    let (x, y) = app.ui.tree.origin(n)
+    let size = app.ui.tree.nodes[n.to_u64()].size
+    Rect { x, y, w: size.w, h: size.h }
+}
+
+test "a page keeps clear of the system bars and stays readable in a wide window" {
+    provide { std.sys.Host } {
+        let app = App.new<PageState, PageMsg>(PageState { bar: false }, test_fonts()?, 1000.0, 400.0)
+        app.ui.insets = Insets { t: 30.0 }
+        let _ = app.frame(0.0, page_view, page_on)
+        assert page_spot(app, "Title").y >= 50.0 && page_spot(app, "Title").x == 140.0
+        assert page_spot(app, "Words").x == 140.0 && page_spot(app, "Words").y > page_spot(app, "Title").y + 28.0
+        let narrow = App.new<PageState, PageMsg>(PageState { bar: true }, test_fonts()?, 300.0, 400.0)
+        let _ = narrow.frame(0.0, page_view, page_on)
+        assert page_spot(narrow, "Words").x == 20.0 && page_spot(narrow, "Words").y >= 64.0
+    }
+}

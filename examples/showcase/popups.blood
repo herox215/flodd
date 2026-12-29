@@ -1,0 +1,107 @@
+/// What comes over a page: dialogs, a sheet, a menu, a drawer, messages, and pickers for date and time.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep)
+enum PopupMsg { Dialog(bool), Sheet(bool), Menu(bool), Drawer(bool), Sort(u64), Archive, Undo, Quiet, AskDay(bool), Day(flodd.DateStep), AskTime(bool), Time(flodd.Time), Now }
+
+@derive(flodd.Keep)
+struct Popups {
+    dialog: bool = false
+    sheet: bool = false
+    menu: bool = false
+    drawer: bool = false
+    sort: u64 = 0
+    note: bool = false
+    wait: u32 = 0
+    archived: u64 = 0
+    asks_day: bool = false
+    dates: flodd.Dates = flodd.Dates { shown: flodd.Day { year: 2027, month: 1, day: 15 } }
+    asks_time: bool = false
+    time: flodd.Time = flodd.Time { hour: 9, minute: 30 }
+}
+
+priv const SORTS: [str; 3] = ["By name", "By date", "By size"]
+
+fn Popups.on(mut p: Popups, m: PopupMsg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Dialog(on) => p.dialog = on
+        .Sheet(on) => p.sheet = on
+        .Menu(on) => p.menu = on
+        .Drawer(on) => p.drawer = on
+        .Sort(i) => { p.sort = i; p.menu = false }
+        .Archive => {
+            p.menu = false
+            p.archived += 1
+            p.note = true
+            w.cancel(p.wait)
+            p.wait = w.after(4000.0, .Popups(.Quiet))
+        }
+        .Undo => { if p.archived > 0 { p.archived -= 1 }; p.note = false; w.cancel(p.wait) }
+        .Quiet => p.note = false
+        // The picker opens at the month that the phone says.
+        .AskDay(on) => { p.asks_day = on; if on && p.dates.picked is .None { let _ = w.now(.Popups(.Now)) } }
+        .Now => if w.reply() is .Ok(r) { if r.moment() is .Some(now) { p.dates.shown = now.day } }
+        .Day(step) => { p.dates.go(step); if step is .Pick(_) { p.asks_day = false } }
+        .AskTime(on) => p.asks_time = on
+        .Time(t) => p.time = t
+    }
+}
+
+fn popups(p: Popups, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.page("Dialogs and pickers", .Some(.Back), th) { mut ui =>
+        part("Over the page", "Back closes each of them.", th, mut ui) { mut ui =>
+            buttons([("Dialog", .Popups(.Dialog(true))), ("Sheet", .Popups(.Sheet(true))), ("Drawer", .Popups(.Drawer(true)))], th, mut ui)
+        }
+        part("Menu", "It opens beside its button.", th, mut ui) { mut ui =>
+            ui.row(flodd.Style { w: .Fill, cross: .Center }) { mut ui =>
+                ui.text_box(["Sorted by name", "Sorted by date", "Sorted by size"][p.sort], th.body(), flodd.Style { grow: 1.0 })
+                ui.label("Menu")
+                ui.icon_button(flodd.icons.MORE_VERT, th.text, .Popups(.Menu(true)))
+            }
+        }
+        part("Message with undo", "It goes away after four seconds.", th, mut ui) { mut ui =>
+            ui.text("Archived: ${p.archived}", th.body())
+            buttons([("Archive one", .Popups(.Archive))], th, mut ui)
+        }
+        part("Date and time", "Written as in your region, with 12 or 24 hours.", th, mut ui) { mut ui =>
+            let day = if p.dates.picked is .Some(d) { d.written(ui.region()) } else { "Choose a day" }
+            buttons([(day, .Popups(.AskDay(true))), (p.time.written(ui.region()), .Popups(.AskTime(true)))], th, mut ui)
+        }
+    }
+}
+
+/// They lie over all pages, so the whole app builds them after its screens.
+fn overlays(p: Popups, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.snackbar(p.note, "Archived", ui.insets.b, th) { mut ui => ui.snackbar_action("Undo", th, .Popups(.Undo)) }
+    ui.dialog(p.dialog, th, .Popups(.Dialog(false))) { mut ui =>
+        ui.heading("Delete the draft?", th.heading())
+        ui.text("It cannot be brought back. Nothing is really deleted here.", th.body())
+        ui.row(flodd.Style { w: .Fill, main: .End, gap: 8.0 }) { mut ui =>
+            ui.text_button("Keep", th, .Popups(.Dialog(false)))
+            ui.button("Delete", th, .Popups(.Dialog(false)))
+        }
+    }
+    ui.sheet(p.sheet, th, .Popups(.Sheet(false))) { mut ui =>
+        ui.heading("A sheet", th.heading())
+        ui.text("It comes from the lower edge. Tap beside it to close it.", th.body())
+        ui.button("Done", th, .Popups(.Sheet(false)))
+    }
+    ui.drawer(p.drawer, th, .Popups(.Drawer(false))) { mut ui =>
+        let stops = [flodd.Stop { icon: flodd.icons.HOME, label: "Home" }, flodd.Stop { icon: flodd.icons.MAIL, label: "Mail", count: 12 }, flodd.Stop { icon: flodd.icons.SETTINGS, label: "Settings" }]
+        ui.stops(stops, 0, th) { _ => Msg.Popups(.Drawer(false)) }
+    }
+    ui.menu(p.menu, th, .Popups(.Menu(false))) { mut ui =>
+        for i in 0..SORTS.len() { ui.menu_choice(SORTS[i], p.sort == i, th, .Popups(.Sort(i))) }
+        ui.divider(th)
+        ui.menu_item("Archive", .Some(flodd.icons.DOWNLOAD), th, .Popups(.Archive))
+    }
+    ui.dialog(p.asks_day, th, .Popups(.AskDay(false))) { mut ui => ui.date_picker(p.dates, flodd.DateWords.english(), th) { x => Msg.Popups(.Day(x)) } }
+    ui.dialog(p.asks_time, th, .Popups(.AskTime(false))) { mut ui =>
+        if flodd.twelve_hours(ui.region()) {
+            ui.time_picker_12(p.time, 5, "Hour", "Minute", th) { x => Msg.Popups(.Time(x)) }
+        } else {
+            ui.time_picker(p.time, 5, "Hour", "Minute", th) { x => Msg.Popups(.Time(x)) }
+        }
+        ui.row(flodd.Style { w: .Fill, main: .End }) { mut ui => ui.text_button("Done", th, .Popups(.AskTime(false))) }
+    }
+}

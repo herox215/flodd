@@ -58,6 +58,55 @@ pub const SCAN: u32 = 21
 /// with a space between.
 pub const NOW: u32 = 22
 
+/// Answer with a file that the person picks: its bytes, and as headers `Name` and `Type`. The name holds what fits, such as `.csv,application/pdf`.
+pub const PICK: u32 = 23
+/// Put the text of the body on the clipboard. This and the next two need no answer.
+pub const CLIP: u32 = 24
+/// Let the phone tremble: 0 a tick, 1 a push, 2 for something done, 3 for something wrong.
+pub const BUZZ: u32 = 25
+/// The number is 1 to keep the screen on and 0 to let it go dark again.
+pub const AWAKE: u32 = 26
+/// Play the sound at the address in the name, or the one in the body, and answer when it is over. The head holds on a line each the volume
+/// in percent, from which millisecond, and 1 to begin again at the end. Cancelling it stops it.
+pub const SOUND: u32 = 27
+/// Open the web socket at the address in the name, with the protocols in the head. Answers with the status 101 when it is open, 200 with a text,
+/// 202 with bytes, or [[OFFLINE]] once it is closed. Cancelling it closes it.
+pub const SOCKET: u32 = 28
+/// Send the body on the web socket that the order of this number opened: a text, or bytes where the head is `bytes`. No answer.
+pub const TELL: u32 = 29
+/// Answer with the first of these shortcuts that is pressed, one on each line of the body.
+pub const SHORTCUTS: u32 = 30
+/// Answer when the person comes back to the app.
+pub const RETURNED: u32 = 31
+/// Answer when the device has a connection again, or at once when it has one.
+pub const ONLINE: u32 = 32
+/// Show exactly these views over the app, one on each line of the body, and nothing else: with spaces between them a number that stays the same as
+/// long as it lives, what it is (1 a web page and else a video, 2 with controls, 4 plays, 8 begins again, 16 without sound, 32 covered
+/// and so not to be seen), then x, y, width and height, and how much is cut off on the left, at the top, on the right and at the bottom.
+/// After a tab each follow the address and a name. It needs no answer.
+pub const VIEWS: u32 = 33
+/// Read the secret of this name into the body of the answer (the number is 0), keep the body as it (1), or delete it (2).
+pub const SECRET: u32 = 34
+/// Let the person prove that it is them. The name says what for.
+pub const PROVE: u32 = 35
+/// Open the page at the address in the name to sign in, with `{back}`, `{state}` and `{challenge}` filled in, and answer with the address that it led back to.
+/// The headers are `Back` and `Verifier`. The head is a text for the end. Cancelling it stops waiting.
+pub const ENTER: u32 = 36
+/// Record the microphone for at most the milliseconds of the number, and answer with a sound file and the header `Type`. Cancelling it throws it away.
+pub const RECORD: u32 = 37
+/// End the recording of this number, which then has its answer. No answer to this one.
+pub const RECORDED: u32 = 38
+/// [[FETCH]] with an answer in pieces: first the status with the headers, then each piece as the body of an answer with the status 100, and at last [[DONE]].
+/// The number is how long nothing may come. Cancelling it hangs up.
+pub const STREAM: u32 = 39
+/// Answer with the next text that a web page inside the app says, and its website in the header `From` (the number is 0), or say the body to
+/// the pages of the website in the name (1), which needs no answer. Cancelling the first one ends the waiting.
+pub const TALK: u32 = 40
+/// Take the whole screen, without the bars of the system (the number has 1), and turn a phone on its side (2), or go back (0). No answer.
+pub const FULL: u32 = 41
+/// The status of a piece. No server ends with it.
+pub const PIECE: u32 = 100
+
 /// Codes of an answer. From 100 on it is the status of an HTTP reply.
 pub const DONE: u32 = 0
 pub const OFFLINE: u32 = 1
@@ -68,8 +117,10 @@ pub const REFUSED: u32 = 5
 pub const DISMISSED: u32 = 6
 pub const CONFLICT: u32 = 7
 
+/// A plain count instead of a table, which every app would carry. `DECODE` and the two orders for words are no jobs of the app.
 priv fn code(j: flodd.Job) -> u32 {
-    match j { .Fetch => FETCH, .Timer => TIMER, .Load => LOAD, .Save => SAVE, .Remove => REMOVE, .Cancel => FORGET, .Open => OPEN, .Address => ADDRESS, .Visit => VISIT, .Texts => TEXTS, .Share => SHARE, .File => FILE, .Photo => PHOTO, .Note => NOTE, .Query => QUERY, .Change => CHANGE, .Place => PLACE, .Scan => SCAN, .Now => NOW }
+    let n: u32 = match j { .Fetch => 0, .Timer => 1, .Load => 2, .Save => 3, .Remove => 4, .Cancel => 5, .Open => 6, .Address => 7, .Visit => 8, .Texts => 9, .Share => 10, .File => 11, .Photo => 12, .Note => 13, .Query => 14, .Change => 15, .Place => 16, .Scan => 17, .Now => 18, .Pick => 19, .Clip => 20, .Buzz => 21, .Awake => 22, .Sound => 23, .Socket => 24, .Tell => 25, .Keys => 26, .Returned => 27, .Online => 28, .Views => 29, .Secret => 30, .Prove => 31, .Enter => 32, .Record => 33, .Recorded => 34, .Stream => 35, .Talk => 36, .Full => 37 }
+    if n < FORGET { n + FETCH } else { n + OPEN - FORGET }
 }
 
 /// Three numbers and three lengths.

@@ -35,11 +35,17 @@ pub fn icon_key(path: u64, size: f32) -> u64 {
 }
 
 /// Prepares a glyph at `size` pixels per em, `quarter` quarter-pixels right of the pen.
-/// [[Rasterizer.write]] then stores its pixels.
-pub fn Rasterizer.shape(mut r: Rasterizer, face: flodd.Font, glyph: u32, size: f32, quarter: u32) -> Shape {
+/// [[Rasterizer.write]] then stores its pixels. A negative size slants it.
+pub fn Rasterizer.shape(mut r: Rasterizer, face: flodd.Font, glyph: u32, size: f32, quarter: u32, parts: flodd.Parts = flodd.Parts { }) -> Shape {
     r.edges.clear()
-    face.outline(glyph, if size < 24.0 { 4 } else { 8 }, mut r.edges)
-    r.accumulate_all(size, quarter.to_f32() * 0.25)
+    face.outline(glyph, if parts.size(size) < 24.0 { 4 } else { 8 }, mut r.edges)
+    if parts.strokes && size < 0.0 {
+        for i in 0..r.edges.len() {
+            r.edges[i].x0 -= r.edges[i].y0 * 0.2
+            r.edges[i].x1 -= r.edges[i].y1 * 0.2
+        }
+    }
+    r.accumulate_all(parts.size(size), quarter.to_f32() * 0.25)
 }
 
 /// Prepares an icon of `size` pixels. The shape's place is relative to the icon's top left corner.

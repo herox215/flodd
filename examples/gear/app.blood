@@ -1,0 +1,113 @@
+/// Everything of `flodd/gear.blood` and `flodd/socket.blood`, one button each. The line at the top says what came of the last one.
+namespace gear
+
+@derive(Copy, Eq, flodd.Keep) enum Msg {
+    Start, Went, Pick, Picked, Copy, Buzz(flodd.Buzz), Awake, Full, Play, Played, Quiet, Keys, Key, Back, Away, Online
+    Join, Line, Say, Leave
+}
+
+@derive(flodd.Keep) struct State { said: str = "Nothing yet", line_said: str = "Closed", awake: bool = false, full: bool = false, line: u32 = 0, sound: u32 = 0, url: str = "" }
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { w.visit(.Went); listen(mut w); let _ = w.when_back(.Away) }
+        // The address of the page says where the line leads.
+        .Went => if w.reply() is .Ok(r) { s.url = r.text() }
+        .Pick => { let _ = w.pick_file(".txt,.csv,application/pdf", .Picked) }
+        .Picked => s.said = match move w.reply() {
+            .Ok(r) => "${r.header("Name") ?? "?"}: ${r.body.len()} bytes, ${r.header("Type") ?? "?"}"
+            .Err(why) => told(why)
+        }
+        .Copy => { w.copy_text("Flodd ä 🙂"); s.said = "Copied" }
+        .Buzz(how) => { w.buzz(how); s.said = "Trembled" }
+        .Awake => { s.awake = !s.awake; w.stay_awake(s.awake) }
+        .Full => { s.full = !s.full; w.full_screen(if s.full { .Sideways } else { .Off }) }
+        .Play => { s.sound = w.play(flodd.Sound { bytes: tone(), volume: 0.4 }, .Played); s.said = "Playing" }
+        .Played => s.said = match move w.reply() { .Ok(_) => "Played", .Err(why) => told(why) }
+        .Quiet => { w.cancel(s.sound); s.said = "Stopped" }
+        .Keys => listen(mut w)
+        .Key => { if w.reply() is .Ok(r) { s.said = "Pressed ${r.text()}" }; listen(mut w) }
+        .Away => { s.said = "Back again"; let _ = w.when_back(.Away) }
+        .Back => { let _ = w.when_online(.Online) }
+        .Online => s.said = "Online"
+        .Join => { s.line = w.connect(if s.url == "" { "wss://echo.websocket.org" } else { s.url }, .Line); s.line_said = "Calling" }
+        .Line => s.line_said = match move w.hear(s.line, .Line) {
+            .Open => "Open"
+            .Text(t) => "Heard $t"
+            .Bytes(b) => "Heard ${b.len()} bytes"
+            .Closed(why) => "Closed: ${told(why)}"
+        }
+        .Say => { w.say(s.line, "Hello ä"); w.say_bytes(s.line, [1, 2, 3]) }
+        .Leave => { w.cancel(s.line); s.line_said = "Closed" }
+    }
+}
+
+priv fn listen(mut w: flodd.Work<Msg>) { let _ = w.shortcuts(["Mod+K", "Mod+Shift+S", "?", "Up"], .Key) }
+
+priv fn told(why: flodd.Trouble) -> str {
+    match why { .Dismissed => "Refused or closed", .Offline => "No connection", _ => "Not possible here" }
+}
+
+/// A quarter of a second of a tone, as a WAV file with one byte for each of its 8000 steps a second.
+priv fn tone() -> Vec<u8> {
+    let n: u32 = 2000
+    let out: Vec<u8> = []
+    word(mut out, "RIFF")
+    number(mut out, n + 36, 4)
+    word(mut out, "WAVEfmt ")
+    number(mut out, 16, 4)
+    number(mut out, 1, 2)
+    number(mut out, 1, 2)
+    number(mut out, 8000, 4)
+    number(mut out, 8000, 4)
+    number(mut out, 1, 2)
+    number(mut out, 8, 2)
+    word(mut out, "data")
+    number(mut out, n, 4)
+    // It goes up and down in straight lines, softer towards its end.
+    for i in 0..n {
+        let up = i % 16
+        let step = (if up < 8 { up } else { 16 - up }) * (n - i) / n
+        out.push((128 + step * 8).to_u8())
+    }
+    out
+}
+
+priv fn word(mut out: Vec<u8>, text: str) { for b in std.bytes.of_str(text) { out.push(b) } }
+
+priv fn number(mut out: Vec<u8>, n: u32, bytes: u32) { for i in 0..bytes { out.push(((n >> (8 * i)) & 255).to_u8()) } }
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    let safe = ui.insets
+    let quiet = flodd.TextStyle { size: th.text_size, color: th.muted }
+    ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: flodd.Insets { l: 24.0, t: safe.t + 24.0, r: 24.0, b: safe.b + 24.0 }, bg: th.page }) { mut ui =>
+        ui.meaning(flodd.Meaning { role: .Status })
+        ui.text(s.said, flodd.TextStyle { size: 24.0, color: th.text })
+        ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+            ui.button("Choose a file", th, .Pick)
+            ui.button("Copy", th, .Copy)
+            ui.button("Tick", th, .Buzz(.Tick))
+            ui.button("Push", th, .Buzz(.Push))
+            ui.button("Done", th, .Buzz(.Done))
+            ui.button("Wrong", th, .Buzz(.Wrong))
+            ui.button("Play a tone", th, .Play)
+            ui.button("Stop it", th, .Quiet)
+            ui.button("When online", th, .Back)
+        }
+        ui.row(flodd.Style { w: .Fill, cross: .Center }) { mut ui =>
+            ui.text_box("Keep the screen on", quiet, flodd.Style { grow: 1.0 })
+            ui.label("Keep the screen on")
+            ui.switch(s.awake, th, .Awake)
+        }
+        ui.tonal_button(if s.full { "Leave the whole screen" } else { "Whole screen" }, th, .Full)
+        ui.text("Keys: Mod+K, Mod+Shift+S, ? and Up", quiet)
+        ui.meaning(flodd.Meaning { role: .Status })
+        ui.text(s.line_said, flodd.TextStyle { size: 24.0, color: th.text })
+        ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+            ui.button("Call", th, .Join)
+            ui.button("Say hello", th, .Say)
+            ui.button("Hang up", th, .Leave)
+        }
+    }
+}

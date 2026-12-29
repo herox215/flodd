@@ -1,0 +1,81 @@
+/// Movement: a picture that flies to its page, things that fade into each other, turning and coming closer.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep) enum MotionMsg { Next, Wide, Tilt(f32), Zoom(flodd.Zoom) }
+
+@derive(Copy, flodd.Keep)
+struct Motion { step: u64 = 0, wide: bool = false, tilt: f32 = 0.55, zoom: flodd.Zoom = flodd.Zoom { } }
+
+const SCENES: [(str, u32, u32); 4] = [("Morning", 0xf7a14a, 0xd8436b), ("Forest", 0x2f9e6e, 0x0d3b4c), ("Sea", 0x3aa0e8, 0x263a9c), ("Night", 0x5b3fa8, 0x140f33)]
+
+fn Motion.on(mut m: Motion, what: MotionMsg) {
+    match what {
+        .Next => m.step = (m.step + 1) % 3
+        .Wide => m.wide = !m.wide
+        .Tilt(v) => m.tilt = v
+        .Zoom(z) => m.zoom = z
+    }
+}
+
+/// The picture of a card and of its page, drawn by the app.
+fn scene(i: u64, radius: f32, mut ui: flodd.Ui<Msg>) {
+    let k = i % SCENES.len()
+    ui.shaded(flodd.Shade { to: flodd.Color.hex(SCENES[k].2) }, flodd.Style { w: .Fill, h: .Fill, radius, bg: flodd.Color.hex(SCENES[k].1), main: .Center, cross: .Center }) { mut ui =>
+        ui.icon(if k == 3 { flodd.icons.STAR } else { flodd.icons.FAVORITE }, 44.0, flodd.Color.hex(0xffffff))
+    }
+}
+
+fn motion(m: Motion, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.page("Animation", .Some(.Back), th) { mut ui =>
+        part("A picture flies to its page", "Tap a card, then go back. Also with the gesture from the edge.", th, mut ui) { mut ui =>
+            ui.grid(4, 2, 12.0) { mut ui, i =>
+                ui.tappable(flodd.Style { w: .Fill, radius: 16.0 }, .Open(.Card(i))) { mut ui =>
+                    ui.column(flodd.Style { w: .Fill, gap: 6.0 }) { mut ui =>
+                        ui.hero(i, flodd.Style { w: .Fill, h: .Px(110.0), radius: 16.0 }) { mut ui => scene(i, 16.0, mut ui) }
+                        ui.text(SCENES[i].0, th.body())
+                    }
+                }
+            }
+        }
+        part("One thing in place of another", "", th, mut ui) { mut ui =>
+            ui.cross_fade(m.step, flodd.Style { w: .Fill }) { mut ui =>
+                ui.column(flodd.Style { w: .Fill, radius: 16.0, bg: if m.step == 1 { th.page } else { th.accent }, pad: flodd.Insets.all(18.0) }) { mut ui =>
+                    ui.text(["First", "Second, with a longer text that needs more than one line on a phone", "Third"][m.step], flodd.TextStyle { color: if m.step == 1 { th.text } else { th.on_accent }, bold: true, ..th.body() })
+                }
+            }
+            buttons([("Next", .Motion(.Next))], th, mut ui)
+        }
+        part("A number that moves", "", th, mut ui) { mut ui =>
+            let share = ui.animate("bar", if m.wide { 1.0 } else { 0.25 }, 450.0)
+            ui.row(flodd.Style { w: .Fill, h: .Px(24.0) }) { mut ui =>
+                ui.box(flodd.Style { grow: share, h: .Fill, radius: 12.0, bg: th.accent })
+                ui.box(flodd.Style { grow: 1.001 - share, h: .Fill })
+            }
+            buttons([(if m.wide { "Shrink" } else { "Grow" }, .Motion(.Wide))], th, mut ui)
+        }
+        part("Turned", "The button works at every angle.", th, mut ui) { mut ui =>
+            ui.row(flodd.Style { w: .Fill, h: .Px(130.0), main: .Center, cross: .Center }) { mut ui =>
+                ui.turn(flodd.Pose { degrees: m.tilt * 360.0 - 180.0 }, flodd.Style { }) { mut ui => ui.button("Next", th, .Motion(.Next)) }
+            }
+            ui.label("Angle")
+            ui.slider(m.tilt, th) { v => Msg.Motion(.Tilt(v)) }
+        }
+        part("Closer with two fingers", "Letters and icons stay sharp.", th, mut ui) { mut ui =>
+            ui.zoom(m.zoom, 6.0, flodd.Style { w: .Fill, h: .Px(200.0), radius: 16.0 }, { z => Msg.Motion(.Zoom(z)) }) { mut ui =>
+                ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center, gap: 8.0, radius: 16.0, bg: th.page }) { mut ui =>
+                    ui.mark(72.0, th)
+                    ui.text("Come closer", th.note())
+                }
+            }
+            buttons([("Further away", .Motion(.Zoom(m.zoom.step(0.5, 6.0)))), ("Closer", .Motion(.Zoom(m.zoom.step(2.0, 6.0))))], th, mut ui)
+        }
+    }
+}
+
+fn postcard(i: u64, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let k = i % SCENES.len()
+    ui.page(SCENES[k].0, .Some(.Back), th) { mut ui =>
+        ui.hero(i, flodd.Style { w: .Fill, h: .Px(300.0), radius: 24.0 }) { mut ui => scene(i, 24.0, mut ui) }
+        ui.text("The picture came here from its card, and it flies back when you leave this page.", th.body())
+    }
+}

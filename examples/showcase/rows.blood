@@ -1,0 +1,88 @@
+/// Lists with very many rows, of which only those in sight exist.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep) enum RowMsg { Page(u64), Write, Older }
+
+@derive(Copy, flodd.Keep)
+struct Rows {
+    page: u64 = 0
+    says: u64 = 60
+    older: u64 = 0
+}
+
+priv const NAMES: [str; 26] = ["Ada", "Ben", "Cleo", "Dana", "Emil", "Fay", "Gus", "Hedy", "Ida", "Jon", "Kim", "Lea", "Max", "Nia", "Otto", "Pia", "Quinn", "Rosa", "Sam", "Tom", "Uma", "Vera", "Will", "Xenia", "Yuri", "Zoe"]
+priv const WORDS: [str; 4] = [
+    "Are you there already?"
+    "Almost. The train stood still for twenty minutes and nobody knew why, but we are moving again."
+    "Fine!"
+    "Good. I am at the entrance on the left, next to the bicycles. The others are inside and keep two seats free for us."
+]
+/// People after each head.
+priv const EACH: u64 = 12
+
+fn Rows.on(mut r: Rows, m: RowMsg) {
+    match m {
+        .Page(i) => r.page = i
+        .Write => r.says += 1
+        .Older => if r.older < 200 { r.says += 20; r.older += 20 }
+    }
+}
+
+fn rows(r: Rows, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let stops = [
+        flodd.Stop { icon: flodd.icons.MENU, label: "10,000 rows" }
+        flodd.Stop { icon: flodd.icons.PERSON, label: "Sections" }
+        flodd.Stop { icon: flodd.icons.MAIL, label: "Chat" }
+    ]
+    // Beside each other when the phone lies on its side.
+    let wide = ui.window().w >= 600.0
+    full("Very long lists", th, mut ui) { mut ui =>
+        ui.row(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+            if wide { ui.nav_rail(stops, r.page, th) { i => Msg.Rows(.Page(i)) } }
+            ui.column(flodd.Style { grow: 1.0, h: .Fill }) { mut ui =>
+                ui.key(r.page)
+                ui.column(flodd.Style { w: .Fill, h: .Fill }) { mut ui => match r.page { 0 => many(th, mut ui), 1 => people(th, mut ui), _ => chat(r, th, mut ui) } }
+            }
+        }
+        if !wide { ui.nav_bar(stops, r.page, th) { i => Msg.Rows(.Page(i)) } }
+    }
+}
+
+priv fn many(th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.list(10000, th.text_size * 2.4 + 28.0, flodd.Style { w: .Fill, h: .Fill }) { mut ui, i =>
+        ui.row(flodd.Style { w: .Fill, h: .Fill, gap: 14.0, cross: .Center, pad: flodd.Insets.xy(16.0, 0.0) }) { mut ui =>
+            ui.box(flodd.Style { w: .Px(40.0), h: .Px(40.0), radius: 20.0, bg: flodd.chart_color(i % 5, th) })
+            ui.column(flodd.Style { grow: 1.0 }) { mut ui =>
+                ui.text("Row ${i + 1}", flodd.TextStyle { bold: true, lines: 1, ..th.body() })
+                ui.text("Swipe fast and look for gaps", flodd.TextStyle { lines: 1, ..th.note() })
+            }
+        }
+    }
+}
+
+priv fn people(th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let all = NAMES.len() * (EACH + 1)
+    ui.section_feed(all, flodd.Feed { guess: 52.0 }, flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets.xy(16.0, 0.0) }, { i => i - i % (EACH + 1) }) { mut ui, i =>
+        let name = NAMES[i / (EACH + 1)]
+        if i % (EACH + 1) == 0 {
+            ui.text_box("${name[0..1]}", flodd.TextStyle { color: th.accent, bold: true, ..th.body() }, flodd.Style { w: .Fill, bg: th.page, pad: flodd.Insets.xy(0.0, 10.0) })
+        } else {
+            ui.text_box("$name ${i % (EACH + 1)}", th.body(), flodd.Style { w: .Fill, pad: flodd.Insets.xy(12.0, 14.0) })
+        }
+    }
+}
+
+priv fn chat(r: Rows, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.feed(r.says, flodd.Feed { end: true, older: r.older, gap: 6.0 }, flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets.xy(16.0, 12.0) }) { mut ui, i =>
+        if i == 0 { ui.on_show(.Rows(.Older)) }
+        // The number that a message keeps when older ones come before it.
+        let n = i + 200 - r.older
+        let mine = n % 2 == 1
+        ui.row(flodd.Style { w: .Fill, main: if mine { .End } else { .Start }, pad: if mine { flodd.Insets { l: 56.0 } } else { flodd.Insets { r: 56.0 } } }) { mut ui =>
+            ui.raised(1.5, flodd.Style { bg: if mine { th.accent } else { th.surface }, radius: 18.0, pad: flodd.Insets.xy(14.0, 9.0) }) { mut ui =>
+                ui.text(WORDS[n % 4], flodd.TextStyle { color: if mine { th.on_accent } else { th.text }, ..th.body() })
+            }
+        }
+    }
+    ui.stack(flodd.Style { w: .Fill, main: .Center, pad: flodd.Insets.all(8.0) }) { mut ui => ui.button("Write", th, .Rows(.Write)) }
+}

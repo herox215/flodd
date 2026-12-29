@@ -8,7 +8,7 @@
 
 // Requests
 
-typedef struct { uint32_t id; GCancellable *stop; guint clock; bool late; SoupMessage *message; } Request;
+typedef struct { uint32_t id, ms; GCancellable *stop; guint clock; bool late; SoupMessage *message; } Request;
 
 static GList *requests;
 
@@ -27,35 +27,89 @@ static void add_header(const char *name, const char *value, gpointer out) {
     add_bytes(out, "\n", 1);
 }
 
-static void finished(GObject *session, GAsyncResult *result, gpointer raw) {
-    Request *r = raw;
-    GError *error = NULL;
-    GBytes *body = soup_session_send_and_read_finish(SOUP_SESSION(session), result, &error);
+static void answer(Request *r, const void *body, size_t len) {
+    Bytes head = {0};
+    soup_message_headers_foreach(soup_message_get_response_headers(r->message), add_header, &head);
+    desk_answer(r->id, soup_message_get_status(r->message), head.at, head.len, body, len);
+    free(head.at);
+}
+
+static uint32_t trouble(const Request *r, const GError *error) {
+    bool refused = g_error_matches(error, G_TLS_ERROR, G_TLS_ERROR_BAD_CERTIFICATE) || error->domain == SOUP_SESSION_ERROR;
+    return r->late ? TIMEOUT : refused ? REFUSED : OFFLINE;
+}
+
+// Answers whether the app still waits for it. One that it does not wait for any more is not in the list.
+static bool close_request(Request *r) {
     if (r->clock) g_source_remove(r->clock);
-    // One that the app does not wait for any more is not in the list.
+    r->clock = 0;
     bool wanted = g_list_find(requests, r) != NULL;
     requests = g_list_remove(requests, r);
-    if (wanted && body) {
-        Bytes head = {0};
-        soup_message_headers_foreach(soup_message_get_response_headers(r->message), add_header, &head);
-        gsize len;
-        const void *bytes = g_bytes_get_data(body, &len);
-        desk_answer(r->id, soup_message_get_status(r->message), head.at, head.len, bytes, len);
-        free(head.at);
-    } else if (wanted) {
-        bool refused = g_error_matches(error, G_TLS_ERROR, G_TLS_ERROR_BAD_CERTIFICATE) || error->domain == SOUP_SESSION_ERROR;
-        desk_answer(r->id, r->late ? TIMEOUT : refused ? REFUSED : OFFLINE, NULL, 0, NULL, 0);
-    }
-    g_clear_error(&error);
-    g_clear_pointer(&body, g_bytes_unref);
+    return wanted;
+}
+
+static void free_request(Request *r) {
     g_object_unref(r->message);
     g_object_unref(r->stop);
     g_free(r);
 }
 
-void face_fetch(uint32_t id, uint32_t ms, const char *url, char *head, const uint8_t *body, size_t len) {
+static void finished(GObject *session, GAsyncResult *result, gpointer raw) {
+    Request *r = raw;
+    GError *error = NULL;
+    GBytes *body = soup_session_send_and_read_finish(SOUP_SESSION(session), result, &error);
+    bool wanted = close_request(r);
+    if (wanted && body) {
+        gsize len;
+        const void *bytes = g_bytes_get_data(body, &len);
+        answer(r, bytes, len);
+    } else if (wanted) desk_answer(r->id, trouble(r, error), NULL, 0, NULL, 0);
+    g_clear_error(&error);
+    g_clear_pointer(&body, g_bytes_unref);
+    free_request(r);
+}
+
+#ifdef STREAMS
+static void piece_came(GObject *from, GAsyncResult *result, gpointer raw) {
+    Request *r = raw;
+    GError *error = NULL;
+    GBytes *piece = g_input_stream_read_bytes_finish(G_INPUT_STREAM(from), result, &error);
+    gsize len = 0;
+    const void *bytes = piece ? g_bytes_get_data(piece, &len) : NULL;
+    if (len) {
+        if (r->clock) g_source_remove(r->clock);
+        r->clock = g_timeout_add(r->ms, too_late, r);
+        if (g_list_find(requests, r)) desk_answer(r->id, PIECE, NULL, 0, bytes, len);
+        // Should the app have hung up, this ends with an error.
+        g_input_stream_read_bytes_async(G_INPUT_STREAM(from), 8192, G_PRIORITY_DEFAULT, r->stop, piece_came, r);
+    } else {
+        if (close_request(r)) desk_answer(r->id, piece ? DONE : trouble(r, error), NULL, 0, NULL, 0);
+        g_object_unref(from);
+        free_request(r);
+    }
+    g_clear_error(&error);
+    g_clear_pointer(&piece, g_bytes_unref);
+}
+
+static void begun(GObject *session, GAsyncResult *result, gpointer raw) {
+    Request *r = raw;
+    GError *error = NULL;
+    GInputStream *from = soup_session_send_finish(SOUP_SESSION(session), result, &error);
+    if (from) {
+        if (g_list_find(requests, r)) answer(r, NULL, 0);
+        g_input_stream_read_bytes_async(from, 8192, G_PRIORITY_DEFAULT, r->stop, piece_came, r);
+        return;
+    }
+    if (close_request(r)) desk_answer(r->id, trouble(r, error), NULL, 0, NULL, 0);
+    g_clear_error(&error);
+    free_request(r);
+}
+#endif
+
+static void request(uint32_t id, uint32_t ms, const char *url, char *head, const uint8_t *body, size_t len, bool pieces) {
     static SoupSession *session;
-    if (!session) session = soup_session_new();
+    // The app's own limit counts. An answer that takes long leaves room for others.
+    if (!session) session = soup_session_new_with_options("timeout", 0, "max-conns-per-host", 6, NULL);
     char **lines = g_strsplit(head, "\n", -1);
     SoupMessage *message = soup_message_new(lines[0], url);
     const char *type = NULL;
@@ -75,11 +129,21 @@ void face_fetch(uint32_t id, uint32_t ms, const char *url, char *head, const uin
     g_strfreev(lines);
     if (!message) { fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0); return; }
     Request *r = g_new(Request, 1);
-    *r = (Request){id, g_cancellable_new(), 0, false, message};
+    *r = (Request){id, ms, g_cancellable_new(), 0, false, message};
     r->clock = g_timeout_add(ms, too_late, r);
     requests = g_list_prepend(requests, r);
+#ifdef STREAMS
+    if (pieces) { soup_session_send_async(session, message, G_PRIORITY_DEFAULT, r->stop, begun, r); return; }
+#endif
+    (void)pieces;
     soup_session_send_and_read_async(session, message, G_PRIORITY_DEFAULT, r->stop, finished, r);
 }
+
+void face_fetch(uint32_t id, uint32_t ms, const char *url, char *head, const uint8_t *body, size_t len) { request(id, ms, url, head, body, len, false); }
+
+#ifdef STREAMS
+void face_stream(uint32_t id, uint32_t ms, const char *url, char *head, const uint8_t *body, size_t len) { request(id, ms, url, head, body, len, true); }
+#endif
 
 void face_hang_up(uint32_t id) {
     for (GList *l = requests; l; l = l->next) {

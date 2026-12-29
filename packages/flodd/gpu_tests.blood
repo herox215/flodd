@@ -3,10 +3,7 @@ namespace flodd.gpu
 const VIEW: flodd.Box2 = flodd.Box2 { x0: 0, y0: 0, x1: 200, y1: 100 }
 
 priv fn fonts() -> flodd.Fonts needs { std.sys.Fs } fails { std.sys.IoError, flodd.BadFont } {
-    flodd.Fonts {
-        regular: flodd.Font.parse(std.sys.Fs.read("assets/WorkSans-Regular.ttf")?)?
-        bold: flodd.Font.parse(std.sys.Fs.read("assets/WorkSans-Bold.ttf")?)?
-    }
+    flodd.Fonts.unpack(std.sys.Fs.read("assets/WorkSans.fonts")?)?
 }
 
 priv fn write(text: str, size: f32) -> flodd.DisplayList {

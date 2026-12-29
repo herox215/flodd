@@ -1,0 +1,102 @@
+/// More that a device does for an app: any file, the clipboard, a tremble, sounds, a screen that stays on, shortcuts of a keyboard, and word
+/// that the person or the network is back. Like those of `device.blood` they are orders of [[Work]], and an app holds only what it calls.
+namespace flodd
+
+/// Asks the person for one file of any kind. `kinds` says what fits, as types or endings with a comma between, such as `.csv,application/pdf`, or
+/// is empty. The reply has the bytes, and [[Reply.header]] knows its `Name` and `Type`. `.Err(.Dismissed)` when they picked none.
+pub fn Work.pick_file<Msg>(mut w: Work<Msg>, kinds: str, move then: Msg) -> u32 { w.ask(device_pick(kinds), move then) }
+
+@inline(never)
+priv fn device_pick(kinds: str) -> Order { Order { job: .Pick, name: kinds.clone() } }
+
+/// Puts a text on the clipboard. Browsers allow it only in answer to a tap or key.
+pub fn Work.copy_text<Msg>(mut w: Work<Msg>, text: str) { let _ = w.order(device_clip(text)) }
+
+@inline(never)
+priv fn device_clip(text: str) -> Order { Order { job: .Clip, body: std.bytes.of_str(text) } }
+
+@derive(Copy, Eq, Show, Keep)
+pub enum Buzz {
+    /// A value moved by one step.
+    Tick
+    /// Something was picked up or came into place.
+    Push
+    Done
+    Wrong
+}
+
+/// Lets a phone tremble for a moment, when a finger should feel what it did. Nothing happens on a computer, or where the person switched it off.
+pub fn Work.buzz<Msg>(mut w: Work<Msg>, how: Buzz) { let _ = w.order(device_buzz(how)) }
+
+@inline(never)
+priv fn device_buzz(how: Buzz) -> Order { Order { job: .Buzz, ms: match how { .Tick => 0, .Push => 1, .Done => 2, .Wrong => 3 } } }
+
+/// Keeps the screen on while something is read or watched without a touch, such as a recipe. Say `false` when that is over.
+pub fn Work.stay_awake<Msg>(mut w: Work<Msg>, on: bool) { let _ = w.order(device_awake(on)) }
+
+@inline(never)
+priv fn device_awake(on: bool) -> Order { Order { job: .Awake, ms: if on { 1 } else { 0 } } }
+
+/// How much of the screen an app has.
+@derive(Copy, Eq, Keep)
+pub enum Filling {
+    /// Its window, or what the bars of the system leave.
+    Off
+    On
+    /// All of it, and a phone turns on its side for as long.
+    Sideways
+}
+
+/// Takes the whole screen, without the bars of the system, for a film, a game or slides, or gives it back. A person can always leave it, with
+/// Escape or a swipe from the edge, so the app shows its own way out too. Call it for a tap: a browser allows it only then, and that of an
+/// iPhone never.
+pub fn Work.full_screen<Msg>(mut w: Work<Msg>, how: Filling) { let _ = w.order(device_full(how)) }
+
+@inline(never)
+priv fn device_full(how: Filling) -> Order { Order { job: .Full, ms: match how { .Off => 0, .On => 1, .Sideways => 3 } } }
+
+/// Something to hear, from a web address or as the bytes of a file. MP3, WAV and AAC work everywhere.
+pub struct Sound {
+    url: str = ""
+    bytes: Vec<u8> = []
+    /// From 0 to 1.
+    volume: f32 = 1.0
+    /// Where to begin, in milliseconds.
+    from: f64 = 0.0
+    loops: bool = false
+}
+
+/// Plays a sound beside those that already play. `then` comes when it is over, `.Err` when it cannot be played. [[Work.cancel]] with the answer of this
+/// stops it, and `from` goes on from there. A browser plays nothing before the first tap.
+pub fn Work.play<Msg>(mut w: Work<Msg>, move sound: Sound, move then: Msg) -> u32 { w.ask(device_sound(move sound), move then) }
+
+@inline(never)
+priv fn device_sound(move s: Sound) -> Order {
+    let Sound { url, bytes, volume, from, loops } = move s
+    Order { job: .Sound, name: move url, body: move bytes, head: "${(clampf(volume, 0.0, 1.0) * 100.0).to_u32()}\n${whole_ms(from)}\n${if loops { "1" } else { "0" }}" }
+}
+
+/// Asks for shortcuts of a keyboard, such as `["Mod+K", "Mod+Shift+N", "?"]`: `then` comes with the first one that is pressed, which is the text of
+/// [[Work.reply]]. Ask again after each, with those that count from then on. `Mod` is Command on a Mac and Control elsewhere, and there are
+/// `Shift` and `Alt`. The key is a letter, a digit, a sign, `Enter`, `Delete`, `Space`, `F1` or an arrow such as `Up`. One without `Mod` or `Alt` stays
+/// quiet while a field has the cursor. A browser keeps some for itself, such as `Mod+T`, `Mod+N` and `Mod+W`.
+pub fn Work.shortcuts<Msg>(mut w: Work<Msg>, keys: [str], move then: Msg) -> u32 { w.ask(device_keys(keys), move then) }
+
+@inline(never)
+priv fn device_keys(keys: [str]) -> Order {
+    let all = ""
+    for k in keys { all.push(k); all.push("\n") }
+    Order { job: .Keys, body: std.bytes.of_str(all) }
+}
+
+/// Sends `then` once when the person comes back to the app after they were elsewhere, which is the time to load what may be old. Ask again after it.
+pub fn Work.when_back<Msg>(mut w: Work<Msg>, move then: Msg) -> u32 { w.ask(device_back(), move then) }
+
+@inline(never)
+priv fn device_back() -> Order { Order { job: .Returned } }
+
+/// Sends `then` once when the device has a network again, and at once when it has one: after an `.Offline`, order this and then try again.
+pub fn Work.when_online<Msg>(mut w: Work<Msg>, move then: Msg) -> u32 { w.ask(device_online(), move then) }
+
+@inline(never)
+priv fn device_online() -> Order { Order { job: .Online } }

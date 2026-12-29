@@ -113,3 +113,20 @@ test "texts of a drawing hang at their point and lie in the order they were said
         assert out.items.len() == 5 && out.items[4].role is .Image && out.label(out.items[4]) == "Woche"
     }
 }
+
+priv fn cramped(s: Demo, mut ui: Ui<Say>) {
+    ui.stack(Style { bg: Color.hex(0xffffff), w: .Px(50.0), h: .Px(70.0) }) { mut ui =>
+        ui.draw(200.0, 300.0) { mut d => d.area([(10.0, 20.0), (30.0, 20.0), (30.0, 40.0), (10.0, 40.0)], Color.hex(0xff0000)) }
+    }
+}
+
+test "a drawing that is larger than its box still starts at the top left" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 50.0, 70.0)
+        let _ = app.frame(0.0, cramped, demo_on)
+        let c = flodd.raster.Canvas.new(50.0, 70.0, 1.0)
+        let px: Vec<u32> = Vec.filled(c.pixels(), 0)
+        let _ = c.draw(app.list, app.fonts, mut px)
+        assert dot_at(px, 10, 20) == 0xff0000ff && dot_at(px, 29, 39) == 0xff0000ff && dot_at(px, 9, 20) == 0xffffffff && dot_at(px, 30, 39) == 0xffffffff
+    }
+}

@@ -1,0 +1,70 @@
+/// The settings for the whole app. They are kept, so they are there after a restart.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep) enum LookMsg { Paint(u64), Dark(u64), Accent, Font, Bounce, Turned }
+
+@derive(Copy, flodd.Keep, std.Json)
+struct Look {
+    /// 0 is the look of Flodd itself, the others are themes made from one colour.
+    paint: u64 = 0
+    /// 0 as the system, 1 light, 2 dark.
+    dark: u64 = 0
+    accent: bool = false
+    system_font: bool = false
+    bounce: bool = true
+    turned: bool = false
+}
+
+const PAINTS: [u32; 6] = [0xc31432, 0x0b6e4f, 0x2f5bd0, 0x8a4fc7, 0xd98400, 0x4a5560]
+priv const PAINT_NAMES: [str; 6] = ["Flodd", "Green", "Blue", "Violet", "Orange", "Grey"]
+
+fn Look.on(mut l: Look, m: LookMsg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Paint(i) => l.paint = i
+        .Dark(i) => l.dark = i
+        .Accent => l.accent = !l.accent
+        .Font => l.system_font = !l.system_font
+        .Bounce => l.bounce = !l.bounce
+        .Turned => l.turned = !l.turned
+    }
+    let _ = w.save("look", std.bytes.of_str(std.json.encode(l)))
+}
+
+fn Look.read(mut l: Look, text: str) {
+    let kept: Option<Look> = try std.json.decode<Look>(text)
+    if kept is .Some(k) { if k.paint < PAINTS.len() { l = k } }
+}
+
+fn Look.theme(l: Look, ui: flodd.Ui<Msg>) -> flodd.Theme {
+    let dark = if l.dark == 0 { ui.is_dark() } else { l.dark == 2 }
+    let th = if l.paint > 0 { flodd.Theme.from(flodd.Color.hex(PAINTS[l.paint]), dark) } else if dark { flodd.Theme.dark() } else { flodd.Theme.light() }
+    if l.accent { th = th.with_accent(ui.system_accent()) }
+    if ui.has_mouse() { th = th.compact() }
+    th.with_text(ui.text_scale())
+}
+
+fn look(l: Look, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.page("Look and system", .Some(.Back), th) { mut ui =>
+        part("Colour", "A whole theme comes from one colour.", th, mut ui) { mut ui =>
+            ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui => for i in 0..PAINTS.len() { ui.chip(PAINT_NAMES[i], l.paint == i, th, .Look(.Paint(i))) } }
+        }
+        part("Light and dark", "With System, change the look of the phone and come back.", th, mut ui) { mut ui =>
+            ui.row(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+                let names = ["System", "Light", "Dark"]
+                for i in 0..3u64 { ui.segment(names[i], l.dark == i, th, .Look(.Dark(i))) }
+            }
+        }
+        part("Wishes for the system", "Text follows the size that is set for the phone.", th, mut ui) { mut ui =>
+            option("Accent of the system", "The colour of your wallpaper, from Android 12", l.accent, th, mut ui, .Look(.Accent))
+            option("Font of the system", "In place of the app's own", l.system_font, th, mut ui, .Look(.Font))
+            option("Bounce", "Pages give way at their ends", l.bounce, th, mut ui, .Look(.Bounce))
+            option("Right to left", "As an app in Arabic or Hebrew", l.turned, th, mut ui, .Look(.Turned))
+        }
+        part("What the system says", "", th, mut ui) { mut ui =>
+            let size = ui.window()
+            ui.text("Language ${ui.language()}, region ${ui.region()}", th.body())
+            ui.text("Window ${size.w.to_u32()} x ${size.h.to_u32()}, text ${(ui.text_scale() * 100.0).round().to_u32()} %", th.body())
+            ui.text(if ui.is_still() { "Less movement: on" } else { "Less movement: off" }, th.body())
+        }
+    }
+}

@@ -1,0 +1,53 @@
+/// A map with pins and the place of the phone.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep) enum MapMsg { Moved(flodd.MapView), Town(u64), Where, Found }
+
+@derive(flodd.Keep)
+struct Map { shown: flodd.MapView = flodd.MapView.at(48.137, 11.575, 13.0), here: Option<(f64, f64)> = .None, said: str = "" }
+
+priv const TOWNS: [(str, f64, f64); 3] = [("Marienplatz", 48.1374, 11.5755), ("Museum", 48.1299, 11.5835), ("Park", 48.1527, 11.5920)]
+
+fn Map.on(mut m: Map, what: MapMsg, mut w: flodd.Work<Msg>) {
+    match what {
+        .Moved(to) => m.shown = to
+        .Town(i) => m.shown = flodd.MapView.at(TOWNS[i].1, TOWNS[i].2, 15.5)
+        .Where => { m.said = "Looking"; let _ = w.locate_exactly(.Map(.Found)) }
+        .Found => match move w.reply() {
+            .Ok(r) => if r.position() is .Some(p) {
+                m.here = .Some((p.lat, p.lon))
+                m.shown = flodd.MapView.at(p.lat, p.lon, 15.5)
+                m.said = "Within ${std.f64.round(p.error).to_u64()} m"
+            }
+            .Err(why) => m.said = told(why)
+        }
+    }
+}
+
+fn town(m: Map, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    full("Map", th, mut ui) { mut ui =>
+        ui.map(m.shown, flodd.MapTiles { }, th, flodd.Style { w: .Fill, h: .Fill, bg: th.line }, { to => Msg.Map(.Moved(to)) }) { mut ui =>
+            for i in 0..TOWNS.len() {
+                ui.key(i)
+                ui.pin(m.shown, TOWNS[i].1, TOWNS[i].2) { mut ui => flag(TOWNS[i].0, .Map(.Town(i)), th, mut ui) }
+            }
+            if m.here is .Some((lat, lon)) { ui.key(9); ui.pin(m.shown, lat, lon) { mut ui => flag("You", .Map(.Where), th, mut ui) } }
+        }
+        ui.row(flodd.Style { w: .Fill, gap: 12.0, cross: .Center, pad: flodd.Insets { l: 16.0, t: 10.0, r: 16.0, b: 10.0 + ui.insets.b } }) { mut ui =>
+            ui.meaning(flodd.Meaning { role: .Status })
+            ui.text_box(if m.said == "" { "Move and zoom with your fingers" } else { m.said.clone() }, th.note(), flodd.Style { grow: 1.0 })
+            ui.button("Where am I?", th, .Map(.Where))
+        }
+    }
+}
+
+priv fn flag(name: str, msg: Msg, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.column(flodd.Style { cross: .Center }) { mut ui =>
+        ui.raised(4.0, flodd.Style { bg: th.accent, radius: 12.0 }) { mut ui =>
+            ui.tappable(flodd.Style { h: .Least(44.0), cross: .Center, pad: flodd.Insets.xy(12.0, 0.0) }, msg.clone()) { mut ui =>
+                ui.text(name, flodd.TextStyle { size: th.text_size * 0.9, color: th.on_accent, bold: true, wrap: false })
+            }
+        }
+        ui.box(flodd.Style { w: .Px(3.0), h: .Px(12.0), bg: th.accent })
+    }
+}

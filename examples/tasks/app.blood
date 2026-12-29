@@ -194,7 +194,7 @@ priv fn delete_dialog(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     let .Some(id) = s.doomed else { return }
     ui.heading("Aufgabe löschen?", flodd.TextStyle { size: 20.0, color: th.text, bold: true })
     for t in s.tasks { if t.id == id { ui.selectable(t.title, flodd.TextStyle { color: th.muted, mark: th.accent }, flodd.Style { }) } }
-    ui.row(flodd.Style { w: .Fill, main: .End, cross: .Center, gap: 8.0 }) { mut ui =>
+    ui.wrap(flodd.Style { w: .Fill, main: .End, cross: .Center, gap: 8.0 }) { mut ui =>
         text_button("Abbrechen", th, .Cancel, mut ui)
         ui.button("Löschen", th, .Remove(id))
     }
@@ -231,7 +231,10 @@ priv fn tasks_page(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             ui.button("Anlegen", th, .Add)
         }
         progress(s, th, mut ui)
-        ui.column(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui => for t in s.tasks { ui.key(t.id); task_card(t, 14.0 + 10.0 * s.size, th, mut ui) } }
+        let ids: Vec<u64> = []
+        for t in s.tasks { ids.push(t.id) }
+        // Only once the saved tasks are there, or they would fade in at each start.
+        if !(s.disk is .Waiting && ids.is_empty()) { ui.animated_list(ids, flodd.Style { w: .Fill, gap: 8.0 }) { mut ui, i => task_card(s.tasks[i], 14.0 + 10.0 * s.size, th, mut ui) } }
         ui.row(flodd.Style { w: .Fill, cross: .Center, gap: 14.0 }) { mut ui =>
             ui.meaning(flodd.Meaning { role: .Hidden })
             ui.text("Schriftgröße", flodd.TextStyle { size: 14.0, color: th.muted, wrap: false })

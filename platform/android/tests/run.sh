@@ -6,7 +6,7 @@ out="$PWD/out/android-tests"
 jdk="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
 mkdir -p "$out/reader/dev/flodd"
 cp platform/android/java/dev/flodd/*.java "$out/reader/dev/flodd/"
-sh platform/android/has.sh share file photo note reminder place exact scan now database swipe > "$out/reader/dev/flodd/Has.java"
+LINKS="greenhouse:// https://example.org/app/" sh platform/android/has.sh share file photo note reminder place exact scan now database swipe pick clip buzz awake sound socket keys back online view secret prove enter record stream link talk full fetch timer keep open texts pictures > "$out/reader/dev/flodd/Has.java"
 blood build tasks --emit cdylib -o "$out/libtasks.so"
 blood build scripts --emit cdylib -o "$out/libscripts.so"
 clang -std=c17 -Wall -Wextra -Werror -shared -fPIC -I"$jdk/include" -I"$jdk/include/linux" \

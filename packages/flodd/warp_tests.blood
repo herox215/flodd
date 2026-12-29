@@ -112,9 +112,8 @@ priv fn map_on(mut s: MapState, move m: Mapped, mut _w: Work<Mapped>) {
 priv struct MapDesk { host: flodd.embed.Host<MapState, Mapped>, px: Vec<u32>, now: f64 = 0.0 }
 
 priv fn map_host() -> MapDesk needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
-    let regular = std.sys.Fs.read("assets/WorkSans-Regular.ttf")?
-    let bold = std.sys.Fs.read("assets/WorkSans-Bold.ttf")?
-    let s = MapDesk { host: flodd.embed.Host.open<MapState, Mapped>(MapState { }, 200.0, 200.0, 1.0, regular, bold)?, px: Vec.filled(40000, 0) }
+    let fonts = std.sys.Fs.read("assets/WorkSans.fonts")?
+    let s = MapDesk { host: flodd.embed.Host.open<MapState, Mapped>(MapState { }, 200.0, 200.0, 1.0, fonts)?, px: Vec.filled(40000, 0) }
     s.frame()
     s
 }

@@ -2,8 +2,10 @@
 # Builds out/android/flodd.apk (arm64, signed with a debug key).
 #   platform/android/build.sh [PACKAGE]    an app of this workspace, default tasks
 #   STATE=1                                 the app goes on where it was after Android ended it (platform/android/state)
-#   DEV=1                                   a development build for hot reload; platform/dev/dev.py --android starts it
-# Needs blood, zip, a JDK, and ANDROID_HOME with an NDK, build-tools and one platform.
+#   FLODD_SMALL=0                           keeps the heap and the traps of Blood's runtime, see platform/small/link.py
+#   DEV=1                                   a development build for hot reload; platform/dev/dev.py --android starts it,
+#                                           with the path of the app that it compiled itself in place of 1
+# Needs blood, python3, zip, a JDK, and ANDROID_HOME with an NDK, build-tools and one platform.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 name=${1:-tasks}; here=platform/android; gpu=platform/gpu
@@ -14,35 +16,59 @@ bin=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)
 out=out/android; apk=$out/apk; lib=$apk/lib/arm64-v8a
 rm -rf "$apk" "$out/classes" "$out/assets"; mkdir -p "$lib" "$out/classes" "$out/assets"
 blood_lib() { (cd "$1" && blood build "$name" "${@:3}" --emit cdylib --target android-arm64 -o "$2"); }
-native() { "$bin/clang" --target=aarch64-linux-android28 -std=c17 -fPIC -shared -Wall -Wextra -Werror -Wl,-z,max-page-size=16384 -Wl,--no-undefined "$@"; }
-# Bash 3 on macOS calls an empty array unset, hence ${host[@]+..} below.
-small=(--opt z --lto full --strip-blame)
-sources=("$here"/java/dev/flodd/*.java); host=(); link=(); rules=(--pg-conf "$here/shrink.pro"); manifest=$out/AndroidManifest.xml
+c=(-std=c17 -fPIC -shared -Wall -Wextra -Werror -Wl,-z,max-page-size=16384 -Wl,--no-undefined)
+native() { "$bin/clang" --target=aarch64-linux-android28 "${c[@]}" "$@"; }
+# Bash 3 on macOS calls an empty array unset, hence ${link[@]+..} below.
+sources=("$here"/java/dev/flodd/*.java); link=();
+# Scan.java has a native half as well, which only apps with a scanner get: reads_codes below.
+host=($here/host.c $here/jobs.c $here/reader.c $gpu/android.c $gpu/gl.c $gpu/loader.c $gpu/batch.c)
+native_host=(-Oz -flto -mno-outline-atomics -fvisibility=hidden -I"$PWD/$gpu" -I"$PWD/$out" -landroid -ljnigraphics -llog -lEGL -lGLESv3 -lm -Wl,-soname,libflodd_host.so)
+# A released app is one library, with the C code of the host in it. The one in $out has the names for a crash report.
+released() { # FOLDER
+  printf '%s\n' "${c[@]}" "${host[@]/#/$PWD/}" "${native_host[@]}" -Wl,--exclude-libs,ALL -Wl,--gc-sections "-Wl,--version-script=$PWD/$here/exports.txt" > "$out/link.txt"
+  mkdir -p "$out/cc"; ln -sf "$bin/ld.lld" "$out/cc/"
+  # Blood links again only when the app or this script changed, so the script names all else that goes into the library.
+  printf '#!/bin/sh\n# %s\nexec python3 "%s" "$@"\n' "$( (echo "${FLODD_SMALL:-}" "$(scanner)"; cat platform/small/*.* "$gpu"/*.* "$here"/*.* "$out"/*.txt "$out"/*.h) | cksum)" \
+    "$PWD/platform/small/link.py" > "$out/cc/clang"; chmod +x "$out/cc/clang"
+  FLODD_CLANG="$bin/clang" FLODD_LINK="$PWD/$out/link.txt" FLODD_THREADS=$(scanner) BLOOD_CC="$PWD/$out/cc/clang" \
+    blood_lib "$1" "$PWD/$out/libflodd_host.so" --opt z --lto full --strip-blame
+  "$bin/llvm-strip" -s "$out/libflodd_host.so" -o "$lib/libflodd_host.so"
+}
+rules=(--pg-conf "$here/shrink.pro"); manifest=$out/AndroidManifest.xml
 start_with() { # CLASS: makes it the app's Application
   sed -i.bak "s/<application /&android:name=\"dev.flodd.$1\" /" "$manifest"
 }
+reads_codes() { case " $uses " in *" scan "*) host+=("$here/scan.c") ;; esac; }
 scanner() { case " $uses " in *" scan "*) echo platform/scan/embed_scan.blood ;; esac; } # what an app that scans has more of
 # What the app uses of packages/flodd/device.blood and database.blood. A development build has all, because the next change may use it.
-uses="share file photo note reminder place exact scan now database"
+uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online view secret prove enter record stream talk full fetch timer keep open texts pictures"
 
 cp "$here/AndroidManifest.xml" "$manifest"
 own=$(python3 tools/about.py "$name" "$manifest") # the app's own id, if it has one
 id=${own:-dev.flodd.tasks}
 blood pkg fetch
+sh $gpu/shaders.sh "$out"
 if [ -n "${DEV:-}" ]; then
   # The app's core is loaded by core.c, which can replace it.
-  python3 platform/overlay.py "$name" "out/dev/$name-android/app" platform/dev/embed_dev.blood
-  blood_lib "out/dev/$name-android/app" "$PWD/$lib/libflodd_app.so" --dev
+  if [ "$DEV" = 1 ]; then
+    python3 platform/overlay.py "$name" "out/dev/$name-android/app" platform/dev/embed_dev.blood
+    blood_lib "out/dev/$name-android/app" "$PWD/$lib/libflodd_app.so" --dev
+  else
+    cp "$DEV" "$lib/libflodd_app.so"
+  fi
   native -D_GNU_SOURCE -g platform/dev/core.c -ldl -llog -Wl,-soname,libflodd_core.so -o "$lib/libflodd_core.so"
   sources+=("$here"/dev/java/dev/flodd/*.java)
   start_with DevApp
   id=${own:-dev.flodd.$name}.dev
   link=(--debug-mode)
+  reads_codes
+  native "${host[@]}" "${native_host[@]}" -L"$lib" -lflodd_core -Wl,-s -o "$lib/libflodd_host.so"
 elif [ -n "${STATE:-}" ]; then
   uses=$(python3 tools/parts.py "$name" android-arm64)
   python3 platform/overlay.py "$name" "$out/state" platform/state/embed_state.blood $(scanner)
-  blood_lib "$out/state" "$PWD/$lib/libflodd_core.so" "${small[@]}"
-  host=($here/state/state.c)
+  host+=($here/state/state.c)
+  reads_codes
+  released "$out/state"
   sources+=("$here"/state/java/dev/flodd/*.java)
   rules+=(--pg-conf "$here/state/shrink.pro")
   start_with StateApp
@@ -50,29 +76,29 @@ else
   uses=$(python3 tools/parts.py "$name" android-arm64)
   from=.
   if [ -n "$(scanner)" ]; then from=$out/scan; python3 platform/overlay.py "$name" "$from" $(scanner); fi
-  blood_lib "$from" "$PWD/$lib/libflodd_core.so" "${small[@]}"
+  reads_codes
+  released "$from" & core=$! # beside the Java code
 fi
-[ "$id" = dev.flodd.tasks ] || link+=(--rename-manifest-package "$id")
-case " $uses " in *" scan "*) host+=($here/scan.c) ;; esac
+# The resources get the name of the app as well, which --rename-manifest-package would not do. Android then finds none of them by name.
+sed -i.bak "s/ package=\"[^\"]*\"/ package=\"$id\"/" "$manifest"
 # Only then the system tells the app of its Back gesture while it lasts.
 if [ -n "${DEV:-}" ] || grep -qF 'swipe_back(' examples/"$name"/*.blood; then
   uses="$uses swipe"
   sed -i.bak 's/<application /&android:enableOnBackInvokedCallback="true" /' "$manifest"
 fi
-sh "$here/has.sh" $uses > "$out/Has.java"
+LINKS=$(python3 tools/about.py "$name" links); if [ -n "$LINKS" ]; then uses="$uses link"; fi
+LINKS=$LINKS sh "$here/has.sh" $uses > "$out/Has.java"
 sources+=("$out/Has.java")
 # Each line of device.txt names the uses that need it.
 awk -v uses=" $uses " -v id="$id" 'NR == FNR {
     if (split($0, part, " \\| ") == 2) { n = split(part[1], any, " "); for (i = 1; i <= n; i++) if (index(uses, " " any[i] " ")) {
-      gsub("APP", id, part[2]); if (part[2] ~ /^<uses/) before = before part[2]; else inside = inside part[2]; break } }
+      scheme = tolower(id); gsub("_", "-", scheme); gsub("SCHEME", scheme, part[2]); gsub("APP", id, part[2]); if (part[2] ~ /^<uses/) before = before part[2]; else inside = inside part[2]; break } }
     next }
   /<application/ { printf "%s", before } /<\/application>/ { printf "%s", inside } { print }' "$here/device.txt" "$manifest" > "$manifest.new"
 mv "$manifest.new" "$manifest"
 case " $uses " in *" file "*|*" photo "*) rules+=(--pg-conf "$here/files.pro") ;; esac
+case " $uses " in *" enter "*) rules+=(--pg-conf "$here/enter.pro") ;; esac
 case " $uses " in *" reminder "*) rules+=(--pg-conf "$here/reminder.pro") ;; esac
-sh $gpu/shaders.sh "$out"
-native -Oz -flto -fvisibility=hidden -I$gpu -I"$out" $here/host.c $here/jobs.c $here/reader.c ${host[@]+"${host[@]}"} $gpu/android.c $gpu/gl.c $gpu/loader.c $gpu/batch.c \
-  -L"$lib" -lflodd_core -landroid -ljnigraphics -llog -lEGL -lGLESv3 -lm -Wl,-s -Wl,-soname,libflodd_host.so -o "$lib/libflodd_host.so"
 
 javac -g:source,lines -Xlint:all,-options -Werror --release 11 -cp "$platform" -d "$out/classes" "${sources[@]}"
 if [ -n "${DEV:-}" ]; then
@@ -82,7 +108,7 @@ else
   java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 28 --lib "$platform" "${rules[@]}" \
     --pg-map-output "$out/mapping.txt" --output "$apk" "$out"/classes/dev/flodd/*.class
 fi
-cp assets/WorkSans-Regular.ttf "$out/assets/regular.ttf"; cp assets/WorkSans-Bold.ttf "$out/assets/bold.ttf"
+cp "$(python3 platform/fonts/letters.py "$name")" "$out/assets/fonts"
 mkdir "$out/assets/pictures"
 for file in assets/*.png assets/*.jpg; do # their names are what the app calls them
   if grep -qF "${file#assets/}" examples/"$name"/*.blood; then cp "$file" "$out/assets/pictures/"; fi
@@ -91,13 +117,14 @@ if [ -z "$(ls "$out/assets/pictures")" ] && grep -qF 'ui.image(' examples/"$name
   echo "$name calls ui.image, but no picture was packed: no file name from assets/ stands in full in examples/$name/*.blood. An app that only fetches its pictures needs none." >&2
 fi
 
+if [ -n "${core:-}" ]; then wait "$core"; fi
 "$tools/aapt2" compile --dir $here/res -o "$out/res.zip"
 "$tools/aapt2" link -I "$platform" --manifest "$manifest" ${link[@]+"${link[@]}"} -A "$out/assets" "$out/res.zip" -o "$out/raw.apk"
-(cd "$apk" && zip -qr ../raw.apk classes.dex && zip -q0r ../raw.apk lib)
-"$tools/zipalign" -f -P 16 4 "$out/raw.apk" "$out/flodd.apk"
+# Everything is compressed but resources.arsc, which Android maps. Android unpacks the library when it installs the app.
+rm -rf "$out/all"; mkdir "$out/all"; (cd "$out/all" && unzip -q ../raw.apk && mv ../apk/* . && rm -f ../raw.apk && zip -qrDX ../raw.apk . -x resources.arsc && zip -q0X ../raw.apk resources.arsc)
+"$tools/zipalign" -f $([ -n "${DEV:-}" ] || echo -z) 4 "$out/raw.apk" "$out/aligned.apk" # -z looks for the smallest form, for some seconds
 key=$out/debug.keystore
-[ -f "$key" ] || keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias debug \
-  -dname CN=debug -keyalg RSA -validity 10000 2>/dev/null
-"$tools/apksigner" sign --ks "$key" --ks-pass pass:android --v1-signing-enabled false --v4-signing-enabled false "$out/flodd.apk"
-rm "$out/raw.apk"
-ls -l "$out/flodd.apk" "$lib"
+[ -f "$key" ] || keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass android -alias debug -dname CN=debug -keyalg EC -groupname secp256r1 -validity 10000 2>/dev/null
+java -cp "$tools/lib/apksigner.jar" $here/Sign.java "$out/aligned.apk" "$out/flodd.apk" "$key" android
+rm "$out/raw.apk" "$out/aligned.apk"
+ls -l "$out/flodd.apk"

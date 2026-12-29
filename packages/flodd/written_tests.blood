@@ -1,0 +1,37 @@
+namespace flodd
+
+test "days can be calculated with, over months and leap years" {
+    let d = Day { year: 2026, month: 12, day: 29 }
+    assert d.plus(3) == Day { year: 2027, month: 1, day: 1 } && d.plus(-29).text() == "2026-11-30" && d.plus(0) == d
+    assert Day { year: 2028, month: 2, day: 28 }.plus(1).text() == "2028-02-29"
+    assert Day { year: 2027, month: 1, day: 5 }.since(d) == 7 && d.since(Day { year: 2027, month: 1, day: 5 }) == -7
+    assert d.plus_months(2).text() == "2027-02-28" && d.plus_months(-12).text() == "2025-12-29"
+    // Every day of 40 years follows the one before it, and the weekdays go round.
+    let at = Day { year: 1995, month: 1, day: 1 }
+    for _ in 0..14610u64 {
+        let next = at.plus(1)
+        let first = next.day == 1 && at.day == days_in_month(at.year, at.month)
+        assert (next.day == at.day + 1 && next.month == at.month) || first
+        assert next.weekday() == (at.weekday() + 1) % 7 && next.since(at) == 1
+        at = next
+    }
+    assert at.text() == "2035-01-01"
+}
+
+test "a date is read only when it is one" {
+    assert Day.read("2026-12-29") == .Some(Day { year: 2026, month: 12, day: 29 }) && Day.read("2026-12-29T08:00:00Z").is_some()
+    for no in ["", "2026-13-01", "2026-02-29", "26-12-2026", "2026-1-011", "2026-12-xx", "----------"] { assert Day.read(no).is_none() }
+}
+
+test "dates, times and numbers are written as in their region" {
+    let d = Day { year: 2026, month: 3, day: 9 }
+    assert d.written("DE") == "09.03.2026" && d.written("US") == "3/9/2026" && d.written("GB") == "09/03/2026" && d.written("SE") == "2026-03-09"
+    let t = Time { hour: 21, minute: 5 }
+    assert t.written("DE") == "21:05" && t.written("US") == "9:05 PM" && Time { hour: 0, minute: 30 }.written("US") == "12:30 AM"
+    assert number_text(1234.5, 2, "DE") == "1.234,50" && number_text(1234567.891, 1, "US") == "1,234,567.9" && number_text(-0.004, 2, "") == "0.00"
+    assert number_text(-12.05, 2, "FR") == "-12,05" && number_text(999.0, 0, "CH") == "999" && number_text(1000.0, 0, "CH") == "1’000"
+}
+
+test "a text becomes a part of an address" {
+    assert url_part("a b&c/ä?") == "a%20b%26c%2F%C3%A4%3F" && url_part("Az09-_.~") == "Az09-_.~" && url_part("") == ""
+}

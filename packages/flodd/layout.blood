@@ -93,7 +93,8 @@ priv fn flex(mut t: Tree, fonts: Fonts, n: u32, c: Constraints, horizontal: bool
     let avail = if side { UNBOUNDED } else if horizontal { c.max_w } else { c.max_h }
     let bounded = avail < UNBOUNDED
     let cross_max = if horizontal { c.max_h } else { c.max_w }
-    let cross_min = if s.cross is .Stretch && cross_max < UNBOUNDED { cross_max } else { 0.0 }
+    let stretches = s.cross is .Stretch
+    let cross_min = if !stretches { 0.0 } else if horizontal { c.min_h } else { c.min_w }
     let space = gap_of(s, horizontal)
     let used: f32 = 0.0
     let across: f32 = 0.0
@@ -109,9 +110,9 @@ priv fn flex(mut t: Tree, fonts: Fonts, n: u32, c: Constraints, horizontal: bool
         if share > 0.0 && bounded {
             shares += share
         } else {
-            let left = if bounded { std.f32.max(0.0, avail - used) } else { avail }
             let whole = side && share > 0.0 && c.max_w < UNBOUNDED
-            let z = measure(mut t, fonts, child, if whole { along(true, c.max_w, c.max_w, cross_min, cross_max) } else { along(horizontal, 0.0, left, cross_min, cross_max) })
+            let left = if whole { c.max_w } else { shrink(avail, used) }
+            let z = measure(mut t, fonts, child, along(horizontal, if whole { left } else { 0.0 }, left, cross_min, cross_max))
             used += slot(if horizontal { z.w } else { z.h }, horizontal)
             across = std.f32.max(across, if horizontal { z.h } else { z.w })
         }
@@ -135,27 +136,25 @@ priv fn flex(mut t: Tree, fonts: Fonts, n: u32, c: Constraints, horizontal: bool
     if side { t.nodes[i].content = used }
     let size = c.clamp(if horizontal { Size { w: used, h: across } } else { Size { w: across, h: used } })
     let free = std.f32.max(0.0, (if horizontal { size.w } else { size.h }) - used)
-    let gap = space
     let at: f32 = 0.0
     match s.main {
         .Start => ()
         .Center => at = free * 0.5
         .End => at = free
-        .Between => if count > 1.0 { gap += free / (count - 1.0) }
+        .Between => if count > 1.0 { space += free / (count - 1.0) }
     }
     let wide = if horizontal { size.h } else { size.w }
     child = t.nodes[i].first
     while child != NIL {
         let k = child.to_u64()
         let z = t.nodes[k].size
-        let side = align(s.cross, wide - (if horizontal { z.h } else { z.w }))
-        if horizontal {
-            place(mut t, child, s.pad.l + at, s.pad.t + side)
-            at += slot(z.w, true) + gap
-        } else {
-            place(mut t, child, s.pad.l + side, s.pad.t + at)
-            at += slot(z.h, false) + gap
-        }
+        let main = if horizontal { z.w } else { z.h }
+        let short = wide - (if horizontal { z.h } else { z.w })
+        // How large the largest child is, the others only learn now.
+        if stretches && short > 0.0 { let _ = measure(mut t, fonts, child, along(horizontal, main, main, wide, wide)) }
+        let side = align(s.cross, short)
+        place(mut t, child, s.pad.l + (if horizontal { at } else { side }), s.pad.t + (if horizontal { side } else { at }))
+        at += slot(main, horizontal) + space
         child = t.nodes[k].next
     }
     size
@@ -253,7 +252,10 @@ priv fn view_length(n: Node) -> f32 {
 
 priv fn clamp_scroll(mut t: Tree, n: u32, length: f32) {
     let i = n.to_u64()
-    if t.stretched != 0 && t.stretched == t.nodes[i].id { return }
+    if t.stretched != 0 && t.stretched == t.nodes[i].id {
+        if t.nodes[i].scroll == AT_END { t.nodes[i].scroll = std.f32.max(0.0, t.nodes[i].content - length) + t.over }
+        return
+    }
     t.nodes[i].scroll = clampf(t.nodes[i].scroll, if t.nodes[i].pulls { -PULL_MOST } else { 0.0 }, std.f32.max(0.0, t.nodes[i].content - length))
 }
 

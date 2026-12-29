@@ -1,0 +1,20 @@
+/// Calls Flodd by names that it does not have, for the test of the hints.
+namespace misspelt
+
+@derive(Eq, flodd.Keep) enum Msg { Start, Loaded, Flip }
+@derive(flodd.Keep) struct State { on: bool = false }
+
+fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
+    if m == .Flip { s.on = !s.on }
+}
+
+fn State.copy(s: State) -> State { State { on: s.on } }
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.light()
+    ui.column(flodd.Style { w: .Fill, spacing: 4.0 }) { mut ui =>
+        ui.label("Flip")
+        ui.toggle(s.on, th, .Flip)
+        ui.icon_button(flodd.icons.TRASH, th.text, .Flip)
+    }
+}

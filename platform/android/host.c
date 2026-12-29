@@ -6,6 +6,7 @@
 #include <android/log.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,13 +14,19 @@
 #define LOG(...) __android_log_print(ANDROID_LOG_ERROR, "Flodd", __VA_ARGS__)
 #define JAVA(result, name) JNIEXPORT result JNICALL Java_dev_flodd_Core_##name
 
+// The graphics driver starts here, which takes longer than everything else at the start.
+static pthread_t starter;
+static bool starting;
+
 typedef struct {
     uint64_t core;
     ANativeWindow *window;
+    int32_t window_w, window_h; // when it came
     FloddGpu *gpu;  // NULL: pixels from the CPU
     uint32_t *pixels; // only without `gpu`
     int32_t width, height;
     float w, h, scale; // as last told to the core
+    int32_t ring[4], line; // what a screen reader reads: left, top, right, bottom, and how thick the frame is
     bool repaint;      // the window is new or missed a frame: show everything
 } Host;
 
@@ -54,14 +61,19 @@ static bool use_cpu(Host *h) {
     return allocate(h);
 }
 
-static void leave_window(Host *h) {
+static void drop_gpu(Host *h) {
     flodd_gpu_close(h->gpu);
     h->gpu = NULL;
+}
+
+static void leave_window(Host *h) {
+    if (h->gpu) flodd_gpu_window(h->gpu, NULL);
     if (h->window) ANativeWindow_release(h->window);
     h->window = NULL;
 }
 
 static int32_t min(int32_t a, int32_t b) { return a < b ? a : b; }
+static int32_t max(int32_t a, int32_t b) { return a > b ? a : b; }
 
 // Android may enlarge `dirty`, so rows come from our own complete picture.
 static void show(Host *h, ARect dirty) {
@@ -71,19 +83,58 @@ static void show(Host *h, ARect dirty) {
     int32_t top = dirty.top > 0 ? dirty.top : 0, bottom = min(dirty.bottom, min(h->height, out.height));
     for (int32_t y = top; y < bottom && left < right; y++)
         memcpy((uint32_t *)out.bits + (size_t)y * out.stride + left, h->pixels + (size_t)y * h->width + left, (size_t)(right - left) * 4);
+    const int32_t *r = h->ring;
+    for (int32_t y = max(top, r[1]); h->line > 0 && y < min(bottom, r[3]); y++) {
+        uint32_t *row = (uint32_t *)out.bits + (size_t)y * out.stride;
+        bool edge = y < r[1] + h->line || y >= r[3] - h->line;
+        for (int32_t x = max(left, r[0]); x < min(right, r[2]); x++)
+            if (edge || x < r[0] + h->line || x >= r[2] - h->line) row[x] = 0xffe8731a;
+    }
     ANativeWindow_unlockAndPost(h->window);
 }
 
-JAVA(jlong, open)(JNIEnv *env, jclass type, jbyteArray regular, jbyteArray bold, jfloat w, jfloat h, jfloat scale) {
+static void *start_gpu(void *unused) {
+    (void)unused;
+    return flodd_gpu_prepare();
+}
+
+// An activity that never got a window leaves its driver to the next one.
+JAVA(void, prepare)(JNIEnv *env, jclass type) {
+    (void)env; (void)type;
+    if (!starting) starting = pthread_create(&starter, NULL, start_gpu, NULL) == 0;
+}
+
+static FloddGpu *new_gpu(void) {
+    if (!starting) return flodd_gpu_prepare();
+    void *gpu = NULL;
+    starting = pthread_join(starter, &gpu) != 0;
+    return gpu;
+}
+
+// The memory is needed elsewhere. The next window makes the core send everything again.
+JAVA(void, forget)(JNIEnv *env, jclass type, jlong raw) {
+    (void)env; (void)type;
+    Host *h = (Host *)(intptr_t)raw;
+    if (!h->window) drop_gpu(h);
+}
+
+// Marks what a screen reader reads, `line` pixels thick. The system draws no such mark in a window that is the app's own.
+JAVA(void, ring)(JNIEnv *env, jclass type, jlong raw, jint left, jint top, jint right, jint bottom, jint line) {
+    (void)env; (void)type;
+    Host *h = (Host *)(intptr_t)raw;
+    memcpy(h->ring, (int32_t[4]){left, top, right, bottom}, sizeof h->ring);
+    h->line = line;
+    h->repaint = true;
+}
+
+JAVA(jlong, open)(JNIEnv *env, jclass type, jbyteArray fonts, jfloat w, jfloat h, jfloat scale) {
     (void)type;
     Host *host = calloc(1, sizeof *host);
     if (!host) return 0;
-    jbyte *r = (*env)->GetByteArrayElements(env, regular, NULL), *b = (*env)->GetByteArrayElements(env, bold, NULL);
-    if (r && b)
-        host->core = fl_open(w, h, scale, (uint8_t *)r, (size_t)(*env)->GetArrayLength(env, regular), (uint8_t *)b, (size_t)(*env)->GetArrayLength(env, bold));
+    jbyte *bytes = (*env)->GetByteArrayElements(env, fonts, NULL);
+    if (bytes) host->core = fl_open(w, h, scale, (uint8_t *)bytes, (size_t)(*env)->GetArrayLength(env, fonts));
     check("fl_open");
-    if (r) (*env)->ReleaseByteArrayElements(env, regular, r, JNI_ABORT);
-    if (b) (*env)->ReleaseByteArrayElements(env, bold, b, JNI_ABORT);
+    if (bytes) (*env)->ReleaseByteArrayElements(env, fonts, bytes, JNI_ABORT);
     if (!host->core) { LOG("the app did not open"); free(host); return 0; }
     host->w = w;
     host->h = h;
@@ -95,6 +146,7 @@ JAVA(void, close)(JNIEnv *env, jclass type, jlong raw) {
     (void)env; (void)type;
     Host *h = (Host *)(intptr_t)raw;
     leave_window(h);
+    drop_gpu(h);
     fl_close(h->core);
     free(h->pixels);
     free(h);
@@ -104,13 +156,24 @@ JAVA(void, close)(JNIEnv *env, jclass type, jlong raw) {
 JAVA(void, surface)(JNIEnv *env, jclass type, jlong raw, jobject surface, jboolean gpu) {
     (void)type;
     Host *h = (Host *)(intptr_t)raw;
+    ANativeWindow *window = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
+    int32_t w = window ? ANativeWindow_getWidth(window) : 0, high = window ? ANativeWindow_getHeight(window) : 0;
+    // Android tells of the same one again, for example with another frame rate. With another size it needs new buffers.
+    if (window && window == h->window && w == h->window_w && high == h->window_h) {
+        ANativeWindow_release(window);
+        h->repaint = true;
+        return;
+    }
     leave_window(h);
     if (!surface) return;
-    h->window = ANativeWindow_fromSurface(env, surface);
+    h->window = window;
+    h->window_w = w;
+    h->window_h = high;
     if (!h->window) { LOG("the surface has no window"); return; }
     ANativeWindow_setBuffersGeometry(h->window, 0, 0, WINDOW_FORMAT_RGBA_8888);
     h->repaint = true;
-    if (gpu) h->gpu = flodd_gpu_open(h->window);
+    if (gpu && !h->gpu) h->gpu = new_gpu();
+    if (!gpu || !flodd_gpu_window(h->gpu, h->window)) drop_gpu(h);
     __android_log_print(ANDROID_LOG_INFO, "Flodd", "renderer: %s", h->gpu ? "GPU" : "CPU");
     if (!h->gpu) use_cpu(h);
 }
@@ -198,16 +261,17 @@ JAVA(jint, frame)(JNIEnv *env, jclass type, jlong raw, jdouble now, jlong show_a
     if (!h->window) return 0;
     if (h->gpu) {
         bool loads = flodd_gpu_loads(h->gpu, h->core);
-        uint32_t bits = fl_frame(h->core, now, NULL, 0, NULL, 0) | (loads ? FL_ANIMATING : 0);
+        int32_t part[4] = {0};
+        uint32_t bits = fl_frame(h->core, now, NULL, 0, part, 4) | (loads ? FL_ANIMATING : 0);
         check("fl_frame");
         if (bits & FL_AGAIN) return (jint)bits;
         if (!h->repaint && !(bits & FL_CHANGED) && !again) return (jint)bits;
+        flodd_gpu_ring(h->gpu, h->ring, h->line);
         if (show_at) flodd_gpu_show_at(h->gpu, show_at);
-        h->repaint = !flodd_gpu_draw(h->gpu, h->core, ANativeWindow_getWidth(h->window), ANativeWindow_getHeight(h->window));
+        h->repaint = !flodd_gpu_draw(h->gpu, h->core, ANativeWindow_getWidth(h->window), ANativeWindow_getHeight(h->window), h->repaint ? NULL : part);
         if (!h->repaint) return (jint)bits;
         LOG("the GPU failed, going on with the CPU");
-        flodd_gpu_close(h->gpu);
-        h->gpu = NULL;
+        drop_gpu(h);
         use_cpu(h);
         return (jint)(bits | FL_ANIMATING);
     }

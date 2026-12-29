@@ -2,6 +2,7 @@
 #ifdef DATABASE
 #include "../database/worker.h"
 #endif
+#include <ctype.h>
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
@@ -13,7 +14,8 @@
 #include <unistd.h>
 
 // Kinds of orders, see packages/flodd/embed_work.blood and embed_words.blood.
-enum { FETCH = 1, TIMER, LOAD, SAVE, REMOVE, FORGET, DECODE, WORDS, PIECES, OPEN, ADDRESS, VISIT, TEXTS, SHARE, SHARE_FILE, PHOTO, NOTE, QUERY, CHANGE, PLACE, SCAN, NOW };
+enum { FETCH = 1, TIMER, LOAD, SAVE, REMOVE, FORGET, DECODE, WORDS, PIECES, OPEN, ADDRESS, VISIT, TEXTS, SHARE, SHARE_FILE, PHOTO, NOTE, QUERY, CHANGE, PLACE, SCAN, NOW,
+       SECRET = 34, PROVE, ENTER, RECORD, RECORDED, STREAM, TALK };
 
 // A line of text in logical pixels, for the arrow keys, and how long a step of the keys glides, as on the web.
 enum { LINE = 40, GLIDE = 45 };
@@ -167,19 +169,26 @@ static void ask_database(bool change, uint32_t id, uint32_t count, const char *n
 }
 #endif
 
+#ifdef DATABASE
+// Gives the app the next answer of the database, if there is one.
+static bool hand_stored(void) {
+    uint32_t id, code;
+    size_t len;
+    if (!flodd_worker_done(&id, &code, &len)) return false;
+    uint8_t *body = checked(malloc(len + 1));
+    flodd_worker_take(body, len);
+    desk_answer(id, code, NULL, 0, body, len);
+    free(body);
+    return true;
+}
+#endif
+
 void desk_stored(void) {
 #ifdef RELOAD
     dev_look();
 #endif
 #ifdef DATABASE
-    uint32_t id, code;
-    size_t len;
-    while (flodd_worker_done(&id, &code, &len)) {
-        uint8_t *body = checked(malloc(len + 1));
-        flodd_worker_take(body, len);
-        desk_answer(id, code, NULL, 0, body, len);
-        free(body);
-    }
+    while (hand_stored()) {}
 #endif
 }
 
@@ -253,11 +262,35 @@ static void decode(uint32_t id, const uint8_t *size) {
     face_decode(id, w, h, file, len);
 }
 
-void desk_visit(const char *address) {
+// The address in the app that a link from outside leads to, the same as a browser gives: without what its links begin with, and readable.
+static char *inside(const char *link) {
+    char *address = checked(strdup(link));
+#ifdef LINKS
+    for (const char *one = LINKS; *one; one += strlen(one) + 1) {
+        if (strncasecmp(link, one, strlen(one))) continue;
+        link += strlen(one);
+        link += strspn(link, "/#");
+        char *to = address;
+        for (; *link; link++) {
+            unsigned byte;
+            // Signs with a meaning in an address stay as they are.
+            if (*link == '%' && isxdigit((uint8_t)link[1]) && isxdigit((uint8_t)link[2]) && sscanf(link + 1, "%2x", &byte) == 1 && byte && !strchr(";/?:@&=+$,#", (int)byte)) { *to++ = (char)byte; link += 2; }
+            else *to++ = *link;
+        }
+        while (to > address && to[-1] == '/') to--;
+        *to = 0;
+        break;
+    }
+#endif
+    return address;
+}
+
+void desk_visit(const char *link) {
+    char *address = inside(link);
     uint32_t id = desk.visit;
     desk.visit = 0;
-    if (id) desk_answer(id, DONE, NULL, 0, address, strlen(address));
-    else desk.address = checked(strdup(address));
+    if (id) { desk_answer(id, DONE, NULL, 0, address, strlen(address)); free(address); }
+    else desk.address = address;
 }
 
 #ifdef DEVICE
@@ -290,6 +323,65 @@ static void device(uint32_t kind, uint32_t id, uint32_t ms, const char *name, ch
 }
 #endif
 
+#ifdef GEAR
+static struct { uint32_t shortcuts, returned; char *keys; } gear;
+
+bool desk_shortcut(bool mod, bool alt, bool shift, const char *key) {
+    if (!gear.shortcuts || !*key || (!mod && !alt && desk_field()->id)) return false;
+    // A sign such as ? needs Shift on many keyboards, so it counts with and without.
+    bool sign = !key[1] && !isalnum((unsigned char)*key);
+    char *rest = gear.keys;
+    while (*rest) {
+        char want[64], *wanted = rest, *stop = strchr(rest, '\n');
+        if (!stop) break;
+        rest = stop + 1;
+        for (int with = 0; with < 2; with++) {
+            if (with != shift && !(sign && !with)) continue;
+            int n = snprintf(want, sizeof want, "%s%s%s%s", mod ? "Mod+" : "", alt ? "Alt+" : "", with ? "Shift+" : "", key);
+            if (n != stop - wanted || memcmp(want, wanted, (size_t)n)) continue;
+            uint32_t id = gear.shortcuts;
+            gear.shortcuts = 0;
+            desk_answer(id, DONE, NULL, 0, want, (size_t)n);
+            return true;
+        }
+    }
+    return false;
+}
+
+void desk_back(void) {
+    uint32_t id = gear.returned;
+    gear.returned = 0;
+    if (id) desk_answer(id, DONE, NULL, 0, NULL, 0);
+}
+
+static bool forget_gear(uint32_t id) {
+    if (id == gear.shortcuts) gear.shortcuts = 0;
+    else if (id == gear.returned) gear.returned = 0;
+    else return gear_hang_up(id);
+    return true;
+}
+#else
+#define forget_gear(id) false
+#endif
+
+// What else goes on until it is over or the app stops it.
+static bool forget_more(uint32_t id) {
+    (void)id; // an app without any of these
+#ifdef PROVES
+    if (prove_hang_up(id)) return true;
+#endif
+#ifdef ENTERS
+    if (enter_hang_up(id)) return true;
+#endif
+#ifdef RECORDS
+    if (record_hang_up(id)) return true;
+#endif
+#ifdef TALKS
+    if (talk_hang_up(id)) return true;
+#endif
+    return forget_gear(id);
+}
+
 static bool take_order(void) {
     size_t len;
     while ((len = fl_work(desk_app, desk.order.at, desk.order.room)) > desk.order.room) grow(&desk.order, len);
@@ -306,15 +398,18 @@ static bool take_order(void) {
     memcpy(head, part[1], size[1]); head[size[1]] = 0;
     memcpy(body, part[2], size[2]);
     switch (kind) {
-    case FETCH:
+    case FETCH: case STREAM:
         // A GET with a body is refused everywhere, because a browser refuses it.
         if ((strncasecmp(name, "https://", 8) && strncasecmp(name, "http://", 7)) || (size[2] && (!strncmp(head, "GET", 3) || !strncmp(head, "HEAD", 4))))
             fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0);
+#ifdef STREAMS
+        else if (kind == STREAM) face_stream(id, ms, name, head, (uint8_t *)body, size[2]);
+#endif
         else face_fetch(id, ms, name, head, (uint8_t *)body, size[2]);
         break;
     case TIMER: add_timer(id, ms); break;
     case LOAD: case SAVE: case REMOVE: keep(kind, id, name, size[0], (uint8_t *)body, size[2]); break;
-    case FORGET: if (id == desk.visit) desk.visit = 0; else if (!drop_timer(id)) face_hang_up(id); break;
+    case FORGET: if (id == desk.visit) desk.visit = 0; else if (!drop_timer(id) && !forget_more(id)) face_hang_up(id); break;
     case DECODE: decode(id, (uint8_t *)body); break;
     case WORDS: case PIECES: words(kind, id, (uint8_t *)body, size[2]); break;
     case OPEN: if (may_open(name)) face_open(name); break;
@@ -326,6 +421,24 @@ static bool take_order(void) {
         break;
 #ifdef DEVICE
     case SHARE: case SHARE_FILE: case PHOTO: case NOTE: device(kind, id, ms, name, head, (uint8_t *)body, size[2]); break;
+#endif
+#ifdef GEAR
+    case SHORTCUTS:
+        gear.shortcuts = id;
+        gear.keys = checked(realloc(gear.keys, size[2] + 1));
+        memcpy(gear.keys, body, size[2]);
+        gear.keys[size[2]] = 0;
+        break;
+    case RETURNED: gear.returned = id; break;
+    case PICK: case CLIP: case BUZZ: case AWAKE: case SOUND: case SOCKET: case TELL: case ONLINE: case FULL:
+        gear_order(kind, id, ms, name, head, (uint8_t *)body, size[2]);
+        break;
+#endif
+#ifdef VIEW
+    case VIEWS: views_order((uint8_t *)body, size[2]); break;
+#endif
+#ifdef TALKS
+    case TALK: talk_order(id, ms, name, body, size[2]); break;
 #endif
 #ifdef DATABASE
     case QUERY: case CHANGE: ask_database(kind == CHANGE, id, ms, name, size[0], (uint8_t *)head, size[1], (uint8_t *)body, size[2]); break;
@@ -339,7 +452,27 @@ static bool take_order(void) {
         fl_answer(desk_app, id, DONE, NULL, 0, (const uint8_t *)text, (size_t)length);
         break;
     }
-    case PLACE: case SCAN: fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0); break; // not here yet
+#ifdef PLACES
+    case PLACE: face_place(id, ms); break;
+#endif
+#ifdef SCANS
+    case SCAN: face_scan(id, name, head); break;
+#endif
+#ifdef SECRETS
+    case SECRET: face_secret(id, ms, name, (uint8_t *)body, size[2]); break;
+#endif
+#ifdef PROVES
+    case PROVE: face_prove(id, name); break;
+#else
+    case PROVE: fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0); break;
+#endif
+#ifdef ENTERS
+    case ENTER: face_enter(id, name, head); break;
+#endif
+#ifdef RECORDS
+    case RECORD: face_record(id, ms); break;
+    case RECORDED: face_recorded(ms); break;
+#endif
     default: break;
     }
     free(name);
@@ -349,6 +482,14 @@ static bool take_order(void) {
 void desk_work(void) {
     while (take_order()) {}
     check("fl_work");
+#ifdef DATABASE
+    // The answer to a small order is often here already. A long chain of them still leaves the window time for its frames.
+    static bool chained;
+    if (chained) return;
+    chained = true;
+    for (double from = face_now(); hand_stored() && face_now() - from < 4; ) while (take_order()) {}
+    chained = false;
+#endif
 }
 
 void desk_answer(uint32_t id, uint32_t code, const void *head, size_t head_len, const void *body, size_t body_len) {
@@ -655,18 +796,31 @@ void desk_insets(float left, float top, float right, float bottom) {
     event(FL_INSETS_END, 0, right, bottom, 0);
 }
 
-void desk_around(int32_t accent, bool glass) { event(FL_AROUND, FL_MOUSE | (glass ? FL_GLASS : 0), (float)accent, 0, 0); }
+// Two letters as ten bits, or 0 when there are other signs or a third letter.
+static uint32_t two_letters(const char *t) {
+    if (!isalpha((unsigned char)t[0]) || !isalpha((unsigned char)t[1]) || isalpha((unsigned char)t[2])) return 0;
+    return (uint32_t)(t[0] & 31) << 5 | (uint32_t)(t[1] & 31);
+}
+
+void desk_around(int32_t accent, uint32_t is, float text, const char *language) {
+    uint32_t first = language && *language ? two_letters(language) : 0;
+    // The region is the last part, behind a script such as `zh-Hant-TW`.
+    const char *last = first ? language + 2 : "";
+    for (const char *t = last; *t && *t != '.' && *t != '@'; t++) if (*t == '-' || *t == '_') last = t;
+    uint32_t region = first && *last && *last != '.' && *last != '@' ? two_letters(last + 1) : 0;
+    event(FL_AROUND, FL_MOUSE | is, (float)accent, text, (float)(first << 10 | region));
+}
 
 bool desk_open(float w, float h, float scale, const char *address) {
     const DeskFile *f = desk_files;
-    desk_app = fl_open(w, h, scale, f[0].from, (size_t)(f[0].to - f[0].from), f[1].from, (size_t)(f[1].to - f[1].from));
+    desk_app = fl_open(w, h, scale, f->from, (size_t)(f->to - f->from));
     check("fl_open");
     if (!desk_app) return false;
     desk.w = w;
     desk.h = h;
     desk_scale = scale;
-    desk.address = address;
-    for (f += 2; f->name; f++) fl_picture(desk_app, (const uint8_t *)f->name, strlen(f->name), f->from, (size_t)(f->to - f->from));
+    desk.address = inside(address);
+    for (f++; f->name; f++) fl_picture(desk_app, (const uint8_t *)f->name, strlen(f->name), f->from, (size_t)(f->to - f->from));
     event(FL_SYSTEM_TEXT, 0, scale, 0, 0);
 #ifdef RELOAD
     dev_start();

@@ -1,0 +1,50 @@
+/// A list in sections, such as names by their first letter or messages by day, whose heads stay in sight.
+namespace flodd
+
+/// A [[Ui.feed]] where some rows are the head of those after them. The head of the topmost section stays at the upper edge until the next one
+/// pushes it away. `head(i)` answers the row that is the head of the row `i`, and `i` itself for a head. `body` builds a row, heads too; give
+/// a head the colour of the page, because the other rows go on below it.
+///
+/// ```blood
+/// ui.section_feed(s.rows.len(), flodd.Feed { }, flodd.Style { w: .Fill, h: .Fill }, { i => s.rows[i].head }) { mut ui, i => .. }
+/// ```
+@inline(never)
+pub fn Ui.section_feed<Msg>(mut ui: Ui<Msg>, rows: u64, feed: Feed, style: Style, head: (u64) -> u64, body: (mut Ui<Msg>, u64) -> ()) {
+    let place = open(mut ui, .Layer, Style { w: style.w, h: style.h, grow: style.grow })
+    let last = ui.tree.nodes[place.node.to_u64()].first
+    let (at, up): (Option<u64>, f32) = if last == NIL { (.None, 0.0) } else { stuck(ui.tree, last, rows, feed, head) }
+    let before = if last == NIL { UNBOUNDED } else { ui.tree.nodes[last.to_u64()].scroll }
+    ui.feed(rows, feed, Style { grow: 0.0, ..style }) { mut ui, i => body(mut ui, i) }
+    // The list corrects its place when a row is higher than expected, and the head follows in the next build.
+    if ui.tree.nodes[ui.tree.nodes[place.node.to_u64()].first.to_u64()].scroll != before { ui.tree.short_list = true; ui.animating = true }
+    if at is .Some(row) {
+        ui.key((1 << 41) + row)
+        ui.meaning(Meaning { role: .Hidden })
+        let over = open(mut ui, .Stack, Style { w: .Fill, pad: Insets { l: style.pad.l, r: style.pad.r } })
+        body(mut ui, row)
+        close(mut ui, over)
+        let high = ui.tree.nodes[over.node.to_u64()].size.h
+        // Its height is known after its first layout.
+        if high == 0.0 { ui.tree.short_list = true; ui.animating = true }
+        set_layer(mut ui.tree, over.node, Layer { dy: if high > 0.0 { std.f32.min(up / high - 1.0, 0.0) } else { 0.0 } })
+    }
+    close(mut ui, place)
+}
+
+/// The head that stays, and how far below the upper edge the next one is.
+priv fn stuck(t: Tree, list: u32, rows: u64, feed: Feed, head: (u64) -> u64) -> (Option<u64>, f32) {
+    let i = list.to_u64()
+    let top = t.origin(list).1
+    let row = t.nodes[i].row_at + feed.older - std.num.min(t.nodes[i].most.to_u64(), feed.older)
+    let found: Option<u64> = .None
+    if t.nodes[i].first == NIL { return (found, 0.0) }
+    // The first and the last box stand for the rows that are not built.
+    let child = t.nodes[t.nodes[i].first.to_u64()].next
+    while child != NIL && child != t.nodes[i].last && row < rows {
+        let y = t.origin(child).1 - top
+        if y < 0.0 { found = .Some(head(row)) } else if head(row) == row { return (found, y) }
+        row += 1
+        child = t.nodes[child.to_u64()].next
+    }
+    (found, UNBOUNDED)
+}

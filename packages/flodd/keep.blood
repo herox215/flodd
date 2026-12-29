@@ -210,7 +210,7 @@ impl Keep for str {
     }
     fn back(from: [u8], mut _lost: Vec<str>) -> Option<Self> {
         if from.is_empty() || from[0] != TEXT { return .None }
-        .Some(std.text.from_utf8_lossy(from[1..]))
+        .Some(text_from(from[1..]))
     }
 }
 

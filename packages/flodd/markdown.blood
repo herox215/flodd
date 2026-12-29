@@ -1,0 +1,323 @@
+/// Texts in Markdown, as people write them in chats and notes, and as language models answer.
+///
+/// It knows headings, paragraphs, lists in lists, check lists, quotes, code, tables, lines, links, and strong, slanted and
+/// crossed out words. A text that is still
+/// being written shows as far as it is there. HTML is shown as it is written, and pictures as links.
+namespace flodd
+
+@derive(Copy, Eq, Show)
+enum PassageKind { Paragraph, Heading, Bullet, Number, Task, Quote, Code, Row, Head, Rule }
+
+/// One block. `level` is that of a heading, or how deep a list or a quote is, and `n` the number in a list, 1 for a task that is done, or two bits
+/// for each column of a table: 2 for the right side and 3 for the middle.
+@derive(Eq, Show)
+struct Passage { kind: PassageKind, level: u32 = 0, n: u32 = 0, cells: Vec<str> }
+
+/// Shows a text in Markdown. `send` turns the address of a tapped link into a message, which should open it, see [[Work.open]]:
+///
+/// `ui.markdown(s.answer, th, { url => Msg.Open(url) })`
+///
+/// All of the text is read in each build. For long ones that stay the same, put it into a [[Ui.memo]].
+@inline
+pub fn Ui.markdown<Msg>(mut ui: Ui<Msg>, text: str, th: Theme, send: (str) -> Msg) {
+    let place = open(mut ui, .Column, Style { w: .Fill, gap: th.text_size * 0.75 })
+    for m in marks_of(text) {
+        let block = ui.mark_block(m, th)
+        for col in 0..m.cells.len() {
+            let cell = m.cells[col]
+            let plain = rich_of(m, cell, th)
+            let rich = if ui.tree.said.is_empty() { plain } else { plain.saying(ui.tree) }
+            // The box of a task says its text.
+            if m.kind is .Task && !cell.contains("](") { ui.meaning(Meaning { role: .Hidden }) }
+            // Lines of code go on to the side, and anything else breaks.
+            let around = open(mut ui, if m.kind is .Code { .Side } else { .Stack }, Style { grow: 1.0, w: if m.kind is .Code { .Fill } else { .Hug }, main: m.side(col) })
+            let n = rich_text(mut ui, rich, mark_font(m, th).0, .Hug)
+            for k in 0..ui.tree.nodes[n.to_u64()].spots.len() {
+                let link = ui.link_at(rich, n, k)
+                let url = link.url.clone()
+                link_area(mut ui, n, k, rich, link.span, link.first, send(url))
+            }
+            close(mut ui, around)
+        }
+        ui.mark_end(block, m, th)
+    }
+    close(mut ui, place)
+}
+
+/// To which side of its column a cell of a table goes.
+priv fn Passage.side(m: Passage, col: u64) -> Justify {
+    if !(m.kind is .Row | .Head) || col > 15 { return .Start }
+    [Justify.Start, .Start, .End, .Center][((m.n >> (col.to_u32() * 2)) & 3).to_u64()]
+}
+
+/// Which link the `k`th place of a link in a text belongs to, and whether it is the first one of it.
+priv struct LinkPlace { span: u64, first: bool, url: str }
+
+priv fn Ui.link_at<Msg>(ui: Ui<Msg>, rich: Rich, n: u32, k: u64) -> LinkPlace {
+    let span = ui.tree.nodes[n.to_u64()].spots[k].span
+    LinkPlace { span, first: k == 0 || ui.tree.nodes[n.to_u64()].spots[k - 1].span != span, url: rich.address_of(span) }
+}
+
+/// The size of a block's letters, and whether they are bold.
+priv fn mark_font(m: Passage, th: Theme) -> (TextStyle, bool) {
+    let size = th.text_size * (if m.kind is .Heading { [1.6f32, 1.35f32, 1.15f32, 1.0f32][std.num.min(m.level, 4).to_u64() - 1] } else if m.kind is .Code { 0.9 } else { 1.0 })
+    let bold = m.kind is .Heading | .Head
+    (TextStyle { size, bold, color: if m.kind is .Quote { th.muted } else { th.text }, wrap: !(m.kind is .Code), mark: th.accent, lead: if m.kind is .Heading { 0.0 } else { size * 0.2 } }, bold)
+}
+
+/// What is around the text of a block: a mark before it, a line at its side, or a ground.
+priv fn Ui.mark_block<Msg>(mut ui: Ui<Msg>, m: Passage, th: Theme) -> Place {
+    let step = th.text_size * 1.5
+    let style = match m.kind {
+        .Code => Style { w: .Fill, bg: th.line.dim(0.5), radius: std.f32.min(th.panel_radius, 10.0), pad: Insets.xy(12.0, 10.0) }
+        .Bullet | .Number | .Task => Style { w: .Fill, pad: Insets { l: m.level.to_f32() * step } }
+        .Quote => Style { w: .Fill, gap: step * 0.6 }
+        .Row | .Head => Style { w: .Fill, gap: 12.0, pad: Insets.xy(0.0, 2.0) }
+        .Rule => Style { w: .Fill, h: .Px(th.border), bg: th.line }
+        _ => Style { w: .Fill }
+    }
+    if m.kind is .Heading { ui.meaning(Meaning { role: .Heading }) }
+    let place = open(mut ui, .Row, style)
+    let font = mark_font(m, th).0
+    match m.kind {
+        .Quote => for _ in 0..m.level { ui.box(Style { w: .Px(3.0), h: .Px(th.text_size * 1.4), radius: 1.5, bg: th.accent }) }
+        .Number => ui.text_box("${m.n}.", font, Style { w: .Least(step) })
+        .Bullet | .Task => {
+            // Drawn, because not every font has the signs. The sign is in the middle of the first line.
+            let task = m.kind is .Task
+            let side = std.f32.round(th.text_size * (if task { 0.8 } else { 0.35 }))
+            let sign = open(mut ui, .Stack, Style { w: .Px(step), h: .Px(th.text_size * 1.4), cross: .Center })
+            if task { ui.label(starless(m.cells[0])); ui.meaning(Meaning { role: .Checkbox, on: m.n == 1 }) }
+            ui.box(Style { w: .Px(side), h: .Px(side), radius: if task { 3.0 } else { side * 0.5 }, bg: if task && m.n == 0 { CLEAR } else { th.accent }, border: if task { 1.5 } else { 0.0 }, border_color: th.accent })
+            close(mut ui, sign)
+        }
+        _ => {}
+    }
+    place
+}
+
+priv fn Ui.mark_end<Msg>(mut ui: Ui<Msg>, place: Place, m: Passage, th: Theme) {
+    close(mut ui, place)
+    if m.kind is .Head { ui.divider(th) }
+}
+
+// Reading
+
+/// All blocks of a text.
+fn marks_of(text: str) -> Vec<Passage> {
+    let out: Vec<Passage> = []
+    // The lines of the paragraph so far. A line right below one goes on in it, also in a list or a quote.
+    let open = false
+    let from: u64 = 0
+    let code = false
+    let fence: u64 = 0
+    let broken = false
+    while from < text.len() {
+        let end = from
+        while end < text.len() && text.byte(end) != 10 { end += 1 }
+        // Two blanks or a backslash at the end of a line ask for a new one.
+        let hard = broken
+        broken = text[from..end].ends_with("  ") || text[from..end].ends_with("\\")
+        let line = text[from..end].trim_end()
+        from = end + 1
+        let at: u64 = 0
+        while at < line.len() && (line.byte(at) == 32 || line.byte(at) == 9) { at += 1 }
+        let rest = line[at..]
+        if rest.starts_with("```") || rest.starts_with("~~~") {
+            if !code { out.push(Passage { kind: .Code, cells: [""] }); fence = at }
+            code = !code
+            open = false
+            continue
+        }
+        if code {
+            // As far to the left as the line that began it.
+            let i = out.len() - 1
+            if !out[i].cells[0].is_empty() { out[i].cells[0].push("\n") }
+            out[i].cells[0].push(line[std.num.min(at, fence)..])
+            continue
+        }
+        if rest.is_empty() { open = false; continue }
+        if mark_line(rest, (at / 2).to_u32(), mut out) { open = !(out[out.len() - 1].kind is .Heading | .Row | .Head | .Rule); continue }
+        if open {
+            let i = out.len() - 1
+            if out[i].cells[0].ends_with("\\") { out[i].cells[0] = out[i].cells[0][0..out[i].cells[0].len() - 1].clone() }
+            out[i].cells[0].push(if hard { "\n" } else { " " })
+            out[i].cells[0].push(rest)
+        } else { out.push(Passage { kind: .Paragraph, cells: [rest.clone()] }); open = true }
+    }
+    out
+}
+
+/// Takes a line that begins a block of its own. `deep` is how far it is moved in.
+priv fn mark_line(line: str, deep: u32, mut out: Vec<Passage>) -> bool {
+    let first = line.byte(0)
+    let same: u64 = 0
+    while same < line.len() && line.byte(same) == first { same += 1 }
+    if first == 35 && same <= 6 && same < line.len() && line.byte(same) == 32 {
+        out.push(Passage { kind: .Heading, level: same.to_u32(), cells: [line[same..].trim()] })
+        return true
+    }
+    // Three or more of - * _ and nothing else are a line.
+    if same == line.len() && same >= 3 && (first == 45 || first == 42 || first == 95) { out.push(Passage { kind: .Rule, cells: [] }); return true }
+    if first == 62 {
+        let level: u32 = 0
+        let at: u64 = 0
+        while at < line.len() && (line.byte(at) == 62 || line.byte(at) == 32) { if line.byte(at) == 62 { level += 1 }; at += 1 }
+        out.push(Passage { kind: .Quote, level, cells: [line[at..].clone()] })
+        // Lines of one quote are one paragraph.
+        let i = out.len() - 1
+        if i > 0 && out[i - 1].kind is .Quote && out[i - 1].level == level && !out[i].cells[0].is_empty() && !out[i - 1].cells[0].is_empty() {
+            let more = out[i].cells[0].clone()
+            out[i - 1].cells[0].push(" ")
+            out[i - 1].cells[0].push(more)
+            let _ = (try out.pop()).ok()
+        }
+        return true
+    }
+    if first == 124 && line.len() > 1 { mark_row(line, mut out); return true }
+    if line.len() > 1 && line.byte(1) == 32 && (first == 45 || first == 42 || first == 43) {
+        let rest = line[2..].trim()
+        let task = rest.starts_with("[ ] ") || rest.starts_with("[x] ") || rest.starts_with("[X] ")
+        out.push(Passage { kind: if task { .Task } else { .Bullet }, level: deep, n: if task && rest.byte(1) != 32 { 1 } else { 0 }, cells: [if task { rest[4..].clone() } else { rest }] })
+        return true
+    }
+    let n: u32 = 0
+    let at: u64 = 0
+    while at < line.len() && at < 6 && line.byte(at) >= 48 && line.byte(at) <= 57 { n = n * 10 + (line.byte(at) - 48).to_u32(); at += 1 }
+    if at == 0 || at + 1 >= line.len() || (line.byte(at) != 46 && line.byte(at) != 41) || line.byte(at + 1) != 32 { return false }
+    out.push(Passage { kind: .Number, level: deep, n, cells: [line[at + 2..].trim()] })
+    true
+}
+
+/// A row of a table. The one that is only dashes makes the row before it the head.
+priv fn mark_row(line: str, mut out: Vec<Passage>) {
+    let dashes = true
+    for i in 0..line.len() { let b = line.byte(i); if b != 124 && b != 45 && b != 58 && b != 32 { dashes = false } }
+    if dashes {
+        let i = out.len()
+        if i == 0 || !(out[i - 1].kind is .Row) { return }
+        out[i - 1].kind = .Head
+        let col: u32 = 0
+        for k in 1..line.len() {
+            if line.byte(k) == 124 && col < 16 {
+                let cell = line[0..k].trim_end()
+                let first = k - 1
+                while first > 0 && line.byte(first - 1) != 124 { first -= 1 }
+                let left = line[first..k].trim_start().starts_with(":")
+                if cell.ends_with(":") { out[i - 1].n |= (if left { 3u32 } else { 2 }) << (col * 2) }
+                col += 1
+            }
+        }
+        return
+    }
+    let cells: Vec<str> = []
+    let from: u64 = 1
+    for i in 1..line.len() {
+        if line.byte(i) == 124 && line.byte(i - 1) != 92 { cells.push(line[from..i].trim()); from = i + 1 }
+    }
+    if from < line.len() { cells.push(line[from..].trim()) }
+    let i = out.len()
+    let n = if i > 0 && out[i - 1].kind is .Row | .Head { out[i - 1].n } else { 0 }
+    out.push(Passage { kind: .Row, n, cells: move cells })
+}
+
+/// The parts of one paragraph.
+fn rich_of(m: Passage, text: str, th: Theme) -> Rich {
+    let r = Rich.new()
+    let (font, always) = mark_font(m, th)
+    if m.kind is .Code { r.add(if text.is_empty() { " " } else { text }, font); return r }
+    // Which signs are open: 1 slants, 2 are strong, 3 are both, and 4 crosses out.
+    let on: u64 = 0
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        let look = font.marked_up(on)
+        // How many bytes the sign has, and where the text goes on.
+        let next = i + 1
+        if b == 92 && i + 1 < text.len() && is_sign(text.byte(i + 1)) {
+            r.add(text[from..i], look)
+            from = i + 1
+            next = i + 2
+        } else if b == 96 {
+            let end = find_mark(text, "`", i + 1)
+            if end < text.len() {
+                r.add(text[from..i], look)
+                r.add(text[i + 1..end], TextStyle { color: th.accent, ..look })
+                next = end + 1
+                from = next
+            }
+        } else if b == 42 || b == 95 {
+            let size: u64 = 1
+            while size < 3 && i + size < text.len() && text.byte(i + size) == b { size += 1 }
+            next = i + size
+            // An underscore in a word, and a sign between blanks, are what they look like.
+            let before = i > 0 && text.byte(i - 1) > 32
+            let after = next < text.len() && text.byte(next) > 32
+            let ends = on & size != 0 && before && (b == 42 || !after || is_gap(text.byte(next)))
+            let starts = after && (b == 42 || !before || is_gap(text.byte(i - 1))) && find_mark(text, text[i..next], next) < text.len()
+            if ends || starts {
+                r.add(text[from..i], look)
+                on = if ends { on & ~size } else { on | size }
+                from = next
+            }
+        } else if b == 126 && text[i..].starts_with("~~") && (on & 4 != 0 || find_mark(text, "~~", i + 2) < text.len()) {
+            r.add(text[from..i], look)
+            on = on ^ 4
+            next = i + 2
+            from = next
+        } else if b == 91 {
+            let middle = find_mark(text, "](", i + 1)
+            let end = find_mark(text, ")", middle)
+            if end < text.len() && middle > i + 1 {
+                // The ! of a picture goes with it.
+                r.add(text[from..if i > from && text.byte(i - 1) == 33 { i - 1 } else { i }], look)
+                r.address(starless(text[i + 1..middle]), text[middle + 2..end].clone(), look, th)
+                next = end + 1
+                from = next
+            }
+        } else if b == 104 && (i == 0 || is_gap(text.byte(i - 1))) && (text[i..].starts_with("https://") || text[i..].starts_with("http://")) {
+            let end = i
+            while end < text.len() && text.byte(end) != 32 && text.byte(end) != 10 && text.byte(end) != 62 { end += 1 }
+            // What ends the sentence is no part of it.
+            while is_sign(text.byte(end - 1)) && text.byte(end - 1) != 47 { end -= 1 }
+            r.add(text[from..i], look)
+            r.address(text[i..end], text[i..end].clone(), look, th)
+            next = end
+            from = end
+        }
+        i = next
+    }
+    r.add(text[from..], font.marked_up(on))
+    r
+}
+
+priv fn Rich.address(mut r: Rich, text: str, url: str, font: TextStyle, th: Theme) { r.link_to(text, TextStyle { color: th.accent, ..font }, 0, url) }
+
+/// The font inside of the signs `on`.
+priv fn TextStyle.marked_up(font: TextStyle, on: u64) -> TextStyle {
+    let f = if on & 2 != 0 { TextStyle { bold: true, ..font } } else { font }
+    let g = if on & 1 != 0 { f.italic() } else { f }
+    if on & 4 != 0 { g.crossed() } else { g }
+}
+
+/// A text without the stars around strong words.
+priv fn starless(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..text.len() { if text.byte(i) == 42 { out.push(text[from..i]); from = i + 1 } }
+    out.push(text[from..])
+    out
+}
+
+/// Where `what` is from `at` on, or the end.
+priv fn find_mark(text: str, what: str, at: u64) -> u64 {
+    let i = at
+    while i + what.len() <= text.len() && !text[i..].starts_with(what) { i += 1; while i < text.len() && text.byte(i) >= 128 && text.byte(i) < 192 { i += 1 } }
+    if i + what.len() <= text.len() { i } else { text.len() }
+}
+
+/// Punctuation of ASCII.
+priv fn is_sign(b: u8) -> bool { b > 32 && b < 48 || b > 57 && b < 65 || b > 90 && b < 97 || b > 122 && b < 127 }
+
+priv fn is_gap(b: u8) -> bool { b <= 32 || is_sign(b) }

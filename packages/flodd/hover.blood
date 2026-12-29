@@ -25,6 +25,8 @@ pub fn App.hover<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, parts: Parts = Pa
         }
         at = app.ui.tree.nodes[i].parent
     }
+    // What only passes under the mouse while a screen moves does not light up.
+    if app.ui.sliding { id = 0 }
     if id != app.hovered {
         app.touch_up_pixels(app.hovered)
         app.touch_up_pixels(id)

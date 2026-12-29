@@ -40,32 +40,30 @@ priv fn Session.save(s: Session, path: str) needs { std.sys.Fs } fails { std.sys
 pub fn main() fails { std.sys.IoError, image.Error, flodd.BadFont } {
     provide { std.sys.Host } {
         let args = std.os.args()
-        if args.len() < 4 { std.sys.Stdio.eprintln("usage: tasks FONT BOLD OUT_DIR PICTURE_DIR"); return }
-        let regular = std.sys.Fs.read(args[0])?
-        let bold = std.sys.Fs.read(args[1])?
-        let host = flodd.embed.Host.open<State, Msg>(State.sample(), 390.0, 720.0, 2.0, regular, bold)?
+        if args.len() < 3 { std.sys.Stdio.eprintln("usage: tasks FONTS OUT_DIR PICTURE_DIR"); return }
+        let host = flodd.embed.Host.open<State, Msg>(State.sample(), 390.0, 720.0, 2.0, std.sys.Fs.read(args[0])?)?
         for name in ["valley.jpg", "drop.png"] {
-            assert host.picture(name, std.sys.Fs.read("${args[3]}/$name")?)
+            assert host.picture(name, std.sys.Fs.read("${args[2]}/$name")?)
         }
         let px: Vec<u32> = Vec.filled(host.canvas.pixels(), 0)
         let s = Session { host: move host, px: move px }
         s.rest()
-        s.save("${args[2]}/1-start.png")?
+        s.save("${args[1]}/1-start.png")?
         s.tap(100.0, 150.0)
         let _ = s.host.app.event(.Text("Übergänge prüfen"), view, on)
         s.rest()
-        s.save("${args[2]}/2-typing.png")?
+        s.save("${args[1]}/2-typing.png")?
         s.tap(330.0, 150.0)
         s.tap(340.0, 42.0)
         s.rest()
-        s.save("${args[2]}/3-dark.png")?
+        s.save("${args[1]}/3-dark.png")?
         s.tap(150.0, 265.0)
         s.step(90.0)
-        s.save("${args[2]}/5-slide.png")?
+        s.save("${args[1]}/5-slide.png")?
         s.rest()
         s.tap(60.0, 359.0)
         s.rest()
-        s.save("${args[2]}/6-dialog.png")?
+        s.save("${args[1]}/6-dialog.png")?
         let _ = s.host.event(flodd.embed.KEY, 0, 8.0, 0.0, 0.0, s.now, view, on)
         let _ = s.host.event(flodd.embed.KEY, 0, 8.0, 0.0, 0.0, s.now, view, on)
         s.rest()
@@ -75,10 +73,10 @@ pub fn main() fails { std.sys.IoError, image.Error, flodd.BadFont } {
         s.rest()
         s.tap(200.0, 400.0)
         s.rest()
-        s.save("${args[2]}/4-rows.png")?
+        s.save("${args[1]}/4-rows.png")?
         s.tap(239.0, 100.0)
         s.rest()
-        s.save("${args[2]}/7-pictures.png")?
+        s.save("${args[1]}/7-pictures.png")?
         // Two fingers move apart on the photo.
         let fingers: Vec<(u32, u32, f32)> = [(flodd.embed.DOWN, 1, 170.0), (flodd.embed.DOWN, 2, 190.0), (flodd.embed.MOVE, 1, 140.0), (flodd.embed.MOVE, 2, 220.0), (flodd.embed.UP, 1, 140.0), (flodd.embed.UP, 2, 220.0)]
         for m in fingers {
@@ -86,6 +84,6 @@ pub fn main() fails { std.sys.IoError, image.Error, flodd.BadFont } {
         }
         s.tap(108.0, 512.0)
         s.rest()
-        s.save("${args[2]}/8-shapes.png")?
+        s.save("${args[1]}/8-shapes.png")?
     }
 }

@@ -7,6 +7,9 @@
 /// An app says with [[Parts]] whether it has any of this, so that the others do not carry the code.
 namespace flodd
 
+@derive(Copy, Eq, Show)
+struct Affine { a: f32 = 1.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 1.0, x: f32 = 0.0, y: f32 = 0.0 }
+
 /// How the inside of a node lies in its box.
 @derive(Copy)
 struct Warp {
@@ -15,6 +18,8 @@ struct Warp {
     /// For `Ui.zoom` how close it goes. The inside is then cut to the box, and `m.x` and `m.y` hold
     /// the point in the middle, see [[Zoom]].
     most: f32 = 0.0
+    /// The wheel brings it closer without Ctrl too.
+    wheel: bool = false
     /// From the inside to the space around the node, as it was painted last.
     out: Affine = Affine { }
 }
@@ -89,6 +94,7 @@ fn set_warp(mut t: Tree, n: u32, w: Warp) {
         if t.warps[at].m == next.m && t.warps[at].most == next.most { return }
         // Touches go by what is on the screen until the next frame.
         next.out = t.warps[at].out
+        next.wheel = t.warps[at].wheel
     } else {
         // That of a node that is gone makes room.
         at = 0

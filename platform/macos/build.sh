@@ -21,7 +21,19 @@ if [ -n "${DEV:-}${RELOAD:-}" ]; then blood=(--dev); c=(-g -O1); uses=all
 else blood=(--opt z --lto full --strip-blame); c=(-Oz -flto -fvisibility=hidden); uses=$(python3 tools/parts.py "$name" macos-arm64); fi
 # What only some apps use of packages/flodd/device.blood.
 more=()
-if [ -n "${uses/database/}" ]; then c+=(-DDEVICE); more=("$here/device.m" "$here/camera.m" -framework AVFoundation -framework UniformTypeIdentifiers -framework UserNotifications); fi
+case " $uses " in *" all "*|*" share "*|*" file "*|*" photo "*|*" note "*|*" reminder "*) uses="$uses device" ;; esac
+case " $uses " in *" all "*|*" pick "*|*" clip "*|*" buzz "*|*" awake "*|*" full "*|*" sound "*|*" socket "*|*" keys "*|*" back "*|*" online "*) uses="$uses gear" ;; esac
+if [ "${uses/ device/}" != "$uses" ]; then c+=(-DDEVICE); more=("$here/device.m" "$here/camera.m" -framework AVFoundation -framework UniformTypeIdentifiers -framework UserNotifications); fi
+if [ "${uses/ gear/}" != "$uses" ]; then c+=(-DGEAR); more+=("$here/gear.m" -framework AVFoundation -framework CoreMedia -framework UniformTypeIdentifiers -framework Network); fi
+case " $uses " in *" all "*|*" view "*) c+=(-DVIEW); more+=("$here/views.m" -framework AVKit -framework AVFoundation -framework CoreMedia -framework WebKit) ;; esac
+case " $uses " in *" all "*|*" place "*|*" exact "*) c+=(-DPLACES); more+=("$here/where.m" -framework CoreLocation) ;; esac
+case " $uses " in *" all "*|*" scan "*) c+=(-DSCANS); more+=("$here/scan.m" -framework AVFoundation) ;; esac
+case " $uses " in *" all "*|*" secret "*) c+=(-DSECRETS); more+=("$here/secrets.m" -framework Security) ;; esac
+case " $uses " in *" all "*|*" prove "*) c+=(-DPROVES); more+=("$here/prove.m" -framework LocalAuthentication) ;; esac
+case " $uses " in *" all "*|*" enter "*) c+=(-DENTERS); more+=("$here/enter.m" -framework AuthenticationServices -framework Security) ;; esac
+case " $uses " in *" all "*|*" stream "*) c+=(-DSTREAMS) ;; esac
+case " $uses " in *" all "*|*" talk "*) case " $uses " in *" all "*|*" view "*) c+=(-DTALKS) ;; esac ;; esac
+case " $uses " in *" all "*|*" record "*) c+=(-DRECORDS); more+=("$here/record.m" -framework AVFoundation) ;; esac
 code=$made/app.a
 if [ -n "${RELOAD:-}" ]; then c+=(-DRELOAD); code=
 else blood build "$name" "${blood[@]}" --emit staticlib --target macos-arm64 -o "$PWD/$code"; fi
@@ -40,9 +52,16 @@ if [ -f "$made/icon.png" ]; then
   "$made/icon" "$made/icon.png" "$made/icon.iconset"
   iconutil -c icns "$made/icon.iconset" -o "$inside/Resources/icon.icns"
 fi
-# The system ends a program that opens the camera without saying why.
-case " $uses " in *" all "*|*" photo "*) camera='<key>NSCameraUsageDescription</key><string>To take a photo when you ask for one.</string>' ;; *) camera= ;; esac
+# The system ends a program that opens the camera without saying why, and never tells one where it is.
+case " $uses " in *" all "*|*" photo "*|*" scan "*) camera='<key>NSCameraUsageDescription</key><string>To take a photo or read a code when you ask for it.</string>' ;; *) camera= ;; esac
+case " $uses " in *" all "*|*" place "*|*" exact "*) place='<key>NSLocationUsageDescription</key><string>To find out where you are when you ask for it.</string>' ;; *) place= ;; esac
+case " $uses " in *" all "*|*" record "*) voice='<key>NSMicrophoneUsageDescription</key><string>To record what you say when you ask for it.</string>' ;; *) voice= ;; esac
 shown=$(printf %s "$title" | sed 's/&/\&amp;/g; s/</\&lt;/g')
+# A web address stays with the browser here.
+links=; for one in $(python3 tools/about.py "$name" links); do
+  case $one in https:*) ;; *) links="$links<dict><key>CFBundleURLName</key><string>$id</string><key>CFBundleURLSchemes</key><array><string>${one%://}</string></array></dict>" ;; esac
+done
+if [ -n "$links" ]; then links="<key>CFBundleURLTypes</key><array>$links</array>"; fi
 cat > "$inside/Info.plist" <<XML
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -57,13 +76,17 @@ cat > "$inside/Info.plist" <<XML
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
   $camera
+  $place
+  $voice
+  $links
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 XML
 if [ -n "${SIGN:-}" ]; then
   rights=()
-  if [ -n "$camera" ]; then
-    printf '<plist version="1.0"><dict><key>com.apple.security.device.camera</key><true/></dict></plist>' > "$made/rights.plist"
+  if [ -n "$camera$place$voice" ]; then
+    printf '<plist version="1.0"><dict>%s%s%s</dict></plist>' "${camera:+<key>com.apple.security.device.camera</key><true/>}" \
+      "${place:+<key>com.apple.security.personal-information.location</key><true/>}" "${voice:+<key>com.apple.security.device.audio-input</key><true/>}" > "$made/rights.plist"
     rights=(--entitlements "$made/rights.plist")
   fi
   codesign --force --options runtime --timestamp ${rights[@]+"${rights[@]}"} --sign "$SIGN" "$app"

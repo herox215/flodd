@@ -32,7 +32,7 @@ priv fn decode_order(mut h: Host<str, str>) -> Vec<u32> {
 
 test "a picture that the app adds is ordered, decoded and drawn" {
     provide { std.sys.Host } {
-        let h = Host.open<str, str>("", 8.0, 8.0, 1.0, std.sys.Fs.read("assets/WorkSans-Regular.ttf")?, std.sys.Fs.read("assets/WorkSans-Bold.ttf")?)?
+        let h = Host.open<str, str>("", 8.0, 8.0, 1.0, std.sys.Fs.read("assets/WorkSans.fonts")?)?
         let px: [u32; 64] = [0; 64]
         let damage: [i32; 4] = [0; 4]
         h.app.send("x", take)

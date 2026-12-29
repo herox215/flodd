@@ -1,0 +1,60 @@
+/// Everything of `flodd/safe.blood` and `flodd/record.blood`, one button each. The line at the top says what came of the last one.
+namespace vault
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Went, Keep, Kept, Read, Found, Forget, Prove, Proved, Enter, Entered, Hear, Enough, Drop, Heard, Play, Played }
+
+@derive(flodd.Keep) struct State { said: str = "Nothing yet", url: str = "", take: u32 = 0, sound: Vec<u8> = [] }
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => w.visit(.Went)
+        // The address of the page says where to sign in.
+        .Went => if w.reply() is .Ok(r) { s.url = r.text() }
+        .Keep => { let _ = w.keep_secret("token", "Sesame ä", .Kept) }
+        .Kept => s.said = match move w.reply() { .Ok(_) => "Kept", .Err(why) => told(why) }
+        .Read => { let _ = w.secret("token", .Found) }
+        .Found => s.said = match move w.reply() { .Ok(r) => "The secret is ${r.text()}", .Err(why) => told(why) }
+        .Forget => { w.forget_secret("token"); s.said = "Forgotten" }
+        .Prove => { let _ = w.confirm_person("Show the secret", .Proved) }
+        .Proved => s.said = match move w.reply() { .Ok(_) => "It is you", .Err(why) => told(why) }
+        .Enter => {
+            let at = if s.url == "" { "https://github.com/login/oauth/authorize" } else { s.url }
+            let _ = w.sign_in(flodd.SignIn { url: "$at?response_type=code&client_id=vault&redirect_uri={back}&state={state}&code_challenge={challenge}&code_challenge_method=S256" }, .Entered)
+        }
+        // A real app now sends the code with `Back` and `Verifier` to its server, and keeps the token that it answers as a secret.
+        .Entered => s.said = match move w.reply() {
+            .Ok(r) => "Signed in with ${r.param("code") ?? "no code"}, ${(r.header("Verifier") ?? "").len()} signs to verify, back at ${r.header("Back") ?? "?"}"
+            .Err(why) => told(why)
+        }
+        .Hear => { s.take = w.record(60000.0, .Heard); s.said = "Recording" }
+        .Enough => w.finish_recording(s.take)
+        .Drop => { w.cancel(s.take); s.said = "Thrown away" }
+        .Heard => match move w.reply() {
+            .Ok(r) => { s.said = "Heard ${r.body.len()} bytes of ${r.header("Type") ?? "?"}"; s.sound = r.body.clone() }
+            .Err(why) => s.said = told(why)
+        }
+        .Play => if !s.sound.is_empty() { let _ = w.play(flodd.Sound { bytes: s.sound.clone() }, .Played); s.said = "Playing" }
+        .Played => s.said = match move w.reply() { .Ok(_) => "Played", .Err(why) => told(why) }
+    }
+}
+
+priv fn told(why: flodd.Trouble) -> str {
+    match why { .Dismissed => "Refused or closed", .Missing => "There is none", _ => "Not possible here" }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    let safe = ui.insets
+    ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: flodd.Insets { l: 24.0, t: safe.t + 24.0, r: 24.0, b: safe.b + 24.0 }, bg: th.page }) { mut ui =>
+        ui.meaning(flodd.Meaning { role: .Status })
+        ui.text(s.said, flodd.TextStyle { size: 24.0, color: th.text })
+        group(mut ui, th, "A secret", [("Keep it", .Keep), ("Read it", .Read), ("Forget it", .Forget)])
+        group(mut ui, th, "The person", [("Is it me?", .Prove), ("Sign in", .Enter)])
+        group(mut ui, th, "The microphone", [("Record", .Hear), ("Finish", .Enough), ("Throw away", .Drop), ("Play it", .Play)])
+    }
+}
+
+priv fn group(mut ui: flodd.Ui<Msg>, th: flodd.Theme, name: str, all: [(str, Msg)]) {
+    ui.text(name, flodd.TextStyle { size: th.text_size, color: th.muted })
+    ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui => for (label, msg) in all { ui.button(label, th, msg) } }
+}

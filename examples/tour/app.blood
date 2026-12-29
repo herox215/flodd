@@ -1,0 +1,173 @@
+/// What needs more than buttons and lists: a chat with rows of any height, a board whose cards a finger carries, a sheet to
+/// draw on and a map. All of it is in one colour that the reader chooses.
+namespace tour
+
+@derive(Copy, Eq, flodd.Keep) enum Msg {
+    Start, Page(u64), Paint(u64), Write, Older
+    Card(u64), Lift(flodd.Drag), Drop(u64, u64), Draw(flodd.Finger), Clear
+    Moved(flodd.MapView), Town(u64), Went
+}
+
+@derive(flodd.Keep) struct State {
+    page: u64 = 0
+    paint: u64 = 0
+    /// How many messages there are, and how many of them were loaded later at the top.
+    says: u64 = 60
+    older: u64 = 0
+    drag: flodd.Drag = flodd.Drag { }
+    /// The column of each card.
+    cards: [u64; 7] = [0, 0, 0, 1, 1, 2, 2]
+    /// The lines of the drawing, one after the other, and where each begins.
+    points: Vec<(f32, f32)> = []
+    starts: Vec<u64> = []
+    map: flodd.MapView = flodd.MapView.at(48.137, 11.575, 13.0)
+    tiles: str = ""
+}
+
+priv const PAINTS: [u32; 5] = [0x0b6e4f, 0x2f5bd0, 0xc31432, 0x8a4fc7, 0xd98400]
+priv const CARDS: [str; 7] = ["Sketch the logo", "Write the invitation", "Ask Jonas about the van", "Book the hall", "Print the menus", "Choose the songs", "Order the flowers"]
+priv const COLUMNS: [str; 3] = ["To do", "Doing", "Done"]
+priv const WORDS: [str; 4] = [
+    "Are you there already?"
+    "Almost. The train stood still for twenty minutes and nobody knew why, but we are moving again."
+    "Fine!"
+    "Good. I am at the entrance on the left, next to the bicycles. The others are inside and keep two seats free for us."
+]
+priv const TOWNS: [(str, f64, f64); 3] = [("Marienplatz", 48.1374, 11.5755), ("Museum", 48.1299, 11.5835), ("Park", 48.1527, 11.5920)]
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => w.visit(.Went)
+        // The address of the page may name another source of the map.
+        .Went => { if w.reply() is .Ok(r) { s.tiles = r.text() }; w.visit(.Went) }
+        .Page(i) => s.page = i
+        .Paint(i) => s.paint = i
+        .Write => s.says += 1
+        .Older => if s.older < 200 { s.says += 20; s.older += 20 }
+        .Card(i) => s.cards[i] = (s.cards[i] + 1) % 3
+        .Lift(d) => s.drag = d
+        .Drop(i, c) => s.cards[i] = c
+        .Draw(f) => {
+            if f.phase is .Down { s.starts.push(s.points.len()) }
+            if f.phase is .Down | .Move { s.points.push((f.x, f.y)) }
+        }
+        .Clear => { s.points.clear(); s.starts.clear() }
+        .Moved(to) => s.map = to
+        .Town(i) => s.map = flodd.MapView.at(TOWNS[i].1, TOWNS[i].2, 15.5)
+    }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.from(flodd.Color.hex(PAINTS[s.paint]), ui.is_dark()).with_text(ui.text_scale())
+    ui.column(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
+        // The colours go below the name when a large text needs the width.
+        ui.wrap(flodd.Style { w: .Fill, cross: .Center, main: .Between, gap: 4.0, pad: flodd.Insets { l: 20.0, t: ui.insets.t + 8.0, r: 12.0, b: 4.0 } }) { mut ui =>
+            ui.heading(["Chat", "Board", "Drawing", "Map"][s.page], flodd.TextStyle { size: th.text_size * 1.5, color: th.text, bold: true, wrap: false })
+            ui.row(flodd.Style { cross: .Center, gap: 4.0 }) { mut ui => for i in 0..PAINTS.len() {
+                ui.label("Colour ${i + 1}")
+                ui.meaning(flodd.Meaning { role: .Choice, on: i == s.paint })
+                ui.tappable(flodd.Style { w: .Px(34.0), h: .Px(44.0), main: .Center, cross: .Center }, .Paint(i)) { mut ui =>
+                    let side = if i == s.paint { 24.0 } else { 16.0 }
+                    ui.box(flodd.Style { w: .Px(side), h: .Px(side), radius: 12.0, bg: flodd.Color.hex(PAINTS[i]) })
+                }
+            } }
+        }
+        ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+            ui.key(s.page)
+            ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+                match s.page { 0 => ui.column(flodd.Style { w: .Fill, h: .Fill }) { mut ui => chat(s, th, mut ui) }, 1 => board(s, th, mut ui), 2 => sheet(s, th, mut ui), _ => town(s, th, mut ui) }
+            }
+        }
+        let stops = [
+            flodd.Stop { icon: flodd.icons.MAIL, label: "Chat" }, flodd.Stop { icon: flodd.icons.MENU, label: "Board" }
+            flodd.Stop { icon: flodd.icons.EDIT, label: "Drawing" }, flodd.Stop { icon: flodd.icons.HOME, label: "Map" }
+        ]
+        ui.nav_bar(stops, s.page, th) { i => Msg.Page(i) }
+    }
+}
+
+priv fn chat(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let words = flodd.TextStyle { size: th.text_size, color: th.text }
+    ui.feed(s.says, flodd.Feed { end: true, older: s.older, gap: 6.0 }, flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets.xy(16.0, 12.0) }) { mut ui, i =>
+        if i == 0 { ui.on_show(.Older) }
+        // The number that a message keeps when older ones come before it.
+        let n = i + 200 - s.older
+        let mine = n % 2 == 1
+        // The empty side keeps a long message from filling the width.
+        ui.row(flodd.Style { w: .Fill, main: if mine { .End } else { .Start }, pad: if mine { flodd.Insets { l: 56.0 } } else { flodd.Insets { r: 56.0 } } }) { mut ui =>
+            ui.raised(1.5, flodd.Style { bg: if mine { th.accent } else { th.surface }, radius: 18.0, pad: flodd.Insets.xy(14.0, 9.0) }) { mut ui =>
+                ui.text(WORDS[n % 4], flodd.TextStyle { color: if mine { th.on_accent } else { th.text }, ..words })
+            }
+        }
+    }
+    ui.stack(flodd.Style { w: .Fill, main: .Center, pad: flodd.Insets.all(8.0) }) { mut ui => ui.button("Write", th, .Write) }
+}
+
+priv fn board(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let small = flodd.TextStyle { size: th.text_size * 0.9, color: th.text }
+    // Each column has room for a long word of the cards. The board goes on to the side where they do not fit next to each other.
+    let least = th.text_size * 7.0
+    let fits = (ui.window().w - 40.0) / 3.0 >= least
+    let wide = if fits { (ui.window().w - 40.0) / 3.0 } else { std.f32.min(least * 1.4, ui.window().w * 0.8) }
+    ui.side_scroll(flodd.Style { w: .Fill, h: .Fill, gap: 8.0, pad: flodd.Insets.all(12.0) }) { mut ui =>
+        for c in 0..COLUMNS.len() {
+            ui.key(c)
+            ui.drop_zone(s.drag, flodd.Style { w: .Px(wide), h: .Fill, radius: 16.0, bg: th.line.dim(0.6), pad: flodd.Insets.all(8.0) }, { i => Msg.Drop(i, c) }) { mut ui, over =>
+                ui.column(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+                    ui.text(COLUMNS[c], flodd.TextStyle { bold: true, color: if over { th.accent } else { th.muted }, ..small })
+                    for i in 0..CARDS.len() {
+                        if s.cards[i] != c { continue }
+                        ui.key(100 + i)
+                        ui.draggable(s.drag, i, flodd.Style { w: .Fill }, .Card(i), { d => Msg.Lift(d) }) { mut ui =>
+                            if s.drag.has(i) {
+                                ui.box(flodd.Style { w: .Fill, h: .Px(64.0), radius: 10.0, border: 1.0, border_color: th.accent })
+                            } else {
+                                card(i, 1.5, small, th, mut ui)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ui.carried(s.drag) { mut ui, i => card(i, 9.0, small, th, mut ui) }
+}
+
+priv fn card(i: u64, high: f32, font: flodd.TextStyle, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.raised(high, flodd.Style { w: .Fill, h: .Least(64.0), bg: th.surface, radius: 10.0, pad: flodd.Insets.all(10.0) }) { mut ui => ui.text(CARDS[i], font) }
+}
+
+priv fn sheet(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.column(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets.all(16.0), gap: 12.0 }) { mut ui =>
+        ui.raised(3.0, flodd.Style { w: .Fill, h: .Fill, bg: th.surface, radius: 16.0 }) { mut ui =>
+            ui.label("Sheet")
+            ui.touch(flodd.Style { w: .Fill, h: .Fill }, { f => Msg.Draw(f) }) { mut ui =>
+                ui.draw(600.0, 600.0) { mut d =>
+                    for i in 0..s.starts.len() {
+                        let to = if i + 1 < s.starts.len() { s.starts[i + 1] } else { s.points.len() }
+                        d.line(s.points[s.starts[i]..to], 5.0, th.accent)
+                    }
+                }
+            }
+        }
+        ui.tonal_button("Clear", th, .Clear)
+    }
+}
+
+priv fn town(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let tiles = if s.tiles == "" { flodd.MapTiles { } } else { flodd.MapTiles { url: s.tiles.clone(), ..flodd.MapTiles { } } }
+    ui.map(s.map, tiles, th, flodd.Style { w: .Fill, h: .Fill, bg: th.line }, { m => Msg.Moved(m) }) { mut ui =>
+        for i in 0..TOWNS.len() {
+            ui.pin(s.map, TOWNS[i].1, TOWNS[i].2) { mut ui =>
+                ui.column(flodd.Style { cross: .Center }) { mut ui =>
+                    ui.raised(4.0, flodd.Style { bg: th.accent, radius: 12.0 }) { mut ui =>
+                        ui.tappable(flodd.Style { h: .Px(36.0), cross: .Center, pad: flodd.Insets.xy(12.0, 0.0) }, .Town(i)) { mut ui =>
+                            ui.text(TOWNS[i].0, flodd.TextStyle { size: th.text_size * 0.9, color: th.on_accent, bold: true, wrap: false })
+                        }
+                    }
+                    ui.box(flodd.Style { w: .Px(3.0), h: .Px(12.0), bg: th.accent })
+                }
+            }
+        }
+    }
+}

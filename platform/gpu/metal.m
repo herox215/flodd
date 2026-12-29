@@ -138,7 +138,9 @@ struct FloddGpu {
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture = target ?: drawable.texture;
     pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-    pass.colorAttachments[0].clearColor = self.layer.opaque ? MTLClearColorMake(1, 1, 1, 1) : MTLClearColorMake(0, 0, 0, 0);
+    float c[3];
+    bool page = flodd_batch_page(b, width, height, c);
+    pass.colorAttachments[0].clearColor = page ? MTLClearColorMake(c[0], c[1], c[2], 1) : self.layer.opaque ? MTLClearColorMake(1, 1, 1, 1) : MTLClearColorMake(0, 0, 0, 0);
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
     if (b->count) {
@@ -149,7 +151,7 @@ struct FloddGpu {
         [encoder setVertexBytes:view length:sizeof view atIndex:1];
         [encoder setFragmentTexture:self.atlas atIndex:0];
         [encoder setFragmentTexture:self.atlas atIndex:1]; // unused until a picture takes its place
-        uint32_t drawn = 0;
+        uint32_t drawn = page;
         for (uint32_t i = 0; i < b->step_count; i++) {
             const FloddStep *step = &b->steps[i];
             if (step->op != FLODD_BIND) continue;
@@ -189,7 +191,8 @@ FloddGpu *flodd_gpu_open(void *layer) {
     return g;
 }
 
-bool flodd_gpu_draw(FloddGpu *g, uint64_t app, int32_t width, int32_t height) {
+bool flodd_gpu_draw(FloddGpu *g, uint64_t app, int32_t width, int32_t height, const int32_t *part) {
+    (void)part;
     @autoreleasepool {
         FloddRenderer *renderer = (__bridge FloddRenderer *)g->renderer;
         return flodd_batch_fetch(&g->batch, app) && [renderer draw:&g->batch app:app width:width height:height into:nil];

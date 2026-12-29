@@ -1,7 +1,7 @@
 // Plays a session of the tasks example twice at once and compares every frame of the OpenGL renderer with
 // the software renderer. Each app gets its pictures as a real host brings them: one takes the pixels, for the
 // other a thread puts them into textures. Needs no window: Mesa draws into a framebuffer object.
-//   compare FONT BOLD PHOTO LOGO [frame.ppm]
+//   compare FONTS PHOTO LOGO [frame.ppm]
 #include "../gl.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -13,7 +13,7 @@
 #include <string.h>
 #include <time.h>
 
-uint64_t fl_open(float w, float h, float scale, const uint8_t *regular, size_t, const uint8_t *bold, size_t);
+uint64_t fl_open(float w, float h, float scale, const uint8_t *fonts, size_t);
 uint32_t fl_picture(uint64_t, const uint8_t *name, size_t, const uint8_t *, size_t);
 void fl_close(uint64_t);
 uint32_t fl_event(uint64_t, uint32_t kind, uint32_t id, float a, float b, float c, double t);
@@ -74,8 +74,9 @@ typedef struct {
     size_t off; // pixels that differ by more than 1 in a channel
 } Run;
 
-static void compare(Run *r) {
-    need(flodd_gl_draw(r->gl, r->twin, r->w, r->h), "flodd_gl_draw");
+// The framebuffer keeps the frame before, so only `part` is drawn, as Android does.
+static void compare(Run *r, const int32_t part[4]) {
+    need(flodd_gl_draw(r->gl, r->twin, r->w, r->h, r->frames ? part : NULL), "flodd_gl_draw");
     glReadPixels(0, 0, r->w, r->h, GL_RGBA, GL_UNSIGNED_BYTE, r->hard);
     for (int32_t y = 0; y < r->h; y++) {
         const uint8_t *a = (uint8_t *)(r->soft + (size_t)y * r->w), *b = (uint8_t *)(r->hard + (size_t)(r->h - 1 - y) * r->w);
@@ -127,12 +128,12 @@ static bool pictures(uint64_t app, FloddGl *gl) {
 }
 
 static void rest(Run *r) {
-    int32_t damage[4];
+    int32_t damage[4], part[4];
     for (int i = 0; i < 600; i++) {
         uint32_t bits = fl_frame(r->app, r->now, r->soft, (size_t)r->w * r->h, damage, 4);
-        need(fl_frame(r->twin, r->now, NULL, 0, NULL, 0) == bits, "the same answer from both");
+        need(fl_frame(r->twin, r->now, NULL, 0, part, 4) == bits, "the same answer from both");
         r->now += 16;
-        if (bits & 1) compare(r);
+        if (bits & 1) compare(r, part);
         bool any = pictures(r->app, NULL);
         need(pictures(r->twin, r->gl) == any, "the same pictures for both");
         if (!any && !(bits & 2)) return;
@@ -173,8 +174,8 @@ static void start_empty(uint64_t app) {
     need(fl_answer(app, id, MISSING, order, 0, order, 0), "fl_answer");
 }
 
-static uint64_t open_app(File regular, File bold, File photo, File logo, float scale) {
-    uint64_t app = fl_open(W, H, scale, regular.data, regular.len, bold.data, bold.len);
+static uint64_t open_app(File fonts, File photo, File logo, float scale) {
+    uint64_t app = fl_open(W, H, scale, fonts.data, fonts.len);
     need(app, "fl_open");
     start_empty(app);
     add(app, "valley.jpg", photo);
@@ -182,8 +183,8 @@ static uint64_t open_app(File regular, File bold, File photo, File logo, float s
     return app;
 }
 
-static bool play(File regular, File bold, File photo, File logo, float scale, const char *picture) {
-    Run r = {.app = open_app(regular, bold, photo, logo, scale), .twin = open_app(regular, bold, photo, logo, scale), .gl = flodd_gl_open()};
+static bool play(File fonts, File photo, File logo, float scale, const char *picture) {
+    Run r = {.app = open_app(fonts, photo, logo, scale), .twin = open_app(fonts, photo, logo, scale), .gl = flodd_gl_open()};
     need(r.gl, "flodd_gl_open");
     uint64_t size = fl_size(r.app);
     r.w = (int32_t)(size >> 32);
@@ -247,13 +248,13 @@ static bool play(File regular, File bold, File photo, File logo, float scale, co
 }
 
 int main(int argc, char **argv) {
-    if (argc < 5) { fprintf(stderr, "usage: compare FONT BOLD PHOTO LOGO [frame.ppm]\n"); return 2; }
-    File regular = load(argv[1]), bold = load(argv[2]), photo = load(argv[3]), logo = load(argv[4]);
+    if (argc < 4) { fprintf(stderr, "usage: compare FONTS PHOTO LOGO [frame.ppm]\n"); return 2; }
+    File fonts = load(argv[1]), photo = load(argv[2]), logo = load(argv[3]);
     open_context();
     printf("%s, %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
     const float scales[] = {1, 2, 2.77f, 3};
     bool ok = true;
-    for (int i = 0; i < 4; i++) ok &= play(regular, bold, photo, logo, scales[i], i == 1 && argc > 5 ? argv[5] : NULL);
+    for (int i = 0; i < 4; i++) ok &= play(fonts, photo, logo, scales[i], i == 1 && argc > 4 ? argv[4] : NULL);
     puts(ok ? "ok" : "FAILED");
     return !ok;
 }

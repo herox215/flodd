@@ -1,0 +1,67 @@
+/// A video, a moving picture and a web page between things that the app draws itself.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep) enum CinemaMsg { Plays, Page, Asks, Full }
+
+@derive(Copy, flodd.Keep) struct Cinema { plays: bool = false, page: bool = false, asks: bool = false, full: bool = false }
+
+priv const FILM: str = "https://media.w3.org/2010/05/sintel/trailer.mp4"
+priv const EARTH: str = "https://upload.wikimedia.org/wikipedia/commons/2/2c/Rotating_earth_%28large%29.gif"
+priv const SITE_INSIDE: str = "https://example.com/"
+priv const PHOTO_URL: str = "https://www.themealdb.com/images/media/meals/ustsqw1468250014.jpg"
+
+fn Cinema.on(mut c: Cinema, m: CinemaMsg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Plays => c.plays = !c.plays
+        .Page => c.page = !c.page
+        .Asks => c.asks = !c.asks
+        .Full => { c.full = !c.full; w.full_screen(if c.full { .Sideways } else { .Off }) }
+    }
+}
+
+fn cinema(c: Cinema, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let size = ui.window()
+    let body = th.body()
+    ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.column(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
+            if !c.full { ui.key(1); ui.app_bar("Video and web page", .Some(.Back), th) { mut _ui => } }
+            // The film stays the same one when it gets the whole screen, so it goes on where it was.
+            ui.key(2)
+            ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 14.0, pad: if c.full { flodd.Insets.all(0.0) } else { flodd.Insets { l: 16.0, t: 8.0, r: 16.0, b: 24.0 + ui.insets.b } } }) { mut ui =>
+                ui.key(3)
+                ui.label("Trailer")
+                ui.video(FILM, flodd.Style { w: .Fill, h: .Px(if c.full { size.h - 60.0 } else { (std.f32.min(size.w, 720.0) - 32.0) * 9.0 / 16.0 }), bg: flodd.Color { } }, flodd.VideoStyle { plays: c.plays, loops: true })
+                ui.key(4)
+                ui.wrap(flodd.Style { w: .Fill, gap: 8.0, main: if c.full { .Center } else { .Start } }) { mut ui =>
+                    ui.button(if c.plays { "Pause" } else { "Play" }, th, .Cinema(.Plays))
+                    ui.tonal_button(if c.full { "Leave the full screen" } else { "Full screen" }, th, .Cinema(.Full))
+                }
+                if c.full { return }
+                ui.key(5)
+                part("Dialog over a video", "The video makes room while the dialog is open.", th, mut ui) { mut ui => buttons([("Open the dialog", .Cinema(.Asks))], th, mut ui) }
+                ui.key(6)
+                part("Web page in the app", "Links in it stay in it, and Back goes back in it first.", th, mut ui) { mut ui =>
+                    buttons([(if c.page { "Close the page" } else { "Open a page" }, .Cinema(.Page))], th, mut ui)
+                    if c.page {
+                        ui.label("Web page")
+                        ui.web_page(SITE_INSIDE, flodd.Style { w: .Fill, h: .Px(300.0), bg: th.surface })
+                    }
+                }
+                ui.key(7)
+                part("Moving picture", "A GIF. It rests when the phone wants less movement.", th, mut ui) { mut ui =>
+                    if !ui.is_still() { ui.label("The earth turns"); ui.moving_image(EARTH, flodd.Style { w: .Fill, h: .Px(200.0) }) }
+                }
+                ui.key(8)
+                part("Photo from the internet", "", th, mut ui) { mut ui =>
+                    ui.label("Food")
+                    ui.web_image(PHOTO_URL, flodd.Style { w: .Fill, h: .Px(220.0), radius: 16.0, bg: th.line })
+                    ui.text("The video and the page move along when this scrolls.", body)
+                }
+            }
+        }
+        ui.dialog(c.asks, th, .Cinema(.Asks)) { mut ui =>
+            ui.text("The app draws this dialog, so the video makes room for it.", body)
+            ui.button("Good", th, .Cinema(.Asks))
+        }
+    }
+}

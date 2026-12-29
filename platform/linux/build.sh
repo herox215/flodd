@@ -20,17 +20,45 @@ if [ -n "${DEV:-}${RELOAD:-}" ]; then blood=(--dev); c=(-g -O1); link=(); uses=a
 else blood=(--opt z --lto full --strip-blame); c=(-Oz -flto -ffunction-sections -fdata-sections -fvisibility=hidden); link=(-Wl,--gc-sections -Wl,-s -Wl,--icf=all)
   uses=$(python3 tools/parts.py "$name" "linux-$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')"); fi
 # What only some apps use of packages/flodd/device.blood.
-more=(); if [ -n "${uses/database/}" ]; then c+=(-DDEVICE); more=($here/device.c); fi
+more=(); case " $uses " in *" all "*|*" share "*|*" file "*|*" photo "*|*" note "*|*" reminder "*) uses="$uses device" ;; esac
+case " $uses " in *" all "*|*" pick "*|*" clip "*|*" buzz "*|*" awake "*|*" full "*|*" sound "*|*" socket "*|*" keys "*|*" back "*|*" online "*) uses="$uses gear" ;; esac
+if [ "${uses/ device/}" != "$uses" ]; then c+=(-DDEVICE); more=($here/device.c); fi
+if [ "${uses/ gear/}" != "$uses" ]; then c+=(-DGEAR); more+=($here/gear.c $here/media.c); fi
+case " $uses " in *" all "*|*" view "*) c+=(-DVIEW); more+=($here/views.c)
+  case " ${more[*]} " in *"/media.c "*) ;; *) more+=($here/media.c) ;; esac ;;
+esac
+case " $uses " in *" all "*|*" place "*|*" exact "*) c+=(-DPLACES); more+=($here/where.c) ;; esac
+extra=; case " $uses " in *" all "*|*" scan "*) c+=(-DSCANS); more+=($here/scan.c); extra=platform/scan/embed_scan.blood ;; esac
+case " $uses " in *" all "*|*" secret "*) c+=(-DSECRETS); more+=($here/secrets.c); needs="$needs, libsecret-1-0" ;; esac
+case " $uses " in *" all "*|*" enter "*) c+=(-DENTERS); more+=($here/enter.c) ;; esac
+case " $uses " in *" all "*|*" stream "*) c+=(-DSTREAMS) ;; esac
+case " $uses " in *" all "*|*" record "*) c+=(-DRECORDS); more+=($here/record.c) ;; esac
 # The system's SQLite, only for an app with a database.
-if grep -q DATABASE "$made/app.h"; then libs="$libs sqlite3"; needs=", libsqlite3-0"; more+=(platform/database/database.c platform/database/worker.c); fi
+if grep -q DATABASE "$made/app.h"; then libs="$libs sqlite3"; needs="$needs, libsqlite3-0"; more+=(platform/database/database.c platform/database/worker.c); fi
 code=$made/app.a
 if [ -n "${RELOAD:-}" ]; then c+=(-DRELOAD); more+=($desk/dev.c); code=platform/dev/core.c
-else blood build "$name" "${blood[@]}" --emit staticlib -o "$PWD/$code"; fi
+else
+  from=.; if [ -n "$extra" ]; then from=$made/more; python3 platform/overlay.py "$name" "$from" "$extra"; fi
+  to=$PWD/$code
+fi
 # shellcheck disable=SC2046
-clang -std=c17 -D_GNU_SOURCE -DGDK_VERSION_MIN_REQUIRED=GDK_VERSION_4_10 -DGDK_VERSION_MAX_ALLOWED=GDK_VERSION_4_10 -Wall -Wextra -Werror \
-  "${c[@]}" -include "$made/app.h" -I"$made" -I$desk -I$gpu $(pkg-config --cflags $libs | sed 's/-I/-isystem /g') \
-  $here/window.c $here/work.c $here/reader.c "${more[@]}" $desk/desk.c "$made/files.c" $gpu/gl.c $gpu/loader.c $gpu/batch.c "$code" \
-  -fuse-ld=lld "${link[@]}" -Wl,--as-needed $(pkg-config --libs $libs) -lm -lpthread -o "$out/$name"
+args=(-std=c17 -D_GNU_SOURCE -DGDK_VERSION_MIN_REQUIRED=GDK_VERSION_4_10 -DGDK_VERSION_MAX_ALLOWED=GDK_VERSION_4_10 -Wall -Wextra -Werror
+  "${c[@]}" -include "$PWD/$made/app.h" -I"$PWD/$made" -I"$PWD/$desk" -I"$PWD/$gpu" $(pkg-config --cflags $libs | sed 's/-I/-isystem /g')
+  $(printf "$PWD/%s " $here/window.c $here/work.c $here/reader.c "${more[@]}" $desk/desk.c "$made/files.c" $gpu/gl.c $gpu/loader.c $gpu/batch.c)
+  -fuse-ld=lld "${link[@]}" -Wl,--as-needed $(pkg-config --libs $libs) -lm -lpthread)
+bin=$(dirname "$(readlink -f "$(command -v clang)")")
+if [ -z "${DEV:-}${RELOAD:-}" ] && [ -x "$bin/ld.lld" ] && [ -x "$bin/llvm-dis" ]; then
+  # A released app gets a smaller heap and is optimised together with the host's code, see platform/small/link.py.
+  printf '%s\n' "${args[@]}" > "$made/link.txt"
+  mkdir -p "$made/cc"; ln -sf "$bin/ld.lld" "$made/cc/"
+  printf '#!/bin/sh\n# %s\nexec python3 "%s" "$@"\n' "$( (echo "${FLODD_SMALL:-}$extra"; cat platform/small/*.* $gpu/*.* $here/*.* $desk/*.* platform/database/*.* "$made"/*.*) | cksum)" \
+    "$PWD/platform/small/link.py" > "$made/cc/clang"; chmod +x "$made/cc/clang"
+  to=$PWD/$out/$name
+  (cd "$from" && FLODD_CLANG="$bin/clang" FLODD_LINK="$OLDPWD/$made/link.txt" FLODD_THREADS=$extra BLOOD_CC="$OLDPWD/$made/cc/clang" blood build "$name" "${blood[@]}" --emit cdylib -o "$to")
+else
+  if [ -z "${RELOAD:-}" ]; then (cd "$from" && blood build "$name" "${blood[@]}" --emit staticlib -o "$to"); fi
+  clang "${args[@]}" "$PWD/$code" -o "$out/$name"
+fi
 
 # The package brings the entry in the menu and the icon. Its name takes no capitals and no _.
 if [ -z "${RELOAD:-}" ] && command -v dpkg-deb > /dev/null; then
@@ -38,7 +66,10 @@ if [ -z "${RELOAD:-}" ] && command -v dpkg-deb > /dev/null; then
   mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/icons/hicolor/512x512/apps"
   cp "$out/$name" "$root/usr/bin/$id"
   if [ -f "$made/icon.png" ]; then cp "$made/icon.png" "$root/usr/share/icons/hicolor/512x512/apps/$id.png"; fi
-  printf '[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nIcon=%s\nCategories=Utility;\n' "$title" "$id" "$id" > "$root/usr/share/applications/$id.desktop"
+  # A web address stays with the browser here.
+  kinds=$(python3 tools/about.py "$name" links | tr ' ' '\n' | sed -n '/^https:/d; s|\(.*\)://|x-scheme-handler/\1;|p' | tr -d '\n')
+  printf '[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nIcon=%s\nCategories=Utility;\n%s' "$title" "$id${kinds:+ %u}" "$id" "${kinds:+MimeType=$kinds
+}" > "$root/usr/share/applications/$id.desktop"
   printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: Flodd\nDepends: libgtk-4-1 (>= 4.10), libsoup-3.0-0, libgles2, libegl1%s\nDescription: %s\n' \
     "$(printf %s "$id" | tr 'A-Z_' 'a-z-')" "${VERSION:-0.1}" "$(dpkg --print-architecture)" "$needs" "$title" > "$root/DEBIAN/control"
   dpkg-deb --root-owner-group -Zxz --build "$root" "$out/$name.deb" > /dev/null

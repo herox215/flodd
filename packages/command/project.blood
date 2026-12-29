@@ -1,5 +1,5 @@
-/// An app's own facts, which `flodd.json` in its folder keeps. The build scripts read the title, the id and the
-/// language from the same file, see `tools/about.py`.
+/// An app's own facts, which `flodd.json` in its folder keeps. The build scripts read the title, the id, the
+/// letters and the language from the same file, see `tools/about.py`.
 namespace command
 
 const FILE: str = "flodd.json"
@@ -25,6 +25,8 @@ pub struct Project {
     language: str
     platforms: Vec<str>
     window: Window = Window { }
+    /// Languages such as `en` and `de`, whose letters the fonts of the app have. Without any they have those of Europe, and are 8 KB larger.
+    letters: Vec<str> = []
 }
 
 /// The project in `dir` or in a folder above it, and where that is.

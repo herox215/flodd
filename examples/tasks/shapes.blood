@@ -23,7 +23,7 @@ priv fn zoom_part(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 priv fn turn_part(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     let note = flodd.TextStyle { size: 14.0, color: th.muted }
     ui.text("Drehen und schräg stellen", note)
-    ui.row(flodd.Style { w: .Fill, h: .Px(170.0), main: .Between, pad: flodd.Insets.xy(28.0, 0.0), cross: .Center }) { mut ui =>
+    ui.row(flodd.Style { w: .Fill, h: .Px(170.0), main: .Between, pad: flodd.Insets.xy(16.0, 0.0), cross: .Center }) { mut ui =>
         let card = flodd.Style { w: .Px(120.0), h: .Px(80.0), main: .Center, cross: .Center, radius: th.panel_radius, bg: th.accent }
         let look = flodd.TextStyle { color: th.on_accent, bold: true }
         let size = flodd.Style { w: card.w, h: card.h }

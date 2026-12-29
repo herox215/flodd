@@ -146,16 +146,3 @@ void face_withdraw(const char *tag) {
     drop(tag);
     g_application_withdraw_notification(g_application_get_default(), tag);
 }
-
-static void visit(GSimpleAction *action, GVariant *address, gpointer none) {
-    (void)action; (void)none;
-    gtk_window_present(window());
-    if (*g_variant_get_string(address, NULL)) desk_visit(g_variant_get_string(address, NULL));
-}
-
-void device_start(void) {
-    GSimpleAction *action = g_simple_action_new("visit", G_VARIANT_TYPE_STRING);
-    g_signal_connect(action, "activate", G_CALLBACK(visit), NULL);
-    g_action_map_add_action(G_ACTION_MAP(g_application_get_default()), G_ACTION(action));
-    g_object_unref(action);
-}

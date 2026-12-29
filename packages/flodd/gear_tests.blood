@@ -1,0 +1,57 @@
+namespace flodd
+
+@derive(Copy, Eq)
+priv enum Chore { Join, Line, Say, Leave, Keys, Pick, Loud, Rest }
+
+priv struct Talk { line: u32 = 0, heard: Vec<str> = [] }
+
+priv fn talk_on(mut s: Talk, move m: Chore, mut w: Work<Chore>) {
+    match m {
+        .Join => s.line = w.connect("wss://a.b/c", .Line)
+        .Line => s.heard.push(match move w.hear(s.line, .Line) { .Open => "open", .Text(t) => "$t", .Bytes(b) => "${b.len()} bytes", .Closed(e) => "$e" })
+        .Say => w.say(s.line, "hi")
+        .Leave => w.cancel(s.line)
+        .Keys => { let _ = w.shortcuts(["Mod+K", "?"], .Rest) }
+        .Pick => { let _ = w.pick_file(".csv", .Rest) }
+        .Loud => { let _ = w.play(Sound { url: "a.mp3", volume: 0.5, from: 1500.0, loops: true }, .Rest) }
+        .Rest => s.heard.push(match move w.reply() { .Ok(r) => "${r.header("name") ?? ""} ${r.text()}", .Err(e) => "$e" })
+    }
+}
+
+test "a line brings all that comes over it, until it closes" {
+    provide { std.sys.Host } {
+        let app = App.new<Talk, Chore>(Talk { }, test_fonts()?, 100.0, 100.0)
+        app.send(.Join, talk_on)
+        let .Some(o) = app.next_order() else { assert false; return }
+        assert o.job == .Socket && o.name == "wss://a.b/c" && o.id == app.state.line
+        assert app.answer(o.id, .Ok(Reply { status: 101 }), talk_on)
+        assert app.answer(o.id, .Ok(Reply { body: std.bytes.of_str("ä") }), talk_on)
+        assert app.answer(o.id, .Ok(Reply { status: 202, body: [1, 2] }), talk_on)
+        app.send(.Say, talk_on)
+        assert app.next_order() is .Some(told) && told.job == .Tell && told.ms == o.id && told.head == "" && told.body.len() == 2
+        assert app.answer(o.id, .Err(.Offline), talk_on)
+        assert app.state.heard == ["open", "ä", "2 bytes", "Trouble.Offline"]
+        // Nobody listens any more, and leaving a closed line orders nothing.
+        assert !app.answer(o.id, .Ok(Reply { }), talk_on)
+        app.send(.Leave, talk_on)
+        assert app.next_order() is .None
+        app.send(.Join, talk_on)
+        let _ = app.next_order()
+        app.send(.Leave, talk_on)
+        assert app.next_order() is .Some(left) && left.job == .Cancel && left.id == app.state.line
+    }
+}
+
+test "the other orders say all that the host needs" {
+    provide { std.sys.Host } {
+        let app = App.new<Talk, Chore>(Talk { }, test_fonts()?, 100.0, 100.0)
+        app.send(.Keys, talk_on)
+        assert app.next_order() is .Some(k) && k.job == .Keys && std.text.from_utf8_lossy(k.body) == "Mod+K\n?\n"
+        app.send(.Loud, talk_on)
+        assert app.next_order() is .Some(l) && l.job == .Sound && l.name == "a.mp3" && l.head == "50\n1500\n1"
+        app.send(.Pick, talk_on)
+        let .Some(p) = app.next_order() else { assert false; return }
+        assert p.name == ".csv" && app.answer(p.id, .Ok(Reply { headers: [Header { name: "Name", value: "a.csv" }], body: std.bytes.of_str("1;2") }), talk_on)
+        assert app.state.heard == ["a.csv 1;2"]
+    }
+}

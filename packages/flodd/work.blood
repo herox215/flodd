@@ -50,7 +50,7 @@ pub fn Reply.header(r: Reply, name: str) -> Option<str> {
 }
 
 /// The body as text. Bytes that are not UTF-8 become replacement characters.
-pub fn Reply.text(r: Reply) -> str { std.text.from_utf8_lossy(r.body) }
+pub fn Reply.text(r: Reply) -> str { text_from(r.body) }
 
 priv fn same_name(a: str, b: str) -> bool {
     if a.len() != b.len() { return false }
@@ -60,6 +60,7 @@ priv fn same_name(a: str, b: str) -> bool {
 
 priv fn lower(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
 
+/// In the order of their numbers in `embed_work.blood`, which it counts on.
 @derive(Copy, Eq, Show)
 pub enum Job {
     Fetch, Timer, Load, Save, Remove
@@ -74,9 +75,23 @@ pub enum Job {
     /// The body holds the texts of the screen for a translation, see `said.blood`. It needs no answer.
     Texts
     /// The orders of `device.blood`.
-    Share, File, Photo, Note, Place, Scan, Now
+    Share, File, Photo, Note
     /// The orders of `database.blood`: statements that read, or that change something.
     Query, Change
+    /// Three more of `device.blood`.
+    Place, Scan, Now
+    /// The orders of `gear.blood` and `socket.blood`.
+    Pick, Clip, Buzz, Awake, Sound, Socket, Tell, Keys, Returned, Online
+    /// Where the views of `views.blood` are.
+    Views
+    /// The orders of `safe.blood` and `record.blood`.
+    Secret, Prove, Enter, Record, Recorded
+    /// A request like `Fetch`, whose answer comes in pieces, see `stream.blood`.
+    Stream
+    /// Hear or tell a page of the web, see `talk.blood`.
+    Talk
+    /// Take the whole screen, see `gear.blood`.
+    Full
 }
 
 /// One piece of work for the host. What `name`, `head` and `ms` mean depends on the job.
@@ -143,21 +158,28 @@ pub fn Work.fetch<Msg>(mut w: Work<Msg>, move r: Request, move then: Msg) -> u32
     let head = header_part(r.method)
     for h in r.headers { head.push("\n${header_part(h.name)}: ${header_part(h.value)}") }
     let Request { url, body, timeout, .. } = move r
-    let id = w.order(Order { job: .Fetch, ms: whole_ms(timeout), name: move url, head: move head, body: move body })
+    let id = w.order(device_fetch(whole_ms(timeout), move url, move head, move body))
     w.waiting.push(Waiting { id, msg: move then, job: .Fetch })
     id
 }
 
+/// Like the functions of `device.blood`: hosts leave out what no `device_NAME` in the finished app asks for.
+@inline(never)
+fn device_fetch(ms: u32, move url: str, move head: str, move body: Vec<u8>) -> Order { Order { job: .Fetch, ms, name: move url, head: move head, body: move body } }
+
 /// Sends `then` once after `ms` milliseconds. For a repeated one, order the next when it arrives.
 pub fn Work.after<Msg>(mut w: Work<Msg>, ms: f64, move then: Msg) -> u32 {
-    let id = w.order(Order { job: .Timer, ms: whole_ms(ms) })
+    let id = w.order(device_timer(whole_ms(ms)))
     w.waiting.push(Waiting { id, msg: move then, job: .Timer })
     id
 }
 
+@inline(never)
+fn device_timer(ms: u32) -> Order { Order { job: .Timer, ms } }
+
 /// Reads what [[Work.save]] stored under `key`, also in an earlier run of the app.
 pub fn Work.load<Msg>(mut w: Work<Msg>, key: str, move then: Msg) -> u32 {
-    let id = w.order(Order { job: .Load, name: key.clone() })
+    let id = w.order(device_keep(.Load, key, []))
     w.waiting.push(Waiting { id, msg: move then, job: .Load })
     id
 }
@@ -165,7 +187,7 @@ pub fn Work.load<Msg>(mut w: Work<Msg>, key: str, move then: Msg) -> u32 {
 /// Keeps `bytes` on the device under `key`. Loads, saves and removals happen in their order.
 /// A failure only reaches the host's log; use [[Work.save_then]] to hear of it.
 pub fn Work.save<Msg>(mut w: Work<Msg>, key: str, bytes: [u8]) -> u32 {
-    w.order(Order { job: .Save, name: key.clone(), body: bytes.to_vec() })
+    w.order(device_keep(.Save, key, bytes))
 }
 
 pub fn Work.save_then<Msg>(mut w: Work<Msg>, key: str, bytes: [u8], move then: Msg) -> u32 {
@@ -175,11 +197,17 @@ pub fn Work.save_then<Msg>(mut w: Work<Msg>, key: str, bytes: [u8], move then: M
 }
 
 /// Deletes a key. It is no failure when nothing is stored there.
-pub fn Work.remove<Msg>(mut w: Work<Msg>, key: str) -> u32 { w.order(Order { job: .Remove, name: key.clone() }) }
+pub fn Work.remove<Msg>(mut w: Work<Msg>, key: str) -> u32 { w.order(device_keep(.Remove, key, [])) }
+
+@inline(never)
+priv fn device_keep(job: Job, key: str, bytes: [u8]) -> Order { Order { job, name: key.clone(), body: bytes.to_vec() } }
 
 /// Opens a page in a new tab, or on a phone in the browser. `url` starts with `https:`, `http:`, `mailto:` or
 /// `tel:`. Browsers allow it only in answer to a tap or key.
-pub fn Work.open<Msg>(mut w: Work<Msg>, url: str) { let _ = w.order(Order { job: .Open, name: url.clone() }) }
+pub fn Work.open<Msg>(mut w: Work<Msg>, url: str) { let _ = w.order(device_open(url)) }
+
+@inline(never)
+priv fn device_open(url: str) -> Order { Order { job: .Open, name: url.clone() } }
 
 /// Says where the app is, such as `notes/7`, and empty for its start. On the web this is the part of the URL after
 /// `#`, so a person can bookmark or share it, and `title` names the tab. Call it at the end of `on`; only a new

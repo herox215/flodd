@@ -71,7 +71,7 @@ static NSString *string(const char *text, size_t len) { return [[NSString alloc]
     if (bits & FL_AGAIN) return;
     if (bits & FL_CHANGED || again) {
         CGSize size = ((CAMetalLayer *)self.layer).drawableSize;
-        if (!flodd_gpu_draw(gpu, desk_app, (int32_t)size.width, (int32_t)size.height)) NSLog(@"the GPU could not draw a frame");
+        if (!flodd_gpu_draw(gpu, desk_app, (int32_t)size.width, (int32_t)size.height, NULL)) NSLog(@"the GPU could not draw a frame");
         desk_work();
     }
     if (bits & (FL_CHANGED | FL_REWORDED)) reader_changed();
@@ -173,7 +173,29 @@ static NSString *string(const char *text, size_t len) { return [[NSString alloc]
 
 // Keys. AppKit turns them into commands by the person's settings, and texts pass through the input method.
 
+#ifdef GEAR
+static bool shortcut(NSEvent *event) {
+    static const struct { unichar key; const char *name; } named[] = {{NSCarriageReturnCharacter, "Enter"}, {NSDeleteFunctionKey, "Delete"}, {' ', "Space"},
+        {NSUpArrowFunctionKey, "Up"}, {NSDownArrowFunctionKey, "Down"}, {NSLeftArrowFunctionKey, "Left"}, {NSRightArrowFunctionKey, "Right"}};
+    NSString *key = event.charactersIgnoringModifiers.uppercaseString;
+    if (!key.length) return false;
+    unichar first = [key characterAtIndex:0];
+    char name[8] = "";
+    if (first >= NSF1FunctionKey && first <= NSF12FunctionKey) snprintf(name, sizeof name, "F%d", first - NSF1FunctionKey + 1);
+    else if (first > ' ' && first < NSUpArrowFunctionKey) strlcpy(name, key.UTF8String, sizeof name);
+    for (size_t i = 0; i < sizeof named / sizeof *named; i++) if (named[i].key == first) strlcpy(name, named[i].name, sizeof name);
+    NSEventModifierFlags held = event.modifierFlags;
+    return desk_shortcut(held & NSEventModifierFlagCommand, held & NSEventModifierFlagOption, held & NSEventModifierFlagShift, name);
+}
+
+// Those with Command come here first, before the menu.
+- (BOOL)performKeyEquivalent:(NSEvent *)event { return (event.modifierFlags & NSEventModifierFlagCommand && shortcut(event)) || [super performKeyEquivalent:event]; }
+#endif
+
 - (void)keyDown:(NSEvent *)event {
+#ifdef GEAR
+    if (shortcut(event)) return;
+#endif
     [NSCursor setHiddenUntilMouseMoves:desk_field()->id != 0];
     [self interpretKeyEvents:@[event]];
 }
@@ -276,8 +298,21 @@ static NSString *plain(id text) { return [text isKindOfClass:NSAttributedString.
 // Screen readers
 
 - (BOOL)isAccessibilityElement { return NO; }
+#ifdef VIEW
+// Videos and web pages speak for themselves, on top of what the app draws.
+- (NSArray *)accessibilityChildren { return [reader_parts() ?: @[] arrayByAddingObjectsFromArray:NSAccessibilityUnignoredChildren(self.subviews)]; }
+- (id)accessibilityHitTest:(NSPoint)point {
+    NSPoint here = [self convertPoint:[window convertPointFromScreen:point] fromView:nil];
+    for (NSView *v in self.subviews.reverseObjectEnumerator) {
+        id part = !v.hidden && NSPointInRect(here, v.frame) ? NSAccessibilityUnignoredChildren(@[v]).lastObject : nil;
+        if (part) return [part accessibilityHitTest:point] ?: part;
+    }
+    return reader_hit(point) ?: self;
+}
+#else
 - (NSArray *)accessibilityChildren { return reader_parts(); }
 - (id)accessibilityHitTest:(NSPoint)point { return reader_hit(point) ?: self; }
+#endif
 - (id)accessibilityFocusedUIElement { return reader_focus() ?: self; }
 
 @end
@@ -385,11 +420,12 @@ void face_open(const char *url) {
 static void tell_around(void) {
     NSColor *color = [NSUserDefaults.standardUserDefaults objectForKey:@"AppleAccentColor"] ? [NSColor.controlAccentColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] : nil;
     int32_t rgb = color ? (int32_t)lround(color.redComponent * 255) << 16 | (int32_t)lround(color.greenComponent * 255) << 8 | (int32_t)lround(color.blueComponent * 255) : -1;
+    uint32_t is = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? FL_STILL : 0;
+    if ([[NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua]) is |= FL_DARK;
 #ifdef GLASS
-    desk_around(rgb, !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency);
-#else
-    desk_around(rgb, false);
+    if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency) is |= FL_GLASS;
 #endif
+    desk_around(rgb, is, 1, NSLocale.preferredLanguages.firstObject.UTF8String);
 }
 
 // The program
@@ -429,6 +465,27 @@ static void make_menus(void) {
     NSApp.mainMenu = bar;
     NSApp.windowsMenu = windows;
 }
+
+#ifdef GEAR
+static bool left; // the start of the program is no return
+
+- (void)applicationDidResignActive:(NSNotification *)note { (void)note; left = true; }
+- (void)applicationDidBecomeActive:(NSNotification *)note {
+    (void)note;
+    if (left && desk_app) desk_back();
+}
+#endif
+
+#ifdef LINKS
+// A link that starts the program comes before the window.
+- (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls {
+    (void)app;
+    NSString *link = urls.firstObject.absoluteString;
+    if (!window) { address = link; return; }
+    [window makeKeyAndOrderFront:nil];
+    desk_visit(link.UTF8String);
+}
+#endif
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     (void)note;
@@ -481,6 +538,8 @@ static void make_menus(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:NSSystemColorsDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:again];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
                                                                 object:nil queue:NSOperationQueue.mainQueue usingBlock:again];
+    // The window has an appearance of its own, which goes with the app, so only the program hears when that of the system changes.
+    [NSApp addObserver:self forKeyPath:@"effectiveAppearance" options:0 context:NULL];
 #ifdef RELOAD
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:window queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *seen) { (void)seen; window_seen(); }];
@@ -488,6 +547,11 @@ static void make_menus(void) {
     [window makeFirstResponder:view];
     [window makeKeyAndOrderFront:nil];
     [NSApp activate];
+}
+
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)of change:(NSDictionary *)change context:(void *)context {
+    (void)path; (void)of; (void)change; (void)context;
+    tell_around();
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { (void)app; return YES; }

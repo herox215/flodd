@@ -1,0 +1,47 @@
+/// Files and fields for a server, as the form of a website sends them (`multipart/form-data`, RFC 7578).
+namespace flodd
+
+/// Fill it with [[Upload.text]] and [[Upload.file]], and send it with [[Upload.request]]:
+///
+/// ```blood
+/// let all = flodd.Upload { }
+/// all.text("title", s.title)
+/// all.file("photo", "holiday.jpg", "image/jpeg", s.photo)
+/// let _ = w.fetch(move all.request("https://example.org/photos"), .Sent)
+/// ```
+pub struct Upload { parts: Vec<u8> = [] }
+
+/// No part can hold this line by chance.
+const BETWEEN: str = "flodd-7MA4YWxkTrZu0gWq3hVnLs9e"
+
+pub fn Upload.text(mut u: Upload, name: str, value: str) { u.part(name, "", std.bytes.of_str(value)) }
+
+/// A file with the name that the server is told, and its type, such as `image/jpeg`.
+pub fn Upload.file(mut u: Upload, name: str, file: str, type: str, bytes: [u8]) {
+    u.part(name, "; filename=\"${safe_name(file)}\"\r\nContent-Type: $type", bytes)
+}
+
+priv fn Upload.part(mut u: Upload, name: str, more: str, bytes: [u8]) {
+    for b in std.bytes.of_str("--$BETWEEN\r\nContent-Disposition: form-data; name=\"${safe_name(name)}\"$more\r\n\r\n") { u.parts.push(b) }
+    for b in bytes { u.parts.push(b) }
+    u.parts.push('\r')
+    u.parts.push('\n')
+}
+
+/// A name cannot end its line. Browsers write it the same way.
+priv fn safe_name(name: str) -> str {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(name) {
+        let sign = if b == '"' { "%22" } else if b == '\r' { "%0D" } else if b == '\n' { "%0A" } else { "" }
+        if sign.is_empty() { out.push(b) } else { for s in std.bytes.of_str(sign) { out.push(s) } }
+    }
+    text_from(out)
+}
+
+/// The request for [[Work.fetch]]. A large file may need more `timeout`, and a server that knows the person another header.
+pub fn Upload.request(move u: Upload, url: str) -> Request {
+    let Upload { parts } = move u
+    let body = move parts
+    for b in std.bytes.of_str("--$BETWEEN--\r\n") { body.push(b) }
+    Request { url: url.clone(), method: "POST", headers: [Header { name: "Content-Type", value: "multipart/form-data; boundary=$BETWEEN" }], body }
+}

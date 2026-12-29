@@ -23,6 +23,10 @@ const SCREEN_MS: f64 = 280.0
 const DIALOG_MS: f64 = 180.0
 /// How far a screen moves aside for the one that covers it.
 const ASIDE: f32 = 0.25
+/// From this width on a screen fades in from close by. A slide across all of a large window takes only a few frames, which flickers.
+const WIDE: f32 = 700.0
+/// How far it moves then.
+const NEAR: f32 = 40.0
 
 /// The screens an app has open, the first one at the bottom. It is never empty. Every entry has
 /// its own identity, so the same route can be open twice, each with its own scroll position.
@@ -258,6 +262,10 @@ priv fn target_of(n: Node) -> f32 {
 priv fn arrange<Msg>(mut ui: Ui<Msg>, node: u32, top: u32) {
     let covered = false
     let above: f32 = 0.0
+    let wide = ui.tree.nodes[node.to_u64()].size.w
+    // A screen that a finger moved goes the whole way.
+    let fades = wide >= WIDE && !ui.dragged
+    let (way, aside, dark): (f32, f32, f32) = if fades { (NEAR / wide, 0.0, 0.0) } else { (1.0, ASIDE, 0.2) }
     let n = ui.tree.nodes[node.to_u64()].last
     while n != NIL {
         // One that was not kept is gone when this build ends, and covers nothing.
@@ -266,13 +274,14 @@ priv fn arrange<Msg>(mut ui: Ui<Msg>, node: u32, top: u32) {
         let p = travel(mut ui, n, 1.0, target, SCREEN_MS) - (if n == top { ui.swiped } else { 0.0 })
         let hidden = covered
         set_layer(mut ui.tree, n, Layer {
-            dx: if hidden { 0.0 } else { 1.0 - p - ASIDE * above }, shade: if hidden { 0.0 } else { 0.2 * above }
-            hidden, inert: n != top
+            dx: if hidden { 0.0 } else { (1.0 - p) * way - aside * above }, shade: if hidden { 0.0 } else { dark * above }
+            alpha: if fades { p } else { 1.0 }, hidden, inert: n != top
         })
         if p >= 1.0 { covered = true }
         above = std.f32.max(above, p)
         n = ui.tree.nodes[n.to_u64()].prev
     }
+    if !ui.sliding && ui.swiped == 0.0 { ui.dragged = false }
 }
 
 priv fn set_layer(mut t: Tree, n: u32, asked: Layer) {

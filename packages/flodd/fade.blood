@@ -33,7 +33,7 @@ fn Fade.at(f: Fade, x: f32, y: f32) -> f32 {
 }
 
 /// The CPU's way: draws a mask `w` pixels wide in the colours of `f`, which counts from `left`, `top`, the corner of the drawing in `px`.
-fn lay_fade(mut px: [u32], pitch: u64, v: Box2, mask: [u8], w: i32, x: i32, y: i32, color: Color, f: Fade, left: i32, top: i32) {
+fn lay_fade(c: flodd.raster.Canvas, mut px: [u32], v: Box2, mask: [u8], w: i32, x: i32, y: i32, color: Color, f: Fade, left: i32, top: i32) {
     if v.is_empty() { return }
     // Premultiplied, so that a clear end has no colour of its own.
     let inks: Vec<u32> = []
@@ -44,7 +44,7 @@ fn lay_fade(mut px: [u32], pitch: u64, v: Box2, mask: [u8], w: i32, x: i32, y: i
             if cover == 0 { continue }
             let t = clampf(f.at((x_at - left).to_f32() + 0.5, (py - top).to_f32() + 0.5), 0.0, 1.0)
             let ink = weaken(inks[(t * 255.0 + 0.5).to_u64()], cover)
-            let at = py.to_u64() * pitch + x_at.to_u64()
+            let at = c.index(x_at, py)
             px[at] = ink + weaken(px[at], 255 - (ink >> 24))
         }
     }

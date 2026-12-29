@@ -11,7 +11,10 @@ enum { KEY_BACKSPACE, KEY_DELETE, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END, KEY_EN
        KEY_TAB, KEY_SPACE, KEY_PAGE_UP, KEY_PAGE_DOWN };
 
 // Codes of an answer, see packages/flodd/embed_work.blood.
-enum { DONE = 0, OFFLINE = 1, TIMEOUT = 2, MISSING = 3, STORAGE = 4, REFUSED = 5, DISMISSED = 6 };
+enum { DONE = 0, OFFLINE = 1, TIMEOUT = 2, MISSING = 3, STORAGE = 4, REFUSED = 5, DISMISSED = 6, PIECE = 100 };
+
+// The orders of packages/flodd/gear.blood, for gear.c and gear.m.
+enum { PICK = 23, CLIP, BUZZ, AWAKE, SOUND, SOCKET, TELL, SHORTCUTS, RETURNED, ONLINE, VIEWS, FULL = 41 };
 
 // A file inside the program. The build writes the list: both fonts, then the pictures, then one without a name.
 typedef struct { const char *name; const uint8_t *from, *to; } DeskFile;
@@ -62,8 +65,9 @@ void desk_pointer(uint32_t kind, uint32_t id, float x, float y, bool mouse);
 void desk_hover(float x, float y);
 // Space at the edges that the system draws over, such as a title bar.
 void desk_insets(float left, float top, float right, float bottom);
-// The accent colour of the system as 0xRRGGBB, or -1 without one, and whether the desktop shines through where nothing is painted.
-void desk_around(int32_t accent, bool glass);
+// The accent colour of the system as 0xRRGGBB, or -1 without one. `is` is a sum of FL_GLASS, when the desktop shines through where nothing
+// is painted, FL_DARK and FL_STILL. `text` is how much larger texts should be, and `language` looks like "de-AT" or "de_AT.UTF-8".
+void desk_around(int32_t accent, uint32_t is, float text, const char *language);
 // A wheel or touchpad, `side` for sideways. `pad` is FL_PAD_HELD or FL_PAD_ROLLS from a system that tells what the fingers do, or 0.
 // The way takes about `ms` to arrive, 0 for at once.
 void desk_wheel(bool side, uint32_t pad, float x, float y, float way, float ms);
@@ -91,6 +95,12 @@ void desk_pixels(uint32_t id, const uint32_t *pixels, size_t count);
 // The list for screen readers, brought up to date. The answer is true when it changed since the last call.
 bool desk_senses(const Sense **list, uint32_t *count, const char **text);
 uint64_t desk_ring(void); // the id of the control that the keys are on, 0 for none
+#ifdef GEAR
+// A key by its name in packages/flodd/gear.blood, such as `K`, `?` or `Up`. Answers whether it is a shortcut of the app. `mod` is the
+// key of the system for shortcuts.
+bool desk_shortcut(bool mod, bool alt, bool shift, const char *key);
+void desk_back(void); // the window has the keys again after it lost them
+#endif
 void desk_act(const Sense *s, uint32_t kind, float value);
 
 #ifdef RELOAD // hot reload, see dev.c
@@ -117,6 +127,7 @@ void face_copy(const char *text, size_t len);
 void face_paste(void); // calls desk_paste, now or later
 void face_open(const char *url);
 void face_fetch(uint32_t id, uint32_t ms, const char *url, char *head, const uint8_t *body, size_t len); // `head`: the method, and a header on each further line
+void face_stream(uint32_t id, uint32_t ms, const char *url, char *head, const uint8_t *body, size_t len); // answers the status, then each piece as PIECE and at last DONE; `ms`: how long nothing may come
 void face_hang_up(uint32_t id);
 void face_decode(uint32_t id, uint32_t w, uint32_t h, uint8_t *file, size_t len); // owns `file`, which malloc made
 // Only in an app that uses them, which the build finds out: `device.c` of a system has these, and DEVICE is defined.
@@ -127,6 +138,30 @@ void face_photo(uint32_t id, bool camera); // or one that the person has
 // `at` is in seconds since 1970, 0 for now. It replaces an earlier one of its tag.
 void face_note(uint32_t id, const char *tag, double at, const char *title, const char *text, const char *address);
 void face_withdraw(const char *tag);
+// Of an app that asks for them. Three doubles: latitude, longitude and the possible error in metres.
+void face_place(uint32_t id, bool exact);
+// The camera until it sees a code, whose text is the answer. `close` is on the button that ends it.
+void face_scan(uint32_t id, const char *close, const char *hint);
+// Reads (0), keeps (1) or forgets (2) a secret in the place that the system has for them.
+void face_secret(uint32_t id, uint32_t what, const char *key, const uint8_t *secret, size_t len);
+// Whether it is the person. `why` is what they read.
+void face_prove(uint32_t id, const char *why);
+bool prove_hang_up(uint32_t id);
+// Opens a page to sign in and answers with the address that it leads back to, see ENTER in packages/flodd/embed_work.blood.
+void face_enter(uint32_t id, const char *url, const char *done);
+bool enter_hang_up(uint32_t id);
+// The microphone for at most `longest` milliseconds, or until the second one.
+void face_record(uint32_t id, uint32_t longest);
+void face_recorded(uint32_t id);
+bool record_hang_up(uint32_t id);
+// The same for `gear.c`, with GEAR. The second one answers whether there was something to stop.
+void gear_order(uint32_t kind, uint32_t id, uint32_t ms, const char *name, const char *head, const uint8_t *body, size_t len);
+bool gear_hang_up(uint32_t id);
+// The same for `views.c`, with VIEW: shows exactly the videos and web pages of the order.
+void views_order(const uint8_t *body, size_t len);
+// The messages of packages/flodd/talk.blood.
+void talk_order(uint32_t id, uint32_t says, const char *url, const char *text, size_t len);
+bool talk_hang_up(uint32_t id);
 // Measures or draws a word, see packages/flodd/embed_words.blood. `left` and `right` are the columns to draw.
 enum { WORD_BOLD = 1, WORD_BACK = 2, WORD_OPEN_LEFT = 4, WORD_OPEN_RIGHT = 8, WORD_SYSTEM = 16 };
 #define WORD_CUT 0x80000000u

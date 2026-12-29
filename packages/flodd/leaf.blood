@@ -95,7 +95,7 @@ priv fn Leaf.lay(s: Leaf, c: flodd.raster.Canvas, mut px: [u32], clip: Box2, m: 
             let cover = clampf(w * 0.5 - sx.abs() + 0.5, 0.0, 1.0) * clampf(h * 0.5 - sy.abs() + 0.5, 0.0, 1.0)
             if cover <= 0.0 { continue }
             let color = weaken(s.read(sx + w * 0.5 - 0.5, sy + h * 0.5 - 0.5), (cover * alpha.to_f32() + 0.5).to_u32())
-            let at = y.to_u64() * c.w.to_u64() + x.to_u64()
+            let at = c.index(x, y)
             px[at] = color + weaken(px[at], 255 - (color >> 24))
         }
     }

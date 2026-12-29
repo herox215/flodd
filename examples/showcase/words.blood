@@ -1,0 +1,61 @@
+/// Text: its styles, links inside it, selecting it, and the scripts of the world.
+namespace showcase
+
+priv const SITE: str = "https://blood-lang.org"
+priv const SAID: [str; 11] = [
+    "Emoji 😀 👍🏽 👩‍👩‍👧‍👦 🇩🇪 ❤️ 1️⃣"
+    "مرحبا! كيف حالك اليوم؟ أراك الساعة 10:30 في المقهى."
+    "שלום, המחיר הוא 12.50€ (כולל מע״מ) ב-Flodd."
+    "नमस्ते दुनिया, यह हिन्दी में लिखा गया है।"
+    "สวัสดีชาวโลก นี่คือข้อความภาษาไทยที่ไม่มีช่องว่างระหว่างคำ"
+    "你好，世界！这是一段没有空格的中文文字，用来测试换行。"
+    "こんにちは世界。これは日本語の文章です。"
+    "안녕하세요 세계, 한국어 문장입니다."
+    "Γειά σου Κόσμε, Привет, мир!"
+    "Übergänge, naïve, Łódź, Xin chào Nguyễn!"
+    "English with عربي inside, and עברית too."
+]
+
+fn words(th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let body = th.body()
+    ui.page("Text and languages", .Some(.Back), th) { mut ui =>
+        part("Styles", "", th, mut ui) { mut ui =>
+            ui.text("Normal", body)
+            ui.text("Bold", flodd.TextStyle { bold: true, ..body })
+            ui.text("Slanted", body.italic())
+            ui.text("Underlined", body.underlined())
+            ui.text("Crossed out", body.crossed())
+            ui.text("Large", flodd.TextStyle { size: th.text_size * 2.0, color: th.accent, bold: true, ..body })
+            ui.text("This text is longer than the room that it gets, and so it ends after two lines with three dots instead of in the middle of a sentence. Nobody sees the rest of it, however long it goes on.", flodd.TextStyle { lines: 2, ..body })
+            ui.text_box("In the middle", flodd.TextStyle { align: .Center, ..body }, flodd.Style { w: .Fill })
+            ui.text_box("At the end", flodd.TextStyle { align: .End, ..body }, flodd.Style { w: .Fill })
+        }
+        part("Links in a paragraph", "One leads to a page of the app, one to the browser.", th, mut ui) { mut ui =>
+            let link = flodd.TextStyle { color: th.accent, bold: true, ..body }
+            let rich = flodd.Rich.new()
+            rich.add("A paragraph can hold ", body)
+            rich.add("bold", flodd.TextStyle { bold: true, ..body })
+            rich.add(" words and links, such as ", body)
+            rich.link("to the charts", link, 1)
+            rich.add(" or ", body)
+            rich.link_to("to the website of Blood", link, 2, SITE)
+            rich.add(".", body)
+            ui.rich(rich, body, flodd.Style { w: .Fill }) { i => if i == 1 { Msg.Open(.Report) } else { Msg.Web(SITE) } }
+        }
+        part("Select and copy", "Hold a finger on a word, then move the handles over both paragraphs.", th, mut ui) { mut ui =>
+            ui.selection(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+                ui.text("The first paragraph can be selected together with the one below it.", body)
+                ui.text("The second one ends the selection, or begins it.", body)
+            }
+        }
+        part("Dates and numbers of your region", "", th, mut ui) { mut ui =>
+            let land = ui.region()
+            ui.text(flodd.Day { year: 2026, month: 12, day: 29 }.written(land), body)
+            ui.text(flodd.Time { hour: 21, minute: 5 }.written(land), body)
+            ui.text(flodd.number_text(1234567.5, 2, land), body)
+        }
+        part("Scripts", "What the app's own font lacks comes from the phone.", th, mut ui) { mut ui =>
+            for i in 0..SAID.len() { ui.key(i); ui.selectable(SAID[i], body, flodd.Style { w: .Fill }) }
+        }
+    }
+}

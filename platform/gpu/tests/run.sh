@@ -12,5 +12,6 @@ platform/gpu/shaders.sh $out
 strict="-std=c17 -O2 -Wall -Wextra -Werror"
 clang $strict -I$out platform/gpu/tests/compare.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libtasks.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/compare
-clang $strict -fsyntax-only -I$out platform/gpu/android.c
-$out/compare assets/WorkSans-Regular.ttf assets/WorkSans-Bold.ttf assets/valley.jpg assets/drop.png ${1:-}
+clang $strict -I$out platform/gpu/tests/parts.c -o $out/parts
+$out/parts
+$out/compare assets/WorkSans.fonts assets/valley.jpg assets/drop.png ${1:-}

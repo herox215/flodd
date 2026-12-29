@@ -19,7 +19,7 @@ from host import Missing, Problem
 sys.path.insert(0, str(host.ROOT / "platform" / "dev"))
 import session  # noqa: E402
 
-LOOK, EVENT, ACTION, TYPE, TOUCH, SHOT = range(6)
+LOOK, EVENT, ACTION, TYPE, TOUCH, SHOT, STATE, BOXES = range(8)
 ANSWER = 5.0  # seconds that a running app has for an answer
 MOVING = 3.0  # how long something may move before a step ends anyway
 BUILD = 180.0  # the first build of an app, or that of a change
@@ -62,6 +62,7 @@ class Phone:
 
     HOME = "code_cache/flodd"
     ANSWER = 15  # a slow phone may still be opening the app
+    OPENING = 1.5  # seconds that a picture waits for the screen to stand still, which it never does in some apps
 
     def __init__(self, facts):
         self.serial, self.package = facts["serial"], facts["package"]
@@ -74,7 +75,8 @@ class Phone:
 
     def ask(self, body, gone):
         text = base64.b64encode(body).decode()
-        steps = (f"cd {self.HOME} && rm -f answer && echo {text} | base64 -d > ask-part && mv ask-part ask && "
+        # The app makes the folder when it starts, which it may still be doing.
+        steps = (f"mkdir -p {self.HOME} && cd {self.HOME} && rm -f answer && echo {text} | base64 -d > ask-part && mv ask-part ask && "
                  f"while [ ! -f answer ] && [ $SECONDS -lt {self.ANSWER} ]; do sleep 0.02; done; cat answer 2>/dev/null; rm -f ask answer")
         return self.adb("exec-out", f"run-as {self.package} sh -c '{steps}'")
 
@@ -82,7 +84,13 @@ class Phone:
         return "the app does not answer. Is it open on the phone, and the screen on?"
 
     def picture(self, live):
-        return self.adb("exec-out", "screencap", "-p")
+        """Once two in a row are the same: the app answers while the system still fades its window in."""
+        end, before = time.monotonic() + self.OPENING, b""
+        while True:
+            got = self.adb("exec-out", "screencap", "-p")
+            if got == before or time.monotonic() > end:
+                return got
+            before = got
 
     # What an app saves. While tests run, that of the person lies in KEPT, which also outlives a test that was killed.
     SAVED, KEPT = "files databases shared_prefs", "flodd-kept"
@@ -102,12 +110,13 @@ class Live:
     """The running app. It has the clock of the real world, and does its requests, timers and storage by itself."""
 
     numbers = itertools.count(int(time.time() * 1000) & 0x7fffffff)
+    seen_at = {}  # as in host.App
 
     def __init__(self, folder, facts):
         self.folder, self.facts, self.kind = folder, facts, facts["kind"]
         self.link = Phone(facts) if self.kind == "android" else Near(folder, facts)
-        self.title, self.place, self.now = "", "", 0.0
-        self.timers, self.told, self.clip = {}, [], ""
+        self.app, self.title, self.place, self.now = facts["app"], "", "", 0.0
+        self.timers, self.told, self.clip, self.began = {}, [], "", None
 
     def gone(self):
         """What is wrong when no answer can come any more, else nothing."""
@@ -155,7 +164,11 @@ class Live:
     def twins(self):
         return self.twin_count
 
-    warnings = host.App.warnings
+    def boxes(self):
+        return self.request(BOXES)
+
+    def state(self):
+        return self.request(STATE)
 
     def event(self, kind, a=0.0, b=0.0, c=0.0, id=0):
         return self.use(EVENT, kind, float(a), float(b), float(c))
@@ -168,6 +181,12 @@ class Live:
 
     def type(self, text):
         self.use(TYPE, text=text.encode())
+
+    def press(self, name):
+        names = {k.lower(): n for n, k in enumerate(host.KEYS)}
+        if name.lower() not in names:
+            raise Problem(f'no key "{name}", there are {", ".join(host.KEYS)}; shortcuts of the app work in `flodd run`')
+        self.event(host.KEY, names[name.lower()])
 
     def settle(self, least=0.0):
         """Goes on until two looks in a row see the same and nothing moves, and at least `least` milliseconds."""
@@ -220,6 +239,15 @@ class Live:
 
     def resize(self, w, h):
         raise Problem("a running app keeps its size; `flodd run --size` takes any")
+
+    def pages(self, widths):
+        raise Problem("`page` works in `flodd run`; `shot` takes the window of the running app")
+
+    def hear(self, text):
+        raise Problem("a running app hears only its real server; `flodd run` can play one")
+
+    def look_around(self, words):
+        raise Problem("a running app follows its real system; `flodd run` can play another")
 
     def visit_address(self, address):
         raise Problem("a running app opens addresses only from its system; `flodd run` can")

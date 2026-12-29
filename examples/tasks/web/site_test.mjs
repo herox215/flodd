@@ -7,7 +7,7 @@ import { extname } from "node:path"
 import { createRequire } from "node:module"
 const { chromium } = createRequire(import.meta.url)("playwright")
 
-const KINDS = { ".html": "text/html", ".wasm": "application/wasm", ".ttf": "font/ttf", ".jpg": "image/jpeg", ".png": "image/png" }
+const KINDS = { ".html": "text/html", ".wasm": "application/wasm", ".fonts": "application/octet-stream", ".jpg": "image/jpeg", ".png": "image/png" }
 const asked = []
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://x").pathname.replace(/\/$/, "/index.html")
@@ -330,7 +330,7 @@ async function beforeAndAfter(app, width, height) {
   const held = new Promise(done => { release = done })
   await page.route("**/*.wasm", async route => { await held; await route.continue() })
   await page.goto(`${site}${app}/`)
-  await page.waitForFunction(() => document.fonts.size === 2)
+  await page.evaluate(() => document.fonts.ready)
   await page.waitForTimeout(200)
   const before = await page.screenshot()
   return { page, before, after: async () => { release(); await page.waitForSelector(".flodd-reader button", { state: "attached" }); return page.screenshot() } }

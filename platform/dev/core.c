@@ -55,12 +55,13 @@ typedef struct { Bytes name, file; } Given;
 typedef struct {
     Core core;
     char file[64];  // the newest one seen, also when it was of no use
-    Bytes fonts[2];
+    Bytes fonts;
     Given *pictures;
     size_t picture_count;
     float w, h, scale, insets[4];
     uint32_t around; // what FL_AROUND said last
-    float accent;
+    bool told;
+    float accent, text_scale, language;
     float words;    // the scale for words that the system draws, 0 before the host said that it can
     Bytes state;    // from the last change of the code
     bool trapped;   // the core failed since then, so it can't give its state
@@ -133,14 +134,14 @@ static bool load_named(Core *core, const char *name) {
 }
 
 static bool open_app(Dev *d, Core *core) {
-    core->app = core->fl_open(d->w, d->h, d->scale, d->fonts[0].at, d->fonts[0].len, d->fonts[1].at, d->fonts[1].len);
+    core->app = core->fl_open(d->w, d->h, d->scale, d->fonts.at, d->fonts.len);
     if (!core->app) return false;
     for (size_t i = 0; i < d->picture_count; i++) {
         const Given *p = &d->pictures[i];
         core->fl_picture(core->app, p->name.at, p->name.len, p->file.at, p->file.len);
     }
     if (d->words > 0) core->fl_event(core->app, FL_SYSTEM_TEXT, 0, d->words, 0, 0, 0);
-    if (d->around) core->fl_event(core->app, FL_AROUND, d->around, d->accent, 0, 0, 0);
+    if (d->told) core->fl_event(core->app, FL_AROUND, d->around, d->accent, d->text_scale, d->language, 0);
     return true;
 }
 
@@ -280,14 +281,14 @@ static void answer_ask(Dev *d) {
     d->ask = 0;
 }
 
-uint64_t fl_open(float w, float h, float scale, const uint8_t *regular, size_t regular_len, const uint8_t *bold, size_t bold_len) {
+uint64_t fl_open(float w, float h, float scale, const uint8_t *fonts, size_t fonts_len) {
     Dev *d = calloc(1, sizeof *d);
     if (!d) return 0;
     d->w = w;
     d->h = h;
     d->scale = scale;
     const char *own = getenv("FLODD_APP");
-    bool ready = set(&d->fonts[0], regular, regular_len) && set(&d->fonts[1], bold, bold_len) &&
+    bool ready = set(&d->fonts, fonts, fonts_len) &&
                  ((newest(d->file) && load_named(&d->core, d->file)) || load(&d->core, own ? own : "libflodd_app.so"));
     if (ready) shown = d;
     if (!ready || !open_app(d, &d->core)) { fl_close((uint64_t)(uintptr_t)d); return 0; }
@@ -302,8 +303,7 @@ void fl_close(uint64_t app) {
         free(d->pictures[i].file.at);
     }
     free(d->pictures);
-    free(d->fonts[0].at);
-    free(d->fonts[1].at);
+    free(d->fonts.at);
     free(d->state.at);
     if (shown == d) shown = NULL;
     free(d);
@@ -324,7 +324,7 @@ uint32_t fl_event(uint64_t app, uint32_t kind, uint32_t id, float a, float b, fl
     Dev *d = dev_of(app);
     if (kind == FL_RESIZE) { d->w = a; d->h = b; d->scale = c; }
     if (kind == FL_SYSTEM_TEXT) d->words = a;
-    if (kind == FL_AROUND) { d->around = id; d->accent = a; }
+    if (kind == FL_AROUND) { d->told = true; d->around = id; d->accent = a; d->text_scale = b; d->language = c; }
     if (kind == FL_INSETS_START) { d->insets[0] = a; d->insets[1] = b; }
     if (kind == FL_INSETS_END) { d->insets[2] = a; d->insets[3] = b; }
     uint32_t bits = d->core.fl_event(d->core.app, kind, id, a, b, c, time_ms);

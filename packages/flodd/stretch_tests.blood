@@ -1,0 +1,30 @@
+namespace flodd
+
+/// Two cards of different height in a page that scrolls, in a row of their own and in a grid.
+priv fn cards(s: Demo, mut ui: Ui<Say>) {
+    let _ = s.on
+    ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.row(Style { w: .Fill, cross: .Stretch }) { mut ui => for n in 0..2u64 { card(n, .Hug, mut ui) } }
+        ui.grid(4, 2, 0.0) { mut ui, n => card(n, .Fill, mut ui) }
+    }
+}
+
+priv fn card(n: u64, h: Dim, mut ui: Ui<Say>) {
+    ui.test_id("card$n")
+    ui.column(Style { grow: 1.0, w: .Fill, h }) { mut ui => ui.box(Style { w: .Fill, h: .Px(10.0 + n.to_f32() * 20.0) }) }
+}
+
+test "cards in a row and in a grid are as high as the highest, without a height from outside" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 200.0, 400.0)
+        let _ = app.frame(0.0, cards, demo_on)
+        let heights: Vec<f32> = []
+        for n in app.ui.tree.nodes { if n.test_id.starts_with("card") { heights.push(n.size.h) } }
+        assert heights == [30.0, 30.0, 30.0, 30.0, 70.0, 70.0]
+        assert app.overflows().is_empty()
+        // The next frame has nothing to do.
+        app.refresh()
+        let _ = app.frame(16.0, cards, demo_on)
+        assert app.ui.tree.stats.laid_out == 0
+    }
+}

@@ -42,6 +42,15 @@ test "the font of the system draws all words, for a host that can" {
     }
 }
 
+test "an app follows the look, the language and the text size of the system" {
+    let now = Around { dark: true, still: true, text_scale: 1.3, language: (4 << 15) | (5 << 10) | (1 << 5) | 20 }
+    let ui: Ui<u32> = Ui { around: now }
+    assert ui.is_dark() && ui.is_still() && ui.language() == "de" && ui.region() == "AT"
+    assert Theme.light().with_text(ui.text_scale()).text_size > 20.0
+    let plain: Ui<u32> = Ui { }
+    assert !plain.is_dark() && plain.language() == "" && plain.region() == "" && plain.text_scale() == 1.0
+}
+
 test "an accent keeps its text readable, and a theme for a mouse is smaller" {
     let th = Theme.light()
     assert th.with_accent(.None) == th

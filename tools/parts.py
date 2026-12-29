@@ -6,8 +6,10 @@ function `needs_NAME` that all its blocks go through, and a finished program hol
 can reach it. So a part that is missing stops the build here, and one too many is named with a hint, but not to an app
 that has everything when a build script gives a TARGET. `--fill` as the first word writes the right PARTS into the file instead, for apps that `flodd` builds.
 
-It writes to the standard output what the app uses of packages/flodd/device.blood, found in the same way by `device_NAME`. The
-build scripts then add only that to the host."""
+It writes to the standard output what the app uses of packages/flodd/device.blood and work.blood, found in the same way by
+`device_NAME`, and those of its parts that a host has code for. The build scripts then add only that to the host."""
+import hashlib
+import json
 import pathlib
 import re
 import subprocess
@@ -15,7 +17,12 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FLODD = ROOT / "packages" / "flodd"
+OF_HOSTS = {"texts", "pictures"}
 LINE = r"^const PARTS: flodd\.Parts = flodd\.Parts \{([^}]*)\}$"
+
+
+# What nearly every app shows, to begin with.
+USUAL = {"icons", "texts", "translate"}
 
 
 def known():
@@ -41,16 +48,30 @@ def named(app, names):
     return (start | {n for n, on in pairs if on == "true"}) - {n for n, on in pairs if on == "false"}
 
 
-def shown(app, target):
-    """The parts that `view` can reach and what the app uses of the device, from the symbols of the finished program."""
-    out = ROOT / "out" / "parts" / f"{app}.{target}"
+def sources(app, root=ROOT):
+    """A sign of all that decides what an app shows."""
+    files = sorted([*(root / "packages").rglob("*.blood"), *(root / "examples" / app).rglob("*.blood")])
+    return hashlib.sha256(b"".join(str(p.relative_to(root)).encode() + p.read_bytes() for p in files)).hexdigest()
+
+
+def shown(app, target, root=ROOT, program=False):
+    """The parts that `view` can reach and what the app uses of the device, from the symbols of the finished program. They are the
+    same on every system, so one look serves all builds until the sources change. With `program` it lies in out/parts afterwards."""
+    out, seen = ROOT / "out" / "parts" / f"{app}.{target}", ROOT / "out" / "parts" / f"{app}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
+    sign = sources(app, root)
+    if seen.is_file():
+        last = json.loads(seen.read_text())
+        if last["sources"] == sign and (not program or last.get("target") == target and out.is_file()):
+            return [set(last["needs"]), set(last["device"])]
     command = ["blood", "build", app, "--opt", "z", "--lto", "full", "--symbols", "--target", target, "--emit", "cdylib", "-o", str(out)]
-    built = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    built = subprocess.run(command, cwd=root, capture_output=True, text=True)
     if built.returncode:
         sys.exit(built.stdout + built.stderr)
     code = out.read_bytes()
-    return [{n.decode() for n in re.findall(rb"flodd\.%s_([a-z]+)" % kind, code)} for kind in (b"needs", b"device")]
+    needs, device = [{n.decode() for n in re.findall(rb"flodd\.%s_([a-z]+)" % kind, code)} for kind in (b"needs", b"device")]
+    seen.write_text(json.dumps({"sources": sign, "target": target, "needs": sorted(needs), "device": sorted(device)}))
+    return [needs, device]
 
 
 def has_database(app):
@@ -58,19 +79,40 @@ def has_database(app):
     return any("flodd.Database" in p.read_text() for p in (ROOT / "examples" / app).glob("*.blood"))
 
 
+def with_parts(text, names):
+    """An embed.blood that has these parts and no others."""
+    parts = "".join(f"{name}: true, " for name in sorted(names))
+    return re.sub(LINE, f"const PARTS: flodd.Parts = flodd.Parts {{ {parts}..flodd.Parts.none() }}", text, flags=re.M)
+
+
+def least(app, use):
+    """Finds the parts that an app needs. `use` writes the embed.blood that it is given and answers the folder to build in. A build tells
+    which parts it lacks, so one with those of the last time is mostly enough. Afterwards the program lies where `shown` puts it."""
+    memory = ROOT / "out" / "parts" / f"{app}.names"
+    text = (ROOT / "examples" / app / "embed.blood").read_text()
+    has = set(memory.read_text().split()) & known() if memory.exists() else USUAL
+    for _ in range(3):
+        needs, _device = shown(app, "wasm32-unknown-unknown", use(with_parts(text, has)), True)
+        if needs == has:
+            break
+        has = needs
+    memory.write_text(" ".join(sorted(has)))
+
+
 def fill(app):
     """Gives an app just the parts that it shows."""
-    needs, _ = shown(app, "wasm32-unknown-unknown")
-    file = ROOT / "examples" / app / "embed.blood"
-    parts = "".join(f"{name}: true, " for name in sorted(needs))
-    file.write_text(re.sub(LINE, f"const PARTS: flodd.Parts = flodd.Parts {{ {parts}..flodd.Parts.none() }}", file.read_text(), flags=re.M))
+    def use(text):
+        (ROOT / "examples" / app / "embed.blood").write_text(text)
+        return ROOT
+
+    least(app, use)
 
 
 def main(app, target=None):
     names = known()
     has = named(app, names)
-    needs, device = shown(app, target or "wasm32-unknown-unknown")
-    print(*sorted(device))
+    needs, device = shown(app, target or "wasm32-unknown-unknown", program=not target)
+    print(*sorted(device | needs & OF_HOSTS))
     if needs - has:
         sys.exit(f"{app} shows {', '.join(sorted(needs - has))}, which its PARTS in examples/{app}/embed.blood leave out. "
                  f"Add {', '.join(f'`{n}: true`' for n in sorted(needs - has))} there.")

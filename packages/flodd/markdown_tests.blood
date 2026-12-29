@@ -1,0 +1,53 @@
+namespace flodd
+
+priv fn kinds(text: str) -> str {
+    let out = ""
+    for m in marks_of(text) {
+        out.push("${m.kind} ${m.level} ${m.n}")
+        for c in m.cells { out.push("|"); out.push(c) }
+        out.push("\n")
+    }
+    out.replace("PassageKind.", "")
+}
+
+test "blocks of Markdown" {
+    assert kinds("# One\ntext\nof two lines\n\n## Two ##x\n- a\n  goes on\n  - b\n- [x] c\n- [ ] d\n12. e\n\n> q\n> r\n---\nend  \nnext") ==
+        "Heading 1 0|One\nParagraph 0 0|text of two lines\nHeading 2 0|Two ##x\nBullet 0 0|a goes on\nBullet 1 0|b\nTask 0 1|c\nTask 0 0|d\nNumber 0 12|e\nQuote 1 0|q r\nRule 0 0\nParagraph 0 0|end\nnext\n"
+    assert kinds("```rust\nlet a = 1\n\n  # no heading\n```\nx") == "Code 0 0|let a = 1\n\n  # no heading\nParagraph 0 0|x\n"
+    assert kinds("| A | B |\n|---|:-:|\n| 1 | 2 |") == "Head 0 12|A|B\nRow 0 12|1|2\n"
+    // Half a text, as it arrives.
+    assert kinds("```\nlet") == "Code 0 0|let\n" && kinds("1.") == "Paragraph 0 0|1.\n" && kinds("#") == "Paragraph 0 0|#\n" && kinds("|") == "Paragraph 0 0||\n" && kinds("") == ""
+}
+
+/// Each part in brackets: * for bold, / for slanted, - for crossed out, ` for another colour, and the address of a link.
+priv fn parts_of(text: str) -> str {
+    let th = Theme.light()
+    let r = rich_of(Passage { kind: .Paragraph, cells: [] }, text, th)
+    let out = ""
+    let from: u64 = 0
+    for i in 0..r.spans.len() {
+        let s = r.spans[i]
+        out.push("[")
+        if s.font.bold { out.push("*") }
+        if s.font.look & SLANTED != 0 { out.push("/") }
+        if s.font.look & THROUGH != 0 { out.push("-") }
+        if s.link is .Some(_) { out.push(r.address_of(i)); out.push(" ") } else if s.font.color == th.accent { out.push("`") }
+        out.push(r.text[from..s.to])
+        out.push("]")
+        from = s.to
+    }
+    out
+}
+
+test "strong words, code and links in a paragraph" {
+    assert parts_of("a **b c** d") == "[a ][*b c][ d]"
+    assert parts_of("a *b* snake_case_name _c_") == "[a ][/b][ snake_case_name ][/c]"
+    assert parts_of("2 * 3 * 4 and \\*no\\*") == "[2 * 3 * 4 and ][*no][*]"
+    assert parts_of("use `a_b*` now") == "[use ][`a_b*][ now]"
+    assert parts_of("see [the *page*](https://a.b/c_d) or https://e.f/.") == "[see ][https://a.b/c_d the page][ or ][https://e.f/ https://e.f/][.]"
+    assert parts_of("![cat](c.png)") == "[c.png cat]"
+    assert parts_of("half **open and [half") == "[half **open and [half]"
+    assert parts_of("**+8 %** and **a *b* c** ***d***") == "[*+8 %][ and ][*a ][*/b][* c][ ][*/d]"
+    assert parts_of("a ~~b~~ c") == "[a ][-b][ c]"
+    assert parts_of("ä **ö** ü") == "[ä ][*ö][ ü]"
+}

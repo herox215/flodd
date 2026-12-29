@@ -7,7 +7,7 @@ import { extname } from "node:path"
 import { createRequire } from "node:module"
 const { chromium } = createRequire(import.meta.url)("playwright")
 
-const KINDS = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".wasm": "application/wasm", ".ttf": "font/ttf", ".jpg": "image/jpeg", ".png": "image/png" }
+const KINDS = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".wasm": "application/wasm", ".fonts": "application/octet-stream", ".jpg": "image/jpeg", ".png": "image/png" }
 const OUT = new URL("../../../out/tasks/", import.meta.url)
 const names = await readdir(OUT)
 const built = Object.fromEntries(await Promise.all(names.map(async name => [name, await readFile(new URL(name, OUT))])))

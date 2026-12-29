@@ -1,0 +1,110 @@
+/// Notes in a database: write one, search all while typing, delete one.
+namespace showcase
+
+@derive(flodd.Keep)
+struct Entry { id: i64, text: str }
+
+@derive(Eq, flodd.Keep)
+enum NoteMsg { Draft(str), Add, Remove(i64), Fill, Search(str), Changed, Found, Counted }
+
+@derive(flodd.Keep)
+struct Notes {
+    draft: str = ""
+    search: str = ""
+    found: Vec<Entry> = []
+    /// Of all notes, not only the found ones.
+    count: i64 = 0
+    /// The search that still runs.
+    asked: u32 = 0
+    problem: str = ""
+}
+
+/// A released step never changes. A new version of the app adds its steps at the end.
+fn database() -> flodd.Database {
+    flodd.Database {
+        name: "showcase"
+        steps: [
+            "CREATE TABLE note (id INTEGER PRIMARY KEY, text TEXT NOT NULL)"
+            "ALTER TABLE note ADD COLUMN made INTEGER NOT NULL DEFAULT 0"
+        ]
+    }
+}
+
+const ADD: str = "INSERT INTO note (text, made) VALUES (?, CAST(strftime('%s', 'now') AS INTEGER))"
+
+/// No list on a screen needs more.
+const MOST: i64 = 500
+
+fn Notes.on(mut s: Notes, move m: NoteMsg, mut w: flodd.Work<Msg>) {
+    match move m {
+        .Draft(t) => s.draft = t
+        .Add => {
+            let text = s.draft.trim()
+            if text.is_empty() { return }
+            let c = flodd.Changes.new()
+            c.run(ADD, [.Text(text)])
+            let _ = w.change(database(), move c, .Notes(.Changed))
+            s.draft = ""
+        }
+        .Remove(id) => {
+            let c = flodd.Changes.new()
+            c.run("DELETE FROM note WHERE id = ?", [.Int(id)])
+            let _ = w.change(database(), move c, .Notes(.Changed))
+        }
+        .Fill => {
+            let c = flodd.Changes.new()
+            for i in 1..10001 { c.run(ADD, [.Text("Note number $i")]) }
+            let _ = w.change(database(), move c, .Notes(.Changed))
+        }
+        .Search(t) => { s.search = t; s.look(mut w) }
+        .Changed => match move w.rows() {
+            .Ok(_) => s.look(mut w)
+            .Err(why) => s.problem = lost(why)
+        }
+        .Found => match move w.rows() {
+            .Ok(r) => { s.found = r.map { r, i => Entry { id: r.int(i, 0), text: r.text(i, 1) } }; s.problem = "" }
+            .Err(why) => s.problem = lost(why)
+        }
+        .Counted => if w.rows() is .Ok(r) { s.count = r.int(0, 0) }
+    }
+}
+
+/// Finds the notes for the search. An older search that still runs is of no use any more.
+fn Notes.look(mut s: Notes, mut w: flodd.Work<Msg>) {
+    w.cancel(s.asked)
+    s.asked = w.query(database(), "SELECT id, text FROM note WHERE instr(lower(text), lower(?)) > 0 ORDER BY id DESC LIMIT ?", [.Text(s.search.clone()), .Int(MOST)], .Notes(.Found))
+    let _ = w.query(database(), "SELECT count(*) FROM note", [], .Notes(.Counted))
+}
+
+priv fn lost(why: flodd.Trouble) -> str {
+    if why is .Refused { "This device keeps no database for the app" } else { "The database could not be read or written" }
+}
+
+fn notes(s: Notes, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    full("Database", th, mut ui) { mut ui =>
+        ui.column(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: flodd.Insets { l: 16.0, t: 8.0, r: 16.0, b: 16.0 + ui.insets.b } }) { mut ui =>
+            ui.row(flodd.Style { w: .Fill, gap: 8.0, cross: .Center }) { mut ui =>
+                ui.column(flodd.Style { grow: 1.0 }) { mut ui =>
+                    ui.text_field(s.draft, "New note", th) { t => Msg.Notes(.Draft(t.clone())) }
+                    ui.on_enter(.Notes(.Add))
+                }
+                ui.label("Add note")
+                ui.icon_button(flodd.icons.ADD, th.accent, .Notes(.Add))
+            }
+            ui.search_field(s.search, "Search", "Clear search", th) { t => Msg.Notes(.Search(t.clone())) }
+            ui.row(flodd.Style { w: .Fill, gap: 8.0, cross: .Center }) { mut ui =>
+                ui.meaning(flodd.Meaning { role: .Status })
+                ui.text_box(if s.problem.is_empty() { "${s.found.len()} shown of ${s.count}" } else { s.problem }, th.note(), flodd.Style { grow: 1.0 })
+                ui.tonal_button("Add 10,000", th, .Notes(.Fill))
+            }
+            ui.list(s.found.len(), th.text_size * 2.0 + 24.0, flodd.Style { w: .Fill, h: .Fill, radius: th.panel_radius, bg: th.surface }) { mut ui, i =>
+                let n = s.found[i]
+                ui.row(flodd.Style { w: .Fill, h: .Fill, gap: 8.0, cross: .Center, pad: flodd.Insets { l: 16.0, r: 4.0 } }) { mut ui =>
+                    ui.text_box(n.text, flodd.TextStyle { lines: 1, ..th.body() }, flodd.Style { grow: 1.0 })
+                    ui.label("Delete ${n.text}")
+                    ui.icon_button(flodd.icons.DELETE, th.muted, .Notes(.Remove(n.id)))
+                }
+            }
+        }
+    }
+}

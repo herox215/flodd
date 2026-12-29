@@ -1,0 +1,21 @@
+/// Messages between the app and a page of [[Ui.web_page]], which must be made for it: a form that tells when it is sent, or an editor that gets its text.
+/// The page says something with one line of script, and hears the app as it hears any other window:
+///
+/// ```js
+/// (window.flodd ?? parent).postMessage("paid", "*")
+/// addEventListener("message", ev => show(ev.data))
+/// ```
+namespace flodd
+
+/// Sends `then` once a page inside the app says something. [[Work.reply]] has its text, and the header `From` the website that said it, such as
+/// `https://example.org`. Ask again for the next message; none is lost in between.
+///
+/// `.Said => if w.reply() is .Ok(r) { s.paid = r.text() == "paid"; let _ = w.page_says(.Said) }`
+pub fn Work.page_says<Msg>(mut w: Work<Msg>, move then: Msg) -> u32 { w.ask(device_talk("", "", 0), move then) }
+
+/// Says something to the pages inside the app that come from the website of `url`. Those of others hear nothing. A page hears it only when it
+/// is there, so let it say first that it is ready.
+pub fn Work.tell_page<Msg>(mut w: Work<Msg>, url: str, text: str) { let _ = w.order(device_talk(url, text, 1)) }
+
+@inline(never)
+priv fn device_talk(url: str, text: str, says: u32) -> Order { Order { job: .Talk, ms: says, name: url.clone(), body: std.bytes.of_str(text) } }

@@ -110,16 +110,19 @@ pub fn Ui.checked_field<Msg>(mut ui: Ui<Msg>, value: str, hint: str, wrong: str,
     if bad { ui.label("$name, $wrong") }
     let look = Style {
         w: .Fill, h: .Least(th.height), pad: field_pad(th), radius: th.round(th.height), bg: th.surface
-        border: if bad { th.border + 1.0 } else { th.border }, border_color: if bad { th.accent } else { th.muted }
+        border: if bad { th.border + 1.0 } else { th.border }, border_color: if bad { th.wrong() } else { th.muted }
     }
     ui.field(value, hint, TextStyle { size: th.text_size, color: th.text, mark: th.accent }, look) { x => send(x) }
     if bad { say_wrong(mut ui, wrong, th) }
     close(mut ui, place)
 }
 
+/// The red of what is wrong, for a light or a dark page, whatever the accent is.
+pub fn Theme.wrong(th: Theme) -> Color { Color.hex(if th.page.g < 128 { 0xff8a80 } else { 0xb3261e }) }
+
 priv fn say_wrong<Msg>(mut ui: Ui<Msg>, wrong: str, th: Theme) {
     ui.row(Style { w: .Fill, pad: Insets.xy(14.0, 0.0), gap: 6.0 }) { mut ui =>
-        ui.icon(flodd.icons.WARNING, th.text_size * 1.125, th.accent)
+        ui.icon(flodd.icons.WARNING, th.text_size * 1.125, th.wrong())
         ui.meaning(Meaning { role: .Status })
         ui.text_box(wrong, TextStyle { size: th.text_size * 0.875, color: th.text }, Style { grow: 1.0 })
     }

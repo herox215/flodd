@@ -1,0 +1,109 @@
+/// Days to calculate with, and dates, numbers and addresses as text. An app holds only the ones that it calls.
+namespace flodd
+
+/// Days since 1 March of the year 0, which makes February the end of a year. After Howard Hinnant's `days_from_civil`.
+priv fn Day.count(d: Day) -> u32 {
+    let y = if d.month < 3 { d.year - 1 } else { d.year }
+    let m = (d.month + 9) % 12
+    y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + d.day - 1
+}
+
+priv fn day_at(count: u32) -> Day {
+    let era = count / 146097
+    let left = count % 146097
+    let y = (left - left / 1460 + left / 36524 - left / 146096) / 365
+    let of_year = left + y / 100 - y * 365 - y / 4
+    let m = (of_year * 5 + 2) / 153
+    let year = era * 400 + y
+    Day { year: if m > 9 { year + 1 } else { year }, month: (m + 2) % 12 + 1, day: of_year - (m * 153 + 2) / 5 + 1 }
+}
+
+/// The day so many days later, or earlier for a negative number: `today.plus(7)` is in a week.
+pub fn Day.plus(d: Day, days: i32) -> Day { day_at((d.count().to_i32() + days).to_u32()) }
+
+/// The same day so many months later or earlier, or the last one of a shorter month.
+pub fn Day.plus_months(d: Day, months: i32) -> Day {
+    let all = (d.year * 12 + d.month - 1).to_i32() + months
+    d.in_month((all / 12).to_u32(), (all % 12).to_u32() + 1)
+}
+
+/// How many days `d` is after `from`, and a negative number before it.
+pub fn Day.since(d: Day, from: Day) -> i32 { d.count().to_i32() - from.count().to_i32() }
+
+/// Such as `2026-12-29`, the form for files, databases and servers. [[Day.read]] reads it.
+pub fn Day.text(d: Day) -> str { "${d.year}-${two(d.month)}-${two(d.day)}" }
+
+/// Reads `2026-12-29`, also at the start of a longer text such as a time from a server.
+pub fn Day.read(text: str) -> Option<Day> {
+    if text.len() < 10 || text.byte(4) != '-' || text.byte(7) != '-' { return .None }
+    let n: [u32; 3] = [0; 3]
+    let part: u64 = 0
+    for i in 0..10u64 {
+        let b = text.byte(i)
+        if b == '-' { part += 1; continue }
+        if b < '0' || b > '9' || part > 2 { return .None }
+        n[part] = n[part] * 10 + (b - '0').to_u32()
+    }
+    if part != 2 || n[1] < 1 || n[1] > 12 || n[2] < 1 || n[2] > days_in_month(n[0], n[1]) { return .None }
+    .Some(Day { year: n[0], month: n[1], day: n[2] })
+}
+
+/// The date as people of a region write it, for [[Ui.region]]: `29.12.2026` for `DE`, `12/29/2026` for `US`, `29/12/2026` for `GB`.
+pub fn Day.written(d: Day, land: str) -> str {
+    if land == "US" { return "${d.month}/${d.day}/${d.year}" }
+    if among(land, "CN JP KR TW HU SE LT CA MN") { return d.text() }
+    let dots = among(land, "DE AT CH LI RU UA BY PL CZ SK FI NO DK IS EE LV RO BG RS HR SI TR IL KZ AZ AM GE")
+    let mark = if dots { "." } else { "/" }
+    "${two(d.day)}$mark${two(d.month)}$mark${d.year}"
+}
+
+/// The time as people of a region write it: `21:05`, or `9:05 PM` in countries that count to twelve.
+pub fn Time.written(t: Time, land: str) -> str {
+    if !among(land, "US CA AU NZ IN PH EG SA PK MY CO") { return t.text() }
+    let hour = if t.hour % 12 == 0 { 12 } else { t.hour % 12 }
+    "$hour:${two(t.minute)} ${if t.hour < 12 { "AM" } else { "PM" }}"
+}
+
+/// A number as people of a region write it, rounded to `places` behind the point: `1.234,50` for `DE`, `1,234.50` for `US`.
+pub fn number_text(value: f64, places: u32, land: str) -> str {
+    let commas = among(land, "DE AT IT ES PT NL BE BR AR CL CO DK ID TR GR RO HR SI RS VN IS")
+    let spaces = among(land, "FR PL RU UA CZ SK SE NO FI HU BG EE LV LT ZA KZ BY")
+    let group = if commas { "." } else if spaces { "\u{a0}" } else if land == "CH" || land == "LI" { "’" } else { "," }
+    let unit: u64 = 1
+    for _ in 0..places { unit *= 10 }
+    let all = std.f64.round(value.abs() * unit.to_f64()).to_u64()
+    let digits = "${all / unit}"
+    let out = if value < 0.0 && all > 0 { "-" } else { "" }
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(group) }
+        out.push(digits[i..i + 1])
+    }
+    if places == 0 { return out }
+    let rest = "${unit + all % unit}"
+    out.push(if commas || spaces { "," } else { "." })
+    out.push(rest[1..])
+    out
+}
+
+/// A text as a part of a web address, so that `&`, `/`, spaces and letters such as `ä` arrive as they are:
+/// `"https://example.org/search?q=${flodd.url_part(s.draft)}"`.
+pub fn url_part(text: str) -> str {
+    let hex: [u8] = std.bytes.of_str("0123456789ABCDEF")
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(text) {
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~'
+        if plain { out.push(b) } else { out.push('%'); out.push(hex[(b >> 4).to_u64()]); out.push(hex[(b & 15).to_u64()]) }
+    }
+    text_from(out)
+}
+
+/// Whether `list` has the two letters of `land`, which stand there with a space between them.
+priv fn among(land: str, list: str) -> bool {
+    if land.len() != 2 { return false }
+    let i: u64 = 0
+    while i + 2 <= list.len() {
+        if list.byte(i) == land.byte(0) && list.byte(i + 1) == land.byte(1) { return true }
+        i += 3
+    }
+    false
+}

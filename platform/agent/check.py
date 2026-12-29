@@ -4,7 +4,8 @@
 
 1. compiles, lints and runs the tests
 2. explores: opens the app in a narrow and a wide window, with normal and with large text, and uses every control
-   it finds, looking for crashes, content that is larger than its box, controls without a name and keys used twice
+   it finds, looking for crashes, content that is larger than its box, controls without a name, keys used twice, and for what looks
+   wrong: cards of unequal height side by side, words that break in two, faint text, controls that are squeezed or too small
 3. plays the tests of the app, see `flodd test -h`
 4. compares PARTS with what the app shows, and says how large it is
 
@@ -12,14 +13,21 @@ It ends with `ok` and exit code 0 when there is nothing to fix. The app is offli
 import concurrent.futures
 import gzip
 import json
+import os
+import pathlib
 import re
 import subprocess
 import sys
 
+import boxes
+import hints
 import host
 import run
 import test
 from host import ROOT, Problem
+
+sys.path.insert(0, str(ROOT / "tools"))
+import parts as tool  # noqa: E402
 
 # Window and whether the text is large.
 LOOKS = (((390.0, 720.0), False), ((320.0, 568.0), True), ((1024.0, 700.0), True))
@@ -27,13 +35,6 @@ STEPS = 120  # screens to try in each window
 DEEP = 6  # steps from the start
 LONG = "Incomprehensibilities of an unusually long entry"
 
-FIX = {
-    "tall": "give the box `h: .Least(..)` or `.Hug` instead of `.Px(..)`, or put its content into `ui.scroll`",
-    "wide": "use `ui.wrap` instead of `ui.row`, give the text a line of its own, or `TextStyle.lines` for an ellipsis",
-    "unnamed": "call `ui.label(\"..\")` right before it",
-    "keys": "give each item of the list its own `ui.key(..)`",
-    "crash": "the steps below lead there",
-}
 
 
 def plain(name):
@@ -72,6 +73,12 @@ def moves(app):
             found += [[f"set {name} 0"], [f"set {name} 1"]]
         elif i.flags & host.TAPS:
             found.append([f"tap {name}"])
+    # A form often wants all of its fields, one of them a number.
+    fields = [move for move in found if len(move) == 3]
+    if len(fields) > 1:
+        filled = [step if step != f"type {LONG}" or n == 0 else "type 1234" for n, move in enumerate(fields) for step in move[:2]]
+        found.append(filled + ["key Enter"])
+        found += [filled + [f"tap {i.name}"] for i in items if i.role == "button" and i.name and i.flags & host.TAPS and sum(o.name == i.name for o in items) == 1][:4]
     return found
 
 
@@ -87,8 +94,11 @@ def explore(app_name, library, window, large):
             app.library = library
             for step in path:
                 app = run.play(app, step)
-            for kind, key, name, line in app.warnings():
-                problems.setdefault((kind, key if kind == "unnamed" else plain(key)), (name, line, path))
+            for kind, key, name, line, where in boxes.warnings(app):
+                # No app has room for each word that this makes up.
+                if kind == "word" and any(word in line for word in LONG.split() if len(word) > 9):
+                    continue
+                problems.setdefault((kind, key if kind == "unnamed" else plain(key)), (name, line, path, where))
             texts = sum(i.role in ("text", "status") for i in app.items())
             shape = texts, *((i.role, plain(i.name), i.flags & host.ON, bool(i.content)) for i in app.items() if i.role not in ("text", "status"))
             if shape not in screens:
@@ -98,7 +108,7 @@ def explore(app_name, library, window, large):
         except Problem as p:
             if "the app " not in str(p):
                 continue  # the step does not fit this screen, such as one on its way out
-            problems.setdefault(("crash", str(p)), ("", str(p), path))
+            problems.setdefault(("crash", str(p)), ("", str(p), path, ""))
             continue
         app.close()
     return problems, len(screens), tried
@@ -151,13 +161,14 @@ def command(app, window, large, path):
 
 
 def exploring(app):
-    libraries = {large: host.build(app, large) for large in (False, True)}
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        libraries = dict(zip((False, True), pool.map(lambda large: host.build(app, large), (False, True))))
     jobs = [(app, libraries[large], list(window), large) for window, large in LOOKS]
     lines, known, screens = [], set(), 0
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         for (_, _, window, large), found, count, _ in pool.map(look, jobs):
             screens = max(screens, count)
-            for (kind, key), (name, line, path) in found:
+            for (kind, key), (name, line, path, where) in found:
                 if (kind, key) in known:
                     continue
                 known.add((kind, key))
@@ -165,12 +176,12 @@ def exploring(app):
                     at = re.search(r" at (\S+?:\d+)", line)
                     at = at[1] if at else ""
                 else:
-                    at = place(app, name)
+                    at = where or place(app, name)
                 at = at or f"examples/{app}"
                 if (kind, at) in known:
                     continue
                 known.add((kind, at))
-                lines.append(f"{at}: {line} | fix: {FIX[kind]}\n    {command(app, window, large, path)}")
+                lines.append(f"{at}: {line} | fix: {boxes.FIX[kind]}\n    {command(app, window, large, path)}")
     wrong, note = played(app, libraries[False])
     return lines + wrong, f"{app}: used {screens} different screens" + (f"\n{note}" if note else "")
 
@@ -194,17 +205,43 @@ def bare(module):
 
 def parts(app):
     """What tools/parts.py says, and the size of the app that it builds."""
-    done = subprocess.run([sys.executable, ROOT / "tools" / "parts.py", app], capture_output=True, text=True)
+    # Blood ends a build when another one of the same workspace starts at the wrong moment, and several apps are built at once here.
+    for _ in range(4):
+        done = subprocess.run([sys.executable, ROOT / "tools" / "parts.py", app], capture_output=True, text=True)
+        if "superseded by a newer owner" not in done.stderr:
+            break
     said = done.stderr.strip()
     if done.returncode:
         return [f"examples/{app}/embed.blood: {said}"], ""
+    return [], size_note(app, said)
+
+
+def has_chosen_parts():
+    """Whether `flodd build` chooses the parts of this app, because the project has no embed.blood of its own."""
+    source = os.environ.get("FLODD_SOURCE")
+    return bool(source) and not pathlib.Path(source, "embed.blood").exists()
+
+
+def weigh(app):
+    """Builds the release of a project's app and prints its size. It takes longer than all the rest and finds nothing to fix, so it
+    runs beside `check`, which does not wait for it, and in a copy of its own."""
+    def use(text):
+        folder = host.OUT / f"{app}-size"
+        host.overlay.lay(app, folder, [], lambda _, files: files.update({host.overlay.package(app) / "embed.blood": text.encode()}))
+        return folder
+
+    tool.least(app, use)
+    print(size_note(app, ""))
+
+
+def size_note(app, said):
     size = len(gzip.compress(bare((ROOT / "out" / "parts" / f"{app}.wasm32-unknown-unknown").read_bytes()), 9))
     memory = host.OUT / f"{app}.size"
     old = int(memory.read_text()) if memory.exists() else size
     grown = f", {(size - old) / 1000:+.1f} KB since the last check" if abs(size - old) >= 50 else ""
     memory.write_text(str(size))
     note = f"{app}: {size / 1000:.1f} KB of compressed WebAssembly{grown}"
-    return [], note + (f"\n{said}" if said else "")
+    return note + (f"\n{said}" if said else "")
 
 
 def compiled(*command):
@@ -214,7 +251,7 @@ def compiled(*command):
         return [], f"{passed[1]} tests passed" if passed else ""
     except Problem as p:
         if "no matching tests" in str(p):
-            return [], f"{' '.join(command[1:])}: no tests yet, see AGENTS.md"
+            return [], "no tests in *_tests.blood yet, see AGENTS.md"
         return [str(p)], ""
 
 
@@ -240,15 +277,23 @@ def main(args):
                 raise Problem(f"there is no app examples/{app}")
         host.OUT.mkdir(parents=True, exist_ok=True)
         host.blood("pkg", "fetch")
-        host.blood("check", "--all-errors")
+        weighing = subprocess.Popen([sys.executable, __file__, "--weigh", apps[0]], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True) if has_chosen_parts() else None
     except Problem as p:
         print(p)
         return 1
     failed = 0
-    with concurrent.futures.ThreadPoolExecutor(3) as pool:
-        jobs = [pool.submit(compiled, "lint"), pool.submit(compiled, "test", *[f"examples/{app}" for app in args])] + ([] if args else [pool.submit(guide)])
+    with concurrent.futures.ThreadPoolExecutor(5) as pool:
+        compiles = pool.submit(host.blood, "check", "--all-errors", *args)
+        jobs = [pool.submit(compiled, "lint", *args), pool.submit(compiled, "test", *[f"examples/{app}" for app in args])] + ([] if args else [pool.submit(guide)])
         for app in apps:
-            jobs += [pool.submit(exploring, app), pool.submit(parts, app)]
+            jobs += [pool.submit(exploring, app)] + ([] if weighing else [pool.submit(parts, app)])
+        try:
+            compiles.result()
+        except Problem as p:
+            # The others would only say the same.
+            pool.shutdown(wait=False, cancel_futures=True)
+            print(hints.add(apps[0], str(p)) if len(args) == 1 else p)
+            return 1
         for job in jobs:
             try:
                 lines, note = job.result()
@@ -257,6 +302,12 @@ def main(args):
             failed += len(lines)
             for line in lines + ([note] if note else []):
                 print(line, flush=True)
+    if weighing:
+        try:
+            print(weighing.communicate(timeout=0.5)[0].strip())
+        except subprocess.TimeoutExpired:
+            old = host.OUT / f"{apps[0]}.size"
+            print(f"{apps[0]}: its size is still being measured, and the next check says it" + (f"; it was {int(old.read_text()) / 1000:.1f} KB" if old.exists() else ""))
     print(f"{failed} to fix" if failed else "ok")
     return 1 if failed else 0
 
@@ -265,6 +316,8 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--tests"]:
         print(json.dumps(test.results(*json.loads(sys.argv[2]))))
         sys.exit(0)
+    if sys.argv[1:2] == ["--weigh"]:
+        sys.exit(weigh(sys.argv[2]))
     if sys.argv[1:2] != ["--explore"]:
         sys.exit(main(sys.argv[1:]))
     results, *counts = explore(*json.loads(sys.argv[2]))

@@ -1,0 +1,127 @@
+/// An answer over HTTP that arrives in pieces, such as the words of an assistant while it still thinks. An app without it holds nothing of this.
+namespace flodd
+
+/// One answer on its way. Keep it in the state, because it also holds the half of a letter that a piece can end with.
+@derive(Keep)
+pub struct Stream {
+    /// The number of the order, for [[Work.cancel]]. 0 before the first one.
+    id: u32 = 0
+    begun: bool = false
+    rest: Vec<u8> = []
+}
+
+/// What has come of a [[Stream]].
+@derive(Eq)
+pub enum Arrival {
+    /// The server answers: its status and headers, without a body. An error status such as 429 comes here too, and then its text.
+    Start(Reply)
+    Text(str)
+    /// All of it is here.
+    End
+    /// The connection is gone, and what came so far is not the whole answer.
+    Broken(Trouble)
+}
+
+/// Sends a request whose answer is wanted piece by piece. `then` comes for each, and [[Stream.hear]] says what it was:
+///
+/// ```blood
+/// .Ask => s.stream = w.stream(flodd.Request { url: "https://api.example.org/chat", method: "POST", body: question }, .Piece)
+/// .Piece => match s.stream.hear(mut w, .Piece) {
+///     .Start(r) => s.failed = !r.is_ok()
+///     .Text(t) => s.answer.push(t)
+///     .End => s.done = true
+///     .Broken(_) => s.failed = true
+/// }
+/// ```
+///
+/// `timeout` is how long nothing at all may come. `ui.markdown` shows an answer that is not finished yet.
+pub fn Work.stream<Msg>(mut w: Work<Msg>, move r: Request, move then: Msg) -> Stream {
+    let id = w.fetch(move r, move then)
+    let last = w.orders.len() - 1
+    device_stream(mut w.orders[last])
+    Stream { id }
+}
+
+@inline(never)
+priv fn device_stream(mut o: Order) { o.job = .Stream }
+
+/// What the message `then` of [[Work.stream]] brings. It also asks for the next piece, so call it once each time that message comes.
+pub fn Stream.hear<Msg>(mut s: Stream, mut w: Work<Msg>, move then: Msg) -> Arrival {
+    match move w.reply() {
+        .Err(e) => .Broken(e)
+        .Ok(r) => {
+            if s.begun && r.status != PIECE { return .End }
+            w.waiting.push(Waiting { id: s.id, msg: move then, job: .Stream })
+            if !s.begun { s.begun = true; return .Start(move r) }
+            for b in r.body { s.rest.push(b) }
+            let whole = whole_letters(s.rest)
+            let text = text_from(s.rest[0..whole])
+            s.rest = s.rest[whole..].to_vec()
+            .Text(move text)
+        }
+    }
+}
+
+/// The status of a piece, that of `embed.PIECE`.
+const PIECE: u32 = 100
+
+/// How many of the bytes are letters to their end.
+priv fn whole_letters(bytes: [u8]) -> u64 {
+    let n = bytes.len()
+    for back in 1..std.num.min(n, 3) + 1 {
+        let b = bytes[n - back]
+        if b < 0x80 { return n }
+        if b >= 0xc0 { return if back < (if b < 0xe0 { 2u64 } else if b < 0xf0 { 3 } else { 4 }) { n - back } else { n } }
+    }
+    n
+}
+
+/// Takes server-sent events (`text/event-stream`) out of the pieces of a [[Stream]]. Keep it in the state beside the stream.
+///
+/// `.Text(t) => for e in s.events.take(t) { s.answer.push(words_of(e.data)) }`
+@derive(Keep)
+pub struct Events { rest: str = "" }
+
+@derive(Eq, Show)
+pub struct ServerEvent {
+    /// Empty when the server gave none.
+    name: str = ""
+    /// Often JSON. Several `data:` lines of one event have a line break between them.
+    data: str = ""
+}
+
+/// The events that `text` completes. The start of the next one waits for the next piece.
+pub fn Events.take(mut e: Events, text: str) -> Vec<ServerEvent> {
+    let out: Vec<ServerEvent> = []
+    e.rest.push(text)
+    let event = ServerEvent { }
+    let any = false
+    let done: u64 = 0
+    let from: u64 = 0
+    for at in 0..e.rest.len() {
+        if e.rest.byte(at) != '\n' { continue }
+        let line = e.rest[from..if at > from && e.rest.byte(at - 1) == '\r' { at - 1 } else { at }]
+        from = at + 1
+        if line.is_empty() {
+            if any { out.push(std.mem.replace(mut event, ServerEvent { })) }
+            event = ServerEvent { }
+            any = false
+            done = from
+        } else if after_name(line, "data") is .Some(value) {
+            if any { event.data.push("\n") }
+            event.data.push(value)
+            any = true
+        } else if after_name(line, "event") is .Some(value) { event.name = value.clone() }
+    }
+    e.rest = e.rest[done..].clone()
+    out
+}
+
+/// The value of a line `name: value`. One space after the colon does not count.
+priv fn after_name(line: str, name: str) -> Option<str> {
+    let n = name.len()
+    if !line.starts_with(name) || (line.len() > n && line.byte(n) != ':') { return .None }
+    let from = std.num.min(n + 1, line.len())
+    if from < line.len() && line.byte(from) == ' ' { from += 1 }
+    .Some(line[from..].clone())
+}

@@ -1,4 +1,4 @@
-/// `out/bench FONT BOLD` prints the median and 95th percentile per case in microseconds.
+/// `out/bench FONTS` prints the median and 95th percentile per case in microseconds.
 /// `core` is build, layout and painting to a display list. `boxes` turns that list into what the GPU
 /// draws, and `pixels` is the software renderer; a host uses one of the two.
 namespace bench
@@ -51,8 +51,8 @@ fn at(times: [u64], part: u64) -> str {
     "${tenth / 10}.${tenth % 10}"
 }
 
-fn measure(which: Case, name: str, reading: bool, regular: [u8], bold: [u8]) -> str fails { flodd.BadFont } {
-    let host = flodd.embed.Host.open<State, Msg>(State { which }, W, H, SCALE, regular, bold)?
+fn measure(which: Case, name: str, reading: bool, fonts: [u8]) -> str fails { flodd.BadFont } {
+    let host = flodd.embed.Host.open<State, Msg>(State { which }, W, H, SCALE, fonts)?
     // As every host with system fonts does. The texts here need none.
     host.app.use_system(SCALE)
     let canvas = flodd.raster.Canvas.new(W, H, SCALE)
@@ -106,18 +106,17 @@ fn measure(which: Case, name: str, reading: bool, regular: [u8], bold: [u8]) -> 
 pub fn main() fails { std.sys.IoError, flodd.BadFont } {
     provide { std.sys.Host } {
         let args = std.os.args()
-        if args.len() < 2 { std.sys.Stdio.eprintln("usage: bench FONT BOLD"); return }
-        let a = std.sys.Fs.read(args[0])?
-        let b = std.sys.Fs.read(args[1])?
+        if args.len() < 1 { std.sys.Stdio.eprintln("usage: bench FONTS"); return }
+        let fonts = std.sys.Fs.read(args[0])?
         std.sys.Stdio.write_out("microseconds, median / 95th percentile\n")?
-        std.sys.Stdio.write_out(measure(.Idle, "idle, 1000 rows", false, a, b)?)?
-        std.sys.Stdio.write_out(measure(.Rebuild, "rebuild, nothing changed", false, a, b)?)?
-        std.sys.Stdio.write_out(measure(.OneRow, "one checkbox of 1000 rows", false, a, b)?)?
-        std.sys.Stdio.write_out(measure(.OneRowMemo, "the same with memo", false, a, b)?)?
-        std.sys.Stdio.write_out(measure(.Scroll, "scroll a list of 100000", false, a, b)?)?
-        std.sys.Stdio.write_out(measure(.FullScreen, "every pixel changes", false, a, b)?)?
+        std.sys.Stdio.write_out(measure(.Idle, "idle, 1000 rows", false, fonts)?)?
+        std.sys.Stdio.write_out(measure(.Rebuild, "rebuild, nothing changed", false, fonts)?)?
+        std.sys.Stdio.write_out(measure(.OneRow, "one checkbox of 1000 rows", false, fonts)?)?
+        std.sys.Stdio.write_out(measure(.OneRowMemo, "the same with memo", false, fonts)?)?
+        std.sys.Stdio.write_out(measure(.Scroll, "scroll a list of 100000", false, fonts)?)?
+        std.sys.Stdio.write_out(measure(.FullScreen, "every pixel changes", false, fonts)?)?
         std.sys.Stdio.write_out("with a screen reader or keyboard user\n")?
-        std.sys.Stdio.write_out(measure(.OneRow, "one checkbox of 1000 rows", true, a, b)?)?
-        std.sys.Stdio.write_out(measure(.Scroll, "scroll a list of 100000", true, a, b)?)?
+        std.sys.Stdio.write_out(measure(.OneRow, "one checkbox of 1000 rows", true, fonts)?)?
+        std.sys.Stdio.write_out(measure(.Scroll, "scroll a list of 100000", true, fonts)?)?
     }
 }

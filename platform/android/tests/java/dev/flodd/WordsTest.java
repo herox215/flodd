@@ -5,7 +5,6 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import android.graphics.Bitmap;
-import android.graphics.Typeface;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.ByteBuffer;
@@ -32,11 +31,9 @@ public class WordsTest {
     private Words words;
 
     @Before
-    public void start() { words = new Words(font("WorkSans-Regular.ttf", 400), font("WorkSans-Bold.ttf", 700)); }
+    public void start() { words = new Words(); }
 
     private static File file(String name) { return new File(System.getProperty("fonts"), name); }
-
-    private static Typeface font(String name, int weight) { return new Typeface.Builder(file(name)).setWeight(weight).build(); }
 
     private static ByteBuffer entry(int flags, String text) {
         byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
@@ -130,7 +127,7 @@ public class WordsTest {
     @Test
     public void theExampleShowsAllItsWords() throws Exception {
         int scale = 2, w = 420 * scale, h = 960 * scale;
-        long app = open(420, 960, scale, Files.readAllBytes(file("WorkSans-Regular.ttf").toPath()), Files.readAllBytes(file("WorkSans-Bold.ttf").toPath()));
+        long app = open(420, 960, scale, Files.readAllBytes(file("WorkSans.fonts").toPath()));
         assertTrue(app != 0);
         int[] pixels = new int[w * h];
         int seen = 0, bits;
@@ -156,7 +153,7 @@ public class WordsTest {
         }
     }
 
-    private static native long open(float w, float h, float scale, byte[] regular, byte[] bold);
+    private static native long open(float w, float h, float scale, byte[] fonts);
     private static native int draw(long app, int[] pixels);
     private static native byte[] order(long app);
     private static native boolean answer(long app, int id, byte[] body);

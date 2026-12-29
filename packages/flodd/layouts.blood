@@ -19,7 +19,7 @@ pub fn Ui.ratio<Msg>(mut ui: Ui<Msg>, ratio: f32, style: Style, body: (mut Ui<Ms
 }
 
 /// Lets `body` fill the space up to a width of `most`, so that text stays readable on a wide window.
-/// Put it in a column with `cross: .Center`.
+/// It starts at the left: put it in a column with `cross: .Center` for the middle.
 @inline
 pub fn Ui.at_most<Msg>(mut ui: Ui<Msg>, most: f32, body: (mut Ui<Msg>) -> ()) {
     let place = with_arg(mut ui, .Narrow, Style { }, most)
@@ -27,12 +27,13 @@ pub fn Ui.at_most<Msg>(mut ui: Ui<Msg>, most: f32, body: (mut Ui<Msg>) -> ()) {
     close(mut ui, place)
 }
 
-/// `count` equal cells in `columns` columns. All of them exist, so use [[Ui.grid_list]] for many.
+/// `count` equally wide cells in `columns` columns, see [[columns]]. What has `h: .Fill` in a cell is as high as the highest
+/// cell of its row. All of them exist, so use [[Ui.grid_list]] for many.
 @inline
 pub fn Ui.grid<Msg>(mut ui: Ui<Msg>, count: u64, columns: u64, gap: f32, body: (mut Ui<Msg>, u64) -> ()) {
     let all = open(mut ui, .Column, Style { w: .Fill, gap })
     for row in 0..rows_of(count, columns) {
-        let line = open(mut ui, .Row, Style { w: .Fill, gap })
+        let line = open(mut ui, .Row, Style { w: .Fill, gap, cross: .Stretch })
         for i in row * columns..(row + 1) * columns {
             let cell = open(mut ui, .Stack, Style { grow: 1.0 })
             if i < count { body(mut ui, i) }
@@ -83,7 +84,8 @@ priv fn wrap_lines(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
     let w: f32 = 0.0
     while child != NIL {
         let z = measure(mut t, fonts, child, loose)
-        w = if w > 0.0 && w + gap + slot(z.w, true) <= c.max_w { w + gap + slot(z.w, true) } else { slot(z.w, true) }
+        let own = slot(z.w, true)
+        w = if w > 0.0 && w + gap + own <= c.max_w { w + gap + own } else { own }
         widest = std.f32.max(widest, w)
         child = t.nodes[child.to_u64()].next
     }
@@ -92,13 +94,15 @@ priv fn wrap_lines(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
     child = t.nodes[i].first
     while child != NIL {
         if y > 0.0 { y += below }
-        let (after, line) = line_from(t, child, width, gap)
+        let (after, line, more) = line_from(t, child, width, gap)
         let free = std.f32.max(0.0, width - line.w)
         let x = match s.main { .Start | .Between => 0.0, .Center => free * 0.5, .End => free }
+        // Nothing follows a child that is alone, so that it divides by zero then does no harm.
+        let between = if s.main is .Between { free / more } else { 0.0 }
         while child != after {
             let z = t.nodes[child.to_u64()].size
             place(mut t, child, s.pad.l + x, s.pad.t + y + align(s.cross, line.h - z.h))
-            x += slot(z.w, true) + gap
+            x += slot(z.w, true) + gap + between
             child = t.nodes[child.to_u64()].next
         }
         y += slot(line.h, false)
@@ -106,8 +110,9 @@ priv fn wrap_lines(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
     c.clamp(Size { w: widest, h: y })
 }
 
-/// The children from `first` that share a line: the one after them, and the size of the line.
-priv fn line_from(t: Tree, first: u32, width: f32, gap: f32) -> (u32, Size) {
+/// The children from `first` that share a line: the one after them, the size of the line, and how many follow the first.
+priv fn line_from(t: Tree, first: u32, width: f32, gap: f32) -> (u32, Size, f32) {
+    let more: f32 = 0.0
     let line = t.nodes[first.to_u64()].size
     line.w = slot(line.w, true)
     let child = t.nodes[first.to_u64()].next
@@ -115,9 +120,10 @@ priv fn line_from(t: Tree, first: u32, width: f32, gap: f32) -> (u32, Size) {
         let z = t.nodes[child.to_u64()].size
         if line.w + gap + slot(z.w, true) > width { break }
         line = Size { w: line.w + gap + slot(z.w, true), h: std.f32.max(line.h, z.h) }
+        more += 1.0
         child = t.nodes[child.to_u64()].next
     }
-    (child, line)
+    (child, line, more)
 }
 
 /// Lays every child out with `inner` in the upper left corner and answers the largest size.

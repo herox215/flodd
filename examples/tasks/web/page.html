@@ -29,7 +29,7 @@ const info = document.getElementById("info")
 const times = []
 try {
   window.flodd = await start({
-    wasm: bytes("wasm"), regular: bytes("regular"), bold: bytes("bold"),
+    wasm: bytes("wasm"), fonts: bytes("fonts"),
     pictures: Object.fromEntries([["valley.jpg", bytes("valley")], ["drop.png", bytes("drop")]].filter(p => p[1].length)),
     shaders: location.hash === "#cpu" ? null : { vert: text("vert"), frag: text("frag") },
     canvas: document.getElementById("app"), input: document.getElementById("input"),
@@ -45,8 +45,7 @@ try {
 <script type="text/plain" id="vert">/*VERT*/</script>
 <script type="text/plain" id="frag">/*FRAG*/</script>
 <script type="text/plain" id="wasm">/*WASM*/</script>
-<script type="text/plain" id="regular">/*REGULAR*/</script>
-<script type="text/plain" id="bold">/*BOLD*/</script>
+<script type="text/plain" id="fonts">/*FONTS*/</script>
 <script type="text/plain" id="valley">/*VALLEY*/</script>
 <script type="text/plain" id="drop">/*DROP*/</script>
 </body>

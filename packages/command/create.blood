@@ -29,6 +29,8 @@ fn create(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pr
     let p = Project {
         name: name.clone(), title: shown, description: (description ?? "").trim()
         id: o.given.get_cloned("id") ?? "com.example.$name", language: "en", platforms: given
+        // Other systems ignore it. `false` in flodd.json brings the usual title bar back.
+        window: Window { under_title_bar: true }
     }
     p.write()?
     // With it, the guide to the framework is there from the start.
@@ -74,7 +76,8 @@ It is written in Blood with the framework Flodd. Read `.flodd/AGENTS.md` first: 
 `view` describes the screen. More files with the same `namespace` can lie beside it, pictures in `assets/`.
 
 ```sh
-flodd run 'tap Add one'    # plays steps and prints the screen as text; `flodd run -h` lists them
+flodd run 'tap Add one'    # plays steps, prints what each changed and the screen as text; `flodd run -h` lists them
+flodd run 'why Add one' 'page out/a.png'    # explains a size and a place; the whole page as a phone and a desktop show it
 flodd run --save one 'tap Add one' 'expect Count: 1'    # keeps steps that work as the test `tests/one.steps`
 flodd test                 # plays these tests again, with `--on web` in the app that `flodd dev` shows
 flodd check                # everything at once, and what to fix; done when it ends with `ok`

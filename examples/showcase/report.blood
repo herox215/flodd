@@ -1,0 +1,98 @@
+/// Text that comes as Markdown, such as the answer of an agent or a page from a server, with charts and steps in between.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep) enum ReportMsg { Step(u64), Next, At(u64), Kind(u64) }
+
+@derive(Copy, flodd.Keep) struct Report { step: u64 = 0, kind: u64 = 0, at: Option<u64> = .None }
+
+priv const STEPS: [str; 3] = ["Read", "Look", "Share"]
+priv const KINDS: [str; 4] = ["Bars", "Stacked", "Lines", "Areas"]
+
+priv const TEXT: str = """
+# Spring report
+
+The **three gardens** had more visitors than ever. *Most* of them came on foot, and only ~~a few~~ `12 %` by car.
+All numbers are on [the page of the city](https://example.org).
+
+## What changed
+
+1. The north gate opens at six
+2. New benches, made of
+   - oak
+   - larch
+3. A map at every entrance
+
+- [x] Paint the fence
+- [ ] Order seeds
+
+> A garden is never finished.
+
+| Garden | Visitors | Change |
+|:-------|---------:|:------:|
+| North  | 12400    | **+8 %** |
+| River  | 9100     | +3 % |
+| Hill   | 4300     | -1 % |
+
+```
+gardens --year 2026 --json
+```
+
+---
+
+Written by the parks office.
+"""
+
+fn Report.on(mut s: Report, m: ReportMsg) {
+    match m {
+        .Step(i) => s.step = i
+        .Next => s.step = (s.step + 1) % 3
+        .At(i) => s.at = .Some(i)
+        .Kind(i) => s.kind = i
+    }
+}
+
+fn report(s: Report, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    full("Markdown and charts", th, mut ui) { mut ui =>
+        ui.stack(flodd.Style { w: .Fill, pad: flodd.Insets.xy(20.0, 10.0) }) { mut ui => ui.steps(STEPS, s.step, th) { i => Msg.Report(.Step(i)) } }
+        ui.scroll(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { l: 20.0, t: 10.0, r: 20.0, b: 20.0 + ui.insets.b }, gap: 20.0 }) { mut ui =>
+            ui.cross_fade(s.step, flodd.Style { w: .Fill }) { mut ui =>
+                ui.column(flodd.Style { w: .Fill, gap: 20.0 }) { mut ui =>
+                    match s.step {
+                        0 => ui.markdown(TEXT, th) { url => Msg.Web(url.clone()) }
+                        1 => charts(s, th, mut ui)
+                        _ => shares(th, mut ui)
+                    }
+                }
+            }
+            ui.button(["Look at the numbers", "Next", "Start again"][s.step], th, .Report(.Next))
+        }
+    }
+}
+
+priv fn charts(s: Report, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let kinds: [flodd.ChartKind; 4] = [.Bars, .Stacked, .Lines, .Areas]
+    let c = flodd.Chart {
+        kind: kinds[s.kind], names: ["Jan", "Feb", "Mar", "Apr", "May", "Jun"]
+        series: [
+            flodd.Series { name: "North", values: [620.0, 700.0, 1480.0, 2300.0, 3150.0, 4150.0] }
+            flodd.Series { name: "River", values: [500.0, 620.0, 1100.0, 1700.0, 2280.0, 2900.0] }
+            flodd.Series { name: "Hill", values: [210.0, 260.0, 540.0, 820.0, 1120.0, 1350.0] }
+        ]
+    }
+    ui.text("Tap a month to see its numbers.", th.note())
+    ui.tabs(KINDS, s.kind, th) { i => Msg.Report(.Kind(i)) }
+    ui.chart_key(c, th)
+    ui.chart(c, s.at, th, flodd.Style { w: .Fill, h: .Px(300.0) }) { i => Msg.Report(.At(i)) }
+}
+
+priv fn shares(th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.stack(flodd.Style { w: .Fill, main: .Center }) { mut ui =>
+        ui.label("North 48 %, River 35 %, Hill 17 %")
+        ui.ring_chart([(12400.0, flodd.chart_color(0, th)), (9100.0, flodd.chart_color(1, th)), (4300.0, flodd.chart_color(2, th))], 240.0) { mut ui =>
+            ui.column(flodd.Style { cross: .Center }) { mut ui =>
+                ui.text("25,800", flodd.TextStyle { size: th.text_size * 1.7, color: th.text, bold: true })
+                ui.text("visitors", flodd.TextStyle { size: th.text_size, color: th.muted })
+            }
+        }
+    }
+}

@@ -1,0 +1,116 @@
+/// What the phone itself can do. The line at the top says what came of the last button.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep)
+enum PhoneMsg {
+    Share, File, Camera, Library, Photo, Near, Exact, Place, Scan, Code, Note, Remind, Withdraw, Done, Pick, Picked, Copy, Buzz(flodd.Buzz)
+    Awake, Play, Song, Played, Quiet, Clock, Told, Returned
+}
+
+@derive(Copy, flodd.Keep) struct Phone { photo: bool = false, awake: bool = false, sound: u32 = 0, returned: u64 = 0 }
+
+priv const PHOTO: str = "photo"
+
+fn on_phone(mut s: State, m: PhoneMsg, mut w: flodd.Work<Msg>) {
+    let note = flodd.Note { tag: "showcase", title: "Flodd Showcase", text: "Tap here to open the charts.", address: "charts" }
+    match m {
+        .Share => { let _ = w.share(flodd.Share { text: "Flodd is small.", url: "https://blood-lang.org" }, .Phone(.Done)) }
+        .File => { let _ = w.share_file("list.txt", "text/plain", std.bytes.of_str("Milk\nBread\n"), .Phone(.Done)) }
+        .Camera => { let _ = w.photo(.Camera, .Phone(.Photo)) }
+        .Library => { let _ = w.photo(.Library, .Phone(.Photo)) }
+        .Photo => match move w.reply() {
+            .Ok(r) => {
+                s.said = "Photo: ${r.body.len() / 1024} KB"
+                s.phone.photo = (try w.add_picture(PHOTO, r.body)).is_ok()
+            }
+            .Err(why) => s.said = told(why)
+        }
+        .Near => { s.said = "Looking"; let _ = w.locate(.Phone(.Place)) }
+        .Exact => { s.said = "Looking"; let _ = w.locate_exactly(.Phone(.Place)) }
+        .Place => s.said = match move w.reply() {
+            .Ok(r) => if r.position() is .Some(p) { "Found you, within ${std.f64.round(p.error).to_u64()} m" } else { "No place" }
+            .Err(why) => told(why)
+        }
+        .Scan => { let _ = w.scan(flodd.Scan { hint: "Point the camera at a QR code or the bars on goods" }, .Phone(.Code)) }
+        .Code => s.said = match move w.reply() { .Ok(r) => "Code: ${r.text()}", .Err(why) => told(why) }
+        .Note => { let _ = w.notify(note, .Phone(.Done)) }
+        .Remind => { let _ = w.remind(note, .In(10000.0), .Phone(.Done)) }
+        .Withdraw => { w.withdraw("showcase"); s.said = "Taken back" }
+        .Done => s.said = match move w.reply() { .Ok(_) => "Done", .Err(why) => told(why) }
+        .Pick => { let _ = w.pick_file("", .Phone(.Picked)) }
+        .Picked => s.said = match move w.reply() {
+            .Ok(r) => "${r.header("Name") ?? "File"}: ${r.body.len()} bytes"
+            .Err(why) => told(why)
+        }
+        .Copy => { w.copy_text("Copied from Flodd 🙂"); s.said = "Copied, paste it anywhere" }
+        .Buzz(how) => { w.buzz(how); s.said = "Trembled" }
+        .Awake => { s.phone.awake = !s.phone.awake; w.stay_awake(s.phone.awake) }
+        .Play => { w.cancel(s.phone.sound); s.phone.sound = w.play(flodd.Sound { bytes: tone(), volume: 0.5 }, .Phone(.Played)); s.said = "Playing" }
+        .Song => {
+            w.cancel(s.phone.sound)
+            s.phone.sound = w.play(flodd.Sound { url: "https://upload.wikimedia.org/wikipedia/commons/c/c8/Example.ogg" }, .Phone(.Played))
+            s.said = "Playing from the internet"
+        }
+        .Played => s.said = match move w.reply() { .Ok(_) => "Played to the end", .Err(why) => told(why) }
+        .Quiet => { w.cancel(s.phone.sound); s.said = "Stopped" }
+        .Clock => { let _ = w.now(.Phone(.Told)) }
+        .Told => if w.reply() is .Ok(r) { if r.moment() is .Some(now) { s.said = "${now.day.text()}, ${now.time.text()}" } }
+        .Returned => { s.phone.returned += 1; let _ = w.when_back(.Phone(.Returned)) }
+    }
+}
+
+fn phone(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    answers("Phone", s.said, th, mut ui) { mut ui =>
+        part("Notifications", "The reminder comes after about 10 seconds, also when the app is closed. A tap on it opens the charts.", th, mut ui) { mut ui =>
+            buttons([("Notify now", .Phone(.Note)), ("Remind in 10 s", .Phone(.Remind)), ("Take it back", .Phone(.Withdraw))], th, mut ui)
+        }
+        part("Photos", "", th, mut ui) { mut ui =>
+            buttons([("Take a photo", .Phone(.Camera)), ("Choose a photo", .Phone(.Library))], th, mut ui)
+            if s.phone.photo { ui.label("Your photo"); ui.image(PHOTO, flodd.ImageStyle { fit: .Contain }, flodd.Style { w: .Fill, h: .Px(280.0) }) }
+        }
+        part("Codes", "", th, mut ui) { mut ui => buttons([("Scan a code", .Phone(.Scan))], th, mut ui) }
+        part("Place", "", th, mut ui) { mut ui => buttons([("Roughly", .Phone(.Near)), ("Exactly", .Phone(.Exact))], th, mut ui) }
+        part("Share and files", "", th, mut ui) { mut ui =>
+            buttons([("Share a link", .Phone(.Share)), ("Share a file", .Phone(.File)), ("Open a file", .Phone(.Pick)), ("Copy a text", .Phone(.Copy))], th, mut ui)
+        }
+        part("Trembling", "", th, mut ui) { mut ui =>
+            buttons([("Tick", .Phone(.Buzz(.Tick))), ("Push", .Phone(.Buzz(.Push))), ("Done", .Phone(.Buzz(.Done))), ("Wrong", .Phone(.Buzz(.Wrong)))], th, mut ui)
+        }
+        part("Sound", "", th, mut ui) { mut ui =>
+            buttons([("Play a tone", .Phone(.Play)), ("From the internet", .Phone(.Song)), ("Stop", .Phone(.Quiet))], th, mut ui)
+        }
+        part("Screen and clock", "Leave the app and return: it was brought back ${s.phone.returned} times.", th, mut ui) { mut ui =>
+            option("Keep the screen on", "", s.phone.awake, th, mut ui, .Phone(.Awake))
+            buttons([("What time is it?", .Phone(.Clock))], th, mut ui)
+        }
+    }
+}
+
+/// Three quarters of a second of a tone, as a WAV file with one byte for each of its 8000 steps a second.
+priv fn tone() -> Vec<u8> {
+    let n: u32 = 6000
+    let out: Vec<u8> = []
+    word(mut out, "RIFF")
+    number(mut out, n + 36, 4)
+    word(mut out, "WAVEfmt ")
+    number(mut out, 16, 4)
+    number(mut out, 1, 2)
+    number(mut out, 1, 2)
+    number(mut out, 8000, 4)
+    number(mut out, 8000, 4)
+    number(mut out, 1, 2)
+    number(mut out, 8, 2)
+    word(mut out, "data")
+    number(mut out, n, 4)
+    // It goes up and down in straight lines, softer towards its end.
+    for i in 0..n {
+        let up = i % 16
+        let step = (if up < 8 { up } else { 16 - up }) * (n - i) / n
+        out.push((128 + step * 8).to_u8())
+    }
+    out
+}
+
+priv fn word(mut out: Vec<u8>, text: str) { for b in std.bytes.of_str(text) { out.push(b) } }
+
+priv fn number(mut out: Vec<u8>, n: u32, bytes: u32) { for i in 0..bytes { out.push(((n >> (8 * i)) & 255).to_u8()) } }

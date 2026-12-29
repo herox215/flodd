@@ -1,0 +1,37 @@
+/// What most screens need: a page that scrolls and keeps clear of the system bars, and the sizes of its texts.
+namespace flodd
+
+/// A whole screen that scrolls, up to 720 px wide and in the middle of a wide window. It keeps clear of the system bars, and puts
+/// 16 px between the children. With `back` the title stands in an [[Ui.app_bar]], else large above the content; "" shows none.
+@inline
+pub fn Ui.page<Msg>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: Theme, body: (mut Ui<Msg>) -> ()) {
+    let safe = ui.insets
+    let bar = back is .Some(_)
+    let all = open(mut ui, .Column, Style { w: .Fill, h: .Fill, pad: Insets { t: if bar { 0.0 } else { safe.t } }, bg: th.page })
+    if bar { ui.app_bar(title, move back, th) { mut _ui => } }
+    let scroll = open(mut ui, .Scroll, Style { w: .Fill, grow: 1.0, cross: .Center, pad: Insets { l: 20.0 + safe.l, t: if bar { 8.0 } else { 20.0 }, r: 20.0 + safe.r, b: 24.0 + safe.b } })
+    ui.at_most(720.0) { mut ui =>
+        ui.column(Style { w: .Fill, gap: 16.0 }) { mut ui =>
+            if !bar && !title.is_empty() { ui.heading(title, th.title()) }
+            body(mut ui)
+        }
+    }
+    close(mut ui, scroll)
+    close(mut ui, all)
+}
+
+/// The title of a page. For a change, such as `flodd.TextStyle { align: .Center, ..th.title() }`, this holds for the ones below too.
+@inline
+pub fn Theme.title(th: Theme) -> TextStyle { TextStyle { size: th.text_size * 1.75, color: th.text, bold: true } }
+
+/// The heading of a section or a card.
+@inline
+pub fn Theme.heading(th: Theme) -> TextStyle { TextStyle { size: th.text_size * 1.25, color: th.text, bold: true } }
+
+/// Normal text.
+@inline
+pub fn Theme.body(th: Theme) -> TextStyle { TextStyle { size: th.text_size, color: th.text, lead: th.text_size * 0.3 } }
+
+/// Smaller and fainter text, for what explains something.
+@inline
+pub fn Theme.note(th: Theme) -> TextStyle { TextStyle { size: th.text_size * 0.875, color: th.muted, lead: th.text_size * 0.2 } }

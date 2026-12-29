@@ -18,9 +18,8 @@ import java.util.List;
  * Android. packages/flodd/embed_words.blood describes the bytes.
  */
 final class Words {
-    private static final int BOLD = 1, BACK = 2, OPEN_LEFT = 4, OPEN_RIGHT = 8, SYSTEM = 16, MAY_BREAK = 0x80000000;
+    private static final int BOLD = 1, BACK = 2, OPEN_LEFT = 4, OPEN_RIGHT = 8, MAY_BREAK = 0x80000000;
 
-    private final Typeface regular, bold;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
     private final Canvas canvas = new Canvas();
     private final Rect ink = new Rect();
@@ -28,10 +27,7 @@ final class Words {
     private BreakIterator letters, speech;
     private Bitmap sheet;
 
-    /** The app's fonts come first, for a letter of theirs with an accent they lack. */
-    Words(Typeface regular, Typeface bold) {
-        this.regular = regular;
-        this.bold = bold;
+    Words() {
         paint.setHinting(Paint.HINTING_OFF);
         paint.setColor(Color.BLACK);
     }
@@ -40,9 +36,7 @@ final class Words {
     private int use(ByteBuffer from) {
         paint.setTextSize(from.getFloat());
         int flags = from.getInt();
-        boolean heavy = (flags & BOLD) != 0;
-        if ((flags & SYSTEM) != 0) paint.setTypeface(heavy ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        else paint.setTypeface(heavy ? bold : regular);
+        paint.setTypeface((flags & BOLD) != 0 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         return flags;
     }
 

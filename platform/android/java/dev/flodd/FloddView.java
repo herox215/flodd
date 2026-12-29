@@ -1,12 +1,15 @@
 package dev.flodd;
 
+import android.animation.ValueAnimator;
 import android.annotation.TargetApi;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.res.AssetManager;
+import android.content.res.Configuration;
 import android.graphics.Insets;
-import android.graphics.Typeface;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
@@ -16,7 +19,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.PointerIcon;
 import android.view.SurfaceHolder;
-import android.view.SurfaceView;
+import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -28,16 +31,17 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 /** Passes touches, keys and window changes to the Flodd core and asks it for frames while something moves. */
-final class FloddView extends SurfaceView implements SurfaceHolder.Callback, Choreographer.FrameCallback {
+final class FloddView extends View implements SurfaceHolder.Callback2, Choreographer.FrameCallback {
     /** A frame is asked for this much before its turn, or rounding makes Android keep it for the next one. */
     private static final long EARLY = 4_000_000;
     /** For so many frames a finger that rests keeps the picture coming, so that Android does not run out of frames in a movement. */
     private static final int REST = 30;
 
     private final float scale = getResources().getDisplayMetrics().density;
-    private final FloddText text = new FloddText(this);
+    private final FloddText text = Has.TEXTS ? new FloddText(this) : null;
     private final boolean gpu;
     private long host;
     private Jobs jobs;
@@ -55,6 +59,8 @@ final class FloddView extends SurfaceView implements SurfaceHolder.Callback, Cho
     private float mouseX, mouseY;
     private int look = PointerIcon.TYPE_ARROW;
     private float left, top, right, bottom;
+    /** Of the window, in pixels, as the core knows it. */
+    private int width, height;
     /** Which system bars lie on something dark, as bits of the core; -1 before the first frame. */
     private int dark = -1;
 
@@ -66,10 +72,41 @@ final class FloddView extends SurfaceView implements SurfaceHolder.Callback, Cho
         setFocusableInTouchMode(true);
         // Android would darken the whole app after a key, because this one view has the focus. The app marks its own fields.
         setDefaultFocusHighlightEnabled(false);
-        getHolder().addCallback(this);
+    }
+
+    // Start
+
+    /** Starts the graphics driver and reads the fonts, while Android opens the window. The app itself opens on the main thread,
+     * because the core knows it only on the thread that opened it. */
+    private static final class Start extends Thread {
+        private final AssetManager assets;
+        private byte[] fonts;
+
+        Start(AssetManager assets) { this.assets = assets; }
+
+        @Override
+        public void run() {
+            Core.prepare();
+            try {
+                fonts = asset(assets, "fonts");
+            } catch (IOException e) {
+                Log.e("Flodd", "the fonts of the app are missing", e);
+            }
+        }
+    }
+
+    private static Start start;
+
+    /** Call it as early as possible, before the view is made. */
+    static void start(Context context) {
+        if (start != null) return; // the last activity never got a window
+        start = new Start(context.getAssets());
+        start.start();
     }
 
     long host() { return host; }
+    /** Runs once the app is open, before its first frame. */
+    Runnable opened;
     /** Null until the app is open. */
     Jobs jobs() { return jobs; }
 
@@ -79,40 +116,75 @@ final class FloddView extends SurfaceView implements SurfaceHolder.Callback, Cho
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        float w = width / scale, h = height / scale;
         if (host == 0) {
-            if (!open(w, h)) return;
-        } else {
-            send(Core.RESIZE, 0, w, h, scale, now());
-        }
+            if (!open(width / scale, height / scale)) return;
+        } else if (width != this.width || height != this.height) send(Core.RESIZE, 0, width / scale, height / scale, scale, now());
+        this.width = width;
+        this.height = height;
         Core.surface(host, holder.getSurface(), gpu);
         ask();
     }
 
     private boolean open(float w, float h) {
+        if (start == null) return false;
+        AssetManager assets = getContext().getAssets();
         try {
-            host = Core.open(asset("regular.ttf"), asset("bold.ttf"), w, h, scale);
+            start.join();
+            if (start.fonts == null) return false;
+            host = Core.open(start.fonts, w, h, scale);
+            start = null;
             if (host == 0) return false;
-            jobs = new Jobs((Activity) getContext(), host, new File(getContext().getFilesDir(), "flodd"), new Words(typeface("regular.ttf", 400), typeface("bold.ttf", 700)), this::ask);
-            send(Core.SYSTEM_TEXT, 0, scale, 0, 0, now());
-            jobs.run();
-            for (String name : getContext().getAssets().list("pictures")) {
-                if (!Core.picture(host, name.getBytes(StandardCharsets.UTF_8), asset("pictures/" + name))) Log.w("Flodd", name + " is not a picture");
+            for (String name : assets.list("pictures")) {
+                if (!Core.picture(host, name.getBytes(StandardCharsets.UTF_8), asset(assets, "pictures/" + name))) Log.w("Flodd", name + " is not a picture");
             }
+        } catch (InterruptedException e) {
+            return false;
         } catch (IOException e) {
-            Log.e("Flodd", "a file of the app is missing", e);
+            Log.e("Flodd", "a picture of the app is missing", e);
         }
-        if (host == 0) return false;
+        jobs = new Jobs((Activity) getContext(), host, new File(getContext().getFilesDir(), "flodd"), new Words(), this::ask);
+        send(Core.SYSTEM_TEXT, 0, scale, 0, 0, now());
+        jobs.run();
         sendInsets();
-        // The colour that the system makes from the wallpaper, or the person chose.
-        if (Build.VERSION.SDK_INT >= 31) send(Core.AROUND, 0, getContext().getColor(android.R.color.system_accent1_600) & 0xffffff, 0, 0, now());
-        reader = new Reader(this, host, scale, () -> { ask(); text.mirror(); });
+        tellAround(getResources().getConfiguration());
+        reader = new Reader(this, host, scale, () -> { ask(); mirror(); }, this::mark);
+        if (opened != null) opened.run();
         return true;
     }
+
+    /** What the person chose for the phone. */
+    private void tellAround(Configuration c) {
+        // The colour that the system makes from the wallpaper, or the person chose.
+        int accent = Build.VERSION.SDK_INT >= 31 ? getContext().getColor(android.R.color.system_accent1_600) & 0xffffff : -1;
+        int is = ((c.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES ? Core.DARK : 0) | (ValueAnimator.areAnimatorsEnabled() ? 0 : Core.STILL);
+        Locale own = c.getLocales().get(0);
+        send(Core.AROUND, is, accent, c.fontScale, letters(own.getLanguage()) << 10 | letters(own.getCountry()), now());
+    }
+
+    /** Two letters as ten bits, and 0 for anything else, see embed.blood. */
+    private static int letters(String two) { return two.length() == 2 && two.charAt(0) > '9' ? (two.charAt(0) & 31) << 5 | two.charAt(1) & 31 : 0; }
+
+    @Override
+    protected void onConfigurationChanged(Configuration now) {
+        super.onConfigurationChanged(now);
+        if (host != 0) tellAround(now);
+    }
+
+    /** The window shows when this returns, so the first frame does not wait for its turn. */
+    @Override public void surfaceRedrawNeeded(SurfaceHolder holder) { draw(System.nanoTime(), 0, true); }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
         if (host != 0) Core.surface(host, null, gpu);
+    }
+
+    /** The app is in the background and Android needs the memory. */
+    void forget() { if (host != 0) Core.forget(host); }
+
+    /** Shows what TalkBack reads, or nothing for an empty box. */
+    private void mark(Rect box) {
+        Core.ring(host, box.left, box.top, box.right, box.bottom, box.isEmpty() ? 0 : Math.round(3 * scale));
+        ask();
     }
 
     void pause() { send(Core.PAUSE, 0, 0, 0, 0, now()); }
@@ -179,8 +251,12 @@ final class FloddView extends SurfaceView implements SurfaceHolder.Callback, Cho
 
     private void frame(long nanos, long showAt) {
         asked = false;
+        draw(nanos, showAt, finger && still < REST);
+    }
+
+    /** `again` shows the last picture if nothing changed. */
+    private void draw(long nanos, long showAt, boolean again) {
         if (host == 0) return;
-        boolean again = finger && still < REST;
         int bits = Core.frame(host, nanos / 1e6, showAt, again);
         jobs.run();
         // Words come in a few rounds: measured, then drawn, and once more for rows that came into view.
@@ -190,11 +266,12 @@ final class FloddView extends SurfaceView implements SurfaceHolder.Callback, Cho
         }
         if ((bits & Core.AGAIN) != 0) ask();
         still = (bits & Core.CHANGED) != 0 ? 0 : still + 1;
-        if ((bits & Core.ANIMATING) != 0 || again) ask();
+        if ((bits & Core.ANIMATING) != 0 || finger && again) ask();
         if (mouse && (bits & Core.CHANGED) != 0) hover();
         reader.frame(bits);
         colorBars(bits & (Core.DARK_TOP | Core.DARK_BOTTOM));
-        if ((bits & Core.EDITED) != 0) text.mirror();
+        if ((bits & Core.EDITED) != 0) mirror();
+        if (!Has.TEXTS) return;
         boolean wanted = (bits & Core.KEYBOARD) != 0;
         if (wanted == keyboard) return;
         keyboard = wanted;
@@ -234,10 +311,15 @@ final class FloddView extends SurfaceView implements SurfaceHolder.Callback, Cho
         int bits = Core.event(host, kind, id, a, b, c, time);
         jobs.run();
         ask();
-        if (kind != Core.MOVE) text.mirror();
-        if ((bits & (Core.COPY | Core.PASTE)) != 0) clipboard(bits);
+        if (kind != Core.MOVE) mirror();
+        if (Has.TEXTS && (bits & (Core.COPY | Core.PASTE)) != 0) clipboard(bits);
         return (bits & Core.USED) != 0;
     }
+
+    private void mirror() { if (Has.TEXTS) text.mirror(); }
+
+    /** Whether the person writes in a field. */
+    private boolean writes() { return Has.TEXTS && text.open(); }
 
     boolean key(int key, boolean shift) { return send(Core.KEY, 0, key, shift ? 1 : 0, 0, now()); }
 
@@ -312,10 +394,11 @@ final class FloddView extends SurfaceView implements SurfaceHolder.Callback, Cho
 
     @Override
     public boolean onKeyDown(int code, KeyEvent e) {
+        if (Has.KEYS && jobs != null && jobs.shortcut(e, writes())) return true;
         int key = keyOf(code, e.isCtrlPressed(), e.isShiftPressed());
         if (key >= 0) return key(key, e.isShiftPressed()) || super.onKeyDown(code, e);
         int c = e.getUnicodeChar();
-        if (c < 32 || !text.open() || e.isCtrlPressed()) return super.onKeyDown(code, e);
+        if (c < 32 || !writes() || e.isCtrlPressed()) return super.onKeyDown(code, e);
         text.insert(new String(Character.toChars(c)));
         return true;
     }
@@ -345,17 +428,12 @@ final class FloddView extends SurfaceView implements SurfaceHolder.Callback, Cho
         }
     }
 
-    @Override public boolean onCheckIsTextEditor() { return text.open(); }
+    @Override public boolean onCheckIsTextEditor() { return writes(); }
 
-    @Override public InputConnection onCreateInputConnection(EditorInfo info) { return text.connect(info); }
+    @Override public InputConnection onCreateInputConnection(EditorInfo info) { return Has.TEXTS ? text.connect(info) : null; }
 
-    /** One of the app's fonts, with those of Android behind it. */
-    private Typeface typeface(String name, int weight) {
-        return new Typeface.Builder(getContext().getAssets(), name).setWeight(weight).build();
-    }
-
-    private byte[] asset(String name) throws IOException {
-        try (InputStream in = getContext().getAssets().open(name)) {
+    private static byte[] asset(AssetManager assets, String name) throws IOException {
+        try (InputStream in = assets.open(name)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] part = new byte[65536];
             for (int n; (n = in.read(part)) > 0; ) out.write(part, 0, n);

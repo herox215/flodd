@@ -1,0 +1,47 @@
+/// A line to a server that stays open, so that both can speak at any time: chats, prices, games. It is a web socket (RFC 6455).
+namespace flodd
+
+/// What came over the line.
+@derive(Eq)
+pub enum Heard {
+    /// It is open, and what is said from now on arrives.
+    Open
+    Text(str)
+    Bytes(Vec<u8>)
+    /// It is closed, or never opened. Nothing more comes.
+    Closed(Trouble)
+}
+
+/// Opens a line to a `wss://` address, and answers with its number. `then` comes for whatever happens on it, and [[Work.hear]] says what that was:
+///
+/// ```blood
+/// .Join => s.line = w.connect("wss://example.org/chat", .Line)
+/// .Line => match w.hear(s.line, .Line) {
+///     .Open => w.say(s.line, "hello")
+///     .Text(t) => s.lines.push(t)
+///     .Bytes(_) => { }
+///     .Closed(_) => { let _ = w.after(3000.0, .Join) }
+/// }
+/// ```
+///
+/// [[Work.cancel]] closes it. Phones close it as well when the app is out of sight for a while.
+pub fn Work.connect<Msg>(mut w: Work<Msg>, url: str, move then: Msg) -> u32 { w.ask(device_socket(url), move then) }
+
+@inline(never)
+priv fn device_socket(url: str) -> Order { Order { job: .Socket, name: url.clone() } }
+
+/// What the message `then` of [[Work.connect]] brings. It also asks for the next one, so call it once each time that message comes.
+pub fn Work.hear<Msg>(mut w: Work<Msg>, line: u32, move then: Msg) -> Heard {
+    match w.reply() {
+        .Err(e) => .Closed(e)
+        .Ok(r) => {
+            w.waiting.push(Waiting { id: line, msg: move then, job: .Socket })
+            if r.status == 101 { .Open } else if r.status == 200 { .Text(r.text()) } else { .Bytes(r.body.clone()) }
+        }
+    }
+}
+
+/// Sends a text over an open line. What is said to a closed one is lost.
+pub fn Work.say<Msg>(mut w: Work<Msg>, line: u32, text: str) { let _ = w.order(Order { job: .Tell, ms: line, body: std.bytes.of_str(text) }) }
+
+pub fn Work.say_bytes<Msg>(mut w: Work<Msg>, line: u32, bytes: [u8]) { let _ = w.order(Order { job: .Tell, ms: line, head: "bytes", body: bytes.to_vec() }) }

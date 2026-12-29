@@ -1,0 +1,129 @@
+/// Tests of a finger that the app follows and of things that are carried.
+namespace flodd
+
+@derive(Copy, Eq)
+priv enum Carrying { At(Finger), Drag(Drag), Open(u64), Land(u64, u64) }
+
+priv struct Lifting { pad: bool, seen: Vec<Finger> = [], drag: Drag = Drag { }, opened: u64 = 0, landed: Vec<(u64, u64)> = [], over: bool = false }
+
+priv fn lifting_on(mut s: Lifting, move m: Carrying, mut _w: Work<Carrying>) {
+    match m {
+        .At(f) => s.seen.push(f)
+        .Drag(d) => s.drag = d
+        .Open(i) => s.opened = i
+        .Land(item, zone) => s.landed.push((item, zone))
+    }
+}
+
+/// A window of 200 by 300: a pad in a page, or three cards of 40 above two zones of 100 by 100.
+priv fn lifting_view(s: Lifting, mut ui: Ui<Carrying>) {
+    if s.pad {
+        ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
+            ui.box(Style { h: .Px(50.0) })
+            ui.touch(Style { w: .Fill, h: .Px(100.0) }, { f => .At(f) }) { mut _ui => }
+            ui.box(Style { h: .Px(900.0) })
+        }
+        return
+    }
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+            ui.scroll(Style { w: .Fill, h: .Px(200.0) }) { mut ui =>
+                for i in 1..4u64 {
+                    ui.key(i)
+                    ui.draggable(s.drag, i, Style { w: .Fill, h: .Px(40.0) }, .Open(i), { d => .Drag(d) }) { mut ui => ui.text("card$i", TextStyle { }) }
+                }
+                ui.box(Style { h: .Px(900.0) })
+            }
+            ui.row(Style { }) { mut ui =>
+                for z in 1..3u64 {
+                    ui.drop_zone(s.drag, Style { w: .Px(100.0), h: .Px(100.0) }, { item => .Land(item, z) }) { mut ui, over => if over { ui.text("over$z", TextStyle { }) } }
+                }
+            }
+        }
+        ui.carried(s.drag) { mut ui, item => ui.text("lifted$item", TextStyle { }) }
+    }
+}
+
+priv struct Desktop { app: App<Lifting, Carrying>, now: f64 = 1000.0 }
+
+priv fn desktop(pad: bool) -> Desktop needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let d = Desktop { app: App.new<Lifting, Carrying>(Lifting { pad }, test_fonts()?, 200.0, 300.0) }
+    d.wait(0.0)
+    d
+}
+
+priv fn Desktop.send(mut d: Desktop, move e: Event) { let _ = d.app.event(move e, lifting_view, lifting_on) }
+
+priv fn Desktop.wait(mut d: Desktop, ms: f64) {
+    let end = d.now + ms
+    while d.now <= end { d.now += 16.0; let _ = d.app.frame(d.now, lifting_view, lifting_on) }
+}
+
+priv fn Desktop.has(d: Desktop, text: str) -> Option<(f32, f32)> {
+    let n = node_with(d.app.ui.tree, text)
+    if n == NIL { .None } else { let (x, y) = d.app.ui.tree.origin(n); .Some((std.f32.round(x), std.f32.round(y))) }
+}
+
+test "an area hears every step of a finger, also outside of it, and the page stays" {
+    provide { std.sys.Host } {
+        let d = desktop(true)?
+        d.send(.Down { x: 20.0, y: 60.0, t: d.now })
+        d.send(.Move { x: 30.0, y: 160.0, t: d.now })
+        d.send(.Move { x: -10.0, y: 70.0, t: d.now })
+        d.send(.Up { x: -10.0, y: 70.0, t: d.now })
+        d.wait(50.0)
+        let is = d.app.state.seen
+        assert is.len() == 4 && is[0].phase is .Down && is[1].phase is .Move && is[3].phase is .Up
+        assert is[0].x.round() == 20.0 && is[0].y == 10.0 && is[1].y == 110.0 && is[2].x.round() == -10.0 && is[3].x == is[2].x && is[0].w == 200.0 && is[0].h == 100.0
+        assert d.app.ui.tree.nodes[d.app.ui.tree.root.to_u64()].scroll == 0.0
+        d.send(.Down { x: 20.0, y: 60.0, t: d.now })
+        d.send(.Cancel)
+        assert d.app.state.seen.len() == 6 && d.app.state.seen[4].phase is .Down && d.app.state.seen[5].phase is .Gone
+    }
+}
+
+test "a rested finger carries a card to a zone, and a quick one scrolls or taps" {
+    provide { std.sys.Host } {
+        let d = desktop(false)?
+        d.send(.Down { x: 50.0, y: 50.0, t: d.now })
+        d.wait(100.0)
+        assert !d.app.state.drag.on
+        d.wait(500.0)
+        assert d.app.state.drag.has(2) && d.has("lifted2") == .Some((0.0, 40.0))
+        d.send(.Move { x: 150.0, y: 250.0, t: d.now })
+        d.wait(20.0)
+        assert d.has("lifted2") == .Some((100.0, 240.0)) && d.has("over2").is_some() && d.has("over1").is_none()
+        d.send(.Up { x: 150.0, y: 250.0, t: d.now })
+        d.wait(100.0)
+        assert d.app.state.landed.len() == 1 && d.app.state.landed[0] == (2, 2) && !d.app.state.drag.on && d.has("lifted2").is_none() && d.app.state.opened == 0
+        d.send(.Down { x: 50.0, y: 90.0, t: d.now })
+        d.send(.Up { x: 50.0, y: 90.0, t: d.now })
+        d.wait(50.0)
+        assert d.app.state.opened == 3 && d.app.state.landed.len() == 1
+        d.send(.Down { x: 50.0, y: 100.0, t: d.now })
+        d.send(.Move { x: 50.0, y: 60.0, t: d.now })
+        d.wait(20.0)
+        assert !d.app.state.drag.on && d.has("card1").unwrap_or((0.0, 0.0)).1 < 0.0
+        d.send(.Cancel)
+    }
+}
+
+test "a mouse carries at once, and what is let go beside the zones stays" {
+    provide { std.sys.Host } {
+        let d = desktop(false)?
+        d.send(.Down { x: 50.0, y: 10.0, t: d.now, mouse: true })
+        d.send(.Move { x: 50.0, y: 30.0, t: d.now })
+        assert d.app.state.drag.has(1)
+        d.send(.Move { x: 60.0, y: 40.0, t: d.now })
+        d.wait(20.0)
+        assert d.has("lifted1") == .Some((10.0, 30.0))
+        d.send(.Up { x: 60.0, y: 40.0, t: d.now })
+        d.wait(50.0)
+        assert d.app.state.landed.is_empty() && !d.app.state.drag.on
+        d.send(.Down { x: 50.0, y: 10.0, t: d.now, mouse: true })
+        d.send(.Move { x: 50.0, y: 250.0, t: d.now })
+        d.send(.Cancel)
+        d.wait(50.0)
+        assert d.app.state.landed.is_empty() && !d.app.state.drag.on
+    }
+}

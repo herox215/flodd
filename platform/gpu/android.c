@@ -5,57 +5,117 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <stdlib.h>
+#include <string.h>
 
 struct FloddGpu {
     EGLDisplay display;
+    EGLConfig config;
     EGLContext context;
     EGLSurface surface;
     FloddGl *gl;
+    int32_t ring[4], ring_width;
+    PFNEGLSETDAMAGEREGIONKHRPROC limit; // NULL where the driver can't draw only a part
+    PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC swap;
+    int32_t past[3][4]; // what the last frames changed, the latest first: the buffer to draw into misses some of it
 };
 
-static bool connect(FloddGpu *g, void *window) {
+static bool connect(FloddGpu *g) {
     g->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (g->display == EGL_NO_DISPLAY || !eglInitialize(g->display, NULL, NULL)) return false;
     const EGLint want[] = {
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
-    EGLConfig config;
     EGLint found = 0;
-    if (!eglChooseConfig(g->display, want, &config, 1, &found) || found < 1) return false;
+    if (!eglChooseConfig(g->display, want, &g->config, 1, &found) || found < 1) return false;
     const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
-    g->context = eglCreateContext(g->display, config, EGL_NO_CONTEXT, version);
+    g->context = eglCreateContext(g->display, g->config, EGL_NO_CONTEXT, version);
     if (g->context == EGL_NO_CONTEXT) return false;
-    g->surface = eglCreateWindowSurface(g->display, config, (EGLNativeWindowType)window, NULL);
-    if (g->surface == EGL_NO_SURFACE || !eglMakeCurrent(g->display, g->surface, g->surface, g->context)) return false;
-    return (g->gl = flodd_gl_open()) != NULL;
+    const char *can = eglQueryString(g->display, EGL_EXTENSIONS);
+    if (can && strstr(can, "EGL_KHR_partial_update")) g->limit = (PFNEGLSETDAMAGEREGIONKHRPROC)eglGetProcAddress("eglSetDamageRegionKHR");
+    if (can && strstr(can, "EGL_KHR_swap_buffers_with_damage")) g->swap = (PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC)eglGetProcAddress("eglSwapBuffersWithDamageKHR");
+    // A driver that needs a window for this gets the shaders in flodd_gpu_window.
+    if (!eglMakeCurrent(g->display, EGL_NO_SURFACE, EGL_NO_SURFACE, g->context)) return true;
+    g->gl = flodd_gl_open();
+    eglMakeCurrent(g->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    return g->gl != NULL;
 }
 
-FloddGpu *flodd_gpu_open(void *layer) {
+FloddGpu *flodd_gpu_prepare(void) {
     FloddGpu *g = calloc(1, sizeof *g);
     if (!g) return NULL;
     g->display = EGL_NO_DISPLAY;
     g->context = EGL_NO_CONTEXT;
     g->surface = EGL_NO_SURFACE;
-    if (connect(g, layer)) return g;
+    if (connect(g)) return g;
     flodd_gpu_close(g);
     return NULL;
 }
 
-bool flodd_gpu_draw(FloddGpu *g, uint64_t app, int32_t width, int32_t height) {
-    return flodd_gl_draw(g->gl, app, width, height) && eglSwapBuffers(g->display, g->surface);
+bool flodd_gpu_window(FloddGpu *g, void *window) {
+    if (!g) return false;
+    eglMakeCurrent(g->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (g->surface != EGL_NO_SURFACE) eglDestroySurface(g->display, g->surface);
+    g->surface = EGL_NO_SURFACE;
+    if (!window) return true;
+    g->surface = eglCreateWindowSurface(g->display, g->config, (EGLNativeWindowType)window, NULL);
+    if (g->surface == EGL_NO_SURFACE || !eglMakeCurrent(g->display, g->surface, g->surface, g->context)) return false;
+    return g->gl || (g->gl = flodd_gl_open());
 }
 
-void flodd_gpu_show_at(FloddGpu *g, int64_t nanos) { eglPresentationTimeANDROID(g->display, g->surface, nanos); }
+// Android can put two activities of an app into one thread, and what the other one did last left its own context there, or none.
+static bool use(FloddGpu *g) {
+    return eglGetCurrentContext() == g->context || eglMakeCurrent(g->display, g->surface, g->surface, g->context);
+}
+
+void flodd_gpu_ring(FloddGpu *g, const int32_t box[4], int32_t width) {
+    memcpy(g->ring, box, sizeof g->ring);
+    g->ring_width = width;
+}
+
+static int32_t min(int32_t a, int32_t b) { return a < b ? a : b; }
+static int32_t max(int32_t a, int32_t b) { return a > b ? a : b; }
+
+static void add(int32_t to[4], const int32_t part[4]) {
+    if (part[2] <= 0 || part[3] <= 0) return;
+    int32_t right = max(to[0] + to[2], part[0] + part[2]), bottom = max(to[1] + to[3], part[1] + part[3]);
+    if (to[2] <= 0) { memcpy(to, part, sizeof(int32_t[4])); return; }
+    to[0] = min(to[0], part[0]);
+    to[1] = min(to[1], part[1]);
+    to[2] = right - to[0];
+    to[3] = bottom - to[1];
+}
+
+bool flodd_gpu_draw(FloddGpu *g, uint64_t app, int32_t width, int32_t height, const int32_t *part) {
+    if (!use(g)) return false;
+    const int32_t all[4] = {0, 0, width, height};
+    int32_t now[4], area[4];
+    memcpy(now, part && g->ring_width <= 0 ? part : all, sizeof now);
+    memcpy(area, now, sizeof area);
+    EGLint age = 0; // the frames since this buffer was on the screen, 0 for a new one
+    if (g->limit) eglQuerySurface(g->display, g->surface, EGL_BUFFER_AGE_KHR, &age);
+    for (EGLint i = 0; i + 1 < min(age, 4); i++) add(area, g->past[i]);
+    bool whole = age < 1 || age > 4 || (area[2] >= width && area[3] >= height);
+    memmove(g->past[1], g->past[0], sizeof g->past[0] * 2);
+    memcpy(g->past[0], now, sizeof now);
+    if (area[2] <= 0) area[2] = area[3] = 1; // no part at all would mean everything
+    if (!whole && !g->limit(g->display, g->surface, (EGLint[4]){area[0], height - area[1] - area[3], area[2], area[3]}, 1)) whole = true;
+    if (!flodd_gl_draw(g->gl, app, width, height, whole ? NULL : area)) return false;
+    if (g->ring_width > 0) flodd_gl_ring(g->ring, g->ring_width, height);
+    if (!g->swap || now[2] <= 0) return eglSwapBuffers(g->display, g->surface);
+    return g->swap(g->display, g->surface, (EGLint[4]){now[0], height - now[1] - now[3], now[2], now[3]}, 1);
+}
+
+void flodd_gpu_show_at(FloddGpu *g, int64_t nanos) { if (use(g)) eglPresentationTimeANDROID(g->display, g->surface, nanos); }
 
 bool flodd_gpu_load(FloddGpu *g, uint32_t order, const uint32_t *pixels, uint32_t w, uint32_t h, void (*release)(void *owner), void *owner) {
-    return flodd_gl_load(g->gl, order, pixels, w, h, release, owner);
+    return use(g) && flodd_gl_load(g->gl, order, pixels, w, h, release, owner);
 }
 
-bool flodd_gpu_loads(FloddGpu *g, uint64_t app) { return flodd_gl_loads(g->gl, app); }
+bool flodd_gpu_loads(FloddGpu *g, uint64_t app) { return use(g) && flodd_gl_loads(g->gl, app); }
 
-// The surface goes first and only once it is not current, which frees the window for other uses.
 void flodd_gpu_close(FloddGpu *g) {
     if (!g) return;
+    if (g->context != EGL_NO_CONTEXT) eglMakeCurrent(g->display, g->surface, g->surface, g->context);
     flodd_gl_close(g->gl);
     if (g->display != EGL_NO_DISPLAY) {
         eglMakeCurrent(g->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);

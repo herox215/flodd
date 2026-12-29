@@ -56,6 +56,7 @@ priv fn App.swipe_by<S, Msg>(mut app: App<S, Msg>, by: f32, t: f64) {
     if app.swipe.on && dt > 0.0 { app.swipe.speed = app.swipe.speed * 0.4 + by / dt * 0.6 }
     app.swipe.on = true
     app.swipe.t = t
+    app.ui.dragged = true
     app.ui.swiped = clampf(app.ui.swiped + by / app.swipe_width(), 0.0, 1.0)
     app.stale = true
 }

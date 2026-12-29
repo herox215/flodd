@@ -7,7 +7,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.AtomicFile;
 import android.util.Log;
-import android.view.SurfaceHolder;
 import android.view.ViewGroup;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -48,24 +47,14 @@ public final class StateApp extends Application implements Application.ActivityL
     @Override
     public void onActivityCreated(Activity activity, Bundle saved) { mark = saved == null ? 0 : saved.getLong(MARK); }
 
-    /** The view opens the app when it gets its window. This callback runs right after that, before the first frame. */
+    /** The view opens the app when it gets its window. What it runs then comes before the first frame. */
     @Override
     public void onActivityStarted(Activity activity) {
         long wanted = mark;
         mark = 0;
         if (wanted == 0) return;
         FloddView view = view(activity);
-        view.getHolder().addCallback(new SurfaceHolder.Callback() {
-            @Override public void surfaceCreated(SurfaceHolder holder) { }
-            @Override public void surfaceDestroyed(SurfaceHolder holder) { }
-            @Override public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
-                if (view.host() == 0) return;
-                view.post(() -> holder.removeCallback(this)); // not while the callbacks run
-                if (!done) restore(view, wanted);
-                done = true;
-            }
-            private boolean done;
-        });
+        view.opened = () -> restore(view, wanted);
     }
 
     private void restore(FloddView view, long wanted) {

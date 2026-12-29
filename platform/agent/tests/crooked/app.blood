@@ -1,0 +1,42 @@
+/// An app that works and looks wrong: each flaw is one that only a person used to see.
+namespace crooked
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Dark, Add, Drop }
+@derive(flodd.Keep) struct State { dark: bool = false, sums: Vec<u64> = [3] }
+
+fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
+    match m {
+        .Start => ()
+        .Dark => s.dark = !s.dark
+        .Add => s.sums.push(120)
+        .Drop => { let _ = s.sums.try_pop() }
+    }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = if s.dark { flodd.Theme.dark() } else { flodd.Theme.light() }
+    ui.scroll(flodd.Style { w: .Fill, h: .Fill, bg: th.page, gap: 8.0, pad: flodd.Insets.all(20.0) }) { mut ui =>
+        ui.label("Dark mode")
+        ui.switch(s.dark, th, .Dark)
+        ui.row(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+            card("Short", "One line", th, mut ui)
+            card("Long", "So much text that it needs more than a single line", th, mut ui)
+        }
+        ui.text_box("Always on yellow", flodd.TextStyle { color: th.text }, flodd.Style { bg: flodd.Color.hex(0xfff4dc) })
+        for n in s.sums {
+            ui.row(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+                ui.text("The insurance of the car for a quarter of a year", flodd.TextStyle { color: th.text })
+                ui.text("$$$n", flodd.TextStyle { color: th.text })
+            }
+        }
+        ui.button("Add", th, .Add)
+        ui.disabled_button("Not now", th)
+    }
+}
+
+priv fn card(name: str, about: str, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.column(flodd.Style { grow: 1.0, pad: flodd.Insets.all(12.0), bg: th.surface }) { mut ui =>
+        ui.text(name, flodd.TextStyle { color: th.text })
+        ui.text(about, flodd.TextStyle { color: th.muted })
+    }
+}

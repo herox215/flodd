@@ -1,0 +1,116 @@
+/// The network: a request, live data that never ends, a line in both directions, an upload, and what happens without a connection.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep) enum NetMsg { Meal, Meals, Watch, Piece, Join, Line, Say, Leave, Send, Sent, Wait, Online, Count, Counted }
+
+@derive(flodd.Keep)
+struct Net {
+    meal: str = ""
+    picture: str = ""
+    watches: bool = false
+    stream: flodd.Stream = flodd.Stream { }
+    events: flodd.Events = flodd.Events { }
+    edits: Vec<str> = []
+    line: u32 = 0
+    line_said: str = "Closed"
+    open: bool = false
+}
+
+@derive(std.Json) struct Meal { strMeal: str, strMealThumb: str }
+@derive(std.Json) struct Meals { meals: Vec<Meal> }
+/// What a change on Wikipedia says, of which much more is there.
+@derive(std.Json) struct Edit { title: str = "", server_name: str = "" }
+
+fn on_net(mut s: State, m: NetMsg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Meal => { s.said = "Asking"; let _ = w.fetch(flodd.Request { url: "https://www.themealdb.com/api/json/v1/1/random.php" }, .Net(.Meals)) }
+        .Meals => match move w.reply() {
+            .Ok(r) => {
+                let got: Option<Meals> = try std.json.decode<Meals>(r.text())
+                if got is .Some(all) {
+                    if !all.meals.is_empty() { s.net.meal = all.meals[0].strMeal.clone(); s.net.picture = all.meals[0].strMealThumb.clone(); s.said = "Here is something to cook" }
+                } else { s.said = "The server says ${r.status}" }
+            }
+            .Err(why) => s.said = told(why)
+        }
+        .Watch => {
+            if s.net.watches { w.cancel(s.net.stream.id); s.net.watches = false; s.said = "Stopped"; return }
+            s.net.watches = true
+            s.net.events = flodd.Events { }
+            s.said = "Calling"
+            s.net.stream = w.stream(flodd.Request { url: "https://stream.wikimedia.org/v2/stream/recentchange", headers: [flodd.Header { name: "Accept", value: "text/event-stream" }] }, .Net(.Piece))
+        }
+        .Piece => match s.net.stream.hear(mut w, .Net(.Piece)) {
+            .Start(r) => s.said = if r.is_ok() { "Listening" } else { "The server says ${r.status}" }
+            .Text(t) => for e in move s.net.events.take(t) {
+                let edit: Option<Edit> = try std.json.decode<Edit>(e.data)
+                if edit is .Some(x) {
+                    if x.title == "" || !x.server_name.ends_with("wikipedia.org") { continue }
+                    let _ = (try s.net.edits.insert(0, "${x.title} (${x.server_name})")).is_ok()
+                    s.net.edits.truncate(6)
+                }
+            }
+            .End => { s.net.watches = false; s.said = "The server ended it" }
+            .Broken(why) => { s.net.watches = false; s.said = told(why) }
+        }
+        .Join => if !s.net.open { s.net.line_said = "Calling"; s.net.line = w.connect("wss://echo.websocket.org", .Net(.Line)) }
+        .Line => match move w.hear(s.net.line, .Net(.Line)) {
+            .Open => { s.net.open = true; s.net.line_said = "Open" }
+            .Text(t) => s.net.line_said = "Heard: $t"
+            .Bytes(b) => s.net.line_said = "Heard ${b.len()} bytes"
+            .Closed(why) => { s.net.open = false; s.net.line_said = "Closed: ${told(why)}" }
+        }
+        .Say => if s.net.open { w.say(s.net.line, "Hello from Flodd 🙂") } else { s.net.line_said = "Call first" }
+        .Leave => { w.cancel(s.net.line); s.net.open = false; s.net.line_said = "Closed" }
+        .Send => {
+            let all = flodd.Upload { }
+            all.text("title", "Flodd")
+            all.file("list", "list.txt", "text/plain", std.bytes.of_str("Milk\nBread\n"))
+            s.said = "Sending"
+            let _ = w.fetch(move all.request("https://postman-echo.com/post"), .Net(.Sent))
+        }
+        .Sent => s.said = match move w.reply() {
+            .Ok(r) => if r.is_ok() && r.text().contains("list.txt") { "The server got the file" } else { "The server says ${r.status}" }
+            .Err(why) => told(why)
+        }
+        .Wait => { s.said = "Waiting for a network"; let _ = w.when_online(.Net(.Online)) }
+        .Online => s.said = "There is a network"
+        .Count => { let _ = w.load("count", .Net(.Counted)) }
+        .Counted => {
+            let old: u64 = match move w.reply() { .Ok(r) => r.body.len(), .Err(_) => 0 }
+            let kept: Vec<u8> = Vec.filled(old + 1, 1)
+            let _ = w.save("count", kept)
+            s.said = "Kept ${old + 1}, also after a restart"
+        }
+    }
+}
+
+/// Ends what goes on by itself.
+fn Net.leave(mut n: Net, mut w: flodd.Work<Msg>) {
+    if n.watches { w.cancel(n.stream.id); n.watches = false }
+    if n.line_said != "Closed" { w.cancel(n.line); n.open = false; n.line_said = "Closed" }
+}
+
+fn net(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    answers("Network", s.said, th, mut ui) { mut ui =>
+        part("A request", "Asks TheMealDB for a dish and loads its photo.", th, mut ui) { mut ui =>
+            buttons([("Surprise me", .Net(.Meal))], th, mut ui)
+            if s.net.picture != "" {
+                ui.web_image(s.net.picture, flodd.Style { w: .Fill, h: .Px(200.0), radius: 16.0, bg: th.line })
+                ui.text(s.net.meal, flodd.TextStyle { bold: true, ..th.body() })
+            }
+        }
+        part("Live data", "An answer that never ends: what is changed on Wikipedia right now.", th, mut ui) { mut ui =>
+            buttons([(if s.net.watches { "Stop" } else { "Watch" }, .Net(.Watch))], th, mut ui)
+            for i in 0..s.net.edits.len() { ui.key(i); ui.text(s.net.edits[i], flodd.TextStyle { lines: 1, ..th.body() }) }
+        }
+        part("A line in both directions", "A web socket to a server that says everything back.", th, mut ui) { mut ui =>
+            ui.meaning(flodd.Meaning { role: .Status })
+            ui.text(s.net.line_said, th.body())
+            buttons([("Call", .Net(.Join)), ("Say hello", .Net(.Say)), ("Hang up", .Net(.Leave))], th, mut ui)
+        }
+        part("Upload", "Sends a small file to a test server.", th, mut ui) { mut ui => buttons([("Send a file", .Net(.Send))], th, mut ui) }
+        part("Without a network", "Switch on flight mode, tap, and switch it off again.", th, mut ui) { mut ui => buttons([("Tell me when online", .Net(.Wait))], th, mut ui) }
+        part("Storage", "", th, mut ui) { mut ui => buttons([("Count and keep", .Net(.Count))], th, mut ui) }
+    }
+}

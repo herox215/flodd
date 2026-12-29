@@ -1,0 +1,92 @@
+/// What only the right person may see or do: secrets that the system keeps, proof that it is still the same person, and signing in through the
+/// browser. They are orders of [[Work]], and an app holds only what it calls.
+namespace flodd
+
+/// Keeps a short secret, such as a token, where the system keeps passwords: in the keystore of Android, the keychain of a Mac, and the keyring of a
+/// Linux desktop. A browser has no such place, so there it is encrypted with a key that never leaves the browser, which guards the files on the
+/// disk but not against another script on the same site. `then` comes with `.Err(.Refused)` where there is nothing to keep it in, and then it is not kept.
+pub fn Work.keep_secret<Msg>(mut w: Work<Msg>, key: str, secret: str, move then: Msg) -> u32 { w.ask(device_secret(1, key, secret), move then) }
+
+/// Reads what [[Work.keep_secret]] kept, as the text of the reply. `.Err(.Missing)` when there is none, which is also so after a move to a new phone.
+pub fn Work.secret<Msg>(mut w: Work<Msg>, key: str, move then: Msg) -> u32 { w.ask(device_secret(0, key, ""), move then) }
+
+/// Deletes a secret. It is no failure when there is none.
+pub fn Work.forget_secret<Msg>(mut w: Work<Msg>, key: str) { let _ = w.order(device_secret(2, key, "")) }
+
+@inline(never)
+priv fn device_secret(what: u32, key: str, secret: str) -> Order { Order { job: .Secret, ms: what, name: key.clone(), body: std.bytes.of_str(secret) } }
+
+/// Lets the person show with a finger, the face or the code of the device that it is them, for example before a secret is shown. `why` is what they
+/// read, such as `Show the password`. The reply is empty. `.Err(.Dismissed)` when they did not, and `.Err(.Refused)` where the
+/// device cannot ask: in a browser, on Linux and on a phone without a lock.
+pub fn Work.confirm_person<Msg>(mut w: Work<Msg>, why: str, move then: Msg) -> u32 { w.ask(device_prove(why), move then) }
+
+@inline(never)
+priv fn device_prove(why: str) -> Order { Order { job: .Prove, name: why.clone() } }
+
+/// Signing in with OAuth or another way that ends at an address, see [[Work.sign_in]].
+pub struct SignIn {
+    /// The page that asks for the password. The device puts in these three, each as a part of an address:
+    /// `{back}` is where the page has to lead when it is done, `{state}` a random word that has to come back, and `{challenge}` the
+    /// S256 challenge of PKCE. A typical one ends in
+    /// `?response_type=code&client_id=app&redirect_uri={back}&state={state}&code_challenge={challenge}&code_challenge_method=S256`.
+    url: str
+    /// What the browser says at the end on Linux, where it cannot close the page.
+    done: str = "You are signed in and can close this page."
+}
+
+/// Opens a page to sign in, in the browser that knows the person's passwords, and never inside the app. The text of the reply is the address
+/// that the page led back to, and [[Reply.param]] finds the `code` in it. The headers `Back` and `Verifier` are what the server wants to
+/// know when the app changes the code for a token. `.Err(.Dismissed)` when the person closed it, `.Err(.Refused)` when a wrong
+/// `state` came back. The server has to know the addresses for `{back}`: on the web the address of the app itself, on Android and a Mac the id of the
+/// app such as `com.example.app:/signed-in`, and on Linux `http://127.0.0.1/signed-in` with any port. Browsers allow it only in answer to a tap or key.
+pub fn Work.sign_in<Msg>(mut w: Work<Msg>, move page: SignIn, move then: Msg) -> u32 { w.ask(device_enter(move page), move then) }
+
+@inline(never)
+priv fn device_enter(move page: SignIn) -> Order {
+    let SignIn { url, done } = move page
+    Order { job: .Enter, name: move url, head: move done }
+}
+
+/// A value of the address in the text of a reply, after its `?` or `#`: `code` of `app:/signed-in?code=a%20b` is `a b`.
+pub fn Reply.param(r: Reply, name: str) -> Option<str> {
+    let at: u64 = 0
+    while at < r.body.len() && r.body[at] != '?' && r.body[at] != '#' { at += 1 }
+    while at < r.body.len() {
+        // Each round begins at the sign before a name.
+        let start = at + 1
+        at = start
+        let equals: Option<u64> = .None
+        while at < r.body.len() && r.body[at] != '&' && r.body[at] != '#' {
+            if r.body[at] == '=' && equals is .None { equals = .Some(at) }
+            at += 1
+        }
+        let stop = equals ?? at
+        if unescaped(r.body[start..stop]) == name { return .Some(if stop < at { unescaped(r.body[stop + 1..at]) } else { "" }) }
+    }
+    .None
+}
+
+priv fn unescaped(from: [u8]) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < from.len() {
+        let b = from[i]
+        if b == '%' && i + 2 < from.len() {
+            if hex_digit(from[i + 1]) is .Some(high) && hex_digit(from[i + 2]) is .Some(low) {
+                out.push(high * 16 + low)
+                i += 3
+                continue
+            }
+        }
+        out.push(if b == '+' { ' ' } else { b })
+        i += 1
+    }
+    text_from(out)
+}
+
+priv fn hex_digit(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    let small = lower(b)
+    if small >= 'a' && small <= 'f' { .Some(small - 'a' + 10) } else { .None }
+}

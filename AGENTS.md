@@ -14,15 +14,22 @@ flodd run APP --save milk 'tap New item' .. 'expect Milk'   # keeps steps that w
 flodd test APP                                           # plays these tests again; `--on web` in the real app
 flodd check APP                                          # everything at once: compiler, lint, tests, layout, names, size
 flodd use 'tap New item' 'shot out/b.png'                # the same steps in the real app that `flodd dev` shows, on any platform
-flodd api                                                # every block and call in a line each; `flodd api tile Style` in full
+flodd api                                                # every block and call in a line each; `flodd api tile Style` in full with an example
+flodd api FilledButton modal                             # names of Flutter and the web lead to what Flodd has
 ```
 
-- Look at the app with `run` after each change, and once the layout stands at a picture: `'shot out/a.png'`. `flodd run -h` lists the steps. Each `run` starts afresh; `restart` keeps what was saved.
+- Look at the app with `run` after each change. Below each step it prints what that step changed, in the state and on the screen, and at the end the whole screen.
+  `flodd run -h` lists the steps. Each `run` starts afresh; `restart` keeps what was saved.
+- One picture is enough, once the layout stands: `'page out/a.png'` shows the whole page as a phone, a small phone and a desktop see it, side by side. `run` and `check` measure
+  what a look would find: unequal cards, broken words, text without contrast, controls too small to tap. Do not measure in pictures.
+- Something is too wide, too low or in the wrong place? `'why NAME'` says which rule made it so, for the element and all that it lies in, with their lines in the app.
+- `'expect Dark mode is on'` and `'expect state.dark is true'` test states; the step `state` prints everything the app knows.
 - `run` is the quick way and always gives the same result. To see an app on its platform, leave `flodd dev PLATFORM` running in the background
   (web, android, macos, linux, terminal) and call `flodd use`: it waits for the newest code, goes on from the screen as it is, and touches neither
   mouse nor clipboard. On the web a browser must have the page open. `flodd use -h` has the rest.
 - Build, try out, keep: once a feature works, save the steps that showed it as a test, see [Tests](#tests).
-- Lines that start with `!` say what is wrong with the screen, those with `>` what the app did outside of it.
+- Lines that start with `!` say what is wrong with the screen, where in the app that comes from and how to fix it, those with `>` what the app did outside of it.
+- Without a shell: `flodd mcp FOLDER` is an MCP server with all of this, for the apps in FOLDER.
 - You are done when `check` ends with `ok`. It uses the app by itself, also with large text in a narrow window. Each finding comes with a
   place, a fix and the `run` command that shows it.
 
@@ -79,7 +86,7 @@ fn State.add(mut s: State, name: str) {
 
 /// Describes the whole screen from the state, each time anew. It changes nothing.
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
-    let th = flodd.Theme.light()
+    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
     ui.screens(s.routes, th.page, .Back) { mut ui, route =>
         match route {
             .Home => home(s, th, mut ui)
@@ -89,31 +96,23 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
 }
 
 priv fn home(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
-    let safe = ui.insets
-    // The space for the status bar is outside of the scroll, or what scrolls would run under the clock.
-    ui.column(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { t: safe.t } }) { mut ui =>
-        ui.scroll(flodd.Style { w: .Fill, grow: 1.0, gap: 12.0, pad: flodd.Insets { l: 20.0 + safe.l, t: 20.0, r: 20.0 + safe.r, b: 20.0 + safe.b } }) { mut ui =>
-            ui.heading("Shopping", flodd.TextStyle { size: th.text_size * 1.75, color: th.text, bold: true })
-            ui.text_field(s.draft, "New item", th) { t => Msg.Draft(t.clone()) }
-            ui.on_enter(.Add)
-            for i in s.items {
-                ui.key(i.id)
-                ui.row(flodd.Style { w: .Fill, cross: .Center, gap: 4.0 }) { mut ui =>
-                    ui.label("Done: ${i.name}")
-                    ui.checkbox(i.done, th, .Toggle(i.id))
-                    ui.tappable(flodd.Style { grow: 1.0, h: .Least(flodd.TOUCH), cross: .Center }, .Open(i.id)) { mut ui =>
-                        ui.text(i.name, flodd.TextStyle { size: th.text_size, color: th.text })
-                    }
-                }
+    ui.page("Shopping", .None, th) { mut ui =>
+        ui.text_field(s.draft, "New item", th) { t => Msg.Draft(t.clone()) }
+        ui.on_enter(.Add)
+        for i in s.items {
+            ui.key(i.id)
+            ui.row(flodd.Style { w: .Fill, cross: .Center, gap: 4.0 }) { mut ui =>
+                ui.label("Done: ${i.name}")
+                ui.checkbox(i.done, th, .Toggle(i.id))
+                ui.tappable(flodd.Style { grow: 1.0, h: .Least(flodd.TOUCH), cross: .Center }, .Open(i.id)) { mut ui => ui.text(i.name, th.body()) }
             }
         }
     }
 }
 
 priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
-    ui.column(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
-        ui.app_bar(i.name, .Some(.Back), th) { mut _ui => }
-        ui.text_box(if i.done { "Bought" } else { "Still to buy" }, flodd.TextStyle { size: th.text_size, color: th.muted }, flodd.Style { pad: flodd.Insets.all(20.0) })
+    ui.page(i.name, .Some(.Back), th) { mut ui =>
+        ui.text(if i.done { "Bought" } else { "Still to buy" }, flodd.TextStyle { color: th.muted, ..th.body() })
     }
 }
 ```
@@ -122,17 +121,32 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 
 - `Style` holds size, padding, gap, alignment and colour of `row`, `column`, `stack`, `scroll`, `wrap`, `box` and `tappable`. `w` and `h` are `.Hug` (default),
   `.Fill`, `.Px(n)` or `.Least(n)`. In a row or column `grow: 1.0` shares the rest. `main` is along it (`.Start .Center .End .Between`), `cross` across (`.Start .Center .End .Stretch`).
+- Cards side by side are equally high in a row with `cross: .Stretch`, and in a `ui.grid` when they have `h: .Fill`. This works in a scroll too.
+- `ui.tappable` is a row: texts below each other go into a `ui.column` in it. `ui.card` has a padding of 16.
+- A text before a button in a row is a `ui.text_box` with `grow: 1.0`, so that it wraps and leaves room for the button.
 - A box with text in it takes `.Least(n)`, never `.Px(n)` as its height. Sizes of text come from `th.text_size`, colours from `th`: `page surface text muted line accent on_accent`.
-- `ui.insets` is the space of the system bars and the open keyboard. A page without a bar at its top keeps `insets.t` in a box around its `ui.scroll`; `insets.b` goes into the scroll, unless a `ui.nav_bar` below has it.
-- What does not fit side by side goes into `ui.wrap`. A page that can grow lies in `ui.scroll`. Hundreds of rows need `ui.list`.
+- `ui.page(title, back, th)` is a whole screen: it scrolls, keeps clear of the system bars and stays readable in a wide window. Texts are `th.title()`, `th.heading()`, `th.body()`
+  and `th.note()`, and `flodd.TextStyle { align: .Center, ..th.note() }` changes one of them.
+- The dotted pattern at the lower edge of buttons and switches is the look of the default theme, not a flaw of the picture. `flodd.Theme { grain: flodd.CLEAR, ..th }` is plain.
+- A screen of another shape: `ui.insets` is the space of the system bars and the open keyboard. A page without a bar at its top keeps `insets.t` in a box around its `ui.scroll`; `insets.b` goes into the scroll, unless a `ui.nav_bar` below has it.
+- `ui.show(s.turn)` right after a widget scrolls the page to it whenever that number changes, such as for a button that leads to a section. `ui.focus(s.turn)` right after a field puts the cursor there, also in a dialog that just opened.
+- What does not fit side by side goes into `ui.wrap`. A page that can grow lies in `ui.scroll`. Hundreds of rows need `ui.list`, or `ui.feed` when they differ in height (chat, comments, posts): `ui.feed(s.posts.len(), flodd.Feed { }, style) { mut ui, i => .. }`.
 - `ui.key(id)` goes before each item of a changing list. `ui.label("..")` goes before each control without text, `ui.test_id("..")` where a test needs a fixed name.
 - Overlays (`ui.dialog`, `ui.sheet`, `ui.menu`, `ui.snackbar`) come after the screen in a `ui.stack` that fills the window. Call them on every build with `shown`. The last one lies on top and takes the taps there, so a `ui.snackbar` that a sheet should cover comes before it.
-- A message that goes away: `ui.snackbar(s.gone, "Deleted", 0.0, th) { mut ui => ui.snackbar_action("Undo", th, .Undo) }`, and `w.after(4000.0, .Hide)` in `on`.
+- A list that rows are added to and taken from: `ui.animated_list(ids, style) { mut ui, i => .. }` in place of a column with `ui.key`. One thing in place of another, such as a step or an answer after a spinner: `ui.cross_fade(id, style) { mut ui => .. }`.
+- A message that goes away: `ui.snackbar(s.gone, "Deleted", 0.0, th) { mut ui => ui.snackbar_action("Undo", th, .Undo) }`, and `let _ = w.after(4000.0, .Hide)` in `on`.
 - Many rows, or data to search in, belong in a database: `w.query`, `w.change` and `examples/notes`. A released step never changes; add one at the end.
 - A picture from the internet is one line: `ui.web_image(url, flodd.Style { w: .Fill, h: .Px(190.0), bg: th.line })`. Nothing in the state or `on` is needed.
 - Saved data arrives after the first frame. Save nothing before that, nor after data that could not be read: `examples/tasks/saved.blood`.
 - To feel more like the system, an app asks at the top of `view`: `ui.bounce(true)`, `ui.swipe_back(true)`, `th.with_accent(ui.system_accent())`,
   `if ui.has_mouse() { th = th.compact() }`. Only when the person wants it; the guide, "Native feel", has all of them.
+- An app in its own colour takes `flodd.Theme.from(flodd.Color.hex(0x0b6e4f), ui.is_dark())` in place of `Theme.light()` and `Theme.dark()`: all the colours follow and stay readable.
+- A map is `ui.map` with `ui.pin`, a soft shadow `ui.raised`: the guide, "Shadows and maps", and `examples/tour`.
+- A video is `ui.video`, a web page inside the app `ui.web_page`, a GIF `ui.moving_image`: the guide, "Videos, moving pictures and web pages". An answer in Markdown is `ui.markdown`, numbers are `ui.chart`.
+- An answer that arrives in pieces, as from an AI, is `w.stream` with `s.stream.hear`: the guide, "Network, timers and storage", and `examples/chat`. No key of a provider goes into an app.
+- Links from outside open the app with `"links": ["greenhouse://"]` in `flodd.json`, and `w.visit` answers their address: the guide, "Links that open the app".
+- Files, the clipboard, sounds, shortcuts of a keyboard, a web socket: the guide, "Files, sounds, shortcuts and lines to a server".
+- A token or password never goes into `w.save`: `w.keep_secret` and `w.secret`. Signing in with OAuth is `w.sign_in`, Touch ID or a fingerprint `w.confirm_person`, the microphone `w.record`: the guide, "Secrets, signing in and the microphone".
 - A text field shows what the state holds. Its closure makes the message, and `on` stores the text.
 
 ## Blood in short
@@ -144,6 +158,8 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
   and `let _ = try v.insert(i, x)` ignores it. `v[i]` outside of the list ends the app.
 - `std.text.lower(s)` compares without case. JSON comes from `@derive(std.Json)` with `std.json.encode(x)` and `try std.json.decode<T>(text)`.
 - A closure is `{ x => .. }` after the call. Several arms, fields and statements are separated by a new line or a comma, statements also by `;`.
+- `@derive(Copy)` works only without a `str` or `Vec` inside. An app stores its `Msg` with `.clone()` then, or as an id.
+- No function of yours can be named `copy` or `clone`, and there is no `guard`: `let .Some(v) = x else { return }` does that. A list of decimals names its type once: `[100.0f32, 340.0]`.
 - `match` covers every case, and its arms are expressions. Unused names start with `_`.
 - `blood guide std` lists the standard library, `blood show NAME` shows any source, `blood guide traps` common mistakes.
 
@@ -165,7 +181,7 @@ flodd use --save milk 'expect Milk'                  # saves everything since th
 - When a test fails after a change, repair the app. Change the test only if the app is meant to behave differently now.
 - Tap by name or by `#id`, not by `X,Y`, so that a test survives a new layout. `flodd test -h` has the rest, such as answers to requests.
 
-What the state does is a test in `app_tests.blood` beside the app, which needs no screen:
+What the state does is a test in `app_tests.blood` beside the app, which needs no screen. `flodd test` plays these too:
 
 ```blood
 namespace shop
@@ -179,7 +195,7 @@ test "an item is added once and survives a restart" {
 }
 ```
 
-`examples/tasks/app_tests.blood` shows how a test answers requests and storage and looks at the screen. `blood test shop` runs one app.
+`examples/tasks/app_tests.blood` shows how a test answers requests and storage and looks at the screen.
 
 ## Work on the framework
 

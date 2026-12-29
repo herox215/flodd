@@ -1,7 +1,7 @@
 // Draws Flodd on the GPU. One implementation is linked per platform: android.c with gl.c, or metal.m.
 //
 // Call everything on the thread that calls fl_*. A frame is
-//   bits = fl_frame(app, now, NULL, 0, NULL, 0);  if (bits & 1) flodd_gpu_draw(...);
+//   bits = fl_frame(app, now, NULL, 0, NULL, 0);  if (bits & 1) flodd_gpu_draw(..);
 // Draw once after open and after a resize too, because a new surface has no picture.
 #pragma once
 #include <stdbool.h>
@@ -13,13 +13,22 @@ extern "C" {
 
 typedef struct FloddGpu FloddGpu;
 
-// `layer` is an ANativeWindow * or a CAMetalLayer *. NULL when the GPU can't be used; the layer is
-// then untouched, so the host can fall back to pixels from the CPU.
+// `layer` is a CAMetalLayer *. NULL when the GPU can't be used, then the host falls back to pixels from the CPU.
 FloddGpu *flodd_gpu_open(void *layer);
 
-// Draws the last frame of `app` and presents it. The size is the surface's, in physical pixels.
+// Android has these two instead. The first needs no window and may run on a thread of its own, before anything else.
+// The second puts the renderer on an ANativeWindow *, or on none, which keeps all it knows for the next one.
+// False: close it. The window is then untouched.
+FloddGpu *flodd_gpu_prepare(void);
+bool flodd_gpu_window(FloddGpu *gpu, void *window);
+
+// Android only: a frame `width` wide around `box`, which is left, top, right and bottom in pixels, over every frame. No width: none.
+void flodd_gpu_ring(FloddGpu *gpu, const int32_t box[4], int32_t width);
+
+// Draws the last frame of `app` and presents it. The size is the surface's, in physical pixels. `part` is the damage of
+// fl_frame since the frame drawn before, for Android; NULL draws all, as Metal always does.
 // False: nothing was shown; close and open again, or fall back.
-bool flodd_gpu_draw(FloddGpu *gpu, uint64_t app, int32_t width, int32_t height);
+bool flodd_gpu_draw(FloddGpu *gpu, uint64_t app, int32_t width, int32_t height, const int32_t *part);
 
 // Metal in a development build only: the last frame of `app` as BGRA pixels, which the caller frees. NULL when that fails.
 uint8_t *flodd_gpu_pixels(FloddGpu *gpu, uint64_t app, int32_t width, int32_t height);

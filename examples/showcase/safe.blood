@@ -1,0 +1,61 @@
+/// Secrets, who the person is, and the microphone. The line at the top says what came of the last button.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep) enum SafeMsg { Keep, Kept, Read, Found, Forget, Prove, Proved, Enter, Entered, Named, Hear, Enough, Heard, Play, Played }
+
+@derive(flodd.Keep) struct Safe { take: u32 = 0, records: bool = false, sound: Vec<u8> = [] }
+
+/// A public server for trying out OAuth, which takes the users bob and alice with their names as passwords.
+priv const DOOR: str = "https://demo.duendesoftware.com/connect"
+
+fn on_safe(mut s: State, m: SafeMsg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Keep => { let _ = w.keep_secret("token", "Sesame 🙂", .Safe(.Kept)) }
+        .Kept => s.said = match move w.reply() { .Ok(_) => "Kept. Close the app and read it again", .Err(why) => told(why) }
+        .Read => { let _ = w.secret("token", .Safe(.Found)) }
+        .Found => s.said = match move w.reply() { .Ok(r) => "The secret is ${r.text()}", .Err(why) => told(why) }
+        .Forget => { w.forget_secret("token"); s.said = "Forgotten" }
+        .Prove => { let _ = w.confirm_person("Show that it is you", .Safe(.Proved)) }
+        .Proved => s.said = match move w.reply() { .Ok(_) => "It is you", .Err(why) => told(why) }
+        .Enter => {
+            let _ = w.sign_in(flodd.SignIn { url: "$DOOR/authorize?response_type=code&client_id=interactive.public&scope=openid%20profile&redirect_uri={back}&state={state}&code_challenge={challenge}&code_challenge_method=S256" }, .Safe(.Entered))
+        }
+        // The code is worth a token only together with the word that the phone kept.
+        .Entered => match move w.reply() {
+            .Ok(r) => {
+                let form = "grant_type=authorization_code&client_id=interactive.public&code=${flodd.url_part(r.param("code") ?? "")}&redirect_uri=${flodd.url_part(r.header("Back") ?? "")}&code_verifier=${r.header("Verifier") ?? ""}"
+                s.said = "Back, asking for the token"
+                let _ = w.fetch(flodd.Request {
+                    url: "$DOOR/token", method: "POST", body: std.bytes.of_str(form)
+                    headers: [flodd.Header { name: "Content-Type", value: "application/x-www-form-urlencoded" }]
+                }, .Safe(.Named))
+            }
+            .Err(why) => s.said = told(why)
+        }
+        .Named => s.said = match move w.reply() { .Ok(r) => if r.is_ok() { "Signed in, the token is here" } else { "The server says ${r.status}" }, .Err(why) => told(why) }
+        .Hear => { s.safe.take = w.record(60000.0, .Safe(.Heard)); s.safe.records = true; s.said = "Recording, say something" }
+        .Enough => w.finish_recording(s.safe.take)
+        .Heard => {
+            s.safe.records = false
+            match move w.reply() {
+                .Ok(r) => { s.said = "Heard ${r.body.len() / 1024} KB, now play it"; s.safe.sound = r.body.clone() }
+                .Err(why) => s.said = told(why)
+            }
+        }
+        .Play => if s.safe.sound.is_empty() { s.said = "Record something first" } else { let _ = w.play(flodd.Sound { bytes: s.safe.sound.clone() }, .Safe(.Played)); s.said = "Playing" }
+        .Played => s.said = match move w.reply() { .Ok(_) => "Played to the end", .Err(why) => told(why) }
+    }
+}
+
+fn safe(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    answers("Secrets and signing in", s.said, th, mut ui) { mut ui =>
+        part("Is it you?", "Finger, face or the code of the phone.", th, mut ui) { mut ui => buttons([("Confirm", .Safe(.Prove))], th, mut ui) }
+        part("A secret", "Encrypted by the keystore of the phone. It is still there after a restart.", th, mut ui) { mut ui =>
+            buttons([("Keep it", .Safe(.Keep)), ("Read it", .Safe(.Read)), ("Forget it", .Safe(.Forget))], th, mut ui)
+        }
+        part("Sign in", "Opens a public test page in the browser. Name bob, password bob. Do not use a real account.", th, mut ui) { mut ui => buttons([("Sign in", .Safe(.Enter))], th, mut ui) }
+        part("Microphone", "The recording stays in the app.", th, mut ui) { mut ui =>
+            buttons([if s.safe.records { ("Finish", .Safe(.Enough)) } else { ("Record", .Safe(.Hear)) }, ("Play it", .Safe(.Play))], th, mut ui)
+        }
+    }
+}

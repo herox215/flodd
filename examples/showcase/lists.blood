@@ -1,0 +1,78 @@
+/// Lists that a person works with: pull, swipe, sort, open, add and take away.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep) enum ListMsg { Refresh, Fresh, Remove(u64), Restore, Move(u64, u64), More, Tab(u64), Add, Drop(u64), Shuffle }
+
+@derive(flodd.Keep)
+struct Lists {
+    fresh: bool = false
+    times: u64 = 0
+    mails: [bool; 3] = [true, true, true]
+    order: Vec<u64> = [0, 1, 2, 3, 4]
+    more: bool = false
+    tab: u64 = 0
+    /// The rows that come and go, by their numbers.
+    rows: Vec<u64> = [1, 2, 3]
+    next: u64 = 4
+}
+
+priv const MAILS: [str; 3] = ["Invitation", "Invoice", "Holiday photos"]
+priv const GOODS: [str; 5] = ["Bread", "Milk", "Apples", "Coffee", "Noodles"]
+
+fn Lists.on(mut l: Lists, m: ListMsg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Refresh => { l.fresh = true; let _ = w.after(1200.0, .Lists(.Fresh)) }
+        .Fresh => { l.fresh = false; l.times += 1 }
+        .Remove(i) => { l.mails[i] = false; w.buzz(.Tick) }
+        .Restore => l.mails = [true, true, true]
+        .Move(from, to) => flodd.move_item(mut l.order, from, to)
+        .More => l.more = !l.more
+        .Tab(i) => l.tab = i
+        .Add => { let _ = (try l.rows.insert(0, l.next)).is_ok(); l.next += 1 }
+        .Drop(id) => l.rows.retain { x => x != id }
+        .Shuffle => if l.rows.len() > 1 { flodd.move_item(mut l.rows, 0, l.rows.len() - 1); flodd.move_item(mut l.rows, 0, l.rows.len() / 2) }
+    }
+}
+
+fn lists(l: Lists, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    full("Lists to work with", th, mut ui) { mut ui =>
+        ui.refresh(l.fresh, th, .Lists(.Refresh)) { mut ui =>
+            ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 14.0, pad: flodd.Insets { l: 16.0, t: 8.0, r: 16.0, b: 24.0 + ui.insets.b } }) { mut ui =>
+                ui.meaning(flodd.Meaning { role: .Status })
+                ui.text(if l.times == 0 { "Pull the page down to load again." } else { "Loaded again: ${l.times}" }, th.note())
+                part("Swipe a row to the left", "", th, mut ui) { mut ui =>
+                    for i in 0..3u64 {
+                        if !l.mails[i] { continue }
+                        ui.key(i)
+                        ui.swipe_row({ mut ui => ui.tile(flodd.Tile { title: MAILS[i].clone(), detail: "Swipe me", icon: .Some(flodd.icons.MAIL) }, th, .Nothing) { mut _ui => () } }) { mut ui =>
+                            ui.button("Delete", th, .Lists(.Remove(i)))
+                        }
+                    }
+                    ui.text_button("Bring them back", th, .Lists(.Restore))
+                }
+                part("Rows that come and go", "Tap quickly several times.", th, mut ui) { mut ui =>
+                    buttons([("Add", .Lists(.Add)), ("Shuffle", .Lists(.Shuffle))], th, mut ui)
+                    ui.animated_list(l.rows, flodd.Style { w: .Fill, gap: 8.0 }) { mut ui, i =>
+                        ui.row(flodd.Style { w: .Fill, h: .Least(52.0), cross: .Center, radius: 14.0, bg: th.page, pad: flodd.Insets { l: 16.0, r: 4.0 } }) { mut ui =>
+                            ui.text_box("Row ${l.rows[i]}", th.body(), flodd.Style { grow: 1.0 })
+                            ui.label("Take row ${l.rows[i]} away")
+                            ui.icon_button(flodd.icons.CLOSE, th.muted, .Lists(.Drop(l.rows[i])))
+                        }
+                    }
+                }
+                part("Sort by hand", "Pull at the handle.", th, mut ui) { mut ui =>
+                    ui.reorder(5, 52.0, th, { i => l.order[i] }, { i => "Move ${GOODS[l.order[i]]}" }, { from, to => Msg.Lists(.Move(from, to)) }) { mut ui, i =>
+                        ui.text_box(GOODS[l.order[i]], th.body(), flodd.Style { grow: 1.0, pad: flodd.Insets.xy(12.0, 0.0) })
+                    }
+                }
+                part("Open and close", "", th, mut ui) { mut ui =>
+                    ui.tabs(["Files", "People", "More"], l.tab, th) { i => Msg.Lists(.Tab(i)) }
+                    ui.text(["Three files", "Two people", "Nothing more"][l.tab], th.body())
+                    ui.expander("More details", l.more, th, .Lists(.More)) { mut ui =>
+                        ui.text_box("These lines are only there while they are open.", th.note(), flodd.Style { pad: flodd.Insets.xy(12.0, 4.0) })
+                    }
+                }
+            }
+        }
+    }
+}

@@ -33,7 +33,7 @@ priv fn at(bytes: Vec<u8>, place: u64) -> u32 {
 
 test "an agent touches, types and copies in a running app, and the host's own reader hears of it all the same" {
     provide { std.sys.Host } {
-        let h = Host.open<str, str>("", 200.0, 100.0, 2.0, std.sys.Fs.read("assets/WorkSans-Regular.ttf")?, std.sys.Fs.read("assets/WorkSans-Bold.ttf")?)?
+        let h = Host.open<str, str>("", 200.0, 100.0, 2.0, std.sys.Fs.read("assets/WorkSans.fonts")?)?
         draw(mut h)
         assert h.drive(asks(TOUCH, 0, 5.0, 5.0, ""), 0.0, form, write) & USED != 0
         draw(mut h)

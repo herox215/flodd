@@ -66,7 +66,7 @@ fn Web.has(w: Web, key: u64) -> bool {
 }
 
 /// Whether the last painting showed `n`. A picture without a size, and a box that has none because of it, count where they would start.
-priv fn Tree.reached(t: Tree, n: u32, window: Size) -> bool {
+fn Tree.reached(t: Tree, n: u32, window: Size, inside: u64) -> bool {
     let at = n
     // The painter does not go into a box without a size.
     while t.nodes[at.to_u64()].repaint && t.nodes[at.to_u64()].parent != NIL { at = t.nodes[at.to_u64()].parent }
@@ -76,12 +76,14 @@ priv fn Tree.reached(t: Tree, n: u32, window: Size) -> bool {
     } else if at != n || t.nodes[at.to_u64()].painted.is_empty() { return false }
     // What lies in something that is not painted any more was perhaps seen before.
     at = n
+    let found = inside == 0
     while at != NIL {
         let above = t.nodes[at.to_u64()]
         if above.layer.hidden || (above.painted.is_empty() && !above.drawn.is_empty()) { return false }
+        if above.id == inside { found = true }
         at = above.parent
     }
-    true
+    found
 }
 
 /// Orders the pictures on the screen that are not here, as many as may load at the same time.
@@ -94,7 +96,7 @@ fn App.load_pictures<S, Msg>(mut app: App<S, Msg>) {
         // A place that shows a picture of the app now still has the address from before.
         if key_of(app.ui.tree.nodes[i].text) != key { continue }
         shown.push(key)
-        if app.ui.tree.sizes.get(key) is .None && app.ui.tree.reached(i.to_u32(), app.ui.window) { next.push(i.to_u32()) }
+        if app.ui.tree.sizes.get(key) is .None && app.ui.tree.reached(i.to_u32(), app.ui.window, 0) { next.push(i.to_u32()) }
     }
     app.ui.tree.web.all.retain { f => f.state is .Under(_) | .Here || shown.contains(f.key) }
     let running: u64 = 0
@@ -113,7 +115,7 @@ fn App.load_pictures<S, Msg>(mut app: App<S, Msg>) {
 }
 
 priv fn App.load_picture<S, Msg>(mut app: App<S, Msg>, at: u64) {
-    let id = app.work.order(Order { job: .Fetch, ms: 30000, name: app.ui.tree.web.all[at].url.clone(), head: "GET" })
+    let id = app.work.order(device_fetch(30000, app.ui.tree.web.all[at].url.clone(), "GET", []))
     app.ui.tree.web.all[at].state = .Under(id)
 }
 
@@ -153,7 +155,7 @@ priv fn App.keep_picture<S, Msg>(mut app: App<S, Msg>, at: u64, move got: Result
     let rest = FIRST_REST
     for _ in 0..std.num.min(app.ui.tree.web.all[at].tries, 5) { rest *= 2.0 }
     app.ui.tree.web.all[at].tries += 1
-    app.ui.tree.web.all[at].state = .Rests(app.work.order(Order { job: .Timer, ms: whole_ms(std.f64.min(rest, LONGEST_REST)) }))
+    app.ui.tree.web.all[at].state = .Rests(app.work.order(device_timer(whole_ms(std.f64.min(rest, LONGEST_REST)))))
 }
 
 /// Drops the oldest files that nothing shows while there are too many bytes.

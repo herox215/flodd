@@ -11,6 +11,14 @@ priv const TYPE: u32 = 3
 /// A short touch at the place of the first two numbers.
 priv const TOUCH: u32 = 4
 
+/// These only ask, and [[Host.drive]] answers the question itself, for [[Host.seen]].
+priv const ASK_STATE: u32 = 6
+priv const ASK_BOXES: u32 = 7
+priv const ASK_STATS: u32 = 8
+pub const STATE: u32 = 0x80000006
+pub const BOXES: u32 = 0x80000007
+pub const STATS: u32 = 0x80000008
+
 /// Carries out a request. The answer belongs into [[Host.seen]]: the bits of the event, or `USED`.
 pub fn Host.drive<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, ask: [u8], now: f64, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts = flodd.Parts { }) -> u32 {
     if ask.len() < 24 { return 0 }
@@ -22,6 +30,9 @@ pub fn Host.drive<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, ask:
         ACTION => host.act(n[1].to_u64() | n[2].to_u64() << 32, a.to_u32(), b, view, on, parts)
         TOUCH => host.event(DOWN, 0, a, b, 0.0, now, view, on, parts) | host.event(UP, 0, a, b, 0.0, now, view, on, parts)
         TYPE => if host.app.event(.Text(flodd.text_from(ask[24..ask.len()])), view, on, parts) { USED } else { 0 }
+        ASK_STATE => STATE
+        ASK_BOXES => BOXES
+        ASK_STATS => STATS
         _ => USED
     }
 }
@@ -29,7 +40,15 @@ pub fn Host.drive<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, ask:
 /// The screen after a frame: 9 numbers, the list of [[Host.semantics]] and the texts. The numbers are what [[Host.drive]] answered,
 /// 1 while something moves, the size of the window as two `f32`, how often a key was given twice, how many entries the list has, and
 /// the bytes of its text, of what is larger than its box, and of what the app copied. The system does not get that, once the answer fits in `room`.
-pub fn Host.seen<S, Msg>(mut host: Host<S, Msg>, bits: u32, room: u64, parts: flodd.Parts = flodd.Parts { }) -> Vec<u8> {
+///
+/// For `STATE`, `BOXES` and `STATS` it is what `inspect.blood` says instead.
+pub fn Host.seen<S: flodd.Keep, Msg>(mut host: Host<S, Msg>, bits: u32, room: u64, parts: flodd.Parts = flodd.Parts { }) -> Vec<u8> {
+    match bits {
+        STATE => return host.app.state_bytes()
+        BOXES => return std.bytes.of_str(host.app.inspect())
+        STATS => return host.app.stats_bytes()
+        _ => ()
+    }
     let list = flodd.Semantics { }
     host.app.semantics(mut list, parts)
     let words: Vec<u32> = []
