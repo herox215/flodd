@@ -10,6 +10,8 @@ pub struct Shape { w: u32 = 0, h: u32 = 0, dx: i32 = 0, dy: i32 = 0 }
 pub struct Rasterizer {
     priv edges: Vec<flodd.Edge> = []
     priv sums: Vec<f32> = []
+    /// The tiles that an edge goes through, row by row.
+    priv touched: Vec<bool> = []
 }
 
 pub fn Rasterizer.new() -> Rasterizer { Rasterizer { } }
@@ -65,8 +67,9 @@ pub fn Rasterizer.cutout(mut r: Rasterizer, path: str, unit_w: f32, unit_h: f32,
     r.accumulate_all(1.0, 0.0)
 }
 
-priv fn Rasterizer.accumulate_all(mut r: Rasterizer, size: f32, shift: f32) -> Shape {
-    if r.edges.is_empty() { return Shape { } }
+/// The pixels that the outline touches, with one more to the right and below.
+@inline
+priv fn Rasterizer.bounds(r: Rasterizer, size: f32, shift: f32) -> Shape {
     let lo_x: f32 = flodd.UNBOUNDED
     let lo_y: f32 = flodd.UNBOUNDED
     let hi_x: f32 = -flodd.UNBOUNDED
@@ -77,15 +80,86 @@ priv fn Rasterizer.accumulate_all(mut r: Rasterizer, size: f32, shift: f32) -> S
     }
     let left = std.f32.floor(lo_x * size + shift)
     let top = std.f32.floor(lo_y * size)
-    let w = (std.f32.ceil(hi_x * size + shift) - left).to_u64() + 1
-    let h = (std.f32.ceil(hi_y * size) - top).to_u64() + 1
-    let stride = w + 2
+    Shape { w: (std.f32.ceil(hi_x * size + shift) - left).to_u32() + 1, h: (std.f32.ceil(hi_y * size) - top).to_u32() + 1, dx: left.to_i32(), dy: top.to_i32() }
+}
+
+priv fn Rasterizer.accumulate_all(mut r: Rasterizer, size: f32, shift: f32) -> Shape {
+    if r.edges.is_empty() { return Shape { } }
+    let s = r.bounds(size, shift)
+    let (left, top, h) = (s.dx.to_f32(), s.dy.to_f32(), s.h.to_u64())
+    let stride = s.w.to_u64() + 2
     r.sums = Vec.filled(stride * h, 0.0)
     for e in r.edges {
         accumulate(mut r.sums, stride, h, e.x0 * size + shift - left, e.y0 * size - top, e.x1 * size + shift - left, e.y1 * size - top)
     }
-    Shape { w: w.to_u32(), h: h.to_u32(), dx: left.to_i32(), dy: top.to_i32() }
+    s
 }
+
+/// The size of the tiles in which a drawing goes into an atlas. A thin line across the page touches few of them.
+pub const TILE_W: u64 = 32
+pub const TILE_H: u64 = 16
+
+/// Prepares an icon as [[Rasterizer.icon]] does, for [[Rasterizer.tile]]. It costs as much as the outline is long, not as much as the
+/// icon is large.
+pub fn Rasterizer.tiles(mut r: Rasterizer, path: str, unit: f32, size: f32) -> Shape {
+    r.edges.clear()
+    flodd.icon_outline(path, unit, std.num.clamp((size / 8.0).to_u32(), 4, 24), false, mut r.edges)
+    if r.edges.is_empty() { return Shape { } }
+    let s = r.bounds(size, 0.0)
+    let stride = s.w.to_u64() + 2
+    let across = stride / TILE_W + 1
+    r.touched.clear()
+    for _ in 0..across * (s.h.to_u64() / TILE_H + 1) { r.touched.push(false) }
+    let (left, top) = (s.dx.to_f32(), s.dy.to_f32())
+    for e in mut r.edges {
+        e.x0 = e.x0 * size - left; e.x1 = e.x1 * size - left
+        e.y0 = e.y0 * size - top; e.y1 = e.y1 * size - top
+        // An edge adds to its own pixels and the one after them.
+        let (x0, x1) = (std.f32.min(e.x0, e.x1).to_u64() / TILE_W, (std.f32.max(e.x0, e.x1).to_u64() + 2) / TILE_W)
+        for y in std.f32.min(e.y0, e.y1).to_u64() / TILE_H..std.f32.max(e.y0, e.y1).to_u64() / TILE_H + 1 { for x in x0..x1 + 1 { r.touched[y * across + x] = true } }
+    }
+    // Only what is touched is ever read.
+    while r.sums.len() < stride * s.h.to_u64() { r.sums.push(0.0) }
+    for i in 0..r.touched.len() {
+        if !r.touched[i] { continue }
+        let x = i % across * TILE_W
+        for y in i / across * TILE_H..std.num.min((i / across + 1) * TILE_H, s.h.to_u64()) { std.slice.fill(mut r.sums[y * stride + x..y * stride + std.num.min(x + TILE_W, stride)], 0.0) }
+    }
+    for e in r.edges { accumulate(mut r.sums, stride, s.h.to_u64(), e.x0, e.y0, e.x1, e.y1) }
+    s
+}
+
+/// Whether anything shows in the tile `x`, `y` of the icon that `s` prepared. `before` is how much each of its rows is covered where the tile
+/// begins; call it from the left to the right with `before` as [[Rasterizer.tile]] left it, and with zeros for the first tile.
+pub fn Rasterizer.shows(r: Rasterizer, s: Shape, x: u64, y: u64, before: [f32; 16]) -> bool {
+    if r.touched[y * ((s.w.to_u64() + 2) / TILE_W + 1) + x] { return true }
+    for v in before { if v.abs() > 0.002 { return true } }
+    false
+}
+
+/// Stores the pixels of a tile, top left at `at`, rows `pitch` apart.
+pub fn Rasterizer.tile(r: Rasterizer, s: Shape, x: u64, y: u64, mut before: [f32; 16], mut out: [u8], at: u64, pitch: u64) {
+    let stride = s.w.to_u64() + 2
+    let wide = std.num.min(TILE_W, s.w.to_u64() - x * TILE_W)
+    let touched = r.touched[y * (stride / TILE_W + 1) + x]
+    for i in 0..std.num.min(TILE_H, s.h.to_u64() - y * TILE_H) {
+        let sum = before[i]
+        let ink = share(sum)
+        let from = (y * TILE_H + i) * stride + x * TILE_W
+        let to = at + i * pitch
+        if !touched { for k in 0..wide { out[to + k] = ink }; continue }
+        let sums = r.sums[from..from + wide]
+        for k in 0..wide {
+            // Most pixels are as the one before.
+            if sums[k] != 0.0 { sum += sums[k]; ink = share(sum) }
+            out[to + k] = ink
+        }
+        before[i] = sum
+    }
+}
+
+@inline
+priv fn share(sum: f32) -> u8 { (std.f32.min(sum.abs(), 1.0) * 255.0 + 0.5).to_u8() }
 
 /// Stores the pixels of the glyph that `shape` prepared, top left at `at`, rows `pitch` apart.
 pub fn Rasterizer.write(r: Rasterizer, s: Shape, mut out: [u8], at: u64, pitch: u64) {
@@ -97,7 +171,7 @@ pub fn Rasterizer.write(r: Rasterizer, s: Shape, mut out: [u8], at: u64, pitch: 
         let to = at + y * pitch
         for x in 0..w {
             // Most pixels are as the one before.
-            if row[x] != 0.0 { sum += row[x]; ink = (std.f32.min(sum.abs(), 1.0) * 255.0 + 0.5).to_u8() }
+            if row[x] != 0.0 { sum += row[x]; ink = share(sum) }
             out[to + x] = ink
         }
     }

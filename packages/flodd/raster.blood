@@ -113,6 +113,11 @@ fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, mut p
                 if v.is_empty() { continue }
                 let .Some(p) = list.pictures.all.get(key) else { continue }
                 let .Some(place) = c.shelf.place(p, key, b, stretch) else { continue }
+                if parts.turn && c.paper == flodd.KEEP {
+                    let i = c.scaled(place, b, stretch)
+                    flodd.sample.draw(c, mut px, c.stills[i], b, v, b.fit_radius(radius * c.scale), alpha, true)
+                    continue
+                }
                 flodd.sample.draw(c, mut px, c.shelf.places[place], b, v, b.fit_radius(radius * c.scale), alpha, stretch)
             }
         }
@@ -145,6 +150,22 @@ fn Canvas.still(mut c: Canvas, key: u64, stamp: u64, w: u32, h: u32) -> (u64, bo
     let next = flodd.shelf.Shown { key, stamp, level: 0, w, h, used: c.shelf.frame, state: .Here }
     if at == c.stills.len() { c.stills.push(move next) } else { c.stills[at] = move next }
     (at, true)
+}
+
+/// A picture of the shelf in the size of `b`, for a leaf, which is drawn anew when anything on it changes. Answers its place in `stills`.
+priv fn Canvas.scaled(mut c: Canvas, place: u64, b: flodd.Box2, stretch: bool) -> u64 {
+    let (w, h) = ((b.x1 - b.x0).to_u32(), (b.y1 - b.y0).to_u32())
+    let shown = c.shelf.places[place]
+    let key = flodd.coverage.icon_key(shown.key ^ (w.to_u64() << 32 | h.to_u64()), if stretch { 1.0 } else { 0.0 }) >> 2
+    let (i, due) = c.still(key, shown.stamp << 5 | shown.level.to_u64(), w, h)
+    if due {
+        let to = Canvas { w, h, scale: 1.0 }
+        let own: Vec<u32> = Vec.filled(to.pixels(), 0)
+        let all = flodd.Box2 { x0: 0, y0: 0, x1: w.to_i32(), y1: h.to_i32() }
+        flodd.sample.draw(to, mut own, c.shelf.places[place], all, all, 0.0, 255, stretch)
+        c.stills[i].px = move own
+    }
+    i
 }
 
 /// How many pixels the buffer needs.

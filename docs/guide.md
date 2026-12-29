@@ -955,7 +955,7 @@ answer has no `ANIMATING` bit. `packages/flodd/embed.blood` documents event kind
 | `fl_answer(handle, id, code, head, body)` | The result of an order, on the thread that drives the app |
 | `fl_picture(handle, name, bytes)` | Stores an encoded picture for `ui.image` |
 | `fl_file(handle, id, bytes)`, `fl_pixels(handle, id, pixels)` | For a `DECODE` order: the file, and its pixels, made by the platform or by `fl_decode` of `packages/decoder` |
-| `fl_loaded(handle, id)` | Instead of `fl_pixels`, from a host that put the pixels into a texture itself: answers the texture's number in `fl_steps` plus 1, or 0 when nobody needs it |
+| `fl_loaded(handle, id)` | Instead of `fl_pixels`, from a host that put the pixels into a texture itself, unless the third number of the order is 1: answers the texture's number in `fl_steps` plus 1, or 0 when nobody needs it |
 | `fl_steps(handle, steps)`, `fl_load(handle, texture, pixels)` | After `fl_boxes`: which picture textures to free, fill and bind |
 
 An input method works on a copy of the field that the host keeps (`Editable` on Android, a hidden `<textarea>` on the

@@ -108,7 +108,7 @@ static bool pictures(uint64_t app, FloddGl *gl) {
     bool any = false;
     for (uint64_t n; (n = fl_work(app, order, sizeof order)); ) {
         need(n <= sizeof order, "short order");
-        uint32_t w[8];
+        uint32_t w[9];
         memcpy(w, order, sizeof w);
         if (w[0] != DECODE) continue;
         Picture d = {.level = w[2], .len = fl_file(app, w[1], order, 0), .count = (size_t)w[6] * w[7]};
@@ -117,11 +117,12 @@ static bool pictures(uint64_t app, FloddGl *gl) {
         fl_file(app, w[1], d.file, d.len);
         pthread_t thread;
         need(!pthread_create(&thread, NULL, decode, &d) && !pthread_join(thread, NULL), "thread");
-        if (gl) need(d.ok && flodd_gl_load(gl, w[1], d.px, w[6], w[7], free, d.px), "a texture");
+        bool chip = gl && !w[8];
+        if (chip) need(d.ok && flodd_gl_load(gl, w[1], d.px, w[6], w[7], free, d.px), "a texture");
         else need(d.ok && fl_pixels(app, w[1], d.px, d.count), "a picture");
         any = true;
         free(d.file);
-        if (!gl) free(d.px);
+        if (!chip) free(d.px);
         while (gl && flodd_gl_loads(gl, app)) sched_yield();
     }
     return any;

@@ -159,3 +159,32 @@ test "a picture beside a space keeps a place of its own" {
         assert b.pictures.can_ask() && b.steps(mut steps) == 16
     }
 }
+
+/// A clock far below the window, beside a layer of its own.
+priv fn deep_page(s: Demo, mut ui: Ui<Say>) {
+    ui.scroll(Style { w: .Fill, h: .Fill, bg: Color.hex(0xffffff) }) { mut ui =>
+        ui.clip(.Oval, Style { w: .Px(20.0), h: .Px(20.0), bg: Color { } }) { mut ui => ui.box(Style { w: .Px(5.0), h: .Px(5.0) }) }
+        ui.box(Style { w: .Fill, h: .Px(500.0) })
+        ui.column(Style { w: .Fill, h: .Px(50.0) }) { mut ui => ui.box(Style { w: .Px(ui.seconds(s.on)), h: .Fill, bg: Color { } }) }
+    }
+}
+
+test "a clock out of sight keeps no frames coming, and goes on once it is near" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { on: true }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, deep_page, demo_on)
+        let _ = app.frame(16.0, deep_page, demo_on)
+        assert !app.frame(32.0, deep_page, demo_on).animating
+        let _ = app.event(.Wheel { x: 50.0, y: 50.0, dy: 460.0 }, deep_page, demo_on)
+        assert app.frame(5000.0, deep_page, demo_on).animating
+        let f = app.frame(5016.0, deep_page, demo_on)
+        assert f.animating && f.changed
+        let wide: f32 = 0.0
+        for c in app.list.cmds { if c is .Fill { rect, .. } && rect.h == 50.0 { wide = rect.w } }
+        assert wide > 4.9 && wide < 5.1
+        let _ = app.event(.Wheel { x: 50.0, y: 50.0, dy: -460.0 }, deep_page, demo_on)
+        let _ = app.frame(5032.0, deep_page, demo_on)
+        let _ = app.frame(5048.0, deep_page, demo_on)
+        assert !app.frame(5064.0, deep_page, demo_on).animating
+    }
+}

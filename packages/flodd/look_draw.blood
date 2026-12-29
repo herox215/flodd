@@ -78,7 +78,7 @@ fn lay_look(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: Display
 }
 
 /// Lays premultiplied colours over a row.
-priv fn lay_inks(inks: [u32], mut px: [u32]) {
+fn lay_inks(inks: [u32], mut px: [u32]) {
     let i: u64 = 0
     while i + 4 <= px.len() {
         let ink = std.simd.u32x4.load_slice(inks, i)

@@ -45,6 +45,12 @@ pub fn draw(on: flodd.raster.Canvas, mut px: [u32], p: flodd.shelf.Shown, b: flo
         let corner = y < b.y0 + round || y >= b.y1 - round
         let row = on.index(0, y)
         let edge = flodd.raster.Row.of(b, radius, y)
+        // In its own size it only has to be laid down.
+        if across.step == ONE && columns[0].2 == 0 && fy == 0 && alpha == 255 && !corner {
+            let (from, to, wide) = (y0 * w + columns[0].0, row + v.x0.to_u64(), columns.len())
+            flodd.lay_inks(src[from..from + wide], mut px[to..to + wide])
+            continue
+        }
         for x in v.x0..v.x1 {
             let (x0, x1, fx) = columns[(x - v.x0).to_u64()]
             let c = src[y0 * w + x0]

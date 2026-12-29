@@ -86,6 +86,9 @@ pub struct Batch {
     /// Its places are the numbers of the textures.
     pictures: flodd.shelf.Shelf = flodd.shelf.Shelf.new()
     priv runs: Vec<Run> = []
+    /// Large icons lie in the atlas in tiles, and `drawn` says which of them belong to one.
+    priv tiles: Vec<Slot> = []
+    priv drawn: flodd.Table<(u64, u64)> = flodd.Table.new()
 }
 
 pub fn Batch.new() -> Batch { Batch { } }
@@ -161,6 +164,7 @@ pub fn Batch.load(mut b: Batch, texture: u64, mut out: [u32]) -> bool {
 priv fn Batch.forget(mut b: Batch) {
     b.glyphs = flodd.Table.new()
     b.x = 0; b.y = 0; b.shelf = 0
+    if !b.tiles.is_empty() { b.tiles.clear(); b.drawn = flodd.Table.new() }
     b.from = 0; b.to = 0
     b.full = false
 }
@@ -198,6 +202,14 @@ priv fn Batch.pass(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, vi
                 let side = std.f32.ceil(size * scale).to_i32()
                 let box = flodd.Box2 { x0: left, y0: top, x1: left + side, y1: top + side }
                 if box.cut(clip).is_empty() { continue }
+                if parts.drawing && side > 160 {
+                    let (from, to) = b.drawn_tiles(list.text[at..at + len], unit, key, size * scale, mut atlas)
+                    if b.full { return }
+                    for i in from..to {
+                        if fade.is_none() { b.push_slot(mut boxes, b.tiles[i], left, top, clip, color) } else { b.push_fade(mut boxes, b.tiles[i], left, top, clip, color, fade.scaled(scale)) }
+                    }
+                    continue
+                }
                 let s = b.icon_slot(list.text[at..at + len], unit, key, size * scale, mut atlas)
                 if b.full { return }
                 if !parts.drawing || fade.is_none() { b.push_slot(mut boxes, s, left, top, clip, color); continue }
@@ -361,6 +373,32 @@ priv fn Batch.icon_slot(mut b: Batch, path: str, unit: f32, icon: u64, size: f32
     b.keep(key, shape, mut atlas)
 }
 
+/// The same for a large one, whose tiles without ink are left out. Answers where its tiles are.
+priv fn Batch.drawn_tiles(mut b: Batch, path: str, unit: f32, icon: u64, size: f32, mut atlas: [u8]) -> (u64, u64) {
+    let key = flodd.coverage.icon_key(icon, size)
+    if b.drawn.get(key) is .Some(t) { return t.to_owned() }
+    let all = b.pen.tiles(path, unit, size)
+    let (wide, high, side) = (flodd.coverage.TILE_W, flodd.coverage.TILE_H, b.side.to_u64())
+    let first = b.tiles.len()
+    for y in 0..(all.h.to_u64() + high - 1) / high {
+        let before: [f32; 16] = [0.0; 16]
+        for x in 0..(all.w.to_u64() + wide - 1) / wide {
+            if !b.pen.shows(all, x, y, before) { continue }
+            let s = b.room(flodd.coverage.Shape {
+                w: std.num.min(wide, all.w.to_u64() - x * wide).to_u32()
+                h: std.num.min(high, all.h.to_u64() - y * high).to_u32()
+                dx: all.dx + (x * wide).to_i32()
+                dy: all.dy + (y * high).to_i32()
+            })
+            if b.full { return (0, 0) }
+            b.pen.tile(all, x, y, mut before, mut atlas, s.v.to_u64() * side + s.u.to_u64(), side)
+            b.tiles.push(s)
+        }
+    }
+    b.drawn.put(key, (first, b.tiles.len()))
+    (first, b.tiles.len())
+}
+
 /// The place of a word that the system drew, copied there on first use.
 priv fn Batch.word_slot(mut b: Batch, p: flodd.Piece, word: u64, mut atlas: [u8]) -> Slot {
     let key = word | (1u64 << 63)
@@ -385,13 +423,19 @@ priv fn Batch.keep(mut b: Batch, key: u64, shape: flodd.coverage.Shape, mut atla
 }
 
 /// Finds a place for a shape. Sets `full` when there is none.
+@inline
 priv fn Batch.reserve(mut b: Batch, key: u64, shape: flodd.coverage.Shape) -> Slot {
+    let s = b.room(shape)
+    if !b.full { b.glyphs.put(key, s) }
+    s
+}
+
+priv fn Batch.room(mut b: Batch, shape: flodd.coverage.Shape) -> Slot {
     if shape.w > b.side - b.x { b.y += b.shelf; b.x = 0; b.shelf = 0 }
     let s = Slot { u: b.x, v: b.y, shape }
     if shape.w > b.side || shape.h > b.side - b.y { b.full = true; return s }
     b.x += shape.w
     b.shelf = std.num.max(b.shelf, shape.h)
     b.to = std.num.max(b.to, b.y + b.shelf)
-    b.glyphs.put(key, s)
     s
 }

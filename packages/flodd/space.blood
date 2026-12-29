@@ -193,12 +193,14 @@ priv fn add_shape(mut to: Vec<Shape>, inside: Pose3, mesh: u64, s: Solid) {
 }
 
 /// Seconds since the box around it was built first, for things that move on their own. While `runs` is false it holds the time, for a
-/// pause; else it asks for the next picture all the time, so leave it out while nothing has to move. It stays at 0 for someone who wants
+/// pause; else it asks for the next picture all the time while that box is near the window, so leave it out while nothing has to move, and
+/// call it in a box of its own, not in that of the whole page. It stays at 0 for someone who wants
 /// no movement, and outside of any container, as with [[Ui.animate]].
 pub fn Ui.seconds<Msg>(mut ui: Ui<Msg>, runs: bool) -> f32 {
     if ui.parent == NIL || ui.around.still { return 0.0 }
-    if runs { ui.animating = true }
     let i = ui.parent.to_u64()
+    // Out of sight it need not keep the page moving. Its time goes on.
+    if runs { if ui.tree.far_away(ui.parent, ui.window) { ui.naps.push(ui.parent) } else { ui.animating = true } }
     let at: u64 = 0
     while at < ui.tree.nodes[i].anims.len() && ui.tree.nodes[i].anims[at].key != CLOCK { at += 1 }
     if at == ui.tree.nodes[i].anims.len() { ui.tree.nodes[i].anims.push(Anim { key: CLOCK, from: 0.0, target: 0.0, start: NEXT_FRAME, ms: 0.0 }) }
@@ -213,6 +215,24 @@ pub fn Ui.seconds<Msg>(mut ui: Ui<Msg>, runs: bool) -> f32 {
 }
 
 const CLOCK: u64 = 0x5ec5
+
+/// Whether a node that has its place already lies well outside of the window.
+@inline(never)
+priv fn Tree.far_away(t: Tree, n: u32, window: Size) -> bool {
+    // What is turned or zoomed may be seen elsewhere.
+    if t.nodes[n.to_u64()].size.h <= 0.0 { return false }
+    let up = n
+    while up != NIL && !t.warps.is_empty() {
+        if t.warp_of(up) < t.warps.len() { return false }
+        up = t.nodes[up.to_u64()].parent
+    }
+    let size = t.nodes[n.to_u64()].size
+    let (x, y) = t.origin(n)
+    x > window.w + 64.0 || y > window.h + 64.0 || x + size.w < -64.0 || y + size.h < -64.0
+}
+
+/// Wakes the clocks when one of those that slept came near.
+fn Ui.wake<Msg>(mut ui: Ui<Msg>) { for n in ui.naps { if !ui.tree.far_away(n, ui.window) { ui.animating = true } } }
 
 /// Its name tells the build that the host needs code for this.
 @inline(never)

@@ -166,6 +166,7 @@ pub fn App.frame<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, now: f6
     let work = app.stale || app.repaint || flinging
     app.settle(view, on, parts)
     app.ui.in_frame = false
+    if !app.ui.naps.is_empty() { if parts.drawing || parts.space || parts.lottie || parts.effects { app.ui.wake() } else { app.ui.animating = true } }
     if !app.ui.tree.wanted.is_empty() { return Frame { waits: true } }
     if parts.texts { app.show_caret() }
     let damage = Rect { }
@@ -230,6 +231,7 @@ fn App.settle<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, view: (S, 
         app.repaint = true
         app.ui.epoch = if app.ui.epoch == std.u32.MAX { 1 } else { app.ui.epoch + 1 }
         app.ui.animating = false
+        app.ui.naps.clear()
         app.ui.sliding = false
         app.ui.parent = NIL
         app.ui.cursor = NIL

@@ -36,7 +36,8 @@ uint8_t *flodd_gpu_pixels(FloddGpu *gpu, uint64_t app, int32_t width, int32_t he
 // Android only: when the next drawn frame shall be on the screen, in nanoseconds of System.nanoTime.
 void flodd_gpu_show_at(FloddGpu *gpu, int64_t nanos);
 
-// Android only: the answer to a DECODE order goes to the GPU on another thread, and not through fl_pixels.
+// Android only: the answer to a DECODE order goes to the GPU on another thread, and not through fl_pixels. Not for one
+// whose third number says that the core needs the pixels itself.
 // `release` frees the pixels, on the thread that calls this. False: use fl_pixels, they are still the caller's.
 bool flodd_gpu_load(FloddGpu *gpu, uint32_t order, const uint32_t *pixels, uint32_t w, uint32_t h, void (*release)(void *owner), void *owner);
 

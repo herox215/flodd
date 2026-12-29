@@ -1,6 +1,6 @@
 /// Pictures on the host's side. A frame shows what is decoded and orders the rest with `DECODE`:
-/// the milliseconds hold the number of halvings, the body the width and height to expect, each as
-/// a `u32`. The host then
+/// the milliseconds hold the number of halvings, the body the width and height to expect and whether the core needs the pixels itself,
+/// each as a `u32`. The host then
 ///
 /// 1. copies the file with [[Host.picture_file]],
 /// 2. decodes it on another thread or in another module with [[flodd.decode_into]],
@@ -10,20 +10,22 @@
 /// Every `DECODE` order needs its answer, because only a few are given at a time.
 ///
 /// A host that draws on the GPU can put the pixels into a texture itself, on a thread of its own. Then
-/// [[Host.picture_loaded]] takes the place of step 3, and nothing copies them on the thread of the app.
+/// [[Host.picture_loaded]] takes the place of step 3, and nothing copies them on the thread of the app. It can't when the core needs the
+/// pixels itself, as for a picture inside `ui.clip` or `ui.turn`.
 namespace flodd.embed
 
-priv const DECODE_ORDER: u64 = ORDER_HEAD + 8
+priv const DECODE_ORDER: u64 = ORDER_HEAD + 12
 
 fn Host.decode_order<S, Msg>(mut host: Host<S, Msg>, mut out: [u8]) -> u64 {
     if out.len() < DECODE_ORDER { return if host.wants_pixels() { DECODE_ORDER } else { 0 } }
     let id = if host.decodes == std.u32.MAX { 1 } else { host.decodes + 1 }
+    let own: u32 = 1
     let (level, w, h) = if host.canvas.shelf.ask(id) is .Some(i) { asked(host.canvas.shelf, i) }
-        else if host.batch.pictures.ask(id) is .Some(i) { asked(host.batch.pictures, i) }
+        else if host.batch.pictures.ask(id) is .Some(i) { own = 0; asked(host.batch.pictures, i) }
         else { return 0 }
     host.decodes = id
     let at: u64 = 0
-    for n in [DECODE, id, level, 0, 0, 8, w, h] { number_to(mut out, mut at, n) }
+    for n in [DECODE, id, level, 0, 0, 12, w, h, own] { number_to(mut out, mut at, n) }
     DECODE_ORDER
 }
 
@@ -62,7 +64,7 @@ pub fn Host.picture_pixels<S, Msg>(mut host: Host<S, Msg>, id: u32, px: [u32], p
 /// the texture any more.
 pub fn Host.picture_loaded<S, Msg>(mut host: Host<S, Msg>, id: u32, parts: flodd.Parts = flodd.Parts { }) -> Option<u64> {
     if !parts.pictures { return .None }
-    // The CPU ordered it before the GPU took over, and can't draw from a texture.
+    // The core needs the pixels itself, and can't draw from a texture.
     if host.canvas.shelf.waiting(id) is .Some(i) { host.canvas.shelf.forget(i); return .None }
     let place = host.batch.pictures.loaded(id)
     if place is .Some(i) { host.app.repaint_picture(host.batch.pictures.places[i].key) }

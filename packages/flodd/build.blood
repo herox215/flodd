@@ -19,6 +19,8 @@ pub struct Ui<Msg> {
     priv epoch: u32 = 0
     priv now: f64 = 0.0
     priv animating: bool = false
+    /// The nodes with a clock that sleeps, because they are out of sight.
+    priv naps: Vec<u32> = []
     /// A screen or a dialog is on its way, see [[App.arrive]].
     priv sliding: bool = false
     /// They end at once.

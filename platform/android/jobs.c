@@ -73,7 +73,7 @@ static uint32_t *pixels_of(JNIEnv *env, jobject bitmap, jint w, jint h) {
 }
 
 // Without `bitmap` the file could not be decoded.
-JNIEXPORT jboolean JNICALL Java_dev_flodd_Jobs_nativePixels(JNIEnv *env, jclass type, jlong host, jint id, jobject bitmap, jint w, jint h) {
+JNIEXPORT jboolean JNICALL Java_dev_flodd_Jobs_nativePixels(JNIEnv *env, jclass type, jlong host, jint id, jobject bitmap, jint w, jint h, jboolean own) {
     (void)type;
     jobject owner = bitmap ? (*env)->NewGlobalRef(env, bitmap) : NULL;
     uint32_t *px = owner ? pixels_of(env, owner, w, h) : NULL;
@@ -82,7 +82,7 @@ JNIEXPORT jboolean JNICALL Java_dev_flodd_Jobs_nativePixels(JNIEnv *env, jclass 
         return fl_pixels(flodd_app(host), (uint32_t)id, &(uint32_t){0}, 0) != 0;
     }
     if (!java) (*env)->GetJavaVM(env, &java);
-    if (flodd_load(host, (uint32_t)id, px, (uint32_t)w, (uint32_t)h, release, owner)) return true;
+    if (!own && flodd_load(host, (uint32_t)id, px, (uint32_t)w, (uint32_t)h, release, owner)) return true;
     bool news = fl_pixels(flodd_app(host), (uint32_t)id, px, (size_t)w * (size_t)h) != 0;
     release(owner);
     return news;

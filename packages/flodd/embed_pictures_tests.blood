@@ -21,12 +21,12 @@ priv fn take(mut s: str, move m: str, mut w: flodd.Work<str>) {
     }
 }
 
-/// The next order as its eight numbers; all 0 without one.
+/// The next order as its nine numbers; all 0 without one.
 priv fn decode_order(mut h: Host<str, str>) -> Vec<u32> {
     let wire: [u8; 64] = [0; 64]
     let len = h.order(mut wire)
     let out: Vec<u32> = []
-    for i in 0..8u64 { out.push(if len == 0 { 0 } else { wire[i * 4].to_u32() | (wire[i * 4 + 1].to_u32() << 8) }) }
+    for i in 0..9u64 { out.push(if len == 0 { 0 } else { wire[i * 4].to_u32() | (wire[i * 4 + 1].to_u32() << 8) }) }
     out
 }
 
@@ -41,9 +41,9 @@ test "a picture that the app adds is ordered, decoded and drawn" {
         assert px[0] == 0xffffffff
         // Too little room leaves the order where it is.
         let none: [u8; 0] = []
-        assert h.order(mut none) == 32
+        assert h.order(mut none) == 36
         let o = decode_order(mut h)
-        assert o == [DECODE, 1, 0, 0, 0, 8, 4, 4] && h.order(mut none) == 0
+        assert o == [DECODE, 1, 0, 0, 0, 12, 4, 4, 1] && h.order(mut none) == 0
         let file: Vec<u8> = Vec.filled(h.picture_file(1, mut none), 0)
         assert h.picture_file(1, mut file) == file.len() && h.picture_file(2, mut file) == 0
         let got: [u32; 16] = [0; 16]

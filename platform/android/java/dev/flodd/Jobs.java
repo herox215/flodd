@@ -168,7 +168,7 @@ final class Jobs {
             case DECODE:
                 if (!Has.PICTURES) break;
                 ByteBuffer size = ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN);
-                decode(id, (int) ms, size.getInt(), size.getInt());
+                decode(id, (int) ms, size.getInt(), size.getInt(), size.getInt() != 0);
                 break;
             // The frame that needs them waits, see FloddView.doFrame.
             case WORDS: nativeAnswer(host, id, DONE, NONE, words.measure(body)); break;
@@ -501,9 +501,9 @@ final class Jobs {
 
     /**
      * The pixels stay where the decoder put them, outside of Java's heap, and go as soon as the GPU has them. A direct ByteBuffer would lie
-     * in that heap on Android, and both would wait for the next garbage collection.
+     * in that heap on Android, and both would wait for the next garbage collection. With `own` the core draws them itself, not the GPU.
      */
-    private void decode(int id, int level, int w, int h) {
+    private void decode(int id, int level, int w, int h, boolean own) {
         ByteBuffer file = ByteBuffer.allocateDirect(nativeFile(host, id, null));
         nativeFile(host, id, file);
         pictures.execute(() -> {
@@ -520,7 +520,7 @@ final class Jobs {
                     if (done != null) done.recycle();
                     return;
                 }
-                if (nativePixels(host, id, done, w, h)) ask.run();
+                if (nativePixels(host, id, done, w, h, own)) ask.run();
                 run();
             });
         });
@@ -732,5 +732,5 @@ final class Jobs {
     /** Copies the file of a DECODE order into out when it fits, and answers its length. */
     private static native int nativeFile(long host, int id, ByteBuffer out);
     /** Takes the pixels of a DECODE order, none when that failed, and recycles them once they are used. */
-    private static native boolean nativePixels(long host, int id, Bitmap pixels, int w, int h);
+    private static native boolean nativePixels(long host, int id, Bitmap pixels, int w, int h, boolean own);
 }
