@@ -1,0 +1,173 @@
+/// A feed that asks more of a phone than an app should: long texts, pictures, charts, gradients, soft shadows and rows that scroll
+/// sideways, each card with another height. In a storm, numbers and bars on every card change with each picture as well, and in a
+/// flood every card has all of it and a sea whose waves are drawn anew each time.
+/// It is there to be scrolled while something measures, and to look good meanwhile.
+namespace stress
+
+@derive(Copy, Eq, flodd.Keep) enum Load { Calm, Busy, Storm, Flood }
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Pick(Load), Tick, Like(u64), At(u64, u64) }
+
+@derive(flodd.Keep) struct State {
+    load: Load = .Busy
+    /// Grows with every tick, and all live numbers come from it.
+    tick: u64 = 0
+    /// Whether a tick is on its way.
+    ticks: bool = false
+    liked: Vec<u64> = []
+    at: Option<(u64, u64)> = .None
+}
+
+const CARDS: u64 = 100000
+/// A message this often is one for each picture at 120 Hz.
+const TICK: f64 = 8.0
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => ()
+        .Pick(load) => s.load = load
+        .Tick => { s.ticks = false; s.tick += 1 }
+        .Like(n) => if s.liked.contains(n) { s.liked.retain { x => x != n } } else { s.liked.push(n) }
+        .At(card, bar) => s.at = .Some((card, bar))
+    }
+    if s.load.moves() && !s.ticks { s.ticks = true; let _ = w.after(TICK, .Tick) }
+}
+
+const NAMES: [str; 8] = ["Mara Lindqvist", "Tomás Rivera", "Aiko Tanaka", "Jonas Weber", "Leïla Haddad", "Noah Okafor", "Ines Duarte", "Piotr Zieliński"]
+const WORDS: [str; 24] = ["harbour", "lantern", "quiet", "morning", "copper", "between", "river", "station", "velvet", "window", "tomorrow", "the", "a", "and", "over", "slowly", "bright", "of", "journey", "with", "paper", "northern", "garden", "we"]
+const INKS: [u32; 6] = [0xc2410c, 0xbe185d, 0x7e22ce, 0x1d4ed8, 0x0f766e, 0x4d7c0f]
+
+/// A number that looks like chance and is the same each time.
+@overflow(wrap)
+priv fn chance(a: u64, b: u64) -> u64 {
+    let x = (a * 0x9e3779b97f4a7c15) ^ (b * 0xc2b2ae3d27d4eb4f)
+    x = (x ^ (x >> 31)) * 0xbf58476d1ce4e5b9
+    x ^ (x >> 29)
+}
+
+priv fn ink(n: u64) -> flodd.Color { flodd.Color.hex(INKS[n % 6]) }
+
+priv fn story(n: u64) -> str {
+    let text = ""
+    for i in 0..12 + chance(n, 1) % 40 {
+        if i > 0 { text.push(if chance(n, i) % 9 == 0 { ", " } else { " " }) }
+        text.push(WORDS[chance(n, i + 100) % 24])
+    }
+    text.push(".")
+    text
+}
+
+fn Load.moves(l: Load) -> bool { l is .Storm | .Flood }
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    ui.column(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
+        head(s, th, mut ui)
+        ui.feed(CARDS, flodd.Feed { guess: 320.0, gap: 16.0 }, flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { l: 16.0, t: 16.0, r: 16.0, b: ui.insets.b + 16.0 } }) { mut ui, n => card(s, n, th, mut ui) }
+    }
+}
+
+priv fn head(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.column(flodd.Style { w: .Fill, bg: th.surface, gap: 10.0, pad: flodd.Insets { l: 16.0, t: ui.insets.t + 10.0, r: 16.0, b: 12.0 } }) { mut ui =>
+        ui.row(flodd.Style { w: .Fill, cross: .Center }) { mut ui =>
+            ui.text_box("Rush hour", th.title(), flodd.Style { grow: 1.0 })
+            if s.load.moves() { ui.text("${s.tick}", th.note()) }
+        }
+        ui.row(flodd.Style { gap: 6.0 }) { mut ui =>
+            ui.segment("Calm", s.load is .Calm, th, .Pick(.Calm))
+            ui.segment("Busy", s.load is .Busy, th, .Pick(.Busy))
+            ui.segment("Storm", s.load is .Storm, th, .Pick(.Storm))
+            ui.segment("Flood", s.load is .Flood, th, .Pick(.Flood))
+        }
+    }
+}
+
+priv fn card(s: State, n: u64, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let tone = ink(chance(n, 7))
+    let live = if s.load.moves() { s.tick } else { 0 }
+    ui.column(flodd.Style { w: .Fill, bg: th.surface, radius: 22.0, pad: flodd.Insets.all(16.0), gap: 12.0 }) { mut ui =>
+        ui.row(flodd.Style { w: .Fill, cross: .Center, gap: 12.0 }) { mut ui =>
+            let name = NAMES[chance(n, 2) % 8]
+            ui.stack(flodd.Style { w: .Px(44.0), h: .Px(44.0), radius: 22.0, bg: tone, main: .Center, cross: .Center }) { mut ui => ui.text(name[0..1].clone(), flodd.TextStyle { size: 18.0, bold: true, color: flodd.Color.hex(0xffffff) }) }
+            if !(s.load is .Calm) { ui.look(flodd.Look { fill: .Some(flodd.Gradient.line(135.0, [(0.0, tone), (1.0, ink(chance(n, 7) + 1))])) }) }
+            ui.column(flodd.Style { grow: 1.0, gap: 2.0 }) { mut ui =>
+                ui.text(name, th.heading())
+                ui.text("Card $n, ${chance(n, 3) % 59 + 1} min ago", th.note())
+            }
+        }
+        ui.text(story(n), th.body())
+        match s.load {
+            .Calm => ()
+            .Flood => {
+                sea(live + n * 13, tone, mut ui)
+                for kind in 0..5u64 { extra(s, n, kind, tone, th, mut ui) }
+            }
+            _ => extra(s, n, n % 5, tone, th, mut ui)
+        }
+        ui.row(flodd.Style { w: .Fill, cross: .Center, gap: 10.0 }) { mut ui =>
+            let on = s.liked.contains(n)
+            ui.chip(if on { "Liked" } else { "Like" }, on, th, .Like(n))
+            ui.text("${chance(n, 4) % 900 + live} views", th.note())
+        }
+    }
+    if !(s.load is .Calm) { ui.look(flodd.Look { shadows: [flodd.Shadow { color: tone.alpha(50), y: 8.0, blur: 24.0, spread: -4.0 }] }) }
+}
+
+/// What a card can have besides its text.
+priv fn extra(s: State, n: u64, kind: u64, tone: flodd.Color, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let live = if s.load.moves() { s.tick } else { 0 }
+    match kind {
+        0 => {
+            ui.label("A drop")
+            ui.image("drop.png", flodd.ImageStyle { }, flodd.Style { w: .Fill, h: .Px(150.0 + (chance(n, 5) % 60).to_f32()), radius: 16.0, bg: tone.alpha(40) })
+        }
+        1 => {
+            let values: Vec<f32> = []
+            for i in 0..7u64 { values.push(20.0 + (chance(n, i + 20) % 80).to_f32() + wave(live + i * 9) * 12.0) }
+            let c = flodd.Chart { names: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"], series: [flodd.Series { name: "Visits", values }] }
+            ui.chart(c, if s.at is .Some(a) && a.0 == n { .Some(a.1) } else { .None }, th, flodd.Style { w: .Fill, h: .Px(170.0) }) { i => .At(n, i) }
+        }
+        2 => ui.side_scroll(flodd.Style { w: .Fill, gap: 10.0 }) { mut ui =>
+            for i in 0..10u64 {
+                ui.stack(flodd.Style { w: .Px(120.0), h: .Px(84.0), radius: 16.0, bg: ink(n + i), pad: flodd.Insets.all(12.0), cross: .End }) { mut ui => ui.text("Stop ${i + 1}", flodd.TextStyle { size: 15.0, bold: true, color: flodd.Color.hex(0xffffff) }) }
+                ui.look(flodd.Look { fill: .Some(flodd.Gradient.line(160.0, [(0.0, ink(n + i)), (1.0, ink(n + i + 2))])) })
+            }
+        }
+        3 => for i in 0..4u64 {
+            ui.row(flodd.Style { w: .Fill, cross: .Center, gap: 10.0 }) { mut ui =>
+                ui.text_box(WORDS[chance(n, i + 40) % 24], th.note(), flodd.Style { grow: 1.0 })
+                let part = 0.5 + 0.45 * wave(live * 2 + chance(n, i) % 200)
+                ui.stack(flodd.Style { grow: 1.5, h: .Px(10.0), radius: 5.0, bg: th.line }) { mut ui =>
+                    ui.row(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+                        ui.box(flodd.Style { grow: part, h: .Fill, radius: 5.0, bg: tone })
+                        ui.box(flodd.Style { grow: 1.0 - part })
+                    }
+                }
+                ui.text_box("${(part * 100.0).to_i32()} %", th.note(), flodd.Style { w: .Px(44.0) })
+            }
+        }
+        _ => {
+            let points: Vec<(f32, f32)> = []
+            for i in 0..40u64 { points.push((i.to_f32() * 6.4, 45.0 + 34.0 * wave(chance(n, 9) % 100 + i * 5 + live))) }
+            ui.draw(250.0, 90.0) { mut d => d.line(points, 3.0, tone) }
+        }
+    }
+}
+
+/// Three waves behind each other, which are other shapes in each picture.
+priv fn sea(live: u64, tone: flodd.Color, mut ui: flodd.Ui<Msg>) {
+    ui.label("A sea")
+    ui.draw(250.0, 110.0) { mut d =>
+        for i in 0..3u64 {
+            let y = 30.0 + i.to_f32() * 22.0
+            let up = 16.0 * wave(live + i * 31)
+            d.fill("M0 $y C62 ${y - up} 88 ${y - up} 125 $y S188 ${y + up} 250 $y V110 H0 Z", tone.alpha(90 + (i * 60).to_u8()))
+        }
+    }
+}
+
+/// A soft up and down between -1 and 1 that comes back after 100 steps.
+priv fn wave(step: u64) -> f32 {
+    let x = (step % 100).to_f32() / 50.0 - 1.0
+    let up = 4.0 * x * (1.0 - x.abs())
+    up * (0.775 + 0.225 * up.abs())
+}

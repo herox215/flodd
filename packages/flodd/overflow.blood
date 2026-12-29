@@ -45,7 +45,8 @@ priv fn look(t: Tree, fonts: Fonts, n: u32, ox: f32, oy: f32, clip: Rect, mut fo
     let layer = t.nodes[i].layer
     if layer.hidden || layer.inert { return }
     let size = t.nodes[i].size
-    let rect = Rect { x: ox + t.nodes[i].x + layer.dx * size.w, y: oy + t.nodes[i].y + layer.dy * size.h, w: size.w, h: size.h }
+    let (dx, dy) = t.slid(i)
+    let rect = Rect { x: ox + t.nodes[i].x + dx, y: oy + t.nodes[i].y + dy, w: size.w, h: size.h }
     let need = needed(t, fonts, i)
     let right = need.w - size.w
     let down = need.h - size.h
@@ -55,7 +56,7 @@ priv fn look(t: Tree, fonts: Fonts, n: u32, ox: f32, oy: f32, clip: Rect, mut fo
     }
     if t.warp(t.nodes[i].id) < t.warps.len() { return }
     let inner = if t.nodes[i].kind is .Scroll | .Side | .List | .Layer { rect.intersect(clip) } else { clip }
-    let (sx, sy) = shift(t.nodes[i])
+    let (sx, sy) = t.shift(i)
     let child = t.nodes[i].first
     while child != NIL {
         look(t, fonts, child, rect.x - sx, rect.y - sy, inner, mut found)

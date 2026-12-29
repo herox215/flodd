@@ -145,7 +145,8 @@ priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, o
     let layer = t.nodes[i].layer
     if layer.hidden { return }
     let size = t.nodes[i].size
-    let r = Rect { x: ox + t.nodes[i].x + layer.dx * size.w, y: oy + t.nodes[i].y + layer.dy * size.h, w: size.w, h: size.h }
+    let (dx, dy) = t.slid(i)
+    let r = Rect { x: ox + t.nodes[i].x + dx, y: oy + t.nodes[i].y + dy, w: size.w, h: size.h }
     if parts.warps() {
         let k = t.warp(t.nodes[i].id)
         if k < t.warps.len() { paint_warped(mut t, fonts, above, i, k, r, clip, mut out, parts); return }
@@ -203,7 +204,7 @@ priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, o
         return
     }
     let inner = clip
-    let (sx, sy) = shift(t.nodes[i])
+    let (sx, sy) = t.shift(i)
     if kind is .Scroll | .Side | .List | .Layer {
         inner = if dressed { r.intersect(clip) } else { seen }
         out.cmds.push(.Clip { rect: inner })

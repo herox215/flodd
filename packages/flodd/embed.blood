@@ -104,7 +104,9 @@ pub struct Host<S, Msg> {
 
 /// Opens an app with the fonts that `flodd tool font` packs.
 pub fn Host.open<S, Msg>(move state: S, w: f32, h: f32, scale: f32, fonts: [u8]) -> Host<S, Msg> fails { flodd.BadFont } {
-    Host { app: flodd.App.new<S, Msg>(move state, flodd.Fonts.unpack(fonts)?, w, h), canvas: flodd.raster.Canvas.new(w, h, scale) }
+    let app = flodd.App.new<S, Msg>(move state, flodd.Fonts.unpack(fonts)?, w, h)
+    app.has_pixels(scale)
+    Host { app: move app, canvas: flodd.raster.Canvas.new(w, h, scale) }
 }
 
 /// Feeds one event. The answer lacks `USED` for a key the app did not use, so the host can act on Back.
@@ -138,6 +140,7 @@ pub fn Host.event<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, kind
         e = if b > 0.0 { .Extend(KEYS[k]) } else { .Key(KEYS[k]) }
     } else if kind == RESIZE {
         host.canvas = flodd.raster.Canvas.new(a, b, c)
+        host.app.has_pixels(c)
         e = .Resize { w: a, h: b }
     } else if kind == SYSTEM_TEXT {
         host.words.clear()
@@ -235,7 +238,7 @@ pub fn Host.picture<S, Msg>(mut host: Host<S, Msg>, name: str, bytes: [u8], part
 /// `damage` receives x, y, width and height of the changed part in physical pixels, also without `px`.
 pub fn Host.frame<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, now: f64, mut px: [u32], mut damage: [i32], view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts = flodd.Parts { }) -> u32 {
     let f = host.app.frame(now, view, on, parts)
-    if parts.turn && !f.waits { flodd.render_leaves(mut host.canvas, mut host.app.list, host.app.fonts, parts) }
+    if parts.turn && !f.waits && !px.is_empty() { host.draw_leaves(parts) }
     if f.waits { return AGAIN }
     let bits: u32 = 0
     if f.changed {
@@ -255,16 +258,26 @@ pub fn Host.frame<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, now:
     bits
 }
 
+/// Draws the parts of the page that have pixels of their own. Only a host that paints `host.app.list` in its own way calls it, before it does.
+pub fn Host.draw_leaves<S, Msg>(mut host: Host<S, Msg>, parts: flodd.Parts = flodd.Parts { }) {
+    if parts.turn { flodd.render_leaves(mut host.canvas, mut host.app.list, host.app.fonts, parts) }
+}
+
 /// Draws the rows from `top` on of what the last frame changed, see [[flodd.raster.Canvas.rows]].
 pub fn Host.rows<S, Msg>(mut host: Host<S, Msg>, top: u32, mut px: [u32], parts: flodd.Parts = flodd.Parts { }) {
+    host.draw_leaves(parts)
     host.canvas.rows(host.app.list, host.app.fonts, mut px, top, parts)
 }
 
 /// Writes the last frame for a GPU, see [[flodd.gpu.Batch.build]]. `info` receives the number of
 /// boxes and the first and last changed atlas row. Answers 0 when the host can draw, 1 when
-/// `boxes` is too small for `info[0]` boxes and 2 when the atlas is too small.
+/// `boxes` is too small for `info[0]` boxes and 2 when the atlas is too small. Before the call `info[0]` is what the host can do, 0 or
+/// `flodd.LEAVES`.
 pub fn Host.boxes<S, Msg>(mut host: Host<S, Msg>, mut boxes: [u32], mut atlas: [u8], side: u32, fresh: bool, mut info: [u32], parts: flodd.Parts = flodd.Parts { }) -> u32 {
     let view = flodd.Box2 { x0: 0, y0: 0, x1: host.canvas.w.to_i32(), y1: host.canvas.h.to_i32() }
+    if parts.turn {
+        if !(parts.behind && info.len() > 0 && info[0] == flodd.LEAVES) || !host.app.list.leaves_for_chip(host.canvas.scale) { host.draw_leaves(parts) }
+    }
     let b = host.batch.build(host.app.list, host.app.fonts, view, host.canvas.scale, mut boxes, mut atlas, side, fresh, parts)
     if info.len() >= 3 { info[0] = b.count.to_u32(); info[1] = b.from; info[2] = b.to }
     match b.need { .Nothing => 0, .MoreBoxes => 1, .LargerAtlas => 2 }

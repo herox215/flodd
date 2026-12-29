@@ -88,7 +88,7 @@ priv fn Tree.see(t: Tree, n: u32, parent: i64, ox: f32, oy: f32, clip: Rect, mix
         size: f.size, color: f.color.number(), bold: f.heavy(), ground, wrap: f.wrap, most: f.lines, lines
     })
     let inner = if t.nodes[i].kind is .Scroll | .Side | .List | .Layer { r.intersect(clip) } else { clip }
-    let (sx, sy) = shift(t.nodes[i])
+    let (sx, sy) = t.shift(i)
     let child = t.nodes[i].first
     while child != NIL {
         t.see(child, place, r.x - sx, r.y - sy, inner, blurry && !(t.nodes[i].kind is .Image), mut papers, mut all)

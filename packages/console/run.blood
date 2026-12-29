@@ -81,6 +81,7 @@ pub fn run<S: flodd.Keep, Msg: std.Storable + std.Clone>(name: str, mut host: fl
         if changed || drawn == 0 || desk.bits & NEW_RING != 0 {
             desk.bits = 0
             let caret = if f & flodd.embed.KEYBOARD != 0 { host.app.caret_rect(parts) } else { flodd.Rect { } }
+            host.draw_leaves(parts)
             painter.draw(mut host.canvas, mut host.app.list, host.app.fonts, caret, desk.ring.rect, mut screen.grid, parts)
             if Changes.watched() { cover(mut screen.grid, desk.trouble, painter.cols, painter.rows) }
             drawn += 1

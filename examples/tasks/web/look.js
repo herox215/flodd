@@ -14,7 +14,7 @@ DEVICE.looks = (gl, link, boxes) => {
     }
     if (picture) gl.bindTexture(gl.TEXTURE_2D, picture)
     gl.useProgram(program)
-    gl.uniform2f(view, gl.canvas.width, gl.canvas.height)
+    gl.uniform2f(view, gl.into.width, gl.into.height)
     more?.(program)
     gl.bindVertexArray(layout)
     gl.bindBuffer(gl.ARRAY_BUFFER, boxes)

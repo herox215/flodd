@@ -22,7 +22,8 @@ fn DisplayList.keep_leaves(mut l: DisplayList, t: Tree) {
             // Those that are out of sight the longest come first.
             let much = unseen > MOST_UNSEEN
             unseen -= size
-            if much || size == 0 || t.find(next.id) == NIL || t.warp(next.id) == t.warps.len() { continue }
+            next.seen = false
+            if much || next.w == 0 || t.find(next.id) == NIL || t.warp(next.id) == t.warps.len() { continue }
         }
         l.leaves.push(move next)
     }
@@ -42,7 +43,13 @@ fn render_leaves(mut c: flodd.raster.Canvas, mut list: DisplayList, fonts: Fonts
 /// As [[flodd.raster.Canvas.paper]]: what is there stays, and the commands go over it.
 const KEEP: u32 = 0
 
-priv fn Cmd.covers(c: Cmd, area: Box2, scale: f32) -> bool {
+/// How fine its pixels are, and how many it has across and down.
+fn Leaf.measure(s: Leaf, scale: f32) -> (f32, u32, u32) {
+    let fine = std.f32.min(scale * s.fine, LONGEST.to_f32() / std.f32.max(1.0, std.f32.max(s.size.w, s.size.h)))
+    (fine, std.num.max(std.f32.ceil(s.size.w * fine).to_u32(), 1), std.num.max(std.f32.ceil(s.size.h * fine).to_u32(), 1))
+}
+
+fn Cmd.covers(c: Cmd, area: Box2, scale: f32) -> bool {
     match c {
         .Fill { rect, .. } | .Look { rect, .. } | .Picture { rect, .. } => rect.snap(scale).cut(area) == area
         _ => false
@@ -52,12 +59,12 @@ priv fn Cmd.covers(c: Cmd, area: Box2, scale: f32) -> bool {
 /// Once on white and once on black: where both differ, one sees through it.
 priv fn Leaf.draw(mut s: Leaf, mut c: flodd.raster.Canvas, mut list: DisplayList, fonts: Fonts, parts: Parts) {
     let old = (c.w, c.h, c.scale)
-    let fine = std.f32.min(c.scale * s.fine, LONGEST.to_f32() / std.f32.max(1.0, std.f32.max(s.size.w, s.size.h)))
+    let (fine, w, h) = s.measure(c.scale)
     let damage = list.damage
     let page = std.mem.take(mut list.cmds)
     c.scale = fine
-    c.w = std.num.max(std.f32.ceil(s.size.w * fine).to_u32(), 1)
-    c.h = std.num.max(std.f32.ceil(s.size.h * fine).to_u32(), 1)
+    c.w = w
+    c.h = h
     s.w = c.w
     s.h = c.h
     list.damage = Rect { w: s.size.w, h: s.size.h }
@@ -114,13 +121,13 @@ priv fn Leaf.reading(s: Leaf, m: Affine, scale: f32) -> Gauge {
 }
 
 /// The pixels it touches on the screen.
-priv fn Leaf.seen(s: Leaf, m: Affine, scale: f32, clip: Box2) -> Box2 {
+priv fn Leaf.reach(s: Leaf, m: Affine, scale: f32, clip: Box2) -> Box2 {
     grow(m.around(Rect { w: s.size.w, h: s.size.h }), 1.0).outer(scale).cut(clip)
 }
 
 /// Its place in the list, once it has pixels.
 fn DisplayList.leaf(l: DisplayList, id: u64) -> Option<u64> {
-    for i in 0..l.leaves.len() { if l.leaves[i].id == id && !l.leaves[i].px.is_empty() { return .Some(i) } }
+    for i in 0..l.leaves.len() { if l.leaves[i].id == id && l.leaves[i].w > 0 { return .Some(i) } }
     .None
 }
 
@@ -133,7 +140,7 @@ fn lay_leaf(c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList
 }
 
 priv fn Leaf.lay(s: Leaf, c: flodd.raster.Canvas, mut px: [u32], clip: Box2, m: Affine, alpha: u8) {
-    let v = s.seen(m, c.scale, clip)
+    let v = s.reach(m, c.scale, clip)
     let r = s.reading(m, c.scale)
     let w = s.w.to_f32()
     let h = s.h.to_f32()
@@ -165,15 +172,17 @@ fn read_between(px: [u32], w: u32, h: u32, x: f32, y: f32) -> u32 {
 }
 
 /// The GPU's way: one instance that reads the leaf from a texture.
-fn place_leaf(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: DisplayList, id: u64, m: Affine, alpha: u8, scale: f32) {
-    if list.leaf(id) is .Some(at) { list.leaves[at].place(mut b, mut boxes, clip, m, alpha, scale) }
+fn place_leaf(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: DisplayList, id: u64, m: Affine, alpha: u8, scale: f32, parts: Parts) {
+    if list.leaf(id) is .Some(at) { list.leaves[at].place(mut b, mut boxes, clip, m, alpha, scale, parts) }
 }
 
-priv fn Leaf.place(s: Leaf, mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, m: Affine, alpha: u8, scale: f32) {
-    let v = s.seen(m, scale, clip)
+priv fn Leaf.place(s: Leaf, mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, m: Affine, alpha: u8, scale: f32, parts: Parts) {
+    let v = s.reach(m, scale, clip)
     if v.is_empty() { return }
     let r = s.reading(m, scale)
-    let place = b.pictures.hold(s)
+    let own = parts.behind && s.px.is_empty()
+    let place = if own { b.pictures.stage(s) } else { b.pictures.hold(s) }
+    if own { r.vx = -r.vx; r.vy = -r.vy }
     b.bind(place)
     let u = (r.vx + 32768).to_u32()
     let w = (r.vy + 32768).to_u32()

@@ -61,6 +61,28 @@ test "a full atlas starts over, and asks for more only when one frame does not f
     }
 }
 
+test "a large drawing that moves leaves the glyphs alone, and its inside takes no room" {
+    provide { std.sys.Host } {
+        let f = fonts()?
+        let side: u32 = 512
+        let atlas: Vec<u8> = Vec.filled(512 * 512, 0)
+        let boxes: Vec<u32> = Vec.filled(16384, 0)
+        let b = Batch.new()
+        let view = flodd.Box2 { x0: 0, y0: 0, x1: 400, y1: 400 }
+        for i in 0..60u32 {
+            let l = write("Waves", 24.0)
+            // A slope that covers most of 400 by 400 pixels.
+            let path = "M0 ${i % 7}L100 ${i % 9 + 10}V100H0z"
+            l.cmds.push(.Icon { x: 0.0, y: 0.0, size: 400.0, color: flodd.Color { }, unit: 100.0, key: i.to_u64() + 1, at: l.text.len(), len: path.len(), fade: flodd.Fade { } })
+            l.text.push(path)
+            let done = b.build(l, f, view, 1.0, mut boxes, mut atlas, side, i % 15 == 0)
+            assert done.need == .Nothing
+            // A host that lost its textures starts over. All of it would be 160,000 pixels, which are 312 rows.
+            assert if i % 15 == 0 { done.from == 0 } else { done.to <= side / 2 && done.to - done.from < 160 }
+        }
+    }
+}
+
 test "a repeated frame allocates nothing" {
     provide { std.sys.Host } {
         let l = write("Zeile 12", 16.0)

@@ -35,6 +35,8 @@ final class Core {
     static native int event(long host, int kind, int id, float a, float b, float c, double time);
     /** `showAt` is when the frame shall be on the screen, 0 for as soon as possible. `again` shows the last one if nothing changed. */
     static native int frame(long host, double now, long showAt, boolean again);
+    /** How long the graphics chip was busy with one of the last frames, in nanoseconds, or 0. */
+    static native long busy(long host);
     /** `at` receives anchor, caret, preview start and end, caret x, y and height, the field's number, 0 for none,
      * 1 for a field with several lines, and what the field is for. */
     static native byte[] field(long host, int[] at);

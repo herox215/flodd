@@ -171,6 +171,8 @@ pub struct Tree {
     /// How far it is beyond its end while a [[Ui.feed]] that stays there is built.
     priv over: f32 = 0.0
     priv system_font: bool = false
+    /// Pixels of the screen in one unit, or 0 while nobody said.
+    priv scale: f32 = 0.0
     /// What the host knows of videos and web pages, see `views.blood`.
     priv views: str = ""
     stats: Stats = Stats { }
@@ -270,11 +272,12 @@ pub fn Tree.origin(t: Tree, n: u32) -> (f32, f32) {
     let at = n
     while at != NIL {
         let i = at.to_u64()
-        x += t.nodes[i].x + t.nodes[i].layer.dx * t.nodes[i].size.w
-        y += t.nodes[i].y + t.nodes[i].layer.dy * t.nodes[i].size.h
+        let (dx, dy) = t.slid(i)
+        x += t.nodes[i].x + dx
+        y += t.nodes[i].y + dy
         at = t.nodes[i].parent
         if at != NIL {
-            let (sx, sy) = shift(t.nodes[at.to_u64()])
+            let (sx, sy) = t.shift(at.to_u64())
             x -= sx
             y -= sy
         }
@@ -282,8 +285,22 @@ pub fn Tree.origin(t: Tree, n: u32) -> (f32, f32) {
     (x, y)
 }
 
-/// How far the children of `n` are moved left and up.
-priv fn shift(n: Node) -> (f32, f32) { if n.kind is .Side { (n.onward(n.scroll), 0.0) } else { (0.0, n.scroll) } }
+/// How far the children of a node are moved left and up. A page moves by whole pixels: a box and the text in it would else
+/// go on to the next one in different frames, and the page would tremble in itself while it scrolls.
+fn Tree.shift(t: Tree, i: u64) -> (f32, f32) {
+    let by = t.even(t.nodes[i].scroll)
+    if t.nodes[i].kind is .Side { (t.nodes[i].onward(by), 0.0) } else { (0.0, by) }
+}
+
+/// How far a layer is moved, for the same reason by whole pixels.
+fn Tree.slid(t: Tree, i: u64) -> (f32, f32) {
+    let l = t.nodes[i].layer
+    if l.dx == 0.0 && l.dy == 0.0 { return (0.0, 0.0) }
+    (t.even(l.dx * t.nodes[i].size.w), t.even(l.dy * t.nodes[i].size.h))
+}
+
+/// The nearest length that is whole on the screen.
+priv fn Tree.even(t: Tree, v: f32) -> f32 { if t.scale > 0.0 { std.f32.round(v * t.scale) / t.scale } else { v } }
 
 /// A way to the right as one from the start of `n` to its end, and the other way round.
 fn Node.onward(n: Node, by: f32) -> f32 { if n.back { -by } else { by } }

@@ -545,7 +545,8 @@ ui.text("Aurora", flodd.TextStyle { size: 48.0, weight: 300, spacing: -0.5 }.fam
   is behind the block, so a list should not have a sheet of glass in every row.
 - `Blend` has the ways to mix that Figma and CSS know, and `.Plus`.
 - `ui.clip` and `ui.blend` keep pixels of their own, as `ui.turn` does, also for a while out of sight, and cut off what reaches beyond their box. Round corners of a block or a picture
-  need no `ui.clip`: `Style.radius` and `Look.corners` cost less. A look on a `ui.turn` does nothing; put it on the block inside.
+  need no `ui.clip`: `Style.radius` and `Look.corners` cost less. In an app with `ui.blend` or glass the graphics chip draws these parts on Android, Linux and the web, so a change costs little there. It needs
+  a block without see-through colours at the bottom of a part that has mixing inside, such as an `ui.image` with a `bg`; the core draws any other. A look on a `ui.turn` does nothing; put it on the block inside.
 - `weight` goes from 100 to 900, and `spacing` is in pixels. "The app's font" below says how an app gets its families. Words that the system draws have
   no spacing.
 - An app that uses none of this carries none of it. `ui.look` costs 12 KB of a compressed web app, glass 4 KB more, `ui.clip`
@@ -931,6 +932,8 @@ Decisions that differ from Flutter:
 - **One selection in the app.** The focused text, its selection and the keyboard's preview are one value in `Ui`; other texts
   in the same `ui.selection` only note which of their bytes belong to it. The
   handles and the menu are painted on top, not built as widgets.
+- **Pages move by whole pixels of the screen**, and so do sliding layers, so that a box and the text in it go on in the same frame. What it took
+  to tell a scroll from a tap is left out, so a page starts without a jump.
 - **Idle costs nothing.** Without input or animation no frame is requested, and an idle frame allocates nothing (tested).
 
 ## Platforms
@@ -966,6 +969,10 @@ web). The host sends each difference with `fl_edit` and reads `fl_field` again a
 draws into the window itself instead of a layer above it, and starts the GPU and reads the fonts on other threads while Android opens the window;
 `host.c` passes them to the core and picks the renderer. The build needs a JDK, `zip`, and `ANDROID_HOME` with an NDK,
 build-tools and a platform. `adb shell am start -n dev.flodd.tasks/dev.flodd.FloddActivity --ez cpu true` tests the CPU renderer.
+
+While something moves, `Pace.java` tells Android how long each picture took, so that the processor runs faster in time (Android 13 or newer).
+If two pictures in a row still need more than the time that is left, all of them come one turn of the display later until the app has
+rested, which keeps them even. `examples/stress` is made to measure this: an endless feed whose Storm changes numbers, bars and a chart in every frame.
 
 `fl_semantics` and `fl_action` serve screen readers; `packages/flodd/reader.blood` documents them. Read the list again
 after a frame that answers `CHANGED` or `REWORDED`.
@@ -1095,7 +1102,8 @@ Compared with Flutter for CPU rendering on Linux, Flodd needed less time to buil
 of a scrolling list.
 The list for screen readers takes 10 µs for a scrolling list (77 entries) and 27 µs for the page with 1,000 rows (100 entries).
 In the browser, updating the elements while a list scrolls takes about 6 ms with the processor slowed to a quarter. It happens
-between frames, at most twice a second while something moves, and for the first time after the first picture.
+between frames and for the first time after the first picture. While a finger or a wheel moves the page they wait until it rests, so that
+they hold up no frame; while something else moves they follow at most twice a second.
 The table is from before pictures and text selection; on the CPU, a small change such as a checkbox now takes about a quarter longer.
 
 ### On a phone, next to Flutter

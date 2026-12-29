@@ -60,11 +60,15 @@ pub fn Rasterizer.icon(mut r: Rasterizer, path: str, unit: f32, size: f32) -> Sh
 
 /// Prepares the inside of a path that is stretched to `w` by `h` pixels.
 pub fn Rasterizer.cutout(mut r: Rasterizer, path: str, unit_w: f32, unit_h: f32, w: f32, h: f32) -> Shape {
+    r.cutout_outline(path, unit_w, unit_h, w, h)
+    r.accumulate_all(1.0, 0.0)
+}
+
+priv fn Rasterizer.cutout_outline(mut r: Rasterizer, path: str, unit_w: f32, unit_h: f32, w: f32, h: f32) {
     r.edges.clear()
     flodd.icon_outline(path, 1.0, std.num.clamp((std.f32.max(w, h) / 8.0).to_u32(), 8, 64), false, mut r.edges)
     let (x, y) = (w / std.f32.max(unit_w, 0.001), h / std.f32.max(unit_h, 0.001))
     for e in mut r.edges { e.x0 *= x; e.x1 *= x; e.y0 *= y; e.y1 *= y }
-    r.accumulate_all(1.0, 0.0)
 }
 
 /// The pixels that the outline touches, with one more to the right and below.
@@ -104,6 +108,16 @@ pub const TILE_H: u64 = 16
 pub fn Rasterizer.tiles(mut r: Rasterizer, path: str, unit: f32, size: f32) -> Shape {
     r.edges.clear()
     flodd.icon_outline(path, unit, std.num.clamp((size / 8.0).to_u32(), 4, 24), false, mut r.edges)
+    r.tiled(size)
+}
+
+/// The same for a cutout, as [[Rasterizer.cutout]] draws it.
+pub fn Rasterizer.cutout_tiles(mut r: Rasterizer, path: str, unit_w: f32, unit_h: f32, w: f32, h: f32) -> Shape {
+    r.cutout_outline(path, unit_w, unit_h, w, h)
+    r.tiled(1.0)
+}
+
+priv fn Rasterizer.tiled(mut r: Rasterizer, size: f32) -> Shape {
     if r.edges.is_empty() { return Shape { } }
     let s = r.bounds(size, 0.0)
     let stride = s.w.to_u64() + 2
@@ -137,21 +151,29 @@ pub fn Rasterizer.shows(r: Rasterizer, s: Shape, x: u64, y: u64, before: [f32; 1
     false
 }
 
-/// Stores the pixels of a tile, top left at `at`, rows `pitch` apart.
-pub fn Rasterizer.tile(r: Rasterizer, s: Shape, x: u64, y: u64, mut before: [f32; 16], mut out: [u8], at: u64, pitch: u64) {
+/// Whether the first `high` rows of the tile `x`, `y` are covered all over. Call it as [[Rasterizer.shows]].
+pub fn Rasterizer.solid(r: Rasterizer, s: Shape, x: u64, y: u64, high: u64, before: [f32; 16]) -> bool {
+    if r.touched[y * ((s.w.to_u64() + 2) / TILE_W + 1) + x] { return false }
+    for i in 0..high { if before[i].abs() < 0.998 { return false } }
+    true
+}
+
+/// Stores the pixels of a tile, top left at `at`, rows `pitch` apart, or how much of them is `outside`.
+pub fn Rasterizer.tile(r: Rasterizer, s: Shape, x: u64, y: u64, mut before: [f32; 16], mut out: [u8], at: u64, pitch: u64, outside: bool) {
     let stride = s.w.to_u64() + 2
+    let flip: u8 = if outside { 255 } else { 0 }
     let wide = std.num.min(TILE_W, s.w.to_u64() - x * TILE_W)
     let touched = r.touched[y * (stride / TILE_W + 1) + x]
     for i in 0..std.num.min(TILE_H, s.h.to_u64() - y * TILE_H) {
         let sum = before[i]
-        let ink = share(sum)
+        let ink = share(sum) ^ flip
         let from = (y * TILE_H + i) * stride + x * TILE_W
         let to = at + i * pitch
         if !touched { for k in 0..wide { out[to + k] = ink }; continue }
         let sums = r.sums[from..from + wide]
         for k in 0..wide {
             // Most pixels are as the one before.
-            if sums[k] != 0.0 { sum += sums[k]; ink = share(sum) }
+            if sums[k] != 0.0 { sum += sums[k]; ink = share(sum) ^ flip }
             out[to + k] = ink
         }
         before[i] = sum

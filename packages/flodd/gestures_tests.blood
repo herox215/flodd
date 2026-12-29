@@ -277,6 +277,6 @@ test "pagers reach their page together, whatever a finger or a wheel does elsewh
         f.drag(150.0, 50.0, -20.0, 0.0)
         f.app.send(.Page(3), hand_on)
         for _ in 0..60u64 { let _ = f.app.frame(f.now, handled, hand_on); f.now += 16.0 }
-        assert f.at("p0 2").0 == -20.0 && f.at("p1 3").0 == 0.0
+        assert f.at("p0 2").0 == -12.0 && f.at("p1 3").0 == 0.0
     }
 }

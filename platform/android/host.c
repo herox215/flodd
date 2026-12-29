@@ -253,6 +253,12 @@ JAVA(jbyteArray, copied)(JNIEnv *env, jclass type, jlong raw) {
     return read_text(env, ((Host *)(intptr_t)raw)->core, NULL);
 }
 
+JAVA(jlong, busy)(JNIEnv *env, jclass type, jlong raw) {
+    (void)env; (void)type;
+    Host *h = (Host *)(intptr_t)raw;
+    return h->gpu ? flodd_gpu_busy(h->gpu) : 0;
+}
+
 // Answers the frame's bits; ANIMATING also when this frame has to be tried again. `show_at` is when it
 // shall be on the screen, 0 for as soon as possible. `again` shows the last picture if nothing changed.
 JAVA(jint, frame)(JNIEnv *env, jclass type, jlong raw, jdouble now, jlong show_at, jboolean again) {

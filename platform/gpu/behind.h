@@ -83,6 +83,7 @@ static void look_behind(FloddGl *gl, const FloddStep *step, int32_t width, int32
 static void behind_close(const FloddGl *gl) {
     for (int i = 0; i < FLODD_COPIES; i++) glDeleteTextures(1, &gl->behind.copies[i].texture);
     glDeleteFramebuffers(1, &gl->behind.target);
+    glDeleteFramebuffers(1, &gl->behind.leaf);
     glDeleteVertexArrays(1, &gl->behind.layout);
     glDeleteProgram(gl->behind.program);
 }

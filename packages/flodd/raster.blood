@@ -81,8 +81,8 @@ fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, mut p
             .Icon { x, y, size, color, unit, key, at, len, fade } => {
                 assert parts.icons
                 let m = c.icon_mask(list.text[at..at + len], unit, key, size * c.scale)
-                let x = std.f32.round(x * c.scale).to_i32()
-                let y = std.f32.round(y * c.scale).to_i32()
+                let x = flodd.to_pixel(x * c.scale)
+                let y = flodd.to_pixel(y * c.scale)
                 let left = x + m.shape.dx
                 let top = y + m.shape.dy
                 if !parts.drawing || fade.is_none() { stamp(c, mut px, clip, c.masks, m, left, top, color); continue }
@@ -104,7 +104,7 @@ fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, mut p
                 if parts.effects { flodd.lay_effect(mut c, mut px, clip, list, id, rect, radius, alpha) }
             }
             .Word { x, y, color, key } => {
-                if fonts.system.piece(key) is .Some(p) { word(c, mut px, clip, p, std.f32.round(x * c.scale).to_i32() + p.dx, std.f32.round(y * c.scale).to_i32() + p.dy, color) }
+                if fonts.system.piece(key) is .Some(p) { word(c, mut px, clip, p, flodd.to_pixel(x * c.scale) + p.dx, flodd.to_pixel(y * c.scale) + p.dy, color) }
             }
             .Picture { rect, key, radius, alpha, stretch } => {
                 assert parts.pictures
@@ -337,7 +337,7 @@ priv fn ring_cover(row: Row, open: Row, hole: flodd.Box2, x: i32) -> f32 {
 priv fn text(mut c: Canvas, mut px: [u32], clip: flodd.Box2, run: str, face: flodd.Font, number: u32, x: f32, y: f32, size: f32, gap: f32, color: flodd.Color, parts: flodd.Parts) {
     let px_size = size * c.scale
     let pen = x * c.scale
-    let base = std.f32.round(y * c.scale).to_i32()
+    let base = flodd.to_pixel(y * c.scale)
     let before: std.text.Char = 0
     for ch in run.chars() {
         let g = face.glyph(ch)

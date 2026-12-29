@@ -94,7 +94,8 @@ struct FloddGpu {
         want.usage = MTLTextureUsageShaderRead;
         self.atlas = [self.device newTextureWithDescriptor:want];
     }
-    [self.atlas replaceRegion:MTLRegionMake2D(0, b->from, b->side, b->to - b->from)
+    uint32_t to = b->from ? b->to : b->side; // a new texture has nothing yet
+    [self.atlas replaceRegion:MTLRegionMake2D(0, b->from, b->side, to - b->from)
                   mipmapLevel:0
                     withBytes:b->atlas + (size_t)b->from * b->side
                   bytesPerRow:b->side];
@@ -439,7 +440,7 @@ struct FloddGpu {
     pass.colorAttachments[0].texture = target ?: drawable.texture;
     pass.colorAttachments[0].loadAction = MTLLoadActionClear;
     float c[3];
-    bool page = flodd_batch_page(b, width, height, c);
+    bool page = flodd_batch_page(b, 0, width, height, c);
     pass.colorAttachments[0].clearColor = page ? MTLClearColorMake(c[0], c[1], c[2], 1) : self.layer.opaque ? MTLClearColorMake(1, 1, 1, 1) : MTLClearColorMake(0, 0, 0, 0);
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder = [self encode:pass in:commands boxes:boxes width:width height:height];

@@ -34,9 +34,11 @@ struct Leaf {
     fine: f32 = 1.0
     w: u32 = 0
     h: u32 = 0
-    /// Empty while something on it changed.
+    /// Empty while something on it changed, and always when a graphics chip draws it, see `leaf_gpu.blood`.
     px: Vec<u32> = []
     stamp: u64 = 0
+    /// In the picture, and not only kept for its return.
+    seen: bool = true
     /// Only what lies in this stays.
     cut: Option<Hole> = .None
     /// The own colour and border of a layer, which are among its pixels.

@@ -46,7 +46,7 @@ fn behind(seen: Box2, sigma: f32, window: Box2) -> Behind {
 }
 
 /// How far a layer looks around its box for what lies behind it, or nothing for one that does not look.
-priv fn Coat.looks_around(l: Coat, k: f32) -> Option<f32> {
+fn Coat.looks_around(l: Coat, k: f32) -> Option<f32> {
     if l.frost > 0.0 { .Some(l.frost * k * 2.0 + 2.0) } else if l.mix != .Normal { .Some(1.0) } else { .None }
 }
 

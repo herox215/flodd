@@ -39,13 +39,14 @@ function pixelScreen(e, app, canvas) {
 }
 
 const BOX = 32 // bytes per box, see packages/flodd/gpu.blood
-const DROP = 0, LOAD = 1, BIND = 2, LAYERS = 4, BEHIND = 5, STEP = 16 // bytes per step for the textures of pictures
+const DROP = 0, LOAD = 1, BIND = 2, LAYERS = 4, BEHIND = 5, INTO = 6, CUT = 7, STEP = 16 // bytes per step for the textures of pictures
 
 // Hands the shaders to the graphics driver, which compiles them beside the page. Answers null without a graphics chip: then
 // the browser has no WebGL 2, or plays one on the processor, which takes several times as long as the pixels of the core.
 function openGpu(canvas, { vert, frag }, core, redraw) {
   const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false })
   if (!gl) return null
+  gl.into = canvas // what is drawn into, for the parts that need its size
   const real = gl.getExtension("WEBGL_debug_renderer_info")
   if (/swiftshader|llvmpipe|softpipe|basic render/i.test(gl.getParameter(real ? real.UNMASKED_RENDERER_WEBGL : gl.RENDERER))) {
     gl.getExtension("WEBGL_lose_context")?.loseContext()
@@ -164,7 +165,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
   const info = e.blood_alloc(12, 16) >>> 0
   let boxes = 0, room = 0, atlas = 0, side = 0, fresh = 1, lost = false, stale = true
   let steps = 0, step_room = 0
-  let view, texture_side = 0, pictures = []
+  let view, texture_side = 0, pictures = [], shown = 0
 
   const boxRoom = count => {
     if (boxes) e.blood_free(boxes, room * BOX)
@@ -233,6 +234,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
   // Answers the number of boxes and the changed atlas rows.
   const fetch = () => {
     for (;;) {
+      new Uint32Array(e.memory.buffer, info, 1)[0] = +!!gpu.behind // whether it can draw leaves, see packages/flodd/leaf_gpu.blood
       const need = e.fl_boxes(app, boxes, room * BOX / 4, atlas, side * side, side, fresh, info, 3)
       const [count, from, to] = new Uint32Array(e.memory.buffer, info, 3)
       if (need === 2) atlasRoom(side * 2)
@@ -269,8 +271,21 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, to - from)
   }
 
+  // Clears the window for the boxes from `first` on and answers the first that is still to draw.
+  const start = first => {
+    gl.viewport(0, 0, canvas.width, canvas.height)
+    gl.uniform2f(view, canvas.width, canvas.height)
+    // A page over the whole canvas costs the GPU nothing as the colour to clear with, see gl.c.
+    const [lt, rb, , , ink, , round, kind] = new Uint32Array(e.memory.buffer, boxes + first * BOX, 8)
+    const page = first < shown && !lt && rb === (canvas.width | canvas.height << 16) >>> 0 && ink >>> 24 === 255 && !round && !kind
+    gl.clearColor(...[0, 8, 16].map(by => page ? (ink >> by & 255) / 255 : 1), 1)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    return first + page
+  }
+
   const draw = () => {
     const [count, from, to] = fetch()
+    shown = count
     if (texture_side !== side) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, side, side, 0, gl.RED, gl.UNSIGNED_BYTE, null)
       texture_side = side
@@ -282,20 +297,14 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
     const todo = fetchSteps()
     gpu.space?.(todo, pictures)
     gpu.effect?.(todo, pictures)
-    gl.viewport(0, 0, canvas.width, canvas.height)
-    gl.uniform2f(view, canvas.width, canvas.height)
-    // A page over the whole canvas costs the GPU nothing as the colour to clear with, see gl.c.
-    const [lt, rb, , , ink, , round, kind] = new Uint32Array(e.memory.buffer, boxes, 8)
-    let drawn = +(count && !lt && rb === (canvas.width | canvas.height << 16) >>> 0 && ink >>> 24 === 255 && !round && !kind)
-    gl.clearColor(...[0, 8, 16].map(by => drawn ? (ink >> by & 255) / 255 : 1), 1)
-    gl.clear(gl.COLOR_BUFFER_BIT)
     gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(e.memory.buffer, boxes, count * BOX), gl.STREAM_DRAW)
     gl.activeTexture(gl.TEXTURE1)
-    let more
+    let more, drawn
     for (let i = 0; i < todo.length; i += 4) {
       const [op, slot, a, b] = todo.subarray(i, i + 4)
       if (op === DROP) { gl.deleteTexture(pictures[slot]); pictures[slot] = null }
       if (op === LOAD) loadPicture(slot, a, b)
+      if (op >= BIND) drawn ??= op === INTO ? a : start(0)
       if (op === BIND) {
         drawBoxes(drawn, a)
         gl.bindTexture(gl.TEXTURE_2D, pictures[slot])
@@ -306,13 +315,22 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
         drawBoxes(drawn, drawn = todo[i + 6])
         more = gpu.behind(slot, a, b, gpu.program)
       }
+      if (op === INTO) {
+        drawBoxes(drawn, a)
+        drawn = gpu.behind.into(slot, a, b, pictures, view, start)
+      }
+      if (op === CUT) {
+        drawBoxes(drawn, a)
+        drawn = a + b
+        gpu.behind.cut(() => drawBoxes(a, drawn))
+      }
       if (op === LAYERS) {
         drawBoxes(drawn, a)
         gpu.looks(a, b, gpu.program, pictures[slot], more)
         drawn = a + b
       }
     }
-    drawBoxes(drawn, count)
+    drawBoxes(drawn ?? start(0), count)
     gl.activeTexture(gl.TEXTURE0)
   }
 

@@ -1,5 +1,6 @@
 // Draws only what changed into the buffers of a window that take turns, as most phones do and no emulator does. The driver is played:
 // what android.c does not draw again keeps what the buffer showed some pictures ago, and the screen must still show all of the newest.
+#define _POSIX_C_SOURCE 199309L // for the clock of android.c
 #include "../android.c"
 #include <stdio.h>
 

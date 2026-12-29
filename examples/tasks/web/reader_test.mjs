@@ -219,6 +219,30 @@ const tests = {
     await activate(get("button", "Zurück"))
     assert.deepEqual((await names()).slice(0, 3), ["Galerie", "Dunkles Design", "Menü"])
   },
+  async "the elements wait until a page that is pushed rests"() {
+    const { page, get, settle, activate } = await open()
+    await activate(get("button", "Zeilen"))
+    const names = () => page.evaluate(() => document.querySelector(".flodd-reader").textContent)
+    const before = await names()
+    await page.mouse.move(200, 500)
+    // The wheel turns in the page itself, so that a busy computer makes no pause between two steps.
+    await page.evaluate(() => new Promise(done => {
+      window.changes = 0
+      const eye = new MutationObserver(all => window.changes += all.length)
+      eye.observe(document.querySelector(".flodd-reader"), { subtree: true, childList: true, characterData: true })
+      const canvas = document.querySelector("canvas")
+      let n = 0
+      const turn = () => {
+        if (n++ === 90) { window.pushed = window.changes; return done() }
+        canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: 31, clientX: 200, clientY: 500, bubbles: true, cancelable: true }))
+        requestAnimationFrame(turn)
+      }
+      turn()
+    }))
+    assert.equal(await page.evaluate(() => window.pushed), 0)
+    await settle()
+    assert.notEqual(await names(), before)
+  },
   async "Tab and a sideways wheel move a row that scrolls to the side"() {
     const { page, get, activate, settle } = await open({}, "gallery")
     await activate(get("button", "Raster"))

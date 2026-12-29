@@ -35,6 +35,10 @@ pub const LEAF: u32 = 7 << 16
 pub const FADE: u32 = 8 << 16
 pub const ROUND: u32 = 9 << 16
 
+/// The key of the covered part that large icons share, and how wide it is.
+const SOLID: u64 = 1
+const SOLID_W: u32 = 256
+
 /// What [[Batch.steps]] asks for, four words each, in this order:
 /// `DROP`, texture, 0, 0: free this texture.
 pub const DROP: u32 = 0
@@ -50,12 +54,17 @@ pub const BEHIND: u32 = 5
 /// `LOOK`, texture, instance, count: from there on that many instances are layers of looks, three for each, see `look_gpu.blood`. The texture is
 /// `NO_TEXTURE` when none of them has a picture. Whatever follows them has a `BIND` of its own if it needs one.
 pub const LOOK: u32 = 4
+/// `INTO`, texture, instance, size: from there on draw into this texture, see `leaf_gpu.blood`, clear at first. The size is the width, from bit 16 on
+/// the height, and in the highest bit whether to make a new texture. `NO_TEXTURE` leads back to the window. What follows binds its own.
+pub const INTO: u32 = 6
+/// `CUT`, `NO_TEXTURE`, instance, count: as much as these instances cover goes from the texture.
+pub const CUT: u32 = 7
 pub const NO_TEXTURE: u64 = 0xffffffff
 pub const STEP_WORDS: u64 = 4
 
 /// Instances from `first` on that need the texture `place`; `count` of them are of looks.
 @derive(Copy)
-struct Run { place: u64, first: u64, count: u32 = 0, behind: Option<flodd.Behind> = .None }
+struct Run { op: u32 = BIND, place: u64, first: u64, count: u32 = 0, behind: Option<flodd.Behind> = .None, waits: bool = false }
 
 /// What the host has to do before it draws.
 @derive(Copy, Eq, Show)
@@ -70,25 +79,35 @@ pub struct Built { need: Need = .Nothing, count: u64 = 0, from: u32 = 0, to: u32
 @derive(Copy)
 struct Slot { u: u32, v: u32, shape: flodd.coverage.Shape }
 
-/// The atlas is filled in shelves: left to right, then a new shelf below the tallest glyph.
+/// Which of the tiles belong to a drawing, and the box that they come from.
+@derive(Copy)
+struct Tiles { from: u64 = 0, to: u64 = 0, box: flodd.Box2 = flodd.Box2 { x0: 0, y0: 0, x1: 0, y1: 0 } }
+
+/// A part of the atlas, filled in shelves: left to right, then a new shelf below the tallest glyph.
+@derive(Copy)
+struct Shelves { x: u32 = 0, y: u32 = 0, shelf: u32 = 0, end: u32 = 0 }
+
 pub struct Batch {
     priv glyphs: flodd.Table<Slot> = flodd.Table.new()
     priv pen: flodd.coverage.Rasterizer = flodd.coverage.Rasterizer.new()
     side: u32 = 0
-    priv x: u32 = 0
-    priv y: u32 = 0
-    priv shelf: u32 = 0
+    /// Where glyphs go: the whole atlas, or its lower half once a drawing needs tiles.
+    priv letters: Shelves = Shelves { }
+    /// Where tiles go, the upper half. A drawing that moves fills it every few frames, and the glyphs stay.
+    priv sketches: Shelves = Shelves { }
+    /// The first free row of the tiles when the last frame began.
+    priv began: u32 = 0
     /// Rows written since the host last got a complete answer.
     priv from: u32 = 0
     priv to: u32 = 0
     full: bool = false
-    priv count: u64 = 0
+    count: u64 = 0
     /// Its places are the numbers of the textures.
     pictures: flodd.shelf.Shelf = flodd.shelf.Shelf.new()
-    priv runs: Vec<Run> = []
+    runs: Vec<Run> = []
     /// Large icons lie in the atlas in tiles, and `drawn` says which of them belong to one.
     priv tiles: Vec<Slot> = []
-    priv drawn: flodd.Table<(u64, u64)> = flodd.Table.new()
+    priv drawn: flodd.Table<Tiles> = flodd.Table.new()
 }
 
 pub fn Batch.new() -> Batch { Batch { } }
@@ -99,20 +118,21 @@ pub fn Batch.new() -> Batch { Batch { } }
 /// again. An atlas with another `side` is filled anew, and the textures stay.
 pub fn Batch.build(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, view: flodd.Box2, scale: f32, mut boxes: [u32], mut atlas: [u8], side: u32, fresh: bool, parts: flodd.Parts = flodd.Parts { }) -> Built {
     if atlas.len() < side.to_u64() * side.to_u64() { return Built { need: .LargerAtlas } }
-    if fresh || side != b.side { b.side = side; b.forget() }
+    if fresh || side != b.side { b.side = side; b.lose_tiles(parts); b.forget(parts) }
     if fresh { b.pictures = flodd.shelf.Shelf.new() }
     b.pictures.frame += 1
-    b.pass(list, fonts, view, scale, mut boxes, mut atlas, parts)
+    if parts.drawing || parts.behind { b.make_room() }
+    b.whole(list, fonts, view, scale, mut boxes, mut atlas, parts)
     if b.full {
         // Glyphs of earlier frames may fill the atlas, so start over with this frame's alone.
-        b.forget()
-        b.pass(list, fonts, view, scale, mut boxes, mut atlas, parts)
+        b.forget(parts)
+        b.whole(list, fonts, view, scale, mut boxes, mut atlas, parts)
         if b.full { return Built { need: .LargerAtlas, count: b.count } }
     }
     if b.count * WORDS > boxes.len() { return Built { need: .MoreBoxes, count: b.count } }
-    let done = Built { count: b.count, from: b.from, to: b.to }
-    b.from = b.y
-    b.to = b.y
+    let done = Built { count: b.count, from: std.num.min(b.from, b.to), to: b.to }
+    b.from = side
+    b.to = 0
     done
 }
 
@@ -137,7 +157,8 @@ pub fn Batch.steps(mut b: Batch, mut out: [u32], parts: flodd.Parts = flodd.Part
         if parts.behind && r.behind is .Some(s) {
             step(mut out, mut at, BEHIND, pair(s.area.x0, s.area.y0).to_u64(), pair(s.area.x1, s.area.y1), s.halves | (s.sigma * 4096.0 + 0.5).to_u32() << 8)
         }
-        step(mut out, mut at, if r.count > 0 { LOOK } else { BIND }, r.place, r.first.to_u32(), r.count)
+        if parts.behind && r.op == INTO && r.place != NO_TEXTURE { b.pictures.places[r.place].state = if r.waits { .Due } else { .Loaded } }
+        step(mut out, mut at, r.op, r.place, r.first.to_u32(), r.count)
     }
     at
 }
@@ -161,19 +182,48 @@ pub fn Batch.load(mut b: Batch, texture: u64, mut out: [u32]) -> bool {
     true
 }
 
-priv fn Batch.forget(mut b: Batch) {
+priv fn Batch.forget(mut b: Batch, parts: flodd.Parts) {
     b.glyphs = flodd.Table.new()
-    b.x = 0; b.y = 0; b.shelf = 0
-    if !b.tiles.is_empty() { b.tiles.clear(); b.drawn = flodd.Table.new() }
+    b.letters = Shelves { y: b.sketches.end, end: b.side }
+    if parts.drawing || parts.behind { b.clear_tiles() }
     b.from = 0; b.to = 0
     b.full = false
 }
 
-priv fn Batch.pass(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, view: flodd.Box2, scale: f32, mut boxes: [u32], mut atlas: [u8], parts: flodd.Parts) {
+/// Starts over with the tiles when a frame like the last one may not fit. That is cheaper before a frame than in the middle of it, where all
+/// of it is drawn twice.
+priv fn Batch.make_room(mut b: Batch) {
+    let row = b.sketches.y
+    let used = row - b.began
+    if row + b.sketches.shelf + used + used / 4 > b.sketches.end { b.clear_tiles() }
+    b.began = b.sketches.y
+}
+
+/// A new atlas has no half for them yet.
+@inline
+priv fn Batch.lose_tiles(mut b: Batch, parts: flodd.Parts) {
+    if parts.drawing || parts.behind { b.clear_tiles(); b.sketches = Shelves { } }
+}
+
+priv fn Batch.clear_tiles(mut b: Batch) {
+    b.began = 0
+    if b.sketches.end == 0 { return }
+    b.tiles.clear()
+    b.drawn = flodd.Table.new()
+    b.sketches = Shelves { end: b.sketches.end }
+}
+
+/// The leaves that the host draws, and the page.
+priv fn Batch.whole(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, view: flodd.Box2, scale: f32, mut boxes: [u32], mut atlas: [u8], parts: flodd.Parts) {
     b.count = 0
     b.runs.clear()
+    if parts.behind { b.draw_leaves(list, fonts, scale, mut boxes, mut atlas, parts); if b.full { return } }
+    b.pass(list, list.cmds, fonts, view, scale, mut boxes, mut atlas, parts)
+}
+
+fn Batch.pass(mut b: Batch, list: flodd.DisplayList, cmds: [flodd.Cmd], fonts: flodd.Fonts, view: flodd.Box2, scale: f32, mut boxes: [u32], mut atlas: [u8], parts: flodd.Parts) {
     let clip = view
-    for cmd in list.cmds {
+    for cmd in cmds {
         match cmd {
             .Clip { rect } => clip = rect.outer(scale).cut(view)
             .Fill { rect, color, radius, border, border_color } => {
@@ -197,13 +247,13 @@ priv fn Batch.pass(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, vi
             .Icon { x, y, size, color, unit, key, at, len, fade } => {
                 assert parts.icons
                 if color.a == 0 && fade.to.a == 0 { continue }
-                let left = std.f32.round(x * scale).to_i32()
-                let top = std.f32.round(y * scale).to_i32()
+                let left = flodd.to_pixel(x * scale)
+                let top = flodd.to_pixel(y * scale)
                 let side = std.f32.ceil(size * scale).to_i32()
                 let box = flodd.Box2 { x0: left, y0: top, x1: left + side, y1: top + side }
                 if box.cut(clip).is_empty() { continue }
                 if parts.drawing && side > 160 {
-                    let (from, to) = b.drawn_tiles(list.text[at..at + len], unit, key, size * scale, mut atlas)
+                    let Tiles { from, to, .. } = b.drawn_tiles(list.text[at..at + len], unit, key, size * scale, mut atlas)
                     if b.full { return }
                     for i in from..to {
                         if fade.is_none() { b.push_slot(mut boxes, b.tiles[i], left, top, clip, color) } else { b.push_fade(mut boxes, b.tiles[i], left, top, clip, color, fade.scaled(scale)) }
@@ -218,8 +268,8 @@ priv fn Batch.pass(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, vi
             .Word { x, y, color, key } => {
                 if color.a == 0 { continue }
                 let .Some(p) = fonts.system.piece(key) else { continue }
-                let left = std.f32.round(x * scale).to_i32() + p.dx
-                let top = std.f32.round(y * scale).to_i32() + p.dy
+                let left = flodd.to_pixel(x * scale) + p.dx
+                let top = flodd.to_pixel(y * scale) + p.dy
                 let seen = flodd.Box2 { x0: left, y0: top, x1: left + p.w.to_i32(), y1: top + p.h.to_i32() }.cut(clip)
                 if seen.is_empty() { continue }
                 let s = b.word_slot(p, key, mut atlas)
@@ -244,7 +294,7 @@ priv fn Batch.pass(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, vi
                 if parts.looks { flodd.place_look(mut b, mut boxes, mut atlas, clip, list, at, rect, k, alpha, scale, view, parts); if b.full { return } }
             }
             .Leaf { id, m, alpha } => {
-                if parts.turn { flodd.place_leaf(mut b, mut boxes, clip, list, id, m, alpha, scale) }
+                if parts.turn { flodd.place_leaf(mut b, mut boxes, clip, list, id, m, alpha, scale, parts) }
             }
             .Space { rect, id, radius, alpha } => {
                 if parts.space { flodd.place_space(mut b, mut boxes, clip, list, id, rect, radius, alpha, scale) }
@@ -259,7 +309,7 @@ priv fn Batch.pass(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, vi
                 let font = fonts.faces[face.to_u64()]
                 let px_size = size * scale
                 let pen = x * scale
-                let base = std.f32.round(y * scale).to_i32()
+                let base = flodd.to_pixel(y * scale)
                 let before: std.text.Char = 0
                 for ch in text.chars() {
                     let g = font.glyph(ch)
@@ -280,24 +330,24 @@ priv fn Batch.pass(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, vi
 
 /// The next instance needs this texture.
 fn Batch.bind(mut b: Batch, place: u64) {
-    if b.runs.is_empty() || b.runs[b.runs.len() - 1].place != place || b.runs[b.runs.len() - 1].count > 0 { b.runs.push(Run { place, first: b.count }) }
+    if b.runs.is_empty() || b.runs[b.runs.len() - 1].place != place || b.runs[b.runs.len() - 1].op != BIND { b.runs.push(Run { place, first: b.count }) }
 }
 
 /// The next layer of a look needs a copy of what is drawn so far.
-fn Batch.look_behind(mut b: Batch, place: u64, what: flodd.Behind) { b.runs.push(Run { place, first: b.count, count: 3, behind: .Some(what) }) }
+fn Batch.look_behind(mut b: Batch, place: u64, what: flodd.Behind) { b.runs.push(Run { op: LOOK, place, first: b.count, count: 3, behind: .Some(what) }) }
 
 /// The next three instances are a layer of a look. Those that follow each other and need no two pictures are drawn at once.
 fn Batch.bind_look(mut b: Batch, place: u64) {
     if !b.runs.is_empty() {
         let last = b.runs.len() - 1
         let r = b.runs[last]
-        if r.count > 0 && r.first + r.count.to_u64() == b.count && (place == NO_TEXTURE || r.place == NO_TEXTURE || r.place == place) {
+        if r.op == LOOK && r.first + r.count.to_u64() == b.count && (place == NO_TEXTURE || r.place == NO_TEXTURE || r.place == place) {
             b.runs[last].count += 3
             if place != NO_TEXTURE { b.runs[last].place = place }
             return
         }
     }
-    b.runs.push(Run { place, first: b.count, count: 3 })
+    b.runs.push(Run { op: LOOK, place, first: b.count, count: 3 })
 }
 
 /// Counts and stores three instances at once.
@@ -320,6 +370,8 @@ priv fn Batch.push_slot(mut b: Batch, mut out: [u32], s: Slot, x: i32, y: i32, c
     let (seen, first) = s.cut(x, y, clip)
     if !seen.is_empty() { b.push(mut out, seen, first, 0, color, flodd.CLEAR, 0.0, GLYPH) }
 }
+
+fn Batch.push_tile(mut b: Batch, mut out: [u32], tile: u64, clip: flodd.Box2, color: flodd.Color) { b.push_slot(mut out, b.tiles[tile], 0, 0, clip, color) }
 
 /// The same for a shape that fades.
 priv fn Batch.push_fade(mut b: Batch, mut out: [u32], s: Slot, x: i32, y: i32, clip: flodd.Box2, color: flodd.Color, fade: flodd.Fade) {
@@ -373,30 +425,80 @@ priv fn Batch.icon_slot(mut b: Batch, path: str, unit: f32, icon: u64, size: f32
     b.keep(key, shape, mut atlas)
 }
 
-/// The same for a large one, whose tiles without ink are left out. Answers where its tiles are.
-priv fn Batch.drawn_tiles(mut b: Batch, path: str, unit: f32, icon: u64, size: f32, mut atlas: [u8]) -> (u64, u64) {
+/// The part of the atlas that all tiles use which are covered all over.
+priv fn Batch.solid(mut b: Batch, mut atlas: [u8]) -> Slot {
+    if b.glyphs.get(SOLID) is .Some(s) { return s.to_owned() }
+    let s = b.reserve(SOLID, flodd.coverage.Shape { w: SOLID_W, h: flodd.coverage.TILE_H.to_u32() })
+    if b.full { return s }
+    for y in 0..flodd.coverage.TILE_H {
+        let to = (s.v.to_u64() + y) * b.side.to_u64() + s.u.to_u64()
+        std.slice.fill(mut atlas[to..to + SOLID_W.to_u64()], 255)
+    }
+    s
+}
+
+/// The same as `icon_slot` for a large one, whose tiles without ink are left out. Answers where its tiles are.
+priv fn Batch.drawn_tiles(mut b: Batch, path: str, unit: f32, icon: u64, size: f32, mut atlas: [u8]) -> Tiles {
     let key = flodd.coverage.icon_key(icon, size)
     if b.drawn.get(key) is .Some(t) { return t.to_owned() }
+    if b.no_tiles_yet() { return Tiles { } }
     let all = b.pen.tiles(path, unit, size)
+    b.lay_tiles(key, all, false, mut atlas)
+}
+
+/// The first drawing takes its half of the atlas, and the frame starts over.
+priv fn Batch.no_tiles_yet(mut b: Batch) -> bool {
+    if b.sketches.end == 0 { b.sketches.end = b.side / 2; b.full = true }
+    b.full
+}
+
+/// Tiles for what a cutout takes away within its box, and that box.
+fn Batch.hole_tiles(mut b: Batch, path: str, unit_w: f32, unit_h: f32, w: f32, h: f32, mut atlas: [u8]) -> Tiles {
+    let key = flodd.coverage.icon_key(flodd.key_of(path) ^ unit_w.to_bits().to_u64() << 32 ^ unit_h.to_bits().to_u64(), w * 8192.0 + h)
+    if b.drawn.get(key) is .Some(t) { return t.to_owned() }
+    if b.no_tiles_yet() { return Tiles { } }
+    let all = b.pen.cutout_tiles(path, unit_w, unit_h, w, h)
+    b.lay_tiles(key, all, true, mut atlas)
+}
+
+/// Draws the tiles of what the pen prepared, or of what is `outside` of it, and keeps them under this key.
+priv fn Batch.lay_tiles(mut b: Batch, key: u64, all: flodd.coverage.Shape, outside: bool, mut atlas: [u8]) -> Tiles {
     let (wide, high, side) = (flodd.coverage.TILE_W, flodd.coverage.TILE_H, b.side.to_u64())
     let first = b.tiles.len()
     for y in 0..(all.h.to_u64() + high - 1) / high {
         let before: [f32; 16] = [0.0; 16]
+        let filled = false
         for x in 0..(all.w.to_u64() + wide - 1) / wide {
-            if !b.pen.shows(all, x, y, before) { continue }
-            let s = b.room(flodd.coverage.Shape {
+            let shape = flodd.coverage.Shape {
                 w: std.num.min(wide, all.w.to_u64() - x * wide).to_u32()
                 h: std.num.min(high, all.h.to_u64() - y * high).to_u32()
                 dx: all.dx + (x * wide).to_i32()
                 dy: all.dy + (y * high).to_i32()
-            })
-            if b.full { return (0, 0) }
-            b.pen.tile(all, x, y, mut before, mut atlas, s.v.to_u64() * side + s.u.to_u64(), side)
+            }
+            let within = b.pen.solid(all, x, y, shape.h.to_u64(), before)
+            let empty = !within && !b.pen.shows(all, x, y, before)
+            if if outside { within } else { empty } { filled = false; continue }
+            if within || empty {
+                // One longer than the last, which began at the same place of the atlas.
+                let n = b.tiles.len()
+                if n > first && filled && b.tiles[n - 1].shape.w + shape.w <= SOLID_W { b.tiles[n - 1].shape.w += shape.w; continue }
+                let s = b.solid(mut atlas)
+                if b.full { return Tiles { } }
+                b.tiles.push(Slot { u: s.u, v: s.v, shape })
+                filled = true
+                continue
+            }
+            filled = false
+            let s = b.sketches.room(shape, b.side)
+            b.wrote(s)
+            if b.full { return Tiles { } }
+            b.pen.tile(all, x, y, mut before, mut atlas, s.v.to_u64() * side + s.u.to_u64(), side, outside)
             b.tiles.push(s)
         }
     }
-    b.drawn.put(key, (first, b.tiles.len()))
-    (first, b.tiles.len())
+    let done = Tiles { from: first, to: b.tiles.len(), box: flodd.Box2 { x0: all.dx, y0: all.dy, x1: all.dx + all.w.to_i32(), y1: all.dy + all.h.to_i32() } }
+    b.drawn.put(key, done)
+    done
 }
 
 /// The place of a word that the system drew, copied there on first use.
@@ -425,17 +527,26 @@ priv fn Batch.keep(mut b: Batch, key: u64, shape: flodd.coverage.Shape, mut atla
 /// Finds a place for a shape. Sets `full` when there is none.
 @inline
 priv fn Batch.reserve(mut b: Batch, key: u64, shape: flodd.coverage.Shape) -> Slot {
-    let s = b.room(shape)
+    let s = b.letters.room(shape, b.side)
+    b.wrote(s)
     if !b.full { b.glyphs.put(key, s) }
     s
 }
 
-priv fn Batch.room(mut b: Batch, shape: flodd.coverage.Shape) -> Slot {
-    if shape.w > b.side - b.x { b.y += b.shelf; b.x = 0; b.shelf = 0 }
-    let s = Slot { u: b.x, v: b.y, shape }
-    if shape.w > b.side || shape.h > b.side - b.y { b.full = true; return s }
-    b.x += shape.w
-    b.shelf = std.num.max(b.shelf, shape.h)
-    b.to = std.num.max(b.to, b.y + b.shelf)
+/// Notes the rows of a new shape, or that there was no room.
+priv fn Batch.wrote(mut b: Batch, s: Slot) {
+    let end = s.v + s.shape.h
+    if s.u + s.shape.w > b.side || end > b.side { b.full = true; return }
+    b.from = std.num.min(b.from, s.v)
+    b.to = std.num.max(b.to, end)
+}
+
+/// The next place in it, which begins below the atlas when nothing is left.
+priv fn Shelves.room(mut p: Shelves, shape: flodd.coverage.Shape, side: u32) -> Slot {
+    if shape.w > side - p.x { p.y += p.shelf; p.x = 0; p.shelf = 0 }
+    if shape.h > p.end - p.y { return Slot { u: 0, v: side, shape } }
+    let s = Slot { u: p.x, v: p.y, shape }
+    p.x = std.num.min(side, p.x + shape.w)
+    p.shelf = std.num.max(p.shelf, shape.h)
     s
 }

@@ -211,8 +211,9 @@ pub fn App.semantics<S, Msg>(mut app: App<S, Msg>, mut out: Semantics, parts: Pa
     let own = app.ui.tree.nodes[top.to_u64()]
     let window = Rect { w: app.ui.window.w, h: app.ui.window.h }
     // `describe` adds the node's own position again, and shows a sliding layer where it will rest.
-    let ox = x - own.x - own.layer.dx * own.size.w
-    let oy = y - own.y - own.layer.dy * own.size.h
+    let (dx, dy) = app.ui.tree.slid(top.to_u64())
+    let ox = x - own.x - dx
+    let oy = y - own.y - dy
     describe(app.ui, top, Spot { parent: NIL, ox, oy, clip: window, near: window }, mut out, parts)
 }
 
@@ -228,7 +229,7 @@ priv fn describe<Msg>(ui: Ui<Msg>, n: u32, spot: Spot, mut out: Semantics, parts
     if r.intersect(spot.near).is_empty() { return }
     let inner = Spot { ox: r.x, oy: r.y, is_row: false, row: 0, ..spot }
     let kind = ui.tree.nodes[i].kind
-    let (sx, sy) = shift(ui.tree.nodes[i])
+    let (sx, sy) = ui.tree.shift(i)
     inner.ox -= sx
     inner.oy -= sy
     if kind is .Scroll | .Side | .List {

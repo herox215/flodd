@@ -151,7 +151,7 @@ test "fingers, wheels and sliders go the other way" {
         let app = seen_as(Signs { scene: 1 })?
         let (from, y) = point(app, "s0")
         pull_by(mut app, 200.0, y + 5.0, 60.0)
-        assert near(point(app, "s0").0, from + 60.0)
+        assert near(point(app, "s0").0, from + 52.0)
         // Towards the start it stops there.
         pull_by(mut app, 200.0, y + 5.0, -150.0)
         assert near(point(app, "s0").0, from)

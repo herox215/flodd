@@ -39,7 +39,9 @@ pub enum Event {
 /// Finger travel in logical pixels that turns a tap into a scroll.
 const SLOP: f32 = 8.0
 /// Momentum lost per second, as an exponent.
-const FRICTION: f32 = 4.0
+const FRICTION: f32 = 3.8
+/// What it loses besides, in units per second and second. Without this the end would creep: a pixel now and then, for a third of a second.
+const BRAKE: f32 = 160.0
 
 @derive(Copy)
 struct Touch {
@@ -348,6 +350,7 @@ priv fn App.drag_to<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, t: f64, parts:
     let touch = old
     if parts.swipe && app.finger_swipe(touch, x, y, t) { return }
     if touch.slider != 0 { app.slide(touch.slider, x, y, parts); return }
+    let skipped: f32 = 0.0
     if !touch.moving {
         let across = (x - touch.x).abs()
         let far = (y - touch.y).abs()
@@ -362,6 +365,9 @@ priv fn App.drag_to<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, t: f64, parts:
             if far <= SLOP || touch.scroller == 0 { return }
         }
         touch.moving = true
+        // What it took to tell a scroll from a tap does not count, or the page would jump by it.
+        skipped = if (if touch.side != 0 { x > touch.x } else { y > touch.y }) { SLOP } else { -SLOP }
+        if touch.side != 0 { touch.last_x += skipped } else { touch.last_y += skipped }
     }
     let n = app.ui.tree.find(touch.scroller)
     if n == NIL { app.touch = .None; return }
@@ -373,7 +379,7 @@ priv fn App.drag_to<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, t: f64, parts:
     let _ = if parts.bounce { app.pull_page(n, by) } else { app.scroll_by(n, by) }
     let dt = (t - touch.last_t).to_f32() / 1000.0
     if dt > 0.0 {
-        let speed = by / dt
+        let speed = (by - (if touch.side != 0 { app.ui.tree.nodes[n.to_u64()].onward(skipped) } else { skipped })) / dt
         // Smooth over the last samples, since a finger's speed is noisy.
         if app.fling is .Some(f) { speed = f.speed * 0.4 + speed * 0.6 }
         app.fling = .Some(Fling { id: touch.scroller, speed, t })
@@ -456,6 +462,9 @@ fn App.slide<S, Msg>(mut app: App<S, Msg>, id: u64, x: f32, y: f32, parts: Parts
     if w > 0.0 { app.ui.drag = .Some((id, if app.ui.tree.nodes[n.to_u64()].back { 1.0 - at } else { at }, .Some(iy))) }
 }
 
+/// Tells how many pixels of the screen one unit has, so that pages move by whole ones.
+pub fn App.has_pixels<S, Msg>(mut app: App<S, Msg>, scale: f32) { app.ui.tree.scale = scale }
+
 /// Scrolling only moves pixels. A list also builds when other rows come into view.
 fn App.scroll_by<S, Msg>(mut app: App<S, Msg>, n: u32, by: f32) -> bool {
     let i = n.to_u64()
@@ -489,13 +498,15 @@ priv fn App.coast<S, Msg>(mut app: App<S, Msg>, now: f64, parts: Parts) -> bool 
     let dt = clampf((now - (if f.t == NEXT_FRAME { now } else { f.t })).to_f32() / 1000.0, 0.0, 0.1)
     let n = app.ui.tree.find(f.id)
     let keep = decay(FRICTION * dt)
-    // The exact distance under exponential friction, so the frame rate does not matter.
-    let by = f.speed * (1.0 - keep) / FRICTION
+    // The exact distance under both, so the frame rate does not matter.
+    let pull = if f.speed < 0.0 { -BRAKE / FRICTION } else { BRAKE / FRICTION }
+    let rests = f.speed.abs() * keep <= pull.abs() * (1.0 - keep)
+    let by = if rests { 0.0 } else { (f.speed + pull) * (1.0 - keep) / FRICTION - pull * dt }
     let moved = n == NIL || dt == 0.0 || (if parts.bounce { app.roll_page(n, by, f.speed) } else { app.scroll_by(n, by) })
     if parts.bounce && app.spring.on { return true }
-    f.speed *= keep
+    f.speed = (f.speed + pull) * keep - pull
     f.t = now
-    let done = n == NIL || !moved || f.speed.abs() < 8.0
+    let done = n == NIL || !moved || rests
     app.fling = if done { .None } else { .Some(f) }
     true
 }

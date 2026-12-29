@@ -15,8 +15,9 @@ const ROLE = {
 // What a browser may fill in, by the purpose of a field, see `flodd.embed.Host.field`.
 const FILLS = ["off", "url", "email", "off", "tel", "current-password", "current-password", "username", "new-password", "off"]
 // While the picture moves, the elements wait until it rests this long, but not longer than the second. Making them takes
-// a slow phone some milliseconds.
-const PAUSE = 100, LONGEST = 500
+// a slow phone some milliseconds, which would hold up a page that is pushed. So it waits for that page to rest, and counts the second
+// time only from COAST after the last push.
+const PAUSE = 100, LONGEST = 500, COAST = 1000
 
 const ROLES = {
   [ROLE.heading]: "heading", [ROLE.status]: "status", [ROLE.checkbox]: "checkbox", [ROLE.switch]: "switch", [ROLE.progress]: "progressbar",
@@ -64,7 +65,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   const known = new Map() // key of an entry: { el, tag, role, ... } as last written
   const info = e.blood_alloc(8, 16) >>> 0
   let words = 0, count = 0, text = 0, bytes = 0
-  let dirty = true, last = 0, before = 0, timer = 0, urgent = false, quiet = false
+  let dirty = true, last = 0, before = 0, pushed = -COAST, timer = 0, urgent = false, quiet = false
   // Keys of elements that had the focus when they went away, for the way back from a dialog or screen.
   const trail = []
   let editing = null, pressed = null
@@ -440,15 +441,17 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     },
     // Call it after each frame.
     frame(bits) {
-      const at = performance.now(), moving = at - before < PAUSE
+      const at = performance.now(), moving = at - Math.max(before, pushed) < PAUSE
       before = at
       if (bits) dirty = true
       if (!dirty) return
       clearTimeout(timer)
       if (urgent) return update()
       // After the frame, so that no picture waits for it, and in a movement only now and then.
-      timer = setTimeout(update, last && moving ? Math.max(0, Math.min(PAUSE, last + LONGEST - at)) : 0)
+      timer = setTimeout(update, last && moving ? Math.max(0, Math.min(PAUSE, Math.max(last, pushed + COAST) + LONGEST - at)) : 0)
     },
+    // A finger or a wheel moves something now.
+    push() { pushed = performance.now() },
     size() {
       root.style.left = root.style.top = "0"
       const own = root.getBoundingClientRect(), r = canvas.getBoundingClientRect()

@@ -107,8 +107,13 @@ priv fn glass(s: State, mut ui: flodd.Ui<Msg>) {
         }
         ui.stack(flodd.Style { w: .Fill, h: .Fill, main: .End, cross: .End }) { mut ui =>
             ui.clip(.Path { d: "M12 1l3 8h8l-6.5 5 2.5 8-7-5-7 5 2.5-8L1 9h8z", w: 24.0, h: 24.0 }, flodd.Style { w: .Px(90.0), h: .Px(90.0) }) { mut ui =>
-                ui.box(flodd.Style { w: .Fill, h: .Fill })
-                ui.look(flodd.Look { fill: .Some(flodd.Gradient.sweep(flodd.evenly([ROSE, AMBER, PLUM, ROSE]))) })
+                ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+                    ui.box(flodd.Style { w: .Fill, h: .Fill, bg: ROSE })
+                    ui.blend(.HardLight, flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+                        ui.box(flodd.Style { w: .Fill, h: .Fill })
+                        ui.look(flodd.Look { fill: .Some(flodd.Gradient.sweep(flodd.evenly([ROSE, AMBER, PLUM, ROSE]))) })
+                    }
+                }
             }
         }
     } }

@@ -30,10 +30,15 @@ pub fn Rect.outer(r: Rect, scale: f32) -> Box2 {
 /// Edges move to whole pixels so boxes and hairlines stay sharp.
 pub fn Rect.snap(r: Rect, scale: f32) -> Box2 {
     Box2 {
-        x0: std.f32.round(r.x * scale).to_i32(), y0: std.f32.round(r.y * scale).to_i32()
-        x1: std.f32.round((r.x + r.w) * scale).to_i32(), y1: std.f32.round((r.y + r.h) * scale).to_i32()
+        x0: to_pixel(r.x * scale), y0: to_pixel(r.y * scale)
+        x1: to_pixel((r.x + r.w) * scale), y1: to_pixel((r.y + r.h) * scale)
     }
 }
+
+/// The whole pixel for a place. Layouts often end in the middle between two, where the last bit of a sum would decide anew
+/// in each frame of a scroll, so the border lies a little beside the middle.
+@inline
+pub fn to_pixel(v: f32) -> i32 { std.f32.floor(v + 0.515625).to_i32() }
 
 /// The width of a border in physical pixels, at least one.
 pub fn border_px(border: f32, scale: f32) -> f32 { std.f32.max(1.0, std.f32.round(border * scale)) }

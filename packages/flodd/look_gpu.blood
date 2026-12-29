@@ -25,8 +25,10 @@ fn place_look(mut b: flodd.gpu.Batch, mut boxes: [u32], mut atlas: [u8], clip: B
     let ramp: u32 = 0
     if parts.groups && l.leaf != 0 {
         let .Some(i) = list.leaf(l.leaf) else { return }
-        place = b.pictures.hold(list.leaves[i])
+        let own = parts.behind && list.leaves[i].px.is_empty()
+        place = if own { b.pictures.stage(list.leaves[i]) } else { b.pictures.hold(list.leaves[i]) }
         s.fit(list.leaves[i].w, list.leaves[i].h)
+        if own { s.map.b = -s.map.b; s.map.d = -s.map.d; s.map.y = 1.0 - s.map.y }
         seen = s.box.cut(clip)
         if seen.is_empty() { return }
     }

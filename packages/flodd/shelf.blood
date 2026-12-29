@@ -17,6 +17,9 @@ pub enum State {
     Asked
     /// Its pixels are here.
     Here
+    /// The host has to draw it, into the texture that it has already or into a new one.
+    Due
+    Blank
     /// Its pixels are in a texture.
     Loaded
     /// The file is damaged. It is not tried again until the place is forgotten.
@@ -50,6 +53,8 @@ pub struct Shelf {
     frame: u64 = 0
     bytes: u64 = 0
     limit: u64 = LIMIT
+    /// Whether a picture was asked for since this was last false that is not here in the right size.
+    missing: bool = false
 }
 
 pub fn Shelf.new() -> Shelf { Shelf { } }
@@ -61,6 +66,7 @@ priv fn shown_bytes(w: u32, h: u32) -> u64 { w.to_u64() * h.to_u64() * 4 }
 pub fn Shelf.place(mut s: Shelf, p: flodd.Picture, key: u64, b: flodd.Box2, stretch: bool) -> Option<u64> {
     let i = s.claim(p, key, p.level(b, stretch))
     if s.places[i].state is .Here | .Loaded { return .Some(i) }
+    if !(s.places[i].state is .Broken) { s.missing = true }
     let found: Option<u64> = .None
     for j in 0..s.places.len() {
         if s.places[j].stamp != p.stamp || !(s.places[j].state is .Here | .Loaded) { continue }

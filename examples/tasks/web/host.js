@@ -82,8 +82,9 @@ export async function start({ wasm, fonts, pictures = {}, canvas, input, shaders
   // A step of a wheel or a key moves the page smoothly, as browsers do. `rest` is what is left of the way.
   const calm = matchMedia("(prefers-reduced-motion: reduce)")
   let rest = 0, over = [0, 0], glided = 0, padded = -LULL
-  const roll = (id, x, y, way) => send(KIND.wheel, id, x, y, way)
+  const roll = (id, x, y, way) => { voice.push(); return send(KIND.wheel, id, x, y, way) }
   const glide = (x, y, way) => {
+    voice.push()
     if (calm.matches) return roll(0, x, y, way)
     if (!rest) glided = document.timeline.currentTime
     rest += way
@@ -189,6 +190,7 @@ export async function start({ wasm, fonts, pictures = {}, canvas, input, shaders
       const fills = ev.target.autocomplete && ev.target.autocomplete !== "off"
       ;(fills ? ev.target : canvas).setPointerCapture(ev.pointerId)
     }
+    if (kind === KIND.move) voice.push()
     // The pointer must not take the focus from the text input.
     ev.preventDefault()
     const bits = send(kind, ev.pointerId, ev.clientX - r.left, ev.clientY - r.top, ev.pointerType === "mouse" ? 1 : 0)

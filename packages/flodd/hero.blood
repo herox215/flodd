@@ -108,8 +108,9 @@ priv fn resting(t: Tree, n: u32) -> (f32, f32) {
     let at = n
     while at != NIL {
         let i = at.to_u64()
-        x -= t.nodes[i].layer.dx * t.nodes[i].size.w
-        y -= t.nodes[i].layer.dy * t.nodes[i].size.h
+        let (dx, dy) = t.slid(i)
+        x -= dx
+        y -= dy
         at = t.nodes[i].parent
     }
     (x, y)

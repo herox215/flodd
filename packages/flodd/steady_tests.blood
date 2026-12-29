@@ -1,0 +1,94 @@
+/// A page that moves stays the same in itself, and starts and ends its way without a jump.
+namespace flodd
+
+priv fn plates(_s: str, mut ui: Ui<str>) {
+    ui.scroll(Style { w: .Fill, h: .Fill, gap: 3.3, pad: Insets.all(2.2) }) { mut ui =>
+        for n in 0..60u64 {
+            ui.row(Style { w: .Fill, h: .Px(31.7), pad: Insets.all(4.9), bg: Color.hex(0xddeeff) }) { mut ui => ui.text("Row $n", TextStyle { size: 14.3 }) }
+        }
+    }
+}
+
+priv fn plates_on(mut _s: str, move _m: str, mut _w: Work<str>) { }
+
+/// How many pixels lie between the top of the first card that is wholly in view and the lines of text and the cards after it.
+priv fn distances(l: DisplayList, scale: f32) -> Vec<i32> {
+    let from: Option<i32> = .None
+    let all: Vec<i32> = []
+    for c in l.cmds {
+        let at = match c {
+            .Fill { rect, .. } => rect.snap(scale).y0
+            .Text { y, .. } => to_pixel(y * scale)
+            _ => continue
+        }
+        if from is .None { if c is .Fill { .. } && at >= 0 { from = .Some(at) } else { continue } }
+        if from is .Some(top) { all.push(at - top) }
+    }
+    all.truncate(8)
+    all
+}
+
+test "boxes and the text in them move by the same pixels" {
+    provide { std.sys.Host } {
+        for scale in [1.0f32, 1.5, 2.625, 2.77, 3.0] {
+            let app = App.new<str, str>("", test_fonts()?, 200.0, 300.0)
+            app.has_pixels(scale)
+            let _ = app.frame(0.0, plates, plates_on)
+            let now: f64 = 0.0
+            // All cards are equally high, so each gap has one of two lengths and stays what it is for this card.
+            let before = distances(app.list, scale)
+            for _ in 0..80u64 {
+                now += 8.0
+                let _ = app.event(.Wheel { x: 50.0, y: 50.0, dy: 0.37 }, plates, plates_on)
+                let _ = app.frame(now, plates, plates_on)
+                let next = distances(app.list, scale)
+                // The first card in view changes on the way.
+                if app.ui.tree.nodes[app.ui.tree.root.to_u64()].scroll < 2.0 { assert next == before }
+            }
+            assert app.ui.tree.nodes[app.ui.tree.root.to_u64()].scroll > 29.0
+        }
+    }
+}
+
+test "a page follows the finger from the place where it became a scroll" {
+    provide { std.sys.Host } {
+        let app = App.new<str, str>("", test_fonts()?, 200.0, 300.0)
+        let _ = app.frame(0.0, plates, plates_on)
+        let root = app.ui.tree.root.to_u64()
+        let _ = app.event(.Down { x: 50.0, y: 200.0, t: 0.0 }, plates, plates_on)
+        let last: f32 = 0.0
+        for i in 1..20u64 {
+            let _ = app.event(.Move { x: 50.0, y: 200.0 - i.to_f32() * 3.0, t: i.to_f64() * 8.0 }, plates, plates_on)
+            let at = app.ui.tree.nodes[root].scroll
+            assert at - last < 3.01
+            last = at
+        }
+        assert near(last, 57.0 - SLOP)
+        // What it took to get going still counts for the throw.
+        assert app.fling is .Some(f) && f.speed > 300.0
+    }
+}
+
+test "a throw goes just as far at any frame rate, and does not creep at its end" {
+    provide { std.sys.Host } {
+        let ways: Vec<f32> = []
+        for rate in [60.0f64, 120.0] {
+            let app = App.new<str, str>("", test_fonts()?, 200.0, 300.0)
+            app.has_pixels(2.625)
+            let _ = app.frame(0.0, plates, plates_on)
+            let root = app.ui.tree.root.to_u64()
+            app.fling = .Some(Fling { id: app.ui.tree.nodes[root].id, speed: 1200.0, t: 0.0 })
+            let (n, still, was): (u64, u64, f32) = (0, 0, 0.0)
+            while app.fling is .Some(_) && n < 1000 {
+                n += 1
+                let _ = app.frame(n.to_f64() * 1000.0 / rate, plates, plates_on)
+                let at = std.f32.round(app.ui.tree.nodes[root].scroll * 2.625)
+                if at == was { still += 1 }
+                was = at
+            }
+            assert n < 1000 && still * 1000 < 160 * rate.to_u64()
+            ways.push(app.ui.tree.nodes[root].scroll)
+        }
+        assert (ways[0] - ways[1]).abs() < 0.5 && ways[0] > 200.0
+    }
+}

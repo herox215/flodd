@@ -30,7 +30,7 @@ struct FloddGl {
 #endif
 #ifdef BEHIND
     // A copy, at most seven halves of it, and two blurs, see behind.h.
-    struct { GLuint program, layout, target; GLint how, sigma, spot; struct FloddCopy { GLuint texture; GLsizei w, h; } copies[FLODD_COPIES]; } behind;
+    struct { GLuint program, layout, target, leaf; GLint how, sigma, spot; struct FloddCopy { GLuint texture; GLsizei w, h; } copies[FLODD_COPIES]; } behind;
 #endif
 };
 
@@ -95,6 +95,9 @@ FloddGl *flodd_gl_open(void) {
         flodd_gl_close(gl);
         return NULL;
     }
+#ifdef BEHIND
+    gl->batch.can = FLODD_LEAVES;
+#endif
     gl->view = glGetUniformLocation(gl->program, "u_view");
     glGenVertexArrays(1, &gl->layout);
     glGenBuffers(1, &gl->boxes);
@@ -165,6 +168,10 @@ static bool load_picture(FloddGl *gl, uint64_t app, const FloddStep *step) {
     return keep(gl, step->texture, texture);
 }
 
+#ifdef BEHIND
+#include "leaf.h"
+#endif
+
 static void draw_boxes(uint32_t from, uint32_t to) {
     if (to <= from) return;
     aim(from);
@@ -178,10 +185,33 @@ static GLuint picture(const FloddGl *gl, uint32_t place) {
     return gl->pictures[place];
 }
 
+// Clears the window for the boxes from `first` on. Answers the first that is still to draw.
+static uint32_t start_window(const FloddGl *gl, uint32_t first, int32_t width, int32_t height, const int32_t part[4]) {
+    glViewport(0, 0, width, height);
+    glUniform2f(gl->view, (float)width, (float)height);
+    if (part) {
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(part[0], height - part[1] - part[3], part[2], part[3]);
+    }
+    float c[3];
+    const bool page = flodd_batch_page(&gl->batch, first, width, height, c);
+    if (page) glClearColor(c[0], c[1], c[2], 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (page) glClearColor(1, 1, 1, 1);
+    return first + page;
+}
+
 // Performs the steps on texture unit 1 and draws in between.
-static bool draw_steps(FloddGl *gl, uint64_t app, uint32_t drawn, int32_t width, int32_t height) {
-    (void)width; (void)height;
+static bool draw_steps(FloddGl *gl, uint64_t app, int32_t width, int32_t height, const int32_t part[4]) {
     bool ok = true;
+    uint32_t drawn = 0;
+    int32_t w = width, h = height; // of what is drawn into
+#ifdef BEHIND
+    GLint window = 0;
+    if (starts_with_leaf(&gl->batch)) glGetIntegerv(GL_FRAMEBUFFER_BINDING, &window);
+    else
+#endif
+        drawn = start_window(gl, 0, width, height, part);
     glActiveTexture(GL_TEXTURE1);
     for (uint32_t i = 0; ok && i < gl->batch.step_count; i++) {
         const FloddStep *step = &gl->batch.steps[i];
@@ -195,17 +225,36 @@ static bool draw_steps(FloddGl *gl, uint64_t app, uint32_t drawn, int32_t width,
             draw_boxes(drawn, step[1].a);
             drawn = step[1].a;
             ok = looks_open(gl) && behind_open(gl);
-            if (ok) look_behind(gl, step, width, height);
+            if (ok) look_behind(gl, step, w, h);
             glBindVertexArray(gl->layout);
             glBindBuffer(GL_ARRAY_BUFFER, gl->boxes);
             glUseProgram(gl->program);
+        } else if (step->op == FLODD_INTO) {
+            draw_boxes(drawn, step->a);
+            if (step->texture == FLODD_NO_TEXTURE) {
+                glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)window);
+                w = width;
+                h = height;
+                drawn = start_window(gl, step->a, w, h, part);
+            } else {
+                w = (int32_t)(step->b & 0xffff);
+                h = (int32_t)(step->b >> 16 & 0x7fff);
+                ok = into_leaf(gl, step, w, h);
+                drawn = step->a;
+            }
+        } else if (step->op == FLODD_CUT) {
+            draw_boxes(drawn, step->a);
+            drawn = step->a + step->b;
+            glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+            draw_boxes(step->a, drawn);
+            glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 #endif
 #ifdef LOOKS
         } else if (step->op == FLODD_LOOK) {
             draw_boxes(drawn, step->a);
             if (step->texture != FLODD_NO_TEXTURE) glBindTexture(GL_TEXTURE_2D, picture(gl, step->texture));
             ok = looks_open(gl);
-            if (ok) draw_looks(gl, step, width, height);
+            if (ok) draw_looks(gl, step, w, h);
             glBindVertexArray(gl->layout);
             glUseProgram(gl->program);
             drawn = step->a + step->b;
@@ -218,6 +267,7 @@ static bool draw_steps(FloddGl *gl, uint64_t app, uint32_t drawn, int32_t width,
     }
     draw_boxes(drawn, gl->batch.count);
     glActiveTexture(GL_TEXTURE0);
+    (void)w; (void)h;
     return ok;
 }
 
@@ -235,19 +285,8 @@ bool flodd_gl_draw(FloddGl *gl, uint64_t app, int32_t width, int32_t height, con
     glUseProgram(gl->program);
 #endif
     upload_atlas(gl);
-    glViewport(0, 0, width, height);
-    glUniform2f(gl->view, (float)width, (float)height);
-    if (part) {
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(part[0], height - part[1] - part[3], part[2], part[3]);
-    }
-    float c[3];
-    bool page = flodd_batch_page(&gl->batch, width, height, c);
-    if (page) glClearColor(c[0], c[1], c[2], 1);
-    glClear(GL_COLOR_BUFFER_BIT);
-    if (page) glClearColor(1, 1, 1, 1);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)gl->batch.count * FLODD_BOX, gl->batch.boxes, GL_STREAM_DRAW);
-    bool ok = draw_steps(gl, app, page, width, height);
+    bool ok = draw_steps(gl, app, width, height, part);
     if (part) glDisable(GL_SCISSOR_TEST);
     return ok && glGetError() == GL_NO_ERROR;
 }

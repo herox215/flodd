@@ -6,6 +6,7 @@
 #include <EGL/eglext.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 struct FloddGpu {
     EGLDisplay display;
@@ -16,6 +17,11 @@ struct FloddGpu {
     int32_t ring[4], ring_width;
     PFNEGLSETDAMAGEREGIONKHRPROC limit; // NULL where the driver can't draw only a part
     PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC swap;
+    // Both NULL where the driver does not tell when frames were done.
+    PFNEGLGETNEXTFRAMEIDANDROIDPROC next;
+    PFNEGLGETFRAMETIMESTAMPSANDROIDPROC times;
+    struct { EGLuint64KHR id; int64_t sent; } sent[4]; // the latest first
+    int64_t busy;
     int32_t past[3][4]; // what the last frames changed, the latest first: the buffer to draw into misses some of it
 };
 
@@ -59,7 +65,32 @@ bool flodd_gpu_window(FloddGpu *g, void *window) {
     if (!window) return true;
     g->surface = eglCreateWindowSurface(g->display, g->config, (EGLNativeWindowType)window, NULL);
     if (g->surface == EGL_NO_SURFACE || !eglMakeCurrent(g->display, g->surface, g->surface, g->context)) return false;
+    const char *can = eglQueryString(g->display, EGL_EXTENSIONS);
+    bool timed = can && strstr(can, "EGL_ANDROID_get_frame_timestamps") && eglSurfaceAttrib(g->display, g->surface, EGL_TIMESTAMPS_ANDROID, EGL_TRUE);
+    g->next = timed ? (PFNEGLGETNEXTFRAMEIDANDROIDPROC)eglGetProcAddress("eglGetNextFrameIdANDROID") : NULL;
+    g->times = timed ? (PFNEGLGETFRAMETIMESTAMPSANDROIDPROC)eglGetProcAddress("eglGetFrameTimestampsANDROID") : NULL;
+    memset(g->sent, 0, sizeof g->sent);
     return g->gl || (g->gl = flodd_gl_open());
+}
+
+static int64_t clock_now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+
+int64_t flodd_gpu_busy(FloddGpu *g) {
+    // The latest one that is done. The one before it can have held it up.
+    const EGLint what = EGL_RENDERING_COMPLETE_TIME_ANDROID;
+    for (int i = 0; g->times && i < 3; i++) {
+        EGLnsecsANDROID done = 0, before = 0;
+        if (!g->sent[i].id || !g->times(g->display, g->surface, g->sent[i].id, 1, &what, &done) || done <= 0) continue;
+        if (!g->sent[i + 1].id || !g->times(g->display, g->surface, g->sent[i + 1].id, 1, &what, &before)) before = 0;
+        int64_t from = before > g->sent[i].sent ? before : g->sent[i].sent;
+        if (done > from) g->busy = done - from;
+        break;
+    }
+    return g->busy;
 }
 
 // Android can put two activities of an app into one thread, and what the other one did last left its own context there, or none.
@@ -101,6 +132,12 @@ bool flodd_gpu_draw(FloddGpu *g, uint64_t app, int32_t width, int32_t height, co
     if (!whole && !g->limit(g->display, g->surface, (EGLint[4]){area[0], height - area[1] - area[3], area[2], area[3]}, 1)) whole = true;
     if (!flodd_gl_draw(g->gl, app, width, height, whole ? NULL : area)) return false;
     if (g->ring_width > 0) flodd_gl_ring(g->ring, g->ring_width, height);
+    EGLuint64KHR id = 0;
+    if (g->next && g->next(g->display, g->surface, &id)) {
+        memmove(g->sent + 1, g->sent, sizeof g->sent[0] * 3);
+        g->sent[0].id = id;
+        g->sent[0].sent = clock_now();
+    }
     if (!g->swap || now[2] <= 0) return eglSwapBuffers(g->display, g->surface);
     return g->swap(g->display, g->surface, (EGLint[4]){now[0], height - now[1] - now[3], now[2], now[3]}, 1);
 }

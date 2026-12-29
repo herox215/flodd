@@ -1,0 +1,57 @@
+namespace flodd
+
+/// What a host is told about textures after a frame: each operation, and for a leaf whether its texture is new.
+priv fn told_of(mut host: flodd.embed.Host<u32, u32>, s: u32, view: (u32, mut Ui<u32>) -> (), can: u32) -> str {
+    let none: Vec<u32> = []
+    let damage: Vec<i32> = []
+    host.app.send(s, dress_on)
+    let _ = host.frame(host.app.list.pictures.stamps.to_f64() * 16.0, mut none, mut damage, view, dress_on)
+    let boxes: Vec<u32> = Vec.filled(4000, 0)
+    let atlas: Vec<u8> = Vec.filled(256 * 256, 0)
+    let info: [u32; 3] = [can, 0, 0]
+    assert host.boxes(mut boxes, mut atlas, 256, false, mut info) == 0
+    let steps: Vec<u32> = Vec.filled(400, 0)
+    let out = ""
+    for i in 0..host.steps(mut steps).to_u64() / 4 {
+        let (op, place, size) = (steps[i * 4], steps[i * 4 + 1], steps[i * 4 + 3])
+        out.push(match op {
+            0 => "drop ", 1 => { let px: Vec<u32> = Vec.filled((steps[i * 4 + 2] * size).to_u64(), 0); assert host.load(place, mut px); "load " }
+            5 => "behind ", 6 => if place == 0xffffffff { "window " } else if size >> 31 == 1 { "new " } else { "again " }, 7 => "cut ", _ => ""
+        })
+    }
+    out
+}
+
+priv fn host_of() -> flodd.embed.Host<u32, u32> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    flodd.embed.Host.open<u32, u32>(0, 100.0, 100.0, 1.0, std.sys.Fs.read("assets/WorkSans.fonts")?)?
+}
+
+test "a graphics chip draws a cut layer when it changed, and keeps it while it is out of sight" {
+    provide { std.sys.Host } {
+        let host = host_of()?
+        assert told_of(mut host, 0, wanders, LEAVES) == "new cut window "
+        assert told_of(mut host, 0, wanders, LEAVES) == ""
+        assert told_of(mut host, 40, wanders, LEAVES) == "again cut window "
+        assert told_of(mut host, 41, wanders, LEAVES) == ""
+        assert told_of(mut host, 40, wanders, LEAVES) == ""
+        // Pixels of the core for a host that can't, of the same layer.
+        let other = host_of()?
+        assert told_of(mut other, 0, wanders, 0) == "load "
+    }
+}
+
+priv fn mixed_inside(s: u32, mut ui: Ui<u32>) {
+    ui.clip(.Oval, Style { w: .Px(80.0), h: .Px(80.0), bg: if s == 0 { Color { r: 200 } } else { CLEAR } }) { mut ui =>
+        ui.box(Style { w: .Px(40.0), h: .Px(40.0), bg: Color { b: 255 } })
+        ui.blend(.Multiply, Style { w: .Fill, h: .Fill }) { mut ui => ui.box(Style { w: .Fill, h: .Fill, bg: Color { r: 128, g: 255 } }) }
+    }
+}
+
+test "layers mix on the graphics chip where something hides what is behind them, and in the core elsewhere" {
+    provide { std.sys.Host } {
+        let host = host_of()?
+        assert told_of(mut host, 0, mixed_inside, LEAVES) == "new new behind cut window "
+        let other = host_of()?
+        assert told_of(mut other, 1, mixed_inside, LEAVES) == "load "
+    }
+}

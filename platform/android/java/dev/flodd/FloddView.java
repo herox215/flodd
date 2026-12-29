@@ -45,6 +45,7 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
     private final boolean gpu;
     private long host;
     private Jobs jobs;
+    private Pace pace;
     /** For TalkBack; null until the app is open. */
     private Reader reader;
     /** `keyboard` is what the core wants, `keyboardSeen` whether Android has shown it since. */
@@ -142,6 +143,7 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
         } catch (IOException e) {
             Log.e("Flodd", "a picture of the app is missing", e);
         }
+        pace = new Pace(getContext());
         jobs = new Jobs((Activity) getContext(), host, new File(getContext().getFilesDir(), "flodd"), new Words(), this::ask);
         send(Core.SYSTEM_TEXT, 0, scale, 0, 0, now());
         jobs.run();
@@ -200,6 +202,7 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
         if (reader != null) reader.close();
         reader = null;
         jobs.close();
+        pace.close();
         Core.close(host);
         host = 0;
     }
@@ -246,7 +249,16 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
      */
     @TargetApi(33)
     private void frame(Choreographer.FrameData data) {
-        frame(data.getFrameTimeNanos(), data.getPreferredFrameTimeline().getExpectedPresentationTimeNanos() - EARLY);
+        if (host == 0) return;
+        Choreographer.FrameTimeline own = data.getPreferredFrameTimeline();
+        Choreographer.FrameTimeline[] all = data.getFrameTimelines();
+        long now = data.getFrameTimeNanos(), show = own.getExpectedPresentationTimeNanos();
+        long turn = all.length > 1 ? all[1].getExpectedPresentationTimeNanos() - all[0].getExpectedPresentationTimeNanos() : 16_666_667;
+        show += pace.plan(now, own.getDeadlineNanos(), turn);
+        pace.begin();
+        frame(now, show - EARLY);
+        pace.end();
+        pace.done(Core.busy(host));
     }
 
     private void frame(long nanos, long showAt) {
@@ -308,8 +320,10 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
     /** Answers whether the app used the event. */
     private boolean send(int kind, int id, float a, float b, float c, double time) {
         if (host == 0) return false;
+        pace.begin();
         int bits = Core.event(host, kind, id, a, b, c, time);
         jobs.run();
+        pace.end();
         ask();
         if (kind != Core.MOVE) mirror();
         if (Has.TEXTS && (bits & (Core.COPY | Core.PASTE)) != 0) clipboard(bits);
