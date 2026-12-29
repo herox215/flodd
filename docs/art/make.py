@@ -1,138 +1,106 @@
-"""Draws the pictures of the README: make.py [SCREENSHOT...]. It needs Pillow. Everything is set in cells of a few pixels, in five colours,
-with an ordered dither. With screenshots of 780 by 1560 pixels it also draws apps.webp. dev.webp is a recording, not drawn here."""
+"""Draws the pictures of the README: make.py BAT_LIGHT.png BAT_DARK.png [SCREENSHOT...]. It needs Pillow and numpy. The two engravings of the
+bat come from bat.py and engrave.py; screenshots of phones make apps.webp. dev.webp is a recording, not drawn here."""
 import math, sys
 from pathlib import Path
-from PIL import Image, ImageDraw
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 
-INK, DEEP, RED, CORAL, PALE = (10, 8, 9), (122, 12, 20), (208, 16, 32), (255, 90, 72), (244, 236, 230)
-PALETTE = [INK, DEEP, RED, CORAL, PALE]
-BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
-
-# Five by seven cells, a row per string.
-FONT = {k: v.split("/") for k, v in {
-    "A": ".###./#...#/#...#/#####/#...#/#...#/#...#", "B": "####./#...#/#...#/####./#...#/#...#/####.", "C": ".####/#..../#..../#..../#..../#..../.####",
-    "D": "####./.#..#/.#..#/.#..#/.#..#/.#..#/####.", "E": "#####/#..../#..../####./#..../#..../#####", "F": "#####/#..../#..../####./#..../#..../#....",
-    "G": ".####/#..../#..../#..##/#...#/#...#/.####", "H": "#...#/#...#/#...#/#####/#...#/#...#/#...#", "I": "###/.#./.#./.#./.#./.#./###",
-    "K": "#...#/#..#./#.#../##.../#.#../#..#./#...#", "L": "#..../#..../#..../#..../#..../#..../#####", "M": "#...#/##.##/#.#.#/#.#.#/#...#/#...#/#...#",
-    "N": "#...#/##..#/##..#/#.#.#/#..##/#..##/#...#", "O": ".###./#...#/#...#/#...#/#...#/#...#/.###.", "P": "####./#...#/#...#/####./#..../#..../#....",
-    "R": "####./#...#/#...#/####./#.#../#..#./#...#", "S": ".####/#..../#..../.###./....#/....#/####.", "T": "#####/..#../..#../..#../..#../..#../..#..",
-    "U": "#...#/#...#/#...#/#...#/#...#/#...#/.###.", "V": "#...#/#...#/#...#/#...#/.#.#./.#.#./..#..", "W": "#...#/#...#/#...#/#.#.#/#.#.#/##.##/#...#",
-    "X": "#...#/#...#/.#.#./..#../.#.#./#...#/#...#", "Y": "#...#/#...#/.#.#./..#../..#../..#../..#..", "Z": "#####/....#/...#./..#../.#.../#..../#####",
-    "0": ".###./#...#/#..##/#.#.#/##..#/#...#/.###.", "1": "..#../.##../..#../..#../..#../..#../.###.", "2": ".###./#...#/....#/..##./.#.../#..../#####",
-    "3": "####./....#/....#/.###./....#/....#/####.", "4": "#...#/#...#/#...#/#####/....#/....#/....#", "5": "#####/#..../####./....#/....#/#...#/.###.",
-    "6": ".###./#..../#..../####./#...#/#...#/.###.", "7": "#####/....#/...#./..#../..#../..#../..#..", "8": ".###./#...#/#...#/.###./#...#/#...#/.###.",
-    "9": ".###./#...#/#...#/.####/....#/....#/.###.", ".": "./././././#/#", ",": "../../../../.#/.#/#.", " ": "../../../../../../..", "×": "...../...../#...#/.#.#./..#../.#.#./#...#",
-}.items()}
+HERE = Path(__file__).resolve().parent
+S = 4                                                       # everything is drawn four times as large and then made smaller
+LOOKS = {"light": {"ink": (31, 16, 16), "soft": (112, 88, 84), "red": (143, 15, 27)}, "dark": {"ink": (243, 233, 222), "soft": (176, 156, 148), "red": (240, 104, 86)}}
+PAPER, RED = (246, 236, 222), (143, 15, 27)
 
 
-def wide(text, size): return sum((len(FONT[c][0]) + 1) * size for c in text) - size
+def font(name, size): return ImageFont.truetype(str(HERE / f"fonts/{name}.ttf"), round(size * S))
 
 
-class Sheet:
-    """Brightness from 0 to 3 per cell, which becomes INK to CORAL, and cells with a fixed colour over it."""
+class Vine:
+    """A stem that curls, with shoots and leaves, as printers cut them."""
 
-    def __init__(self, w, h, light): self.w, self.h, self.light, self.fixed = w, h, light, {}
+    def __init__(self, draw, colour): self.g, self.colour = draw, colour
 
-    def cells(self, text, x, y, size):
-        for c in text:
-            for r, row in enumerate(FONT[c]):
-                for k, on in enumerate(row):
-                    if on == "#": yield from ((x + k * size + i, y + r * size + j, (r * size + j) / (7 * size)) for i in range(size) for j in range(size))
-            x += (len(FONT[c][0]) + 1) * size
+    def stroke(self, p, w):
+        t = np.gradient(p, axis=0); t /= np.linalg.norm(t, axis=1)[:, None] + 1e-9
+        n = np.stack([-t[:, 1], t[:, 0]], 1) * np.asarray(w)[:, None] / 2
+        self.g.polygon([tuple(q * S) for q in np.vstack([p + n, (p - n)[::-1]])], fill=self.colour)
+        return t
 
-    def write(self, text, x, y, size, colour=None, edge=2):
-        """Without a colour it runs from CORAL at the top to RED."""
-        cells = list(self.cells(text, x, y, size))
-        for cx, cy, _ in cells:
-            for dx in range(-edge, edge + 1):
-                for dy in range(-edge, edge + 1): self.fixed[cx + dx, cy + dy] = 0
-        for cx, cy, down in cells: self.fixed[cx, cy] = colour if colour is not None else self.step(cx, cy, 3.15 - 1.3 * down)
+    def leaf(self, at, angle, long, turn=1):
+        t = np.linspace(0, 1, 24)[:, None]; d = np.array([math.cos(angle), math.sin(angle)]); n = np.array([-d[1], d[0]]) * turn
+        self.stroke(at + d * long * t + n * long * .28 * np.sin(t * math.pi * .9) * t, long * .42 * np.sin(math.pi * t[:, 0] ** .75) ** 1.2 + .3)
 
-    def box(self, x, y, w, h, value):
-        for cx in range(x, x + w):
-            for cy in range(y, y + h): self.fixed[cx, cy] = self.step(cx, cy, value((cx - x) / max(1, w), (cy - y) / h))
-
-    @staticmethod
-    def step(x, y, v): return max(0, min(3, int(v + (BAYER[y % 4][x % 4] + 0.5) / 16)))
-
-    def image(self, cell):
-        out = Image.new("P", (self.w, self.h))
-        out.putpalette([v for c in PALETTE for v in c])
-        out.putdata([self.fixed[x, y] if (x, y) in self.fixed else self.step(x, y, self.light(x, y)) for y in range(self.h) for x in range(self.w)])
-        return out.resize((self.w * cell, self.h * cell), Image.NEAREST)
+    def curl(self, at, angle, size, turn, wide, deep=1):
+        """A run that winds up into a ball at its end."""
+        n = 160; s = np.linspace(0, 1, n); bend = turn * (0.6 + 7.2 * s ** 1.7); step = size * (1 - .80 * s) / n * 3.0
+        a = angle + np.cumsum(bend) / n * 1.25; p = np.array(at) + np.cumsum(np.stack([np.cos(a), np.sin(a)], 1) * step[:, None], 0)
+        self.stroke(p, wide * (1 - .55 * s)); r = wide * .95; e = p[-1]; self.g.ellipse([*((e - r) * S), *((e + r) * S)], fill=self.colour)
+        for k, side in ((.16, -1), (.34, 1), (.50, -1)):
+            i = int(k * n); self.leaf(p[i], a[i] - side * turn * -.9, size * .30 * (1 - .5 * k), side * turn)
+        if deep: i = int(.26 * n); self.curl(p[i], a[i] - turn * .75, size * .52, -turn, wide * .75, deep - 1)
 
 
-def smooth(a, b, v):
-    t = max(0.0, min(1.0, (v - a) / (b - a)))
-    return t * t * (3 - 2 * t)
+def sheet(w, h): im = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0)); return im, ImageDraw.Draw(im)
+def save(im, name, scale):
+    """Few steps of transparency, and one colour per ink, keep the files small."""
+    a = np.asarray(im.resize((round(im.width / S * scale), round(im.height / S * scale)), Image.LANCZOS)).copy()
+    a[..., 3] = np.round(a[..., 3] / 255 * 7) * 255 / 7
+    inks = np.array([c for look in LOOKS.values() for c in look.values()] + [PAPER]); flat = a[..., :3].reshape(-1, 3).astype(int)
+    a[..., :3] = inks[np.argmin(((flat[:, None] - inks[None]) ** 2).sum(-1), 1)].reshape(a.shape[:2] + (3,)); a[a[..., 3] == 0] = 0
+    Image.fromarray(a).save(HERE / name, lossless=True, quality=100, method=6)
 
 
-def pool(at, w, h):
-    """Rings on a dark liquid that run outwards; `at` goes from 0 to 1 and then starts again without a jump."""
-    def light(x, y):
-        dx, dy = (x - w * 0.80) / h, (y - h * 0.50) / h * 1.25
-        far = math.hypot(dx, dy)
-        bent = far + 0.035 * math.sin(3 * math.atan2(dy, dx) + 1) * min(1, far * 2)
-        ring = 0.5 + 0.5 * math.sin(2 * math.pi * (bent * 4.2 - at))
-        shine = 0.5 - 0.5 * (dx + dy) / (far + 0.05)
-        return 3.3 * math.exp(-1.15 * bent) * (0.35 + 0.75 * ring ** 2) * (0.55 + 0.6 * shine) + 0.12 + 0.5 * smooth(0.9, 0.1, far)
-    return light
+def header(look, bat):
+    c = LOOKS[look]; w, h = 1200, 790; im, g = sheet(w, h)
+    mask = Image.open(bat).convert("L"); mask = mask.crop(mask.getbbox()); wide = 960 * S; mask = mask.resize((wide, mask.height * wide // mask.width), Image.LANCZOS)
+    im.paste(Image.new("RGBA", mask.size, (*c["red"], 255)), ((w * S - wide) // 2, 6 * S), mask)
+    g.text((w / 2 * S, 660 * S), "Flodd", font=font("IMFell", 215), fill=c["ink"], anchor="ms")
+    g.text((w / 2 * S, 752 * S), "Apps written in Blood.", font=font("IMFell-Italic", 62), fill=c["ink"], anchor="ms")
+    for side in (1, -1): Vine(g, c["red"]).curl((w / 2 + side * 262, 640), 0.15 if side > 0 else math.pi - 0.15, 84, -side, 4.2)
+    save(im, f"header-{look}.webp", 1.5)
 
 
-def banner(at):
-    w, h = 400, 150
-    s = Sheet(w, h, pool(at, w, h))
-    s.write("FLODD", 16, 18, 9, edge=3)
-    s.write("THE IDEA OF FLUTTER,", 17, 98, 2, 4)
-    s.write("IN A FRACTION OF THE SIZE.", 17, 119, 2, 4)
-    return s.image(3)
+FACTS = [("78×", "smaller Android app", "0.23 MB, Flutter 17.8 MB"), ("11×", "smaller website", "0.18 MB, Flutter 2.0 MB"), ("2.5×", "less memory", "41 MB, Flutter 101 MB")]
 
 
-def versus(rows):
-    """Bars, Flodd above Flutter: (title, claim, value, value as text, the same of Flutter)."""
-    w, h, row, head = 400, 40 + 78 * len(rows), 78, 40
-    ours_look, theirs_look = lambda _u, v: 3.3 - 0.9 * v, lambda _u, v: 1.55 - 0.9 * v
-    s = Sheet(w, h, lambda x, y: 0.10 + 0.25 * y / h)
-    s.box(14, 12, 14, 14, ours_look)
-    s.write("FLODD", 34, 12, 2, 3, 0)
-    s.box(112, 12, 14, 14, theirs_look)
-    s.write("FLUTTER", 132, 12, 2, 2, 0)
-    for i, (title, claim, ours, ours_said, theirs, theirs_said) in enumerate(rows):
-        y, most = head + i * row, 268
-        s.write(title, 14, y, 2, 4, 0)
-        s.write(claim, w - 14 - wide(claim, 2), y, 2, 3, 0)
-        for k, (value, said, colour) in enumerate([(ours, ours_said, None), (theirs, theirs_said, 2)]):
-            long = max(3, round(most * value / max(ours, theirs)))
-            top = y + 21 + k * 21
-            s.box(14, top, long, 16, ours_look if k == 0 else theirs_look)
-            s.write(said, 14 + long + 8, top + 1, 2, 3 if k == 0 else 2, 0)
-    return s.image(3)
+def facts(look):
+    c = LOOKS[look]; w, h = 1200, 262; im, g = sheet(w, h)
+    for y in (4, h - 10): g.rectangle([0, y * S, w * S, (y + 3) * S], fill=c["ink"])
+    for y in (11, h - 14): g.rectangle([0, y * S, w * S, (y + 1) * S], fill=c["ink"])
+    for i, (n, what, sizes) in enumerate(FACTS):
+        x = (200 + i * 400) * S
+        g.text((x, 128 * S), n, font=font("EBGaramond", 122), fill=c["red"], anchor="ms")
+        g.text((x, 180 * S), what, font=font("EBGaramond", 42), fill=c["ink"], anchor="ms")
+        g.text((x, 222 * S), sizes, font=font("EBGaramond-Italic", 33), fill=c["soft"], anchor="ms")
+    save(im, f"facts-{look}.webp", 1.5)
 
 
-ROWS = [
-    ("ANDROID APP", "78× SMALLER", 0.227, "0.23 MB", 17.8, "17.8 MB"),
-    ("WEBSITE", "11× SMALLER", 0.182, "0.18 MB", 2.0, "2.0 MB"),
-    ("MEMORY", "2.5× LESS", 41, "41 MB", 101, "101 MB"),
-    ("COLD START", "1.3× FASTER", 131, "131 MS", 168, "168 MS"),
-]
+def initial(letter):
+    """A woodcut letter between vines, the same on light and dark pages."""
+    w = 200; im, g = sheet(w, w); g.rectangle([0, 0, w * S, w * S], fill=RED)
+    g.rectangle([7 * S, 7 * S, (w - 7) * S, (w - 7) * S], outline=PAPER, width=2 * S)
+    v = Vine(g, PAPER)
+    for x, y, a, t in ((16, 100, -1.45, 1), (184, 100, math.pi + 1.45, -1), (16, 100, 1.45, -1), (184, 100, math.pi - 1.45, 1)): v.curl((x, y), a, 58, t, 3.4, 0)
+    f = font("IMFell", 190); g.text((w / 2 * S, 166 * S), letter, font=f, fill=PAPER, anchor="ms", stroke_width=9 * S, stroke_fill=RED); g.text((w / 2 * S, 166 * S), letter, font=f, fill=PAPER, anchor="ms")
+    save(im, f"initial-{letter.lower()}.webp", 1.5)
+
+
+def tail(look):
+    im, g = sheet(400, 110); v = Vine(g, LOOKS[look]["red"])
+    for side in (1, -1): v.curl((200 + side * 12, 56), 0.1 if side > 0 else math.pi - 0.1, 62, -side, 3.2)
+    v.g.polygon([(200 * S, 40 * S), (209 * S, 56 * S), (200 * S, 72 * S), (191 * S, 56 * S)], fill=v.colour); save(im, f"tail-{look}.webp", 1.5)
 
 
 def apps(files):
-    """Screenshots side by side on a glow."""
-    w, h, wide_, high, gap = 400, 268, 116, 232, 13
-    out = Sheet(w, h, lambda x, y: 2.6 * math.exp(-2.4 * math.hypot((x - w / 2) / w * 1.3, (y - h) / h)) - 0.1).image(3).convert("RGB")
-    left = (w - len(files) * wide_ - (len(files) - 1) * gap) // 2
+    """Screenshots side by side, each in a fine frame."""
+    w, h, wide = 1200, 740, 350; im = Image.new("RGBA", (w * 2, h * 2), (0, 0, 0, 0)); g = ImageDraw.Draw(im); gap = (w - 3 * wide) // 2
     for i, name in enumerate(files):
-        shot = Image.open(name).convert("RGB").resize((wide_ * 3, high * 3), Image.LANCZOS)
-        mask = Image.new("L", shot.size)
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, shot.width - 1, shot.height - 1), 30, fill=255)
-        out.paste(shot, ((left + i * (wide_ + gap)) * 3, (h - high) // 2 * 3), mask)
-    return out
+        shot = Image.open(name).convert("RGB"); high = round(shot.height * wide / shot.width); x, y = i * (wide + gap) * 2, (h - high)
+        m = Image.new("L", (wide * 2, high * 2)); ImageDraw.Draw(m).rounded_rectangle((3, 3, wide * 2 - 4, high * 2 - 4), 64, fill=255)
+        g.rounded_rectangle((x, y, x + wide * 2 - 1, y + high * 2 - 1), 66, fill=(*RED, 255)); im.paste(shot.resize((wide * 2, high * 2), Image.LANCZOS), (x, y), m)
+    im.resize((w, h), Image.LANCZOS).save(HERE / "apps.webp", quality=84, method=6)
 
 
 if __name__ == "__main__":
-    here = Path(__file__).parent
-    frames = [banner(i / 8).convert("RGB") for i in range(8)]
-    frames[0].save(here / "banner.webp", save_all=True, append_images=frames[1:], duration=150, loop=0, lossless=True, quality=100, method=6)
-    versus(ROWS).save(here / "versus.png", optimize=True)
-    if sys.argv[1:]: apps(sys.argv[1:]).save(here / "apps.webp", quality=82, method=6)
+    for look, bat in zip(LOOKS, sys.argv[1:3]): header(look, bat); facts(look); tail(look)
+    initial("O")
+    if sys.argv[3:]: apps(sys.argv[3:])
