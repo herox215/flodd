@@ -8,15 +8,21 @@ pub const DOTS_H: u64 = 4
 
 /// A character on its way to a cell.
 @derive(Copy)
-priv struct Ink { char: u32 = 0, color: flodd.Color = flodd.CLEAR, bold: bool = false, line: bool = false }
+priv struct Ink { char: u32 = 0, color: flodd.Color = flodd.CLEAR, attr: u16 = 0 }
 
 /// What is behind a wide character in the next cell.
 priv const TAIL: u32 = 1
 
+/// Above all characters: a letter of several, such as one with a mark or a flag, with its place in `Painter.joined`.
+priv const JOINED: u32 = 1 << 21
+
 pub struct Painter {
     priv px: Vec<u32> = []
     priv inks: Vec<Ink> = []
+    priv joined: Vec<str> = []
     priv signs: Vec<(u64, u32)> = []
+    /// How wide this terminal draws letters of several characters.
+    priv widths: ui.tokens.WidthMethod = .Unicode
     cols: u64 = 0
     rows: u64 = 0
 }
@@ -34,8 +40,10 @@ pub fn Painter.fit(mut p: Painter, cols: u64, rows: u64) {
 pub fn dot_scale() -> f32 { DOTS_W.to_f32() / flodd.CELL_W }
 
 /// Draws `list` into `grid`. `ring` is what the keyboard points at, and `caret` the place where text goes.
-pub fn Painter.draw(mut p: Painter, mut canvas: flodd.raster.Canvas, mut list: flodd.DisplayList, fonts: flodd.Fonts, caret: flodd.Rect, ring: flodd.Rect, mut grid: terminal.Grid, parts: flodd.Parts) {
+pub fn Painter.draw(mut p: Painter, mut canvas: flodd.raster.Canvas, mut list: flodd.DisplayList, fonts: flodd.Fonts, caret: flodd.Rect, ring: flodd.Rect, mut grid: terminal.Grid, parts: flodd.Parts) needs { std.tasks.Tasks } {
     p.inks = Vec.filled(p.cols * p.rows, Ink { })
+    p.joined.clear()
+    p.widths = grid.width_method
     let all = std.mem.take(mut list.cmds)
     let shapes: Vec<flodd.Cmd> = []
     p.sort(all, list, caret, flodd.Affine { }, mut shapes)
@@ -51,6 +59,7 @@ pub fn Painter.draw(mut p: Painter, mut canvas: flodd.raster.Canvas, mut list: f
     }
     list.cmds = move shapes
     list.damage = flodd.Rect { w: 1.0e6, h: 1.0e6 }
+    if parts.space || parts.effects { canvas.draw_ahead(list, parts) }
     let _ = canvas.draw(list, fonts, mut p.px, parts)
     list.cmds = move all
     list.damage = damage
@@ -74,15 +83,16 @@ priv fn Painter.sort(mut p: Painter, cmds: [flodd.Cmd], list: flodd.DisplayList,
                 // In a turned part the text stays upright, around the same middle.
                 let text = list.text[at..at + len]
                 let half = if turned { width_of(text) * 0.5 } else { 0.0 }
-                let (x, y) = m.at(x + half, y - size * 0.25)
-                p.write(text, x - half, y - flodd.CELL_H * 0.5, color, face == 1, clip)
+                let (x, y) = m.at(x + half, y - size.abs() * 0.25)
+                // The size of slanted letters is negative.
+                p.write(text, x - half, y - flodd.CELL_H * 0.5, color, (if face == 1 { terminal.ATTR_BOLD.bits } else { 0 }) | (if size < 0.0 { terminal.ATTR_ITALIC.bits } else { 0 }), clip)
             }
             .Icon { x, y, size, color, key } => {
                 let sign: u32 = 0
                 for s in p.signs { if s.0 == key { sign = s.1 } }
                 if sign == 0 || size >= flodd.CELL_H * 2.0 { if !turned { shapes.push(c) }; continue }
                 let (mx, my) = m.at(x + size * 0.5, y + size * 0.5)
-                p.write(std.text.from_scalar(sign), mx - flodd.CELL_W * 0.5, my - flodd.CELL_H * 0.5, color, true, clip)
+                p.write(std.text.from_scalar(sign), mx - flodd.CELL_W * 0.5, my - flodd.CELL_H * 0.5, color, terminal.ATTR_BOLD.bits, clip)
             }
             .Fill { rect, color, radius, border, border_color } => {
                 if turned { continue }
@@ -91,18 +101,20 @@ priv fn Painter.sort(mut p: Painter, cmds: [flodd.Cmd], list: flodd.DisplayList,
                 if rect.h <= flodd.CELL_H * 0.2 && p.underline(rect.intersect(clip)) { continue }
                 if border <= 0.0 && color.a > 0 && rect.w <= flodd.CELL_W * 2.0 && rect.h <= flodd.CELL_H && radius * 2.0 >= rect.h {
                     // A dot, such as that of a chosen radio button.
-                    p.write("●", rect.x + (rect.w - flodd.CELL_W) * 0.5, rect.y + (rect.h - flodd.CELL_H) * 0.5, color, false, clip)
+                    p.write("●", rect.x + (rect.w - flodd.CELL_W) * 0.5, rect.y + (rect.h - flodd.CELL_H) * 0.5, color, 0, clip)
                     continue
                 }
                 p.cover(rect.intersect(clip), color)
                 if border > 0.0 && rect.h < flodd.CELL_H * 2.0 && rect.w >= flodd.CELL_W * 3.0 {
                     // A frame that is one line high, such as a checkbox, has only its ends.
                     if color.a > 0 { shapes.push(.Fill { rect, color, radius, border: 0.0, border_color: flodd.CLEAR }) }
-                    p.write("[", rect.x, rect.y, border_color, true, clip)
-                    p.write("]", rect.x + rect.w - flodd.CELL_W, rect.y, border_color, true, clip)
+                    p.write("[", rect.x, rect.y, border_color, terminal.ATTR_BOLD.bits, clip)
+                    p.write("]", rect.x + rect.w - flodd.CELL_W, rect.y, border_color, terminal.ATTR_BOLD.bits, clip)
                     continue
                 }
-                shapes.push(c)
+                let (x, w) = whole_dot(rect.x, rect.w, flodd.CELL_W / DOTS_W.to_f32())
+                let (y, h) = whole_dot(rect.y, rect.h, flodd.CELL_H / DOTS_H.to_f32())
+                shapes.push(if border > 0.0 { c } else { .Fill { rect: flodd.Rect { x, y, w, h }, color, radius, border, border_color } })
             }
             // Too fine for a terminal. Only that it is pressed must show.
             .Grain { rect, color, radius, flooded } => if flooded && !turned { shapes.push(.Fill { rect, color, radius, border: 0.0, border_color: flodd.CLEAR }) }
@@ -122,6 +134,9 @@ priv fn Painter.sort(mut p: Painter, cmds: [flodd.Cmd], list: flodd.DisplayList,
     }
 }
 
+/// Where something starts and how long it is, at least a dot: a line of one pixel, such as a divider, would be a quarter as strong otherwise.
+priv fn whole_dot(at: f32, size: f32, dot: f32) -> (f32, f32) { if size >= dot || size <= 0.0 { (at, size) } else { (std.f32.floor(at / dot) * dot, dot) } }
+
 priv fn width_of(text: str) -> f32 {
     let n: u64 = 0
     for c in text.chars() { n += ui.tokens.scalar_width(c) }
@@ -136,35 +151,52 @@ priv fn Painter.cells(p: Painter, r: flodd.Rect) -> (u64, u64, u64, u64) {
 priv fn edge(v: f32, most: u64) -> u64 { flodd.clampf(std.f32.ceil(v - 0.5), 0.0, most.to_f32()).to_u64() }
 
 /// Text starts in the nearest cell. The line of letters always gets a row of its own.
-priv fn Painter.write(mut p: Painter, text: str, x: f32, y: f32, color: flodd.Color, bold: bool, clip: flodd.Rect) {
+priv fn Painter.write(mut p: Painter, text: str, x: f32, y: f32, color: flodd.Color, attr: u16, clip: flodd.Rect) {
     let (left, top, right, bottom) = p.cells(clip)
     let row = std.f32.round(y / flodd.CELL_H)
     if row < top.to_f32() || row >= bottom.to_f32() || color.a == 0 { return }
     let line = row.to_u64() * p.cols
     let col = std.f32.round(x / flodd.CELL_W).to_i64()
-    for c in text.chars() {
-        let scalar: u32 = c
-        let char: u32 = if scalar < 32 { 32 } else { scalar }
-        let w = ui.tokens.scalar_width(char).to_i64()
+    let from: u64 = 0
+    while from < text.len() {
+        let to = std.text.cluster_at(text, from).end
+        let letter = text[from..to]
+        from = to
+        // The layout gives every character its own width. A letter of several can need less, and marks have none.
+        let char: u32 = 0
+        let w: i64 = 0
+        for c in letter.chars() {
+            let scalar: u32 = c
+            scalar = std.num.max(scalar, 32)
+            if char == 0 { char = scalar }
+            w += ui.tokens.scalar_width(scalar).to_i64()
+        }
         if w == 0 { continue }
         if col >= left.to_i64() && col + w <= right.to_i64() {
             let at = line + col.to_u64()
-            p.inks[at] = Ink { char, color, bold }
-            if w == 2 { p.inks[at + 1] = Ink { char: TAIL } }
+            let need = ui.tokens.scalar_width(char)
+            if letter.len() > std.text.from_scalar(std.text.Char(char)).len() {
+                let whole = ui.tokens.str_width_with(letter, p.widths)
+                if whole > 0 && whole <= w.to_u64() { char = JOINED | p.joined.len().to_u32(); need = whole; p.joined.push("$letter") }
+            }
+            p.inks[at] = Ink { char, color, attr }
+            for i in 1..w.to_u64() { p.inks[at + i] = Ink { char: if i < need { TAIL } else { 32 }, color, attr } }
         }
         col += w
     }
 }
 
-/// Draws a thin line as an underline where there is text above it.
+/// Draws a thin line as one under or through the text where there is some.
 priv fn Painter.underline(mut p: Painter, r: flodd.Rect) -> bool {
     let row = std.f32.floor((r.y - 1.0) / flodd.CELL_H)
     if row < 0.0 || row >= p.rows.to_f32() { return false }
     let (left, _, right, _) = p.cells(r)
     let found = false
+    // One under the letters lies in the lowest quarter of the cell.
+    let attr = if r.y - row * flodd.CELL_H < flodd.CELL_H * 0.75 { terminal.ATTR_STRIKE } else { terminal.ATTR_UNDERLINE }
     for col in left..right {
         let at = row.to_u64() * p.cols + col
-        if p.inks[at].char != 0 { p.inks[at].line = true; found = true }
+        if p.inks[at].char != 0 { p.inks[at].attr |= attr.bits; found = true }
     }
     found
 }
@@ -197,8 +229,8 @@ priv fn Painter.show(p: Painter, mut grid: terminal.Grid) {
             }
             let under = mean(dots, 0xff)
             let color = mix(under, ink.color)
-            let attr = terminal.Attr { bits: (if ink.bold { terminal.ATTR_BOLD.bits } else { 0 }) | (if ink.line { terminal.ATTR_UNDERLINE.bits } else { 0 }) }
-            terminal.put_char(mut grid, col, row, std.text.Char(ink.char), terminal.style_full(paint_of(color), paint_of(under), attr))
+            let style = terminal.style_full(paint_of(color), paint_of(under), terminal.Attr { bits: ink.attr })
+            if ink.char & JOINED != 0 { terminal.put_grapheme(mut grid, col, row, p.joined[(ink.char & ~JOINED).to_u64()], style) } else { terminal.put_char(mut grid, col, row, std.text.Char(ink.char), style) }
         }
     }
 }

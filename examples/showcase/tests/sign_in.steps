@@ -1,0 +1,19 @@
+# Somebody signs in and adds something to do. The server is played by mocks/server.mock.
+mock server
+find Network
+tap Network
+tap Password
+type emilyspass
+tap Sign in
+expect Hello Emily
+sent POST /auth/login {"username": "emilys", "password": "emilyspass"}
+expect Buy milk
+gone Bake bread
+tap What to do
+type Bake bread
+key Enter
+expect The server has it
+expect Bake bread
+expect state.account.todos.len is 4
+sent POST /todos/add {"todo": "Bake bread", "completed": false}
+sent POST /todos/add Content-Type: application/json

@@ -27,7 +27,7 @@ test "a password is drawn as dots, and the caret and a tap land between them" {
         let round: u64 = 0
         for c in app.list.cmds { if c is .Fill { radius, .. } && radius == 16.0 { round += 1 } }
         assert app.list.text.is_empty() && round == 5
-        let i = app.typing().to_u64()
+        let i = app.ui.typing().to_u64()
         let step = DOT * 16.0
         let at: u64 = 0
         for k in 0..6u64 {
@@ -37,7 +37,7 @@ test "a password is drawn as dots, and the caret and a tap land between them" {
             at = after(app.state.text, at)
         }
         // A tap between the third and the fourth dot, and what is typed there.
-        app.taps = Taps { }
+        app.writing.taps = Taps { }
         poke(mut app, step * 3.0 + 1.0)
         let _ = app.event(.Text("x"), gate, demo_on)
         assert app.state.text == "Wi xé😀"
@@ -51,17 +51,17 @@ test "a password cannot be copied and does not show where its words end" {
         let app = locked("eins zwei")?
         assert push_key(mut app, .End) && push_key(mut app, .WordLeft) && app.ui.sel.caret == 0
         assert push_key(mut app, .WordRight) && app.ui.sel.caret == 9
-        app.taps = Taps { }
+        app.writing.taps = Taps { }
         poke(mut app, 12.0)
         poke(mut app, 12.0)
         assert app.ui.sel == Selection { anchor: 0, caret: 9 }
         assert !push_key(mut app, .Copy) && !push_key(mut app, .Cut)
         assert app.copied is .None && app.state.text == "eins zwei"
-        app.by_finger = true
-        app.show_menu(true)
+        app.writing.by_finger = true
+        app.writing.show_menu(mut app.ui, true)
         let _ = app.frame(40.0, gate, demo_on)
         // The menu offers to paste, and nothing else.
-        assert app.tools.x0 == app.tools.x2 && app.tools.x3 > app.tools.x2 && app.tools.x4 == app.tools.x3
+        assert app.writing.tools.x0 == app.writing.tools.x2 && app.writing.tools.x3 > app.writing.tools.x2 && app.writing.tools.x4 == app.writing.tools.x3
     }
 }
 

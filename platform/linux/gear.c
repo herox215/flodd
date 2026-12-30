@@ -214,14 +214,14 @@ static void online(uint32_t id) {
 
 void gear_order(uint32_t kind, uint32_t id, uint32_t ms, const char *name, const char *head, const uint8_t *body, size_t len) {
     switch (kind) {
-    case PICK: pick(id, name); break;
-    case CLIP: face_copy((const char *)body, len); break;
-    case AWAKE: awake(ms); break;
-    case FULL: full(ms); break;
-    case SOUND: play(id, name, head, body, len); break;
-    case SOCKET: call(id, name); break;
-    case TELL: say(ms, !*head, body, len); break;
-    case ONLINE: online(id); break;
+    case ORDER_PICK: pick(id, name); break;
+    case ORDER_CLIP: face_copy((const char *)body, len); break;
+    case ORDER_AWAKE: awake(ms); break;
+    case ORDER_FULL: full(ms); break;
+    case ORDER_SOUND: play(id, name, head, body, len); break;
+    case ORDER_SOCKET: call(id, name); break;
+    case ORDER_TELL: say(ms, !*head, body, len); break;
+    case ORDER_ONLINE: online(id); break;
     default: break; // a computer does not tremble
     }
 }

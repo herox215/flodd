@@ -118,7 +118,7 @@ test "a switch shows its new state at once for someone who wants less movement" 
         app.ui.around.still = true
         let _ = app.frame(0.0, poke_view, poked)
         app.state = true
-        app.stale = true
+        app.ui.stale = true
         let _ = app.frame(16.0, poke_view, poked)
         let track = app.ui.tree.nodes.filter { n => n.style.border == 2.0 }
         assert track.len() == 1 && track[0].style.bg == Kit.material(false).lit

@@ -68,6 +68,8 @@ it("it stays in its folder and survives mistakes", () => serve(async ({ place, w
   fs.symlinkSync("/etc", path.join(place, "away"))
   for (const [app, file] of [["..", "x"], [".", "../x"], [".", "/etc/hostname"], [".", "away/hostname"], [".", ".flodd/AGENTS.md"]]) assert((await tool("read", { app, file }))[1], file)
   assert((await tool("write", { app: ".", file: "away/x", text: "x" }))[1])
+  await tool("create", { app: "shop", name: "Shop" })
+  for (const file of ["/etc/hostname", "../../../../../../etc/hostname", "../away/hostname"]) has((await tool("run", { app: "shop", steps: [`reply /x ${file}`] }))[0], `${file} lies outside of`)
   has((await tool("read"))[0], "needs app, file")
   has((await tool("run", { app: ".", steps: ["--net"] }))[0], "fields beside steps")
   has((await tool("run", { app: ".", steps: "see" }))[0], "steps is a list of texts")

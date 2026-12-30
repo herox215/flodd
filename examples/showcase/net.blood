@@ -100,6 +100,7 @@ fn net(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                 ui.text(s.net.meal, flodd.TextStyle { bold: true, ..th.body() })
             }
         }
+        account(s.account, th, mut ui)
         part("Live data", "An answer that never ends: what is changed on Wikipedia right now.", th, mut ui) { mut ui =>
             buttons([(if s.net.watches { "Stop" } else { "Watch" }, .Net(.Watch))], th, mut ui)
             for i in 0..s.net.edits.len() { ui.key(i); ui.text(s.net.edits[i], flodd.TextStyle { lines: 1, ..th.body() }) }

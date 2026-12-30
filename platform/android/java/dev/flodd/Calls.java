@@ -5,10 +5,11 @@ import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.View;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Runs the code behind `w.call`, see Native.java, and passes on what it answers. */
+/** Runs the code behind `w.call` and `ui.native_view`, see Native.java, and passes on what it answers. */
 final class Calls {
     /** Hears an answer on the main thread. More follow unless it is the last. */
     interface Answers { void take(int id, Jobs.Result result, boolean last); }
@@ -34,15 +35,35 @@ final class Calls {
         Call call = new Call(this, activity, id, to.substring(Math.min(dot + 1, to.length())), body);
         open.put(id, call);
         guard(call, () -> {
-            Native code = natives.get(name);
-            if (code == null) natives.put(name, code = Has.code(name));
-            if (code == null) throw new ClassNotFoundException("no class " + name + " in the folder android/ is a Native");
-            code.call(call);
+            code(name).call(call);
         });
         return () -> {
             open.remove(id);
             if (call.stop != null) call.stop.run();
         };
+    }
+
+    /** The person left the app or came back. */
+    void shown(boolean on) {
+        for (Call call : open.values().toArray(new Call[0])) if (call.again != null) (on ? call.again : call.stop).run();
+    }
+
+    private Native code(String name) throws ClassNotFoundException {
+        Native code = natives.get(name);
+        if (code == null) natives.put(name, code = Has.code(name));
+        if (code == null) throw new ClassNotFoundException("no class " + name + " in the folder android/ is a Native");
+        return code;
+    }
+
+    /** The view for "Camera.preview front". An empty one stands for a view that fails. */
+    View view(String said) {
+        String[] part = said.split(" ", 2);
+        int dot = Math.max(part[0].lastIndexOf('.'), 0);
+        View made = null;
+        try {
+            made = code(part[0].substring(0, dot)).view(activity, part[0].substring(dot + 1), part[1]);
+        } catch (Exception | LinkageError e) { Log.w("Flodd", "the view " + said + " failed", e); }
+        return made != null ? made : new View(activity);
     }
 
     /** A call whose code fails has its answer too. */

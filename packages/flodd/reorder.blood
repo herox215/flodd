@@ -11,13 +11,14 @@ pub fn Ui.reorder<Msg: std.Storable>(
     mut ui: Ui<Msg>, count: u64, row_h: f32, th: Theme, key: (u64) -> u64, name: (u64) -> str, send: (u64, u64) -> Msg
     body: (mut Ui<Msg>, u64) -> ()
 ) {
-    let place = open(mut ui, .Stack, Style { w: .Fill, h: .Px(count.to_f32() * row_h) })
+    let high = row_cells(row_h)
+    let place = open(mut ui, .Stack, Style { w: .Fill, h: .Px(count.to_f32() * high) })
     let grip = grip_of(mut ui, place.node)
     let from = count
     let keys: Vec<u64> = []
     for i in 0..count { keys.push(key(i)) }
     for i in 0..count { if keyed_id(ui, keys[i], .Stack) == grip.row { from = i } }
-    let hold = carry(mut ui, place.node, grip, from, count, row_h)
+    let hold = carry(mut ui, place.node, grip, from, count, high)
     if hold.done && hold.to != from { ui.out.push(send(from, hold.to)) }
     // The carried row is the last child, so it lies over the others.
     for n in 0..count + 1 {
@@ -25,7 +26,7 @@ pub fn Ui.reorder<Msg: std.Storable>(
         let up = n == count
         if i >= count || (i == hold.lifted && !up) { continue }
         ui.key(keys[i])
-        let row = open_row(mut ui, if up { hold.y } else { slot_of(i, hold.lifted, hold.to).to_f32() * row_h }, row_h, up, th)
+        let row = open_row(mut ui, if up { hold.y } else { slot_of(i, hold.lifted, hold.to).to_f32() * high }, high, up, th)
         body(mut ui, i)
         close_row(mut ui, row, i, count, name(i), th)
     }

@@ -1,0 +1,81 @@
+/// Signing in at a server and a list there. `mocks/server.mock` plays that server in the tests and in `flodd dev --mock server`, so all of this also works before there is one.
+namespace showcase
+
+@derive(Eq, flodd.Keep) enum AccountMsg { Name(str), Word(str), Enter, Entered, Load, Loaded, Draft(str), Add, Added, Out }
+
+@derive(flodd.Keep)
+struct Account {
+    name: str = "emilys"
+    word: flodd.Secret = flodd.Secret { }
+    /// Who is signed in, or nobody.
+    who: str = ""
+    draft: str = ""
+    todos: Vec<str> = []
+}
+
+priv const TODOS: str = "https://dummyjson.com"
+
+@derive(std.Json) struct Login { username: str, password: str }
+@derive(std.Json) struct Person { firstName: str }
+@derive(std.Json) struct Todo { todo: str, completed: bool = false, userId: u64 = 1 }
+@derive(std.Json) struct Todos { todos: Vec<Todo> }
+
+priv fn posted(path: str, body: str) -> flodd.Request {
+    flodd.Request { url: "$TODOS$path", method: "POST", headers: [flodd.Header { name: "Content-Type", value: "application/json" }], body: std.bytes.of_str(body) }
+}
+
+fn on_account(mut s: State, move m: AccountMsg, mut w: flodd.Work<Msg>) {
+    match move m {
+        .Name(t) => s.account.name = t
+        .Word(t) => s.account.word.text = t
+        .Enter => {
+            s.said = "Signing in"
+            let _ = w.fetch(posted("/auth/login", std.json.encode(Login { username: s.account.name.clone(), password: s.account.word.text.clone() })), .Account(.Entered))
+        }
+        .Entered => match move w.reply() {
+            .Ok(r) => {
+                let got: Option<Person> = try std.json.decode<Person>(r.text())
+                if r.is_ok() && got is .Some(p) {
+                    s.account.who = p.firstName.clone()
+                    s.account.word = flodd.Secret { }
+                    s.said = "Hello ${p.firstName}"
+                    on_account(mut s, .Load, mut w)
+                } else { s.said = if r.status == 400 || r.status == 401 { "Wrong name or password" } else { "The server says ${r.status}" } }
+            }
+            .Err(why) => s.said = told(why)
+        }
+        .Load => { let _ = w.fetch(flodd.Request { url: "$TODOS/todos?limit=3" }, .Account(.Loaded)) }
+        .Loaded => match move w.reply() {
+            .Ok(r) => {
+                let got: Option<Todos> = try std.json.decode<Todos>(r.text())
+                if got is .Some(all) { s.account.todos = all.todos.map { t => t.todo.clone() } } else { s.said = "The server says ${r.status}" }
+            }
+            .Err(why) => s.said = told(why)
+        }
+        .Draft(t) => s.account.draft = t
+        .Add => { s.said = "Sending"; let _ = w.fetch(posted("/todos/add", std.json.encode(Todo { todo: s.account.draft.clone() })), .Account(.Added)) }
+        .Added => match move w.reply() {
+            .Ok(r) => if r.is_ok() { s.said = "The server has it"; s.account.draft = ""; on_account(mut s, .Load, mut w) } else { s.said = "The server says ${r.status}" }
+            .Err(why) => s.said = told(why)
+        }
+        .Out => { s.account = Account { }; s.said = "Signed out" }
+    }
+}
+
+fn account(a: Account, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    part("Sign in", "At a server for trying out, with the password emilyspass. It forgets what is added. With flodd dev --mock server the app needs no server at all.", th, mut ui) { mut ui =>
+        if a.who == "" {
+            ui.entry(.User)
+            ui.text_field(a.name, "Name", th) { t => Msg.Account(.Name(t.clone())) }
+            ui.entry(.Password)
+            ui.text_field(a.word.text, "Password", th) { t => Msg.Account(.Word(t.clone())) }
+            ui.on_enter(.Account(.Enter))
+            buttons([("Sign in", .Account(.Enter))], th, mut ui)
+        } else {
+            for i in 0..a.todos.len() { ui.key(i); ui.text(a.todos[i], th.body()) }
+            ui.text_field(a.draft, "What to do", th) { t => Msg.Account(.Draft(t.clone())) }
+            ui.on_enter(.Account(.Add))
+            buttons([("Add", .Account(.Add)), ("Look again", .Account(.Load)), ("Sign out", .Account(.Out))], th, mut ui)
+        }
+    }
+}

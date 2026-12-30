@@ -56,7 +56,7 @@ fn Host.pinch<S, Msg: std.Clone>(mut host: Host<S, Msg>, kind: u32, id: u32, x: 
     }
     let old = host.pinch.fingers[at]
     if !taken {
-        if count == 2 || !host.app.can_pan() || std.f32.max((x - old.x).abs(), (y - old.y).abs()) <= SLIP { return false }
+        if count == 2 || !host.app.touching.can_pan() || std.f32.max((x - old.x).abs(), (y - old.y).abs()) <= SLIP { return false }
         if !host.take(old.x, old.y, 1.0, parts) { return false }
     }
     if parts.land && count == 2 && host.tilts(at, x, y) { return true }

@@ -110,7 +110,7 @@ test "the text, the caret and the selection of a field lie in its middle, as the
                 assert lines.len() == 2
                 // Both are `h` high, and the button lies right below the field.
                 assert (lines[1] - lines[0] - h).abs() < 0.01
-                app.focus_on(app.ui.tree.nodes[field].id, Selection { })
+                app.writing.focus_on(mut app.ui, app.ui.tree.nodes[field].id, Selection { })
                 let caret = app.caret_rect()
                 assert caret.h > 0.0 && (caret.y + caret.h * 0.5 - top - h * 0.5).abs() < 0.01
             }
@@ -136,7 +136,7 @@ test "the border of a field takes the accent while somebody types in it, and an 
         assert fields.len() == 3
         // Which box has the accent, from above, when the caret is in the first field, the second, the third and in none.
         for i in 0..4u64 {
-            app.focus_on(if i < 3 { fields[i] } else { 0 }, Selection { })
+            app.writing.focus_on(mut app.ui, if i < 3 { fields[i] } else { 0 }, Selection { })
             let _ = app.frame(10.0 + i.to_f64(), forms, no_change)
             let at: u64 = 0
             for c in app.list.cmds {

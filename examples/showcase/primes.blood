@@ -1,0 +1,15 @@
+/// A calculation that takes longer than a picture may, for the page "Phone".
+namespace showcase
+
+/// How many prime numbers lie below a number, with the sieve of Eratosthenes. `w.compute` runs it beside the app.
+fn compute(below: u64) -> u64 {
+    let crossed: Vec<bool> = Vec.filled(below, false)
+    let count: u64 = 0
+    for n in 2..below {
+        if crossed[n] { continue }
+        count += 1
+        let i = n * n
+        while i < below { crossed[i] = true; i += n }
+    }
+    count
+}

@@ -1,5 +1,5 @@
 # Part of build.sh, for apps with code of their own: Java and libraries in the folder android/ of the app and of its packages, or purchases/ here.
-# See "Code in Java and JavaScript" in docs/guide.md. Flodd needs no Kotlin. Only an app that brings files in Kotlin gets their compiler,
+# See "Code of your own for a platform" in docs/guide.md. Flodd needs no Kotlin. Only an app that brings files in Kotlin gets their compiler,
 # in the version of the library of Kotlin that its own libraries.txt names.
 code=$out/code
 
@@ -7,7 +7,7 @@ code=$out/code
 find_code() {
   folders=()
   # The bash of macOS wants the first bracket of a pattern inside $( ).
-  for folder in "examples/$name/android" packages/*/android $(case " $uses " in (*" purchases "*) echo "$here/purchases" ;; esac); do if [ -d "$folder" ]; then folders+=("$folder"); fi; done
+  for folder in "examples/$name/android" $(for one in $(sh tools/flodd about "$name" packages); do echo "packages/$one/android"; done) $(case " $uses " in (*" purchases "*) echo "$here/purchases" ;; esac); do if [ -d "$folder" ]; then folders+=("$folder"); fi; done
   rm -rf "$code"; mkdir -p "$code/classes" "$code/java" "$code/res"
   java_code=(); kotlin_code=(); lists=(); parts=()
   while IFS= read -r file; do

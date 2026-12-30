@@ -132,6 +132,7 @@ priv fn paint(mut t: Tree, fonts: Fonts, over: Overlay, window: Size, mut out: D
     out.cmds.clear()
     out.text.clear()
     if parts.looks { out.coats.clear(); out.stops.clear() }
+    if parts.floats { t.floats.clear() }
     if t.root != NIL {
         let clip = Rect { w: window.w, h: window.h }
         out.cmds.push(.Clip { rect: clip })
@@ -229,10 +230,18 @@ priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, o
         if t.nodes[i].wide != sx + sy { t.nodes[i].wide = sx + sy; t.damage = t.damage.union(inner); t.rolls = true }
     }
     let child = t.nodes[i].first
+    let floats = parts.floats && t.room.w != 0.0
     while child != NIL {
-        paint_node(mut t, fonts, over, child, r.x - sx, r.y - sy, inner, mut out, parts)
+        if floats && t.nodes[child.to_u64()].floats() {
+            hold_float(mut t, child, r.x - sx, r.y - sy)
+        } else {
+            // A dialog covers what floats on the page below it.
+            if floats && t.nodes[child.to_u64()].kind is .Layer && t.fills(i) { paint_floats(mut t, fonts, over, n, inner, mut out, parts) }
+            paint_node(mut t, fonts, over, child, r.x - sx, r.y - sy, inner, mut out, parts)
+        }
         child = t.nodes[child.to_u64()].next
     }
+    if floats && (kind is .Layer || n == t.root) && t.fills(i) { paint_floats(mut t, fonts, over, n, inner, mut out, parts) }
     if layer.shade > 0.0 {
         out.fill(r, Color { }.dim(layer.shade * over.alpha), 0.0)
     }

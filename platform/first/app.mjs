@@ -1,8 +1,9 @@
 // Runs an app without a browser, to see what a website shows at first. The module is a build with `embed_first.blood`.
 import fs from "node:fs"
+import { ORDER, RESULT } from "../web/orders.js"
 
-// The numbers are those of jobs.js and reader.js.
-const JOB = { load: 3, address: 11, visit: 12 }, DONE = 0, MISSING = 3, RESIZE = 7, AROUND = 13, DARK = 4
+// The numbers of the events are those of reader.js.
+const RESIZE = 7, AROUND = 13, DARK = 4
 const WORDS = 18, MOST = 20000, NONE = 0xffffffff
 
 // Answers `open(address, w, h)`, which gives the app in a window of that size after its first frame.
@@ -73,16 +74,16 @@ function greet(e, app, put, text, address) {
     const need = Number(e.fl_work(app, at, size))
     if (!need || need > size) return named
     const order = new DataView(e.memory.buffer, at, need), kind = order.getUint32(0, true), id = order.getUint32(4, true)
-    if (kind === JOB.address) {
+    if (kind === ORDER.address) {
       const length = order.getUint32(12, true), head = 16 + length
       named.address = text(at + 16, length)
       named.title = text(at + head + 4, order.getUint32(head, true))
     }
-    if (kind === JOB.load) e.fl_answer(app, id, MISSING, 0, 0, 0, 0)
+    if (kind === ORDER.load) e.fl_answer(app, id, RESULT.missing, 0, 0, 0, 0)
     // The app asks again for the next address, which never comes.
-    if (kind === JOB.visit && !visited) {
+    if (kind === ORDER.visit && !visited) {
       visited = true
-      e.fl_answer(app, id, DONE, 0, 0, ...put(new TextEncoder().encode(address)))
+      e.fl_answer(app, id, RESULT.done, 0, 0, ...put(new TextEncoder().encode(address)))
     }
   }
 }

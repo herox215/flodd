@@ -1,9 +1,9 @@
 /// What comes from afar and from nearby: messages of a server, the store, a device with Bluetooth, and code in Java and JavaScript. The line at the top says what came of the last button.
 namespace showcase
 
-@derive(Copy, Eq, flodd.Keep) enum FarMsg { On, Subscribed, Off, Quiet, Hear, Pushed, Shelf, Shown, Buy(u64), Owned, Done, Find, Found, Follow, Beat, Level, Told }
+@derive(Copy, Eq, flodd.Keep) enum FarMsg { On, Subscribed, Off, Quiet, Hear, Pushed, Shelf, Shown, Buy(u64), Owned, Done, Find, Found, Follow, Beat, Level, Told, Travel }
 
-@derive(flodd.Keep) struct Far { ear: u32 = 0, shelf: Vec<flodd.Product> = [], belt: str = "", beats: u32 = 0 }
+@derive(flodd.Keep) struct Far { ear: u32 = 0, shelf: Vec<flodd.Product> = [], belt: str = "", beats: u32 = 0, away: bool = false }
 
 /// The public key of the server that may send pushes. Your own comes from `npx web-push generate-vapid-keys`.
 priv const SERVER: str = "BGjygFj3-VihnW9RPvtOAaXdkMqkyVE4_fJhOP66zPECq5G-0iYjGw3sjwsIS24wUZLk5Y8P4OQtDIJJPy4jQak"
@@ -37,6 +37,7 @@ fn on_far(mut s: State, m: FarMsg, mut w: flodd.Work<Msg>) {
             .Failed(why) => { s.far.beats = 0; s.said = told(why) }
         }
         .Level => { let _ = w.call("Battery.level", "", .Far(.Told)) }
+        .Travel => s.far.away = !s.far.away
         .Told => s.said = match move w.reply() { .Ok(r) => "The battery has ${r.text()} percent", .Err(why) => told(why) }
     }
 }
@@ -55,5 +56,10 @@ fn far(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             if s.far.belt != "" { buttons([(if s.far.beats == 0 { "Follow the heart" } else { "Stop" }, .Far(.Follow))], th, mut ui) }
         }
         part("Own code", "Java on Android, JavaScript in browsers.", th, mut ui) { mut ui => buttons([("How full is the battery?", .Far(.Level))], th, mut ui) }
+        part("A view of the system", "A clock of Android or of the browser stands in the page, scrolls with it and takes a text.", th, mut ui) { mut ui =>
+            ui.label(if s.far.away { "Time in Tokyo" } else { "Time in Berlin" })
+            ui.native_view("Clock.face", if s.far.away { "Asia/Tokyo" } else { "Europe/Berlin" }, flodd.Style { w: .Fill, h: .Px(48.0) })
+            buttons([(if s.far.away { "To Berlin" } else { "To Tokyo" }, .Far(.Travel))], th, mut ui)
+        }
     }
 }

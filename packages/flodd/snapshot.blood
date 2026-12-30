@@ -113,7 +113,7 @@ priv fn App.take_over<S: std.Storable, Msg: Keep + std.Storable + std.Clone>(mut
     // The host may have shown the app for a moment already.
     let sizes = std.mem.take(mut app.ui.tree.sizes)
     app.cancel(Parts.none())
-    app.fling = .None
+    app.touching.fling = .None
     app.ui.tree = Tree { nodes: move tree, sizes: move sizes, damage: Rect { w: app.ui.window.w, h: app.ui.window.h } }
     app.ui.taps.clear()
     for i in 0..app.ui.tree.nodes.len() {
@@ -124,7 +124,7 @@ priv fn App.take_over<S: std.Storable, Msg: Keep + std.Storable + std.Clone>(mut
     app.ui.focus = focus
     app.ui.sel = sel
     app.take_pictures()
-    app.stale = true
+    app.ui.stale = true
     if !alive {
         for w in app.work.waiting.clone() {
             let _ = app.answer(w.id, if w.job is .Timer { .Ok(Reply { }) } else { .Err(.Offline) }, on)

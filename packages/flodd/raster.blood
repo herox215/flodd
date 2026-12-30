@@ -207,7 +207,7 @@ priv fn Canvas.scaled(mut c: Canvas, place: u64, b: flodd.Box2, stretch: bool, n
 pub fn Canvas.pixels(c: Canvas) -> u64 { c.w.to_u64() * c.h.to_u64() }
 
 /// The pixels a rectangle touches, inside the canvas.
-priv fn Canvas.outer(c: Canvas, r: flodd.Rect) -> flodd.Box2 {
+fn Canvas.outer(c: Canvas, r: flodd.Rect) -> flodd.Box2 {
     r.outer(c.scale).cut(flodd.Box2 { x0: 0, y0: 0, x1: c.w.to_i32(), y1: c.h.to_i32() })
 }
 

@@ -6,6 +6,7 @@
 // The host notices nothing. Everything runs on the main thread. A replaced core stays in memory, because
 // unloading a library with thread-local data is not safe.
 #include "../flodd_core.h"
+#include "../orders.h"
 #include <dirent.h>
 #include <dlfcn.h>
 #include <stdbool.h>
@@ -48,13 +49,16 @@ uint64_t fl_matter_lend(uint64_t app, uint64_t number);
 void fl_matter_step(uint64_t job);
 void fl_matter_return(uint64_t app, uint64_t number, uint64_t job);
 void fl_matter_end(uint64_t app);
-#define FALLS(X) X(fl_matter_lend) X(fl_matter_step) X(fl_matter_return) X(fl_matter_end)
+// platform/compute/embed_compute.blood; only a core that has a `compute`.
+uint64_t fl_compute(const uint8_t *task, size_t len);
+uint64_t fl_computed(uint64_t found, uint8_t *out, size_t len);
+#define SOME(X) X(fl_matter_lend) X(fl_matter_step) X(fl_matter_return) X(fl_matter_end) X(fl_compute) X(fl_computed)
 
 typedef struct {
     uint64_t app;
 #define FIELD(name) __typeof__(name) *name;
     CALLS(FIELD)
-    FALLS(FIELD)
+    SOME(FIELD)
 } Core;
 
 typedef struct { uint8_t *at; size_t len; } Bytes;
@@ -133,7 +137,7 @@ static bool load(Core *core, const char *path) {
     if (!core->name) { LOG("reload: the core lacks " #name); return false; }
     CALLS(FIND)
 #define TRY(name) core->name = (__typeof__(name) *)dlsym(lib, #name);
-    FALLS(TRY)
+    SOME(TRY)
     return true;
 }
 
@@ -372,12 +376,12 @@ uint32_t fl_boxes(uint64_t app, uint32_t *boxes, size_t boxes_len, uint8_t *atla
 // code changes only in a frame. A new core orders its words again.
 // Every core numbers its DECODE orders from the start. The host gets numbers that also tell the round, so
 // that pixels ordered by a replaced core don't end up in another picture.
-enum { DECODE = 7, ROUND = 1000000 };
+enum { ROUND = 1000000 };
 
 uint64_t fl_work(uint64_t app, uint8_t *out, size_t len) {
     Dev *d = dev_of(app);
     uint64_t need = d->core.fl_work(d->core.app, out, len);
-    if (need < 8 || need > len || out[0] != DECODE) return need;
+    if (need < 8 || need > len || out[0] != ORDER_DECODE) return need;
     uint32_t id = (uint32_t)out[4] | (uint32_t)out[5] << 8 | (uint32_t)out[6] << 16 | (uint32_t)out[7] << 24;
     id += d->round * ROUND;
     for (int i = 0; i < 4; i++) out[4 + i] = (uint8_t)(id >> (8 * i));
@@ -416,6 +420,8 @@ PASS(uint32_t, fl_semantics, (uint64_t app, uint32_t *words, size_t count, uint8
 uint32_t fl_scan(const uint8_t *gray, size_t gray_len, uint32_t w, uint32_t h, uint8_t *out, size_t len) {
     return shown ? shown->core.fl_scan(gray, gray_len, w, h, out, len) : 0;
 }
+uint64_t fl_compute(const uint8_t *task, size_t len) { return shown && shown->core.fl_compute ? shown->core.fl_compute(task, len) : 0; }
+uint64_t fl_computed(uint64_t found, uint8_t *out, size_t len) { return shown && shown->core.fl_computed ? shown->core.fl_computed(found, out, len) : 0; }
 // The world that is away belongs to the core that gave it. When that has been replaced meanwhile, nobody misses the world, and it stays in memory like the core.
 static Core lender;
 uint64_t fl_matter_lend(uint64_t app, uint64_t number) {

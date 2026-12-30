@@ -1,0 +1,44 @@
+/// The sensors of a phone: how it turns, how it is held and shaken, and where north is. An app that wants them has `Dep { name: "sensors" }` in its package.blood.
+///
+/// ```blood
+/// .Follow => s.follows = sensors.accelerometer(mut w, 20, .Held)
+/// .Held => match move w.called(s.follows, .Held) {
+///     .More(r) | .Last(r) => s.pull = sensors.axes(r)
+///     .Failed(_) => s.follows = 0                         // this device has none, or the person said no
+/// }
+/// .Leave => { w.cancel(s.follows); s.follows = 0 }        // a sensor that nobody looks at only empties the battery
+/// ```
+///
+/// Readings come about every so many milliseconds, 20 for a game and 100 for a compass, until [[flodd.Work.cancel]]. They pause while the app is not on the screen.
+/// In Safari on an iPhone the person is asked first, and only when the call comes from a tap. Websites have sensors only with https.
+/// Without a sensor, as on nearly every computer, the answer is `.Err(.Missing)`, or `.Refused` where Flodd has no code for calls.
+namespace sensors
+
+/// The sides of the screen, however the device is held: `x` leads to the right, `y` to its upper edge and `z` out of it, to the person.
+@derive(Copy, Eq, Show, flodd.Keep)
+pub struct Axes { x: f32 = 0.0, y: f32 = 0.0, z: f32 = 0.0 }
+
+/// How fast the device turns about each axis, in degrees a second, counterclockwise for somebody whom the axis points at. [[axes]] reads it.
+pub fn gyroscope<Msg>(mut w: flodd.Work<Msg>, every: u32, move then: Msg) -> u32 { w.call("Sensors.gyroscope", "$every", move then) }
+
+/// What pushes the device, in metres per second squared. At rest that is what holds it against gravity: 9.8 along the axis that points up, so `z` for a phone on a table.
+/// [[axes]] reads it. All three are near 0 while it falls, and far from 9.8 together when somebody shakes it.
+pub fn accelerometer<Msg>(mut w: flodd.Work<Msg>, every: u32, move then: Msg) -> u32 { w.call("Sensors.accelerometer", "$every", move then) }
+
+/// Where the upper edge of the screen points, or the back of the device when it stands upright. [[heading]] reads it. Metal and magnets nearby mislead it.
+pub fn compass<Msg>(mut w: flodd.Work<Msg>, every: u32, move then: Msg) -> u32 { w.call("Sensors.compass", "$every", move then) }
+
+/// A reading of the [[compass]] in degrees: 0 for magnetic north, 90 for the east.
+pub fn heading(r: flodd.Reply) -> f32 { axes(r).x }
+
+/// A reading of the [[gyroscope]] or the [[accelerometer]]. The code of each platform sends whole thousandths, and so does
+/// a step of `flodd run`: `reply Sensors.accelerometer "-120 0 9807"`. Read by hand, as the parser of `std` is 4 KB.
+@inline(never)
+pub fn axes(r: flodd.Reply) -> Axes {
+    let all: [f32; 3] = [0.0; 3]
+    let (i, sign): (u64, f32) = (0, 1.0)
+    for b in r.body {
+        if b == ' ' { i += 1; sign = 1.0 } else if b == '-' { sign = -1.0 } else if i < 3 && b >= '0' && b <= '9' { all[i] = all[i] * 10.0 + (b - '0').to_f32() * sign }
+    }
+    Axes { x: all[0] / 1000.0, y: all[1] / 1000.0, z: all[2] / 1000.0 }
+}

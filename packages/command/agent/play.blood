@@ -1,9 +1,9 @@
 /// The steps of `flodd run`, `flodd use` and `flodd test`: what a person would do, and what they would look at.
 namespace command.agent
 
-const STEPS: [str; 22] = ["tap", "hold", "set", "type", "key", "scroll", "find", "wait", "open", "size", "restart", "expect", "gone", "see", "state", "why", "shot", "press", "release", "stick", "finger", "lift"]
+const STEPS: [str; 26] = ["tap", "hold", "set", "type", "key", "scroll", "find", "wait", "open", "size", "restart", "expect", "gone", "see", "state", "why", "shot", "press", "release", "stick", "finger", "lift", "reply", "mock", "sent", "unsent"]
 /// These change nothing.
-priv const LOOKS: [str; 7] = ["expect", "gone", "see", "state", "why", "shot", "page"]
+priv const LOOKS: [str; 9] = ["expect", "gone", "sent", "unsent", "see", "state", "why", "shot", "page"]
 
 /// The first word of a step, and what is behind it.
 fn word_of(step: str) -> (str, str) {
@@ -82,6 +82,7 @@ fn without(text: str, start: str) -> str { if text.starts_with(start) { text[sta
 fn App.play(mut a: App, step: str) needs { Agent } fails { Problem, std.sys.IoError } {
     let (word, rest) = word_of(step)
     if word.starts_with("#") { return a.settle()? }
+    if word != "reply" { a.together = false }
     if !one_of(LOOKS, word) && word != "wait" { a.began = -1.0 }
     match word {
         "tap" => a.tap(rest)?
@@ -137,7 +138,8 @@ fn App.play(mut a: App, step: str) needs { Agent } fails { Problem, std.sys.IoEr
             let made = a.pages(if widths.is_empty() { [320.0, 390.0, 1280.0] } else { widths })?
             a.keep(words.get_cloned(0) ?? fail problem("`page` needs the name of a file"), made)?
         }
-        "reply" => fail problem("`reply` belongs into a test, see `flodd test -h`; here there is --reply")
+        "reply" | "mock" => a.prepare(step)?
+        "sent" | "unsent" => a.look_for_request(rest, word == "sent")?
         "why" => { let i = a.find_any(rest)?; print(a.why(i)?) }
         "state" => print("state\n${std.text.join(a.state()?.lines(), "\n")}")
         "see" => {}

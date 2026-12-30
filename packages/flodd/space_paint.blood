@@ -12,9 +12,9 @@ const SAMPLES: [(f32, f32); 4] = [(-0.125, -0.375), (0.375, -0.125), (-0.375, 0.
 
 /// A corner with all that lies between corners. `n`, `p` and `spot` are times `w`.
 @derive(Copy)
-priv struct Pin { x: f32, y: f32, w: f32, n: V3, p: V3, spot: Spot2 }
+struct Pin { x: f32, y: f32, w: f32, n: V3, p: V3, spot: Spot2 }
 
-priv struct Face { a: Pin, b: Pin, c: Pin, ink: V3, top: i32, end: i32, shape: u32 }
+struct Face { a: Pin, b: Pin, c: Pin, ink: V3, top: i32, end: i32, shape: u32 }
 
 fn lay_space(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8, parts: Parts) {
     for s in list.spaces { if s.id == id { s.lay(mut c, mut px, clip, list, rect, radius, alpha, parts) } }
@@ -24,6 +24,13 @@ priv fn SpaceView.lay(s: SpaceView, mut c: flodd.raster.Canvas, mut px: [u32], c
     let box = rect.snap(c.scale)
     let v = box.cut(clip)
     if v.is_empty() { return }
+    let (at, due, covers) = s.due(mut c, list, box, parts)
+    if due { let (w, h) = (c.stills[at].w, c.stills[at].h); c.stills[at].px = s.pixels(w, h, covers, c.covers, parts) }
+    flodd.sample.draw(c, mut px, c.stills[at], box, v, box.fit_radius(radius * c.scale), alpha, true)
+}
+
+/// The place of its picture in `stills`, whether that has to be drawn, and what then covers each mesh.
+fn SpaceView.due(s: SpaceView, mut c: flodd.raster.Canvas, list: DisplayList, box: Box2, parts: Parts) -> (u64, bool, Vec<u64>) {
     let w = (box.x1 - box.x0).to_f32()
     let h = (box.y1 - box.y0).to_f32()
     let k = if s.moves { std.f32.min(1.0, (MOVING_PIXELS / (w * h)).sqrt()) } else { 1.0 }
@@ -32,8 +39,7 @@ priv fn SpaceView.lay(s: SpaceView, mut c: flodd.raster.Canvas, mut px: [u32], c
     // A picture that has come makes it another space.
     let (covers, sum) = if parts.surfaces { s.covers(mut c, list.pictures, parts) } else { (Vec.new<u64>(), 0u64) }
     let (at, due) = c.still(s.id, s.stamp + (sum << 20), w, h)
-    if due { c.stills[at].px = s.pixels(w, h, covers, c.covers, parts) }
-    flodd.sample.draw(c, mut px, c.stills[at], box, v, box.fit_radius(radius * c.scale), alpha, true)
+    (at, due, covers)
 }
 
 /// The scene as premultiplied pixels. `covers` says which of the `pyramids` lies on each mesh, from 1 on.
@@ -47,17 +53,21 @@ fn SpaceView.pixels(s: SpaceView, w: u32, h: u32, covers: [u64] = [], pyramids: 
 @inline(never)
 fn SpaceView.draw(s: SpaceView, w: u32, h: u32, covers: [u64], pyramids: [flodd.shelf.Shown], shades: Depths, more: Effects, parts: Parts) -> Vec<u32> {
     // Most spaces have solids of one colour in the light of the sun, and get code that asks for nothing else.
-    let rich = parts.surfaces && !s.meshes.all({ m => m.spots.is_empty() && m.tint == 0xffffff }) || parts.shade && shades.shade.side > 0 || parts.figures && !s.figures.is_empty() || parts.has_effects() && !more.fx.is_empty()
-    if rich { s.draw_all(w, h, covers, pyramids, shades, more, RichScene { }, parts) } else { s.draw_all(w, h, [], [], Depths { }, Effects { }, PlainScene { }, parts) }
+    if s.is_rich(shades, more, parts) { s.draw_all(w, h, covers, pyramids, shades, more, RichScene { }, parts) } else { s.draw_all(w, h, [], [], Depths { }, Effects { }, PlainScene { }, parts) }
+}
+
+@inline
+fn SpaceView.is_rich(s: SpaceView, shades: Depths, more: Effects, parts: Parts) -> bool {
+    parts.surfaces && !s.meshes.all({ m => m.spots.is_empty() && m.tint == 0xffffff }) || parts.shade && shades.shade.side > 0 || parts.figures && !s.figures.is_empty() || parts.has_effects() && !more.fx.is_empty()
 }
 
 /// Each kind of scene gets code of its own. Called with the same `parts` everywhere, it keeps nothing that no app needs, and it asks
 /// `is_rich` first, as the compiler knows that answer where it no longer knows a whole `Parts`.
-priv trait SceneKind { fn is_rich(k: Self) -> bool }
+trait SceneKind { fn is_rich(k: Self) -> bool }
 @derive(Copy)
-priv struct PlainScene { }
+struct PlainScene { }
 @derive(Copy)
-priv struct RichScene { }
+struct RichScene { }
 impl SceneKind for PlainScene { @inline(always) fn is_rich(_k: PlainScene) -> bool { false } }
 impl SceneKind for RichScene { @inline(always) fn is_rich(_k: RichScene) -> bool { true } }
 
@@ -92,14 +102,20 @@ priv fn SpaceView.draw_all<K: SceneKind>(s: SpaceView, w: u32, h: u32, covers: [
         }
         if any {
             let from = top.to_u64() * w.to_u64()
-            for i in 0..(end - top).to_u64() * w.to_u64() {
-                let (a, b, c, d) = (color[i * 4], color[i * 4 + 1], color[i * 4 + 2], color[i * 4 + 3])
-                out[from + i] = if a == b && a == c && a == d { a } else { mean(a, b, c, d) }
-            }
+            settle(color, mut out[from..from + (end - top).to_u64() * w.to_u64()])
         }
         top = end
     }
     out
+}
+
+/// Makes one colour of the four samples of each pixel.
+@inline
+fn settle(color: [u32], mut out: [u32]) {
+    for i in 0..out.len() {
+        let (a, b, c, d) = (color[i * 4], color[i * 4 + 1], color[i * 4 + 2], color[i * 4 + 3])
+        out[i] = if a == b && a == c && a == d { a } else { mean(a, b, c, d) }
+    }
 }
 
 /// Each channel on its own, rounded like a graphics chip.
@@ -127,7 +143,7 @@ priv fn dye_of(a: u32, b: u32, by: u32) -> f32 { ((a >> by) & 255).to_f32() * ((
 
 /// Adds the faces of a shape that look at the eye. In a mirror they go round the other way, and `turned` turns them back.
 @inline(never)
-priv fn SpaceView.add_faces<K: SceneKind>(s: SpaceView, k: u64, w: f32, h: f32, mut out: Vec<Face>, turned: bool, covers: [u64], pyramids: [flodd.shelf.Shown], kind: K, parts: Parts) {
+fn SpaceView.add_faces<K: SceneKind>(s: SpaceView, k: u64, w: f32, h: f32, mut out: Vec<Face>, turned: bool, covers: [u64], pyramids: [flodd.shelf.Shown], kind: K, parts: Parts) {
     let rich = kind.is_rich()
     let one = s.shapes[k]
     let m = s.meshes[if parts.land { s.covering(one.mesh(), covers, pyramids) } else { one.mesh() }]
@@ -214,7 +230,7 @@ priv fn push_face(mut out: Vec<Face>, a: Pin, b: Pin, c: Pin, w: f32, h: f32, in
 
 /// Draws the part of a face in the rows `top` to `end`, with one of the `pyramids` on it if `cover` says so.
 @inline(never)
-priv fn SpaceView.fill<K: SceneKind>(s: SpaceView, f: Face, w: i32, top: i32, end: i32, pyramids: [flodd.shelf.Shown], cover: Option<u64>, shades: Depths, more: Effects, mut depth: [f32], mut color: [u32], kind: K, parts: Parts) {
+fn SpaceView.fill<K: SceneKind>(s: SpaceView, f: Face, w: i32, top: i32, end: i32, pyramids: [flodd.shelf.Shown], cover: Option<u64>, shades: Depths, more: Effects, mut depth: [f32], mut color: [u32], kind: K, parts: Parts) {
     let rich = kind.is_rich()
     let cover = if rich && parts.surfaces { cover } else { Option<u64>.None }
     let (a, b, c) = (f.a, f.b, f.c)

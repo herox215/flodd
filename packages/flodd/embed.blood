@@ -114,9 +114,8 @@ pub fn Host.event<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, kind
     if parts.fingers && host.follows(kind, id, a, b, view, on, parts) { return USED | HELD }
     if parts.zoom && host.pinch(kind, id, a, b, c, parts) { return USED | HELD }
     if kind == HOVER {
-        let old = host.app.hovered
         let look = host.app.hover(a, b, parts)
-        return (if host.app.hovered == old { 0 } else { USED }) | (match look { .Arrow => 0, .Hand => HAND, .Text => BEAM })
+        return (if host.app.ui.repaint || host.app.ui.stale { USED } else { 0 }) | (match look { .Arrow => 0, .Hand => HAND, .Text => BEAM })
     }
     if kind == AROUND {
         let accent: Option<flodd.Color> = if a < 0.0 { .None } else { .Some(flodd.Color.hex(a.to_u32())) }
@@ -187,7 +186,8 @@ pub const EDIT_AT: u64 = 7
 /// physical pixels, and a number for the field, which is 0 without one. A ninth number, if there
 /// is room, is 1 for a field with several lines, and a tenth is what the field is for: 0 for any
 /// text, 1 for a web address, 2 for mail, 3 for a number, 4 for a phone number, 5 for a password,
-/// 6 for a password that is shown, 7 for the name of a login, 8 for a new password.
+/// 6 for a password that is shown, 7 for the name of a login, 8 for a new password, 9 for words to find, 10 for a code
+/// that a service sent.
 pub fn Host.field<S, Msg>(host: Host<S, Msg>, mut at: [i32], parts: flodd.Parts = flodd.Parts { }) -> str {
     if !parts.texts || at.len() < FIELD_AT { return "" }
     for i in 0..FIELD_AT { at[i] = 0 }

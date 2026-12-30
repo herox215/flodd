@@ -1,0 +1,205 @@
+namespace flodd
+
+@derive(Copy)
+priv enum Buoy { Over(bool), Pick(u64), Row(u64), Ask(bool) }
+
+/// Ten rows of 40 below a control of 30 in a page that scrolls. `at` is how far down the control is, in rows.
+priv struct Sea { open: bool = false, at: u64 = 0, end: bool = false, ask: bool = false, heard: Vec<bool> = [], picks: Vec<u64> = [], rows: Vec<u64> = [] }
+
+priv fn sea_on(mut s: Sea, move m: Buoy, mut _w: Work<Buoy>) {
+    match move m { .Over(on) => { s.heard.push(on); s.open = on }, .Pick(i) => s.picks.push(i), .Row(i) => s.rows.push(i), .Ask(on) => s.ask = on }
+}
+
+priv fn sea(s: Sea, mut ui: Ui<Buoy>) {
+    let th = Theme.light()
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.scroll(Style { w: .Fill, h: .Fill, gap: 10.0, cross: if s.end { .End } else { .Start } }) { mut ui =>
+            for i in 0..10u64 {
+                ui.key(i)
+                if i == s.at { control(s, mut ui) }
+                ui.tappable(Style { w: .Fill, h: .Px(40.0) }, .Row(i)) { mut ui => ui.text("row $i", TextStyle { }) }
+            }
+        }
+        ui.dialog(s.ask, th, .Ask(false)) { mut ui => ui.text("sure", TextStyle { }) }
+    }
+}
+
+priv fn control(s: Sea, mut ui: Ui<Buoy>) {
+    ui.hoverable(Style { }, { on => Buoy.Over(on) }) { mut ui =>
+        ui.box(Style { w: .Px(50.0), h: .Px(30.0), bg: Color.hex(0x336699) })
+        ui.float(s.open, Style { w: .Px(120.0), bg: Color.hex(0xffee88) }) { mut ui =>
+            for i in 0..2u64 { ui.tappable(Style { w: .Fill, h: .Px(30.0) }, .Pick(i)) { mut ui => ui.text("pick $i", TextStyle { }) } }
+        }
+    }
+}
+
+priv struct Boat { app: App<Sea, Buoy>, now: f64 = 0.0 }
+
+priv fn boat(move s: Sea) -> Boat needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let b = Boat { app: App.new<Sea, Buoy>(move s, test_fonts()?, 200.0, 300.0) }
+    let _ = b.step()
+    b
+}
+
+priv fn Boat.step(mut b: Boat) -> Frame { b.now += 1000.0; b.app.frame(b.now, sea, sea_on) }
+priv fn Boat.rest(mut b: Boat, x: f32, y: f32) { let _ = b.app.hover(x, y); let _ = b.step() }
+priv fn Boat.tap(mut b: Boat, x: f32, y: f32) {
+    let _ = b.app.event(.Down { x, y, t: b.now, mouse: true }, sea, sea_on)
+    let _ = b.app.event(.Up { x, y, t: b.now }, sea, sea_on)
+    let _ = b.step()
+}
+/// Where a text is painted, with its box.
+priv fn Boat.spot(b: Boat, text: str) -> Rect {
+    let n = node_with(b.app.ui.tree, text)
+    if n == NIL { Rect { } } else { b.app.ui.tree.nodes[b.app.ui.tree.nodes[n.to_u64()].parent.to_u64()].painted }
+}
+
+test "what floats lies over the page and takes no space in it" {
+    provide { std.sys.Host } {
+        let b = boat(Sea { })?
+        let row = b.spot("row 3")
+        b.app.state.open = true
+        b.app.refresh()
+        let _ = b.step()
+        assert b.spot("row 3") == row
+        assert b.spot("pick 0") == Rect { x: 8.0, y: 34.0, w: 120.0, h: 30.0 }
+        // It gets the tap, and beside it the page does.
+        b.tap(50.0, 80.0)
+        b.tap(180.0, 60.0)
+        assert b.app.state.picks == [1] && b.app.state.rows == [0]
+        // A wheel turns the page, and it goes along until its place is out of sight.
+        let _ = b.app.event(.Wheel { x: 180.0, y: 100.0, dy: 20.0 }, sea, sea_on)
+        let _ = b.step()
+        assert b.spot("pick 0").y == 14.0
+        let _ = b.app.event(.Wheel { x: 180.0, y: 100.0, dy: 100.0 }, sea, sea_on)
+        let _ = b.step()
+        assert b.spot("pick 0").is_empty()
+    }
+}
+
+test "what floats stays in the window" {
+    provide { std.sys.Host } {
+        let b = boat(Sea { open: true, at: 4, end: true })?
+        // Its control is at 200, and below it are only 70.
+        assert b.spot("pick 1") == Rect { x: 72.0, y: 170.0 - 4.0, w: 120.0, h: 30.0 }
+        // The keyboard comes, and the page with it.
+        let _ = b.app.event(.Insets(Insets { b: 60.0 }), sea, sea_on)
+        let _ = b.step()
+        assert b.spot("pick 1").y == 166.0
+    }
+}
+
+test "a row hears when the mouse comes and goes, and what floats beside it belongs to it" {
+    provide { std.sys.Host } {
+        let b = boat(Sea { })?
+        b.rest(20.0, 10.0)
+        assert b.app.state.heard == [true] && !b.spot("pick 0").is_empty()
+        // Over the gap between them, too.
+        for y in [20.0f32, 31.0, 50.0, 80.0] { b.rest(20.0, y) }
+        assert b.app.state.heard == [true]
+        b.rest(180.0, 150.0)
+        assert b.app.state.heard == [true, false] && b.spot("pick 0").is_empty()
+        b.rest(-1.0, -1.0)
+        assert b.app.state.heard.len() == 2
+        assert !b.step().changed
+    }
+}
+
+test "a dialog lies over what floats on the page" {
+    provide { std.sys.Host } {
+        let b = boat(Sea { open: true, ask: true })?
+        let _ = b.step()
+        b.tap(50.0, 50.0)
+        assert b.app.state.picks.is_empty() && !b.app.state.ask
+    }
+}
+
+test "what floats is drawn again wherever it changes" {
+    provide { std.sys.Host } { for seed in 1..5u64 {
+        let random = Dice { state: seed }
+        let b = boat(Sea { })?
+        let c = raster.Canvas.new(200.0, 300.0, 1.0)
+        let px: Vec<u32> = Vec.filled(c.pixels(), 0)
+        b.app.list.damage = Rect { w: 200.0, h: 300.0 }
+        let _ = c.draw(b.app.list, b.app.fonts, mut px)
+        for _ in 0..80u64 {
+            match roll(mut random, 6) {
+                0 => { b.app.state.open = !b.app.state.open; b.app.refresh() }
+                1 => { b.app.state.at = roll(mut random, 10); b.app.refresh() }
+                2 => { b.app.state.ask = !b.app.state.ask; b.app.refresh() }
+                3 => { b.app.state.end = !b.app.state.end; b.app.refresh() }
+                4 => { let _ = b.app.event(.Wheel { x: 180.0, y: 100.0, dy: roll(mut random, 200).to_f32() - 100.0 }, sea, sea_on) }
+                _ => { let _ = b.app.hover(roll(mut random, 200).to_f32(), roll(mut random, 300).to_f32()) }
+            }
+            b.now += roll(mut random, 90).to_f64()
+            let _ = b.app.frame(b.now, sea, sea_on)
+            let _ = c.draw(b.app.list, b.app.fonts, mut px)
+            let full: Vec<u32> = Vec.filled(c.pixels(), 0)
+            b.app.list.damage = Rect { w: 200.0, h: 300.0 }
+            let _ = c.draw(b.app.list, b.app.fonts, mut full)
+            assert px == full
+        }
+    } }
+}
+
+priv fn tipped(_s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { }) { mut ui =>
+        ui.tip("Save", Theme.light()) { mut ui => ui.tappable(Style { w: .Px(40.0), h: .Px(40.0) }, .Typed("")) { mut _ui => } }
+    }
+}
+
+test "a tip comes when the mouse rests, and names the control for a screen reader" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 200.0, 200.0)
+        let _ = app.frame(0.0, tipped, demo_on)
+        let _ = app.hover(10.0, 10.0)
+        let _ = app.frame(100.0, tipped, demo_on)
+        assert app.frame(400.0, tipped, demo_on).animating && node_with(app.ui.tree, "Save") == NIL
+        let _ = app.frame(700.0, tipped, demo_on)
+        let n = node_with(app.ui.tree, "Save")
+        assert n != NIL && app.ui.tree.nodes[n.to_u64()].painted.y > 40.0
+        let out = Semantics { }
+        app.semantics(mut out)
+        // A browser would show the name a second time.
+        assert out.items.len() == 1 && out.label(out.items[0]) == "Save" && !out.items[0].named
+        let _ = app.hover(100.0, 190.0)
+        let _ = app.frame(720.0, tipped, demo_on)
+        assert node_with(app.ui.tree, "Save") == NIL
+    }
+}
+
+priv fn land_form(s: Demo, mut ui: Ui<Say>) {
+    let th = Theme.light()
+    ui.scroll(Style { w: .Fill, h: .Px(90.0) }) { mut ui =>
+        ui.search_field(s.text, "Country", "Clear", th) { t => Say.Typed(t.clone()) }
+        ui.suggestions(matches(["Finland", "Iceland", "Ireland"], s.text, 3), th) { i => Say.Typed("took $i") }
+        ui.text("below", TextStyle { })
+    }
+}
+
+test "suggestions lie over the page, as wide as their field, and out of the box around it" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 300.0, 400.0)
+        let _ = app.frame(0.0, land_form, demo_on)
+        let y = app.ui.tree.origin(node_with(app.ui.tree, "below")).1
+        app.state.text = "land"
+        app.refresh()
+        let _ = app.frame(16.0, land_form, demo_on)
+        assert app.ui.tree.origin(node_with(app.ui.tree, "below")).1 == y
+        let last = app.ui.tree.nodes[node_with(app.ui.tree, "Ireland").to_u64()].painted
+        assert last.y > 100.0
+        // A host finds it in no scrolling part, which would cut it off.
+        let out = Semantics { }
+        app.semantics(mut out)
+        let found: u32 = 0
+        for item in out.items {
+            if out.label(item) != "Ireland" { continue }
+            found += 1
+            assert !item.away && out.items[item.parent.to_u64()].parent == NIL
+        }
+        assert found == 1
+        let _ = app.event(.Down { x: 40.0, y: last.y + 5.0, t: 0.0 }, land_form, demo_on)
+        let _ = app.event(.Up { x: 40.0, y: last.y + 5.0, t: 1.0 }, land_form, demo_on)
+        assert app.state.text == "took 2"
+    }
+}

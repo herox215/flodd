@@ -44,6 +44,8 @@ priv fn look(t: Tree, fonts: Fonts, n: u32, ox: f32, oy: f32, clip: Rect, mut fo
     let i = n.to_u64()
     let layer = t.nodes[i].layer
     if layer.hidden || layer.inert { return }
+    // A large title folds away while the page scrolls, and the bar above it says the same.
+    if t.nodes[i].kind is .Stack && t.nodes[i].meaning.role is .Hidden { return }
     let size = t.nodes[i].size
     let (dx, dy) = t.slid(i)
     let rect = Rect { x: ox + t.nodes[i].x + dx, y: oy + t.nodes[i].y + dy, w: size.w, h: size.h }

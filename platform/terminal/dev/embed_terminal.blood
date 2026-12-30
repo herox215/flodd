@@ -8,7 +8,7 @@ pub fn main() -> u8 {
     let APP.Handle { host } = move taken
     PICTURES
     let given: Vec<str> = [NAMES]
-    provide { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, console.Databases.None } {
+    provide { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, console.Databases.None } {
         let folder = std.sys.Env.var("FLODD_DEV") ?? "."
         let state = "$folder/state"
         let before: Vec<u8> = try { std.sys.Fs.read(state)? } catch { _ => Vec.new() }

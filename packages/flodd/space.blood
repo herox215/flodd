@@ -263,7 +263,7 @@ pub fn Ui.space<Msg>(mut ui: Ui<Msg>, camera: Camera, style: Style, body: (mut S
     let g = Space<Msg> { meshes: needs_space(mut ui.tree, place.node), swarms: last_swarms(mut ui.tree, place.node) }
     g.pile.shapes = spare_shapes(mut ui.tree, place.node)
     g.pile.inside = camera.frame()
-    g.pile.near = ui.tree.nodes[place.node.to_u64()].size.h * 0.5 * camera.focus()
+    g.pile.near = ui.tree.nodes[place.node.to_u64()].size.h * 0.5 * camera.focus() * dots_per_unit()
     if ui.in_frame { g.now = ui.now }
     body(mut g)
     ui.end_space(place.node, camera, move g)

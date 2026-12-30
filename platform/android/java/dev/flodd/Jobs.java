@@ -1,5 +1,7 @@
 package dev.flodd;
 
+import static dev.flodd.Orders.*;
+
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
@@ -52,15 +54,10 @@ import javax.net.ssl.SSLPeerUnverifiedException;
 
 /**
  * Carries out what the app orders: requests, timers and storage of flodd.Work, pictures to decode and words to draw. All
- * methods belong to the main thread. The numbers are those of packages/flodd/embed_work.blood
- * and embed_words.blood.
+ * methods belong to the main thread.
  */
 final class Jobs {
-    private static final int FETCH = 1, TIMER = 2, LOAD = 3, SAVE = 4, REMOVE = 5, FORGET = 6, DECODE = 7, WORDS = 8, PIECES = 9, OPEN = 10, ADDRESS = 11, VISIT = 12,
-            SHARE = 14, FILE = 15, PHOTO = 16, NOTE = 17, QUERY = 18, CHANGE = 19, PLACE = 20, SCAN = 21, NOW = 22,
-            PICK = 23, CLIP = 24, BUZZ = 25, AWAKE = 26, SOUND = 27, SOCKET = 28, TELL = 29, SHORTCUTS = 30, RETURNED = 31, ONLINE = 32, VIEWS = 33,
-            SECRET = 34, PROVE = 35, ENTER = 36, RECORD = 37, RECORDED = 38, STREAM = 39, TALK = 40, FULL = 41, CALL = 42, CONTROLS = 43;
-    static final int DONE = 0, OFFLINE = 1, TIMEOUT = 2, MISSING = 3, STORAGE = 4, REFUSED = 5, DISMISSED = 6, CONFLICT = 7, PIECE = 100;
+    private static final int STACK = 8 << 20; // as the main thread has
     private static final List<String> OPENED = List.of("https", "http", "mailto", "tel");
     private static final byte[] NONE = new byte[0];
     /**
@@ -245,7 +242,7 @@ final class Jobs {
                 break;
             case VIEWS:
                 if (Has.VIEW) {
-                    if (views == null) views = new Views(context, Has.TALK ? this::hear : null);
+                    if (views == null) views = new Views(context, Has.TALK ? this::hear : null, said -> calls().view(said));
                     views.show(new String(body, StandardCharsets.UTF_8));
                 }
                 break;
@@ -282,10 +279,13 @@ final class Jobs {
             case RECORDED: if (Has.RECORD) recorded((int) ms); break;
             case CALL:
                 if (!Has.CALL) break;
-                if (calls == null) calls = new Calls(context, (call, result, last) -> {
-                    if (last) finish(call, result); else if (running.containsKey(call)) answer(call, result);
-                });
-                running.put(id, calls.begin(id, name, body));
+                running.put(id, calls().begin(id, name, body));
+                break;
+            case COMPUTE:
+                if (Has.COMPUTE) new Thread(null, () -> {
+                    byte[] found = nativeCompute(body);
+                    main.post(() -> answer(id, found == null ? new Result(REFUSED) : new Result(DONE, "", found))); // the app ignores what it cancelled
+                }, "compute", STACK).start();
                 break;
             case FORGET:
                 Runnable stop = running.remove(id);
@@ -424,6 +424,16 @@ final class Jobs {
         listener = 0;
         finish(id, new Result(DONE, "", pressed.getBytes(StandardCharsets.UTF_8)));
         return true;
+    }
+
+    /** The person left the app or came back. */
+    void shown(boolean on) { if (calls != null) calls.shown(on); }
+
+    private Calls calls() {
+        if (calls == null) calls = new Calls(context, (call, result, last) -> {
+            if (last) finish(call, result); else if (running.containsKey(call)) answer(call, result);
+        });
+        return calls;
     }
 
     /** What an activity brought that the app's own code opened. */
@@ -749,6 +759,8 @@ final class Jobs {
 
     /** The next order, or null. */
     private static native byte[] nativeOrder(long host);
+    /** What the app's `compute` makes of a task, or null when it broke off. For any thread. */
+    static native byte[] nativeCompute(byte[] task);
     private static native boolean nativeAnswer(long host, int id, int code, byte[] head, byte[] body);
     /** Copies the file of a DECODE order into out when it fits, and answers its length. */
     private static native int nativeFile(long host, int id, ByteBuffer out);

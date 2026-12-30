@@ -1,9 +1,10 @@
-/// The C and WebAssembly surface of the example. An app copies this file and changes the
-/// namespace, `State`, `view` and `on`.
+/// The C and WebAssembly surface of an app. It is the same for all but for PARTS: change it in examples/hello, and `flodd tool embeds`
+/// brings it to the others. An app in a folder of its own needs no such file, because `flodd` adds it.
 namespace scripts
 
-/// What of Flodd this app has, see `flodd.Parts`.
-const PARTS: flodd.Parts = flodd.Parts { texts: true, ..flodd.Parts.none() }
+/// What this app shows. Name here what yours uses, see `flodd.Parts`; without
+/// `..flodd.Parts.none()` it has everything.
+const PARTS: flodd.Parts = flodd.Parts { texts: true, scrollbars: true, ..flodd.Parts.none() }
 
 struct Handle { host: flodd.embed.Host<State, Msg> }
 
@@ -13,7 +14,6 @@ pub fn fl_open(w: f32, h: f32, scale: f32, fonts: [u8]) -> u64 {
     match move try flodd.embed.Host.open<State, Msg>(State { }, w, h, scale, fonts) {
         .Ok(opened) => {
             let host = opened
-            host.app.ui.labels = flodd.Labels { cut: "قص", copy: "कॉपी", paste: "Einfügen", all: "全选", back: "Zurück" }
             match move std.hot.try_box_new(Handle { host }) { .Ok(raw) => raw, .Err(_) => 0 }
         }
         .Err(_) => 0
@@ -175,25 +175,6 @@ pub fn fl_load(raw: u64, texture: u32, mut out: [u32]) -> u32 {
     let done = h.host.load(texture, mut out, PARTS)
     let _ = std.hot.try_box_put(raw, move h)
     if done { 1 } else { 0 }
-}
-
-/// Copies the encoded display list for a renderer on the host side and answers its full length;
-/// a longer answer than `out` means nothing was copied. `fl_list_text` is the text it points to.
-@export("fl_list")
-pub fn fl_list(raw: u64, mut out: [u8]) -> u64 {
-    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return 0 }
-    let wire = std.bytes.Bytes.new()
-    h.host.app.list.encode(mut wire)
-    let _ = std.hot.try_box_put(raw, move h)
-    copy_out(wire, mut out)
-}
-
-@export("fl_list_text")
-pub fn fl_list_text(raw: u64, mut out: [u8]) -> u64 {
-    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return 0 }
-    let len = copy_out(h.host.app.list.text, mut out)
-    let _ = std.hot.try_box_put(raw, move h)
-    len
 }
 
 priv fn copy_out(from: [u8], mut out: [u8]) -> u64 {

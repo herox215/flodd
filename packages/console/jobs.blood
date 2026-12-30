@@ -25,6 +25,7 @@ struct Jobs {
     priv more: bool = false
     /// The address to open with was handed out.
     priv visited: bool = false
+    grips: Grips = Grips { }
 }
 
 fn Jobs.new(name: str) -> Jobs needs { std.sys.Env } {
@@ -39,6 +40,7 @@ fn Jobs.due(j: Jobs, now: f64) -> Option<f64> {
     // A database is much faster than the network, and nobody should wait for the next frame.
     if j.asked > 0 { return .Some(now + 1.0) }
     let at: Option<f64> = if j.requests.is_empty() { .None } else { .Some(now + FRAME.to_f64()) }
+    if j.grips.due() is .Some(t) && !(at is .Some(a) && a <= t) { at = .Some(t) }
     for t in j.timers { if at is .Some(a) && a <= t.at { continue }; at = .Some(t.at) }
     at
 }
@@ -73,9 +75,10 @@ fn Jobs.run<S, Msg: std.Storable + std.Clone>(mut j: Jobs, mut host: flodd.embed
                     let _ = host.answer(o.id, flodd.embed.DONE, [], std.bytes.of_str(address), on, parts)
                 }
                 .Online => j.timers.push(Timer { id: o.id, at: now + AGAIN })
-                // These wait for what never comes here: a page that says something, a shortcut, and the person's return. A no would make
-                // the app ask again at once. And the terminal has its size.
-                .Texts | .Talk | .Full | .Keys | .Returned => {}
+                // This waits for what never comes here, a page that says something, and a no would make the app ask again at once. And the
+                // terminal has its size.
+                .Texts | .Talk | .Full => {}
+                .Held | .Keys | .Returned => j.grips.waits(o)
                 .Query | .Change => {
                     if (try std.sys.Fs.make_dir_all(j.store)).is_ok() && Databases.ask("${j.store}/${file_name(o.name)}", o) { j.asked += 1 }
                     else { let _ = host.answer(o.id, flodd.embed.REFUSED, [], [], on, parts) }
@@ -86,11 +89,12 @@ fn Jobs.run<S, Msg: std.Storable + std.Clone>(mut j: Jobs, mut host: flodd.embed
                     let _ = host.answer(o.id, if text == "" { flodd.embed.REFUSED } else { flodd.embed.DONE }, [], std.bytes.of_str(text), on, parts)
                 }
                 // A terminal has none of them.
-                .Share | .File | .Photo | .Note | .Place | .Scan | .Pick | .Clip | .Buzz | .Awake | .Sound | .Socket | .Tell | .Views | .Secret | .Prove | .Enter | .Record | .Recorded | .Call | .Held => { let _ = host.answer(o.id, flodd.embed.REFUSED, [], [], on, parts) }
+                .Share | .File | .Photo | .Note | .Place | .Scan | .Pick | .Clip | .Buzz | .Awake | .Sound | .Socket | .Tell | .Views | .Secret | .Prove | .Enter | .Record | .Recorded | .Call | .Compute => { let _ = host.answer(o.id, flodd.embed.REFUSED, [], [], on, parts) }
             }
             continue
         }
         if j.ripe(now) is .Some(id) { let _ = host.answer(id, flodd.embed.DONE, [], [], on, parts); continue }
+        if j.grips.answer(now) is .Some((id, code, text)) { let _ = host.answer(id, code, [], std.bytes.of_str(text), on, parts); continue }
         if Databases.answer() is .Some(r) {
             j.asked -= 1
             let _ = host.answer(r.id, r.code, r.head, r.body, on, parts)
@@ -111,6 +115,7 @@ priv fn Jobs.ripe(mut j: Jobs, now: f64) -> Option<u32> {
 }
 
 priv fn Jobs.cancel(mut j: Jobs, id: u32) needs { std.sys.Fs, std.sys.Process } {
+    j.grips.cancel(id)
     for i in 0..j.timers.len() { if j.timers[i].id == id { let _ = j.timers.try_remove(i); return } }
     for i in 0..j.requests.len() { if j.requests[i].id == id { if j.requests.try_remove(i) is .Some(r) { hang_up(move r) }; return } }
 }
@@ -236,11 +241,12 @@ priv fn Request.piece(mut r: Request) -> Option<Arrival> needs { std.sys.Fs } {
 }
 
 /// Each redirect has headers of its own. Those of the last answer count.
-priv fn last_head(r: Request) -> Vec<u8> needs { std.sys.Fs } {
-    let head = (try std.sys.Fs.read("${r.dir}/head")).ok() ?? []
-    let text = flodd.text_from(head)
-    let last: Option<u64> = try text.rfind("HTTP/")
-    if last is .Some(at) { std.bytes.of_str(text[at..]) } else { head }
+priv fn last_head(r: Request) -> Vec<u8> needs { std.sys.Fs } { std.bytes.of_str(last_answer(flodd.text_from((try std.sys.Fs.read("${r.dir}/head")).ok() ?? []))) }
+
+/// From the last line that begins an answer. The name of a server can hold `HTTP/` as well.
+fn last_answer(head: str) -> str {
+    let last: Option<u64> = try head.rfind("\nHTTP/")
+    if last is .Some(at) { head[at + 1..].clone() } else { head.clone() }
 }
 
 priv fn arrival(r: Request) -> Arrival needs { std.sys.Fs } {

@@ -31,10 +31,11 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 
-/** The videos, moving pictures and web pages of packages/flodd/views.blood. They lie over the picture of the app. */
+/** The videos, moving pictures, web pages and own views of packages/flodd/views.blood. They lie over the picture of the app. */
 final class Views {
-    private static final int PAGE = 1, CONTROLS = 2, PLAYS = 4, LOOPS = 8, MUTED = 16, COVERED = 32, PICTURE = 64;
+    private static final int PAGE = 1, CONTROLS = 2, PLAYS = 4, LOOPS = 8, MUTED = 16, COVERED = 32, PICTURE = 64, OWN = 128;
 
     /** What is seen of a view: a window onto it. */
     private static final class Cut {
@@ -47,13 +48,15 @@ final class Views {
 
     private final Activity activity;
     private final BiConsumer<String, String> heard;
+    private final Function<String, View> own;
     private final float scale;
     private final Map<String, Cut> all = new HashMap<>();
 
-    /** `heard` gets the website and the text of what a page says; null when the app does not listen. */
-    Views(Activity activity, BiConsumer<String, String> heard) {
+    /** `heard` gets the website and the text of what a page says; null when the app does not listen. `own` makes the views of the app's own code. */
+    Views(Activity activity, BiConsumer<String, String> heard, Function<String, View> own) {
         this.activity = activity;
         this.heard = heard;
+        this.own = own;
         scale = activity.getResources().getDisplayMetrics().density;
     }
 
@@ -61,14 +64,16 @@ final class Views {
     void show(String order) {
         FrameLayout ground = activity.findViewById(android.R.id.content);
         Set<String> gone = new HashSet<>(all.keySet());
-        for (String line : order.split("\n")) {
+        for (String line : order.split("\u001e")) {
             if (line.isEmpty()) continue;
-            String[] part = line.split("\t", -1), n = part[0].split(" ");
+            String[] part = line.split("\u001f", -1), n = part[0].split(" ");
             int flags = Integer.parseInt(n[1]);
-            boolean page = (flags & PAGE) != 0;
+            boolean page = (flags & PAGE) != 0, mine = Has.OWN && (flags & OWN) != 0;
             Cut cut = all.get(n[0]);
+            // The app's own view is made for its text, and anew for another one.
+            if (mine && cut != null && !part[1].equals(cut.url)) { remove(ground, cut); cut = null; }
             if (cut == null) {
-                cut = new Cut(new FrameLayout(activity), page ? page() : (flags & PICTURE) != 0 ? new Moving(activity) : new Film(activity));
+                cut = new Cut(new FrameLayout(activity), mine ? own.apply(part[1]) : page ? page() : (flags & PICTURE) != 0 ? new Moving(activity) : Has.FILM ? new Film(activity) : new View(activity));
                 cut.box.addView(cut.inside);
                 ground.addView(cut.box);
                 all.put(n[0], cut);
@@ -81,11 +86,12 @@ final class Views {
             cut.box.setVisibility((flags & COVERED) != 0 ? View.INVISIBLE : View.VISIBLE);
             boolean fresh = !part[1].equals(cut.url);
             cut.url = part[1];
+            if (mine) continue;
             // Any other scheme could reach the files of the app or run code in it.
             String url = part[1].matches("(?i)https?:.*") ? part[1] : null;
             if (page) { if (fresh) ((WebView) cut.inside).loadUrl(url == null ? "about:blank" : url); }
             else if (cut.inside instanceof Moving) { if (fresh) ((Moving) cut.inside).load(url); }
-            else ((Film) cut.inside).set(fresh, url, flags);
+            else if (Has.FILM) ((Film) cut.inside).set(fresh, url, flags);
         }
         for (String id : gone) remove(ground, all.remove(id));
     }
@@ -133,7 +139,7 @@ final class Views {
         ground.removeView(cut.box);
         cut.box.removeAllViews();
         if (cut.inside instanceof WebView) ((WebView) cut.inside).destroy();
-        else if (cut.inside instanceof Film) ((Film) cut.inside).end();
+        else if (Has.FILM && cut.inside instanceof Film) ((Film) cut.inside).end();
     }
 
     private int px(String n) { return Math.round(Integer.parseInt(n) * scale); }

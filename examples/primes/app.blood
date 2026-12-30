@@ -1,0 +1,53 @@
+/// Counts prime numbers beside the app: the spinner goes on turning meanwhile, and touches arrive.
+namespace primes
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Count, Stop, Counted, More }
+
+@derive(flodd.Keep) struct State { below: u64 = 20000000, job: u32 = 0, said: str = "Not counted yet" }
+
+/// What `compute` can do.
+@derive(Copy, flodd.Keep) enum Task { Primes(u64) }
+
+fn compute(task: Task) -> u64 {
+    match task { .Primes(below) => count_primes(below) }
+}
+
+/// The sieve of Eratosthenes.
+fn count_primes(below: u64) -> u64 {
+    let crossed: Vec<bool> = Vec.filled(below, false)
+    let count: u64 = 0
+    for n in 2..below {
+        if crossed[n] { continue }
+        count += 1
+        let i = n * n
+        while i < below { crossed[i] = true; i += n }
+    }
+    count
+}
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { }
+        .Count => { s.said = "Counting"; s.job = w.compute(Task.Primes(s.below), .Counted) }
+        .Stop => { w.cancel(s.job); s.job = 0; s.said = "Stopped" }
+        .Counted => {
+            s.job = 0
+            s.said = if w.reply() is .Ok(r) { "${r.value<u64>() ?? 0} prime numbers" } else { "It broke off" }
+        }
+        .More => s.below += 10000000
+    }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    ui.page("Prime numbers", .None, th) { mut ui =>
+        ui.text("Below ${s.below / 1000000} million", th.heading())
+        ui.meaning(flodd.Meaning { role: .Status })
+        ui.text(s.said, th.body())
+        ui.wrap(flodd.Style { w: .Fill, gap: 8.0, cross: .Center }) { mut ui =>
+            if s.job == 0 { ui.button("Count", th, .Count) } else { ui.button("Stop", th, .Stop) }
+            ui.tonal_button("Ten million more", th, .More)
+            if s.job != 0 { ui.spinner(th) }
+        }
+    }
+}

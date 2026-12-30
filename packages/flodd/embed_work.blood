@@ -3,7 +3,7 @@
 /// it has it. Everything happens on the thread that drives the app.
 namespace flodd.embed
 
-/// Kinds of orders on the wire.
+/// Kinds of orders on the wire. After a change here `flodd tool orders` tells the hosts.
 pub const FETCH: u32 = 1
 pub const TIMER: u32 = 2
 pub const LOAD: u32 = 3
@@ -12,6 +12,9 @@ pub const REMOVE: u32 = 5
 pub const FORGET: u32 = 6
 /// Turn a picture file into pixels, see `embed_pictures.blood`. Its numbers are a series of their own.
 pub const DECODE: u32 = 7
+/// Measure words that the system draws, or draw them, see `embed_words.blood`.
+pub const WORDS: u32 = 8
+pub const PIECES: u32 = 9
 
 /// Open the URL in the name outside the app. Needs no answer.
 pub const OPEN: u32 = 10
@@ -25,7 +28,7 @@ pub const VISIT: u32 = 12
 pub const TEXTS: u32 = 13
 /// The number of an answer that nobody ordered: the head is a text of the app, and the body what to show for it. An
 /// empty head brings back the texts of the app.
-pub const SAID: u32 = 0x40000000
+const SAID: u32 = 0x40000000
 
 /// Open the share sheet. The head holds a title, a URL and the text, each on its line; the text may have several.
 /// The body of the answer says what happened instead, `copied` or `saved`, and is empty otherwise.
@@ -80,10 +83,10 @@ pub const SHORTCUTS: u32 = 30
 pub const RETURNED: u32 = 31
 /// Answer when the device has a connection again, or at once when it has one.
 pub const ONLINE: u32 = 32
-/// Show exactly these views over the app, one on each line of the body, and nothing else: with spaces between them a number that stays the same as
-/// long as it lives, what it is (1 a web page and else a video, 2 with controls, 4 plays, 8 begins again, 16 without sound, 32 covered
+/// Show exactly these views over the app, each in the body up to a byte 0x1e, and nothing else: with spaces between them a number that stays the same as
+/// long as it lives, what it is (1 a web page and else a video, 2 with controls, 4 plays, 8 begins again, 16 without sound, 64 a moving picture, 128 a view of the app's own code, 32 covered
 /// and so not to be seen), then x, y, width and height, and how much is cut off on the left, at the top, on the right and at the bottom.
-/// After a tab each follow the address and a name. It needs no answer.
+/// After a byte 0x1f each follow the address, or what the own view is made for, and a name. It needs no answer.
 pub const VIEWS: u32 = 33
 /// Read the secret of this name into the body of the answer (the number is 0), keep the body as it (1), or delete it (2).
 pub const SECRET: u32 = 34
@@ -111,8 +114,8 @@ pub const CALL: u32 = 42
 /// `held.blood`. Each more line is a gamepad: its number, the left and the right stick, each to the right and ahead, and L2 and R2 in percent, and then its buttons.
 /// Keys count while no text is written and the window is in front. Cancelling it ends it.
 pub const CONTROLS: u32 = 43
-/// The status of a piece. No server ends with it.
-pub const PIECE: u32 = 100
+/// Run `compute` of the app with the body beside it, and answer with what it gives back, see `platform/compute`. Cancelling it may stop it.
+pub const COMPUTE: u32 = 44
 
 /// Codes of an answer. From 100 on it is the status of an HTTP reply.
 pub const DONE: u32 = 0
@@ -123,10 +126,14 @@ pub const STORAGE: u32 = 4
 pub const REFUSED: u32 = 5
 pub const DISMISSED: u32 = 6
 pub const CONFLICT: u32 = 7
+/// The status of a piece. No server ends with it.
+pub const PIECE: u32 = 100
+/// An order for words ends with other fonts, see `embed_words.blood`. No other order does, so it may share its number.
+pub const FONTS: u32 = 1
 
 /// A plain count instead of a table, which every app would carry. `DECODE` and the two orders for words are no jobs of the app.
 priv fn code(j: flodd.Job) -> u32 {
-    let n: u32 = match j { .Fetch => 0, .Timer => 1, .Load => 2, .Save => 3, .Remove => 4, .Cancel => 5, .Open => 6, .Address => 7, .Visit => 8, .Texts => 9, .Share => 10, .File => 11, .Photo => 12, .Note => 13, .Query => 14, .Change => 15, .Place => 16, .Scan => 17, .Now => 18, .Pick => 19, .Clip => 20, .Buzz => 21, .Awake => 22, .Sound => 23, .Socket => 24, .Tell => 25, .Keys => 26, .Returned => 27, .Online => 28, .Views => 29, .Secret => 30, .Prove => 31, .Enter => 32, .Record => 33, .Recorded => 34, .Stream => 35, .Talk => 36, .Full => 37, .Call => 38, .Held => 39 }
+    let n: u32 = match j { .Fetch => 0, .Timer => 1, .Load => 2, .Save => 3, .Remove => 4, .Cancel => 5, .Open => 6, .Address => 7, .Visit => 8, .Texts => 9, .Share => 10, .File => 11, .Photo => 12, .Note => 13, .Query => 14, .Change => 15, .Place => 16, .Scan => 17, .Now => 18, .Pick => 19, .Clip => 20, .Buzz => 21, .Awake => 22, .Sound => 23, .Socket => 24, .Tell => 25, .Keys => 26, .Returned => 27, .Online => 28, .Views => 29, .Secret => 30, .Prove => 31, .Enter => 32, .Record => 33, .Recorded => 34, .Stream => 35, .Talk => 36, .Full => 37, .Call => 38, .Held => 39, .Compute => 40 }
     if n < FORGET { n + FETCH } else { n + OPEN - FORGET }
 }
 

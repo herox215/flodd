@@ -101,12 +101,14 @@ public final class FloddActivity extends Activity {
         super.onResume();
         if (Has.PUSH) Push.front = true;
         if (Has.ENTER && view.jobs() != null) view.jobs().here();
+        if (Has.CALL && view.jobs() != null) view.jobs().shown(true);
     }
 
     @Override
     protected void onPause() {
         if (Has.PUSH) Push.front = false;
         if (Has.ENTER && view.jobs() != null) view.jobs().left();
+        if (Has.CALL && view.jobs() != null) view.jobs().shown(false);
         view.pause();
         super.onPause();
     }

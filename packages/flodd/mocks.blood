@@ -1,0 +1,194 @@
+/// Answers that somebody prepared for the requests of an app, so that it can be tested, and built before its server is there. Only a development
+/// build asks them before its host, see platform/dev/embed_mocks.blood. The lines that people write are read in packages/command/agent/mocks.blood.
+namespace flodd.embed
+
+/// Instead of a status: the host carries out the request.
+pub const REAL: u32 = 98
+/// Nothing is prepared, and the app may not ask anybody else.
+pub const UNPREPARED: u32 = 99
+
+/// What the app gets then, "Not Implemented".
+priv const NO_ANSWER: u32 = 501
+/// So many requests are remembered.
+priv const LOG: u64 = 1000
+
+/// An answer. `method` is empty for any, and for code behind [[flodd.Work.call]]. `code` is a status, `OFFLINE`, `TIMEOUT` or `REAL`, and `after` is how long
+/// it takes in milliseconds. Those with a higher `layer` were prepared later and count first. Of several for the same method and address in one layer, each
+/// answers one request, and the last one all that follow.
+@derive(Eq, Show)
+pub struct Mock { method: str = "", address: str = "*", code: u32 = 200, after: u32 = 0, head: str = "", body: Vec<u8> = [], layer: u32 = 0, used: bool = false }
+
+/// A request of the app, and what it was answered with.
+@derive(Eq, Show)
+pub struct Asked { method: str, url: str, head: str, body: Vec<u8>, code: u32 }
+
+/// An answer that is on its way. `pieces` for [[STREAM]].
+pub struct Due { id: u32, mock: Mock, pieces: bool }
+
+pub struct Mocks {
+    all: Vec<Mock> = []
+    /// Whether requests without an answer stay here.
+    only: bool = false
+    /// The last ones, and how many there were in all.
+    asked: Vec<Asked> = []
+    count: u32 = 0
+    due: Vec<Due> = []
+    /// The last order that was looked at.
+    last: u32 = 0
+}
+
+pub fn Mock.is_for(m: Mock, method: str, address: str) -> bool { m.method == method && m.address == address }
+
+priv fn parts_of(path: str, by: str) -> Vec<str> { path.split(by).filter { p => !p.is_empty() } }
+
+/// Before and behind the first `mark`.
+priv fn halves(text: str, mark: str) -> (str, str) {
+    let at = text.find(mark) ?? return (text.clone(), "")
+    (text[0..at].clone(), text[at + mark.len()..text.len()].clone())
+}
+
+/// How exactly an address describes a URL, or nothing when it does not. `/items/*` is the end of the path of `https://shop.example/api/items/7`, where `*` is any
+/// one part. `shop.example/api/items/7` begins further on the left, and one with `https://` is the whole URL. What the address says behind a `?` has to
+/// be in the URL, which can have more. `*` alone is everything.
+pub fn fit_of(address: str, url: str) -> Option<u32> {
+    if address == "*" { return .Some(0) }
+    let ((path, query), (whole, asked)) = (halves(address, "?"), halves(halves(url, "#").0, "?"))
+    let (wanted, is_all, only_path) = (parts_of(path, "/"), path.contains("://"), path.starts_with("/"))
+    let has = parts_of(whole, "/")
+    if whole.contains("://") && !is_all { has = has.slice(if only_path { 2 } else { 1 }, has.len()) }
+    if wanted.len() > has.len() || ((is_all || wanted.is_empty()) && wanted.len() != has.len()) { return .None }
+    let exact: u32 = 0
+    for i in 0..wanted.len() {
+        if wanted[i] == "*" { continue }
+        if wanted[i] != has[has.len() - wanted.len() + i] { return .None }
+        exact += 100
+    }
+    let pairs = parts_of(asked, "&")
+    for pair in parts_of(query, "&") {
+        if !pairs.contains(pair) { return .None }
+        exact += 1
+    }
+    .Some(exact + 1)
+}
+
+/// Of the answers for a request that were prepared last, the one that describes it most exactly, and of those that do so equally the first one.
+priv fn Mocks.best(m: Mocks, method: str, url: str) -> Option<u64> {
+    let best: Option<(u64, u32, u32)> = .None
+    for i in 0..m.all.len() {
+        let mock = m.all[i]
+        if !mock.method.is_empty() && mock.method != method { continue }
+        let .Some(exact) = fit_of(mock.address, url) else { continue }
+        let much = exact * 2 + (if mock.method.is_empty() { 0 } else { 1 })
+        let more = if best is .Some((_, layer, old)) { mock.layer > layer || (mock.layer == layer && much > old) } else { true }
+        if more { best = .Some((i, mock.layer, much)) }
+    }
+    let .Some((first, layer, _)) = best else { return .None }
+    let last = first
+    for i in first..m.all.len() {
+        if m.all[i].layer != layer || !m.all[i].is_for(m.all[first].method, m.all[first].address) { continue }
+        last = i
+        if !m.all[i].used { break }
+    }
+    .Some(last)
+}
+
+/// Looks at new orders, and turns those with an answer into timers that the host lets run out.
+pub fn Mocks.look(mut m: Mocks, mut orders: Vec<flodd.Order>) {
+    for i in 0..orders.len() {
+        let id = orders[i].id
+        let (calls, pieces) = (orders[i].job is .Call, orders[i].job is .Stream)
+        if id <= m.last || !(calls || pieces || orders[i].job is .Fetch) { continue }
+        m.last = id
+        let (method, head) = if calls { ("", "") } else { halves(orders[i].head, "\n") }
+        let url = orders[i].name.clone()
+        let found = m.best(method, url)
+        if found is .None && calls { continue }
+        let answer = Mock { code: if m.only { UNPREPARED } else { REAL } }
+        if found is .Some(n) {
+            m.all[n].used = true
+            answer = m.all[n].clone()
+        }
+        // An app that waits no longer than this hears that it was too long.
+        if !calls && orders[i].ms > 0 && answer.after > orders[i].ms { answer = Mock { code: TIMEOUT, after: orders[i].ms } }
+        m.count += 1
+        if m.asked.len() == LOG { let _ = m.asked.try_remove(0) }
+        m.asked.push(Asked { method: method.clone(), url: url.clone(), head, body: orders[i].body.clone(), code: answer.code })
+        if answer.code == REAL { continue }
+        if answer.code == UNPREPARED { answer = Mock { code: NO_ANSWER, body: std.bytes.of_str("Nothing is prepared for $method $url") } }
+        orders[i] = flodd.Order { id, ..flodd.device_timer(answer.after) }
+        m.due.push(Due { id, mock: move answer, pieces })
+    }
+}
+
+/// The answer to an order whose timer has run out, and whether it comes in pieces.
+pub fn Mocks.take(mut m: Mocks, id: u32) -> Option<(Mock, bool)> {
+    for i in 0..m.due.len() {
+        if m.due[i].id != id { continue }
+        let .Some(d) = m.due.try_remove(i) else { return .None }
+        return .Some((d.mock, d.pieces))
+    }
+    .None
+}
+
+// The tools take all of it out of an app as bytes, and give it back changed.
+
+fn put_text(mut out: Vec<u8>, bytes: [u8]) {
+    out.push_u32_le(bytes.len().to_u32())
+    out.push_bytes(bytes)
+}
+
+priv fn put_texts(mut out: Vec<u8>, method: str, url: str, head: str, body: [u8]) {
+    put_text(mut out, std.bytes.of_str(method))
+    put_text(mut out, std.bytes.of_str(url))
+    put_text(mut out, std.bytes.of_str(head))
+    put_text(mut out, body)
+}
+
+fn text_from(mut from: std.bytes.Reader) -> Option<Vec<u8>> {
+    let .Some(n) = from.u32_le() else { return .None }
+    let .Some(got) = from.take(n.to_u64()) else { return .None }
+    .Some(got.to_vec())
+}
+
+/// Nothing while there are neither answers nor requests.
+pub fn Mocks.bytes(m: Mocks) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if m.all.is_empty() && m.asked.is_empty() && !m.only { return out }
+    for n in [if m.only { 1u32 } else { 0 }, m.count, m.all.len().to_u32(), m.asked.len().to_u32()] { out.push_u32_le(n) }
+    for a in m.all {
+        for n in [a.code, a.after, a.layer, if a.used { 1 } else { 0 }] { out.push_u32_le(n) }
+        put_texts(mut out, a.method, a.address, a.head, a.body)
+    }
+    for a in m.asked {
+        out.push_u32_le(a.code)
+        put_texts(mut out, a.method, a.url, a.head, a.body)
+    }
+    out
+}
+
+pub fn Mocks.from(raw: [u8]) -> Mocks {
+    let m = Mocks { }
+    let from = std.bytes.Reader.new(raw)
+    let (.Some(only), .Some(count), .Some(all), .Some(asked)) = (from.u32_le(), from.u32_le(), from.u32_le(), from.u32_le()) else { return m }
+    m.only = only == 1
+    m.count = count
+    for i in 0..all + asked {
+        let .Some(code) = from.u32_le() else { return m }
+        let (after, layer, used): (u32, u32, u32) = if i < all { (from.u32_le() ?? 0, from.u32_le() ?? 0, from.u32_le() ?? 0) } else { (0, 0, 0) }
+        let texts: Vec<str> = []
+        for _ in 0..3 { texts.push(std.text.from_utf8_lossy(text_from(mut from) ?? [])) }
+        let body = text_from(mut from) ?? []
+        if i < all { m.all.push(Mock { method: texts[0].clone(), address: texts[1].clone(), code, after, head: texts[2].clone(), body, layer, used: used == 1 }) } else {
+            m.asked.push(Asked { method: texts[0].clone(), url: texts[1].clone(), head: texts[2].clone(), body, code })
+        }
+    }
+    m
+}
+
+/// Takes over what the tools changed. What is on its way still arrives, and an app that has just opened goes on with the requests of the one before.
+pub fn Mocks.renew(mut m: Mocks, raw: [u8]) {
+    let new = Mocks.from(raw)
+    m.all = std.mem.take(mut new.all)
+    m.only = new.only
+    if m.count == 0 { m.count = new.count; m.asked = std.mem.take(mut new.asked) }
+}

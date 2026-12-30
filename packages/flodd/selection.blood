@@ -75,6 +75,21 @@ struct Tools {
     color: Color = CLEAR
 }
 
+/// What a pointer and the keys do with the text that has the focus.
+struct Writing {
+    grip: Grip = .Free
+    taps: Taps = Taps { }
+    /// The selection was made by finger, so it shows handles.
+    by_finger: bool = false
+    menu: bool = false
+    tools: Tools = Tools { }
+    history: History = History { }
+    /// Where Up and Down aim, kept while they cross shorter lines.
+    goal: Option<f32> = .None
+    /// The caret moved and has to come into sight.
+    reveal: bool = false
+}
+
 fn Tools.area(t: Tools) -> Rect { t.start.union(t.end).union(t.bar) }
 
 priv fn Tools.span(t: Tools, item: Item) -> (f32, f32) {
@@ -182,159 +197,162 @@ priv fn mark_band(n: Node, x: f32, y: f32, w: f32, h: f32, alpha: f32, mut out: 
 // The focused text
 
 /// The node with the focus, `NIL` when there is none.
-fn App.focused<S, Msg>(app: App<S, Msg>) -> u32 {
-    if app.ui.focus == 0 { NIL } else { app.ui.tree.find(app.ui.focus) }
+fn Ui.focused<Msg>(ui: Ui<Msg>) -> u32 {
+    if ui.focus == 0 { NIL } else { ui.tree.find(ui.focus) }
 }
 
 /// The text field that receives typing, `NIL` when there is none.
-fn App.typing<S, Msg>(app: App<S, Msg>) -> u32 {
-    let n = app.focused()
-    if n != NIL && app.ui.tree.nodes[n.to_u64()].kind.edits() { n } else { NIL }
+fn Ui.typing<Msg>(ui: Ui<Msg>) -> u32 {
+    let n = ui.focused()
+    if n != NIL && ui.tree.nodes[n.to_u64()].kind.edits() { n } else { NIL }
 }
 
 /// The text of the focused field with its selection, for a host whose keyboard needs to know it.
 pub fn App.field<S, Msg>(app: App<S, Msg>) -> Option<(str, Selection)> {
-    let n = app.typing()
+    let n = app.ui.typing()
     if n == NIL { .None } else { .Some((app.ui.tree.nodes[n.to_u64()].text.clone(), app.ui.sel)) }
 }
 
 /// The id of the focused field, 0 for none.
-pub fn App.focus<S, Msg>(app: App<S, Msg>) -> u64 { if app.typing() == NIL { 0 } else { app.ui.focus } }
+pub fn App.focus<S, Msg>(app: App<S, Msg>) -> u64 { if app.ui.typing() == NIL { 0 } else { app.ui.focus } }
 
 /// True when the focused field can hold line breaks.
 pub fn App.has_lines<S, Msg>(app: App<S, Msg>) -> bool {
-    let n = app.typing()
+    let n = app.ui.typing()
     n != NIL && app.ui.tree.nodes[n.to_u64()].kind is .Area
 }
 
 /// The number of what the focused field is for, see [[Ui.entry]].
 pub fn App.entry<S, Msg>(app: App<S, Msg>) -> u32 {
-    let n = app.typing()
+    let n = app.ui.typing()
     if n == NIL { 0 } else { app.ui.tree.nodes[n.to_u64()].meaning.value.to_u32() }
 }
 
 /// True when the focused field holds exactly this text. Unlike [[App.field]] it copies nothing.
 pub fn App.shows<S, Msg>(app: App<S, Msg>, text: str) -> bool {
-    let n = app.typing()
+    let n = app.ui.typing()
     n != NIL && app.ui.tree.nodes[n.to_u64()].text == text
 }
 
 /// Where the caret stands in the window. Empty without a focused text.
-pub fn App.caret_rect<S, Msg>(app: App<S, Msg>, parts: Parts = Parts { }) -> Rect { app.spot(app.focused(), app.ui.sel.caret, parts) }
+pub fn App.caret_rect<S, Msg>(app: App<S, Msg>, parts: Parts = Parts { }) -> Rect { app.ui.tree.spot(app.fonts, app.ui.focused(), app.ui.sel.caret, parts) }
 
-fn App.spot<S, Msg>(app: App<S, Msg>, n: u32, at: u64, parts: Parts = Parts { }) -> Rect {
+fn Tree.spot(tree: Tree, fonts: Fonts, n: u32, at: u64, parts: Parts = Parts { }) -> Rect {
     if n == NIL { return Rect { } }
-    let (x, y) = caret_spot(app.ui.tree.nodes[n.to_u64()], app.fonts, at)
-    let (ox, oy) = app.ui.tree.origin(n)
-    let face = app.fonts.pick(app.ui.tree.nodes[n.to_u64()].font)
-    app.ui.tree.outward(n, Rect { x: ox + x, y: oy + y, w: CARET, h: row_height(app.ui.tree.nodes[n.to_u64()], face) }, parts)
+    let (x, y) = caret_spot(tree.nodes[n.to_u64()], fonts, at)
+    let (ox, oy) = tree.origin(n)
+    let face = fonts.pick(tree.nodes[n.to_u64()].font)
+    tree.outward(n, Rect { x: ox + x, y: oy + y, w: CARET, h: row_height(tree.nodes[n.to_u64()], face) }, parts)
 }
 
-fn App.focus_on<S, Msg>(mut app: App<S, Msg>, id: u64, sel: Selection) {
-    app.narrow()
-    if app.ui.focus == id && app.ui.sel == sel { return }
-    app.touch_up_pixels(app.ui.focus)
-    app.ui.focus = id
-    app.ui.sel = sel
-    app.goal = .None
-    app.reveal = true
-    app.touch_up_pixels(id)
+fn Writing.focus_on<Msg>(mut writing: Writing, mut ui: Ui<Msg>, id: u64, sel: Selection) {
+    ui.narrow()
+    if ui.focus == id && ui.sel == sel { return }
+    ui.touch_up_pixels(ui.focus)
+    if ui.focus != id { ui.edited = "" }
+    ui.focus = id
+    ui.sel = sel
+    writing.goal = .None
+    writing.reveal = true
+    ui.touch_up_pixels(id)
 }
 
 /// Takes the focus from every text; the keyboard closes.
-pub fn App.blur<S, Msg>(mut app: App<S, Msg>) {
-    app.grip = .Free
-    app.focus_on(0, Selection { })
-    app.show_menu(false)
+pub fn App.blur<S, Msg>(mut app: App<S, Msg>) { app.writing.blur(mut app.ui) }
+
+fn Writing.blur<Msg>(mut writing: Writing, mut ui: Ui<Msg>) {
+    writing.grip = .Free
+    writing.focus_on(mut ui, 0, Selection { })
+    writing.show_menu(mut ui, false)
 }
 
-priv fn App.select<S, Msg>(mut app: App<S, Msg>, anchor: u64, caret: u64) {
-    app.history.closed = true
-    app.focus_on(app.ui.focus, Selection { anchor, caret })
+priv fn Writing.select<Msg>(mut writing: Writing, mut ui: Ui<Msg>, anchor: u64, caret: u64) {
+    writing.history.closed = true
+    writing.focus_on(mut ui, ui.focus, Selection { anchor, caret })
 }
 
-fn App.show_menu<S, Msg>(mut app: App<S, Msg>, on: bool) {
-    if app.menu == on { return }
-    app.menu = on
-    app.repaint = true
+fn Writing.show_menu<Msg>(mut writing: Writing, mut ui: Ui<Msg>, on: bool) {
+    if writing.menu == on { return }
+    writing.menu = on
+    ui.repaint = true
 }
 
 /// Replaces `from..to` in the focused field; `sel` is the selection in the new text.
-fn App.edit<S, Msg>(mut app: App<S, Msg>, from: u64, to: u64, with: str, sel: Selection) -> bool {
-    let n = app.typing()
+fn Writing.edit<Msg>(mut writing: Writing, mut ui: Ui<Msg>, from: u64, to: u64, with: str, sel: Selection) -> bool {
+    let n = ui.typing()
     if n == NIL { return false }
-    let old = app.ui.tree.nodes[n.to_u64()].text.clone()
+    let old = ui.tree.nodes[n.to_u64()].text.clone()
     let a = fit(old, from)
     let b = std.num.max(a, fit(old, to))
     // A single line has no breaks. A space is as long, so `sel` stays right.
-    let new = if app.ui.tree.nodes[n.to_u64()].kind is .Field { one_line(with) } else { with.clone() }
+    let new = if ui.tree.nodes[n.to_u64()].kind is .Field { one_line(with) } else { with.clone() }
     let text = splice(old, a, b, new)
     let next = sel.fit(text)
     if text != old {
-        app.history.record(app.ui.focus, old, a, b, new, app.ui.sel, next)
-    } else if next.caret != app.ui.sel.caret && !next.composing() {
-        app.history.closed = true
+        writing.history.record(ui.focus, old, a, b, new, ui.sel, next)
+    } else if next.caret != ui.sel.caret && !next.composing() {
+        writing.history.closed = true
     }
-    app.change(old, text, next)
+    writing.change(mut ui, old, text, next)
     true
 }
 
 /// Shows an edit and passes it on to the app.
-priv fn App.change<S, Msg>(mut app: App<S, Msg>, old: str, text: str, next: Selection) {
-    if next.composing() { app.ui.previewed = text.clone() }
-    if text != old { app.ui.typed = .Some(text.clone()) }
-    app.by_finger = false
-    app.show_menu(false)
-    app.focus_on(app.ui.focus, next)
+priv fn Writing.change<Msg>(mut writing: Writing, mut ui: Ui<Msg>, old: str, text: str, next: Selection) {
+    ui.edited = text.clone()
+    if text != old { ui.typed = .Some(text.clone()) }
+    writing.by_finger = false
+    writing.show_menu(mut ui, false)
+    writing.focus_on(mut ui, ui.focus, next)
 }
 
 /// Ends the preview and keeps its word. Whatever comes next is a new step for undo.
-priv fn App.keep_preview<S, Msg>(mut app: App<S, Msg>) {
-    let s = app.ui.sel
-    if s.composing() { app.select(s.anchor, s.caret) }
+priv fn Writing.keep_preview<Msg>(mut writing: Writing, mut ui: Ui<Msg>) {
+    let s = ui.sel
+    if s.composing() { writing.select(mut ui, s.anchor, s.caret) }
 }
 
 /// Typed or pasted text takes the place of the selection. A word in preview stays.
-fn App.insert<S, Msg>(mut app: App<S, Msg>, text: str) -> bool {
-    let n = app.typing()
+fn Writing.insert<Msg>(mut writing: Writing, mut ui: Ui<Msg>, text: str) -> bool {
+    let n = ui.typing()
     if n == NIL { return false }
-    app.keep_preview()
-    let s = app.ui.sel
+    writing.keep_preview(mut ui)
+    let s = ui.sel
     let from = s.start()
-    let new = tidy(text, app.ui.tree.nodes[n.to_u64()].kind is .Area)
+    let new = tidy(text, ui.tree.nodes[n.to_u64()].kind is .Area)
     // More than one character at once is pasted.
     let pasted = after(new, 0) < new.len()
-    if pasted { app.history.closed = true }
-    let _ = app.edit(from, s.end(), new, Selection.at(from + new.len()))
-    if pasted { app.history.closed = true }
+    if pasted { writing.history.closed = true }
+    let _ = writing.edit(mut ui, from, s.end(), new, Selection.at(from + new.len()))
+    if pasted { writing.history.closed = true }
     true
 }
 
 /// A key for no text: Back leaves what is open.
-fn App.leave<S, Msg: std.Clone>(mut app: App<S, Msg>, k: Key) -> bool {
-    if !(k is .Back || k is .Escape && app.ui.back_escape) { return false }
-    let .Some(msg) = app.ui.back else { return false }
-    app.ui.out.push(msg.clone())
+fn Ui.leave<Msg: std.Clone>(mut ui: Ui<Msg>, k: Key) -> bool {
+    if !(k is .Back || k is .Escape && ui.back_escape) { return false }
+    let .Some(msg) = ui.back else { return false }
+    ui.out.push(msg.clone())
     true
 }
 
 /// A key for the focused text. `extend` keeps the other end of the selection, as Shift does.
 fn App.key<S, Msg: std.Clone>(mut app: App<S, Msg>, k: Key, extend: bool) -> bool {
-    let n = app.focused()
-    if n == NIL { return app.leave(k) }
-    if app.typing() == NIL {
+    let n = app.ui.focused()
+    if n == NIL { return app.ui.leave(k) }
+    if app.ui.typing() == NIL {
         // On a page the arrows scroll and Back leaves it, whatever is selected. Only the menu for a finger closes first.
-        let closes = k is .Escape | .Back && app.menu
-        if k is .Escape | .Back && !closes { app.blur(); return app.leave(k) }
+        let closes = k is .Escape | .Back && app.writing.menu
+        if k is .Escape | .Back && !closes { app.blur(); return app.ui.leave(k) }
         if !(closes || k is .SelectAll | .Copy || extend && !app.ui.wide) { return false }
     }
-    app.keep_preview()
+    app.writing.keep_preview(mut app.ui)
     let text = app.ui.tree.nodes[n.to_u64()].text.clone()
     let s = app.ui.sel
     let jump = !extend && !s.is_empty()
-    if k is .Undo | .Redo { return app.turn_history(k is .Undo) }
+    if k is .Undo | .Redo { return app.writing.turn_history(mut app.ui, k is .Undo) }
     let area = app.ui.tree.nodes[n.to_u64()].kind is .Area
-    let aim = app.goal ?? caret_spot(app.ui.tree.nodes[n.to_u64()], app.fonts, s.caret).0
+    let aim = app.writing.goal ?? caret_spot(app.ui.tree.nodes[n.to_u64()], app.fonts, s.caret).0
     // In a paragraph that reads from right to left the arrows change places.
     let back = reads_back(app.ui.tree.nodes[n.to_u64()], s.caret)
     // Nothing shows where the words of a password end.
@@ -358,26 +376,26 @@ fn App.key<S, Msg: std.Clone>(mut app: App<S, Msg>, k: Key, extend: bool) -> boo
         .Bottom => text.len()
         .Backspace => {
             let from = if s.is_empty() { erase_from(app.ui.tree.nodes[n.to_u64()], app.fonts, s.caret) } else { s.start() }
-            return app.edit(from, s.end(), "", Selection.at(from))
+            return app.writing.edit(mut app.ui, from, s.end(), "", Selection.at(from))
         }
         .Delete => {
             let end = if s.is_empty() { caret_after(app.ui.tree.nodes[n.to_u64()], app.fonts, s.caret) } else { s.end() }
-            return app.edit(s.start(), end, "", Selection.at(s.start()))
+            return app.writing.edit(mut app.ui, s.start(), end, "", Selection.at(s.start()))
         }
         .SelectAll => return app.command(.All)
         .Copy => return app.command(.Copy)
         .Cut => return app.command(.Cut)
         .Paste => return app.command(.Paste)
-        .Enter if area => return app.insert("\n")
+        .Enter if area => return app.writing.insert(mut app.ui, "\n")
         // `Ui.on_enter` listens for it.
         .Enter => { app.ui.nudge = .Some(Nudge { id: app.ui.focus }); app.blur(); return true }
         // The keyboard closes first, as on Android.
         .Escape | .Back => { app.blur(); return true }
     }
-    app.by_finger = false
-    app.show_menu(false)
-    app.select(if extend { s.anchor } else { to }, to)
-    if k is .Up | .Down { app.goal = .Some(aim) }
+    app.writing.by_finger = false
+    app.writing.show_menu(mut app.ui, false)
+    app.writing.select(mut app.ui, if extend { s.anchor } else { to }, to)
+    if k is .Up | .Down { app.writing.goal = .Some(aim) }
     true
 }
 
@@ -398,21 +416,21 @@ priv fn beside(n: Node, fonts: Fonts, at: u64, x: f32, up: bool) -> u64 {
 }
 
 /// Undo or redo. Answers false when there is nothing left, or when the app has changed the text since.
-priv fn App.turn_history<S, Msg>(mut app: App<S, Msg>, back: bool) -> bool {
-    let n = app.typing()
+priv fn Writing.turn_history<Msg>(mut writing: Writing, mut ui: Ui<Msg>, back: bool) -> bool {
+    let n = ui.typing()
     if n == NIL { return false }
-    let old = app.ui.tree.nodes[n.to_u64()].text.clone()
-    if !app.history.fits(app.ui.focus, old) { return false }
-    let .Some((text, sel)) = app.history.turn(back) else { return false }
-    app.change(old, text, sel)
+    let old = ui.tree.nodes[n.to_u64()].text.clone()
+    if !writing.history.fits(ui.focus, old) { return false }
+    let .Some((text, sel)) = writing.history.turn(back) else { return false }
+    writing.change(mut ui, old, text, sel)
     true
 }
 
 /// Scrolls the area and the pages around it until a moved caret is in sight.
 fn App.show_caret<S, Msg>(mut app: App<S, Msg>) {
-    if !app.reveal { return }
-    app.reveal = false
-    let at = app.typing()
+    if !app.writing.reveal { return }
+    app.writing.reveal = false
+    let at = app.ui.typing()
     while at != NIL {
         let i = at.to_u64()
         if app.ui.tree.nodes[i].kind is .Scroll | .Area {
@@ -420,8 +438,8 @@ fn App.show_caret<S, Msg>(mut app: App<S, Msg>) {
             let caret = app.caret_rect(Parts.none())
             let top = app.ui.tree.origin(at).1 + app.ui.tree.nodes[i].style.pad.t
             let bottom = top + view_length(app.ui.tree.nodes[i])
-            if caret.y < top { let _ = app.scroll_by(at, caret.y - top) }
-            else if caret.y + caret.h > bottom { let _ = app.scroll_by(at, caret.y + caret.h - bottom) }
+            if caret.y < top { let _ = app.touching.scroll_by(mut app.ui, at, caret.y - top) }
+            else if caret.y + caret.h > bottom { let _ = app.touching.scroll_by(mut app.ui, at, caret.y + caret.h - bottom) }
         }
         at = app.ui.tree.nodes[i].parent
     }
@@ -429,19 +447,19 @@ fn App.show_caret<S, Msg>(mut app: App<S, Msg>) {
 
 /// Does what a menu item or its shortcut says. Answers false when there is nothing to do.
 priv fn App.command<S, Msg>(mut app: App<S, Msg>, item: Item) -> bool {
-    let n = app.focused()
+    let n = app.ui.focused()
     if n == NIL { return false }
     let s = app.ui.sel
     match item {
-        .All => app.select_all()
+        .All => app.writing.select_all(mut app.ui)
         .Paste => {
-            if app.typing() == NIL { return false }
+            if app.ui.typing() == NIL { return false }
             app.wants_paste = true
         }
         .Cut | .Copy => {
-            if (s.is_empty() && !app.ui.wide) || app.ui.tree.nodes[n.to_u64()].secret() || (item == .Cut && app.typing() == NIL) { return false }
+            if (s.is_empty() && !app.ui.wide) || app.ui.tree.nodes[n.to_u64()].secret() || (item == .Cut && app.ui.typing() == NIL) { return false }
             app.copied = .Some(app.selected_text())
-            if item == .Cut { return app.edit(s.start(), s.end(), "", Selection.at(s.start())) }
+            if item == .Cut { return app.writing.edit(mut app.ui, s.start(), s.end(), "", Selection.at(s.start())) }
         }
     }
     true
@@ -449,83 +467,83 @@ priv fn App.command<S, Msg>(mut app: App<S, Msg>, item: Item) -> bool {
 
 // The pointer on a text
 
-fn App.offset<S, Msg>(app: App<S, Msg>, id: u64, x: f32, y: f32, parts: Parts) -> u64 {
-    let n = app.ui.tree.find(id)
+fn Tree.offset(tree: Tree, fonts: Fonts, id: u64, x: f32, y: f32, parts: Parts) -> u64 {
+    let n = tree.find(id)
     if n == NIL { return 0 }
-    let (ox, oy) = app.ui.tree.origin(n)
-    let (ix, iy) = app.ui.tree.local(n, x, y, parts)
-    offset_at(app.ui.tree.nodes[n.to_u64()], app.fonts, ix - ox, iy - oy)
+    let (ox, oy) = tree.origin(n)
+    let (ix, iy) = tree.local(n, x, y, parts)
+    offset_at(tree.nodes[n.to_u64()], fonts, ix - ox, iy - oy)
 }
 
 /// Selects the word at `at` and lets the pointer add more words.
-priv fn App.select_word<S, Msg>(mut app: App<S, Msg>, id: u64, at: u64) {
-    let n = app.ui.tree.find(id)
+priv fn Writing.select_word<Msg>(mut writing: Writing, mut ui: Ui<Msg>, id: u64, at: u64) {
+    let n = ui.tree.find(id)
     if n == NIL { return }
-    let hidden = app.ui.tree.nodes[n.to_u64()].secret()
-    let (from, to) = if hidden { (0u64, app.ui.tree.nodes[n.to_u64()].text.len()) } else { word_at(app.ui.tree.nodes[n.to_u64()].text, at) }
-    app.focus_on(id, Selection { anchor: from, caret: to })
-    app.grip = .Words { from, to, rests: app.by_finger }
+    let hidden = ui.tree.nodes[n.to_u64()].secret()
+    let (from, to) = if hidden { (0u64, ui.tree.nodes[n.to_u64()].text.len()) } else { word_at(ui.tree.nodes[n.to_u64()].text, at) }
+    writing.focus_on(mut ui, id, Selection { anchor: from, caret: to })
+    writing.grip = .Words { from, to, rests: writing.by_finger }
 }
 
 /// A pointer went down on the menu or a handle. Answers true when nothing below may see it.
-fn App.grab<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, parts: Parts) -> bool {
-    let t = app.tools.clone()
+fn Writing.grab<Msg>(mut writing: Writing, mut ui: Ui<Msg>, fonts: Fonts, x: f32, y: f32, parts: Parts) -> bool {
+    let t = writing.tools.clone()
     if t.bar.contains(x, y) {
-        if t.item(x, y) is .Some(item) { app.grip = .Press(item) }
-        app.repaint = true
+        if t.item(x, y) is .Some(item) { writing.grip = .Press(item) }
+        ui.repaint = true
         return true
     }
     let start = grow(t.start, REACH).contains(x, y)
     // Between two close handles the finger means the nearer one.
     let end = grow(t.end, REACH).contains(x, y) && (!start || x > (t.start.x + t.end.x + KNOB) * 0.5)
     if !start && !end { return false }
-    let (first, last) = app.ends()
+    let (first, last) = ui.ends()
     let (held, other) = if end { (last, first) } else { (first, last) }
-    let spot = app.spot(held.0, held.1, parts)
-    app.grip = .Knob { id: app.ui.tree.nodes[other.0.to_u64()].id, fixed: other.1, x: spot.x - x, y: spot.y + spot.h * 0.5 - y }
-    app.repaint = true
+    let spot = ui.tree.spot(fonts, held.0, held.1, parts)
+    writing.grip = .Knob { id: ui.tree.nodes[other.0.to_u64()].id, fixed: other.1, x: spot.x - x, y: spot.y + spot.h * 0.5 - y }
+    ui.repaint = true
     true
 }
 
 /// A pointer went down on the text `id`.
-fn App.press_text<S, Msg>(mut app: App<S, Msg>, id: u64, x: f32, y: f32, t: f64, mouse: bool, parts: Parts) {
-    let last = app.taps
+fn Writing.press_text<Msg>(mut writing: Writing, mut ui: Ui<Msg>, fonts: Fonts, id: u64, x: f32, y: f32, t: f64, mouse: bool, parts: Parts) {
+    let last = writing.taps
     let again = t - last.t < AGAIN && (x - last.x).abs() < NEARBY && (y - last.y).abs() < NEARBY
-    app.taps = Taps { x, y, t, count: if again { last.count + 1 } else { 1 } }
-    let at = app.offset(id, x, y, parts)
-    if !mouse { app.grip = .Wait { id, at, t }; return }
-    app.by_finger = false
-    app.show_menu(false)
-    if app.taps.count == 1 {
-        app.focus_on(id, Selection.at(at))
-        app.grip = .Pull
-    } else if app.taps.count == 2 {
-        app.select_word(id, at)
+    writing.taps = Taps { x, y, t, count: if again { last.count + 1 } else { 1 } }
+    let at = ui.tree.offset(fonts, id, x, y, parts)
+    if !mouse { writing.grip = .Wait { id, at, t }; return }
+    writing.by_finger = false
+    writing.show_menu(mut ui, false)
+    if writing.taps.count == 1 {
+        writing.focus_on(mut ui, id, Selection.at(at))
+        writing.grip = .Pull
+    } else if writing.taps.count == 2 {
+        writing.select_word(mut ui, id, at)
     } else {
-        let n = app.ui.tree.find(id)
+        let n = ui.tree.find(id)
         if n == NIL { return }
-        let text = app.ui.tree.nodes[n.to_u64()].text.clone()
+        let text = ui.tree.nodes[n.to_u64()].text.clone()
         let part = paragraph_at(text, at)
         let all = Selection { anchor: 0, caret: text.len() }
-        app.focus_on(id, if app.taps.count == 3 { Selection { anchor: part.0, caret: part.1 } } else { all })
+        writing.focus_on(mut ui, id, if writing.taps.count == 3 { Selection { anchor: part.0, caret: part.1 } } else { all })
     }
 }
 
 /// The pointer moved. Answers true when it moves a selection.
 fn App.pull<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, parts: Parts) -> bool {
-    match app.grip {
+    match app.writing.grip {
         .Free | .Wait { .. } => return false
         .Press(_) => {}
         .Pull => app.reach(app.ui.focus, app.ui.sel.anchor, app.ui.sel.anchor, x, y, parts)
         .Words { from, to, rests } => {
-            if rests && (x - app.taps.x).abs() <= SLOP && (y - app.taps.y).abs() <= SLOP { return true }
-            app.grip = .Words { from, to, rests: false }
+            if rests && (x - app.writing.taps.x).abs() <= SLOP && (y - app.writing.taps.y).abs() <= SLOP { return true }
+            app.writing.grip = .Words { from, to, rests: false }
             app.reach(app.ui.focus, from, to, x, y, parts)
         }
         .Knob { id, fixed, x: dx, y: dy } => {
             app.reach(id, fixed, fixed, x + dx, y + dy, parts)
-            app.edge.x = x
-            app.edge.y = y
+            app.touching.edge.x = x
+            app.touching.edge.y = y
         }
     }
     true
@@ -533,88 +551,88 @@ fn App.pull<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, parts: Parts) -> bool 
 
 /// The pointer went up. Answers true when it was busy with a selection.
 fn App.let_go<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32) -> bool {
-    let grip = app.grip
-    app.grip = .Free
+    let grip = app.writing.grip
+    app.writing.grip = .Free
     match grip {
         .Free => return false
-        .Wait { id, at, .. } => { app.tap_text(id, at); return false }
-        .Press(item) => if (app.tools.item(x, y) ?? .All) == item && app.tools.bar.contains(x, y) { app.choose(item) }
+        .Wait { id, at, .. } => { app.writing.tap_text(mut app.ui, id, at); return false }
+        .Press(item) => if (app.writing.tools.item(x, y) ?? .All) == item && app.writing.tools.bar.contains(x, y) { app.choose(item) }
         .Pull => {}
-        .Words { .. } | .Knob { .. } => app.show_menu(app.by_finger)
+        .Words { .. } | .Knob { .. } => app.writing.show_menu(mut app.ui, app.writing.by_finger)
     }
-    app.repaint = true
+    app.ui.repaint = true
     true
 }
 
 priv fn App.choose<S, Msg>(mut app: App<S, Msg>, item: Item) {
     let _ = app.command(item)
     if item == .All { return }
-    app.show_menu(false)
-    if item == .Copy { app.select(app.ui.sel.end(), app.ui.sel.end()) }
+    app.writing.show_menu(mut app.ui, false)
+    if item == .Copy { app.writing.select(mut app.ui, app.ui.sel.end(), app.ui.sel.end()) }
 }
 
 /// A finger tapped a text. A first tap sets the caret, a second one there opens the menu.
-priv fn App.tap_text<S, Msg>(mut app: App<S, Msg>, id: u64, at: u64) {
-    let n = app.ui.tree.find(id)
+priv fn Writing.tap_text<Msg>(mut writing: Writing, mut ui: Ui<Msg>, id: u64, at: u64) {
+    let n = ui.tree.find(id)
     if n == NIL { return }
-    app.by_finger = true
-    if app.taps.count == 2 {
-        app.select_word(id, at)
-        app.grip = .Free
-        app.show_menu(true)
-    } else if !(app.ui.tree.nodes[n.to_u64()].kind.edits()) {
-        app.blur()
+    writing.by_finger = true
+    if writing.taps.count == 2 {
+        writing.select_word(mut ui, id, at)
+        writing.grip = .Free
+        writing.show_menu(mut ui, true)
+    } else if !(ui.tree.nodes[n.to_u64()].kind.edits()) {
+        writing.blur(mut ui)
     } else {
-        let same = app.ui.focus == id && app.ui.sel.is_empty() && app.ui.sel.caret == at
-        app.show_menu(same && !app.menu)
-        app.focus_on(id, Selection.at(at))
+        let same = ui.focus == id && ui.sel.is_empty() && ui.sel.caret == at
+        writing.show_menu(mut ui, same && !writing.menu)
+        writing.focus_on(mut ui, id, Selection.at(at))
     }
 }
 
 /// Selects a word once a finger has rested long enough.
 fn App.hold<S, Msg>(mut app: App<S, Msg>, now: f64) {
-    let .Wait { id, at, t } = app.grip else { return }
+    let .Wait { id, at, t } = app.writing.grip else { return }
     if now - t < HOLD { return }
-    app.by_finger = true
-    app.menu = true
-    app.release_press()
-    app.select_word(id, at)
+    app.writing.by_finger = true
+    app.writing.menu = true
+    app.touching.release_press(mut app.ui)
+    app.writing.select_word(mut app.ui, id, at)
 }
 
 // Handles and menu
 
 /// What is visible of a text, in window coordinates.
-priv fn App.seen<S, Msg>(app: App<S, Msg>, n: u32, parts: Parts) -> Rect {
-    let seen = app.ui.tree.nodes[n.to_u64()].painted
-    if parts.warps() && !seen.is_empty() { app.ui.tree.turned(n, app.ui.tree.shown(n)) } else { seen }
+priv fn Tree.seen(tree: Tree, n: u32, parts: Parts) -> Rect {
+    let seen = tree.nodes[n.to_u64()].painted
+    if parts.warps() && !seen.is_empty() { tree.turned(n, tree.shown(n)) } else { seen }
 }
 
 /// Where the handles and the menu belong now.
-priv fn App.place_tools<S, Msg>(mut app: App<S, Msg>, parts: Parts) -> Tools {
+priv fn Writing.place_tools<Msg>(mut writing: Writing, mut ui: Ui<Msg>, fonts: Fonts, parts: Parts) -> Tools {
     let t = Tools { }
-    let n = app.focused()
-    if n == NIL || !(app.by_finger || app.menu) { return t }
+    let n = ui.focused()
+    if n == NIL || !(writing.by_finger || writing.menu) { return t }
     let i = n.to_u64()
-    let s = app.ui.sel
-    let (first, last) = app.ends()
-    let above_all = app.seen(first.0, parts)
-    let below_all = app.seen(last.0, parts)
+    let s = ui.sel
+    let (first, last) = ui.ends()
+    let above_all = ui.tree.seen(first.0, parts)
+    let below_all = ui.tree.seen(last.0, parts)
     let seen = above_all.union(below_all)
     if seen.is_empty() { return t }
-    let a = app.spot(first.0, first.1, parts)
-    let b = app.spot(last.0, last.1, parts)
-    let any = app.ui.wide || !s.is_empty()
-    t.color = app.ui.tree.nodes[i].font.mark
-    if app.by_finger && any {
+    let a = ui.tree.spot(fonts, first.0, first.1, parts)
+    let b = ui.tree.spot(fonts, last.0, last.1, parts)
+    let any = ui.wide || !s.is_empty()
+    t.color = ui.tree.nodes[i].font.mark
+    if writing.by_finger && any {
         if grow(above_all, 1.0).contains(a.x, a.y + a.h * 0.5) { t.start = Rect { x: a.x - KNOB, y: a.y + a.h, w: KNOB, h: KNOB } }
         if grow(below_all, 1.0).contains(b.x, b.y + b.h * 0.5) { t.end = Rect { x: b.x, y: b.y + b.h, w: KNOB, h: KNOB } }
     }
     // The menu waits until the finger has finished selecting.
-    if !app.menu || app.grip is .Pull | .Words { .. } | .Knob { .. } { return t }
-    let field = app.ui.tree.nodes[i].kind.edits()
+    if !writing.menu || writing.grip is .Pull | .Words { .. } | .Knob { .. } { return t }
+    let field = ui.tree.nodes[i].kind.edits()
     // A password stays where it is.
-    let some = any && !app.ui.tree.nodes[i].secret()
-    let len = app.ui.tree.nodes[i].text.len()
+    let some = any && !ui.tree.nodes[i].secret()
+    let len = ui.tree.nodes[i].text.len()
     let widths: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
     let words: f32 = 0.0
     let count: f32 = 0.0
@@ -623,16 +641,16 @@ priv fn App.place_tools<S, Msg>(mut app: App<S, Msg>, parts: Parts) -> Tools {
             .Cut => field && some
             .Copy => some
             .Paste => field
-            .All => len > 0 && (app.ui.wide || s.end() - s.start() < len || (!field && app.area_of(n) != NIL))
+            .All => len > 0 && (ui.wide || s.end() - s.start() < len || (!field && ui.tree.area_of(n) != NIL))
         }
         if !on { continue }
-        let label = "${app.ui.labels.of(ITEMS[k])}"
-        widths[k] = std.f32.ceil(loose_text(app.fonts, label, BAR_FONT, mut app.ui.tree.wanted).size.w)
+        let label = "${ui.labels.of(ITEMS[k])}"
+        widths[k] = std.f32.ceil(loose_text(fonts, label, BAR_FONT, mut ui.tree.wanted).size.w)
         words += widths[k]
         count += 1.0
     }
     if count == 0.0 { return t }
-    let window = app.ui.window
+    let window = ui.window
     // On a narrow screen the words move together first, then they shrink.
     let room = window.w - BAR_EDGE * 2.0
     t.pad = clampf((room - words) / (count * 2.0), BAR_TIGHT, BAR_PAD)
@@ -640,7 +658,7 @@ priv fn App.place_tools<S, Msg>(mut app: App<S, Msg>, parts: Parts) -> Tools {
     t.size = BAR_FONT.size * shrink
     for k in 0..4u64 { if widths[k] > 0.0 { widths[k] = widths[k] * shrink + t.pad * 2.0 } }
     let total = words * shrink + t.pad * 2.0 * count
-    let safe = app.ui.insets
+    let safe = ui.insets
     let middle = if a.y == b.y { (a.x + b.x) * 0.5 } else { seen.x + seen.w * 0.5 }
     let x = clampf(middle - total * 0.5, BAR_EDGE, std.f32.max(BAR_EDGE, window.w - total - BAR_EDGE))
     let above = std.f32.max(a.y, seen.y) - BAR_H - 10.0
@@ -653,17 +671,17 @@ priv fn App.place_tools<S, Msg>(mut app: App<S, Msg>, parts: Parts) -> Tools {
     t.x2 = t.x1 + widths[1]
     t.x3 = t.x2 + widths[2]
     t.x4 = t.x3 + widths[3]
-    if app.grip is .Press(item) { t.pressed = .Some(item) }
+    if writing.grip is .Press(item) { t.pressed = .Some(item) }
     t
 }
 
 /// Adds the handles and the menu to a painted frame.
 fn App.paint_tools<S, Msg>(mut app: App<S, Msg>, parts: Parts) {
-    let t = app.place_tools(parts)
-    if t != app.tools {
+    let t = app.writing.place_tools(mut app.ui, app.fonts, parts)
+    if t != app.writing.tools {
         let window = Rect { w: app.ui.window.w, h: app.ui.window.h }
-        app.list.damage = app.list.damage.union(app.tools.area()).union(t.area()).intersect(window)
-        app.tools = t.clone()
+        app.list.damage = app.list.damage.union(app.writing.tools.area()).union(t.area()).intersect(window)
+        app.writing.tools = t.clone()
     }
     // A drop: round but for the corner that points at the text.
     for knob in [t.start, t.end] {

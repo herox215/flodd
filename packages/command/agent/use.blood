@@ -16,6 +16,10 @@ priv fn use_all(w: Wish, mut a: App) needs { Agent } fails { Problem, std.sys.Io
     // One after the other, when several agents use the app.
     a.take_turn()?
     a.settle()?
+    let m = a.mocks()?
+    // Without a step, all of its requests count.
+    if !m.all.is_empty() { a.host.mocks = m.bytes() }
+    if !w.steps.is_empty() { a.host.heard = m.count }
     for n in 0..w.steps.len() {
         let step = w.steps[n].clone()
         let before = a.before()?
@@ -28,7 +32,9 @@ priv fn use_all(w: Wish, mut a: App) needs { Agent } fails { Problem, std.sys.Io
     if w.save.is_empty() { return }
     if !a.live.session.trouble.is_empty() { fail problem("not saved: the newest code does not compile") }
     let phone = a.live.kind == "android"
-    print("> saved ${save(a.name, w.save, a.all_done()?, if phone { 390.0 } else { a.w }, if phone { 720.0 } else { a.h }, [])?}")
+    let steps = if a.live.session.mock.is_empty() { [] } else { ["mock ${a.live.session.mock}"].to_vec() }
+    steps.append_cloned(a.all_done()?)
+    print("> saved ${save(a.name, w.save, steps, if phone { 390.0 } else { a.w }, if phone { 720.0 } else { a.h })?}")
 }
 
 /// Answers the exit code. In a project its name comes first; `-` stands for any app.

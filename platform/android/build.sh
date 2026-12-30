@@ -38,12 +38,12 @@ rules=(--pg-conf "$here/shrink.pro"); manifest=$out/AndroidManifest.xml
 start_with() { # CLASS: makes it the app's Application
   sed -i.bak "s/<application /&android:name=\"dev.flodd.$1\" /" "$manifest"
 }
-reads_codes() { case " $uses " in *" scan "*) host+=("$here/scan.c") ;; esac; draws_spaces; }
+reads_codes() { case " $uses " in *" scan "*) host+=("$here/scan.c") ;; esac; case " $uses " in *" compute "*) host+=("$here/compute.c") ;; esac; draws_spaces; }
 draws_spaces() { case " $uses " in *" space "*) native_host+=(-DSPACE) ;; esac; for part in surfaces shade figures crowds matter sky mirrors lamps bloom sprays samples; do case " $uses " in *" $part "*) native_host+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done; case " $uses " in *" effect "*) native_host+=(-DEFFECT) ;; esac; case " $uses " in *" looks "*) native_host+=(-DLOOKS) ;; esac; case " $uses " in *" behind "*) native_host+=(-DBEHIND) ;; esac; }
-# What an app that scans, or in which solids fall, has more of. Both use the core from another thread.
-more() { case " $uses " in *" scan "*) echo platform/scan/embed_scan.blood ;; esac; case " $uses " in *" matter "*) echo platform/matter/embed_matter.blood platform/matter/embed_crew.blood ;; esac; }
+# What an app that scans or computes, or in which solids fall, has more of. All use the core from another thread.
+more() { case " $uses " in *" scan "*) echo platform/scan/embed_scan.blood ;; esac; case " $uses " in *" compute "*) echo platform/compute/embed_compute.blood ;; esac; case " $uses " in *" matter "*) echo platform/matter/embed_matter.blood platform/matter/embed_crew.blood ;; esac; }
 # What the app uses of packages/flodd/device.blood and database.blood. A development build has all, because the next change may use it.
-uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online held view secret prove enter record stream talk full call push bluetooth fetch timer keep open texts pictures space surfaces shade figures crowds sky mirrors lamps bloom sprays effect samples looks behind matter"
+uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online held compute view film own secret prove enter record stream talk full call push bluetooth fetch timer keep open texts pictures space surfaces shade figures crowds sky mirrors lamps bloom sprays effect samples looks behind matter fill"
 
 cp "$here/AndroidManifest.xml" "$manifest"
 own=$(sh tools/flodd about "$name" "$manifest") # the app's own id, if it has one
@@ -89,11 +89,13 @@ if [ -n "${DEV:-}" ] || grep -qF 'swipe_back(' examples/"$name"/*.blood; then
 fi
 # A slider at the side of the screen keeps the finger from the Back gesture, see Reader.java.
 if [ -n "${DEV:-}" ] || grep -qE 'slider\(' examples/"$name"/*.blood $(ls packages/*/*.blood | grep -v ^packages/flodd/); then uses="$uses edges"; fi
+# A password manager, or the message with a code, has something only for fields that say so, see Filling.java.
+if [ -z "${DEV:-}" ] && cat examples/"$name"/*.blood $(ls packages/*/*.blood | grep -v ^packages/flodd/) | grep -F "ui.entry(" | grep -qvE "entry\(\.(Plain|Address|Number|Search)\)"; then uses="$uses fill"; fi
 LINKS=$(sh tools/flodd about "$name" links); if [ -n "$LINKS" ]; then uses="$uses link"; fi
 own_code=; CODE=; jars=; res=(); classes=(); shrink=()
 # A development build would load the library of the store for every app.
 if [ -n "${DEV:-}" ] && grep -qE '\.(products|buy|purchases|finish_purchase)\(' examples/"$name"/*.blood $(ls packages/*/*.blood | grep -v ^packages/flodd/); then uses="$uses purchases"; fi
-case " $uses " in *" call "*|*" purchases "*) . "$here/code.sh"; find_code ;; esac
+case " $uses " in *" call "*|*" own "*|*" purchases "*) . "$here/code.sh"; find_code ;; esac
 # Blocks of Flodd that are made like code of an app, see Native.java.
 case " $uses " in *" bluetooth "*) CODE="$CODE dev.flodd.Bluetooth" ;; esac
 # A push is shown as a notification.

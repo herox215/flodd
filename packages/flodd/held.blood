@@ -58,7 +58,7 @@ pub fn Gamepad.has(p: Gamepad, button: str) -> bool { is_listed(p.down, button) 
 /// A field with the cursor keeps its keys, and all are up when the window is no longer in front.
 @derive(Eq, Keep)
 pub struct Controls {
-    /// The number of the order, for [[Work.cancel]]. 0 where the platform cannot tell, as in a terminal.
+    /// The number of the order, for [[Work.cancel]]. 0 where the platform cannot tell.
     id: u32 = 0
     pads: Vec<Gamepad> = []
     /// The keys that are down, as in [[Gamepad]].

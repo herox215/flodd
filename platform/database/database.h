@@ -3,11 +3,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "../orders.h"
 
 typedef struct flodd_database flodd_database;
-
-// Results as in embed_work.blood.
-enum { FLODD_DONE = 0, FLODD_STORAGE = 4, FLODD_REFUSED = 5, FLODD_CONFLICT = 7 };
 
 // Carries out one order in the database file `path`. `*db` is NULL at first and then stays open for the next order. On
 // success `*answer` holds `*len` bytes, which belong to the database until its next order, and otherwise `*why` the reason in

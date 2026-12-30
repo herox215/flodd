@@ -248,11 +248,9 @@ priv fn tile_url(url: str, level: u32, x: u64, y: u64) -> str {
     out
 }
 
-priv const FURTHER: Icon = Icon { path: "M19 13H5v-2h14v2z" }
-
 fn Ui.map_button<Msg>(mut ui: Ui<Msg>, closer: bool, tiles: MapTiles, th: Theme, move msg: Msg) {
     ui.label(if closer { tiles.closer } else { tiles.further })
-    ui.icon_button(if closer { flodd.icons.ADD } else { FURTHER }, th.text, move msg, th.touch)
+    ui.icon_button(if closer { flodd.icons.ADD } else { flodd.icons.REMOVE }, th.text, move msg, th.touch)
 }
 
 /// A map as wide as the window reaches below the camera of a phone that lies on its side. What stands on it does not.

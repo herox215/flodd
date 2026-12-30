@@ -13,10 +13,17 @@ priv const ONE_FOR_ALL: u32 = 1 << 31
 @derive(Copy)
 priv struct Fork { from: u64, turns: u32, loops: bool }
 
+/// An effect that is ready to be drawn as `w` by `h` pixels: its steps with rows in place of registers, and the rows with all that is the same for each pixel.
+struct Stage { plan: Vec<u32>, rows: Vec<f32>, colour: u64, w: u64, dx: f32, dy: f32 }
+
 /// `places` are those of its pictures among `shown`. The effect as `w` by `h` premultiplied pixels, for a box whose size in logical pixels is `size`. `work` grows by how many steps that took, each for 64 pixels.
 pub fn pixels(c: Code, inputs: [f32], w: u32, h: u32, size: flodd.Size, mut work: u64, shown: [flodd.shelf.Shown] = [], places: [u64] = [], samples: bool = true) -> Vec<u32> {
     let out: Vec<u32> = Vec.filled(w.to_u64() * h.to_u64(), 0)
-    if c.steps.is_empty() { return out }
+    if !c.steps.is_empty() { work += c.stage(inputs, w, h, size).fill(0, mut out, shown, places, samples) }
+    out
+}
+
+fn Code.stage(c: Code, inputs: [f32], w: u32, h: u32, size: flodd.Size) -> Stage {
     let rows: Vec<u32> = []
     let count: u32 = 0
     for n in c.wide { rows.push(count); count += n }
@@ -33,23 +40,27 @@ pub fn pixels(c: Code, inputs: [f32], w: u32, h: u32, size: flodd.Size, mut work
         m[rows[SIZE.to_u64()].to_u64() * LANES + k] = size.w
         m[(rows[SIZE.to_u64()].to_u64() + 1) * LANES + k] = size.h
     }
-    let p = c.plan(rows)
-    let (dx, dy) = (size.w / w.to_f32(), size.h / h.to_f32())
+    Stage { plan: c.plan(rows), rows: move m, colour: rows[c.out.to_u64()].to_u64() * LANES, w: w.to_u64(), dx: size.w / w.to_f32(), dy: size.h / h.to_f32() }
+}
+
+/// Draws as many lines as `out` has room for, from the line `top` on, and answers how many steps that took.
+fn Stage.fill(s: Stage, top: u64, mut out: [u32], shown: [flodd.shelf.Shown], places: [u64], samples: bool) -> u64 {
+    let work: u64 = 0
+    let m = s.rows.clone()
     let held: Vec<f32> = Vec.filled(LANES, 1.0)
-    let colour = rows[c.out.to_u64()].to_u64() * LANES
-    for y in 0..h.to_u64() {
+    for y in 0..out.len() / s.w {
         let x: u64 = 0
-        while x < w.to_u64() {
-            for k in 0..LANES { m[k] = ((x + k).to_f32() + 0.5) * dx; m[LANES + k] = (y.to_f32() + 0.5) * dy }
-            work += run(p, mut m, mut held, shown, places, samples)
-            let row = y * w.to_u64()
-            for k in 0..std.num.min(LANES, w.to_u64() - x) {
-                out[row + x + k] = byte(m[colour + k]) | byte(m[colour + LANES + k]) << 8 | byte(m[colour + 2 * LANES + k]) << 16 | byte(m[colour + 3 * LANES + k]) << 24
+        while x < s.w {
+            for k in 0..LANES { m[k] = ((x + k).to_f32() + 0.5) * s.dx; m[LANES + k] = ((top + y).to_f32() + 0.5) * s.dy }
+            work += run(s.plan, mut m, mut held, shown, places, samples)
+            let row = y * s.w
+            for k in 0..std.num.min(LANES, s.w - x) {
+                out[row + x + k] = byte(m[s.colour + k]) | byte(m[s.colour + LANES + k]) << 8 | byte(m[s.colour + 2 * LANES + k]) << 16 | byte(m[s.colour + 3 * LANES + k]) << 24
             }
             x += LANES
         }
     }
-    out
+    work
 }
 
 /// What is no number shows nothing.

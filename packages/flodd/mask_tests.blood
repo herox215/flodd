@@ -1,0 +1,71 @@
+/// Fields whose app makes something else of what is typed, such as a card number in groups of four.
+namespace flodd
+
+@derive(Copy)
+priv enum Mask { Card, Capital, Euro, Place, Short }
+priv struct Masked { mask: Mask, text: str = "" }
+
+priv fn masked_field(s: Masked, mut ui: Ui<str>) { ui.field(s.text, "", TextStyle { }, Style { w: .Fill, h: .Px(30.0) }) { t => t.clone() } }
+priv fn masked_on(mut s: Masked, move typed: str, mut _w: Work<str>) { s.text = masked(s.mask, typed) }
+
+/// What an app would store of `typed`.
+priv fn masked(m: Mask, typed: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in typed.chars() {
+        let digit = c >= '0' && c <= '9'
+        match m {
+            .Capital => out.push_char(if c >= 'a' && c <= 'z' { std.text.Char(c - 32) } else { c })
+            .Card if digit => { if n > 0 && n % 4 == 0 { out.push(" ") }; out.push_char(c); n += 1 }
+            .Short if digit && n < 5 => { out.push_char(c); n += 1 }
+            .Euro | .Place if digit => { out.push_char(c); n += 1 }
+            _ => {}
+        }
+    }
+    match m {
+        .Euro if n > 0 => out.push(" €")
+        .Place => while n < 4 { out.push("_"); n += 1 }
+        _ => {}
+    }
+    out
+}
+
+/// Types into a field with the mask `m`, one key after the other: `<` is Backspace, `[` and `]` are the arrows. Answers the text with `|` for the caret.
+priv fn typed(m: Mask, keys: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Masked, str>(Masked { mask: m }, test_fonts()?, 400.0, 60.0)
+    let _ = app.frame(0.0, masked_field, masked_on)
+    let _ = app.event(.Down { x: 1.0, y: 5.0, t: 0.0, mouse: true }, masked_field, masked_on)
+    let _ = app.event(.Up { x: 1.0, y: 5.0, t: 1.0 }, masked_field, masked_on)
+    for c in keys.chars() {
+        let one = ""
+        one.push_char(c)
+        let e: Event = match c { '<' => .Key(.Backspace), '[' => .Key(.Left), ']' => .Key(.Right), _ => .Text(one) }
+        let _ = app.event(move e, masked_field, masked_on)
+    }
+    let at = app.ui.sel.caret
+    assert app.ui.sel.is_empty()
+    "${app.state.text[0..at]}|${app.state.text[at..]}"
+}
+
+test "the caret stays behind what was typed, whatever the app makes of it" {
+    provide { std.sys.Host } {
+        for (m, keys, want) in [
+            (Mask.Card, "1234567", "1234 567|"), (Mask.Card, "123456789<<<<<", "1234|"), (Mask.Card, "12345678[[[[[[[9", "129|3 4567 8")
+            (Mask.Card, "12345678[[[[<<", "123|5 678"), (Mask.Card, "12a34", "1234|"), (Mask.Card, "12[a", "1|2")
+            (Mask.Capital, "abc[x!", "ABX!|C"), (Mask.Euro, "1234", "1234| €"), (Mask.Euro, "12<3", "13| €"), (Mask.Euro, "1<", "|")
+            (Mask.Place, "12", "12|__"), (Mask.Place, "123[<4", "14|3_"), (Mask.Short, "1234567", "12345|"), (Mask.Short, "12345[[9", "1239|4")
+        ] {
+            let got = typed(m, keys)?
+            assert "$keys: $got" == "$keys: $want"
+        }
+    }
+}
+
+test "a caret finds its place in a text that the app replaced" {
+    assert carried("be", "Berlin", 2) == 6
+    assert carried("hello", "", 5) == 0
+    assert carried("äöü", "ÄÖÜ", 4) == 4
+    assert carried("170", "+49 170", 3) == 7
+    assert carried("a b c", "x a b c", 3) == 5
+    assert carried("abc", "abc", 0) == 0
+}

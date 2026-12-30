@@ -1,8 +1,11 @@
 package dev.flodd;
 
+import android.app.Activity;
 import android.content.Intent;
+import android.view.View;
+import android.widget.TextView;
 
-/** Stands in for the code of an app in CallTest. */
+/** Stands in for the code of an app in CallTest and ViewsTest. */
 public final class Echo implements Native {
     static Call open;
     static boolean stopped;
@@ -15,5 +18,13 @@ public final class Echo implements Native {
             case "opens": call.start(new Intent("x.PICK"), (ok, data) -> call.answer(ok ? data.getAction() : "no")); break;
             default: throw new IllegalStateException(call.name);
         }
+    }
+
+    @Override
+    public View view(Activity activity, String what, String text) {
+        if (!what.equals("words")) return null;
+        TextView view = new TextView(activity);
+        view.setText(what + ": " + text);
+        return view;
     }
 }

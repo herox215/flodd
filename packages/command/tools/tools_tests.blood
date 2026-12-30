@@ -41,3 +41,25 @@ test "a script keeps the lines of the parts that an app has" {
     let script = "a\n//#ifdef MIRRORS BLOOM\nb\n//#endif\nc"
     assert without_parts(script, ["bloom"]) == "a\nb\nc" && without_parts(script, ["space"]) == "a\nc"
 }
+
+test "an example has the exports of hello, but its own parts and first message" {
+    let hello = "namespace hello\n\nconst PARTS: flodd.Parts = flodd.Parts { ..flodd.Parts.none() }\n${FIRST}// `hello`\n"
+    let own = "namespace fox\n// old\nconst PARTS: flodd.Parts = flodd.Parts { space: true, ..flodd.Parts.none() }\n"
+    let new = "namespace fox\n\nconst PARTS: flodd.Parts = flodd.Parts { space: true, ..flodd.Parts.none() }\n// `fox`\n"
+    assert embed_after(hello, own, "fox") == .Some(new)
+    assert (embed_after(hello, "$own$FIRST", "fox") ?? "").contains(FIRST)
+    assert embed_after(hello, hello, "hello") == .Some(hello.clone())
+    assert embed_after(hello, "namespace fox\n", "fox") is .None
+}
+
+test "the hosts have the numbers of the source, orders apart from how they end" {
+    let source = "/// First.\npub const FETCH: u32 = 1\nconst SAID: u32 = 0x40000000\npub const FULL: u32 = 41\npub const DONE: u32 = 0\npub const PIECE: u32 = 100\n"
+    let files = host_numbers(source)
+    assert files[0].1.contains("    ORDER_FETCH = 1, ORDER_FULL = 41\n") && files[0].1.contains("    DONE = 0, PIECE = 100\n")
+    assert files[1].1.contains("int FETCH = 1, FULL = 41;") && files[2].1.contains("  fetch: 1, full: 41\n")
+    assert !files.any { one => one.1.contains("SAID") }
+    assert put(source, "DEVICE[ORDER.full] = done => done(RESULT.piece)") == "DEVICE[41] = done => done(100)"
+    assert put(source, "ORDER.fly").contains("has no FLY")
+}
+
+priv fn put(source: str, script: str) -> str { try { with_numbers(script, source)? } catch { command.Refused { why, .. } => why } }

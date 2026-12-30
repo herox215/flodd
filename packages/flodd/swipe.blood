@@ -31,110 +31,110 @@ struct Swipe {
 const SWIPE_EDGE: f32 = 24.0
 
 /// True when the top screen can move aside: nothing lies over it, and there is one below.
-priv fn App.can_swipe<S, Msg>(app: App<S, Msg>) -> bool { app.ui.swiper != 0 && app.ui.modal == 0 }
+priv fn Ui.can_swipe<Msg>(ui: Ui<Msg>) -> bool { ui.swiper != 0 && ui.modal == 0 }
 
 fn App.at_edge<S, Msg>(app: App<S, Msg>, x: f32) -> bool {
-    app.can_swipe() && (if app.way_out(1.0) > 0.0 { x < SWIPE_EDGE + app.ui.insets.l } else { x > app.ui.window.w - SWIPE_EDGE - app.ui.insets.r })
+    app.ui.can_swipe() && (if app.ui.way_out(1.0) > 0.0 { x < SWIPE_EDGE + app.ui.insets.l } else { x > app.ui.window.w - SWIPE_EDGE - app.ui.insets.r })
 }
 
 /// How far a step to the right takes the screen on its way out, which leads to the left in a layout from right to left.
-priv fn App.way_out<S, Msg>(app: App<S, Msg>, by: f32) -> f32 {
-    let n = app.ui.tree.find(app.ui.swiper)
-    if n == NIL { by } else { app.ui.tree.nodes[n.to_u64()].onward(by) }
+priv fn Ui.way_out<Msg>(ui: Ui<Msg>, by: f32) -> f32 {
+    let n = ui.tree.find(ui.swiper)
+    if n == NIL { by } else { ui.tree.nodes[n.to_u64()].onward(by) }
 }
 
 /// The way of the screen until it is out, which is less than the window beside a sidebar.
-priv fn App.swipe_width<S, Msg>(app: App<S, Msg>) -> f32 {
-    let n = app.ui.tree.find(app.ui.swiper)
-    std.f32.max(if n == NIL { app.ui.window.w } else { app.ui.tree.nodes[n.to_u64()].size.w }, 1.0)
+priv fn Ui.swipe_width<Msg>(ui: Ui<Msg>) -> f32 {
+    let n = ui.tree.find(ui.swiper)
+    std.f32.max(if n == NIL { ui.window.w } else { ui.tree.nodes[n.to_u64()].size.w }, 1.0)
 }
 
 /// Moves the screen on by `by` pixels.
-priv fn App.swipe_by<S, Msg>(mut app: App<S, Msg>, by: f32, t: f64) {
-    if app.swipe.on && by == 0.0 { return }
-    let dt = (t - app.swipe.t).to_f32() / 1000.0
-    if app.swipe.on && dt > 0.0 { app.swipe.speed = app.swipe.speed * 0.4 + by / dt * 0.6 }
-    app.swipe.on = true
-    app.swipe.t = t
-    app.ui.dragged = true
-    app.ui.swiped = clampf(app.ui.swiped + by / app.swipe_width(), 0.0, 1.0)
-    app.stale = true
+priv fn Touching.swipe_by<Msg>(mut touching: Touching, mut ui: Ui<Msg>, by: f32, t: f64) {
+    if touching.swipe.on && by == 0.0 { return }
+    let dt = (t - touching.swipe.t).to_f32() / 1000.0
+    if touching.swipe.on && dt > 0.0 { touching.swipe.speed = touching.swipe.speed * 0.4 + by / dt * 0.6 }
+    touching.swipe.on = true
+    touching.swipe.t = t
+    ui.dragged = true
+    ui.swiped = clampf(ui.swiped + by / ui.swipe_width(), 0.0, 1.0)
+    ui.stale = true
 }
 
 /// Answers whether the finger moves the screen, and no page or slider.
 fn App.finger_swipe<S, Msg>(mut app: App<S, Msg>, old: Touch, x: f32, y: f32, t: f64) -> bool {
     let touch = old
-    if !app.swipe.on {
-        let far = app.way_out(x - touch.x)
-        if !touch.edge || touch.moving || touch.slider != 0 || far <= SLOP || far < (y - touch.y).abs() || !app.can_swipe() { return false }
-        app.release_press()
-        app.grip = .Free
-        app.swipe = Swipe { t }
-        touch.last_x = touch.x + app.way_out(SLOP)
+    if !app.touching.swipe.on {
+        let far = app.ui.way_out(x - touch.x)
+        if !touch.edge || touch.moving || touch.slider != 0 || far <= SLOP || far < (y - touch.y).abs() || !app.ui.can_swipe() { return false }
+        app.touching.release_press(mut app.ui)
+        app.writing.grip = .Free
+        app.touching.swipe = Swipe { t }
+        touch.last_x = touch.x + app.ui.way_out(SLOP)
     }
-    app.swipe_by(app.way_out(x - touch.last_x), t)
+    app.touching.swipe_by(mut app.ui, app.ui.way_out(x - touch.last_x), t)
     touch.last_x = x
-    app.touch = .Some(touch)
+    app.touching.touch = .Some(touch)
     true
 }
 
 /// Answers whether two fingers on a touchpad move the screen. `n` is what they could scroll instead.
-fn App.pad_swipe<S, Msg: std.Clone>(mut app: App<S, Msg>, n: u32, dx: f32, dy: f32, pad: Pad, t: f64) -> bool {
+fn Touching.pad_swipe<Msg: std.Clone>(mut touching: Touching, mut ui: Ui<Msg>, n: u32, dx: f32, dy: f32, pad: Pad, t: f64) -> bool {
     if !(pad is .Held) {
-        app.swipe.down = false
+        touching.swipe.down = false
         // What rolls on after a swipe is void as well.
-        if !app.swipe.on { return app.swipe.over && dx != 0.0 }
-        app.end_swipe(true, t)
-        app.swipe.over = true
+        if !touching.swipe.on { return touching.swipe.over && dx != 0.0 }
+        touching.end_swipe(mut ui, true, t)
+        touching.swipe.over = true
         return true
     }
-    if !app.swipe.down { app.swipe = Swipe { down: true, t } }
-    if app.swipe.on { app.swipe_by(app.way_out(-dx), t); return true }
-    if app.swipe.other { return false }
-    app.swipe.x += app.way_out(-dx)
-    app.swipe.y += dy
+    if !touching.swipe.down { touching.swipe = Swipe { down: true, t } }
+    if touching.swipe.on { touching.swipe_by(mut ui, ui.way_out(-dx), t); return true }
+    if touching.swipe.other { return false }
+    touching.swipe.x += ui.way_out(-dx)
+    touching.swipe.y += dy
     // A row that can still move that way goes first.
-    let free = dx == 0.0 || n == NIL || app.ui.tree.nodes[n.to_u64()].scroll <= 0.0
-    if !free || !app.can_swipe() || app.swipe.y.abs() > SLOP || app.swipe.x < -SLOP { app.swipe.other = true; return false }
-    if app.swipe.x < SLOP { return false }
-    app.swipe_by(0.0, t)
+    let free = dx == 0.0 || n == NIL || ui.tree.nodes[n.to_u64()].scroll <= 0.0
+    if !free || !ui.can_swipe() || touching.swipe.y.abs() > SLOP || touching.swipe.x < -SLOP { touching.swipe.other = true; return false }
+    if touching.swipe.x < SLOP { return false }
+    touching.swipe_by(mut ui, 0.0, t)
     true
 }
 
 /// The screen goes on to where it was heading. `done` is false when the system took the touch away.
-fn App.end_swipe<S, Msg: std.Clone>(mut app: App<S, Msg>, done: bool, t: f64) {
+fn Touching.end_swipe<Msg: std.Clone>(mut touching: Touching, mut ui: Ui<Msg>, done: bool, t: f64) {
     // Fingers that rest before they leave do not throw the screen.
-    let speed = if t - app.swipe.t > 80.0 { 0.0 } else { app.swipe.speed }
-    let aim = app.ui.swiped + speed * AHEAD / app.swipe_width()
-    app.settle_swipe(done && aim > 0.5)
+    let speed = if t - touching.swipe.t > 80.0 { 0.0 } else { touching.swipe.speed }
+    let aim = ui.swiped + speed * AHEAD / ui.swipe_width()
+    touching.settle_swipe(mut ui, done && aim > 0.5)
 }
 
 /// Lets the screen slide on from where it is, out or back in.
-fn App.settle_swipe<S, Msg: std.Clone>(mut app: App<S, Msg>, back: bool) {
-    let from = 1.0 - app.ui.swiped
-    let n = app.ui.tree.find(app.ui.swiper)
-    app.swipe.on = false
-    app.swipe.system = false
-    app.ui.swiped = 0.0
-    app.stale = true
+fn Touching.settle_swipe<Msg: std.Clone>(mut touching: Touching, mut ui: Ui<Msg>, back: bool) {
+    let from = 1.0 - ui.swiped
+    let n = ui.tree.find(ui.swiper)
+    touching.swipe.on = false
+    touching.swipe.system = false
+    ui.swiped = 0.0
+    ui.stale = true
     if n == NIL { return }
     // It comes back unless the app opens the screen below.
-    for a in mut app.ui.tree.nodes[n.to_u64()].anims { if a.key == 0 { a.from = from; a.target = 1.0; a.start = NEXT_FRAME; a.ms = SCREEN_MS } }
-    if back { let _ = app.leave(.Back) }
+    for a in mut ui.tree.nodes[n.to_u64()].anims { if a.key == 0 { a.from = from; a.target = 1.0; a.start = NEXT_FRAME; a.ms = SCREEN_MS } }
+    if back { let _ = ui.leave(.Back) }
 }
 
 /// The Back gesture of the system, see `BACK_SWIPE` in `embed.blood`. Answers false when no screen can follow.
 fn App.back_swipe<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, step: u32, far: f32, t: f64, view: (S, mut Ui<Msg>) -> (), on: (mut S, move Msg, mut Work<Msg>) -> (), parts: Parts) -> bool {
     app.settle(view, on, parts)
-    if !app.swipe.on && !app.can_swipe() { return false }
-    if step == 0 && !app.swipe.system {
-        app.swipe.system = true
-        app.touch = .None
-        app.grip = .Free
-        app.release_press()
+    if !app.touching.swipe.on && !app.ui.can_swipe() { return false }
+    if step == 0 && !app.touching.swipe.system {
+        app.touching.swipe.system = true
+        app.touching.touch = .None
+        app.writing.grip = .Free
+        app.touching.release_press(mut app.ui)
     }
-    if step == 0 { app.swipe_by((clampf(far, 0.0, 1.0) - app.ui.swiped) * app.swipe_width(), t); return true }
-    app.settle_swipe(step == 1)
+    if step == 0 { app.touching.swipe_by(mut app.ui, (clampf(far, 0.0, 1.0) - app.ui.swiped) * app.ui.swipe_width(), t); return true }
+    app.touching.settle_swipe(mut app.ui, step == 1)
     app.deliver(on, parts)
     true
 }

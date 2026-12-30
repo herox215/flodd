@@ -48,7 +48,7 @@ fn App.zoom_at<S, Msg>(app: App<S, Msg>, x: f32, y: f32, above: f32) -> u64 {
 }
 
 /// False while the finger moves a slider or a selection.
-fn App.can_pan<S, Msg>(app: App<S, Msg>) -> bool { if app.touch is .Some(t) { t.slider == 0 } else { false } }
+fn Touching.can_pan(touching: Touching) -> bool { if touching.touch is .Some(t) { t.slider == 0 } else { false } }
 
 /// Brings the view `id` closer by the factor `by` and moves what was under `from` to `to`. The next
 /// build tells the app.
@@ -71,7 +71,7 @@ fn App.zoom_by<S, Msg>(mut app: App<S, Msg>, id: u64, from: (f32, f32), to: (f32
     }
     app.ui.tree.nodes[n.to_u64()].repaint = true
     app.ui.nudge = .Some(Nudge { id })
-    app.stale = true
+    app.ui.stale = true
 }
 
 /// The point in the middle when the content starts at `from`, in lengths of the view, and no edge comes inside.

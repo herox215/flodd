@@ -9,8 +9,10 @@ pub enum Pointer { Arrow, Hand, Text }
 pub fn App.hover<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, parts: Parts = Parts { }) -> Pointer {
     let at = hit_test(app.ui, app.ui.tree.root, x, y, parts)
     let look: Pointer = .Arrow
+    if parts.floats { app.rest_on(at) }
+    let over_bar = parts.scrollbars && app.touching.find_bar(mut app.ui, at, x, y, parts)
     // Beside its texts, a column that selects them is no text.
-    if at != NIL && app.ui.tree.nodes[at.to_u64()].kind is .Text && app.area_of(at) != NIL { look = .Text }
+    if at != NIL && app.ui.tree.nodes[at.to_u64()].kind is .Text && app.ui.tree.area_of(at) != NIL { look = .Text }
     let id: u64 = 0
     while at != NIL {
         let i = at.to_u64()
@@ -25,12 +27,13 @@ pub fn App.hover<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, parts: Parts = Pa
         }
         at = app.ui.tree.nodes[i].parent
     }
+    if over_bar { id = 0; look = .Arrow }
     // What only passes under the mouse while a screen moves does not light up.
     if app.ui.sliding { id = 0 }
-    if id != app.hovered {
-        app.touch_up_pixels(app.hovered)
-        app.touch_up_pixels(id)
-        app.hovered = id
+    if id != app.touching.hovered {
+        app.ui.touch_up_pixels(app.touching.hovered)
+        app.ui.touch_up_pixels(id)
+        app.touching.hovered = id
     }
     look
 }

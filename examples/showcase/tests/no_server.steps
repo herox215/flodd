@@ -1,0 +1,14 @@
+# What the app says when the server is broken, cannot be reached or takes too long.
+reply /auth/login 500
+find Network
+tap Network
+tap Sign in
+expect The server says 500
+reply /auth/login offline
+tap Sign in
+expect No connection
+reply /auth/login after 60000 {}
+tap Sign in
+expect Signing in
+wait 60000
+expect No answer in time

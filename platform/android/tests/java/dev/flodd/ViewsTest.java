@@ -29,7 +29,7 @@ public class ViewsTest {
     private final Activity activity = Robolectric.buildActivity(Activity.class).create().start().resume().visible().get();
     private final ViewGroup ground = activity.findViewById(android.R.id.content);
     private final List<String> heard = new ArrayList<>();
-    private final Views views = new Views(activity, (from, text) -> heard.add(from + " " + text));
+    private final Views views = new Views(activity, (from, text) -> heard.add(from + " " + text), new Calls(activity, null)::view);
 
     private static String at(View v) {
         FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) v.getLayoutParams();
@@ -38,7 +38,7 @@ public class ViewsTest {
 
     @Test
     public void aPageSaysSomethingToTheApp() {
-        views.show("7 1 10 20 100 50 0 0 0 0\thttps://a.b:8080/form?x=1\tShop\n");
+        views.show("7 1 10 20 100 50 0 0 0 0\u001fhttps://a.b:8080/form?x=1\u001fShop\u001e");
         WebView page = (WebView) ((FrameLayout) ground.getChildAt(ground.getChildCount() - 1)).getChildAt(0);
         ((Views.Mouth) shadowOf(page).getJavascriptInterface("flodd")).postMessage("paid", "*");
         shadowOf(android.os.Looper.getMainLooper()).idle();
@@ -50,7 +50,7 @@ public class ViewsTest {
     public void placesCutsHidesAndRemoves() {
         ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(activity, Uri.parse("https://a.b/c.mp4")), new ShadowMediaPlayer.MediaInfo());
         int before = ground.getChildCount();
-        views.show("7 1 10 20 100 50 0 0 0 0\thttps://a.b/\tShop\n9 18 0 -30 200 100 0 30 0 0\thttps://a.b/c.mp4\t\n");
+        views.show("7 1 10 20 100 50 0 0 0 0\u001fhttps://a.b/\u001fShop\u001e9 18 0 -30 200 100 0 30 0 0\u001fhttps://a.b/c.mp4\u001f\u001e");
         assertEquals(before + 2, ground.getChildCount());
         FrameLayout first = (FrameLayout) ground.getChildAt(before), second = (FrameLayout) ground.getChildAt(before + 1);
         WebView page = (WebView) first.getChildAt(0);
@@ -65,23 +65,42 @@ public class ViewsTest {
 
         // The same page stays, and is not loaded again.
         page.loadUrl("https://a.b/next");
-        views.show("7 33 10 0 100 50 0 0 0 0\thttps://a.b/\tShop\n");
+        views.show("7 33 10 0 100 50 0 0 0 0\u001fhttps://a.b/\u001fShop\u001e");
         assertEquals(before + 1, ground.getChildCount());
         assertSame(first, ground.getChildAt(before));
         assertEquals("20 0 200 100", at(first));
         assertEquals(View.INVISIBLE, first.getVisibility());
         assertEquals("https://a.b/next", shadowOf(page).getLastLoadedUrl());
 
-        views.show("8 1 0 0 10 10 0 0 0 0\tfile:///data/secret\t\n");
+        views.show("8 1 0 0 10 10 0 0 0 0\u001ffile:///data/secret\u001f\u001e");
         assertEquals("about:blank", shadowOf((WebView) ((FrameLayout) ground.getChildAt(before)).getChildAt(0)).getLastLoadedUrl());
         views.close();
         assertEquals(before, ground.getChildCount());
     }
 
     @Test
+    public void showsViewsOfTheAppAndMakesThemAnewForAnotherText() {
+        int before = ground.getChildCount();
+        String at = "5 128 0 0 40 40 0 0 0 0\u001f";
+        views.show(at + "Echo.words one\ntwo\u001fEcho\u001e");
+        View inside = ((FrameLayout) ground.getChildAt(before)).getChildAt(0);
+        assertEquals("words: one\ntwo", ((android.widget.TextView) inside).getText().toString());
+        assertEquals("Echo", inside.getContentDescription());
+        views.show(at.replace(" 0 0 40", " 0 8 40") + "Echo.words one\ntwo\u001fEcho\u001e");
+        assertSame(inside, ((FrameLayout) ground.getChildAt(before)).getChildAt(0));
+        views.show(at + "Echo.words three\u001f\u001e");
+        assertEquals("words: three", ((android.widget.TextView) ((FrameLayout) ground.getChildAt(before)).getChildAt(0)).getText().toString());
+        // Without such code its place stays empty.
+        views.show(at + "Nobody.home \u001f\u001e6 128 0 0 40 40 0 0 0 0\u001fEcho.nothing \u001f\u001e");
+        assertEquals(before + 2, ground.getChildCount());
+        views.show("");
+        assertEquals(before, ground.getChildCount());
+    }
+
+    @Test
     public void showsMovingPicturesThatTouchesGoThrough() {
         int before = ground.getChildCount();
-        views.show("5 64 0 0 40 40 0 0 0 0\tftp://a.b/c.gif\tEarth\n");
+        views.show("5 64 0 0 40 40 0 0 0 0\u001fftp://a.b/c.gif\u001fEarth\u001e");
         View inside = ((FrameLayout) ground.getChildAt(before)).getChildAt(0);
         assertTrue(inside instanceof Views.Moving);
         assertEquals("Earth", inside.getContentDescription());

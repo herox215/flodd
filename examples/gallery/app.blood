@@ -2,7 +2,7 @@
 namespace gallery
 
 @derive(Eq, flodd.Keep)
-pub enum Msg { Start, Web, Find(str), Take(u64), Mail(str), Password(str), Peek, Send, Page(u64), Dark, RightToLeft, Count, Filter(u64), Size(u64), Tab(u64), More, Turn(u64), Refresh, Fresh, Held, Remove(u64), AskDay(bool), Day(flodd.DateStep), AskTime(bool), Time(flodd.Time), Menu(bool), Sort(u64), Drawer(bool), Go(u64), Move(u64, u64), Archive, Undo, Quiet, Load, Zoom(flodd.Zoom), Tilt(f32), Sorted(flodd.Sorted), Prices(f32, f32) }
+pub enum Msg { Start, Web, Find(str), Take(u64), Mail(str), Password(str), Code(str), Peek, Send, Page(u64), Dark, RightToLeft, Count, Filter(u64), Size(u64), Tab(u64), More, Turn(u64), Refresh, Fresh, Held, Remove(u64), AskDay(bool), Day(flodd.DateStep), AskTime(bool), Time(flodd.Time), Menu(bool), Sort(u64), Drawer(bool), Go(u64), Move(u64, u64), Archive, Undo, Quiet, Load, Zoom(flodd.Zoom), Tilt(f32), Sorted(flodd.Sorted), Prices(f32, f32) }
 
 @derive(flodd.Keep)
 pub struct State {
@@ -43,6 +43,7 @@ pub struct State {
     dearest: f32 = 1.0
     land: str = ""
     mail: str = ""
+    code: str = ""
     password: flodd.Secret = flodd.Secret { }
     /// The password can be read.
     peek: bool = false
@@ -67,6 +68,7 @@ pub fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
         .Find(t) => s.land = t
         .Take(i) => { let found = flodd.matches(LANDS, s.land, 4); s.land = found[i].clone() }
         .Mail(t) => s.mail = t
+        .Code(t) => s.code = t
         .Password(t) => s.password.text = t
         .Peek => s.peek = !s.peek
         .Send => s.tried = true
@@ -376,9 +378,12 @@ priv fn notes(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                 ui.entry(if s.peek { .Shown } else { .Password })
                 ui.text_field(s.password.text, "Password", th) { t => Msg.Password(t.clone()) }
             }
-            ui.label(if s.peek { "Hide password" } else { "Show password" })
-            ui.icon_button(if s.peek { flodd.icons.VISIBILITY_OFF } else { flodd.icons.VISIBILITY }, th.text, .Peek)
+            ui.tip(if s.peek { "Hide password" } else { "Show password" }, th) { mut ui =>
+                ui.icon_button(if s.peek { flodd.icons.VISIBILITY_OFF } else { flodd.icons.VISIBILITY }, th.text, .Peek)
+            }
         }
+        ui.entry(.Code)
+        ui.text_field(s.code, "Code from the message", th) { t => Msg.Code(t.clone()) }
         ui.row(flodd.Style { }) { mut ui => ui.button("Check", th, .Send) }
     }
     ui.card(th) { mut ui =>

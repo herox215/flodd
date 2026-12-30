@@ -1,0 +1,35 @@
+/// The exports of the examples. Blood exports no generic functions, so each app has its own `fl_event` and all the others, word for word
+/// the same. `flodd tool embeds` writes every examples/APP/embed.blood after that of `hello`, and `flodd check` names those that differ.
+namespace command.tools
+
+const HELLO: str = "examples/hello/embed.blood"
+priv const FIRST: str = "            host.app.send(.Start, on, PARTS)\n"
+
+/// The exports of `hello` for another app, which decides only what is in its `own`: its parts, and whether it hears of its start.
+fn embed_after(hello: str, own: str, app: str) -> Option<str> {
+    let .Some((from, to)) = parts_line(own) else { return .None }
+    let .Some((at, end)) = parts_line(hello) else { return .None }
+    let text = command.in_name_of("${hello[0..at]}${own[from..to]}${rest(hello, end)}", "hello", app)
+    .Some(if own.contains(FIRST) { text } else { text.replace(FIRST, "") })
+}
+
+/// The files that differ from `hello`, by their paths, with what should be in them.
+fn strays() -> Vec<(str, str)> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let hello = command.read_text(HELLO)?
+    let out: Vec<(str, str)> = []
+    for e in std.sys.Fs.list("examples")? {
+        let path = "examples/${e.name}/embed.blood"
+        if !std.sys.Fs.exists(path)? { continue }
+        let own = command.read_text(path)?
+        let text = embed_after(hello, own, e.name) ?? fail refuse("$path: write PARTS in one line, as `const PARTS: flodd.Parts = flodd.Parts { .. }`")
+        if text != own { out.push((path, text)) }
+    }
+    out.sort_by_key { one => one.0.clone() }
+    out
+}
+
+/// Writes files, and answers their paths.
+fn write_all(files: Vec<(str, str)>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (path, text) in files { command.put(path, std.bytes.of_str(text))? }
+    files.map { one => one.0.clone() }
+}

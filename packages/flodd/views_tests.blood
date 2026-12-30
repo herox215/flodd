@@ -36,7 +36,7 @@ priv fn told_views(mut app: App<Film, Cinema>) -> Vec<str> {
             let from: u64 = 0
             for i in 0..text.len() {
                 if text.byte(i) == 32 && from <= i && (i == 0 || !in_line(text, i)) { from = i + 1 }
-                if text.byte(i) == 10 { out.push(text[from..i].clone()); from = i + 1 }
+                if text.byte(i) == 30 { out.push(text[from..i].clone()); from = i + 1 }
             }
             out.push(".")
         }
@@ -48,19 +48,19 @@ test "the host hears where a video is, only when that changes, and that a sheet 
     provide { std.sys.Host } {
         let app = App.new<Film, Cinema>(Film { }, test_fonts()?, 300.0, 400.0)
         let _ = app.frame(0.0, film, film_on, Parts { })
-        assert told_views(mut app) == ["10 0 50 200 100 0 0 0 0\thttps://a.b/c.mp4\tTrailer", "."]
+        assert told_views(mut app) == ["10 0 50 200 100 0 0 0 0\u{1f}https://a.b/c.mp4\u{1f}Trailer", "."]
         let _ = app.frame(16.0, film, film_on, Parts { })
         assert told_views(mut app).is_empty()
 
         let _ = app.event(.Wheel { x: 100.0, y: 200.0, dy: 80.0, t: 20.0 }, film, film_on, Parts { })
         for i in 0..60u64 { let _ = app.frame(32.0 + i.to_f64() * 16.0, film, film_on, Parts { }) }
         let moved = told_views(mut app)
-        assert moved[moved.len() - 2] == "10 0 -30 200 100 0 30 0 0\thttps://a.b/c.mp4\tTrailer"
+        assert moved[moved.len() - 2] == "10 0 -30 200 100 0 30 0 0\u{1f}https://a.b/c.mp4\u{1f}Trailer"
 
         app.send(.Sheet, film_on, Parts { })
         for i in 0..60u64 { let _ = app.frame(2000.0 + i.to_f64() * 16.0, film, film_on, Parts { }) }
         let both = told_views(mut app)
-        assert both[both.len() - 3].starts_with("42 0 -30 200") && both[both.len() - 2].ends_with("https://a.b/\t")
+        assert both[both.len() - 3].starts_with("42 0 -30 200") && both[both.len() - 2].ends_with("https://a.b/\u{1f}")
     }
 }
 
@@ -71,7 +71,7 @@ test "a page that comes before a moving picture is another view" {
         let picture = app.ui.tree.views.split(" ")[0].clone()
         app.send(true, moving_on)
         let _ = app.frame(16.0, moving_view, moving_on)
-        assert app.ui.tree.views.contains("https://a.b/\t") && !app.ui.tree.views.starts_with(picture)
+        assert app.ui.tree.views.contains("https://a.b/\u{1f}") && !app.ui.tree.views.starts_with(picture)
     }
 }
 
@@ -83,4 +83,17 @@ priv fn moving_view(s: bool, mut ui: Ui<bool>) {
         ui.label("Cat")
         ui.moving_image("https://a.b/c.gif", Style { w: .Px(90.0), h: .Px(90.0) })
     }
+}
+
+test "the host hears what a view of the app's own code is made for, whatever that text has in it" {
+    provide { std.sys.Host } {
+        let app = App.new<Film, Cinema>(Film { }, test_fonts()?, 300.0, 400.0)
+        let _ = app.frame(0.0, paying, film_on, Parts { })
+        assert app.ui.tree.views.ends_with(" 128 0 0 300 400 0 0 0 0\u{1f}Card.field {\n\t\"price\": 3\n}\u{1f}Pay\nhere\u{1e}")
+    }
+}
+
+priv fn paying(_s: Film, mut ui: Ui<Cinema>) {
+    ui.label("Pay\nhere")
+    ui.native_view("Card.field", "{\n\t\"price\": 3\n}", Style { w: .Px(200.0), h: .Px(50.0) })
 }

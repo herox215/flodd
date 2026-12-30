@@ -42,38 +42,38 @@ int main(int argc, char **argv) {
 
     // One statement twice, with a quote that must not end anything.
     statement("INSERT INTO a (t) VALUES (?)", 1, 2); text("it's"); text("two");
-    CHECK(RUN(&db, ONE, true, 1) == FLODD_DONE && head(2) == 2 && last() == 2);
+    CHECK(RUN(&db, ONE, true, 1) == DONE && head(2) == 2 && last() == 2);
 
     // A conflict takes back the whole change.
     size = 0; statement("INSERT INTO a (t) VALUES (?)", 1, 2); text("three"); text("two");
-    CHECK(RUN(&db, ONE, true, 1) == FLODD_CONFLICT && strstr(why, "UNIQUE"));
+    CHECK(RUN(&db, ONE, true, 1) == CONFLICT && strstr(why, "UNIQUE"));
     size = 0; statement("SELECT id, t FROM a WHERE id > ? ORDER BY id", 1, 1); whole(0);
-    CHECK(RUN(&db, ONE, false, 1) == FLODD_DONE && head(0) == 2 && head(1) == 2 && value(0) == 1 && says(1, "it's") && value(2) == 2 && says(3, "two"));
+    CHECK(RUN(&db, ONE, false, 1) == DONE && head(0) == 2 && head(1) == 2 && value(0) == 1 && says(1, "it's") && value(2) == 2 && says(3, "two"));
 
     // A new step runs in a database that is open already, and in one that is opened again, but only once.
     size = 0; statement("SELECT * FROM a", 0, 1);
-    CHECK(RUN(&db, TWO, false, 1) == FLODD_DONE && head(0) == 3 && value(2) == 7);
+    CHECK(RUN(&db, TWO, false, 1) == DONE && head(0) == 3 && value(2) == 7);
     flodd_database_close(db);
     db = NULL;
-    CHECK(RUN(&db, TWO, false, 1) == FLODD_DONE && head(0) == 3 && head(1) == 2);
+    CHECK(RUN(&db, TWO, false, 1) == DONE && head(0) == 3 && head(1) == 2);
     flodd_database_close(db);
 
     // An older app leaves a newer database alone, and a step that fails takes back the ones before it.
     db = NULL;
-    CHECK(RUN(&db, ONE, false, 1) == FLODD_REFUSED && strstr(why, "newer"));
-    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)\0CREATE TABL c (x)", false, 1) == FLODD_REFUSED);
-    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)", false, 1) == FLODD_DONE);
-    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)\0CREATE TABLE c (x); CREATE TABLE d (x)", false, 1) == FLODD_REFUSED && strstr(why, "more than one"));
+    CHECK(RUN(&db, ONE, false, 1) == REFUSED && strstr(why, "newer"));
+    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)\0CREATE TABL c (x)", false, 1) == REFUSED);
+    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)", false, 1) == DONE);
+    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)\0CREATE TABLE c (x); CREATE TABLE d (x)", false, 1) == REFUSED && strstr(why, "more than one"));
 
     // What the other platforms would not do either.
     size = 0; statement("DELETE FROM a", 0, 1);
-    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)", false, 1) == FLODD_REFUSED);
+    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)", false, 1) == REFUSED);
     size = 0; statement("SELECT 1", 0, 1);
-    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)", true, 1) == FLODD_REFUSED);
+    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)", true, 1) == REFUSED);
     size = 0; statement("SELECT ?", 1, 1);
-    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)", false, 1) == FLODD_REFUSED && strstr(why, "cut off"));
+    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)", false, 1) == REFUSED && strstr(why, "cut off"));
     size = 0; statement("SELECT ?", 0, 1);
-    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)", false, 1) == FLODD_REFUSED && strstr(why, "values"));
+    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)", false, 1) == REFUSED && strstr(why, "values"));
     flodd_database_close(db);
 
     // The thread keeps the order of its work, and `stop` finishes what is asked.
@@ -85,13 +85,13 @@ int main(int argc, char **argv) {
     for (uint32_t i = 1; i <= 50; i++) {
         while (!flodd_worker_done(&id, &code, &len)) usleep(100);
         uint8_t out[24];
-        CHECK(id == i && code == FLODD_DONE && len == 24);
+        CHECK(id == i && code == DONE && len == 24);
         flodd_worker_take(out, len);
     }
     flodd_worker_stop();
     db = NULL;
     size = 0; statement("SELECT count(*), sum(x) FROM b", 0, 1);
-    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)", false, 1) == FLODD_DONE && value(0) == 100 && value(1) == 5050);
+    CHECK(RUN(&db, TWO "\0CREATE TABLE b (x)", false, 1) == DONE && value(0) == 100 && value(1) == 5050);
     flodd_database_close(db);
     puts("database: ok");
 }

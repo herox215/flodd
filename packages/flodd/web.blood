@@ -146,7 +146,7 @@ fn App.took_picture<S, Msg>(mut app: App<S, Msg>, id: u32, move got: Result<Repl
 }
 
 priv fn App.keep_picture<S, Msg>(mut app: App<S, Msg>, at: u64, move got: Result<Reply, Trouble>) {
-    app.stale = true
+    app.ui.stale = true
     let again = match move got {
         .Ok(r) => {
             let status = r.status

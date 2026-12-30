@@ -201,10 +201,10 @@ test "in a closer view the caret and the handles stand where the text is seen" {
             let _ = app.event(.Up { x: 90.0, y: 38.0, t: t + 20.0 }, note_page, map_on)
         }
         let _ = app.frame(300.0, note_page, map_on)
-        let flat = app.spot(app.focused(), 5, Parts.none())
-        let seen = app.spot(app.focused(), 5)
+        let flat = app.ui.tree.spot(app.fonts, app.ui.focused(), 5, Parts.none())
+        let seen = app.ui.tree.spot(app.fonts, app.ui.focused(), 5)
         assert app.ui.sel.start() == 5 && app.ui.sel.end() == 9
         assert near(seen.x, flat.x * 2.0 - 100.0) && near(seen.y, flat.y * 2.0 - 100.0) && near(seen.h, flat.h * 2.0)
-        assert !app.tools.start.is_empty() && near(app.tools.start.y, seen.y + seen.h)
+        assert !app.writing.tools.start.is_empty() && near(app.writing.tools.start.y, seen.y + seen.h)
     }
 }

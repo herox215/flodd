@@ -202,15 +202,15 @@ static void online(uint32_t id) {
 void gear_order(uint32_t kind, uint32_t id, uint32_t ms, const char *name, const char *head, const uint8_t *body, size_t len) {
     NSData *bytes = [NSData dataWithBytes:body length:len];
     switch (kind) {
-    case PICK: pick(id, @(name)); break;
-    case CLIP: face_copy((const char *)body, len); break;
-    case BUZZ: gear_buzz(); break;
-    case AWAKE: gear_awake(ms); break;
-    case FULL: gear_full(ms & 1, ms & 2); break;
-    case SOUND: play(id, @(name), @(head), bytes); break;
-    case SOCKET: call(id, @(name)); break;
-    case TELL: say(ms, !*head, bytes); break;
-    case ONLINE: online(id); break;
+    case ORDER_PICK: pick(id, @(name)); break;
+    case ORDER_CLIP: face_copy((const char *)body, len); break;
+    case ORDER_BUZZ: gear_buzz(); break;
+    case ORDER_AWAKE: gear_awake(ms); break;
+    case ORDER_FULL: gear_full(ms & 1, ms & 2); break;
+    case ORDER_SOUND: play(id, @(name), @(head), bytes); break;
+    case ORDER_SOCKET: call(id, @(name)); break;
+    case ORDER_TELL: say(ms, !*head, bytes); break;
+    case ORDER_ONLINE: online(id); break;
     default: break;
     }
 }

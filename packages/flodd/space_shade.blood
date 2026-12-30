@@ -90,7 +90,8 @@ fn SpaceView.shade(s: SpaceView, w: u32, h: u32) -> LightMap {
     let (x0, x1) = (std.f32.max(c.low.x, view.low.x), std.f32.min(c.top.x, view.top.x))
     let (y0, y1) = (std.f32.max(c.low.y, view.low.y), std.f32.min(c.top.y, view.top.y))
     if x1 <= x0 || y1 <= y0 { return LightMap { } }
-    let side: u32 = 512
+    // The dots of a terminal are far larger than pixels.
+    let side: u32 = if CELL_W > 0.0 { 256 } else { 512 }
     while side < 2048 && side < std.num.max(w, h) { side *= 2 }
     // Its size goes in steps and its middle from pixel to pixel, or the edges of shadows would crawl while something moves.
     let least = std.f32.max(x1 - x0, y1 - y0) * (1.0 + 10.0 / side.to_f32())
@@ -113,7 +114,12 @@ struct Depths { shade: LightMap = LightMap { }, px: Vec<f32> = [] }
 fn SpaceView.depths(s: SpaceView, w: u32, h: u32) -> Depths {
     let shade = s.shade(w, h)
     let out = Depths { shade, px: Vec.filled(shade.side.to_u64() * shade.side.to_u64(), 1.0) }
-    if shade.side == 0 { return out }
+    if shade.side > 0 { s.cast_on(shade, 0, mut out.px) }
+    out
+}
+
+/// Draws them on the rows of the picture from `top` on.
+fn SpaceView.cast_on(s: SpaceView, shade: LightMap, top: u64, mut px: [f32]) {
     for one in s.shapes {
         if one.color >> 24 != 255 { continue }
         let spots: Vec<V3> = []
@@ -126,31 +132,31 @@ fn SpaceView.depths(s: SpaceView, w: u32, h: u32) -> Depths {
         }
         let faces = s.meshes[one.mesh()].faces
         let i: u64 = 0
-        while i < faces.len() { out.face(spots[faces[i].to_u64()], spots[faces[i + 1].to_u64()], spots[faces[i + 2].to_u64()]); i += 3 }
+        while i < faces.len() { note_depth(spots[faces[i].to_u64()], spots[faces[i + 1].to_u64()], spots[faces[i + 2].to_u64()], shade.side.to_u64(), top, mut px); i += 3 }
     }
-    out
 }
 
-/// Notes the depth of a face, whichever side it shows, in the pixels whose middle it covers.
-priv fn Depths.face(mut d: Depths, a: V3, b: V3, c: V3) {
+/// Notes the depth of a face, whichever side it shows, in the pixels whose middle it covers. `px` has the rows from `top` on, each `wide`.
+priv fn note_depth(a: V3, b: V3, c: V3, wide: u64, top: u64, mut px: [f32]) {
     let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
     if area == 0.0 { return }
     let r = 1.0 / area
-    let side = d.shade.side.to_f32()
+    let side = wide.to_f32()
+    let (first, last) = (top.to_f32(), (top + px.len() / wide).to_f32())
     let x0 = clampf(std.f32.ceil(std.f32.min(a.x, std.f32.min(b.x, c.x)) - 0.5), 0.0, side).to_u64()
     let x1 = clampf(std.f32.floor(std.f32.max(a.x, std.f32.max(b.x, c.x)) + 0.5), 0.0, side).to_u64()
-    let y0 = clampf(std.f32.ceil(std.f32.min(a.y, std.f32.min(b.y, c.y)) - 0.5), 0.0, side).to_u64()
-    let y1 = clampf(std.f32.floor(std.f32.max(a.y, std.f32.max(b.y, c.y)) + 0.5), 0.0, side).to_u64()
+    let y0 = clampf(std.f32.ceil(std.f32.min(a.y, std.f32.min(b.y, c.y)) - 0.5), first, last).to_u64()
+    let y1 = clampf(std.f32.floor(std.f32.max(a.y, std.f32.max(b.y, c.y)) + 0.5), first, last).to_u64()
     for y in y0..y1 {
         let fy = y.to_f32() + 0.5 - a.y
-        let row = y * d.shade.side.to_u64()
+        let row = (y - top) * wide
         for x in x0..x1 {
             let fx = x.to_f32() + 0.5 - a.x
             let kb = (fx * (c.y - a.y) - fy * (c.x - a.x)) * r
             let kc = (fy * (b.x - a.x) - fx * (b.y - a.y)) * r
             if kb < 0.0 || kc < 0.0 || kb + kc > 1.0 { continue }
             let z = a.z + (b.z - a.z) * kb + (c.z - a.z) * kc
-            if z < d.px[row + x] { d.px[row + x] = z }
+            if z < px[row + x] { px[row + x] = z }
         }
     }
 }

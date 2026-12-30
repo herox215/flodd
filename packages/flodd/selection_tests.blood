@@ -22,7 +22,7 @@ priv fn click(mut app: App<Demo, Say>, x: f32, y: f32, t: f64, mouse: bool) {
 
 /// The left part of the letter at byte `at` of the focused text.
 priv fn letter(app: App<Demo, Say>, at: u64) -> (f32, f32) {
-    let r = app.spot(app.focused(), at)
+    let r = app.ui.tree.spot(app.fonts, app.ui.focused(), at)
     (r.x + 1.0, r.y + 5.0)
 }
 
@@ -71,7 +71,7 @@ test "a mouse selects by dragging, words by a double click and all by a third" {
         click(mut app, x2, y, 3200.0, true)
         assert selected(app) == (0, 11)
         // A mouse has shortcuts and needs neither handles nor a menu.
-        assert app.tools.area().is_empty()
+        assert app.writing.tools.area().is_empty()
     }
 }
 
@@ -124,15 +124,15 @@ test "holding a finger selects a word and opens the menu" {
         let held = app.frame(1500.0, note, demo_on)
         assert held.changed && !held.animating
         assert selected(app) == (5, 9)
-        assert app.tools.bar.is_empty() && !app.tools.start.is_empty()
+        assert app.writing.tools.bar.is_empty() && !app.writing.tools.start.is_empty()
         let _ = app.event(.Up { x, y, t: 1600.0 }, note, demo_on)
         let _ = app.frame(1610.0, note, demo_on)
-        let bar = app.tools.bar
-        assert !bar.is_empty() && bar.y + bar.h < app.spot(app.focused(), 5).y
+        let bar = app.writing.tools.bar
+        assert !bar.is_empty() && bar.y + bar.h < app.ui.tree.spot(app.fonts, app.ui.focused(), 5).y
         // The menu takes the tap, so the text below does not.
-        click(mut app, app.tools.x0 + 5.0, bar.y + 10.0, 2000.0, false)
+        click(mut app, app.writing.tools.x0 + 5.0, bar.y + 10.0, 2000.0, false)
         assert (app.copied.clone() ?? "") == "zwei" && app.state.text == "eins  drei"
-        assert app.tools.area().is_empty()
+        assert app.writing.tools.area().is_empty()
     }
 }
 
@@ -145,11 +145,11 @@ test "a held word stays alone while the page moves below a finger that rests" {
         let _ = app.frame(1500.0, note, demo_on)
         assert selected(app) == (5, 9)
         // As if the text had moved to the left: another word lies below the finger now.
-        app.taps.x = letter(app, 12).0
-        let _ = app.event(.Move { x: app.taps.x + 3.0, y: y - 3.0, t: 1520.0 }, note, demo_on)
+        app.writing.taps.x = letter(app, 12).0
+        let _ = app.event(.Move { x: app.writing.taps.x + 3.0, y: y - 3.0, t: 1520.0 }, note, demo_on)
         assert selected(app) == (5, 9)
         // A finger that goes further adds words, and takes them back at the place where it began.
-        let _ = app.event(.Move { x: app.taps.x + 40.0, y, t: 1540.0 }, note, demo_on)
+        let _ = app.event(.Move { x: app.writing.taps.x + 40.0, y, t: 1540.0 }, note, demo_on)
         assert selected(app) == (5, 14)
         let _ = app.event(.Move { x, y, t: 1560.0 }, note, demo_on)
         assert selected(app) == (5, 9)
@@ -160,12 +160,12 @@ test "a second tap on the caret opens the menu and a third closes it" {
     provide { std.sys.Host } {
         let app = opened("eins")?
         click(mut app, 150.0, 65.0, 0.0, false)
-        assert app.tools.bar.is_empty()
+        assert app.writing.tools.bar.is_empty()
         click(mut app, 150.0, 65.0, 1000.0, false)
         // Nothing is selected, so there is only paste and select all.
-        assert !app.tools.bar.is_empty() && app.tools.x0 == app.tools.x2
+        assert !app.writing.tools.bar.is_empty() && app.writing.tools.x0 == app.writing.tools.x2
         click(mut app, 150.0, 65.0, 2000.0, false)
-        assert app.tools.bar.is_empty()
+        assert app.writing.tools.bar.is_empty()
     }
 }
 
@@ -194,19 +194,19 @@ test "a handle moves its end and never passes the other" {
         click(mut app, x, y, 0.0, false)
         click(mut app, x, y, 100.0, false)
         assert selected(app) == (5, 9)
-        let knob = app.tools.end
+        let knob = app.writing.tools.end
         let from = Rect { x: knob.x + 10.0, y: knob.y + 10.0 }
         let _ = app.event(.Down { x: from.x, y: from.y, t: 2000.0 }, note, demo_on)
         let _ = app.event(.Move { x: 390.0, y: from.y, t: 2100.0 }, note, demo_on)
         assert selected(app) == (5, 14)
-        let _ = app.event(.Move { x: app.spot(app.focused(), 5).x + 10.0, y: from.y, t: 2200.0 }, note, demo_on)
+        let _ = app.event(.Move { x: app.ui.tree.spot(app.fonts, app.ui.focused(), 5).x + 10.0, y: from.y, t: 2200.0 }, note, demo_on)
         assert !app.ui.sel.is_empty()
         let _ = app.event(.Up { x: from.x, y: from.y, t: 2300.0 }, note, demo_on)
         let _ = app.frame(2310.0, note, demo_on)
-        assert !app.tools.bar.is_empty()
+        assert !app.writing.tools.bar.is_empty()
         let _ = app.event(.Down { x: 390.0, y: 290.0, t: 3000.0 }, note, demo_on)
         let _ = app.frame(3010.0, note, demo_on)
-        assert app.tools.area().is_empty()
+        assert app.writing.tools.area().is_empty()
     }
 }
 
@@ -272,9 +272,9 @@ test "the menu keeps its distance from the edges of a narrow screen" {
             let _ = app.frame(600.0, note, demo_on)
             let _ = app.event(.Up { x: 5.0, y: 65.0, t: 700.0 }, note, demo_on)
             let _ = app.frame(710.0, note, demo_on)
-            let bar = app.tools.bar
+            let bar = app.writing.tools.bar
             assert bar.w > 200.0 && bar.x >= 8.0 && bar.x + bar.w <= w - 7.9
-            assert (app.tools.x4 - bar.x - bar.w).abs() < 0.01
+            assert (app.writing.tools.x4 - bar.x - bar.w).abs() < 0.01
         }
     }
 }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the module of a released app for the web, as small as possible: web.sh APP OUT.wasm
 #   FLODD_SMALL=0    lets Blood link it alone, to find out whether an error comes from here
-#   FLODD_CALLS=..   the functions that the page calls, see build.sh in examples/tasks/web; without it all stay
+#   FLODD_CALLS=..   the functions that the page calls, see build.sh in platform/web; without it all stay
 # With LLVM's tools beside wasm-ld it goes through packages/command/small/wasm.blood, which saves 5 % compressed. With wasm-opt, from the npm package binaryen,
 # it gets another 9 % smaller. Without them it only gets larger.
 set -eu
@@ -16,8 +16,11 @@ if [ -n "$FLODD_WASM_LD" ]; then
 fi
 # A space with thousands of solids is a lot to compute, see "Size" in docs/guide.md.
 case " ${DEVICE:-} " in *" space "*) opt=s ;; *) opt=z ;; esac
-# A worker does the steps of falling solids.
-from=.; case " ${DEVICE:-} " in *" matter "*) from=$small/$app-far; sh tools/flodd overlay "$app" "$from" platform/matter/embed_far.blood ;; esac
+# A worker does the steps of falling solids, and another one what the app computes beside itself.
+from=.; far=
+case " ${DEVICE:-} " in *" matter "*) far=platform/matter/embed_far.blood ;; esac
+case " ${DEVICE:-} " in *" compute "*) far="$far platform/compute/embed_compute.blood" ;; esac
+if [ -n "$far" ]; then from=$small/$app-far; sh tools/flodd overlay "$app" "$from" $far; fi
 case $out in /*) to=$out ;; *) to=$PWD/$out ;; esac
 (cd "$from" && blood build "$app" --opt $opt --lto full --strip-blame --target wasm32-unknown-unknown --emit cdylib -o "$to")
 # No instruction says how its address is aligned, which no browser asks for: the file repeats itself more often then.

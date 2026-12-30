@@ -1,0 +1,70 @@
+/// A spirit level, a compass and how fast the phone turns: the package `sensors`, which this app names in its package.blood.
+namespace tilt
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Follow, Stop, Held, Pointed, Turned }
+
+@derive(flodd.Keep) struct State {
+    /// The calls that go on, for how the phone is held, points and turns. 0 for none.
+    calls: [u32; 3] = [0; 3]
+    pull: sensors.Axes = sensors.Axes { }
+    north: f32 = 0.0
+    turn: sensors.Axes = sensors.Axes { }
+    missing: Vec<str> = []
+}
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { }
+        .Follow => { s.missing = []; s.calls = [sensors.accelerometer(mut w, 20, .Held), sensors.compass(mut w, 100, .Pointed), sensors.gyroscope(mut w, 50, .Turned)] }
+        // A sensor that nobody looks at only empties the battery.
+        .Stop => { for id in s.calls { w.cancel(id) }; s.calls = [0; 3] }
+        .Held => match move w.called(s.calls[0], .Held) { .More(r) | .Last(r) => s.pull = sensors.axes(r), .Failed(_) => s.lacks(0, "accelerometer") }
+        .Pointed => match move w.called(s.calls[1], .Pointed) { .More(r) | .Last(r) => s.north = sensors.heading(r), .Failed(_) => s.lacks(1, "compass") }
+        .Turned => match move w.called(s.calls[2], .Turned) { .More(r) | .Last(r) => s.turn = sensors.axes(r), .Failed(_) => s.lacks(2, "gyroscope") }
+    }
+}
+
+/// This device has no such sensor, or the person said no.
+fn State.lacks(mut s: State, call: u64, name: str) { s.calls[call] = 0; s.missing.push(name.clone()) }
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    ui.page("Tilt", .None, th) { mut ui =>
+        ui.column(flodd.Style { w: .Fill, cross: .Center, gap: 16.0 }) { mut ui =>
+            level(s.pull, th, mut ui)
+            ui.text("${whole(s.north)}° ${side(s.north)}", th.title())
+            ui.text("Leans ${whole(leaning(s.pull))} degrees", th.body())
+            ui.text("Turns ${whole(s.turn.x)}, ${whole(s.turn.y)} and ${whole(s.turn.z)} degrees a second", th.note())
+            if s.calls == [0; 3] { ui.button("Follow", th, .Follow) } else { ui.button("Stop", th, .Stop) }
+            ui.meaning(flodd.Meaning { role: .Status })
+            ui.text(if s.missing.is_empty() { "" } else { "Not here: ${std.text.join(s.missing, ", ")}" }, th.note())
+        }
+    }
+}
+
+priv const FIELD: f32 = 240.0
+priv const BALL: f32 = 48.0
+
+/// The bubble rises to the side that is higher, and lies in the ring when the phone lies flat.
+priv fn level(pull: sensors.Axes, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let free = (FIELD - BALL) / 2.0
+    let reach = free / std.f32.max(std.f32.sqrt(pull.x * pull.x + pull.y * pull.y), 9.81)
+    ui.stack(disc(FIELD, th.surface)) { mut ui =>
+        spot(FIELD / 2.0 - BALL * 0.6, FIELD / 2.0 - BALL * 0.6, BALL * 1.2, th.line, mut ui)
+        spot(free + pull.x * reach, free - pull.y * reach, BALL, th.accent, mut ui)
+    }
+}
+
+priv fn disc(size: f32, color: flodd.Color) -> flodd.Style { flodd.Style { w: .Px(size), h: .Px(size), radius: size / 2.0, bg: color } }
+
+priv fn spot(x: f32, y: f32, size: f32, color: flodd.Color, mut ui: flodd.Ui<Msg>) {
+    ui.stack(flodd.Style { pad: flodd.Insets { l: x, t: y } }) { mut ui => ui.box(disc(size, color)) }
+}
+
+/// How far the screen leans from lying flat, in degrees: 90 when it stands, 180 when it lies on its face.
+fn leaning(pull: sensors.Axes) -> f32 { std.f32.atan2(std.f32.sqrt(pull.x * pull.x + pull.y * pull.y), pull.z) * 57.29578 }
+
+fn whole(n: f32) -> i64 { std.f32.round(n).to_i64() }
+
+/// The nearest of eight directions.
+fn side(degrees: f32) -> str { ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][((degrees + 22.5) / 45.0).to_u64() % 8].clone() }

@@ -1,8 +1,9 @@
-/// The C and WebAssembly surface of the example. An app copies this file and changes the
-/// namespace, `State`, `view` and `on`.
+/// The C and WebAssembly surface of an app. It is the same for all but for PARTS: change it in examples/hello, and `flodd tool embeds`
+/// brings it to the others. An app in a folder of its own needs no such file, because `flodd` adds it.
 namespace gallery
 
-/// What of Flodd this app has, see `flodd.Parts`.
+/// What this app shows. Name here what yours uses, see `flodd.Parts`; without
+/// `..flodd.Parts.none()` it has everything.
 const PARTS: flodd.Parts = flodd.Parts { spaced: false, fingers: false, pictures: false, web: false, bounce: false, swipe: false, space: false, lottie: false, effects: false, samples: false, land: false, kept: false, justified: false, room: false, looks: false, groups: false, behind: false }
 
 struct Handle { host: flodd.embed.Host<State, Msg> }

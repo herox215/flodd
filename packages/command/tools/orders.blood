@@ -1,0 +1,66 @@
+/// The numbers that an app and its host agree on. packages/flodd/embed_work.blood has them and says what each one means, and `flodd tool orders`
+/// writes them down for the hosts: in C, in Java and in JavaScript. `flodd check` names those that are not up to date.
+namespace command.tools
+
+const NUMBERS: str = "packages/flodd/embed_work.blood"
+/// The first number of the source that does not stand for an order, but for how one ends.
+priv const ENDINGS: str = "DONE"
+
+/// The numbers of the source by their names: the orders, and how they end.
+fn numbers_in(source: str) -> (Vec<(str, str)>, Vec<(str, str)>) {
+    let (orders, endings): (Vec<(str, str)>, Vec<(str, str)>) = ([], [])
+    for line in source.lines() {
+        let .Some((from, to)) = between(line, "pub const ", ": u32 = ") else { continue }
+        let one = (cut(line, from, to), rest(line, to + ": u32 = ".len()).trim().clone())
+        if one.0 == ENDINGS || !endings.is_empty() { endings.push(one) } else { orders.push(one) }
+    }
+    (orders, endings)
+}
+
+/// Each name with its number, eight on a line.
+priv fn listed_numbers(all: Vec<(str, str)>, between: str, indent: str, name: str -> str) -> str {
+    let out = ""
+    for i in 0..all.len() {
+        if i > 0 { out.push(if i % 8 == 0 { ",\n$indent" } else { ", " }) }
+        out.push("${name(all[i].0)}$between${all[i].1}")
+    }
+    out
+}
+
+/// The files of the hosts by their paths. A name in C has `ORDER_` in front, because headers of the systems have many of these words.
+fn host_numbers(source: str) -> Vec<(str, str)> {
+    let (orders, endings) = numbers_in(source)
+    let note = "// Written by `flodd tool orders`. $NUMBERS says what each number means.\n"
+    [
+        ("platform/orders.h", "$note#pragma once\n\nenum {\n    ${listed_numbers(orders, " = ", "    ", { name => "ORDER_$name" })}\n};\n\n// How an order ends.\nenum {\n    ${listed_numbers(endings, " = ", "    ", { name => name.clone() })}\n};\n"),
+        ("platform/android/java/dev/flodd/Orders.java", "${note}package dev.flodd;\n\nfinal class Orders {\n    static final int ${listed_numbers(orders, " = ", "            ", { name => name.clone() })};\n    /** How an order ends. */\n    static final int ${listed_numbers(endings, " = ", "            ", { name => name.clone() })};\n}\n"),
+        ("platform/web/orders.js", "$note// `flodd tool page` puts the numbers in place of the names.\nexport const ORDER = {\n  ${listed_numbers(orders, ": ", "  ", { name => std.text.lower(name) })}\n}\n// How an order ends.\nexport const RESULT = {\n  ${listed_numbers(endings, ": ", "  ", { name => std.text.lower(name) })}\n}\n"),
+    ]
+}
+
+/// Those that are not as the source has them.
+fn old_numbers() -> Vec<(str, str)> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let out: Vec<(str, str)> = []
+    for (path, text) in host_numbers(command.read_text(NUMBERS)?) { if !std.sys.Fs.exists(path)? || command.read_text(path)? != text { out.push((path.clone(), text.clone())) } }
+    out
+}
+
+/// A script of the page with the numbers in place of their names, such as 1 for `ORDER.fetch`.
+fn with_numbers(script: str, source: str) -> str fails { command.Refused } {
+    let (orders, endings) = numbers_in(source)
+    let text = script.clone()
+    for (group, all) in [("ORDER.", orders), ("RESULT.", endings)] {
+        let (out, from) = ("", 0u64)
+        while find(text, group, from) is .Some(at) {
+            let end = word_end(text, at + group.len())
+            let name = std.text.upper(text[at + group.len()..end])
+            let known = all.find { one => one.0 == name } ?? fail refuse("a script of the page has ${text[at..end]}, but $NUMBERS has no $name")
+            out.push(text[from..at])
+            out.push(known.1)
+            from = end
+        }
+        out.push(rest(text, from))
+        text = out
+    }
+    text
+}

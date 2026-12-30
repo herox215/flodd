@@ -9,6 +9,10 @@ test "two colours keep the edge between them, and flat cells have none" {
     assert two_colors([white, white, 0, 0, 0, 0, 0, 0], false) == (0x0f, 0x808080, 0)
 }
 
+test "a thin line fills the dots that it lies in, and what is larger stays as it is" {
+    assert whole_dot(33.0, 1.0, 4.0) == (32.0, 4.0) && whole_dot(33.0, 5.0, 4.0) == (33.0, 5.0) && whole_dot(33.0, 0.0, 4.0) == (33.0, 0.0)
+}
+
 test "a storage key becomes a file name that cannot leave its folder" {
     assert file_name("tasks") == "tasks"
     assert file_name("../a b") == "%46.%46.%47.a%32.b"
@@ -39,4 +43,74 @@ test "every character is as wide as its cells" {
             if widths[i] != 9 { assert font.advance(font.glyph(c)) == widths[i].to_f32() * 0.5 }
         }
     }
+}
+
+test "an answer starts at its own line, whatever the name of the server is" {
+    let last = "HTTP/1.1 200 OK\r\nServer: SimpleHTTP/0.6\r\n\r\n"
+    assert last_answer(last) == last
+    assert last_answer("HTTP/1.1 302 Found\r\nLocation: /a\r\n\r\n$last") == last
+    assert last_answer("") == ""
+}
+
+test "the language and region come from what the shell says" {
+    let (austrian, english): (f32, f32) = (((4.0 * 32.0 + 5.0) * 32.0 + 1.0) * 32.0 + 20.0, (5.0 * 32.0 + 14.0) * 1024.0)
+    assert language_of("de_AT.UTF-8") == austrian
+    assert language_of("en") == english && language_of("en.UTF-8") == language_of("en")
+    for none in ["", "C", "C.UTF-8", "POSIX", "gsw_CH"] { assert language_of(none) == 0.0 }
+}
+
+/// The words for the keys that are held, after the app asked.
+priv fn held_now(mut g: Grips, now: f64) -> Option<str> { if g.answer(now) is .Some((3, flodd.embed.PIECE, text)) { .Some(text) } else { .None } }
+
+test "keys are held until the terminal says that they are up" {
+    let g = Grips { }
+    assert !g.key('w', 'w', 0, terminal.KEY_PRESS, false, 0.0)
+    g.waits(flodd.Order { id: 3, job: .Held })
+    assert held_now(mut g, 0.0) == .Some("") && held_now(mut g, 0.0) is .None
+    assert g.key('w', 'w', 0, terminal.KEY_PRESS, false, 0.0) && g.key(57441, 57441, terminal.MOD_SHIFT, terminal.KEY_PRESS, false, 1.0)
+    assert held_now(mut g, 2.0) == .Some("W Shift")
+    // By its place, not by its letter, and up although Shift changed what it types.
+    assert g.key('W', 'w', terminal.MOD_SHIFT, terminal.KEY_RELEASE, false, 3.0) && held_now(mut g, 3.0) == .Some("Shift")
+    assert g.key(terminal.KEY_UP, terminal.KEY_UP, 0, terminal.KEY_PRESS, false, 4.0) && held_now(mut g, 99999.0) == .Some("Up") && g.due() is .None
+    // Some keys do what they always do as well, and all are up in the background.
+    assert !g.key(terminal.KEY_TAB, terminal.KEY_TAB, 0, terminal.KEY_PRESS, false, 5.0) && held_now(mut g, 5.0) == .Some("Up Tab")
+    g.focus(false)
+    assert held_now(mut g, 6.0) == .Some("")
+    assert !g.key('a', 'a', 0, terminal.KEY_PRESS, true, 7.0) && held_now(mut g, 7.0) is .None
+    g.cancel(3)
+    assert !g.key('a', 'a', 0, terminal.KEY_PRESS, false, 8.0)
+}
+
+test "a terminal that only repeats a key holds it until the repeats end" {
+    let g = Grips { }
+    g.waits(flodd.Order { id: 3, job: .Held })
+    let _ = held_now(mut g, 0.0)
+    assert g.key('d', 'd', 0, terminal.KEY_PRESS, false, 0.0) && held_now(mut g, 0.0) == .Some("D") && g.due() == .Some(FIRST)
+    assert held_now(mut g, FIRST - 1.0) is .None && g.key('d', 'd', 0, terminal.KEY_PRESS, false, 400.0) && g.due() == .Some(400.0 + NEXT)
+    assert held_now(mut g, 400.0 + NEXT) == .Some("")
+}
+
+test "a shortcut is told once, and one without a modifier never while somebody types" {
+    let g = Grips { }
+    let keys = flodd.Order { id: 4, job: .Keys, body: std.bytes.of_str("Mod+K\nMod+Shift+S\n?\nUp\n") }
+    for (code, mods, typing, want) in [
+        // k, S, ?, ?, k and s.
+        (107u32, terminal.MOD_CTRL, true, "Mod+K"), (83u32, terminal.MOD_CTRL | terminal.MOD_SHIFT, false, "Mod+Shift+S"), (63u32, terminal.MOD_SHIFT, false, "?")
+        (terminal.KEY_UP, 0, false, "Up"), (63u32, terminal.MOD_SHIFT, true, ""), (107u32, 0, false, ""), (115u32, terminal.MOD_CTRL, false, "")
+    ] {
+        g.waits(keys)
+        assert g.key(code, code, mods, terminal.KEY_PRESS, typing, 0.0) == (want != "")
+        assert g.answer(0.0) == (if want == "" { .None } else { .Some((4, flodd.embed.DONE, want.clone())) }) && g.answer(0.0) is .None
+    }
+}
+
+test "somebody is back once the window comes to the front again" {
+    let g = Grips { }
+    g.waits(flodd.Order { id: 5, job: .Returned })
+    g.focus(true)
+    assert g.answer(0.0) is .None
+    g.focus(false)
+    assert g.answer(0.0) is .None
+    g.focus(true)
+    assert g.answer(0.0) == .Some((5, flodd.embed.DONE, "")) && g.answer(0.0) is .None
 }

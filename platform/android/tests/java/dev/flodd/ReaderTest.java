@@ -10,12 +10,14 @@ import static org.robolectric.Shadows.shadowOf;
 import android.content.Context;
 import android.graphics.Rect;
 import android.os.Bundle;
+import android.util.SparseArray;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
+import android.view.autofill.AutofillValue;
 import android.widget.FrameLayout;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -48,6 +50,9 @@ public class ReaderTest {
     /** Does what FloddText does, without a keyboard. */
     private final Reader.Typing typing = new Reader.Typing() {
         private int at(int i) { int[] at = new int[10]; field(app, at); return at[i]; }
+        @Override public int id() { return at(7); }
+        @Override public int purpose() { return at(9); }
+        @Override public String text() { return ""; }
         @Override public int anchor() { return at(0); }
         @Override public int caret() { return at(1); }
         @Override public void select(int anchor, int caret) { edit(app, new byte[0], new int[] {0, 0, anchor, caret, 0, 0, at(7)}); }
@@ -308,6 +313,22 @@ public class ReaderTest {
         assertEquals("Bread", reader.createAccessibilityNodeInfo(field).getText().toString());
         assertTrue(act(field, AccessibilityNodeInfo.ACTION_SET_TEXT));
         assertTrue(reader.createAccessibilityNodeInfo(field).isShowingHintText());
+    }
+
+    @Test
+    public void aPasswordManagerWritesIntoItsFieldsAndThePersonStaysWhereTheyAre() {
+        act(find("Bread"), CLICK);
+        int title = find("Title"), note = find("Note");
+        assertTrue(act(note, CLICK));
+        SparseArray<AutofillValue> values = new SparseArray<>();
+        values.put(title, AutofillValue.forText("Ada"));
+        values.put(note, AutofillValue.forText("geheim"));
+        values.put(4711, AutofillValue.forText("gone"));
+        reader.fill(values);
+        frame();
+        assertEquals("Ada", info("Title").getText().toString());
+        assertEquals("geheim", info("Note").getText().toString());
+        assertTrue(info("Note").isFocused());
     }
 
     @Test

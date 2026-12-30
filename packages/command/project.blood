@@ -57,7 +57,7 @@ fn find_project(dir: str) -> (Project, str) needs { std.sys.Fs } fails { Refused
 
 /// Names that packages of the workspace or of Blood have, or that Blood reads as something else.
 priv fn is_taken(name: str) -> bool {
-    match name { "app" | "command" | "console" | "decoder" | "flodd" | "image" | "std" | "tasks" | "terminal" | "test" | "ui" => true, _ => false }
+    match name { "app" | "command" | "console" | "decoder" | "flodd" | "image" | "scanner" | "sensors" | "std" | "tasks" | "terminal" | "test" | "ui" => true, _ => false }
 }
 
 /// The name of the Blood package for an app: "Größe & Maß" becomes `groesse_mass`.

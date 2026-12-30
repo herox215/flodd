@@ -32,6 +32,38 @@ priv fn after(text: str, at: u64) -> u64 {
     at + std.text.decode_char(text, at).len
 }
 
+/// Where the caret at `at` of `old` belongs in `new`, which the app made of it, such as a card number in groups of four. What stood behind the
+/// caret stays behind it, and so does what the app put there: spaces, signs and the `_` of an empty place.
+priv fn carried(old: str, new: str, at: u64) -> u64 {
+    let to = new.len()
+    let i = old.len()
+    while i > at {
+        i = before(old, i)
+        let end = end_of(new, to, old, i)
+        // What the app did not take has no place.
+        if end > 0 && same_letter(new, before(new, end), old, i) { to = before(new, end) }
+    }
+    if at == 0 { 0 } else { end_of(new, to, old, before(old, at)) }
+}
+
+/// The end of the letter at `i` of `old` in `new[..to]`, where only signs may follow it, or else the end of the last letter there.
+priv fn end_of(new: str, to: u64, old: str, i: u64) -> u64 {
+    let end = to
+    while end > 0 {
+        let last = before(new, end)
+        if same_letter(new, last, old, i) || (sort_at(new, last) == .Word && new.byte(last) != '_') { break }
+        end = last
+    }
+    end
+}
+
+/// Large and small letters are the same.
+priv fn same_letter(a: str, i: u64, b: str, j: u64) -> bool {
+    let x: u32 = std.text.decode_char(a, i).c
+    let y: u32 = std.text.decode_char(b, j).c
+    (x ^ y) | 32 == 32
+}
+
 /// `text` with the bytes `from..to` replaced.
 priv fn splice(text: str, from: u64, to: u64, with: str) -> str { "${text[0..from]}${with}${text[to..]}" }
 
@@ -91,12 +123,12 @@ priv fn paragraph_at(text: str, at: u64) -> (u64, u64) {
 @derive(Copy, Eq)
 priv enum Sort { Space, Word, Mark }
 
-/// Letters of every script count as a word; only ASCII and general punctuation separate.
+/// Letters of every script count as a word; only ASCII, general punctuation and signs of money separate.
 priv fn sort_at(text: str, at: u64) -> Sort {
     let c: u32 = std.text.decode_char(text, at).c
     if c <= 32 || c == 0xa0 || c == 0x3000 { return .Space }
     let letter = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
-    let symbol = c < 0xaa || c == 0xab || c == 0xbb || c == 0xbf || (c >= 0x2010 && c <= 0x206f) || (c >= 0x3001 && c <= 0x3003)
+    let symbol = c < 0xaa || c == 0xab || c == 0xbb || c == 0xbf || (c >= 0x2010 && c <= 0x206f) || (c >= 0x20a0 && c <= 0x20cf) || (c >= 0x3001 && c <= 0x3003)
     if letter || !symbol { .Word } else { .Mark }
 }
 

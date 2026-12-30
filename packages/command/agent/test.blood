@@ -10,7 +10,7 @@ priv const QUIET: [str; 5] = ["see", "shot", "page", "state", "why"]
 struct Outcome { path: str, why: str = "", seen: str = "", left: str = "" }
 
 /// Where the person keeps the app. A project is built in a copy, see packages/command/stage.blood.
-priv fn source_of(app: str) -> str needs { std.sys.Env } {
+fn source_of(app: str) -> str needs { std.sys.Env } {
     let own = command.tools.var("FLODD_SOURCE")
     if own.is_empty() { "examples/$app" } else { own }
 }
@@ -20,23 +20,23 @@ priv fn known_path(path: str) -> str needs { std.sys.Env } { let own = command.t
 
 fn tests_of(app: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } { command.tools.listed("${source_of(app)}/tests", ".steps")? }
 
-/// The answers of a test to requests, and its steps with their lines.
-priv struct Script { replies: Vec<(str, Vec<u8>)> = [], steps: Vec<(u64, str)> = [] }
+/// The answers with which a test begins, and its other steps with their lines. `alone` says why it cannot play in the running app.
+priv struct Script { mocks: Vec<u8> = [], steps: Vec<(u64, str)> = [], alone: str = "" }
 
-priv fn script_of(path: str) -> Script needs { std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {
-    let out = Script { }
+/// Reads a test. `mock` is what the running app answers from.
+priv fn script_of(app: str, path: str, mock: str = "") -> Script needs { std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let (out, m, together): (Script, flodd.embed.Mocks, bool) = (Script { }, flodd.embed.Mocks { only: true }, false)
     let lines = read(path)?.split("\n")
     for i in 0..lines.len() {
         let line = lines[i].trim()
         if line.is_empty() || line.starts_with("#") { continue }
         let (word, rest) = word_of(line)
-        if word != "reply" { out.steps.push((i + 1, line)); continue }
-        if !out.steps.is_empty() { fail problem("${known_path(path)}:${i + 1}: `reply` stands before all steps") }
-        let at = rest.rfind("=") ?? fail problem("${known_path(path)}:${i + 1}: write it as `reply PART=FILE`")
-        let file = "${command.tools.folder_of(path)}/${rest[at + 1..rest.len()]}"
-        let body = try { std.sys.Fs.read(file)? } catch { std.sys.IoError { kind, .. } => fail problem("${known_path(path)}:${i + 1}: `$line`: ${kind.message()}") }
-        out.replies.push((rest[0..at].clone(), body))
+        if word == "open" { out.alone = "`open` works only without --on" }
+        if !out.steps.is_empty() || !prepares(line) { out.steps.push((i + 1, line)); continue }
+        try { prepare(app, line, command.tools.folder_of(path), mut m, mut together)? } catch { Problem { why, .. } => fail problem("${known_path(path)}:${i + 1}: `$line`: $why"), _ => ? }
+        if word == "reply" { out.alone = "`reply` works only without --on" } else if rest.trim() != mock { out.alone = "it needs `flodd dev --mock ${rest.trim()}`" }
     }
+    if !m.all.is_empty() { out.mocks = m.bytes() }
     out
 }
 
@@ -70,10 +70,11 @@ priv fn about(path: str, why: str) -> str needs { std.sys.Env } { if why.starts_
 
 /// Plays one test in an app of its own, without a window.
 priv fn play_test(app: str, library: str, path: str) -> Outcome needs { Agent } fails { Problem, std.sys.IoError } {
-    let s = try { script_of(path)? } catch { Problem { why, .. } => return Outcome { path: path.clone(), why: about(path, why) }, _ => ? }
+    let s = try { script_of(app, path)? } catch { Problem { why, .. } => return Outcome { path: path.clone(), why: about(path, why) }, _ => ? }
     let with = no_host()
-    with.replies = s.replies.clone()
-    let a = try { open(app, library, 390.0, 720.0, with)? } catch { Problem { why, .. } => return Outcome { path: path.clone(), why: about(path, why) }, _ => ? }
+    with.mocks = s.mocks.clone()
+    let a = try { open(app, library, 390.0, 720.0, with, "", true)? } catch { Problem { why, .. } => return Outcome { path: path.clone(), why: about(path, why) }, _ => ? }
+    a.files = command.tools.folder_of(path)
     let why = try { a.play_script(path, s)?; "" } catch { Problem { why, .. } => why, _ => ? }
     if !why.is_empty() { return a.failed(path, why)? }
     a.close()?
@@ -90,10 +91,18 @@ fn results(app: str, library: str) -> Vec<Outcome> needs { Agent } fails { Probl
 /// Plays tests in the running app, which `restart` gives a storage of its own for each.
 priv fn App.play_live(mut a: App, paths: Vec<str>, mut count: Count) needs { Agent } fails { Problem, std.sys.IoError } {
     for path in paths {
-        let s = try { script_of(path)? } catch { Problem { why, .. } => { count.add(Outcome { path: path.clone(), why: about(path, why) }); continue }, _ => ? }
-        let alone = if !s.replies.is_empty() { "reply" } else { if s.steps.any({ step => word_of(step.1).0 == "open" }) { "open" } else { "" } }
-        if !alone.is_empty() { count.add(Outcome { path: path.clone(), left: "`$alone` works only without --on" }); continue }
+        let s = try { script_of(a.name, path, a.live.session.mock)? } catch { Problem { why, .. } => { count.add(Outcome { path: path.clone(), why: about(path, why) }); continue }, _ => ? }
+        if !s.alone.is_empty() { count.add(Outcome { path: path.clone(), left: s.alone }); continue }
+        a.files = command.tools.folder_of(path)
         let why = try { a.live_restart("test")?; a.settle()?; a.play_script(path, s)?; "" } catch { Problem { why, .. } => why, _ => ? }
+        if !a.live.session.mock.is_empty() && !why.contains("crashed") {
+            // What lacks an answer explains the rest.
+            a.host.mocks = [0]
+            a.host.heard = 0
+            a.strict = true
+            why = try { a.hear_requests()?; why.clone() } catch { Problem { why: lacks, .. } => lacks, _ => ? }
+            a.told = []
+        }
         count.add(if why.is_empty() { Outcome { path: path.clone() } } else { a.failed(path, why)? })
     }
 }
@@ -109,20 +118,20 @@ priv fn Count.add(mut c: Count, o: Outcome) needs { std.sys.Env, std.sys.Stdio }
 }
 
 /// Writes a test, once it passes from the start. Answers its file.
-fn save(app: str, name: str, all: Vec<str>, w: f64, h: f64, replies: Vec<(str, str)>) -> str needs { Agent } fails { Problem, std.sys.IoError } {
+fn save(app: str, name: str, all: Vec<str>, w: f64, h: f64) -> str needs { Agent } fails { Problem, std.sys.IoError } {
     if !pattern("^[\\w-]+$$").is_in(name) { fail problem("a test has a name of letters, digits, - and _, not ${quote(name)}") }
     let steps = all.filter({ s => !one_of(QUIET, word_of(s).0) }).map { s => s.trim() }
     if steps.any({ s => s.contains("\n") }) { fail problem("not saved: a step of a test is one line") }
-    if !steps.any({ s => word_of(s).0 == "expect" || word_of(s).0 == "gone" }) { fail problem("not saved: a test needs a step that says what must be on the screen, such as `expect Milk`") }
+    if !steps.any({ s => one_of(["expect", "gone", "sent", "unsent"], word_of(s).0) }) { fail problem("not saved: a test needs a step that says what must be on the screen, such as `expect Milk`") }
     let folder = "${source_of(app)}/tests"
     let path = "$folder/$name.steps"
     if std.sys.Fs.exists(path)? { fail problem("not saved: ${known_path(path)} is there already. Change it, delete it or take another name") }
     let new = !std.sys.Fs.exists(folder)?
     std.sys.Fs.make_dir_all(folder)?
     let lines: Vec<str> = []
-    for (part, file) in replies { lines.push("reply $part=${relative(std.sys.Fs.resolve(file)?, std.sys.Fs.resolve(folder)?)}") }
+    while !steps.is_empty() && prepares(steps[0]) { lines.push(moved(steps[0], folder)?); let _ = steps.try_remove(0) }
     if w != 390.0 || h != 720.0 { lines.push("size ${whole(w)}x${whole(h)}") }
-    lines.append_cloned(steps)
+    for step in steps { lines.push(moved(step, folder)?) }
     command.put(path, std.bytes.of_str("${std.text.join(lines, "\n")}\n"))?
     let o = play_test(app, build(app)?, path)?
     if !o.why.is_empty() {
@@ -134,7 +143,7 @@ fn save(app: str, name: str, all: Vec<str>, w: f64, h: f64, replies: Vec<(str, s
 }
 
 /// How to get to a file from a folder.
-priv fn relative(file: str, folder: str) -> str {
+fn relative(file: str, folder: str) -> str {
     let (to, from) = (file.split("/"), folder.split("/"))
     let same: u64 = 0
     while same < to.len() && same < from.len() && to[same] == from[same] { same += 1 }

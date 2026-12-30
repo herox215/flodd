@@ -70,3 +70,8 @@ fn TextStyle.in_cells(f: TextStyle) -> TextStyle { if CELL_H == 0.0 { f } else {
 /// An icon in a line of text is one character.
 @inline
 fn sign_size(size: f32) -> f32 { if CELL_H == 0.0 || size >= CELL_H * 2.0 { size } else { CELL_H } }
+
+/// How many dots a host with cells draws for a unit of the page, two for each cell. It is 1 for pixels, however many there are. Balls that are drawn
+/// with few dots get by with fewer faces.
+@inline(always)
+fn dots_per_unit() -> f32 { if CELL_W == 0.0 { 1.0 } else { 2.0 / CELL_W } }

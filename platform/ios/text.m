@@ -140,7 +140,7 @@ static CGRect cursor(void) {
 - (void)endFloatingCursor { }
 
 // What the field is for, as packages/flodd/embed.blood numbers it.
-enum { ADDRESS = 1, MAIL, NUMBER, PHONE, SHOWN = 6, USER, SEARCH = 9 };
+enum { ADDRESS = 1, MAIL, NUMBER, PHONE, SHOWN = 6, USER, SEARCH = 9, CODE };
 
 - (UIKeyboardType)keyboardType {
     switch (desk_field()->purpose) {
@@ -148,6 +148,7 @@ enum { ADDRESS = 1, MAIL, NUMBER, PHONE, SHOWN = 6, USER, SEARCH = 9 };
     case MAIL: case USER: return UIKeyboardTypeEmailAddress;
     case NUMBER: return UIKeyboardTypeNumbersAndPunctuation; // the pad for decimals has no minus and no way out
     case PHONE: return UIKeyboardTypePhonePad;
+    case CODE: return UIKeyboardTypeNumberPad;
     default: return UIKeyboardTypeDefault;
     }
 }
@@ -159,6 +160,7 @@ enum { ADDRESS = 1, MAIL, NUMBER, PHONE, SHOWN = 6, USER, SEARCH = 9 };
     case PURPOSE_PASSWORD: return UITextContentTypePassword;
     case PURPOSE_NEW_PASSWORD: return UITextContentTypeNewPassword;
     case USER: return UITextContentTypeUsername;
+    case CODE: return UITextContentTypeOneTimeCode;
     default: return nil;
     }
 }

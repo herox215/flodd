@@ -211,7 +211,7 @@ fn App.move_land<S, Msg>(mut app: App<S, Msg>, id: u64, from: (f32, f32), to: (f
     let l = Land.new(m, app.ui.tree.nodes[n.to_u64()].size)
     app.ui.tree.warps[k].land = .Some(l.moved((x - left, y - top), (to_x - left, to_y - top), by, turn, tilt, app.ui.tree.warps[k].m.x))
     app.ui.nudge = .Some(Nudge { id })
-    app.stale = true
+    app.ui.stale = true
 }
 
 /// Loads what is in sight. Nobody sees the images themselves, which are next to nothing in size; the ground shows their files. Answers what the ground is made of.

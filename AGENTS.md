@@ -136,6 +136,7 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - What does not fit side by side goes into `ui.wrap`. A page that can grow lies in `ui.scroll`. Hundreds of rows need `ui.list`, or `ui.feed` when they differ in height (chat, comments, posts): `ui.feed(s.posts.len(), flodd.Feed { }, style) { mut ui, i => .. }`.
 - `ui.key(id)` goes before each item of a changing list. `ui.label("..")` goes before each control without text, `ui.test_id("..")` where a test needs a fixed name.
 - Overlays (`ui.dialog`, `ui.sheet`, `ui.menu`, `ui.snackbar`) come after the screen in a `ui.stack` that fills the window. Call them on every build with `shown`. The last one lies on top and takes the taps there, so a `ui.snackbar` that a sheet should cover comes before it.
+- What belongs to one thing on the page instead lies beside it: `ui.float(s.open, style) { .. }` right after that thing, which takes no space and leaves the page in use. `ui.hoverable` hears the mouse come and go, and `ui.tip("Delete", th) { .. }` around an icon button names it.
 - A list that rows are added to and taken from: `ui.animated_list(ids, style) { mut ui, i => .. }` in place of a column with `ui.key`. One thing in place of another, such as a step or an answer after a spinner: `ui.cross_fade(id, style) { mut ui => .. }`.
 - A message that goes away: `ui.snackbar(s.gone, "Deleted", 0.0, th) { mut ui => ui.snackbar_action("Undo", th, .Undo) }`, and `let _ = w.after(4000.0, .Hide)` in `on`.
 - Many rows, or data to search in, belong in a database: `w.query`, `w.change` and `examples/notes`. A released step never changes; add one at the end.
@@ -159,12 +160,14 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
   Its steps for `flodd run` are `'press W'`, `'release W'`, `'stick left 0 1'`, `'finger 1 Walk'` and `'lift 1'`.
 - An animation from a designer is `ui.lottie` after `flodd lottie FILE.json`, a shader `ui.effect` after `flodd effect FILE.frag`, or `ui.picture_effect` when it reads photos: the guide, "Animations and effects from files", and `examples/effects`.
 - A video is `ui.video`, a web page inside the app `ui.web_page`, a GIF `ui.moving_image`: the guide, "Videos, moving pictures and web pages". An answer in Markdown is `ui.markdown`, numbers are `ui.chart`.
+- What takes longer than a few milliseconds is `w.compute(task, .Done)` with a function `compute` beside `on` and `view`: the guide, "Long calculations", and `examples/primes`.
 - An answer that arrives in pieces, as from an AI, is `w.stream` with `s.stream.hear`: the guide, "Network, timers and storage", and `examples/chat`. No key of a provider goes into an app.
 - Links from outside open the app with `"links": ["greenhouse://"]` in `flodd.json`, and `w.visit` answers their address: the guide, "Links that open the app".
 - Files, the clipboard, sounds, shortcuts of a keyboard, a web socket: the guide, "Files, sounds, shortcuts and lines to a server".
 - A token or password never goes into `w.save`: `w.keep_secret` and `w.secret`. Signing in with OAuth is `w.sign_in`, Touch ID or a fingerprint `w.confirm_person`, the microphone `w.record`: the guide, "Secrets, signing in and the microphone".
-- Messages from a server while the app is closed are `w.push_on`, purchases `w.buy`, a device with Bluetooth `w.find_bluetooth`. What Flodd has no block for is Java in `android/` and JavaScript in `web/` behind `w.call`,
-  and what several apps share is a folder in `packages/`: the guide, "Code in Java and JavaScript" and "Packages".
+- Messages from a server while the app is closed are `w.push_on`, purchases `w.buy`, a device with Bluetooth `w.find_bluetooth`. What Flodd has no block for is Java in `android/`, JavaScript in `web/` and Objective-C in `ios/` behind `w.call`, and `ui.native_view` for a view such as a live camera on Android and the web,
+  and what several apps share is a folder in `packages/`: the guide, "Code of your own for a platform" and "Packages".
+- The gyroscope, the accelerometer and the compass come with `Dep { name: "sensors" }` in `package.blood`: `sensors.accelerometer(mut w, 20, .Held)`, then `sensors.axes(r)`. Stop them with `w.cancel` when their page closes: the guide, "The sensors of a phone", and `examples/tilt`.
 - A text field shows what the state holds. Its closure makes the message, and `on` stores the text.
 
 ## Blood in short
@@ -197,7 +200,25 @@ flodd use --save milk 'expect Milk'                  # saves everything since th
   plays them too. `flodd test --on macos` (web, linux, android, terminal) plays them in the app that `flodd dev macos` shows. It opens the
   app anew for each test and leaves alone what the person has saved in it.
 - When a test fails after a change, repair the app. Change the test only if the app is meant to behave differently now.
-- Tap by name or by `#id`, not by `X,Y`, so that a test survives a new layout. `flodd test -h` has the rest, such as answers to requests.
+- Tap by name or by `#id`, not by `X,Y`, so that a test survives a new layout. `flodd test -h` has the rest.
+- An app with a server is tested without it. `mocks/shop.mock` beside the app holds the answers, one line for each request, and `mock shop` in a test uses them;
+  lines of the test itself count first. The same file answers while you work on the app: `flodd dev --mock shop`. Begin with it when the server is not there yet.
+
+  ```
+  reply POST /login {"token": "abc"}
+  # The first request gets a file that lies beside this one, and all others the JSON.
+  reply GET /items items.json
+  reply GET /items [{"name": "Milk"}]
+  reply DELETE /items/* 204
+  ```
+
+  ```
+  mock shop
+  reply POST /login 401 {"error": "wrong password"}
+  tap Sign in
+  expect Wrong password
+  sent POST /login {"name": "Ada"}
+  ```
 
 What the state does is a test in `app_tests.blood` beside the app, which needs no screen. `flodd test` plays these too:
 

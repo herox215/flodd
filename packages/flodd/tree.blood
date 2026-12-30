@@ -77,7 +77,7 @@ pub struct Node {
     /// Width of the longest line of a text, of which `content` is the height. Either can be more than the box has.
     /// Of a node that scrolls, how far it was scrolled when it was drawn last. They share this, as frames get slower with a larger node.
     priv wide: f32 = 0.0
-    /// First built row, number of rows and row height of a list.
+    /// First built row, number of rows and row height of a list. The first is [[HEARS]] in what `float.blood` made.
     row_at: u64 = 0
     rows: u64 = 0
     row_h: f32 = 0.0
@@ -182,6 +182,9 @@ pub struct Tree {
     priv system_font: bool = false
     /// Pixels of the screen in one unit, or 0 while nobody said.
     priv scale: f32 = 0.0
+    /// What floats over the page, and where in the window it can be, see `float.blood`. It has no width before the first one.
+    priv floats: Vec<Float> = []
+    priv room: Rect = Rect { }
     /// What the host knows of videos and web pages, see `views.blood`.
     priv views: str = ""
     stats: Stats = Stats { }
@@ -312,7 +315,7 @@ fn Tree.slid(t: Tree, i: u64) -> (f32, f32) {
 }
 
 /// The nearest length that is whole on the screen.
-priv fn Tree.even(t: Tree, v: f32) -> f32 { if t.scale > 0.0 { std.f32.round(v * t.scale) / t.scale } else { v } }
+fn Tree.even(t: Tree, v: f32) -> f32 { if t.scale > 0.0 { std.f32.round(v * t.scale) / t.scale } else { v } }
 
 /// A way to the right as one from the start of `n` to its end, and the other way round.
 fn Node.onward(n: Node, by: f32) -> f32 { if n.back { -by } else { by } }

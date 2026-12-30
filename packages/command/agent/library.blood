@@ -17,12 +17,14 @@ pub extern service Linker {
 /// The calls of platform/flodd_core.h and platform/database/database.h by what they take. `f` is where the function is.
 pub extern service Calls {
     @indirect fn open(f: u64, w: f32, h: f32, scale: f32, fonts: [u8]) -> u64
+    @indirect fn run(f: u64, task: [u8]) -> u64
     @indirect fn plain(f: u64, app: u64) -> u32
     @indirect fn wide(f: u64, app: u64) -> u64
     @indirect fn give(f: u64, app: u64, text: [u8]) -> u32
     @indirect fn give_two(f: u64, app: u64, name: [u8], bytes: [u8]) -> u32
     @indirect fn event(f: u64, app: u64, kind: u32, id: u32, a: f32, b: f32, c: f32, now: f64) -> u32
     @indirect fn action(f: u64, app: u64, id: u64, kind: u32, value: f32) -> u32
+    @indirect fn drive(f: u64, app: u64, ask: [u8], now: f64) -> u32
     @indirect fn frame(f: u64, app: u64, now: f64, mut pixels: [u32], mut damage: [i32]) -> u32
     @indirect fn take(f: u64, app: u64, mut out: [u8]) -> u64
     @indirect fn take_one(f: u64, app: u64, one: u32, mut out: [u8]) -> u64

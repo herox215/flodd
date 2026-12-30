@@ -1,0 +1,222 @@
+/// The steps `reply`, `mock`, `sent` and `unsent`: what the app gets for its requests, and what it asked for. The app itself holds the prepared
+/// answers, see packages/flodd/mocks.blood, so they work wherever it runs. Files of them, mocks/NAME.mock beside the app, hold the same lines.
+namespace command.agent
+
+priv const METHODS: [str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+/// Steps that prepare something, which the app has from its start when a test begins with them.
+priv const PREPARES: [str; 2] = ["reply", "mock"]
+priv const HOW: str = "write it as `reply [METHOD] ADDRESS [STATUS] [after MS] [ANSWER]`, such as `reply GET /items items.json`"
+/// So much of what the app sent is told.
+priv const SENT: u64 = 300
+
+/// An answer as somebody wrote it down, with the file that holds it, or nothing.
+struct Prepared { mock: flodd.embed.Mock, file: str = "" }
+
+fn prepares(step: str) -> bool { one_of(PREPARES, word_of(step).0) }
+
+/// `[METHOD] ADDRESS` at the start of a text, and what is behind.
+priv fn request_of(text: str) -> (str, str, str) {
+    let (first, rest) = word_of(text)
+    if !one_of(METHODS, first.upper()) { return ("", first, rest.trim()) }
+    let (address, more) = word_of(rest)
+    (first.upper(), address, more.trim())
+}
+
+/// Reads what stands behind `reply`, and its file, which lies in `folder`.
+fn prepared_of(text: str, folder: str) -> Prepared needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    let (method, address, rest) = request_of(text)
+    if address.is_empty() { fail problem(HOW) }
+    if rest.is_empty() && address.contains("=") && !address.contains("?") { fail problem("${quote(address)} is no address; $HOW") }
+    let out = Prepared { mock: flodd.embed.Mock { method, address } }
+    let code: Option<u32> = .None
+    while !rest.is_empty() {
+        let (word, more) = word_of(rest)
+        match word {
+            "offline" => code = .Some(flodd.embed.OFFLINE)
+            "timeout" => code = .Some(flodd.embed.TIMEOUT)
+            "refused" => code = .Some(flodd.embed.REFUSED)
+            "network" => code = .Some(flodd.embed.REAL)
+            "after" => {
+                let (ms, behind) = word_of(more)
+                out.mock.after = std.num.max(ms.parse_u64() ?? fail problem("`after` needs milliseconds, not ${quote(ms)}"), 0).to_u32()
+                more = behind
+            }
+            _ => { if code is .Some(_) || !pattern("^[1-5]\\d\\d$$").is_in(word) { break }; code = .Some((word.parse_u64() ?? 0).to_u32()) }
+        }
+        rest = more.trim()
+    }
+    if !rest.is_empty() {
+        if code is .Some(c) && c < 100 { fail problem("without an answer from the server there is no ${quote(rest)}") }
+        if !out.mock.says(rest)? { out.file = rest.clone(); out.mock.reads(rest, if rest.starts_with("/") { rest } else { "$folder/$rest" })? }
+    }
+    out.mock.code = code ?? out.mock.code
+    out
+}
+
+/// Takes JSON or a text in quotes as the body. Answers false when it is neither, and so the name of a file.
+priv fn flodd.embed.Mock.says(mut m: flodd.embed.Mock, text: str) -> bool fails { Problem } {
+    let quoted = text.starts_with("\"")
+    if !quoted && !text.starts_with("{") && !text.starts_with("[") { return false }
+    let v = command.tools.json_from(text) ?? fail problem("this is not valid JSON: $text")
+    m.head = "Content-Type: ${if quoted { "text/plain; charset=utf-8" } else { "application/json" }}"
+    m.body = std.bytes.of_str(if v is .Str { value } { value } else { text })
+    true
+}
+
+/// Takes a file as the body, or as all of the answer when its name ends with `.http`.
+priv fn flodd.embed.Mock.reads(mut m: flodd.embed.Mock, name: str, path: str) needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    // An agent that has no shell reads only the files of its folder.
+    let base = command.tools.var("FLODD_INSIDE")
+    let at = std.sys.Fs.resolve(path) ?? path
+    if !base.is_empty() && !at.starts_with("$base/") { fail problem("$name lies outside of $base") }
+    m.body = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { kind, .. } => fail problem("$name: ${kind.message()}. An answer is a file, JSON, or a text in quotes") }
+    if name.ends_with(".json") && command.tools.json_from(lossy(m.body)) is .None { fail problem("$name is not valid JSON") }
+    if !name.ends_with(".http") { m.head = "Content-Type: ${command.live.type_of(name)}"; return }
+    // `HTTP/1.1 200 OK`, a line for each header, an empty line, and the body.
+    let (from, lines): (u64, Vec<str>) = (0, [])
+    while from < m.body.len() {
+        let end = from
+        while end < m.body.len() && m.body[end] != '\n' { end += 1 }
+        let line = lossy(m.body[from..end]).trim()
+        from = std.num.min(end + 1, m.body.len())
+        if line.is_empty() { break }
+        lines.push(line)
+    }
+    let .Some(found) = pattern("^HTTP/\\S+ (\\d\\d\\d)").find(lines.get_cloned(0) ?? "") else { fail problem("$name does not begin with a line such as `HTTP/1.1 200 OK`") }
+    m.code = (found.groups[0].parse_u64() ?? 200).to_u32()
+    m.head = std.text.join(lines.slice(1, lines.len()), "\n")
+    m.body = m.body[from..m.body.len()].to_vec()
+}
+
+/// The answers in mocks/NAME.mock of an app that lies in `source`.
+fn prepared_in(source: str, name: str) -> Vec<flodd.embed.Mock> needs { std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let (folder, out): (str, Vec<flodd.embed.Mock>) = ("$source/mocks", [])
+    let path = "$folder/$name.mock"
+    if !pattern("^[\\w-]+$$").is_in(name) || !std.sys.Fs.exists(path)? {
+        let have = command.tools.listed(folder, ".mock")?.map { p => command.tools.stem_of(p) }
+        fail problem("there is no mocks/$name.mock${if have.is_empty() { "" } else { ", only: ${std.text.join(have, ", ")}" }}")
+    }
+    let lines = read(path)?.split("\n")
+    for i in 0..lines.len() {
+        let (word, rest) = word_of(lines[i])
+        if word.is_empty() || word.starts_with("#") { continue }
+        try {
+            if word != "reply" { fail problem(HOW) }
+            let p = prepared_of(rest, folder)?
+            out.push(p.mock.clone())
+        } catch { Problem { why, .. } => fail problem("mocks/$name.mock:${i + 1}: `${lines[i].trim()}`: $why") }
+    }
+    out
+}
+
+/// What an app gets that `flodd dev --mock NAME` shows.
+fn prepared_for(source: str, name: str) -> Vec<u8> needs { std.sys.Env, std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let all = try { prepared_in(source, name)? } catch { Problem { why, .. } => fail command.tools.refuse(why), _ => ? }
+    flodd.embed.Mocks { all, only: true }.bytes()
+}
+
+/// Carries out `reply` or `mock`. Its answers count before older ones. With `together` the step before was a `reply` too, and both belong together:
+/// answers for the same request then take turns.
+fn prepare(app: str, step: str, folder: str, mut m: flodd.embed.Mocks, mut together: bool) needs { std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let (word, rest) = word_of(step)
+    let new: Vec<flodd.embed.Mock> = []
+    if word == "reply" { let p = prepared_of(rest, folder)?; new.push(p.mock.clone()) } else { new = prepared_in(source_of(app), rest.trim())? }
+    let layer: u32 = 0
+    for old in m.all { layer = std.num.max(layer, old.layer) }
+    if !together || word == "mock" { layer += 1 }
+    for n in new {
+        m.all.retain { old => old.layer == layer || !old.is_for(n.method, n.address) }
+        m.all.push(flodd.embed.Mock { layer, ..n.clone() })
+    }
+    together = word == "reply"
+}
+
+/// Where the files of steps lie that come from the command line.
+fn typed_folder() -> str needs { std.sys.Env } { let base = command.tools.var("FLODD_HERE"); if base.is_empty() { "." } else { base } }
+
+/// The step in a test, from which the way to its file is another one.
+fn moved(step: str, to: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let (word, rest) = word_of(step)
+    if word != "reply" { return step.clone() }
+    let file = prepared_of(rest, typed_folder())?.file
+    if file.is_empty() { return step.clone() }
+    "${step.trim()[0..step.trim().len() - file.len()]}${relative(std.sys.Fs.resolve(here(file))?, std.sys.Fs.resolve(to)?)}"
+}
+
+fn App.prepare(mut a: App, step: str) needs { Agent } fails { Problem, std.sys.IoError } {
+    let m = a.mocks()?
+    prepare(a.name, step, if a.files.is_empty() { typed_folder() } else { a.files }, mut m, mut a.together)?
+    // A running app goes on with its server where only single answers are prepared.
+    m.only = if a.is_live() { m.only || word_of(step).0 == "mock" } else { !a.host.net }
+    a.give_mocks(m.bytes())?
+}
+
+/// Once something is prepared, tells which answers the app got since the last time, and which requests lack one.
+fn App.hear_requests(mut a: App) needs { Agent } fails { Problem, std.sys.IoError } {
+    if a.host.mocks.is_empty() { return }
+    let m = a.mocks()?
+    let new = std.num.min((m.count - std.num.min(a.host.heard, m.count)).to_u64(), m.asked.len())
+    a.host.heard = m.count
+    for r in m.asked.slice(m.asked.len() - new, m.asked.len()) {
+        if r.code == flodd.embed.REAL { continue }
+        if r.code == flodd.embed.UNPREPARED {
+            let why = "the app asked ${r.line()}, and nothing is prepared for that. A line such as `reply ${r.method} ${path_of(r.url)} FILE` answers it"
+            if a.strict { fail problem(why) }
+            a.told.push(why)
+            continue
+        }
+        let what = match r.code { flodd.embed.OFFLINE => "offline", flodd.embed.TIMEOUT => "too late", flodd.embed.REFUSED => "refused", _ => "${r.code}" }
+        a.told.push("${r.line()}: $what, as prepared")
+    }
+}
+
+/// What a URL says behind the name of the server.
+priv fn path_of(url: str) -> str {
+    let at = url.find("://") ?? return url.clone()
+    let path = url.find_from("/", at + 3) ?? return "/"
+    url[path..url.find("?") ?? url.len()].clone()
+}
+
+priv fn flodd.embed.Asked.line(r: flodd.embed.Asked) -> str { "${r.method} ${r.url}".trim() }
+
+/// The same with what the app sent along, if that can be read.
+priv fn flodd.embed.Asked.whole(r: flodd.embed.Asked) -> str {
+    let body = std.text.from_utf8(r.body) ?? return "${r.line()} with ${r.body.len()} bytes"
+    if body.is_empty() { r.line() } else { "${r.line()} with ${if body.char_count() > SENT { "${first_letters(body, SENT)}.." } else { body }}" }
+}
+
+/// `sent POST /items {"name": "Milk"}`, or that it was not. The text is in a header or in the body. JSON fits a body that has at least the same fields.
+fn App.look_for_request(mut a: App, text: str, wanted: bool) needs { Agent } fails { Problem, std.sys.IoError } {
+    let (method, address, said) = request_of(text)
+    if address.is_empty() { fail problem("say which request, as in `sent POST /items {\"name\": \"Milk\"}`") }
+    let json: Option<std.json.Value> = .None
+    if said.starts_with("{") || said.starts_with("[") { json = .Some(command.tools.json_from(said) ?? fail problem("this is not valid JSON: $said")) }
+    let all = a.mocks()?.asked
+    for r in all {
+        if (!method.is_empty() && r.method != method) || flodd.embed.fit_of(address, r.url) is .None { continue }
+        let fits = if json is .Some(part) { if command.tools.json_from(lossy(r.body)) is .Some(v) { is_in(part, v) } else { false } } else { r.head.contains(said) || lossy(r.body).contains(said) }
+        if !fits { continue }
+        if wanted { return }
+        fail problem("the app sent ${r.whole()}")
+    }
+    if !wanted { return }
+    let last = all.slice(all.len() - std.num.min(all.len(), 5), all.len())
+    fail missing("the app did not send it, ${if last.is_empty() { "nor anything else" } else { "but ${std.text.join(last.map { r => r.whole() }, ", ")}" }}")
+}
+
+/// Whether JSON has at least these fields. A list has to have the same length.
+fn is_in(part: std.json.Value, v: std.json.Value) -> bool {
+    match (part, v) {
+        (.Object { keys, values }, .Object { .. }) => {
+            for i in 0..keys.len() { if !(if command.tools.field(v, keys[i]) is .Some(f) { is_in(values[i], f) } else { false }) { return false } }
+            true
+        }
+        (.List { items }, .List { items: others }) => {
+            if items.len() != others.len() { return false }
+            for i in 0..items.len() { if !is_in(items[i], others[i]) { return false } }
+            true
+        }
+        (.Number { value }, .Number { value: other }) => value.text == other.text || (f64_of(value.text) == f64_of(other.text) && f64_of(value.text) is .Some(_))
+        _ => command.tools.written(part) == command.tools.written(v)
+    }
+}

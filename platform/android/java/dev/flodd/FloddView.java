@@ -13,6 +13,7 @@ import android.graphics.Rect;
 import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
+import android.util.SparseArray;
 import android.view.Choreographer;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -21,9 +22,11 @@ import android.view.PointerIcon;
 import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewStructure;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.accessibility.AccessibilityNodeProvider;
+import android.view.autofill.AutofillValue;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import java.io.ByteArrayOutputStream;
@@ -73,6 +76,7 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
         setFocusableInTouchMode(true);
         // Android would darken the whole app after a key, because this one view has the focus. The app marks its own fields.
         setDefaultFocusHighlightEnabled(false);
+        if (Has.FILL) setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_YES);
     }
 
     // Start
@@ -298,6 +302,12 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
     @Override
     public boolean dispatchHoverEvent(MotionEvent e) { return reader != null && reader.hover(e) || super.dispatchHoverEvent(e); }
 
+    // Password managers
+
+    @Override public void onProvideAutofillVirtualStructure(ViewStructure out, int flags) { if (Has.FILL && reader != null) reader.offer(out); }
+
+    @Override public void autofill(SparseArray<AutofillValue> values) { if (Has.FILL && reader != null) reader.fill(values); }
+
     /** Gives the system bars light symbols on a dark edge and dark symbols on a light one. */
     @SuppressWarnings("deprecation") // for Android 10 and older
     private void colorBars(int now) {
@@ -330,7 +340,10 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
         return (bits & Core.USED) != 0;
     }
 
-    private void mirror() { if (Has.TEXTS) text.mirror(); }
+    private void mirror() {
+        if (Has.TEXTS) text.mirror();
+        if (Has.FILL && reader != null) reader.wrote();
+    }
 
     /** Whether the person writes in a field. */
     private boolean writes() { return Has.TEXTS && text.open(); }

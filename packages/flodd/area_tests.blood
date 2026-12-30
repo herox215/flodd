@@ -19,7 +19,7 @@ priv fn written(text: str) -> App<Demo, Say> needs { std.sys.Fs } fails { std.sy
 priv fn hit(mut app: App<Demo, Say>, k: Key) -> bool { app.event(.Key(k), post_page, demo_on) }
 priv fn write_area(mut app: App<Demo, Say>, s: str) { let _ = app.event(.Text(s.clone()), post_page, demo_on) }
 
-priv fn area_node(app: App<Demo, Say>) -> u64 { app.typing().to_u64() }
+priv fn area_node(app: App<Demo, Say>) -> u64 { app.ui.typing().to_u64() }
 
 test "Enter makes a line and an area grows from its least to its most rows" {
     provide { std.sys.Host } {

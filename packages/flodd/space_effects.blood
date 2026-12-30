@@ -194,29 +194,31 @@ fn SpaceView.with_effects(s: SpaceView, w: u32, h: u32, covers: [u64], pyramids:
     let e = Effects { fx: s.effects(w, h) }
     if e.fx.is_empty() { return s.draw(w, h, covers, pyramids, shades, e, parts) }
     if parts.mirrors && e.fx[20] > 0.0 {
-        let (mw, mh) = ((w + 1) / 2, (h + 1) / 2)
-        let (n, d) = (get3(e.fx, 16), e.fx[19])
-        let f = behind_mirror(n, d)
-        // The space behind the mirror, with all that shines on it.
-        let there = SpaceView { shapes: s.shapes.map { one => Shape { frame: f.after(one.frame), ..one } }, clear: s.clear.clone(), meshes: s.meshes.clone(), eye: Eye { sun: f.way(s.eye.sun), ..s.eye }, figures: s.figures.clone(), bones: s.bones.clone(), id: s.id }
-        let fx = e.fx.clone()
-        put3(mut fx, 0, f.way(get3(fx, 0)))
-        for k in 0..fx[11].to_u64() { put3(mut fx, LAMPS + k * 8, f.point(get3(fx, LAMPS + k * 8))) }
-        let same = Depths { shade: LightMap { to: s.lit_by(shades).after(f), ..shades.shade }, px: shades.px.clone() }
-        e.mirror = there.draw(mw, mh, covers, pyramids, same, Effects { fx: move fx, pass: .Mirrored }, parts)
-        e.w = mw
-        e.h = mh
+        e.w = (w + 1) / 2
+        e.h = (h + 1) / 2
+        let (there, same, seen) = s.in_mirror(e, shades)
+        e.mirror = there.draw(e.w, e.h, covers, pyramids, same, seen, parts)
     }
     let out = s.draw(w, h, covers, pyramids, shades, e, parts)
     if parts.bloom && e.fx[51] > 0.0 {
         let (gw, gh) = glow_size(w, h)
         e.pass = .Glow
         let glow = s.draw(gw, gh, covers, pyramids, Depths { }, e, parts)
-        glow = blurred(glow, gw.to_i32(), gh.to_i32(), 1, 0)
-        glow = blurred(glow, gw.to_i32(), gh.to_i32(), 0, 1)
-        add_glow(mut out, w, h, glow, gw, gh, e.fx[51])
+        glow = blurred(blurred(glow, gw, gh), gh, gw)
+        add_glow(mut out, w, h, 0, glow, gw, gh, e.fx[51])
     }
     out
+}
+
+/// The space behind its mirror, with all that shines on it.
+fn SpaceView.in_mirror(s: SpaceView, e: Effects, shades: Depths) -> (SpaceView, Depths, Effects) {
+    let f = behind_mirror(get3(e.fx, 16), e.fx[19])
+    let there = SpaceView { shapes: s.shapes.map { one => Shape { frame: f.after(one.frame), ..one } }, clear: s.clear.clone(), meshes: s.meshes.clone(), eye: Eye { sun: f.way(s.eye.sun), ..s.eye }, figures: s.figures.clone(), bones: s.bones.clone(), id: s.id }
+    let fx = e.fx.clone()
+    put3(mut fx, 0, f.way(get3(fx, 0)))
+    for k in 0..fx[11].to_u64() { put3(mut fx, LAMPS + k * 8, f.point(get3(fx, LAMPS + k * 8))) }
+    let same = Depths { shade: LightMap { to: s.lit_by(shades).after(f), ..shades.shade }, px: shades.px.clone() }
+    (move there, move same, Effects { fx: move fx, pass: .Mirrored })
 }
 
 priv fn SpaceView.lit_by(_s: SpaceView, d: Depths) -> Pose3 { d.shade.to }
@@ -229,6 +231,7 @@ priv fn look_up(px: [u32], w: u32, h: u32, x: f32, y: f32) -> (V3, f32) {
     let (right, down) = (std.num.min(left + 1, w - 1), std.num.min(up + 1, h - 1))
     let (sum, a) = (V3 { }, 0.0f32)
     for (col, row, k) in [(left, up, (1.0 - fx) * (1.0 - fy)), (right, up, fx * (1.0 - fy)), (left, down, (1.0 - fx) * fy), (right, down, fx * fy)] {
+        if k == 0.0 { continue }
         let c = px[(row * w + col).to_u64()]
         sum = sum.plus(rgb_of(c, 1.0 / 255.0), k)
         a += (c >> 24).to_f32() / 255.0 * k
@@ -238,35 +241,52 @@ priv fn look_up(px: [u32], w: u32, h: u32, x: f32, y: f32) -> (V3, f32) {
 
 fn byte_of(v: f32) -> u32 { (clampf(v, 0.0, 1.0) * 255.0 + 0.5).to_u32() }
 
-/// Each pixel becomes the mean of those near it in one direction, the nearest most. The same as `platform/gpu/blur.frag`.
-priv fn blurred(px: [u32], w: i32, h: i32, dx: i32, dy: i32) -> Vec<u32> {
-    let out: Vec<u32> = Vec.with_capacity(px.len())
+/// How far the glow of a pixel reaches.
+priv const GLOW_REACH: u64 = 16
+
+/// Each pixel of a glow becomes the mean of those near it in one direction, the nearest most. The same as `platform/gpu/blur.frag`. The columns of `px`,
+/// each as long as `h`, become the rows of `out` from `top` on, so a second time brings all back to its place, with the other direction done.
+fn blur(px: [u32], w: u64, h: u64, top: u64, mut out: [u32]) {
     let shares: Vec<f32> = [0.5]
-    let all: f32 = 0.5
-    for i in 1..9i32 { let k = i.to_f32() * 2.0 - 0.5; let v = std.f32.exp(-k * k / 40.0); shares.push(v); all += v * 2.0 }
-    for y in 0..h { for x in 0..w {
-        let sum = V3 { }
-        for i in -8..9i32 {
-            // Two pixels at a time, as a chip reads them for the price of one.
-            let (p, q) = if i == 0 { (0i32, 0i32) } else if i > 0 { (i * 2 - 1, i * 2) } else { (i * 2 + 1, i * 2) }
-            let a = rgb_of(px[(clamp_to(y + p * dy, h) * w + clamp_to(x + p * dx, w)).to_u64()], 0.5 / 255.0)
-            let c = a.plus(rgb_of(px[(clamp_to(y + q * dy, h) * w + clamp_to(x + q * dx, w)).to_u64()], 0.5 / 255.0))
-            sum = sum.plus(V3 { x: c.x * c.x, y: c.y * c.y, z: c.z * c.z }, shares[i.abs().to_u64()] / all)
+    let all_of: f32 = 0.5
+    for i in 1..9i32 { let k = i.to_f32() * 2.0 - 0.5; let v = std.f32.exp(-k * k / 40.0); shares.push(v); all_of += v * 2.0 }
+    let line: Vec<simd<f32, 4>> = Vec.filled(h + GLOW_REACH * 2, all(0.0))
+    let pairs: Vec<simd<f32, 4>> = Vec.filled(line.len(), all(0.0))
+    for col in 0..out.len() / h {
+        let shines: u32 = 0
+        for y in 0..h {
+            let c = px[y * w + top + col]
+            shines |= c
+            line[GLOW_REACH + y] = std.simd.f32x4.from_array([(c & 255).to_f32(), ((c >> 8) & 255).to_f32(), ((c >> 16) & 255).to_f32(), 0.0])
         }
-        out.push(byte_of(sum.x.sqrt()) | byte_of(sum.y.sqrt()) << 8 | byte_of(sum.z.sqrt()) << 16 | 0xff000000)
-    } }
+        // Most of a picture has nothing near it that glows.
+        if shines & 0xffffff == 0 { for y in 0..h { out[col * h + y] = 0xff000000 }; continue }
+        for i in 0..GLOW_REACH { line[i] = line[GLOW_REACH]; line[GLOW_REACH + h + i] = line[GLOW_REACH + h - 1] }
+        // Two pixels at a time, as a chip reads them for the price of one.
+        for i in 0..line.len() - 1 { let c = (line[i] + line[i + 1]) * all(0.5 / 255.0); pairs[i] = c * c }
+        for y in 0..h {
+            let at = GLOW_REACH + y
+            let sum = line[at] * line[at] * all(shares[0] / (all_of * 65025.0))
+            for i in 1..9u64 { sum = sum + (pairs[at + i * 2 - 1] + pairs[at - i * 2]) * all(shares[i] / all_of) }
+            let v = std.simd.f32x4.to_array(sum)
+            out[col * h + y] = byte_of(v[0].sqrt()) | byte_of(v[1].sqrt()) << 8 | byte_of(v[2].sqrt()) << 16 | 0xff000000
+        }
+    }
+}
+
+priv fn blurred(px: [u32], w: u32, h: u32) -> Vec<u32> {
+    let out: Vec<u32> = Vec.filled(px.len(), 0)
+    blur(px, w.to_u64(), h.to_u64(), 0, mut out)
     out
 }
 
-priv fn clamp_to(v: i32, len: i32) -> i32 { std.num.max(0, std.num.min(v, len - 1)) }
-
-/// Lays the glow over a picture. Nothing gets brighter than white, and what was see-through is less so where it shines.
-priv fn add_glow(mut out: [u32], w: u32, h: u32, glow: [u32], gw: u32, gh: u32, strength: f32) {
-    for y in 0..h { for x in 0..w {
+/// Lays the glow over a picture, of which `out` has the rows from `top` on. Nothing gets brighter than white, and what was see-through is less so where it shines.
+fn add_glow(mut out: [u32], w: u32, h: u32, top: u32, glow: [u32], gw: u32, gh: u32, strength: f32) {
+    for y in top..top + out.len().to_u32() / w { for x in 0..w {
         let (c, _) = look_up(glow, gw, gh, (x.to_f32() + 0.5) * gw.to_f32() / w.to_f32(), (y.to_f32() + 0.5) * gh.to_f32() / h.to_f32())
         let k = strength.sqrt()
         let (r, g, b) = (byte_of(c.x * k), byte_of(c.y * k), byte_of(c.z * k))
-        let at = (y * w + x).to_u64()
+        let at = ((y - top) * w + x).to_u64()
         let old = out[at]
         out[at] = over_of(old, r, 0) | over_of(old, g, 8) | over_of(old, b, 16) | over_of(old, std.num.max(r, std.num.max(g, b)), 24)
     } }

@@ -13,6 +13,7 @@ The order inside "Missing" is the order in which typical apps need it.
 | SingleChildScrollView, ListView, ListView.builder | `ui.scroll`, `ui.list` |
 | ListView.builder with rows of any height, `reverse`, ScrollController, infinite_scroll_pagination, scrollable_positioned_list | `ui.feed`, `ui.on_show` |
 | `Scrollable.ensureVisible`, FocusNode's `requestFocus` | `ui.show`, `ui.focus` |
+| Scrollbar | Automatic for a mouse |
 | GestureDetector's `onPanStart` and the like, Listener | `ui.touch` |
 | Draggable, LongPressDraggable, DragTarget | `ui.draggable`, `ui.drop_zone`, `ui.carried` |
 | SliverPersistentHeader, the package sticky_headers | `ui.section_feed` |
@@ -22,7 +23,9 @@ The order inside "Missing" is the order in which typical apps need it.
 | DataTable with `sortColumnIndex` | `ui.sort_heads` above `ui.cells`, with a `flodd.Sorted` |
 | RangeSlider | `ui.range_slider` |
 | `http.MultipartRequest` | `flodd.Upload` |
-| Tooltip | `ui.label`; a browser shows the name of a button to a resting mouse |
+| Tooltip | `ui.tip`; for a button in a browser `ui.label` is enough |
+| MouseRegion | `ui.hoverable` |
+| OverlayPortal, CompositedTransformFollower, MenuAnchor | `ui.float` |
 | Transform, RotatedBox | `ui.turn` with a `Pose`: angle, scale, slant, distance |
 | The packages flutter_scene, model_viewer_plus and three_js | `ui.space` with blocks, balls, models and figures that move from .glb files, shadows, pictures on surfaces, a sky, metal, lamps, a mirror, a glow, dust and sparks; without bumps |
 | The package lottie | `ui.lottie`, from `flodd lottie FILE` |
@@ -42,6 +45,8 @@ The order inside "Missing" is the order in which typical apps need it.
 | LayoutBuilder | `ui.room`; its body gets the width and height it has room for |
 | `textAlign`, `TextAlign.justify`, `maxLines`, `TextOverflow.ellipsis` | `TextStyle.align`, `font.justified()`, `TextStyle.lines` |
 | Text, SelectableText, SelectionArea, TextField | `ui.text`, `ui.selectable`, `ui.selection`, `ui.text_field`, `ui.text_area`; `ui.entry` for the keyboard and passwords |
+| `inputFormatters`, TextInputFormatter | `on` writes the text as it shall look; the caret stays behind what was typed |
+| AutofillGroup, `autofillHints` | `ui.entry` with `.User`, `.Mail`, `.Password`, `.NewPassword`, `.Phone` or `.Code` |
 | Emoji and all scripts | Automatic: the system draws what the font of the app lacks, and each paragraph takes its direction from its first letter |
 | `Directionality`, EdgeInsetsDirectional, AlignmentDirectional | `ui.right_to_left` turns the whole layout, or a part of it. `Insets.l` and `.Start` are always the side where it starts |
 | SearchBar, Autocomplete, TextFormField's `validator` | `ui.search_field`, `ui.suggestions` with `matches`, `ui.checked_field` |
@@ -70,6 +75,7 @@ The order inside "Missing" is the order in which typical apps need it.
 | The package intl's DateFormat and NumberFormat, `DateTime.add` and `difference`, `Uri.encodeComponent` | `Day.written`, `Time.written`, `number_text`, `Day.plus`, `Day.plus_months`, `Day.since`, `url_part` |
 | ThemeData, Semantics | `Theme`, `ui.label`, `ui.meaning` |
 | FutureBuilder, Timer, http, shared_preferences | `Work` |
+| `compute`, `Isolate.run` | `w.compute`, on the web too: a worker of the browser runs it |
 | sqflite, drift, sqlite3 | `w.query` and `w.change` with a `flodd.Database`, see [Databases](guide.md#databases) |
 | The packages share_plus, image_picker, flutter_local_notifications, geolocator, mobile_scanner | `w.share`, `w.share_file`, `w.photo`, `w.notify`, `w.remind`, `w.locate`, `w.locate_exactly`, `w.scan` |
 | Cupertino widgets, CupertinoButton, CupertinoSwitch, CupertinoSlider, CupertinoTabBar, CupertinoNavigationBar, CupertinoAlertDialog, Material 3, `ColorScheme.fromSeed` | `flodd.Kit.apple` and `flodd.Kit.material` have the same calls, such as `look.switch`; `flodd.Kit.material_from` and `flodd.Kit.apple_from` take a colour |
@@ -83,8 +89,10 @@ The order inside "Missing" is the order in which typical apps need it.
 | Deep links, the package app_links | `"links"` in `flodd.json`, with `w.visit` |
 | ColorScheme.fromSeed | `Theme.from(color, ui.is_dark())` |
 | Clipboard, HapticFeedback, Shortcuts and CallbackShortcuts, AppLifecycleListener | `w.copy_text`, `w.buzz`, `w.shortcuts`, `w.when_back` |
-| Platform channels, plugins and their libraries from Maven | `w.call`, with Java in `android/` and JavaScript in `web/`, see "Code in Java and JavaScript" in the guide |
-| pub.dev, `flutter pub add` | Folders in `packages/`, see "Packages" in the guide; there is no place yet that lists them |
+| AndroidView, PlatformViewLink, HtmlElementView | `ui.native_view`, see "Code of your own for a platform" in the guide |
+| Platform channels, plugins and their libraries from Maven | `w.call`, with Java in `android/`, JavaScript in `web/` and Objective-C in `ios/`, see "Code of your own for a platform" in the guide |
+| The packages sensors_plus (`gyroscopeEventStream`, `accelerometerEventStream`) and flutter_compass (`FlutterCompass`) | `sensors.gyroscope` in degrees a second instead of radians, `sensors.accelerometer`, `sensors.compass`, with Flodd's package `sensors` |
+| pub.dev, `flutter pub add` | A line in `package.blood` for a package of Flodd, a folder in `packages/` for any other, see "Packages" in the guide; there is no place yet that lists them |
 | The package flutter_blue_plus | `w.find_bluetooth`, `w.read_bluetooth`, `w.write_bluetooth`, `w.follow_bluetooth`, on Android and in Chrome |
 | The packages firebase_messaging and in_app_purchase | `w.push_on`, `w.hear_pushes`, without Firebase; `w.products`, `w.buy`, `w.purchases`, `w.finish_purchase`, on Android |
 | The packages file_picker, audioplayers, web_socket_channel, wakelock_plus, connectivity_plus | `w.pick_file`, `w.play`, `w.connect` with `w.hear` and `w.say`, `w.stay_awake`, `w.when_online` |

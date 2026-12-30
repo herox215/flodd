@@ -1,0 +1,78 @@
+/// The bar beside what scrolls up and down, for a mouse: it shows how far the page goes and can be pulled. A finger never sees it.
+namespace flodd
+
+/// The bar of what lies under the mouse.
+@derive(Copy)
+struct Scrollbar {
+    /// What it belongs to, 0 for nothing.
+    id: u64 = 0
+    /// Its handle as it was painted last.
+    seen: Rect = Rect { }
+    /// The mouse is on it.
+    on: bool = false
+    /// Where on the handle the mouse holds it.
+    grip: Option<f32> = .None
+}
+
+/// How far from the middle of the bar a mouse still meets it.
+priv const BESIDE: f32 = 8.0
+/// The shortest handle, for a page without an end.
+priv const SHORTEST: f32 = 28.0
+
+/// Opens what scrolls up and down. Its name tells the build that the app needs the bar, see `parts.blood`.
+@inline(never)
+fn needs_scrollbars<Msg>(mut ui: Ui<Msg>, kind: Kind, style: Style) -> Place { open(mut ui, kind, style) }
+
+/// The handle, how far it can go, and how far the page can. Empty without something to scroll.
+priv fn Touching.handle<Msg>(touching: Touching, ui: Ui<Msg>, n: u32) -> (Rect, f32, f32) {
+    if n == NIL { return (Rect { }, 0.0, 0.0) }
+    let i = n.to_u64()
+    let r = ui.tree.nodes[i].drawn.intersect(ui.tree.nodes[i].painted)
+    let room = r.h - 4.0
+    let all = ui.tree.nodes[i].content
+    let most = all - view_length(ui.tree.nodes[i])
+    let h = std.f32.max(SHORTEST, room * (all - most) / all)
+    if most < 1.0 || room < h { return (Rect { }, 0.0, 0.0) }
+    let w: f32 = if touching.bar.on { 8.0 } else { 6.0 }
+    let x = if ui.tree.nodes[i].back { r.x + 6.0 } else { r.x + r.w - 6.0 }
+    (Rect { x: x - w * 0.5, y: r.y + 2.0 + (room - h) * clampf(ui.tree.nodes[i].scroll / most, 0.0, 1.0), w, h }, room - h, most)
+}
+
+/// Shows the bar of what is under the mouse, which is at the node `at`. Answers whether the mouse is on it, where nothing else feels it.
+fn Touching.find_bar<Msg>(mut touching: Touching, mut ui: Ui<Msg>, at: u32, x: f32, y: f32, parts: Parts) -> bool {
+    if touching.bar.grip is .Some(_) { return true }
+    let n = scroller_of(ui, at, false)
+    // In something turned or zoomed it would stand elsewhere.
+    if n != NIL && ui.tree.local(n, x, y, parts) != (x, y) { n = NIL }
+    touching.bar.id = if n == NIL { 0 } else { ui.tree.nodes[n.to_u64()].id }
+    let r = touching.handle(ui, n).0
+    touching.bar.on = !r.is_empty() && (x - r.x - r.w * 0.5).abs() <= BESIDE
+    if touching.handle(ui, n).0 != touching.bar.seen { ui.repaint = true }
+    touching.bar.on
+}
+
+/// The mouse goes down. Beside the handle, that brings its middle there.
+fn Touching.hold_bar<Msg>(mut touching: Touching, mut ui: Ui<Msg>, y: f32) -> bool {
+    if !touching.bar.on { return false }
+    let r = touching.handle(ui, ui.tree.find(touching.bar.id)).0
+    touching.bar.grip = .Some(if y >= r.y && y <= r.y + r.h { y - r.y } else { r.h * 0.5 })
+    touching.pull_bar(mut ui, y)
+}
+
+fn Touching.pull_bar<Msg>(mut touching: Touching, mut ui: Ui<Msg>, y: f32) -> bool {
+    let .Some(grip) = touching.bar.grip else { return false }
+    let n = ui.tree.find(touching.bar.id)
+    let (r, way, most) = touching.handle(ui, n)
+    if way > 0.0 { let _ = touching.scroll_by(mut ui, n, (y - grip - r.y) / way * most) }
+    true
+}
+
+/// Adds the bar to a painted frame.
+fn App.paint_bar<S, Msg>(mut app: App<S, Msg>) {
+    let r = app.touching.handle(app.ui, app.ui.tree.find(app.touching.bar.id)).0
+    if r != app.touching.bar.seen {
+        app.list.damage = app.list.damage.union(app.touching.bar.seen).union(r)
+        app.touching.bar.seen = r
+    }
+    if !r.is_empty() { app.list.fill(r, Color { r: 128, g: 128, b: 128, a: 170 }, r.w * 0.5) }
+}

@@ -1,0 +1,52 @@
+namespace flodd
+
+@derive(Keep) priv enum Task { Primes(u64), Turn(Blob) }
+@derive(Keep) priv enum Found { Primes(Vec<u64>), Turned(Blob) }
+
+priv fn compute(t: Task) -> Found {
+    match t {
+        .Primes(below) => {
+            let out: Vec<u64> = []
+            for n in 2..below { if !std.slice.any(out, { p => n % p == 0 }) { out.push(n) } }
+            .Primes(out)
+        }
+        .Turn(b) => { let out = b.clone(); out.bytes.reverse(); .Turned(out) }
+    }
+}
+
+@derive(Copy, Eq) priv enum Sum { Go, Came }
+@derive(Default) priv struct Slate { said: str = "" }
+
+priv fn sum_on(mut s: Slate, move m: Sum, mut w: Work<Sum>) {
+    match m {
+        .Go => { let _ = w.compute(Task.Primes(12), .Came) }
+        .Came => s.said = match move w.reply() {
+            .Ok(r) => if r.value<Found>() is .Some(.Primes(all)) { "$all" } else { "another type" }
+            .Err(why) => "$why"
+        }
+    }
+}
+
+test "a task goes to the host as bytes, and what comes of it back" {
+    provide { std.sys.Host } {
+        let app = App.new<Slate, Sum>(Slate { }, test_fonts()?, 100.0, 100.0)
+        app.send(.Go, sum_on)
+        let .Some(o) = app.next_order() else { return }
+        assert o.job == .Compute
+        let .Some(body) = run_task(o.body, compute) else { return }
+        assert app.answer(o.id, .Ok(Reply { body }), sum_on)
+        assert app.state.said == "[2, 3, 5, 7, 11]"
+        // A task of another type is refused by the host, and an answer of another type by the app.
+        assert run_task([], compute) is .None
+        app.send(.Go, sum_on)
+        let .Some(o) = app.next_order() else { return }
+        assert app.answer(o.id, .Ok(Reply { body: packed(7u64) }), sum_on) && app.state.said == "another type"
+    }
+}
+
+test "bytes in a task take no more room than they have" {
+    let task = packed(Task.Turn(Blob { bytes: [1, 2, 3] }))
+    assert task.len() < 40
+    let .Some(body) = run_task(task, compute) else { return }
+    assert Reply { body }.value<Found>() is .Some(.Turned(b)) && b.bytes == [3, 2, 1]
+}

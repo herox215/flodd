@@ -2,17 +2,18 @@
 namespace flodd
 
 @derive(Copy, Eq, Show)
-pub enum Entry { Plain, Address, Mail, Number, Phone, Password, Shown, User, NewPassword, Search }
+pub enum Entry { Plain, Address, Mail, Number, Phone, Password, Shown, User, NewPassword, Search, Code }
 
 /// Says what the next field is for. A password has one line. It is drawn as dots, cannot be copied,
 /// and a screen reader does not hear it. `.Shown` is a password that the person wants to read: a text
 /// like any other, but the keyboard neither learns nor corrects it. Keep a password in a [[Secret]].
 ///
-/// A browser fills in a saved login by itself where `.User` (or `.Mail`) comes before `.Password`. `.NewPassword` is for
+/// A browser and a phone fill in a saved login where `.User` (or `.Mail`) comes before `.Password`. `.NewPassword` is for
 /// choosing one, where it offers a strong password instead. `.Search` is for words to find: the keyboard corrects nothing.
+/// `.Code` is for the digits that a service sent: the phone offers them as soon as the message is there.
 pub fn Ui.entry<Msg>(mut ui: Ui<Msg>, e: Entry) {
     // A field has no other use for this number, and a reader gets it with the rest.
-    ui.next_meaning.value = match e { .Plain => 0.0, .Address => 1.0, .Mail => 2.0, .Number => 3.0, .Phone => 4.0, .Password => PASSWORD, .Shown => 6.0, .User => 7.0, .NewPassword => NEW, .Search => SEARCH }
+    ui.next_meaning.value = match e { .Plain => 0.0, .Address => 1.0, .Mail => 2.0, .Number => 3.0, .Phone => 4.0, .Password => PASSWORD, .Shown => 6.0, .User => 7.0, .NewPassword => NEW, .Search => SEARCH, .Code => 10.0 }
     ui.told = true
 }
 

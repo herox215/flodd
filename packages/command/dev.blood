@@ -31,6 +31,7 @@ fn dev(o: Options) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.s
     if !way.is_empty() { words.push(way) }
     if (o.given.get_cloned("check") ?? "on") == "off" { words.push("--no-check") }
     if o.given.get_cloned("port") is .Some(port) { words.push("--port"); words.push(port) }
+    if o.given.get_cloned("mock") is .Some(mock) { words.push("--mock"); words.push(mock) }
     if o.given.get_cloned("device") is .Some(device) { words.push("--device"); words.push(device) }
     if is_person() { if where == "web" { words.push("--open") }; say("Every change that you save shows at once. Ctrl-C ends it.")? }
     let folder = stage(p, dir, false)?

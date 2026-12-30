@@ -222,6 +222,15 @@ priv fn guide_calls() -> Result needs { std.sys.Fs } fails { std.sys.IoError } {
     out
 }
 
+/// Files that a tool writes, but that are not as it would write them now.
+priv fn written() -> Result needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    try {
+        let lines = command.tools.strays()?.map { one => "${one.0}: its exports are not those of ${command.tools.HELLO} | fix: `flodd tool embeds`" }
+        lines.append_move(command.tools.old_numbers()?.map { one => "${one.0}: its numbers are not those of ${command.tools.NUMBERS} | fix: `flodd tool orders`" })
+        Result { lines }
+    } catch { command.Refused { why, .. } => fail problem(why), _ => ? }
+}
+
 /// One job, in its own process. `parts` gets its app and then all that were named, the others only these.
 fn job(name: str, apps: Vec<str>) -> Result needs { Agent } fails { std.sys.IoError } {
     let given = [name.clone()].to_vec()
@@ -231,6 +240,7 @@ fn job(name: str, apps: Vec<str>) -> Result needs { Agent } fails { std.sys.IoEr
             "lint" => { given.append_cloned(apps); compiled(given, root_of(apps))? }
             "test" => { given.append_cloned(tested(apps)?); compiled(given, root_of(apps))? }
             "guide" => guide_calls()?
+            "written" => written()?
             "explore" => exploring(apps[0])?
             _ => parts(apps[0], root_of(apps.slice(1, apps.len())))?
         }
@@ -251,7 +261,7 @@ priv fn report(tide: command.progress.Tide, text: str, apps: Vec<str>, source: s
 priv fn jobs_for(args: Vec<str>, apps: Vec<str>, weighs: bool) -> Vec<Vec<str>> {
     let jobs: Vec<Vec<str>> = []
     for name in ["compile", "lint", "test"] { let all = [name.clone()].to_vec(); all.append_cloned(args); jobs.push(all) }
-    if args.is_empty() { jobs.push(["guide"]) }
+    if args.is_empty() { jobs.push(["guide"]); jobs.push(["written"]) }
     for app in apps { jobs.push(["explore", app.clone()]); if !weighs { let all = ["parts", app.clone()].to_vec(); all.append_cloned(args); jobs.push(all) } }
     jobs
 }

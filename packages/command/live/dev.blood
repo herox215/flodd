@@ -54,7 +54,7 @@ linear struct Dev {
     watch: Watch
 }
 
-struct Wishes { app: str = "tasks", kind: str = "web", port: u64 = 0, device: str = "", source: str = "", open: bool = false, checks: bool = true }
+struct Wishes { app: str = "tasks", kind: str = "web", port: u64 = 0, device: str = "", source: str = "", open: bool = false, checks: bool = true, mock: str = "" }
 
 fn wishes(args: Vec<str>) -> Wishes fails { command.Refused } {
     let w = Wishes { }
@@ -68,10 +68,10 @@ fn wishes(args: Vec<str>) -> Wishes fails { command.Refused } {
             "--terminal" => w.kind = "terminal"
             "--open" => w.open = true
             "--no-check" => w.checks = false
-            "--port" | "--device" | "--source" => {
+            "--port" | "--device" | "--source" | "--mock" => {
                 let value = args.get_cloned(i) ?? fail command.Refused { why: "$arg needs a value", usage: true }
                 i += 1
-                match arg { "--port" => w.port = port_of(value)?, "--device" => w.device = value, _ => w.source = value }
+                match arg { "--port" => w.port = port_of(value)?, "--device" => w.device = value, "--mock" => w.mock = value, _ => w.source = value }
             }
             _ => { if arg.starts_with("-") { fail command.Refused { why: "dev has no option $arg", usage: true } }; w.app = arg }
         }
@@ -82,14 +82,15 @@ fn wishes(args: Vec<str>) -> Wishes fails { command.Refused } {
 fn dev(args: Vec<str>) -> u8 needs { Outside } fails { command.Refused, std.sys.IoError } {
     let w = wishes(args)?
     let out = folder_for(w.app, w.kind)
-    let files = Files { app: w.app.clone(), source: if w.source.is_empty() { "" } else { std.sys.Fs.resolve(w.source)? } }
-    let session = Session { app: w.app.clone(), kind: w.kind.clone(), pid: std.sys.Process.pid().to_u64(), source: files.source.clone() }
+    let files = Files { app: w.app.clone(), source: if w.source.is_empty() { "" } else { std.sys.Fs.resolve(w.source)? }, mock: w.mock.clone() }
+    let session = Session { app: w.app.clone(), kind: w.kind.clone(), pid: std.sys.Process.pid().to_u64(), source: files.source.clone(), mock: w.mock.clone() }
     if w.kind == "android" {
         let phone = choose(if w.device.is_empty() { command.tools.var("ANDROID_SERIAL") } else { w.device })?
         command.say("on ${if phone.name.is_empty() { phone.serial } else { phone.name }}")?
         session.serial = phone.serial.clone()
         session.package = package_of(w.app)?
     }
+    if !w.mock.is_empty() { command.say("requests get their answers from mocks/${w.mock}.mock")? }
     let page: Vec<Page> = []
     if w.kind == "web" {
         let p = Page { http: listen(w.port)?, folder: out.clone() }
@@ -167,6 +168,7 @@ priv fn command_of(words: Vec<str>, env: Vec<str>) -> std.sys.Command {
 priv fn Dev.build(mut d: Dev, send: bool) -> str needs { Outside } fails { Ended, std.sys.IoError } {
     let words = [std.sys.Process.self_path()?, "tool", "make", d.files.app.clone(), d.session.kind.clone(), if d.files.source.is_empty() { "-" } else { d.files.source.clone() }].to_vec()
     if send { words.push("send") }
+    if !d.files.mock.is_empty() { words.push("mock=${d.files.mock}") }
     let env: Vec<str> = if d.session.serial.is_empty() { [] } else { ["ANDROID_SERIAL=${d.session.serial}", "ANDROID_NDK_HOME=${d.ndk}"] }
     let said = d.runs(words, env, false)?
     if !said.ok {

@@ -1,0 +1,47 @@
+/// What the package makes of the texts that the code of the platforms sends.
+namespace sensors
+
+priv fn said(text: str) -> flodd.Reply { flodd.Reply { body: std.bytes.of_str(text) } }
+
+test "a reading has three axes in thousandths" {
+    assert axes(said("-120 0 9807")) == Axes { x: -0.12, y: 0.0, z: 9.807 }
+    assert heading(said("271500\n")) == 271.5
+}
+
+test "a reading that is cut off or broken is no trap" {
+    assert axes(said("")) == Axes { }
+    assert axes(said("1000 x")) == Axes { x: 1.0 }
+    assert axes(said("1 2 3 4 5")) == Axes { x: 0.001, y: 0.002, z: 0.003 }
+}
+
+@derive(Copy, Eq) priv enum Msg { Turn, Turned, Hold, Point, Stop }
+@derive(Copy, Eq) priv struct Phone { follows: u32 = 0, last: Axes = Axes { } }
+
+priv fn on(mut s: Phone, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Turn => s.follows = gyroscope(mut w, 20, .Turned)
+        .Hold => { let _ = accelerometer(mut w, 20, .Turned) }
+        .Point => { let _ = compass(mut w, 100, .Turned) }
+        .Turned => match move w.called(s.follows, .Turned) { .More(r) | .Last(r) => s.last = axes(r), .Failed(_) => s.follows = 0 }
+        .Stop => w.cancel(s.follows)
+    }
+}
+
+test "readings come until the app cancels, and each sensor hears how often" {
+    provide { std.sys.Host } {
+        let app = flodd.App.new<Phone, Msg>(Phone { }, flodd.Fonts.unpack(std.sys.Fs.read("assets/WorkSans.fonts")?)?, 100.0, 100.0)
+        app.send(.Turn, on)
+        let .Some(turn) = app.next_order() else { assert false; return }
+        assert turn.name == "Sensors.gyroscope" && turn.body == std.bytes.of_str("20")
+        for said in ["1000 0 0", "2000 0 0"] { assert app.answer(turn.id, .Ok(flodd.Reply { status: 100, body: std.bytes.of_str(said) }), on) }
+        assert app.state.last.x == 2.0
+        app.send(.Stop, on)
+        assert !app.answer(turn.id, .Ok(flodd.Reply { status: 100, body: std.bytes.of_str("3000 0 0") }), on)
+        let _ = app.next_order()
+        for (m, name, every) in [(Msg.Hold, "Sensors.accelerometer", "20"), (.Point, "Sensors.compass", "100")] {
+            app.send(m, on)
+            let .Some(o) = app.next_order() else { assert false; return }
+            assert o.name == name && o.body == std.bytes.of_str(every)
+        }
+    }
+}

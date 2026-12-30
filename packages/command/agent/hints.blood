@@ -18,6 +18,7 @@ priv fn Unknown.of(u: Unknown, what: str, better: Vec<str>) -> Unknown { Unknown
 priv fn known() -> Known needs { std.sys.Fs } fails { std.sys.IoError } {
     let k = Known { }
     for e in documented()? {
+        if e.home != "flodd" { continue }
         if e.kind == "fn" { k.calls.insert(e.name.clone(), e.call()); continue }
         let open = e.source.find("{") ?? e.source.len()
         let inside: Vec<str> = []

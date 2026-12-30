@@ -1,7 +1,7 @@
 /// Fields for every kind of text, and a form that says what is wrong.
 namespace showcase
 
-@derive(Eq, flodd.Keep) enum FieldMsg { Name(str), Mail(str), Password(str), Peek, Check, Land(str), Take(u64), Note(str), Number(str), Jump }
+@derive(Eq, flodd.Keep) enum FieldMsg { Name(str), Mail(str), Password(str), Peek, Check, Land(str), Take(u64), Note(str), Number(str), Card(str), Code(str), Jump }
 
 @derive(flodd.Keep)
 struct Fields {
@@ -13,10 +13,25 @@ struct Fields {
     land: str = ""
     note: str = "Hold a finger on a word to select it.\nThis field grows with its text."
     number: str = ""
+    card: str = ""
+    code: str = ""
     jump: u32 = 0
 }
 
 priv const LANDS: [str; 12] = ["Austria", "Belgium", "Denmark", "Finland", "France", "Germany", "Iceland", "Ireland", "Netherlands", "Poland", "Portugal", "Switzerland"]
+
+/// The first 16 digits in groups of four.
+priv fn grouped(text: str) -> str {
+    let out = ""
+    let count: u64 = 0
+    for c in text.chars() {
+        if c < '0' || c > '9' || count == 16 { continue }
+        if count > 0 && count % 4 == 0 { out.push(" ") }
+        out.push_char(c)
+        count += 1
+    }
+    out
+}
 
 fn Fields.on(mut f: Fields, move m: FieldMsg) {
     match move m {
@@ -29,6 +44,8 @@ fn Fields.on(mut f: Fields, move m: FieldMsg) {
         .Take(i) => { let found = flodd.matches(LANDS, f.land, 4); f.land = found[i].clone() }
         .Note(t) => f.note = t
         .Number(t) => f.number = t
+        .Card(t) => f.card = grouped(t)
+        .Code(t) => f.code = t
         .Jump => f.jump += 1
     }
 }
@@ -53,9 +70,13 @@ fn fields(f: Fields, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             }
             ui.row(flodd.Style { }) { mut ui => ui.button("Check", th, .Fields(.Check)) }
         }
-        part("Number", "Opens the keyboard for numbers.", th, mut ui) { mut ui =>
+        part("Numbers", "Each opens its keyboard. The card number groups its digits while you type, and the phone offers a code from a message.", th, mut ui) { mut ui =>
             ui.entry(.Number)
             ui.text_field(f.number, "Amount", th) { t => Msg.Fields(.Number(t.clone())) }
+            ui.entry(.Number)
+            ui.text_field(f.card, "Card number", th) { t => Msg.Fields(.Card(t.clone())) }
+            ui.entry(.Code)
+            ui.text_field(f.code, "Code from the message", th) { t => Msg.Fields(.Code(t.clone())) }
         }
         part("Search with suggestions", "Type \"land\".", th, mut ui) { mut ui =>
             ui.search_field(f.land, "Country", "Clear search", th) { t => Msg.Fields(.Land(t.clone())) }

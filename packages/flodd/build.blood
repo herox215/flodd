@@ -17,6 +17,9 @@ pub struct Ui<Msg> {
     priv auto: u64 = 0
     priv next_key: Option<u64> = .None
     priv epoch: u32 = 0
+    /// The next frame has to build, or only to paint.
+    priv stale: bool = true
+    priv repaint: bool = true
     priv now: f64 = 0.0
     priv animating: bool = false
     /// The nodes with a clock that sleeps, because they are out of sight.
@@ -45,6 +48,8 @@ pub struct Ui<Msg> {
     /// Laid over what can be tapped while the mouse is on it. It counts for all that is built after it is set, so an app
     /// sets it once, or around one widget. This grey shows on light and on dark; `CLEAR` shows nothing.
     hover: Color = Color { r: 128, g: 128, b: 128, a: 28 }
+    /// The nodes under the mouse that want to know, see `float.blood`.
+    priv over: Vec<u64> = []
     /// The text that has the focus, 0 for none, and what is selected in it.
     priv focus: u64 = 0
     priv sel: Selection = Selection { }
@@ -52,8 +57,8 @@ pub struct Ui<Msg> {
     priv wide: bool = false
     /// New text of the focused field that the app has not heard of yet.
     priv typed: Option<str> = .None
-    /// What the field held when the keyboard last changed its preview.
-    priv previewed: str = ""
+    /// What the focused field held after its last edit, or what the app made of that. Empty before the first one.
+    priv edited: str = ""
     /// A slider being dragged, its new value and where in the window the finger is, if it is one.
     priv drag: Option<(u64, f32, Option<f32>)> = .None
     /// What a finger did to a node that wants to know.
@@ -145,7 +150,7 @@ pub fn Ui.stack<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
 /// `grow` are as high as their content there.
 @inline
 pub fn Ui.scroll<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
-    let place = open(mut ui, .Scroll, style)
+    let place = needs_scrollbars(mut ui, .Scroll, style)
     body(mut ui)
     close(mut ui, place)
 }
@@ -191,7 +196,7 @@ pub fn Ui.memo<Msg>(mut ui: Ui<Msg>, rev: u64, style: Style, body: (mut Ui<Msg>)
 @inline
 pub fn Ui.list<Msg>(mut ui: Ui<Msg>, rows: u64, height: f32, style: Style, body: (mut Ui<Msg>, u64) -> ()) {
     let row_h = row_cells(height)
-    let place = open(mut ui, .List, style)
+    let place = needs_scrollbars(mut ui, .List, style)
     let i = place.node.to_u64()
     if ui.tree.nodes[i].rows != rows || ui.tree.nodes[i].row_h != row_h {
         ui.tree.nodes[i].rows = rows
@@ -285,8 +290,12 @@ priv fn typed_text<Msg>(mut ui: Ui<Msg>, n: u32, value: str, hint: str, font: Te
         ui.typed = .None
         return
     }
-    // A preview ends when the app made something else of it.
-    if ui.sel.composing() && ui.previewed != value { ui.sel = Selection { from: 0, to: 0, ..ui.sel } }
+    // The app made something else of it, which also ends a preview.
+    if !ui.edited.is_empty() && ui.edited != value {
+        ui.sel = Selection { anchor: carried(ui.edited, value, ui.sel.anchor), caret: carried(ui.edited, value, ui.sel.caret) }
+        ui.edited = value.clone()
+        ui.tree.nodes[i].repaint = true
+    }
     ui.fit_selection(n)
 }
 

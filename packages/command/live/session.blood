@@ -23,6 +23,8 @@ pub struct Session {
     /// Of the phone and the app on it.
     serial: str = ""
     package: str = ""
+    /// The name of the prepared answers that the app has.
+    mock: str = ""
 }
 
 fn folder_for(app: str, kind: str) -> str { "$OUT/$app-$kind" }
@@ -32,7 +34,7 @@ fn Session.folder(s: Session) -> str { folder_for(s.app, s.kind) }
 fn Session.write(s: Session) needs { std.sys.Fs } fails { std.sys.IoError } {
     let v = std.json.object()
     for (name, value) in [("app", s.app.clone()), ("kind", s.kind.clone()), ("source", s.source.clone()), ("digest", s.digest.clone()), ("trouble", s.trouble.clone()),
-        ("address", s.address.clone()), ("serial", s.serial.clone()), ("package", s.package.clone())] { v.push(name, command.tools.text_value(value)) }
+        ("address", s.address.clone()), ("serial", s.serial.clone()), ("package", s.package.clone()), ("mock", s.mock.clone())] { v.push(name, command.tools.text_value(value)) }
     v.push("pid", command.tools.text_value("${s.pid}"))
     v.push("stopped", command.tools.text_value("${s.stopped}"))
     put(s.folder(), "session.json", std.bytes.of_str(command.tools.written(v.finish())))?
@@ -68,7 +70,7 @@ fn session_in(folder: str) -> Option<Session> needs { std.sys.Fs, std.sys.Proces
     if there is .None { return .None }
     .Some(Session {
         app: command.tools.text_in(v, "app"), kind: command.tools.text_in(v, "kind"), pid, source: command.tools.text_in(v, "source"), digest: command.tools.text_in(v, "digest"), trouble: command.tools.text_in(v, "trouble"),
-        stopped: command.tools.text_in(v, "stopped").parse_u64() ?? 0, address: command.tools.text_in(v, "address"), serial: command.tools.text_in(v, "serial"), package: command.tools.text_in(v, "package"),
+        stopped: command.tools.text_in(v, "stopped").parse_u64() ?? 0, address: command.tools.text_in(v, "address"), serial: command.tools.text_in(v, "serial"), package: command.tools.text_in(v, "package"), mock: command.tools.text_in(v, "mock"),
     })
 }
 

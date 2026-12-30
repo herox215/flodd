@@ -9,7 +9,7 @@ pub fn Ui.page<Msg>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: The
     let bar = back is .Some(_)
     let all = open(mut ui, .Column, Style { w: .Fill, h: .Fill, pad: Insets { t: if bar { 0.0 } else { safe.t } }, bg: th.page })
     if bar { ui.app_bar(title, move back, th) { mut _ui => } }
-    let scroll = open(mut ui, .Scroll, Style { w: .Fill, grow: 1.0, cross: .Center, pad: Insets { l: 20.0 + safe.l, t: if bar { 8.0 } else { 20.0 }, r: 20.0 + safe.r, b: 24.0 + safe.b } })
+    let scroll = needs_scrollbars(mut ui, .Scroll, Style { w: .Fill, grow: 1.0, cross: .Center, pad: Insets { l: 20.0 + safe.l, t: if bar { 8.0 } else { 20.0 }, r: 20.0 + safe.r, b: 24.0 + safe.b } })
     ui.at_most(720.0) { mut ui =>
         ui.column(Style { w: .Fill, gap: 16.0 }) { mut ui =>
             if !bar && !title.is_empty() { ui.heading(title, th.title()) }

@@ -14,6 +14,9 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
     match move m { .Start => { }, .Add => { s.on = !s.on; let _ = ORDER }, .At(i) => s.count = i, .Part(v) => s.on = v > 0.5, .Text(t) => s.text = t }
 }
 
+// For `w.compute`.
+fn compute(n: u64) -> u64 { n + 1 }
+
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
     let th = flodd.Theme.light()
     ui.column(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: flodd.Insets.all(24.0), bg: th.page }) { mut ui =>

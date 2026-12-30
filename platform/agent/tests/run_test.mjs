@@ -26,6 +26,8 @@ describe("flodd", { concurrency: Math.max(2, Math.floor(os.availableParallelism(
   it("a step that fails shows the screen and says why", () =>
     fails("hello", ["tap Add one", "tap Nothing"], 'text "Count: 1"', 'step 2 `tap Nothing`: nothing on the screen is named "Nothing"'))
 
+  it("a long calculation is done at once", () => run("primes", "tap Count", "expect 1270607 prime numbers"))
+
   it("find scrolls a long list", async () =>
     assert.match(await run("tasks", "tap Rows", "find Row 300", "tap Row 300", "expect Row 300"), /choice "Row 300, \d+" on/))
 
@@ -57,7 +59,7 @@ describe("flodd", { concurrency: Math.max(2, Math.floor(os.availableParallelism(
   it("an answer in pieces can come from a file", () => inFolder(async place => {
     const said = path.join(place, "said.txt")
     fs.writeFileSync(said, 'data: "It is "\n\ndata: "**good**"\n\n')
-    await run("chat", "--reply", `/chat=${said}`, "tap #question", "type Hi", "tap Send", "expect It is good")
+    await run("chat", `reply POST /chat ${said}`, "tap #question", "type Hi", "tap Send", "expect It is good")
     await run("chat", "tap #question", "type Hi", "tap Send", "expect The connection is gone")
   }))
 
@@ -95,11 +97,40 @@ describe("flodd", { concurrency: Math.max(2, Math.floor(os.availableParallelism(
     assert(!fs.existsSync(folder), "examples/tasks/tests is in the way")
     try {
       fs.writeFileSync(body, "Hello from a file")
-      await run("tasks", "--reply", `http=${body}`, "--save", "net", "tap Network", "tap Fetch", "expect Hello from a file")
-      assert(fs.readFileSync(path.join(folder, "net.steps"), "utf8").startsWith(`reply http=../${path.basename(place)}/body\n`))
+      await run("tasks", "--save", "net", `reply * ${body}`, "tap Network", "tap Fetch", "expect Hello from a file")
+      assert(fs.readFileSync(path.join(folder, "net.steps"), "utf8").startsWith(`reply * ../${path.basename(place)}/body\n`))
       await check(["test", "tasks"])
     } finally { fs.rmSync(folder, { recursive: true, force: true }) }
   }, path.join(ROOT, "examples/tasks")))
+
+  it("prepared answers stand in for a server", () => trial("shop", "stocked", async app => {
+    has(await run("stocked", "mock shop", "tap Battery", "expect Battery 80", "tap Sign in", "expect Milk", "gone Eggs", "tap New item", "type Eggs", "tap Add", "expect Eggs", "tap Load", "expect Eggs"),
+      "> Battery.level: 200, as prepared", "> POST https://shop.example/api/items: 201, as prepared")
+    // What comes later counts first, and lines that stand together take turns.
+    await run("stocked", "mock shop", 'reply /login 401 {"why": "wrong"}', 'reply /login "x"', "tap Sign in", 'expect Refused with 401: {"why": "wrong"}', "unsent GET /items", "tap Sign in", "expect Milk",
+      "reply * offline", "tap Load", "expect Trouble.Offline", "reply /items timeout", "tap Load", "expect Trouble.Timeout", "restart", "sent GET /items")
+    await run("stocked", 'reply /login "x"', "reply /items after 40000", "tap Sign in", "expect Load", "wait 60000", "expect Trouble.Timeout")
+    fs.writeFileSync(path.join(app, "mocks/whole.http"), "HTTP/1.1 418 I'm a teapot\r\nX-Tea: green\r\n\r\nShort\r\n\r\nand stout")
+    await run("stocked", `reply /login ${path.join(app, "mocks/whole.http")}`, "tap Sign in", "expect Refused with 418: Short", "expect and stout")
+    for (const [step, why] of [["reply", "write it as"], ["reply /items=a.txt", "is no address"], ["reply /items [1", "not valid JSON"], ["reply /items a.txt", "a.txt: No such file"], ["reply /items offline a.txt", "there is no"],
+      ["reply /items after soon", "needs milliseconds"], ["mock none", "there is no mocks/none.mock, only: shop"], ["sent", "say which request"]]) await fails("stocked", [step], `step 1 \`${step}\`: `, why)
+  }))
+
+  it("a test says what was not sent and what nobody prepared", () => trial("shop", "asked", async app => {
+    const test = (name, ...lines) => { fs.mkdirSync(path.join(app, "tests"), { recursive: true }); fs.writeFileSync(path.join(app, "tests", `${name}.steps`), `${lines.join("\n")}\n`) }
+    test("a_fine", "# With the lines of the file but for one.", "mock shop", "tap Name", "type Ada", "tap Sign in", 'sent POST /login {"name": "Ada"}', "sent POST /login Ada", "unsent POST /items", "expect Bread")
+    test("b_body", "mock shop", "tap Sign in", 'sent POST /login {"name": "Ada"}')
+    test("c_never", "mock shop", "tap Sign in", "unsent /items")
+    test("d_lacks", 'reply POST /login "ok"', "tap Sign in", "expect Milk")
+    test("e_late", "tap Sign in", "expect Offline", "reply /login 500", "tap Sign in", "expect Refused with 500")
+    has(await check(["test", "asked"], 1, "a_fine.steps", "e_late.steps", "3 of 5 failed"),
+      'b_body.steps:3: `sent POST /login {"name": "Ada"}`: the app did not send it, but POST https://shop.example/api/login with {"name": "", "from": "app"}, GET https://shop.example/api/items',
+      "c_never.steps:3: `unsent /items`: the app sent GET https://shop.example/api/items",
+      "d_lacks.steps:2: `tap Sign in`: the app asked GET https://shop.example/api/items, and nothing is prepared for that. A line such as `reply GET /api/items FILE` answers it")
+    fs.rmSync(path.join(app, "tests"), { recursive: true })
+    await run("asked", "--save", "kept", "mock shop", `reply GET /items ${path.join(app, "mocks/more.txt")}`, "tap Sign in", "expect Eggs")
+    assert.equal(fs.readFileSync(path.join(app, "tests/kept.steps"), "utf8"), "mock shop\nreply GET /items ../mocks/more.txt\ntap Sign in\nexpect Eggs\n")
+  }))
 
   it("api finds blocks, types and nothing", async () => {
     await check(["api"], 0, "ui.button(label: str, th: Theme, msg: Msg)  // A filled button.")

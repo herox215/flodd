@@ -9,7 +9,7 @@ enum Route { Home, Controls, Fields, Words, Lists, Rows, Popups, Layout, Motion,
 enum Msg {
     Start, Went, Open(Route), Back, Web(str), Nothing, Looked
     Controls(ControlMsg), Fields(FieldMsg), Lists(ListMsg), Rows(RowMsg), Popups(PopupMsg), Layout(LayoutMsg), Motion(MotionMsg)
-    Touch(TouchMsg), Report(ReportMsg), Assistant(AssistantMsg), Map(MapMsg), Cinema(CinemaMsg), Phone(PhoneMsg), Safe(SafeMsg), Far(FarMsg), Net(NetMsg)
+    Touch(TouchMsg), Report(ReportMsg), Assistant(AssistantMsg), Map(MapMsg), Cinema(CinemaMsg), Phone(PhoneMsg), Safe(SafeMsg), Far(FarMsg), Net(NetMsg), Account(AccountMsg)
     Notes(NoteMsg), Look(LookMsg)
 }
 
@@ -35,6 +35,7 @@ struct State {
     safe: Safe = Safe { }
     far: Far = Far { }
     net: Net = Net { }
+    account: Account = Account { }
     notes: Notes = Notes { }
 }
 
@@ -83,6 +84,7 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
         .Safe(c) => on_safe(mut s, c, mut w)
         .Far(c) => on_far(mut s, c, mut w)
         .Net(c) => on_net(mut s, c, mut w)
+        .Account(c) => on_account(mut s, move c, mut w)
         .Notes(c) => s.notes.on(move c, mut w)
         .Look(c) => s.look.on(c, mut w)
     }

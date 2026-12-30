@@ -1,14 +1,16 @@
-/// `flodd tool`: what the build scripts in `platform`, `tools` and `examples/tasks/web` call. Nobody else needs it, so `flodd help`
+/// `flodd tool`: what the build scripts in `platform` and `tools` call. Nobody else needs it, so `flodd help`
 /// does not name it. Each tool explains itself where it is written, and works in the folder of the workspace.
 namespace command
 
 priv const TOOLS: str = """
 flodd tool NAME ..., in the folder of the workspace:
   overlay APP FOLDER FILE...    a copy of the workspace with more files in the app
-  about APP MANIFEST|links|letters|launch   what flodd.json says of an app
+  about APP MANIFEST|links|letters|launch|packages   what flodd.json and package.blood say of an app
   pictures FOLDER               makes the pictures in it smaller for Android, without changing a pixel
   parts APP [TARGET]            checks the PARTS of an app, and prints what its host needs
   fill APP                      gives an app just the parts that it shows
+  embeds                        gives all examples the exports of `hello`
+  orders                        tells the hosts the numbers of embed_work.blood
   letters APP                   the file with the fonts of an app
   piece FILE.fonts              how large the letters of each face are
   font REGULAR.ttf BOLD.ttf OUT.fonts [CHARACTERS [NOTICE]]
@@ -17,8 +19,8 @@ flodd tool NAME ..., in the folder of the workspace:
   terminal APP FOLDER           the workspace of a terminal build
   page APP MODULE.wasm PAGE.html|FOLDER/ [PAGES.json]
   calls APP                     the functions of the core that its page calls
-  dev [APP] [--port N|--android|--window|--terminal]    shows an app and every change of it
-  make APP KIND SOURCE [send]   its next version, for `dev`
+  dev [APP] [--port N|--android|--window|--terminal] [--mock NAME]   shows an app and every change of it
+  make APP KIND SOURCE [send] [mock=NAME]   its next version, for `dev`
   order MODULE.wasm             puts functions that are alike next to each other, for a smaller download
   link|wasm platform/small ...  stands in for clang or wasm-ld in a small build
   costs [NAME...]               what each block adds to the size of an app
@@ -33,12 +35,15 @@ fn tool(args: Vec<str>) -> u8 needs { command.live.Outside } fails { Refused, st
     match (name, given.len()) {
         ("overlay", n) if n > 2 => command.tools.overlay(given[0], given[1], given.slice(2, n))?
         ("about", 2) if given[1] == "links" => print(std.text.join((command.tools.about(given[0])? ?? command.tools.About { }).links, " "))?
+        ("about", 2) if given[1] == "packages" => print(std.text.join(command.tools.packages_of(given[0])?, " "))?
         ("about", 2) if given[1] == "launch" => print(command.tools.launch(given[0])?)?
         ("about", 2) if given[1] == "letters" => print(std.text.join((command.tools.about(given[0])? ?? command.tools.About { }).letters, ","))?
         ("about", 2) => { let id = command.tools.fill_manifest(given[0], given[1])?; if !id.is_empty() { print(id)? } }
         ("parts", 1 | 2) => print(std.text.join(command.tools.check_parts(given[0], given.get_cloned(1) ?? "")?, " "))?
         ("pictures", 1) => command.tools.pack_pictures(given[0])?
         ("fill", 1) => command.tools.fill(given[0])?
+        ("embeds", 0) => for path in command.tools.write_all(command.tools.strays()?)? { print(path)? }
+        ("orders", 0) => for path in command.tools.write_all(command.tools.old_numbers()?)? { print(path)? }
         ("letters", 1) => print(command.fonts.fonts_of(given[0])?)?
         ("piece", 1) => {
             let (fonts, _) = command.fonts.from_file(std.sys.Fs.read(given[0])?)?
@@ -54,8 +59,7 @@ fn tool(args: Vec<str>) -> u8 needs { command.live.Outside } fails { Refused, st
         ("page", 3) => put(given[2], std.bytes.of_str(command.tools.page(given[0], given[1], var("DEV").is_empty())?))?
         ("calls", 1) => print(std.text.join(command.tools.calls(given[0])?, " "))?
         ("dev", _) => return command.live.dev(given)?
-        ("make", 3) => command.live.make(given[0], given[1], given[2], false)?
-        ("make", 4) => command.live.make(given[0], given[1], given[2], true)?
+        ("make", n) if n > 2 => command.live.make(given[0], given[1], given[2], given.slice(3, n))?
         ("link", n) if n > 1 => return command.small.link(given[0], given.slice(1, n))?
         ("wasm", n) if n > 1 => return command.small.wasm(given[0], given.slice(1, n))?
         ("costs", _) => command.tools.costs(given)?

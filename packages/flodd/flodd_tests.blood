@@ -139,7 +139,7 @@ test "lead adds its space to every line and can change" {
         let _ = app.frame(0.0, airy, demo_on)
         assert app.ui.tree.nodes[0].content == row * 2.0
         app.state.on = true
-        app.stale = true
+        app.ui.stale = true
         let _ = app.frame(10.0, airy, demo_on)
         assert app.ui.tree.nodes[0].content == (row + 9.0) * 2.0
     }

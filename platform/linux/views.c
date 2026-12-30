@@ -5,7 +5,7 @@
 #include <libsoup/soup.h>
 #include <string.h>
 
-enum { PAGE = 1, CONTROLS = 2, PLAYS = 4, LOOPS = 8, MUTED = 16, COVERED = 32, PICTURE = 64 };
+enum { PAGE = 1, CONTROLS = 2, PLAYS = 4, LOOPS = 8, MUTED = 16, COVERED = 32, PICTURE = 64, OWN = 128 };
 
 // `cut` shows the part of `inside` that is in sight.
 typedef struct { char *url; GtkWidget *cut, *inside; GtkMediaStream *film; bool controls, plays, kept; } View;
@@ -110,13 +110,13 @@ void views_order(const uint8_t *body, size_t len) {
     gpointer raw;
     g_hash_table_iter_init(&all, views);
     while (g_hash_table_iter_next(&all, NULL, &raw)) ((View *)raw)->kept = false;
-    char *text = g_strndup((const char *)body, len), **lines = g_strsplit(text, "\n", -1);
+    char *text = g_strndup((const char *)body, len), **lines = g_strsplit(text, "\x1e", -1);
     for (char **line = lines; *line; line++) {
-        char **part = g_strsplit(*line, "\t", 3);
+        char **part = g_strsplit(*line, "\x1f", 3);
         char id[24];
         unsigned flags;
         int x, y, w, h, left, top, right, bottom;
-        if (g_strv_length(part) == 3 && sscanf(part[0], "%23s %u %d %d %d %d %d %d %d %d", id, &flags, &x, &y, &w, &h, &left, &top, &right, &bottom) == 10) {
+        if (g_strv_length(part) == 3 && sscanf(part[0], "%23s %u %d %d %d %d %d %d %d %d", id, &flags, &x, &y, &w, &h, &left, &top, &right, &bottom) == 10 && !(flags & OWN)) { // only Android and browsers have code of an app
             View *v = g_hash_table_lookup(views, id);
             if (!v || strcmp(v->url, part[1]) || v->controls != !!(flags & CONTROLS)) g_hash_table_insert(views, g_strdup(id), v = make(part[1], flags));
             v->kept = true;

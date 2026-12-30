@@ -1,0 +1,130 @@
+/// What is held on the keyboard, for [[flodd.Controls]], and what else an app waits for: shortcuts, and the person's return.
+namespace console
+
+/// A terminal that does not say when a key goes up only repeats it. Without another one after this many milliseconds it is up: after the first, which takes
+/// longest, and after each later one.
+priv const FIRST: f64 = 500.0
+priv const NEXT: f64 = 150.0
+
+@derive(Eq)
+priv struct Grip { name: str, until: f64 }
+
+/// The orders that wait for the keyboard. 0 stands for none.
+struct Grips {
+    priv hold: u32 = 0
+    priv shortcuts: u32 = 0
+    priv back: u32 = 0
+    /// One wanted shortcut per line.
+    priv wanted: str = ""
+    /// The one that was pressed.
+    priv hit: str = ""
+    priv down: Vec<Grip> = []
+    /// The app does not know yet what is down.
+    priv news: bool = false
+    /// This terminal says when a key goes up.
+    priv tells: bool = false
+    /// Another window is in front, and whether this one was there again since.
+    priv away: bool = false
+    priv again: bool = false
+}
+
+/// Takes one of its three orders in.
+fn Grips.waits(mut g: Grips, o: flodd.Order) {
+    match o.job {
+        .Held => { g.hold = o.id; g.news = true }
+        .Keys => { g.shortcuts = o.id; g.wanted = flodd.text_from(o.body); g.hit = "" }
+        .Returned => { g.back = o.id; g.again = false }
+        _ => {}
+    }
+}
+
+fn Grips.cancel(mut g: Grips, id: u32) {
+    if id == g.hold { g.hold = 0; g.down.clear() }
+    if id == g.shortcuts { g.shortcuts = 0 }
+    if id == g.back { g.back = 0 }
+}
+
+/// The next answer: the number of the order, its code and its text.
+fn Grips.answer(mut g: Grips, now: f64) -> Option<(u32, u32, str)> {
+    let n = g.down.len()
+    g.down.retain { k => k.until > now }
+    if g.hold != 0 && (g.news || g.down.len() != n) {
+        g.news = false
+        let all = ""
+        for k in g.down { if all != "" { all.push(" ") }; all.push(k.name) }
+        return .Some((g.hold, flodd.embed.PIECE, all))
+    }
+    if g.shortcuts != 0 && g.hit != "" { return .Some((std.mem.replace(mut g.shortcuts, 0), flodd.embed.DONE, std.mem.take(mut g.hit))) }
+    if g.back != 0 && g.again { return .Some((std.mem.replace(mut g.back, 0), flodd.embed.DONE, "")) }
+    .None
+}
+
+/// When a key goes up by itself.
+fn Grips.due(g: Grips) -> Option<f64> {
+    let at: Option<f64> = .None
+    for k in g.down { if !g.tells && !(at is .Some(a) && a <= k.until) { at = .Some(k.until) } }
+    at
+}
+
+/// Another window came to the front, or this one again.
+fn Grips.focus(mut g: Grips, gained: bool) {
+    if gained && g.away { g.again = true }
+    g.away = !gained
+    if !gained && !g.down.is_empty() { g.down.clear(); g.news = true }
+}
+
+/// Feeds a key and says whether nothing else may use it. `typing`: a field has the cursor. `place` is where the key lies on an American keyboard, if known.
+fn Grips.key(mut g: Grips, code: u32, place: u32, mods: u8, kind: u8, typing: bool, now: f64) -> bool {
+    let commands = mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER) != 0
+    if g.hold != 0 && name_of(place) is .Some(name) && g.holds(name, kind, typing, now) && !commands && !(name == "Tab" || name == "Enter" || name == "Escape" || (name.len() > 1 && name.byte(0) == 'F')) { return true }
+    g.shortcuts != 0 && kind != terminal.KEY_RELEASE && g.shortcut(code, mods, typing)
+}
+
+/// Notes that a key went down or up. A field with the cursor keeps its keys, but one that was held before must not stay so.
+priv fn Grips.holds(mut g: Grips, name: str, kind: u8, typing: bool, now: f64) -> bool {
+    let at = g.down.len()
+    for i in 0..g.down.len() { if g.down[i].name == name { at = i } }
+    let known = at < g.down.len()
+    if kind == terminal.KEY_RELEASE {
+        g.tells = true
+        if known { let _ = g.down.try_remove(at); g.news = true }
+        return known
+    }
+    if typing { return false }
+    let until = if g.tells { 1.0e18 } else { now + (if known { NEXT } else { FIRST }) }
+    if known { g.down[at].until = until } else { g.down.push(Grip { name: name.clone(), until }); g.news = true }
+    true
+}
+
+/// Whether the app waits for this one. Control and Command both count as `Mod`, because most terminals keep Command for themselves.
+priv fn Grips.shortcut(mut g: Grips, code: u32, mods: u8, typing: bool) -> bool {
+    let mod = mods & (terminal.MOD_CTRL | terminal.MOD_SUPER) != 0
+    let alt = mods & terminal.MOD_ALT != 0
+    // These two always leave the program.
+    if (typing && !mod && !alt) || (mod && (code == 'q' || code == 'c')) { return false }
+    let Some(name) = name_of(code) else { return false }
+    // A sign such as ? needs Shift on many keyboards, so it counts with and without.
+    let sign = name.len() == 1 && !std.text.is_alphanumeric(std.text.Char(code))
+    let shift = mods & terminal.MOD_SHIFT != 0 || (code >= 'A' && code <= 'Z')
+    for line in g.wanted.split("\n") {
+        for with in [false, true] {
+            if with != shift && !(sign && !with) { continue }
+            let want = "${if mod { "Mod+" } else { "" }}${if alt { "Alt+" } else { "" }}${if with { "Shift+" } else { "" }}$name"
+            if want == line { g.hit = want; return true }
+        }
+    }
+    false
+}
+
+/// The name of a key in [[flodd.Controls]] and in shortcuts.
+priv fn name_of(key: u32) -> Option<str> {
+    if key > 32 && key < 127 { return .Some(std.text.from_scalar(std.text.Char(if key >= 'a' && key <= 'z' { key - 32 } else { key }))) }
+    if key >= terminal.KEY_F1 && key < terminal.KEY_F1 + 12 { return .Some("F${key - terminal.KEY_F1 + 1}") }
+    for (code, name) in [
+        (32u32, "Space"), (terminal.KEY_ENTER, "Enter"), (terminal.KEY_ESCAPE, "Escape"), (terminal.KEY_TAB, "Tab"), (terminal.KEY_BACKSPACE, "Backspace")
+        (terminal.KEY_DELETE, "Delete"), (terminal.KEY_UP, "Up"), (terminal.KEY_DOWN, "Down"), (terminal.KEY_LEFT, "Left"), (terminal.KEY_RIGHT, "Right")
+        // Kitty's numbers for these on the left and on the right.
+        (57441, "Shift"), (57447, "Shift"), (57442, "Control"), (57448, "Control"), (57443, "Alt"), (57449, "Alt")
+    ] { if code == key { return .Some(name.clone()) } }
+    .None
+}

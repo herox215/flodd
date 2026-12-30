@@ -1,0 +1,13 @@
+# Stands in for the servers of the page Network, in the tests and in `flodd dev --mock server`.
+reply POST /auth/login {"firstName": "Emily"}
+# Three things to do, and four after one was added.
+reply GET /todos three.json
+reply GET /todos four.json
+reply POST /todos/add 201 after 300 {"id": 4}
+# Two dishes that take turns, with the same photo.
+reply GET /random.php {"meals": [{"strMeal": "Tomato soup", "strMealThumb": "https://www.themealdb.com/dish.png"}]}
+reply GET /random.php {"meals": [{"strMeal": "Pancakes", "strMealThumb": "https://www.themealdb.com/dish.png"}]}
+reply GET /dish.png dish.png
+reply GET /recentchange changes.txt
+reply POST /post {"files": {"list.txt": ""}}
+reply Battery.level "80"

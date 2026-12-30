@@ -10,9 +10,9 @@ struct Pulled { by: f32 = 0.0, x: f32 = 0.0, y: f32 = 0.0, t: f64 = 0.0 }
 const RIM: f32 = 16.0
 
 /// The column that selects the text `n` with others, or `NIL`.
-fn App.area_of<S, Msg>(app: App<S, Msg>, n: u32) -> u32 {
-    let at = app.ui.tree.nodes[n.to_u64()].parent
-    while at != NIL && !app.ui.tree.nodes[at.to_u64()].selects { at = app.ui.tree.nodes[at.to_u64()].parent }
+fn Tree.area_of(tree: Tree, n: u32) -> u32 {
+    let at = tree.nodes[n.to_u64()].parent
+    while at != NIL && !tree.nodes[at.to_u64()].selects { at = tree.nodes[at.to_u64()].parent }
     at
 }
 
@@ -29,11 +29,11 @@ priv fn gather_texts<Msg>(ui: Ui<Msg>, n: u32, mut out: Vec<u32>) {
 }
 
 /// All texts that the one with the focus is selected with.
-priv fn App.mates<S, Msg>(app: App<S, Msg>) -> Vec<u32> {
-    let n = app.focused()
-    let area = if n == NIL { NIL } else { app.area_of(n) }
+priv fn Ui.mates<Msg>(ui: Ui<Msg>) -> Vec<u32> {
+    let n = ui.focused()
+    let area = if n == NIL { NIL } else { ui.tree.area_of(n) }
     let out: Vec<u32> = []
-    if area != NIL && app.typing() == NIL { gather_texts(app.ui, area, mut out) } else if n != NIL { out.push(n) }
+    if area != NIL && ui.typing() == NIL { gather_texts(ui, area, mut out) } else if n != NIL { out.push(n) }
     out
 }
 
@@ -59,78 +59,78 @@ priv fn outside(at: f32, length: f32) -> f32 { std.f32.max(0.0, std.f32.max(-at,
 fn App.reach<S, Msg>(mut app: App<S, Msg>, id: u64, from: u64, to: u64, x: f32, y: f32, parts: Parts) {
     let n = app.ui.tree.find(id)
     if n == NIL { return }
-    let area = if app.ui.tree.nodes[n.to_u64()].kind.edits() { NIL } else { app.area_of(n) }
+    let area = if app.ui.tree.nodes[n.to_u64()].kind.edits() { NIL } else { app.ui.tree.area_of(n) }
     let far = if area == NIL { id } else { app.nearest(area, x, y, parts) }
-    app.reach_text(id, from, to, far, app.offset(far, x, y, parts))
-    app.near_edge(n, x, y, parts)
+    app.writing.reach_text(mut app.ui, id, from, to, far, app.ui.tree.offset(app.fonts, far, x, y, parts))
+    app.touching.near_edge(mut app.ui, n, x, y, parts)
 }
 
-fn App.reach_text<S, Msg>(mut app: App<S, Msg>, id: u64, from: u64, to: u64, far: u64, at: u64) {
-    app.history.closed = true
+fn Writing.reach_text<Msg>(mut writing: Writing, mut ui: Ui<Msg>, id: u64, from: u64, to: u64, far: u64, at: u64) {
+    writing.history.closed = true
     if far == id {
         // Between two handles one character stays selected, or they would vanish under the finger.
-        if app.by_finger && from == to && at == from { return }
-        app.focus_on(id, if at < from { Selection { anchor: to, caret: at } } else { Selection { anchor: from, caret: std.num.max(at, to) } })
+        if writing.by_finger && from == to && at == from { return }
+        writing.focus_on(mut ui, id, if at < from { Selection { anchor: to, caret: at } } else { Selection { anchor: from, caret: std.num.max(at, to) } })
         return
     }
     // The marks are written below, and only what changes is drawn again.
-    app.ui.wide = false
-    if app.ui.focus != id { app.focus_on(id, Selection { }) }
-    let texts = app.mates()
+    ui.wide = false
+    if ui.focus != id { writing.focus_on(mut ui, id, Selection { }) }
+    let texts = ui.mates()
     // 0 before the selection, 1 in it, 2 behind it.
     let stage: u64 = 0
     for n in texts {
         let i = n.to_u64()
-        let len = app.ui.tree.nodes[i].text.len()
-        let mine = app.ui.tree.nodes[i].id
+        let len = ui.tree.nodes[i].text.len()
+        let mine = ui.tree.nodes[i].id
         let part = Selection { caret: if stage == 1 { len } else { 0 } }
         if mine == id {
-            app.focus_on(id, if stage == 0 { Selection { anchor: from, caret: len } } else { Selection { anchor: to, caret: 0 } })
+            writing.focus_on(mut ui, id, if stage == 0 { Selection { anchor: from, caret: len } } else { Selection { anchor: to, caret: 0 } })
             part = Selection { }
         } else if mine == far {
             part = if stage == 0 { Selection { anchor: at, caret: len } } else { Selection { caret: at } }
         }
         if mine == id || mine == far { stage += 1 }
-        app.put_mark(i, part)
+        ui.put_mark(i, part)
     }
-    app.ui.wide = true
+    ui.wide = true
 }
 
-priv fn App.put_mark<S, Msg>(mut app: App<S, Msg>, i: u64, part: Selection) {
-    if app.ui.tree.nodes[i].mark == part { return }
-    app.ui.tree.nodes[i].mark = part
-    app.ui.tree.nodes[i].repaint = true
-    app.repaint = true
+priv fn Ui.put_mark<Msg>(mut ui: Ui<Msg>, i: u64, part: Selection) {
+    if ui.tree.nodes[i].mark == part { return }
+    ui.tree.nodes[i].mark = part
+    ui.tree.nodes[i].repaint = true
+    ui.repaint = true
 }
 
 /// Leaves only the selection in the text with the focus.
-fn App.narrow<S, Msg>(mut app: App<S, Msg>) {
-    if !app.ui.wide { return }
-    app.ui.wide = false
-    for i in 0..app.ui.tree.nodes.len() { app.put_mark(i, Selection { }) }
+fn Ui.narrow<Msg>(mut ui: Ui<Msg>) {
+    if !ui.wide { return }
+    ui.wide = false
+    for i in 0..ui.tree.nodes.len() { ui.put_mark(i, Selection { }) }
 }
 
-fn App.select_all<S, Msg>(mut app: App<S, Msg>) {
-    let texts = app.mates()
-    let first = app.ui.tree.nodes[texts[0].to_u64()].id
+fn Writing.select_all<Msg>(mut writing: Writing, mut ui: Ui<Msg>) {
+    let texts = ui.mates()
+    let first = ui.tree.nodes[texts[0].to_u64()].id
     let last = texts[texts.len() - 1].to_u64()
-    app.reach_text(first, 0, 0, app.ui.tree.nodes[last].id, app.ui.tree.nodes[last].text.len())
+    writing.reach_text(mut ui, first, 0, 0, ui.tree.nodes[last].id, ui.tree.nodes[last].text.len())
 }
 
 /// What is selected of node `i`.
-priv fn App.part<S, Msg>(app: App<S, Msg>, i: u64) -> Selection {
-    if app.ui.tree.nodes[i].id == app.ui.focus { app.ui.sel } else { app.ui.tree.nodes[i].mark }
+priv fn Ui.part<Msg>(ui: Ui<Msg>, i: u64) -> Selection {
+    if ui.tree.nodes[i].id == ui.focus { ui.sel } else { ui.tree.nodes[i].mark }
 }
 
 /// Where the selection starts and ends, each as a node and a byte in it.
-fn App.ends<S, Msg>(app: App<S, Msg>) -> ((u32, u64), (u32, u64)) {
-    let n = app.focused()
-    let a = (n, app.ui.sel.start())
-    let b = (n, app.ui.sel.end())
-    if !app.ui.wide { return (a, b) }
+fn Ui.ends<Msg>(ui: Ui<Msg>) -> ((u32, u64), (u32, u64)) {
+    let n = ui.focused()
+    let a = (n, ui.sel.start())
+    let b = (n, ui.sel.end())
+    if !ui.wide { return (a, b) }
     let found = false
-    for m in app.mates() {
-        let part = app.part(m.to_u64())
+    for m in ui.mates() {
+        let part = ui.part(m.to_u64())
         if part.is_empty() { continue }
         if !found { a = (m, part.start()) }
         found = true
@@ -143,9 +143,9 @@ fn App.ends<S, Msg>(app: App<S, Msg>) -> ((u32, u64), (u32, u64)) {
 fn App.selected_text<S, Msg>(app: App<S, Msg>) -> str {
     let out = ""
     let below: f32 = 0.0
-    for n in app.mates() {
+    for n in app.ui.mates() {
         let i = n.to_u64()
-        let part = app.part(i)
+        let part = app.ui.part(i)
         let text = app.ui.tree.nodes[i].text.clone()
         // The app may have changed it since.
         let (from, to) = (fit(text, part.start()), fit(text, part.end()))
@@ -158,33 +158,33 @@ fn App.selected_text<S, Msg>(app: App<S, Msg>) -> str {
     out
 }
 
-priv fn App.page_of<S, Msg>(app: App<S, Msg>, n: u32) -> u32 {
+priv fn Tree.page_of(tree: Tree, n: u32) -> u32 {
     let at = n
-    while at != NIL && !(app.ui.tree.nodes[at.to_u64()].kind is .Scroll) { at = app.ui.tree.nodes[at.to_u64()].parent }
+    while at != NIL && !(tree.nodes[at.to_u64()].kind is .Scroll) { at = tree.nodes[at.to_u64()].parent }
     at
 }
 
-priv fn App.near_edge<S, Msg>(mut app: App<S, Msg>, n: u32, x: f32, y: f32, parts: Parts) {
-    let page = if app.ui.tree.nodes[n.to_u64()].kind.edits() { NIL } else { app.page_of(n) }
+priv fn Touching.near_edge<Msg>(mut touching: Touching, mut ui: Ui<Msg>, n: u32, x: f32, y: f32, parts: Parts) {
+    let page = if ui.tree.nodes[n.to_u64()].kind.edits() { NIL } else { ui.tree.page_of(n) }
     let by: f32 = 0.0
     if page != NIL {
-        let top = app.ui.tree.origin(page).1 + RIM
-        let bottom = top + app.ui.tree.nodes[page.to_u64()].size.h - RIM * 2.0
-        let iy = app.ui.tree.local(page, x, y, parts).1
+        let top = ui.tree.origin(page).1 + RIM
+        let bottom = top + ui.tree.nodes[page.to_u64()].size.h - RIM * 2.0
+        let iy = ui.tree.local(page, x, y, parts).1
         by = if iy < top { iy - top } else { std.f32.max(0.0, iy - bottom) }
     }
-    app.edge = Pulled { by, x, y, t: if app.edge.by == 0.0 { app.ui.now } else { app.edge.t } }
+    touching.edge = Pulled { by, x, y, t: if touching.edge.by == 0.0 { ui.now } else { touching.edge.t } }
 }
 
 /// Moves the page on while the pointer rests beyond its edge.
 fn App.follow<S, Msg>(mut app: App<S, Msg>, now: f64, parts: Parts) {
-    let e = app.edge
+    let e = app.touching.edge
     if e.by == 0.0 { return }
-    let n = app.focused()
-    let busy = n != NIL && !(app.grip is .Free | .Wait { .. } | .Press(_))
+    let n = app.ui.focused()
+    let busy = n != NIL && !(app.writing.grip is .Free | .Wait { .. } | .Press(_))
     let dt = clampf((now - e.t).to_f32() / 1000.0, 0.0, 0.05)
-    app.edge.t = now
-    if !busy || (dt > 0.0 && !app.scroll_by(app.page_of(n), e.by * dt * 12.0)) { app.edge.by = 0.0; return }
+    app.touching.edge.t = now
+    if !busy || (dt > 0.0 && !app.touching.scroll_by(mut app.ui, app.ui.tree.page_of(n), e.by * dt * 12.0)) { app.touching.edge.by = 0.0; return }
     let _ = app.pull(e.x, e.y, parts)
 }
 

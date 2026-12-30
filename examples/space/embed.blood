@@ -1,5 +1,5 @@
-/// The C and WebAssembly surface of the example. An app copies this file and changes the
-/// namespace, `State`, `view` and `on`.
+/// The C and WebAssembly surface of an app. It is the same for all but for PARTS: change it in examples/hello, and `flodd tool embeds`
+/// brings it to the others. An app in a folder of its own needs no such file, because `flodd` adds it.
 namespace space
 
 /// What this app shows. Name here what yours uses, see `flodd.Parts`; without
@@ -117,6 +117,14 @@ pub fn fl_action(raw: u64, id: u64, kind: u32, value: f32) -> u32 {
     std.hot.try_with_box_mut<Handle, u32>(raw) { h => h.host.act(id, kind, value, view, on, PARTS) } ?? 0
 }
 
+/// Rows of the last frame as pixels, see `flodd.embed.Host.rows`.
+@export("fl_rows")
+pub fn fl_rows(raw: u64, top: u32, mut px: [u32]) {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return }
+    h.host.rows(top, mut px, PARTS)
+    let _ = std.hot.try_box_put(raw, move h)
+}
+
 /// The last frame as boxes for a GPU, see `flodd.embed.Host.boxes`; `fresh` is 1 for a new atlas.
 @export("fl_boxes")
 pub fn fl_boxes(raw: u64, mut boxes: [u32], mut atlas: [u8], side: u32, fresh: u32, mut info: [u32]) -> u32 {
@@ -172,12 +180,4 @@ pub fn fl_load(raw: u64, texture: u32, mut out: [u32]) -> u32 {
 priv fn copy_out(from: [u8], mut out: [u8]) -> u64 {
     if from.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, from) }
     from.len()
-}
-
-/// Rows of the last frame as pixels, see `flodd.embed.Host.rows`.
-@export("fl_rows")
-pub fn fl_rows(raw: u64, top: u32, mut px: [u32]) {
-    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return }
-    h.host.rows(top, mut px, PARTS)
-    let _ = std.hot.try_box_put(raw, move h)
 }

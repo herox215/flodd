@@ -1,0 +1,18 @@
+/// The app's `compute` for a thread of the host, or for the worker of a browser. Only apps that call [[flodd.Work.compute]] get this.
+namespace APP
+
+/// Runs it for the body of an order COMPUTE, and answers a handle for the other call, or 0 when it broke off. Any thread may call both.
+@export("fl_compute")
+pub fn fl_compute(task: [u8]) -> u64 {
+    let .Some(found) = flodd.run_task(task, compute) else { return 0 }
+    match move std.hot.try_box_new_shared(move found) { .Ok(raw) => raw, .Err(_) => 0 }
+}
+
+/// Answers how long is what came of it, for an empty `out`. One of that length gets the bytes, and then the handle is gone.
+@export("fl_computed")
+pub fn fl_computed(raw: u64, mut out: [u8]) -> u64 {
+    if out.is_empty() { return std.hot.try_with_box<Vec<u8>, u64>(raw) { found => found.len() } ?? 0 }
+    let .Some(found) = std.hot.try_box_into_inner<Vec<u8>>(raw) else { return 0 }
+    let _ = std.slice.copy_bytes(mut out, found)
+    found.len()
+}

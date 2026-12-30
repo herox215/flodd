@@ -1,0 +1,63 @@
+namespace flodd.embed
+
+test "an address describes the end of a path, one part with a star, and what has to be asked" {
+    let url = "https://shop.example/api/items/7?page=2&sort=name#top"
+    for address in ["*", "/items/7", "items/7", "/api/items/7", "/items/*", "shop.example/api/items/7", "https://shop.example/api/items/7", "/items/7?page=2", "/items/7?sort=name&page=2", "/items/7/"] {
+        assert fit_of(address, url) is .Some(_)
+    }
+    for address in ["/items", "/items/8", "/tems/7", "/7/items", "https://shop.example/items/7", "/items/7?page=1", "/items/7?page", "/", "/shop.example/api/items/7", "/x/api/items/7"] {
+        assert fit_of(address, url) is .None
+    }
+    assert fit_of("/", "https://shop.example") is .Some(_) && fit_of("/", "https://shop.example/?a=b") is .Some(_)
+    assert fit_of("/*", "https://shop.example") is .None
+    assert fit_of("/data/x.json", "data/x.json") is .Some(_) && fit_of("Battery.level", "Battery.level") is .Some(_)
+}
+
+test "the most exact answer counts, and several for one request take turns" {
+    let m = Mocks { only: true, all: [Mock { address: "/items/*", code: 201 }, Mock { method: "GET", address: "/items", code: 202 }, Mock { address: "/items/new", code: 203 }
+        Mock { method: "GET", address: "/items", code: 204 }, Mock { address: "/items", code: 205 }, Mock { method: "GET", address: "/items?page=2", code: 206 }] }
+    let asks = [("GET", "/items", 202u32), ("GET", "/items", 204), ("GET", "/items", 204), ("POST", "/items", 205), ("GET", "/items/new", 203), ("GET", "/items/7", 201), ("GET", "/items?page=2", 206)
+        ("GET", "/else", UNPREPARED)]
+    for i in 0..asks.len() {
+        let (method, path, code) = asks[i]
+        let id = i.to_u32() + 1
+        let orders: Vec<flodd.Order> = [flodd.Order { id, ms: 9000, job: .Fetch, name: "https://shop.example$path", head: "$method\nA: b" }]
+        m.look(mut orders)
+        assert orders[0].job is .Timer && orders[0].id == id
+        assert m.asked[i].code == code && m.asked[i].head == "A: b"
+        assert m.take(id) is .Some((got, false)) && got.code == (if code == UNPREPARED { 501 } else { code })
+        assert m.take(id) is .None
+    }
+}
+
+test "what was prepared later counts first" {
+    let m = Mocks { all: [Mock { method: "GET", address: "https://a.b/items", code: 201 }, Mock { address: "*", code: 202, layer: 1 }, Mock { address: "*", code: 203, layer: 1 }] }
+    for (id, code) in [(1u32, 202u32), (2, 203), (3, 203)] {
+        let orders: Vec<flodd.Order> = [flodd.Order { id, job: .Fetch, name: "https://a.b/items", head: "GET" }]
+        m.look(mut orders)
+        assert m.take(id) is .Some((got, _)) && got.code == code
+    }
+}
+
+test "requests stay as they are unless an answer is for them, and too late is too late" {
+    let m = Mocks { all: [Mock { address: "/slow", after: 5000 }, Mock { address: "/real", code: REAL }] }
+    let orders: Vec<flodd.Order> = []
+    for (id, name, job) in [(1u32, "https://a.b/slow", flodd.Job.Fetch), (2, "https://a.b/real", .Fetch), (3, "https://a.b/else", .Fetch), (4, "Battery.level", .Call), (5, "k", .Load)] {
+        orders.push(flodd.Order { id, job, ms: 3000, name: name.clone(), head: "GET" })
+    }
+    m.look(mut orders)
+    m.look(mut orders)
+    assert orders.map { o => o.job is .Timer } == [true, false, false, false, false]
+    assert orders[0].ms == 3000 && m.take(1) is .Some((got, _)) && got.code == TIMEOUT
+    assert m.asked.map { a => a.code } == [TIMEOUT, REAL, REAL]
+}
+
+test "answers and requests become bytes and come back" {
+    let m = Mocks { only: true, count: 5, all: [Mock { method: "PUT", address: "/ä", code: 404, after: 7, head: "Type: x", body: [0, 255], layer: 3, used: true }, Mock { }], asked: [Asked { method: "GET", url: "u", head: "h", body: [1], code: 3 }] }
+    let back = Mocks.from(m.bytes())
+    assert back.only && back.count == 5 && back.all == m.all && back.asked == m.asked
+    assert Mocks { }.bytes().is_empty() && Mocks.from([]).all.is_empty()
+    // Damaged bytes do no harm.
+    let raw = m.bytes()
+    for n in 0..raw.len() { let _ = Mocks.from(raw[0..n]) }
+}

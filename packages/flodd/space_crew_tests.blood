@@ -1,0 +1,83 @@
+namespace flodd
+
+/// Solids of all kinds that hide, darken and mirror each other, with everything that has light.
+priv fn crowded_page(_s: Demo, mut ui: Ui<Say>) {
+    ui.space(Camera { at: V3.of(1.0, 3.0, 8.0), sun: V3.of(-0.7, 0.8, 0.35), sky: 0.4 }, Style { w: .Fill, h: .Fill, bg: Color.hex(0x101020) }) { mut g =>
+        g.sky(Sky { })
+        g.shadows(0.7)
+        g.mirror(Mirror { clear: 0.2, waves: 0.05 })
+        g.bloom(1.0)
+        g.lamp(Lamp { at: V3.of(2.0, 1.0, 1.0) })
+        g.block(Solid { at: V3.of(0.0, -0.05, 0.0), size: V3.of(8.0, 0.1, 8.0), gloss: 1.0 })
+        for i in 0..200u64 {
+            let k = i.to_f32()
+            let one = Solid { at: V3.of(quick_sin(k) * 3.0, 0.4 + k * 0.01, quick_cos(k * 1.7) * 3.0), size: V3.all(0.5), turn: V3.of(k * 9.0, k * 5.0, 0.0), color: Color.hex(0xc31432).alpha(if i % 5 == 0 { 120 } else { 255 }), glow: if i % 7 == 0 { 1.0 } else { 0.0 } }
+            if i % 3 == 0 { g.ball(one) } else { g.block(one) }
+        }
+        g.spray(Spray { t: 0.4, from: V3.of(4.0, 1.0, 4.0), size: 0.6, ground: .Some(0.0) })
+    }
+}
+
+/// The window with all spaces drawn ahead by some threads, or not.
+priv fn space_window(page: (Demo, mut Ui<Say>) -> (), side: f32, ahead: bool) -> Vec<u32> needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Demo, Say>(Demo { level: 1.0, rev: 1 }, test_fonts()?, side, side)
+    let canvas = flodd.raster.Canvas.new(side, side, 1.0)
+    let px: Vec<u32> = Vec.filled(canvas.pixels(), 0)
+    for now in [0.0f64, 16.0] {
+        if !app.frame(now, page, demo_on).changed { continue }
+        if ahead {
+            canvas.draw_ahead(app.list, Parts { })
+            // All that is left for the canvas is to lay it down.
+            assert canvas.stills.len() == 1 && !app.list.spaces[0].due(mut canvas, app.list, Box2 { x0: 0, y0: 0, x1: side.to_i32(), y1: side.to_i32() }, Parts { }).1
+        }
+        let _ = canvas.draw(app.list, app.fonts, mut px)
+    }
+    px
+}
+
+test "many cores draw a space as one does, to the last pixel" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // 101 rows are no whole number of pieces.
+        for side in [100.0f32, 101.0] {
+            let px = space_window(crowded_page, side, true)?
+            assert px == space_window(crowded_page, side, false)?
+            assert px.any { c => c != px[0] }
+            assert space_window(shine_page, side, true)? == space_window(shine_page, side, false)?
+            assert space_window(swarm_page, side, true)? == space_window(swarm_page, side, false)?
+        }
+    }
+}
+
+test "many cores draw an effect as one does, also one that reads pictures" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = App.new<Demo, Say>(Demo { on: true }, test_fonts()?, 100.0, 100.0)
+        app.add_picture("red", plain(8, 8, RED)?)?
+        app.add_picture("ramp", ramp()?)?
+        let (one, crew) = (flodd.raster.Canvas.new(100.0, 100.0, 1.0), flodd.raster.Canvas.new(100.0, 100.0, 1.0))
+        let (a, b): (Vec<u32>, Vec<u32>) = (Vec.filled(10000, 0), Vec.filled(10000, 0))
+        for now in 0..5u64 {
+            // The first page has no pictures, the others wait for theirs.
+            let _ = if now == 0 { app.frame(0.0, half_page, demo_on) } else { app.frame(now.to_f64() * 16.0, copied_page, demo_on) }
+            app.refresh()
+            let _ = one.draw(app.list, app.fonts, mut a)
+            crew.draw_ahead(app.list, Parts { })
+            let _ = crew.draw(app.list, app.fonts, mut b)
+            assert a == b
+            // Green in the first page, red in the last.
+            if now == 0 { assert b[2 * 100 + 90] == 0xff00e7ff }
+            if now == 4 { assert b[2 * 100 + 20] == 0xff0000c8 }
+            let _ = decode_waiting(mut one.shelf, app.list.pictures)
+            for key in decode_waiting(mut crew.shelf, app.list.pictures) { app.repaint_picture(key) }
+        }
+    }
+}
+
+test "what glows does so as far to each side" {
+    let px: Vec<u32> = Vec.filled(60 * 50, 0)
+    px[25 * 60 + 30] = 0xffffffff
+    let out = blurred(blurred(px, 60, 50), 50, 60)
+    assert out.len() == px.len() && out[25 * 60 + 30] & 255 > out[25 * 60 + 33] & 255 && out[25 * 60 + 33] == out[28 * 60 + 30]
+    assert out[25 * 60 + 25] == out[25 * 60 + 35] && out[20 * 60 + 30] == out[30 * 60 + 30]
+    // Too far away for any of its light.
+    assert out[25 * 60 + 47] == 0xff000000 && out[42 * 60 + 30] == 0xff000000 && out[0] == 0xff000000
+}

@@ -40,7 +40,7 @@ fn App.order_texts<S, Msg>(mut app: App<S, Msg>) {
 /// Shows `new` wherever the app says `old`. An empty `old` ends all of this.
 fn App.say<S, Msg>(mut app: App<S, Msg>, old: str, new: str) {
     app.translates = true
-    app.stale = true
+    app.ui.stale = true
     if old.is_empty() { return app.ui.tree.said.clear() }
     let of = key_of(old)
     for i in 0..app.ui.tree.said.len() {

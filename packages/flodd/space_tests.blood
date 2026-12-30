@@ -167,7 +167,7 @@ priv fn swarm_page(s: Demo, mut ui: Ui<Say>) {
 priv fn Set3.swarm(mut e: Set3, level: f32, rev: u64, now: f64) -> u64 {
     e.app.state.level = level
     e.app.state.rev = rev
-    e.app.stale = true
+    e.app.ui.stale = true
     if e.app.frame(now, swarm_page, demo_on).changed { let _ = e.canvas.draw(e.app.list, e.app.fonts, mut e.px) }
     e.app.ui.tree.spaces[0].swarms[0].version
 }
@@ -245,7 +245,7 @@ test "a crowd stands between its two steps, and the chip gets each step once" {
         let e = Set3 { app: App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0), canvas: flodd.raster.Canvas.new(100.0, 100.0, 1.0), px: Vec.filled(10000, 0) }
         for (i, level) in [(0u64, 0.0f32), (1, 0.0), (2, 1.0)] {
             e.app.state.level = level
-            e.app.stale = true
+            e.app.ui.stale = true
             if e.app.frame(i.to_f64() * 16.0, crowd_page, demo_on).changed { let _ = e.canvas.draw(e.app.list, e.app.fonts, mut e.px) }
             if i == 0 { continue }
             assert e.at(12, 50) == 0xff00ff00
@@ -262,7 +262,7 @@ test "a crowd stands between its two steps, and the chip gets each step once" {
         for (i, level, on, want) in [(3u64, 0.5f32, false, 6u64), (4, 0.7, false, 1), (5, 0.2, true, 2)] {
             e.app.state.level = level
             e.app.state.on = on
-            e.app.stale = true
+            e.app.ui.stale = true
             let _ = e.app.frame(i.to_f64() * 16.0, crowd_page, demo_on)
             let _ = b.build(e.app.list, e.app.fonts, view, 1.0, mut boxes, mut atlas, 64, i == 3)
             drop_spaces(mut b)

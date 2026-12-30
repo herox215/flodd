@@ -8,7 +8,7 @@ fn flodd_home() -> str needs { std.sys.Env } fails { Refused } {
 }
 
 /// What of Flodd a build needs.
-priv const SHARED: [str; 5] = ["packages", "platform", "tools", "assets", "examples/tasks/web"]
+priv const SHARED: [str; 4] = ["packages", "platform", "tools", "assets"]
 priv const FILES: [str; 5] = ["workspace.blood", "package.lock", "docs/guide.md", "docs/flutter.md", "AGENTS.md"]
 /// The command itself is no part of an app, and the tests of Flodd would only be compiled again in each project.
 priv fn left_out(path: str) -> bool { match path { "packages/command" | "out" | "build" => true, _ => false } }

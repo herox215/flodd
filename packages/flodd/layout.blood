@@ -33,7 +33,7 @@ priv fn measure(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints)
         .Wrap => wrap_lines(mut t, fonts, parts, n, inner)
         .Ratio => keep_ratio(mut t, fonts, parts, n, inner)
         .Narrow => keep_narrow(mut t, fonts, parts, n, inner)
-        .Spot => { hang(mut t, fonts, parts, n); Size { } }
+        .Spot => { if parts.floats && t.nodes[i].hears() { lay_out_float(mut t, fonts, parts, t.nodes[i].first) } else { hang(mut t, fonts, parts, n) }; Size { } }
         .List => list(mut t, fonts, parts, n, inner)
         .Text | .Field | .Area => paragraph(mut t, fonts, parts, n, inner)
         .Icon => Size { w: t.nodes[i].font.size, h: t.nodes[i].font.size }
@@ -108,6 +108,7 @@ priv fn flex(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints, ho
     let stretches = s.cross is .Stretch
     let cross_min = if !stretches { 0.0 } else if horizontal { c.min_h } else { c.min_w }
     let space = gap_of(s, horizontal)
+    let floats = parts.floats && t.room.w != 0.0
     let used: f32 = 0.0
     let across: f32 = 0.0
     let shares: f32 = 0.0
@@ -117,8 +118,11 @@ priv fn flex(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints, ho
     while child != NIL {
         let k = child.to_u64()
         let share = weight(t.nodes[k].style, horizontal)
-        if count > 0.0 { used += space }
-        count += 1.0
+        // What floats takes no space, not even a gap.
+        if !(floats && t.nodes[k].floats()) {
+            if count > 0.0 { used += space }
+            count += 1.0
+        }
         if share > 0.0 && bounded {
             shares += share
         } else {
@@ -166,7 +170,7 @@ priv fn flex(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints, ho
         if stretches && short > 0.0 { let _ = measure(mut t, fonts, parts, child, along(horizontal, main, main, wide, wide)) }
         let side = align(s.cross, short)
         place(mut t, child, s.pad.l + (if horizontal { at } else { side }), s.pad.t + (if horizontal { side } else { at }))
-        at += slot(main, horizontal) + space
+        if !(floats && t.nodes[k].floats()) { at += slot(main, horizontal) + space }
         child = t.nodes[k].next
     }
     size

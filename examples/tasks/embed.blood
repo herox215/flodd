@@ -1,9 +1,10 @@
-/// The C and WebAssembly surface of the example. An app copies this file and changes the
-/// namespace, `State`, `view` and `on`.
+/// The C and WebAssembly surface of an app. It is the same for all but for PARTS: change it in examples/hello, and `flodd tool embeds`
+/// brings it to the others. An app in a folder of its own needs no such file, because `flodd` adds it.
 namespace tasks
 
-/// What of Flodd this app has, see `flodd.Parts`.
-const PARTS: flodd.Parts = flodd.Parts { spaced: false, fingers: false, carry: false, shadows: false, strokes: false, views: false, web: false, bounce: false, swipe: false, space: false, surfaces: false, shade: false, figures: false, crowds: false, sky: false, mirrors: false, lamps: false, bloom: false, sprays: false, lottie: false, effects: false, samples: false, land: false, kept: false, justified: false, room: false, directions: false, looks: false, groups: false, behind: false }
+/// What this app shows. Name here what yours uses, see `flodd.Parts`; without
+/// `..flodd.Parts.none()` it has everything.
+const PARTS: flodd.Parts = flodd.Parts { spaced: false, fingers: false, carry: false, shadows: false, strokes: false, views: false, web: false, bounce: false, swipe: false, space: false, surfaces: false, shade: false, figures: false, crowds: false, sky: false, mirrors: false, lamps: false, bloom: false, sprays: false, lottie: false, effects: false, samples: false, land: false, kept: false, justified: false, room: false, directions: false, looks: false, groups: false, behind: false, floats: false }
 
 struct Handle { host: flodd.embed.Host<State, Msg> }
 
@@ -66,7 +67,7 @@ pub fn fl_edit(raw: u64, text: [u8], at: [i32]) -> u32 {
 @export("fl_copied")
 pub fn fl_copied(raw: u64, mut out: [u8]) -> u64 {
     let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return 0 }
-    let text = if PARTS.texts { if PARTS.texts { h.host.app.copied.clone() ?? "" } else { "" } } else { "" }
+    let text = if PARTS.texts { h.host.app.copied.clone() ?? "" } else { "" }
     let _ = std.hot.try_box_put(raw, move h)
     copy_out(std.bytes.of_str(text), mut out)
 }

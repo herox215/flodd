@@ -41,6 +41,9 @@ const NIL: u32 = 0xffffffff
 priv const SEEN_STATE: u32 = 0x80000006
 priv const SEEN_BOXES: u32 = 0x80000007
 priv const SEEN_STATS: u32 = 0x80000008
+priv const SEEN_MOCKS: u32 = 0x80000009
+// What `fl_dev_drive` does with a text.
+const SET_MOCKS: u32 = 10
 
 /// Milliseconds.
 priv const FRAME: f64 = 16.0
@@ -91,6 +94,11 @@ pub struct App {
     /// What lay behind a dialog when that opened, see changes.blood.
     behind: Vec<Item> = []
     last: Vec<Item> = []
+    /// Where the files of its steps lie, or nothing when somebody types them, and whether the last step was a `reply`.
+    files: str = ""
+    together: bool = false
+    /// Whether a request without an answer is a mistake.
+    strict: bool = false
     host: Host = no_host()
     /// Where it runs, or nowhere when it runs here.
     live: Live = no_live()
@@ -107,8 +115,9 @@ pub struct Host {
     /// By name, the handles of database.c.
     databases: Map<str, u64> = Map.new()
     net: bool = false
-    /// A part of a URL, and the body to answer with.
-    replies: Vec<(str, Vec<u8>)> = []
+    /// The prepared answers that it got, and how many of its requests were told.
+    mocks: Vec<u8> = []
+    heard: u32 = 0
     pictures: Vec<[u32; 4]> = []
     secrets: Map<str, Vec<u8>> = Map.new()
     takes: Vec<u32> = []
@@ -133,8 +142,8 @@ pub struct Host {
 fn no_host() -> Host { Host { } }
 
 /// Starts an app anew. What `with` has saved is there, and so are its answers to requests.
-fn open(name: str, file: str, w: f64 = 390.0, h: f64 = 720.0, move with: Host = no_host(), address: str = "") -> App needs { Agent } fails { Problem, std.sys.IoError } {
-    let a = App { name: name.clone(), w, h, place: address.clone(), host: with }
+fn open(name: str, file: str, w: f64 = 390.0, h: f64 = 720.0, move with: Host = no_host(), address: str = "", strict: bool = false) -> App needs { Agent } fails { Problem, std.sys.IoError } {
+    let a = App { name: name.clone(), w, h, place: address.clone(), strict, host: with }
     a.host.file = file.clone()
     a.host.address = .Some(address.clone())
     a.host.library = load([file.clone()])?
@@ -146,6 +155,7 @@ fn open(name: str, file: str, w: f64 = 390.0, h: f64 = 720.0, move with: Host = 
         let _ = Calls.give_two(a.at("fl_picture"), a.host.handle, std.bytes.of_str(command.tools.name_of(path)), std.sys.Fs.read(path)?)
         a.crashed()?
     }
+    if !a.host.mocks.is_empty() { a.give_mocks(a.host.mocks.clone())? }
     a.settle()?
     a
 }
@@ -176,6 +186,18 @@ priv fn App.read(mut a: App, name: str, one: Option<u32> = .None) -> Vec<u8> nee
         if need <= size { room.truncate(need); return room }
         size = need
     }
+}
+
+/// What the app's own `compute` makes of a task, in place: how that ends, and the bytes.
+fn App.compute(mut a: App, task: [u8]) -> (u32, Vec<u8>) needs { Agent } fails { Problem } {
+    let run = a.at("fl_compute")
+    let found = if run == 0 { 0 } else { Calls.run(run, task) }
+    a.crashed()?
+    if found == 0 { return (flodd.embed.REFUSED, []) }
+    let nothing: Vec<u8> = []
+    let out: Vec<u8> = std.Vec.filled(Calls.take(a.at("fl_computed"), found, mut nothing), 0u8)
+    let _ = Calls.take(a.at("fl_computed"), found, mut out)
+    (flodd.embed.DONE, out)
 }
 
 // Input
@@ -307,6 +329,11 @@ priv fn App.count(mut a: App) needs { Agent } fails { Problem } {
 /// Goes on until nothing moves, and at least `least` milliseconds.
 fn App.settle(mut a: App, least: f64 = 0.0) needs { Agent } fails { Problem, std.sys.IoError } {
     if a.is_live() { return a.live_settle(least)? }
+    a.run_on(least)?
+    a.hear_requests()?
+}
+
+priv fn App.run_on(mut a: App, least: f64) needs { Agent } fails { Problem, std.sys.IoError } {
     let until = a.now + least
     let late = until + MOVES
     let none: Vec<u32> = []
@@ -404,11 +431,26 @@ fn App.boxes_text(mut a: App) -> Vec<u8> needs { Agent } fails { Problem, std.sy
 
 fn App.state(mut a: App) -> Value needs { Agent } fails { Problem, std.sys.IoError } { value_of(if a.is_live() { a.live_state()? } else { a.read("fl_dev_seen", .Some(SEEN_STATE))? }) }
 
+/// The prepared answers of the app, and its requests.
+fn App.mocks(mut a: App) -> flodd.embed.Mocks needs { Agent } fails { Problem, std.sys.IoError } { flodd.embed.Mocks.from(if a.is_live() { a.live_mocks()? } else { a.read("fl_dev_seen", .Some(SEEN_MOCKS))? }) }
+
+fn App.give_mocks(mut a: App, mocks: Vec<u8>) needs { Agent } fails { Problem, std.sys.IoError } {
+    a.host.mocks = mocks.clone()
+    if a.is_live() { return a.live_give_mocks(mocks)? }
+    let ask: Vec<u8> = []
+    for n in [SET_MOCKS, 0, 0, 0, 0, 0] { push_low(mut ask, n) }
+    ask.append_cloned(mocks)
+    let _ = Calls.drive(a.at("fl_dev_drive"), a.host.handle, ask, a.now)
+    a.crashed()?
+}
+
 /// The app from the start, with what it saved.
 fn App.restart(mut a: App) needs { Agent } fails { Problem, std.sys.IoError } {
     if a.is_live() { return a.live_restart("")? }
+    let mocks = if a.host.mocks.is_empty() { [] } else { a.mocks()?.bytes() }
     a.close()?
-    let new = open(a.name, a.host.file, a.w, a.h, Host { store: a.host.store.clone(), databases: a.host.databases.clone(), sqlite: a.host.sqlite.clone(), net: a.host.net, replies: a.host.replies.clone() })?
+    let new = open(a.name, a.host.file, a.w, a.h, Host { store: a.host.store.clone(), databases: a.host.databases.clone(), sqlite: a.host.sqlite.clone(), net: a.host.net, mocks, heard: a.host.heard }, "", a.strict)?
+    new.files = a.files.clone()
     new.told = a.told.clone()
     new.behind = a.behind.clone()
     new.host.counts = a.host.counts

@@ -204,7 +204,7 @@ pub fn App.semantics<S, Msg>(mut app: App<S, Msg>, mut out: Semantics, parts: Pa
     out.text.clear()
     out.unnamed = 0
     // From now on lists keep a row ready on each side, or a reader would stop at the edge.
-    if !app.ui.readers { app.ui.readers = true; app.stale = true }
+    if !app.ui.readers { app.ui.readers = true; app.ui.stale = true }
     let top = if app.ui.modal == 0 { app.ui.tree.root } else { app.ui.tree.find(app.ui.modal) }
     if top == NIL { return }
     let (x, y) = app.ui.tree.origin(top)
@@ -219,6 +219,12 @@ pub fn App.semantics<S, Msg>(mut app: App<S, Msg>, mut out: Semantics, parts: Pa
 
 priv fn describe<Msg>(ui: Ui<Msg>, n: u32, spot: Spot, mut out: Semantics, parts: Parts) {
     let i = n.to_u64()
+    if parts.floats && ui.tree.room.w != 0.0 && ui.tree.nodes[i].floats() {
+        // Nothing around it cuts it off, so to a host it lies in nothing but the open dialog.
+        let window = Rect { w: ui.window.w, h: ui.window.h }
+        describe(ui, ui.tree.nodes[i].first, Spot { parent: if ui.modal == 0 { NIL } else { 0 }, ox: spot.ox + ui.tree.nodes[i].x, oy: spot.oy + ui.tree.nodes[i].y, clip: window, near: window }, mut out, parts)
+        return
+    }
     let role = role_of(ui, n, spot.is_row)
     // The top screen counts even while one that leaves still covers it.
     if ui.tree.nodes[i].layer.inert || role is .Hidden { return }
@@ -243,6 +249,8 @@ priv fn describe<Msg>(ui: Ui<Msg>, n: u32, spot: Spot, mut out: Semantics, parts
         item.holds = ui.tree.nodes[i].holds
         item.back = ui.tree.nodes[i].back
         item.named = !ui.tree.nodes[i].label.is_empty()
+        // A mouse reads it from what the app shows.
+        if parts.floats && item.named && ui.tree.nodes[i].parent != NIL { if ui.tree.nodes[ui.tree.nodes[i].parent.to_u64()].hears() { item.named = false } }
         closed = item.taps || role is .Slider | .Progress | .Text | .Heading | .Status | .Field | .Image
         name(ui, n, mut item, mut out)
         if item.label_len == 0 && role is .Text | .Heading | .Status { return }
@@ -383,13 +391,13 @@ fn App.act<S, Msg: std.Clone>(mut app: App<S, Msg>, id: u64, act: Act, parts: Pa
     if !reachable(app.ui, id) { return false }
     let n = app.ui.tree.find(id)
     let i = n.to_u64()
-    app.fling = .None
+    app.touching.fling = .None
     match act {
         .Tap => return app.send_tap(n)
         .Hold => {
             if !app.ui.tree.nodes[i].holds { return false }
             app.ui.tapped = app.ui.tree.nodes[i].painted
-            app.nudge(id, 0.0, true)
+            app.ui.nudge(id, 0.0, true)
         }
         .Set(v) => {
             if !app.ui.tree.nodes[i].drags { return false }
@@ -397,42 +405,42 @@ fn App.act<S, Msg: std.Clone>(mut app: App<S, Msg>, id: u64, act: Act, parts: Pa
         }
         .Scroll(to) => {
             if !(app.ui.tree.nodes[i].kind is .Scroll | .List) { return false }
-            let _ = app.scroll_by(n, to - app.ui.tree.nodes[i].scroll)
+            let _ = app.touching.scroll_by(mut app.ui, n, to - app.ui.tree.nodes[i].scroll)
         }
-        .Show => app.show(n)
+        .Show => app.touching.show(mut app.ui, n)
         .Focus => {
             if !parts.texts || !app.ui.tree.nodes[i].kind.edits() { return false }
-            app.show(n)
+            app.touching.show(mut app.ui, n)
             if app.ui.focus == id { return true }
-            app.by_finger = false
-            app.show_menu(false)
-            app.focus_on(id, Selection.at(app.ui.tree.nodes[i].text.len()))
-            app.reveal = true
+            app.writing.by_finger = false
+            app.writing.show_menu(mut app.ui, false)
+            app.writing.focus_on(mut app.ui, id, Selection.at(app.ui.tree.nodes[i].text.len()))
+            app.writing.reveal = true
         }
     }
     true
 }
 
-priv fn App.show<S, Msg>(mut app: App<S, Msg>, n: u32) {
-    let at = app.ui.tree.nodes[n.to_u64()].parent
+priv fn Touching.show<Msg>(mut touching: Touching, mut ui: Ui<Msg>, n: u32) {
+    let at = ui.tree.nodes[n.to_u64()].parent
     while at != NIL {
         let i = at.to_u64()
-        if app.ui.tree.nodes[i].kind is .Scroll | .Side | .List {
-            let pad = app.ui.tree.nodes[i].style.pad
-            let side = app.ui.tree.nodes[i].kind is .Side
-            let (x, y) = app.ui.tree.origin(n)
-            let (left, up) = app.ui.tree.origin(at)
-            let size = app.ui.tree.nodes[n.to_u64()].size
-            let edge = if app.ui.tree.nodes[i].back { left + app.ui.tree.nodes[i].size.w - pad.r - x - size.w } else { x - left - pad.l }
+        if ui.tree.nodes[i].kind is .Scroll | .Side | .List {
+            let pad = ui.tree.nodes[i].style.pad
+            let side = ui.tree.nodes[i].kind is .Side
+            let (x, y) = ui.tree.origin(n)
+            let (left, up) = ui.tree.origin(at)
+            let size = ui.tree.nodes[n.to_u64()].size
+            let edge = if ui.tree.nodes[i].back { left + ui.tree.nodes[i].size.w - pad.r - x - size.w } else { x - left - pad.l }
             let top = if side { edge } else { y - up - pad.t }
-            let below = top + (if side { size.w } else { size.h }) - view_length(app.ui.tree.nodes[i])
+            let below = top + (if side { size.w } else { size.h }) - view_length(ui.tree.nodes[i])
             // The start wins when the element is taller than the view.
             let by = if top < 0.0 { top } else if below > 0.0 { std.f32.min(below, top) } else { 0.0 }
             if by != 0.0 {
-                let _ = app.scroll_by(at, by)
-                app.nudge(app.ui.tree.nodes[i].id, 0.0, true)
+                let _ = touching.scroll_by(mut ui, at, by)
+                ui.nudge(ui.tree.nodes[i].id, 0.0, true)
             }
         }
-        at = app.ui.tree.nodes[i].parent
+        at = ui.tree.nodes[i].parent
     }
 }

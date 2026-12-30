@@ -525,7 +525,8 @@ static gboolean delete_near(GtkIMContext *input, int offset, int count, gpointer
 
 void face_field(bool other) {
     static const GtkInputPurpose purposes[] = {GTK_INPUT_PURPOSE_FREE_FORM, GTK_INPUT_PURPOSE_URL, GTK_INPUT_PURPOSE_EMAIL, GTK_INPUT_PURPOSE_NUMBER,
-        GTK_INPUT_PURPOSE_PHONE, GTK_INPUT_PURPOSE_PASSWORD, GTK_INPUT_PURPOSE_FREE_FORM, GTK_INPUT_PURPOSE_NAME, GTK_INPUT_PURPOSE_PASSWORD};
+        GTK_INPUT_PURPOSE_PHONE, GTK_INPUT_PURPOSE_PASSWORD, GTK_INPUT_PURPOSE_FREE_FORM, GTK_INPUT_PURPOSE_NAME, GTK_INPUT_PURPOSE_PASSWORD,
+        GTK_INPUT_PURPOSE_FREE_FORM, GTK_INPUT_PURPOSE_DIGITS};
     const Field *f = desk_field();
     // Without a preview it has nothing to forget, and it must not lose a dead key.
     if (other || f->from == f->to) gtk_im_context_reset(win.input);
@@ -535,7 +536,7 @@ void face_field(bool other) {
     }
     if (!other) return;
     win.input_on = f->id != 0;
-    if (f->id) g_object_set(win.input, "input-purpose", purposes[f->purpose >= 0 && f->purpose <= 8 ? f->purpose : 0], NULL);
+    if (f->id) g_object_set(win.input, "input-purpose", purposes[f->purpose >= 0 && f->purpose < (int)G_N_ELEMENTS(purposes) ? f->purpose : 0], NULL);
     gtk_event_controller_key_set_im_context(GTK_EVENT_CONTROLLER_KEY(win.keys), f->id ? win.input : NULL);
     if (f->id) gtk_im_context_focus_in(win.input);
     else gtk_im_context_focus_out(win.input);

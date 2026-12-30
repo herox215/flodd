@@ -6,10 +6,11 @@ flodd creates and builds apps.
 
   flodd create [--name NAME] [--description TEXT] [--platforms LIST] [--id ID]
       Makes a new app in the current folder.
-  flodd dev [PLATFORM] [--port N] [--device NAME] [--check off]
+  flodd dev [PLATFORM] [--port N] [--device NAME] [--mock NAME] [--check off]
       Opens the app and shows every change that is saved: in the browser, or on another platform.
       --port      of the page in the browser
       --device    which phone or emulator to use when several are connected: its serial, or a part of its name
+      --mock      answers the requests of the app from its file mocks/NAME.mock, without a server; `flodd test -h` tells more
       --check off without the check that a terminal shows after each change
   flodd setup [PLATFORM...]
       Finds what is missing on this computer to build apps, and offers to install it.
@@ -61,7 +62,7 @@ priv fn run(args: Vec<str>) -> u8 needs { command.agent.Agent, std.sys.Tty, std.
         "create" => create(Options.read(args, ["name", "description", "platforms", "id"])?)?
         "setup" => return setup(args.slice(1, args.len()))?
         "build" => build(Options.read(args, ["platforms"])?)?
-        "dev" => return dev(Options.read(args, ["port", "device", "check"])?)?
+        "dev" => return dev(Options.read(args, ["port", "device", "check", "mock"])?)?
         // Not for people: `flodd dev` calls it after a change.
         "stage" => { let (p, dir) = find_project(std.sys.Fs.resolve(".")?)?; let _ = stage(p, dir, false)? }
         "run" | "use" | "test" | "check" | "api" => return look(verb, args.slice(1, args.len()))?

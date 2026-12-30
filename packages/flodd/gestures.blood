@@ -141,42 +141,42 @@ fn Ui.nudged<Msg>(mut ui: Ui<Msg>, n: u32) -> Option<Nudge> {
 }
 
 /// The next build tells the node, if it wants to know.
-fn App.nudge<S, Msg>(mut app: App<S, Msg>, id: u64, speed: f32, done: bool) {
-    let n = app.ui.tree.find(id)
+fn Ui.nudge<Msg>(mut ui: Ui<Msg>, id: u64, speed: f32, done: bool) {
+    let n = ui.tree.find(id)
     if n == NIL { return }
     let i = n.to_u64()
-    if !(app.ui.tree.nodes[i].snaps || app.ui.tree.nodes[i].holds || (app.ui.tree.nodes[i].pulls && app.ui.tree.nodes[i].scroll < 0.0)) { return }
-    app.ui.nudge = .Some(Nudge { id, speed, done })
-    app.stale = true
+    if !(ui.tree.nodes[i].snaps || ui.tree.nodes[i].holds || (ui.tree.nodes[i].pulls && ui.tree.nodes[i].scroll < 0.0)) { return }
+    ui.nudge = .Some(Nudge { id, speed, done })
+    ui.stale = true
 }
 
 /// True while a finger rests on a control that waits for that.
-fn App.can_hold<S, Msg>(app: App<S, Msg>) -> bool {
-    let .Some(t) = app.touch else { return false }
-    let n = app.ui.tree.find(app.pressed)
-    n != NIL && !t.moving && app.ui.tree.nodes[n.to_u64()].holds
+fn Touching.can_hold<Msg>(touching: Touching, ui: Ui<Msg>) -> bool {
+    let .Some(t) = touching.touch else { return false }
+    let n = ui.tree.find(touching.pressed)
+    n != NIL && !t.moving && ui.tree.nodes[n.to_u64()].holds
 }
 
 fn App.hold_press<S, Msg>(mut app: App<S, Msg>, now: f64, parts: Parts) {
-    let .Some(t) = app.touch else { return }
-    if !app.can_hold() || now - t.last_t < HOLD || (parts.carry && app.pick_up(parts)) { return }
-    app.nudge(app.pressed, 0.0, true)
-    app.ui.tapped = app.ui.tree.nodes[app.ui.tree.find(app.pressed).to_u64()].painted
-    app.touch = .None
-    app.grip = .Free
-    app.release_press()
+    let .Some(t) = app.touching.touch else { return }
+    if !app.touching.can_hold(app.ui) || now - t.last_t < HOLD || (parts.carry && app.touching.pick_up(mut app.ui, parts)) { return }
+    app.ui.nudge(app.touching.pressed, 0.0, true)
+    app.ui.tapped = app.ui.tree.nodes[app.ui.tree.find(app.touching.pressed).to_u64()].painted
+    app.touching.touch = .None
+    app.writing.grip = .Free
+    app.touching.release_press(mut app.ui)
 }
 
 /// Hands the finger to a node that can be carried away, which wants to know both when it is held and where it goes.
-fn App.pick_up<S, Msg>(mut app: App<S, Msg>, parts: Parts) -> bool {
-    let .Some(old) = app.touch else { return false }
-    let n = app.ui.tree.find(app.pressed)
-    if n == NIL || !app.ui.tree.nodes[n.to_u64()].holds || !app.ui.tree.nodes[n.to_u64()].snaps { return false }
-    app.touch = .Some(Touch { slider: app.pressed, scroller: 0, side: 0, ..old })
+fn Touching.pick_up<Msg>(mut touching: Touching, mut ui: Ui<Msg>, parts: Parts) -> bool {
+    let .Some(old) = touching.touch else { return false }
+    let n = ui.tree.find(touching.pressed)
+    if n == NIL || !ui.tree.nodes[n.to_u64()].holds || !ui.tree.nodes[n.to_u64()].snaps { return false }
+    touching.touch = .Some(Touch { slider: touching.pressed, scroller: 0, side: 0, ..old })
     // From the place where it went down, for the hold on it.
-    app.slide(app.pressed, old.x, old.y, parts)
-    app.release_press()
-    app.stale = true
+    touching.slide(mut ui, touching.pressed, old.x, old.y, parts)
+    touching.release_press(mut ui)
+    ui.stale = true
     true
 }
 
@@ -184,13 +184,13 @@ fn App.pick_up<S, Msg>(mut app: App<S, Msg>, parts: Parts) -> bool {
 const ROLL: f64 = 120.0
 
 /// Tells a node that the wheel which moved it has stopped.
-fn App.roll_out<S, Msg>(mut app: App<S, Msg>, now: f64) {
-    let .Some(r) = app.rolled else { return }
+fn Touching.roll_out<Msg>(mut touching: Touching, mut ui: Ui<Msg>, now: f64) {
+    let .Some(r) = touching.rolled else { return }
     let (id, since) = r
-    if since == NEXT_FRAME { app.rolled = .Some((id, now)); return }
+    if since == NEXT_FRAME { touching.rolled = .Some((id, now)); return }
     if now - since < ROLL { return }
-    app.rolled = .None
-    app.nudge(id, 0.0, true)
+    touching.rolled = .None
+    ui.nudge(id, 0.0, true)
 }
 
 /// Lets the node move to where it rests.
@@ -204,30 +204,30 @@ fn Ui.send_home<Msg>(mut ui: Ui<Msg>, n: u32) {
 fn decay(x: f32) -> f32 { 1.0 / (1.0 + x * (1.0 + x * (0.5 + x * (1.0 / 6.0 + x / 24.0)))) }
 
 /// Moves every node on that is on its way. One that a finger or a wheel holds waits.
-fn App.glide<S, Msg>(mut app: App<S, Msg>, now: f64) -> bool {
-    if app.ui.glides.is_empty() { return false }
-    let dt = if app.ui.glide_t == NEXT_FRAME { 0.0 } else { clampf((now - app.ui.glide_t).to_f32() / 1000.0, 0.0, 0.1) }
-    app.ui.glide_t = now
+fn Touching.glide<Msg>(mut touching: Touching, mut ui: Ui<Msg>, now: f64) -> bool {
+    if ui.glides.is_empty() { return false }
+    let dt = if ui.glide_t == NEXT_FRAME { 0.0 } else { clampf((now - ui.glide_t).to_f32() / 1000.0, 0.0, 0.1) }
+    ui.glide_t = now
     let keep = decay(SNAP * dt)
     let k: u64 = 0
-    while k < app.ui.glides.len() {
-        let id = app.ui.glides[k]
-        let n = app.ui.tree.find(id)
-        let held = (if app.touch is .Some(t) { t.side == id || t.scroller == id } else { false }) || (if app.rolled is .Some(r) { r.0 == id } else { false })
+    while k < ui.glides.len() {
+        let id = ui.glides[k]
+        let n = ui.tree.find(id)
+        let held = (if touching.touch is .Some(t) { t.side == id || t.scroller == id } else { false }) || (if touching.rolled is .Some(r) { r.0 == id } else { false })
         k += 1
         if held { continue }
         // It goes home and no longer where the finger threw it.
-        if app.fling is .Some(f) && f.id == id { app.fling = .None }
+        if touching.fling is .Some(f) && f.id == id { touching.fling = .None }
         if n != NIL {
-            let left = rest_place(app.ui.tree.nodes[n.to_u64()]) - app.ui.tree.nodes[n.to_u64()].scroll
+            let left = rest_place(ui.tree.nodes[n.to_u64()]) - ui.tree.nodes[n.to_u64()].scroll
             let far = left.abs() > 0.5
-            let _ = app.scroll_by(n, if far { left * (1.0 - keep) } else { left })
+            let _ = touching.scroll_by(mut ui, n, if far { left * (1.0 - keep) } else { left })
             if far { continue }
         }
         k -= 1
-        let last = app.ui.glides.len() - 1
-        app.ui.glides[k] = app.ui.glides[last]
-        app.ui.glides.truncate(last)
+        let last = ui.glides.len() - 1
+        ui.glides[k] = ui.glides[last]
+        ui.glides.truncate(last)
     }
     true
 }

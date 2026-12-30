@@ -13,6 +13,7 @@ priv const TOUCH: u32 = 4
 priv const SHOT: u32 = 5
 priv const STATE: u32 = 6
 priv const BOXES: u32 = 7
+priv const MOCKS: u32 = 9
 
 /// Milliseconds that a running app has for an answer. A slow phone may still be opening the app.
 priv const ANSWER: u64 = 5000
@@ -99,11 +100,11 @@ fn number_in(raw: [u8], n: u64) -> u32 { std.bytes.load_u32_le(raw, n * 4) }
 
 fn push_low(mut out: Vec<u8>, n: u32) { for s in 0..4u32 { out.push((n >> (s * 8) & 255).to_u8()) } }
 
-priv fn App.request(mut a: App, kind: u32, id: u64 = 0, x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0, text: str = "") -> Vec<u8> needs { Agent } fails { Problem, std.sys.IoError } {
+priv fn App.request(mut a: App, kind: u32, id: u64 = 0, x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0, more: [u8] = []) -> Vec<u8> needs { Agent } fails { Problem, std.sys.IoError } {
     a.live.number = (a.live.number + 1) & 0x7fffffff
     let body: Vec<u8> = []
     for n in [a.live.number, kind, (id & 0xffffffff).to_u32(), (id >> 32).to_u32(), x.to_f32().to_bits(), y.to_f32().to_bits(), z.to_f32().to_bits()] { push_low(mut body, n) }
-    body.append_cloned(std.bytes.of_str(text))
+    body.push_bytes(more)
     let got = a.live.ask(body)? ?? []
     if got.len() < 8 || std.bytes.load_u32_le(got, 0) != a.live.number {
         let why = ended(a.live.session.folder())
@@ -115,8 +116,8 @@ priv fn App.request(mut a: App, kind: u32, id: u64 = 0, x: f64 = 0.0, y: f64 = 0
 }
 
 /// Carries out a request and takes over the screen after it. Answers whether the app used it.
-priv fn App.use_it(mut a: App, kind: u32, id: u64 = 0, x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0, text: str = "") -> bool needs { Agent } fails { Problem, std.sys.IoError } {
-    let raw = a.request(kind, id, x, y, z, text)?
+priv fn App.use_it(mut a: App, kind: u32, id: u64 = 0, x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0, more: [u8] = []) -> bool needs { Agent } fails { Problem, std.sys.IoError } {
+    let raw = a.request(kind, id, x, y, z, more)?
     let (bits, count) = (number_in(raw, 0), number_in(raw, 5).to_u64())
     a.live.moving = number_in(raw, 1) != 0
     a.w = std.f32.from_bits(number_in(raw, 2)).to_f64()
@@ -145,11 +146,15 @@ fn App.live_act(mut a: App, id: u64, kind: u32, value: f64) -> bool needs { Agen
 
 fn App.live_touch(mut a: App, x: f64, y: f64) needs { Agent } fails { Problem, std.sys.IoError } { let _ = a.use_it(TOUCH, 0, x, y)? }
 
-fn App.live_write(mut a: App, text: str) needs { Agent } fails { Problem, std.sys.IoError } { let _ = a.use_it(TYPE, 0, 0.0, 0.0, 0.0, text)? }
+fn App.live_write(mut a: App, text: str) needs { Agent } fails { Problem, std.sys.IoError } { let _ = a.use_it(TYPE, 0, 0.0, 0.0, 0.0, std.bytes.of_str(text))? }
 
 fn App.live_boxes(mut a: App) -> Vec<u8> needs { Agent } fails { Problem, std.sys.IoError } { a.request(BOXES)? }
 
 fn App.live_state(mut a: App) -> Vec<u8> needs { Agent } fails { Problem, std.sys.IoError } { a.request(STATE)? }
+
+fn App.live_mocks(mut a: App) -> Vec<u8> needs { Agent } fails { Problem, std.sys.IoError } { a.request(MOCKS)? }
+
+fn App.live_give_mocks(mut a: App, mocks: Vec<u8>) needs { Agent } fails { Problem, std.sys.IoError } { let _ = a.use_it(SET_MOCKS, 0, 0.0, 0.0, 0.0, mocks)? }
 
 /// Goes on until two looks in a row see the same and nothing moves, and at least `least` milliseconds.
 fn App.live_settle(mut a: App, least: f64) needs { Agent } fails { Problem, std.sys.IoError } {
@@ -259,7 +264,7 @@ priv fn pick(app: str, on: str) -> command.live.Session needs { std.sys.Fs, std.
 /// The running app, once it has the newest code. `live.session.trouble` says what is wrong with that code.
 fn connect(app: str, on: str) -> App needs { Agent } fails { Problem, std.sys.IoError } {
     let s = pick(app, on)?
-    let files = command.live.Files { app: s.app.clone(), source: s.source.clone() }
+    let files = command.live.Files { app: s.app.clone(), source: s.source.clone(), mock: s.mock.clone() }
     let end = command.live.now() + BUILD
     while s.digest != files.stamps(command.live.kinds_of(s.kind))? {
         if command.live.now() > end { fail problem("the newest change is not built yet") }

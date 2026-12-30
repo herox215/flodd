@@ -29,6 +29,8 @@ It prints the screen after the last step. A step is one argument:
     expect NAME is on   or off, focused, 0.50 (a slider), "Milk" (what a field holds)
     expect state.dark is true          what the app knows, see the step `state`; `items.len`, `items[0].name`
     see                 prints the screen here too
+    reply GET /items items.json        prepares the answer to a request, see `flodd test -h`; `mock NAME` prepares those of the file mocks/NAME.mock
+    sent POST /items {"name": "Milk"}  fails unless the app sent this, with a text or with fields of its JSON; `unsent` is the opposite
     # WORDS             does nothing; `--save` keeps it as a comment
     state               prints what the app knows, by the names of its struct `State`
     why NAME            explains the size and the place of an element, with the lines of the app that it comes from
@@ -53,8 +55,7 @@ Options:
     --all               prints a long screen whole, also what is out of sight
     --cost              prints how much work each step was: frames, and the boxes built, laid out and painted in them
     --json              prints everything as one JSON object
-    --net               sends real requests; otherwise the app is offline
-    --reply PART=FILE   answers requests whose URL contains PART with a file, and calls of `w.call` by their name
+    --net               sends the requests that have no prepared answer; otherwise the app is offline
     --save NAME         keeps the steps as a test when they work, see `flodd test -h`
 """
 
@@ -100,8 +101,28 @@ A test is a file tests/NAME.steps beside the app, with a step of `flodd run` in 
     restart
     expect Milk
 
-Lines that start with `#` are for the reader. `reply PART=FILE` answers requests whose URL contains PART with a file, whose path
-starts at the test; it stands before all steps. To make a test from steps that work:
+Lines that start with `#` are for the reader. A test needs no server: it says beforehand what the app gets, and can look at what it sent.
+
+    mock shop                                            the lines of the file mocks/shop.mock beside the app
+    reply POST /login 401 {"error": "wrong password"}    and before those, this one
+    tap Sign in
+    expect Wrong password
+    sent POST /login {"name": "Ada"}
+
+    reply [METHOD] ADDRESS [STATUS] [after MS] [ANSWER]
+
+ADDRESS    the end of the path, as `/items` for https://shop.example/api/items?page=2; `*` is any part of it, and alone every request. What
+           stands behind a `?` has to be asked too. `shop.example/api/items` and a whole URL work as well, and the name of a `w.call`.
+STATUS     200 by default. Instead of it: `offline`, `timeout`, `refused` (a `w.call`), or `network` for the real server
+after MS   how long it takes; longer than the app waits is a `timeout`
+ANSWER     JSON, a text in quotes, or a file, whose path starts at the file with the line. FILE.http has the status, headers and body
+
+Several lines for the same request answer it one after the other, and the last one from then on: three items, and four after one was added.
+What comes later in a test counts before what came earlier, and else the line that describes the request most exactly. With an answer
+prepared, a request without one fails the test and does not leave the computer. The same files answer while somebody works on the app,
+`flodd dev --mock shop`, and in the running app a step such as `flodd use 'reply GET /items 500'` changes them. A release has nothing of it.
+
+To make a test from steps that work:
 
     flodd run --save NAME STEP...           # plays the steps and saves them
     flodd use --save NAME [STEP...]         # saves all that was done in the running app since it was opened
@@ -112,7 +133,8 @@ Both play the test once more from the start before they save it, and want an `ex
 
 Each test starts with an app that has saved nothing. Without --on there is no window, no network and no waiting: time jumps to the
 next timer when a text is not there yet. With --on the app opens again for each test, with a storage of its own, and at the end with
-what the person had saved. There `size` changes nothing, and a test with `reply` or `open` is left out.
+what the person had saved. There `size` changes nothing, a test that begins with `mock NAME` needs
+`flodd dev PLATFORM --mock NAME`, and one that begins with `reply`, or has `open`, is left out.
 """
 
 /// `flodd check -h`

@@ -33,9 +33,21 @@ mkdir -p "$(dirname "$program")" "$files_to"
 blood pkg fetch
 if [ -n "${DEV:-}" ]; then blood=(--dev); c=(-g -O1); uses=all
 else blood=(--opt z --lto off --strip-blame); c=(-Oz -flto -fvisibility=hidden); uses=$(sh tools/flodd parts "$name" macos-arm64); fi
-more=()
+more=(); own=(); added=(); calls=
+# Code of the app and of the packages that it names for w.call: files in their folders ios/, see native.h. A framework that they import is linked.
+case " $uses " in *" all "*|*" call "*)
+  for folder in "examples/$name/ios" $(for one in $(sh tools/flodd about "$name" packages); do echo "packages/$one/ios"; done); do
+    if [ -f "$folder/Info.plist" ]; then added+=("$folder/Info.plist"); fi
+    for file in "$folder"/*.m; do
+      if [ ! -f "$file" ]; then continue; fi
+      own+=("$file"); one=$(basename "$file" .m)
+      if grep -qE "^void $one\(FloddCall" "$file"; then calls="$calls X($one)"; fi
+      for framework in $(sed -nE 's/^ *[#@](import|include) +<([A-Z][A-Za-z0-9]*)\/.*/\2/p' "$file"); do more+=(-framework "$framework"); done
+    done
+  done ;;
+esac
 . platform/apple/parts.sh
-from=.; case " $uses " in *" matter "*) c+=(-DMATTER); from=$made/more; sh tools/flodd overlay "$name" "$from" platform/matter/embed_matter.blood platform/matter/embed_crew.blood ;; esac
+from=.; if [ -n "$extra" ]; then from=$made/more; sh tools/flodd overlay "$name" "$from" $extra; fi
 if [ -z "${DEV:-}" ]; then
   # As in platform/macos/build.sh: the last link sees the app and the host's code as one program.
   mkdir "$made/cc"; printf '#!/bin/sh\nexec "%s" -flto "$@"\n' "$(command -v clang)" > "$made/cc/clang"; chmod +x "$made/cc/clang"
@@ -47,12 +59,15 @@ if [ $where != mac ]; then
   sh $gpu/library.sh $sdk "${target/arm64/air64}" "$made" "${c[@]}"
   if [ -f "$made/shaders.metallib" ]; then c+=(-DBUILT); cp "$made/shaders.metallib" "$files_to/"; fi
 fi
+if [ -n "$calls" ]; then c+=("-DCALLS=$calls"); more+=("$here/call.m"); fi # not for the shaders above
 common=(-target "$target" -isysroot "$root" -Wall -Wextra -Werror "${c[@]}" -include "$made/app.h" -I"$made" -I"$here" -I"$desk" -I"$gpu")
 if [ $where = mac ]; then common+=(-iframework "$root/System/iOSSupport/System/Library/Frameworks"); fi
 if [ -n "${TEST:-}" ]; then more+=("$TEST"); fi # see tests/run.sh
 files=("$desk/desk.c" "$made/files.c" "$gpu/batch.c"); sqlite=
 if grep -q DATABASE "$made/app.h"; then sqlite=-lsqlite3; files+=(platform/database/database.c platform/database/worker.c); fi
 for file in "${files[@]}"; do clang -std=c17 "${common[@]}" -c "$file" -o "$made/$(basename "$file" .c).o"; done
+# What an app writes is its own affair, so its warnings stop nothing.
+for file in ${own[@]+"${own[@]}"}; do clang -fobjc-arc "${common[@]}" -Wno-error -c "$file" -o "$made/own-$(basename "$file" .m).o"; done
 # The simulator reads who an app is from the program itself, and keeps secrets for no app that does not say it. Xcode does the same.
 if [ $where = simulator ]; then
   echo "<plist version=\"1.0\"><dict><key>application-identifier</key><string>$id</string></dict></plist>" > "$made/rights.plist"
@@ -103,6 +118,7 @@ cat > "$plist" <<XML
   $links
 </dict></plist>
 XML
+for file in ${added[@]+"${added[@]}"}; do /usr/libexec/PlistBuddy -c "Merge $file" "$plist"; done
 # The colour of the launch screen, and the icon. Apple's own tool makes all sizes of that from one, and tells in a plist what it is called.
 if [ $where != mac ]; then
   things=$made/things.xcassets; by='"info": {"author": "flodd", "version": 1}'; icon=()

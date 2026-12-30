@@ -179,6 +179,10 @@ test "the large title leaves as the page scrolls and the small one takes over" {
         t.send(.Wheel { x: 100.0, y: 200.0, dy: -500.0 })
         let _ = t.run(16.0)
         assert titles(t).len() == 2 && t.y("m0") == first
+        // The large title folds away, which is not an overflow.
+        t.send(.Wheel { x: 100.0, y: 200.0, dy: 24.0 })
+        let _ = t.run(16.0)
+        assert t.app.overflows().is_empty()
         let list = Semantics { }
         t.app.semantics(mut list)
         let heads: u64 = 0

@@ -1,12 +1,12 @@
 # One line for each block that `flodd tool costs` measures: the name, what it needs from `flodd.Parts` in brackets, and the code. \n is a new
 # line. STYLE, FONT, WORDS, CELL and STOPS stand for the code at the end. A new block gets a line here.
 stack: ui.stack(STYLE) WORDS
-scroll: ui.scroll(STYLE) WORDS
+scroll [scrollbars]: ui.scroll(STYLE) WORDS
 side_scroll: ui.side_scroll(STYLE) WORDS
 memo: ui.memo(1, STYLE) WORDS
 room [room]: ui.room(STYLE) { mut ui, w, _h => if w > 90.0 { ui.text("Text", FONT) } }
-list: ui.list(1000, 40.0, STYLE) CELL
-feed: ui.feed(1000, flodd.Feed { }, STYLE) CELL
+list [scrollbars]: ui.list(1000, 40.0, STYLE) CELL
+feed [scrollbars]: ui.feed(1000, flodd.Feed { }, STYLE) CELL
 theme_from: ui.stack(flodd.Style { bg: flodd.Theme.from(flodd.Color.hex(0x0b6e4f), false).page }) { mut _ui => () }
 raised [shadows]: ui.raised(4.0, STYLE) WORDS
 shaded [shadows]: ui.shaded(flodd.Shade { to: flodd.CLEAR }, STYLE) WORDS
@@ -18,6 +18,7 @@ map [zoom web pictures icons]: ui.map(flodd.MapView { }, flodd.MapTiles { }, th,
 map3d [land space surfaces zoom web pictures icons]: ui.map3d(flodd.MapView { }, flodd.MapTiles { }, th, STYLE, { _ => .Start }, { _g => () }) { mut ui => ui.pin3d(flodd.MapView { }, 48.0, 11.0) WORDS }
 moving_image: ui.moving_image("https://a.b/c.gif", STYLE)
 video [views]: ui.video("https://a.b/c.mp4", STYLE)
+native_view [views]: ui.native_view("Camera.preview", "front", STYLE)
 markdown: ui.markdown("# Text", th) { _ => .Start }
 chart: ui.chart(flodd.Chart { names: ["One", "Two"], series: [flodd.Series { name: "Text", values: [1.0, 2.0] }] }, .None, th, STYLE) { i => Msg.At(i) }
 ring_chart: ui.ring_chart([(1.0, th.accent), (2.0, th.muted)], 90.0) WORDS
@@ -68,10 +69,10 @@ wrap: ui.wrap(STYLE) WORDS
 ratio: ui.ratio(1.5, STYLE) WORDS
 at_most: ui.at_most(300.0) WORDS
 grid: ui.grid(9, 3, 4.0) CELL
-grid_list: ui.grid_list(900, 3, 40.0, 4.0, STYLE) CELL
-section_feed: ui.section_feed(9, flodd.Feed { }, STYLE, { i => i / 3 * 3 }) CELL
+grid_list [scrollbars]: ui.grid_list(900, 3, 40.0, 4.0, STYLE) CELL
+section_feed [scrollbars]: ui.section_feed(9, flodd.Feed { }, STYLE, { i => i / 3 * 3 }) CELL
 table: ui.table(["One", "Two"], [1.0, 2.0], 3, th) { mut ui, _row, _col => ui.text("Text", FONT) }
-page: ui.page("Text", .Some(.Add), th) WORDS
+page [scrollbars]: ui.page("Text", .Some(.Add), th) WORDS
 card: ui.card(th) WORDS
 divider: ui.divider(th)
 image [pictures]: ui.image("photo.jpg", flodd.ImageStyle { }, STYLE)
@@ -103,7 +104,7 @@ checked_field [texts]: ui.checked_field(s.text, "Hint", "Wrong", th) { t => Msg.
 tile: ui.tile(flodd.Tile { title: "Text", detail: "More" }, th, .Add) { mut _ui => () }
 expander [icons]: ui.expander("Text", s.on, th, .Add) WORDS
 app_bar [icons]: ui.app_bar("Text", .Some(.Add), th) { mut _ui => () }
-tall_bar [icons]: ui.tall_bar("Text", .Some(.Add), th, { mut _ui => () }) { mut ui, top => ui.scroll(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { l: 0.0, t: top, r: 0.0, b: 0.0 } }) WORDS }
+tall_bar [icons scrollbars]: ui.tall_bar("Text", .Some(.Add), th, { mut _ui => () }) { mut ui, top => ui.scroll(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { l: 0.0, t: top, r: 0.0, b: 0.0 } }) WORDS }
 nav_bar [icons]: STOPSui.nav_bar(stops, 0, th) { i => Msg.At(i) }
 nav_rail [icons]: STOPSui.nav_rail(stops, 0, th) { i => Msg.At(i) }
 tabs: ui.tabs(["One", "Two"], 0, th) { i => Msg.At(i) }
@@ -116,8 +117,11 @@ reorder [icons]: ui.reorder(3, 40.0, th, { i => i }, { _i => "Move" }, { a, _b =
 screens: ui.screens(flodd.Routes.new(s.count), th.page, .Add) CELL
 dialog: ui.dialog(s.on, th, .Add) WORDS
 sheet: ui.sheet(s.on, th, .Add) WORDS
-drawer: ui.drawer(s.on, th, .Add) WORDS
-menu: ui.menu(s.on, th, .Add) { mut ui => ui.menu_item("Text", .None, th, .Add) }
+float [floats]: ui.float(s.on, STYLE) WORDS
+hoverable [floats]: ui.hoverable(STYLE, { on => Msg.At(if on { 1 } else { 0 }) }) WORDS
+tip [floats]: ui.tip("Text", th) WORDS
+drawer [scrollbars]: ui.drawer(s.on, th, .Add) WORDS
+menu [scrollbars]: ui.menu(s.on, th, .Add) { mut ui => ui.menu_item("Text", .None, th, .Add) }
 snackbar: ui.snackbar(s.on, "Text", 0.0, th) { mut _ui => () }
 date_picker [icons]: ui.date_picker(flodd.Dates { shown: flodd.Day { year: 2026, month: 12, day: 28 } }, flodd.DateWords.english(), th) { _d => Msg.Add }
 time_picker: ui.time_picker(flodd.Time { hour: 9 }, 5, "Hour", "Minute", th) { _t => Msg.Add }
@@ -143,6 +147,7 @@ play: w.play(flodd.Sound { url: "a.mp3" }, .Start)
 shortcuts: w.shortcuts(["Mod+K"], .Start)
 when_back: w.when_back(.Start)
 when_online: w.when_online(.Start)
+compute: { let n: Option<u64> = if w.reply() is .Ok(r) { r.value() } else { .None }; w.compute(n ?? s.count, .Start) }
 keep_pictures [kept web pictures]: w.keep_pictures(["https://a.b/c.png"], .Start)
 keep_secret: w.keep_secret("a", s.text, .Start)
 secret: w.secret("a", .Start)

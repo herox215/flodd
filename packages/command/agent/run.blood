@@ -9,6 +9,7 @@ fn io_words(path: str, kind: std.sys.IoKind) -> str { "$path: ${kind.message()}"
 
 /// The screen, what the app did outside of it, and what is wrong with it.
 fn App.report(mut a: App, rects: bool, all: bool = true) needs { Agent } fails { Problem, std.sys.IoError } {
+    if a.is_live() { a.hear_requests()? }
     print("${whole(a.w)}x${whole(a.h)}${if a.title.is_empty() { "" } else { " ${quote(a.title)}" }}${if a.place.is_empty() { "" } else { " address ${quote(a.place)}" }}")
     print(a.screen(rects, all)?)
     for line in a.told { print("> $line") }
@@ -56,7 +57,7 @@ priv fn App.facts(mut a: App, steps: str) -> str needs { Agent } fails { Problem
 
 /// Prints a step with what it did.
 fn tell(step: str, changed: Vec<str>, cost: Option<Cost> = .None, took: f64 = 0.0) needs { std.sys.Stdio } {
-    if is_look(step) { return }
+    if is_look(step) || prepares(step) { return }
     print("* $step${if took != 0.0 { " (${whole(took)} ms, a timer runs)" } else { "" }}${if changed.is_empty() { ": nothing changed" } else { "" }}")
     for line in changed { print("    $line") }
     if cost is .Some(c) { print("    cost ${c.frames} frames, ${c.built} boxes built, ${c.laid_out} laid out, ${c.painted} painted; the longest took ${fixed(c.longest, 2)} ms in this slower build") }
@@ -76,8 +77,6 @@ pub struct Wish {
     /// Platform, for `use`, and how many seconds something may take to come.
     on: str = ""
     patience: f64 = 3.0
-    /// A part of a URL, and the file with the answer.
-    replies: Vec<(str, str)> = []
     steps: Vec<str> = []
 }
 
@@ -89,13 +88,12 @@ fn wish_of(args: Vec<str>, tool: str) -> Wish needs { std.sys.Env } fails { Prob
         let word = args[i].clone()
         i += 1
         let run = tool == "run"
-        let takes = word == "--save" || (run && (word == "--size" || word == "--reply")) || (!run && (word == "--on" || word == "--wait"))
+        let takes = word == "--save" || (run && word == "--size") || (!run && (word == "--on" || word == "--wait"))
         let value = if takes { args.get_cloned(i) ?? fail problem("$word needs a value") } else { "" }
         if takes { i += 1 }
         match word {
             "--save" => w.save = value
             "--size" if run => { let (wide, high) = size(value)?; w.w = wide; w.h = high }
-            "--reply" if run => { let at = value.rfind("=") ?? fail problem("write an answer as --reply PART=FILE"); w.replies.push((value[0..at].clone(), here(value[at + 1..value.len()].clone()))) }
             "--on" if !run => w.on = value
             "--wait" if !run => w.patience = number(value)?
             "--rects" => w.rects = true
@@ -116,10 +114,15 @@ priv fn play_all(name: str, w: Wish, mut app: Vec<App>, mut done: Vec<str>) need
     let with = no_host()
     with.net = w.net
     with.counts = w.cost
-    for (part, file) in w.replies { with.replies.push((part.clone(), std.sys.Fs.read(file)?)) }
+    let (first, m, together): (u64, flodd.embed.Mocks, bool) = (0, flodd.embed.Mocks { only: !w.net }, false)
+    while first < w.steps.len() && prepares(w.steps[first]) {
+        try { prepare(name, w.steps[first], typed_folder(), mut m, mut together)? } catch { Problem { why, .. } => fail problem("step ${first + 1} `${w.steps[first]}`: $why"), _ => ? }
+        first += 1
+    }
+    if first > 0 { with.mocks = m.bytes() }
     app.push(open(name, build(name, w.large)?, w.w, w.h, with)?)
     for a in mut app {
-        for n in 0..w.steps.len() {
+        for n in first..w.steps.len() {
             let step = w.steps[n].clone()
             let (before, start) = (a.before()?, a.now)
             a.host.cost = Cost { }
@@ -134,7 +137,7 @@ priv fn play_all(name: str, w: Wish, mut app: Vec<App>, mut done: Vec<str>) need
         }
         if w.json { print("{${a.facts("[${std.text.join(done, ", ")}]")?}}") } else { a.report(w.rects, w.all || w.steps.is_empty())? }
     }
-    if !w.save.is_empty() { print("> saved ${save(name, w.save, w.steps, w.w, w.h, w.replies)?}") }
+    if !w.save.is_empty() { print("> saved ${save(name, w.save, w.steps, w.w, w.h)?}") }
 }
 
 /// Answers the exit code.

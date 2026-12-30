@@ -20,7 +20,7 @@ const DEFAULTS: str = "android,web"
 fn platforms() -> Vec<Platform> {
     [
         Platform { name: "android", about: "an APK for phones and tablets", script: "platform/android/build.sh", from: "out/android/flodd.apk", to: "APP.apk", open: "adb install -r PATH" }
-        Platform { name: "web", about: "a website", script: "examples/tasks/web/build.sh", from: "out/APP", to: "web", open: "flodd serve PATH" }
+        Platform { name: "web", about: "a website", script: "platform/web/build.sh", from: "out/APP", to: "web", open: "flodd serve PATH" }
         Platform { name: "terminal", about: "one program for a terminal", script: "platform/terminal/build.sh", from: "out/terminal/APP", to: "APP", open: "./PATH" }
         Platform { name: "linux", about: "a program with a window for Linux", script: "platform/linux/build.sh", from: "out/linux/APP", to: "linux", open: "./PATH/APP" }
         Platform { name: "macos", about: "a program with a window for Macs", script: "platform/macos/build.sh", from: "out/macos/APP", to: "macos", open: "open PATH/*.app" }

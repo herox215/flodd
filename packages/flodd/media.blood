@@ -119,7 +119,7 @@ fn App.set_picture<S, Msg>(mut app: App<S, Msg>, key: u64, move file: Option<Pic
         if !(app.ui.tree.nodes[i].kind is .Image) || app.ui.tree.nodes[i].media.key != key { continue }
         app.ui.tree.nodes[i].repaint = true
         mark(mut app.ui.tree, i.to_u32())
-        app.stale = true
+        app.ui.stale = true
     }
 }
 
@@ -130,7 +130,7 @@ fn App.repaint_picture<S, Msg>(mut app: App<S, Msg>, key: u64, parts: Parts = Pa
     }
     if parts.surfaces { app.ui.tree.repaint_covered(key) }
     if parts.samples { app.ui.tree.repaint_sampled(key) }
-    app.repaint = true
+    app.ui.repaint = true
 }
 
 /// The size inside `c` that keeps the proportions of `own` where `c` leaves a choice.

@@ -34,7 +34,7 @@ priv fn open_essay() -> App<Read, Essay> needs { std.sys.Fs } fails { std.sys.Io
 priv fn found(app: App<Read, Essay>, part: str, at: u64) -> (f32, f32) {
     for i in 0..app.ui.tree.nodes.len() {
         if app.ui.tree.nodes[i].kind is .Text && app.ui.tree.nodes[i].text.contains(part) {
-            let r = app.spot(i.to_u32(), at)
+            let r = app.ui.tree.spot(app.fonts, i.to_u32(), at)
             return (r.x + 1.0, r.y + 8.0)
         }
     }
@@ -138,8 +138,8 @@ test "a finger holds a word and pulls a handle into the next paragraph" {
         let _ = app.frame(600.0, essay, essay_on)
         let _ = app.event(.Up { x, y, t: 610.0 }, essay, essay_on)
         let _ = app.frame(620.0, essay, essay_on)
-        assert copy(mut app) == "Ein" && !app.tools.end.is_empty()
-        let knob = app.tools.end
+        assert copy(mut app) == "Ein" && !app.writing.tools.end.is_empty()
+        let knob = app.writing.tools.end
         let _ = app.event(.Down { x: knob.x + 10.0, y: knob.y + 10.0, t: 1000.0, mouse: false }, essay, essay_on)
         let (to_x, to_y) = found(app, "nah", 1)
         let _ = app.event(.Move { x: to_x + 10.0, y: to_y + 20.0, t: 1100.0 }, essay, essay_on)
@@ -147,8 +147,8 @@ test "a finger holds a word and pulls a handle into the next paragraph" {
         let _ = app.frame(1210.0, essay, essay_on)
         assert copy(mut app).starts_with("Ein Satz mit Link darin\n\nlinks rechts\n\nn")
         // The other handle now holds the start, and the end stays where it was put.
-        let start = app.tools.start
-        assert !start.is_empty() && app.tools.end.y > start.y + 50.0
+        let start = app.writing.tools.start
+        assert !start.is_empty() && app.writing.tools.end.y > start.y + 50.0
         let _ = app.event(.Down { x: start.x + 10.0, y: start.y + 10.0, t: 2000.0, mouse: false }, essay, essay_on)
         let (up_x, up_y) = found(app, "Titel", 0)
         let _ = app.event(.Move { x: up_x - 5.0, y: up_y + 20.0, t: 2100.0 }, essay, essay_on)
@@ -161,6 +161,9 @@ test "the mouse colours what can be tapped, and the pointer says what lies there
     provide { std.sys.Host } {
         let app = open_essay()?
         let button = found(app, "Knopf", 2)
+        // The scrollbar comes as soon as the mouse is there.
+        let _ = app.hover(button.0, button.1 + 60.0)
+        let _ = app.frame(5.0, essay, essay_on)
         assert app.hover(button.0, button.1) == .Hand
         let f = app.frame(10.0, essay, essay_on)
         assert f.changed && f.damage.h < 60.0
@@ -174,7 +177,7 @@ test "the mouse colours what can be tapped, and the pointer says what lies there
         let word = found(app, "Satz", 1)
         assert app.hover(word.0, word.1) == .Text
         assert app.hover(390.0, 200.0) == .Arrow
-        assert app.hover(-1.0, -1.0) == .Arrow && app.hovered == 0
+        assert app.hover(-1.0, -1.0) == .Arrow && app.touching.hovered == 0
         assert app.frame(30.0, essay, essay_on).changed
     }
 }

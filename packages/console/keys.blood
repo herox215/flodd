@@ -67,7 +67,7 @@ priv fn Desk.key<S, Msg: std.Storable + std.Clone>(mut d: Desk, code: u32, mods:
     let word = ctrl || mods & terminal.MOD_ALT != 0
     if code == terminal.KEY_TAB { d.step(shift, mut host, view, on, parts); return }
     if ctrl && code == 'q' { d.quit = true; return }
-    let typing = host.app.focus() != 0
+    let field = host.app.focus()
     // A selection can also lie in a text that nobody types into.
     let k: u32 = std.u32.MAX
     if code == terminal.KEY_BACKSPACE { k = BACKSPACE }
@@ -95,14 +95,20 @@ priv fn Desk.key<S, Msg: std.Storable + std.Clone>(mut d: Desk, code: u32, mods:
         return
     }
     if k == ESCAPE {
-        if host.event(flodd.embed.KEY, 0, ESCAPE.to_f32(), far, 0.0, d.now, view, on, parts) & flodd.embed.USED == 0 && host.event(flodd.embed.KEY, 0, BACK.to_f32(), far, 0.0, d.now, view, on, parts) & flodd.embed.USED == 0 { d.set_ring(Ring { }) }
+        if host.event(flodd.embed.KEY, 0, ESCAPE.to_f32(), far, 0.0, d.now, view, on, parts) & flodd.embed.USED != 0 { d.left(field, host) } else if host.event(flodd.embed.KEY, 0, BACK.to_f32(), far, 0.0, d.now, view, on, parts) & flodd.embed.USED == 0 { d.set_ring(Ring { }) }
         return
     }
-    if typing {
-        if k != std.u32.MAX { d.bits |= host.event(flodd.embed.KEY, 0, k.to_f32(), far, 0.0, d.now, view, on, parts) }
-        else if code >= 32 && !is_named(code) && mods & (terminal.MOD_CTRL | terminal.MOD_SUPER) == 0 && std.text.Char.check(code) is .Some(c) {
-            let _ = host.app.event(.Text(std.text.from_scalar(c)), view, on, parts)
-        }
+    let letter = k == std.u32.MAX && code >= 32 && !is_named(code) && mods & (terminal.MOD_CTRL | terminal.MOD_SUPER) == 0
+    // At a field that Enter has left, Enter and letters go on in it.
+    if field == 0 && (k == ENTER || letter) && d.sense.items.any({ s => s.id == d.ring.id && s.role is .Field && !s.away }) {
+        field = d.ring.id
+        d.set_ring(Ring { })
+        let _ = host.act(field, flodd.embed.FOCUS, 0.0, view, on, parts)
+        if k == ENTER { return }
+    }
+    if field != 0 {
+        if k != std.u32.MAX { d.bits |= host.event(flodd.embed.KEY, 0, k.to_f32(), far, 0.0, d.now, view, on, parts); if k == ENTER { d.left(field, host) } }
+        else if letter && std.text.Char.check(code) is .Some(c) { let _ = host.app.event(.Text(std.text.from_scalar(c)), view, on, parts) }
         return
     }
     if k == ENTER || code == ' ' {
@@ -123,6 +129,9 @@ priv fn Desk.key<S, Msg: std.Storable + std.Clone>(mut d: Desk, code: u32, mods:
     let (x, y) = d.scrolled(wide, high)
     d.bits |= host.event(flodd.embed.WHEEL, 0, x, y, by, d.now, view, on, parts)
 }
+
+/// The ring stays at a field that the cursor has left.
+priv fn Desk.left<S, Msg>(mut d: Desk, field: u64, host: flodd.embed.Host<S, Msg>) { if field != 0 && host.app.focus() == 0 { d.set_ring(Ring { id: field }) } }
 
 /// Where the keys scroll: around the ring, or else in the largest region.
 priv fn Desk.scrolled(d: Desk, wide: f32, high: f32) -> (f32, f32) {

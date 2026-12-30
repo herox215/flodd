@@ -184,7 +184,7 @@ priv fn keep_ratio(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constrain
     let ratio = std.f32.max(t.nodes[n.to_u64()].arg, 0.001)
     let w = std.f32.min(c.max_w, c.max_h * ratio)
     // Without a limit on either side there is nothing to fill.
-    let size = if w < UNBOUNDED { c.clamp(Size { w, h: w / ratio }) } else { Size { w: c.min_w, h: c.min_w / ratio } }
+    let size = if w < UNBOUNDED { c.clamp(Size { w, h: cells(w / ratio, CELL_H) }) } else { Size { w: c.min_w, h: cells(c.min_w / ratio, CELL_H) } }
     let _ = all_in(mut t, fonts, parts, n, Constraints.tight(size.w, size.h))
     size
 }

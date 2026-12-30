@@ -48,7 +48,7 @@ priv fn Server.file(s: Server, given: std.json.Value) -> str needs { std.sys.Fs 
 /// Runs a command of `flodd` as if somebody typed it in that folder.
 priv fn Server.flodd(s: Server, folder: str, words: Vec<str>) -> Reply needs { std.sys.Process } fails { std.sys.IoError } {
     // The client talks through the input of this process.
-    let all = ["env", "-u", "FLODD_HERE", "-u", "FLODD_SOURCE", "-u", "FLODD_HOME", "sh", "-c", "exec \"$$@\" </dev/null", "sh", "${s.home}/flodd"].to_vec()
+    let all = ["env", "-u", "FLODD_HERE", "-u", "FLODD_SOURCE", "-u", "FLODD_HOME", "FLODD_INSIDE=${s.base}", "sh", "-c", "exec \"$$@\" </dev/null", "sh", "${s.home}/flodd"].to_vec()
     all.append_cloned(words)
     let said = command.tools.ask(all, cwd: folder.clone())?
     let parts = [said.out.trim_end(), said.err.trim_end()].to_vec().filter { p => !p.is_empty() }
@@ -142,10 +142,11 @@ priv fn Server.dev(s: Server, given: std.json.Value, mut pages: Vec<Page>) -> Re
     std.sys.Fs.make_dir_all(place)?
     let log = "$place/mcp-dev-${std.sys.Process.pid()}-${pages.len()}.txt"
     // The shell says its number and becomes `flodd dev`, which goes on by itself, with its words in a file.
-    let port = word_in(given, "port")
-    let words = ["env", "-u", "FLODD_HERE", "-u", "FLODD_SOURCE", "-u", "FLODD_HOME", "sh", "-c",
+    let (port, mock) = (word_in(given, "port"), word_in(given, "mock"))
+    let words = ["env", "-u", "FLODD_HERE", "-u", "FLODD_SOURCE", "-u", "FLODD_HOME", "FLODD_INSIDE=${s.base}", "sh", "-c",
         "log=$$1; shift; \"$$@\" </dev/null >\"$$log\" 2>&1 & echo $$!", "sh", log.clone(), "${s.home}/flodd", "dev"].to_vec()
     if !port.is_empty() { words.append_cloned(["--port", port]) }
+    if !mock.is_empty() { words.append_cloned(["--mock", mock]) }
     let pid: u64 = command.tools.ask(words, cwd: folder.clone())?.out.trim().parse_u64() ?? fail problem("`flodd dev` did not start")
     let end = command.live.now() + 120000
     let said = ""

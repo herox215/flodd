@@ -4,12 +4,13 @@ namespace showcase
 @derive(Copy, Eq, flodd.Keep)
 enum PhoneMsg {
     Share, File, Camera, Library, Photo, Near, Exact, Place, Scan, Code, Note, Remind, Withdraw, Done, Pick, Picked, Copy, Buzz(flodd.Buzz)
-    Awake, Play, Song, Played, Quiet, Clock, Told, Returned
+    Awake, Play, Song, Played, Quiet, Clock, Told, Returned, Primes, Counted
 }
 
-@derive(Copy, flodd.Keep) struct Phone { photo: bool = false, awake: bool = false, sound: u32 = 0, returned: u64 = 0 }
+@derive(Copy, flodd.Keep) struct Phone { photo: bool = false, awake: bool = false, sound: u32 = 0, returned: u64 = 0, job: u32 = 0 }
 
 priv const PHOTO: str = "photo"
+priv const BELOW: u64 = 30000000
 
 fn on_phone(mut s: State, m: PhoneMsg, mut w: flodd.Work<Msg>) {
     let note = flodd.Note { tag: "showcase", title: "Flodd Showcase", text: "Tap here to open the charts.", address: "charts" }
@@ -55,6 +56,11 @@ fn on_phone(mut s: State, m: PhoneMsg, mut w: flodd.Work<Msg>) {
         .Quiet => { w.cancel(s.phone.sound); s.said = "Stopped" }
         .Clock => { let _ = w.now(.Phone(.Told)) }
         .Told => if w.reply() is .Ok(r) { if r.moment() is .Some(now) { s.said = "${now.day.text()}, ${now.time.text()}" } }
+        .Primes => { s.said = "Counting"; s.phone.job = w.compute(BELOW, .Phone(.Counted)) }
+        .Counted => {
+            s.phone.job = 0
+            s.said = match move w.reply() { .Ok(r) => "${r.value<u64>() ?? 0} prime numbers", .Err(why) => told(why) }
+        }
         .Returned => { s.phone.returned += 1; let _ = w.when_back(.Phone(.Returned)) }
     }
 }
@@ -78,6 +84,9 @@ fn phone(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
         }
         part("Sound", "", th, mut ui) { mut ui =>
             buttons([("Play a tone", .Phone(.Play)), ("From the internet", .Phone(.Song)), ("Stop", .Phone(.Quiet))], th, mut ui)
+        }
+        part("A long calculation", "Counts the prime numbers below 30 million on another thread. The wheel goes on turning.", th, mut ui) { mut ui =>
+            if s.phone.job == 0 { buttons([("Count", .Phone(.Primes))], th, mut ui) } else { ui.spinner(th) }
         }
         part("Screen and clock", "Leave the app and return: it was brought back ${s.phone.returned} times.", th, mut ui) { mut ui =>
             option("Keep the screen on", "", s.phone.awake, th, mut ui, .Phone(.Awake))

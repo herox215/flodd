@@ -1,0 +1,93 @@
+namespace flodd
+
+@derive(Copy) priv struct Shelf { long: bool = true, back: bool = false, got: u64 = 0 }
+
+/// Twenty boxes of 40 in a window of 200 by 200, each of which can be tapped.
+priv fn shelf(s: Shelf, mut ui: Ui<u64>) {
+    ui.right_to_left(s.back)
+    ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
+        for i in 0..(if s.long { 20u64 } else { 3 }) { ui.tappable(Style { w: .Fill, h: .Px(40.0) }, i + 1) { mut _ui => } }
+    }
+}
+priv fn shelf_on(mut s: Shelf, move got: u64, mut _w: Work<u64>) { s.got = got }
+
+priv fn shelf_app(move s: Shelf) -> App<Shelf, u64> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Shelf, u64>(move s, test_fonts()?, 200.0, 200.0)
+    let _ = app.frame(0.0, shelf, shelf_on)
+    app
+}
+
+/// The bar that a mouse at this point sees.
+priv fn App.bar_at(mut app: App<Shelf, u64>, x: f32, y: f32) -> Rect {
+    let _ = app.hover(x, y)
+    let _ = app.frame(16.0, shelf, shelf_on)
+    app.touching.bar.seen
+}
+priv fn App.press_at(mut app: App<Shelf, u64>, x: f32, y: f32, mouse: bool) { let _ = app.event(.Down { x, y, t: 20.0, mouse }, shelf, shelf_on) }
+priv fn App.move_to(mut app: App<Shelf, u64>, x: f32, y: f32) { let _ = app.event(.Move { x, y, t: 30.0 }, shelf, shelf_on) }
+priv fn App.lift_at(mut app: App<Shelf, u64>, x: f32, y: f32) { let _ = app.event(.Up { x, y, t: 40.0 }, shelf, shelf_on) }
+priv fn App.far(app: App<Shelf, u64>) -> f32 { app.ui.tree.nodes[scroller_at(app.ui, 50.0, 50.0, false, Parts { }).to_u64()].scroll }
+
+test "a bar shows while the mouse is over what scrolls" {
+    provide { std.sys.Host } {
+        let app = shelf_app(Shelf { })?
+        assert app.touching.bar.seen.is_empty()
+        // A quarter of the page is to be seen.
+        assert app.bar_at(50.0, 50.0) == Rect { x: 191.0, y: 2.0, w: 6.0, h: 49.0 }
+        assert app.list.cmds[app.list.cmds.len() - 1] is .Fill { .. }
+        // It is wider under the mouse, where nothing below it lights up or is a hand.
+        assert app.hover(100.0, 100.0) == .Hand
+        assert app.hover(195.0, 100.0) == .Arrow && app.touching.hovered == 0
+        assert app.bar_at(195.0, 100.0).w == 8.0
+        let shown = app.frame(20.0, shelf, shelf_on)
+        assert !shown.changed
+        assert app.bar_at(-1.0, -1.0).is_empty()
+        assert app.frame(30.0, shelf, shelf_on).damage.is_empty()
+    }
+}
+
+test "the bar follows the page, and what fits has none" {
+    provide { std.sys.Host } {
+        let app = shelf_app(Shelf { })?
+        let _ = app.bar_at(50.0, 50.0)
+        let _ = app.event(.Wheel { x: 50.0, y: 50.0, dy: 300.0, t: 0.0 }, shelf, shelf_on)
+        assert app.bar_at(50.0, 50.0).y == 75.5
+        app.state.long = false
+        app.refresh()
+        assert app.bar_at(50.0, 50.0).is_empty()
+        app.state = Shelf { back: true }
+        app.refresh()
+        let _ = app.bar_at(50.0, 50.0)
+        assert app.bar_at(50.0, 50.0).x == 3.0
+    }
+}
+
+test "the mouse pulls the page by its bar, and beside the handle the page comes there" {
+    provide { std.sys.Host } {
+        let app = shelf_app(Shelf { })?
+        let _ = app.bar_at(195.0, 10.0)
+        app.press_at(195.0, 10.0, true)
+        assert app.far() == 0.0
+        app.move_to(20.0, 83.5)
+        assert (app.far() - 300.0).abs() < 0.01
+        // Beyond the end it waits for the mouse to come back.
+        app.move_to(195.0, 900.0)
+        assert app.far() == 600.0
+        app.move_to(195.0, 170.0)
+        assert app.far() == 600.0
+        app.move_to(195.0, 83.5)
+        assert (app.far() - 300.0).abs() < 0.01
+        app.lift_at(195.0, 85.0)
+        app.move_to(195.0, 10.0)
+        assert (app.far() - 300.0).abs() < 0.01 && app.state.got == 0
+        let _ = app.bar_at(195.0, 175.0)
+        app.press_at(195.0, 175.0, true)
+        assert app.far() == 600.0
+        app.lift_at(195.0, 175.0)
+        let _ = app.frame(50.0, shelf, shelf_on)
+        // A finger taps what lies there.
+        app.press_at(195.0, 175.0, false)
+        app.lift_at(195.0, 175.0)
+        assert app.state.got == 20
+    }
+}

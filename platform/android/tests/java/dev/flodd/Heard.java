@@ -30,11 +30,12 @@ final class Heard {
     /** A call that nothing has begun to answer. */
     Call open(int id) {
         Call[] made = {null};
-        use("Open", call -> made[0] = call);
+        use("Open", new Native() { @Override public void call(Call call) { made[0] = call; } });
         send(id, "Open.it", "");
         return made[0];
     }
 
+    void shown(boolean on) { calls.shown(on); }
     void cancel(int id) { stops.remove(id).run(); }
     boolean brought(int id, boolean ok, Intent data) { return calls.brought(id, ok, data); }
 

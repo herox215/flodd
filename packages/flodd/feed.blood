@@ -32,7 +32,7 @@ const AT_END: f32 = UNBOUNDED * 0.5
 /// where its style says so, such as with `h: .Fill`.
 @inline
 pub fn Ui.feed<Msg>(mut ui: Ui<Msg>, rows: u64, feed: Feed, style: Style, body: (mut Ui<Msg>, u64) -> ()) {
-    let place = open(mut ui, .Scroll, style)
+    let place = needs_scrollbars(mut ui, .Scroll, style)
     let (from, to, above) = plan(mut ui.tree, place.node.to_u64(), rows, feed, ui.window.h)
     ui.box(Style { h: .Px(above) })
     for row in from..to {
@@ -156,6 +156,7 @@ pub fn Ui.focus<Msg>(mut ui: Ui<Msg>, turn: u32) {
     let old = ui.tree.find(ui.focus)
     if old != NIL { ui.tree.nodes[old.to_u64()].repaint = true }
     ui.focus = ui.tree.nodes[i].id
+    ui.edited = ""
     ui.sel = Selection.at(ui.tree.nodes[i].text.len())
     ui.tree.nodes[i].repaint = true
     into_sight(mut ui.tree, n)

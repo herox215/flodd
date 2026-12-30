@@ -6,12 +6,17 @@ namespace flodd
 pub fn Ui.on_enter<Msg>(mut ui: Ui<Msg>, move msg: Msg) {
     let .Some(n) = ui.nudge else { return }
     if ui.parent == NIL { return }
-    let last = if ui.cursor == NIL { ui.tree.nodes[ui.parent.to_u64()].last } else { ui.tree.nodes[ui.cursor.to_u64()].prev }
+    let last = ui.last_built()
     let at = ui.tree.find(n.id)
     while at != NIL && at != last { at = ui.tree.nodes[at.to_u64()].parent }
     if at == NIL { return }
     ui.nudge = .None
     ui.out.push(msg)
+}
+
+/// What was built just before in the same parent, `NIL` for nothing.
+priv fn Ui.last_built<Msg>(ui: Ui<Msg>) -> u32 {
+    if ui.cursor != NIL { ui.tree.nodes[ui.cursor.to_u64()].prev } else if ui.parent != NIL { ui.tree.nodes[ui.parent.to_u64()].last } else { NIL }
 }
 
 /// A field with a magnifier and, once it has text, a button that empties it. `clear` names that button.
@@ -34,13 +39,15 @@ pub fn Ui.search_field<Msg>(mut ui: Ui<Msg>, value: str, hint: str, clear: str, 
     }
 }
 
-/// Words to choose from, below a field. Without any it takes no space. `send` gets the index of the chosen one.
+/// Words to choose from, over the page beside the field built just before and as wide. `send` gets the index of the chosen one.
 @inline
 pub fn Ui.suggestions<Msg>(mut ui: Ui<Msg>, words: [str], th: Theme, send: (u64) -> Msg) {
-    if words.len() > 0 {
-        let place = open(mut ui, .Column, Style { w: .Fill, pad: Insets.all(6.0), radius: th.panel_radius, bg: th.surface, border: th.border, border_color: th.line })
-        for i in 0..words.len() { ui.menu_item(words[i], .None, th, send(i)) }
-        close(mut ui, place)
+    let field = ui.last_built()
+    let w: Dim = if field == NIL { .Hug } else { .Px(ui.tree.nodes[field.to_u64()].size.w) }
+    ui.float(words.len() > 0, Style { }) { mut ui =>
+        ui.scroll(Style { w, pad: Insets.all(6.0), radius: th.panel_radius, bg: th.surface, border: th.border, border_color: th.line }) { mut ui =>
+            for i in 0..words.len() { ui.menu_item(words[i], .None, th, send(i)) }
+        }
     }
 }
 

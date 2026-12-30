@@ -1,10 +1,10 @@
 #!/bin/sh
-# Writes Has.java: has.sh USE... with what `flodd tool parts` says of the app, and `swipe`, `edges` and `link`.
+# Writes Has.java: has.sh USE... with what `flodd tool parts` says of the app, and `swipe`, `edges`, `fill` and `link`.
 # CODE holds the classes for w.call, each with its package.
 echo "package dev.flodd;"
 echo "/** What the app uses of the device, and whether it asks for swipe_back. R8 leaves out the rest. */"
 echo "final class Has {"
-for use in SHARE FILE PHOTO NOTE REMINDER PLACE EXACT SCAN NOW DATABASE SWIPE EDGES PICK CLIP BUZZ AWAKE SOUND SOCKET KEYS BACK ONLINE HELD VIEW SECRET PROVE ENTER RECORD STREAM LINK TALK FULL CALL PUSH FETCH TIMER KEEP OPEN TEXTS PICTURES; do
+for use in SHARE FILE PHOTO NOTE REMINDER PLACE EXACT SCAN NOW DATABASE SWIPE EDGES PICK CLIP BUZZ AWAKE SOUND SOCKET KEYS BACK ONLINE HELD COMPUTE VIEW FILM OWN SECRET PROVE ENTER RECORD STREAM LINK TALK FULL CALL PUSH FETCH TIMER KEEP OPEN TEXTS PICTURES FILL; do
   case " $(echo "$*" | tr a-z A-Z) " in *" $use "*) has=true ;; *) has=false ;; esac
   echo "    static final boolean $use = $has;"
 done

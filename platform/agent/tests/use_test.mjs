@@ -54,9 +54,30 @@ async function tests(use, app, kind, file) {
   await use(["--save", "nothing"], 1, "not saved: a test needs a step that says")
 }
 
+// Prepared answers stand in for the server, in a new version of the code too, and somebody can change them while the app runs.
+async function answers(use, app, kind, file) {
+  const change = (name, from, to) => { const at = path.join(path.dirname(file), name); fs.writeFileSync(at, fs.readFileSync(at, "utf8").replace(from, to)) }
+  await use(["tap Sign in", "expect Milk", 'sent POST /login {"from": "app"}', "unsent POST /items"], 0, "/api/items: 200, as prepared")
+  await use(["reply GET /items 500", "tap Load", "expect Status 500"], 0, "/api/items: 500, as prepared")
+  change("app.blood", '"Load"', '"Load all"')
+  await use(["tap Load all", "expect Bread", "mock shop", "reply DELETE /items", "tap Load all", "tap Load all", "expect Eggs"])
+  change("mocks/items.txt", "Milk", "Honey")
+  await use(["tap Load all", "expect Honey"])
+  change("mocks/shop.mock", "reply GET /items more.txt", "reply GET /items no.txt")
+  await use([], 1, "mocks/shop.mock:4: `reply GET /items no.txt`: no.txt: ")
+  change("mocks/shop.mock", "reply GET /items no.txt", "")
+  change("mocks/shop.mock", "reply Battery", "# Battery")
+  const test = (name, ...lines) => { fs.mkdirSync(path.join(path.dirname(file), "tests"), { recursive: true }); fs.writeFileSync(path.join(path.dirname(file), "tests", `${name}.steps`), `${lines.join("\n")}\n`) }
+  test("listed", "mock shop", "tap Sign in", "expect Honey")
+  test("own", "mock shop", "reply /login 401", "tap Sign in", "expect Refused with 401")
+  test("other", "mock else", "tap Sign in")
+  fs.writeFileSync(path.join(path.dirname(file), "mocks/else.mock"), "reply * offline\n")
+  await check(["test", app, "--on", kind], 0, "tests/own.steps: `reply` works only without --on", "tests/other.steps: it needs `flodd dev --mock else`", "ok, 1 passed")
+}
+
 // Starts `flodd dev` for an app, on a Mac behind all other windows. Answers how to stop it.
-function start(kind, app, home) {
-  const dev = ["tools/flodd", "dev", app], env = { ...process.env, XDG_DATA_HOME: home, FLODD_BEHIND: "1" }
+function start(kind, app, home, more) {
+  const dev = ["tools/flodd", "dev", app, ...more], env = { ...process.env, XDG_DATA_HOME: home, FLODD_BEHIND: "1" }
   if (kind === "terminal") {
     const screen = `flodd-use-${process.pid}`, tmux = (...words) => spawnSync("tmux", words)
     tmux("new-session", "-d", "-s", screen, "-x", "90", "-y", "24", `cd '${ROOT}' && XDG_DATA_HOME='${home}' ${dev.join(" ")} --terminal`)
@@ -68,7 +89,7 @@ function start(kind, app, home) {
 }
 
 // Plays with a copy of an example, so that a test that fails leaves no change behind.
-async function session(kind, example, play) {
+async function session(kind, example, play, ...more) {
   const app = `used_${example}_${kind}`, folder = path.join(ROOT, "examples", app), home = fs.mkdtempSync(path.join(os.tmpdir(), "flodd-use-"))
   // An app saves here on a Mac, whatever XDG_DATA_HOME says.
   const mac = kind === "macos" ? path.join(os.homedir(), "Library/Application Support/flodd", app) : ""
@@ -76,12 +97,18 @@ async function session(kind, example, play) {
   let stop, browser, phone
   const use = (words, code = 0, ...parts) => check(["use", app, "--on", kind, ...words], code, ...parts), facts = path.join(ROOT, "out/dev", `${app}-${kind}`, "session.json")
   try {
-    fs.cpSync(path.join(ROOT, "examples", example), folder, { recursive: true })
+    const own = path.join(ROOT, "platform/agent/tests", example)
+    if (fs.existsSync(own)) for (const name of ["embed.blood", "package.blood"]) {
+      fs.mkdirSync(folder, { recursive: true })
+      fs.writeFileSync(path.join(folder, name), fs.readFileSync(path.join(ROOT, "examples/hello", name), "utf8").replace(/\bhello\b/g, example))
+    }
+    fs.cpSync(fs.existsSync(own) ? own : path.join(ROOT, "examples", example), folder, { recursive: true })
     for (const name of fs.readdirSync(folder).filter(n => n.endsWith(".blood"))) {
       const file = path.join(folder, name)
       fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll(`namespace ${example}`, `namespace ${app}`).replace(`name: "${example}"`, `name: "${app}"`))
     }
-    stop = start(kind, app, home)
+    if (fs.existsSync(own)) await check(["tool", "fill", app])
+    stop = start(kind, app, home, more)
     for (const end = Date.now() + (kind === "android" ? 120_000 : 20_000); !fs.existsSync(facts); await sleep(50)) assert(Date.now() < end, `${kind} did not start`)
     if (kind === "android") phone = JSON.parse(fs.readFileSync(facts, "utf8"))
     if (kind === "web") {
@@ -107,4 +134,5 @@ async function session(kind, example, play) {
 await Promise.all((process.argv.length > 2 ? process.argv.slice(2) : ["linux", "terminal", "web"]).map(async kind => {
   await session(kind, "hello", steps)
   await session(kind, "notes", tests)
+  await session(kind, "shop", answers, "--mock", "shop")
 }))

@@ -1,0 +1,53 @@
+/// Puts prepared answers between an app and its host, on every platform. Only the copy of Flodd for development builds has this file, see `mark_mocks`
+/// in packages/command/tools/overlay.blood; there, `order` and `answer` of embed_work.blood have the names that are used here.
+namespace flodd.embed
+
+/// What `flodd dev --mock` prepared, as `Mocks.bytes`.
+priv fn given() -> Vec<u8> { [] }
+
+/// See drive.blood.
+const ASK_MOCKS: u32 = 9
+const SET_MOCKS: u32 = 10
+pub const MOCKS: u32 = 0x80000009
+
+fn prepared() -> Mocks { Mocks.from(given()) }
+
+pub fn Host.order<S, Msg>(mut host: Host<S, Msg>, mut out: [u8], parts: flodd.Parts = flodd.Parts { }) -> u64 {
+    host.app.ask_first(mut host.mocks)
+    host.order_of_host(mut out, parts)
+}
+
+pub fn Host.answer<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, id: u32, code: u32, head: [u8], body: [u8], on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts = flodd.Parts { }) -> bool {
+    let .Some((mock, pieces)) = host.mocks.take(id) else {
+        // An older version of the code was waiting for a prepared answer. No request ends without a status.
+        let lost = code == DONE && host.app.work.waiting.any { w => w.id == id && w.job is .Fetch }
+        return host.answer_of_host(id, if lost { OFFLINE } else { code }, head, body, on, parts)
+    }
+    let heads = std.bytes.of_str(mock.head)
+    if !pieces || mock.code < 100 { return host.answer_of_host(id, mock.code, heads, mock.body, on, parts) }
+    if !host.answer_of_host(id, mock.code, heads, [], on, parts) { return false }
+    let _ = mock.body.is_empty() || host.answer_of_host(id, PIECE, [], mock.body, on, parts)
+    let _ = host.answer_of_host(id, DONE, [], [], on, parts)
+    true
+}
+
+/// The app and its prepared answers for the next version of the code, see `flodd.App.snapshot`. 0 bytes when the app has to be asked again.
+pub fn Host.save<S: flodd.Keep, Msg: flodd.Keep>(host: Host<S, Msg>, names: [str]) -> Vec<u8> {
+    let app = host.app.snapshot(names)
+    if app.is_empty() { return app }
+    let mocks = host.mocks.bytes()
+    let out: Vec<u8> = []
+    put_text(mut out, given())
+    put_text(mut out, mocks)
+    out.push_bytes(app)
+    out
+}
+
+/// Goes on from those bytes. What was prepared since the app was opened stays, unless its file has changed.
+pub fn Host.restore<S: flodd.Keep + std.Storable, Msg: flodd.Keep + std.Storable + std.Clone>(mut host: Host<S, Msg>, bytes: [u8], alive: bool, on: (mut S, move Msg, mut flodd.Work<Msg>) -> ()) -> flodd.Restored {
+    let from = std.bytes.Reader.new(bytes)
+    let .Some(file) = text_from(mut from) else { return .No }
+    let .Some(mocks) = text_from(mut from) else { return .No }
+    if file == given() { host.mocks = Mocks.from(mocks) }
+    host.app.restore(bytes[from.pos()..bytes.len()], alive, on)
+}

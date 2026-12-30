@@ -2,13 +2,13 @@
 /// change may use. Only development builds contain them.
 namespace APP
 
-/// The app as bytes for the next version of its code, see `flodd.App.snapshot`. `given` holds the names
+/// The app as bytes for the next version of its code, see `flodd.embed.Host.save`. `given` holds the names
 /// of the pictures that the host adds itself, one on each line. Answers the length, and copies the bytes
 /// when `out` has room for them. 0 means that the app waits for its storage; try again after that.
 @export("fl_dev_save")
 pub fn fl_dev_save(raw: u64, given: [u8], mut out: [u8]) -> u64 {
     let names = std.text.from_utf8_lossy(given).lines()
-    let bytes = std.hot.try_with_box<Handle, Vec<u8>>(raw) { h => h.host.app.snapshot(names) } ?? []
+    let bytes = std.hot.try_with_box<Handle, Vec<u8>>(raw) { h => h.host.save(names) } ?? []
     if bytes.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, bytes) }
     bytes.len()
 }
@@ -18,7 +18,7 @@ pub fn fl_dev_save(raw: u64, given: [u8], mut out: [u8]) -> u64 {
 /// not fit, which `lost` receives with a space between them.
 @export("fl_dev_restore")
 pub fn fl_dev_restore(raw: u64, bytes: [u8], alive: u32, mut lost: [u8]) -> u64 {
-    let got = std.hot.try_with_box_mut<Handle, flodd.Restored>(raw) { h => h.host.app.restore(bytes, alive == 1, on) } ?? .No
+    let got = std.hot.try_with_box_mut<Handle, flodd.Restored>(raw) { h => h.host.restore(bytes, alive == 1, on) } ?? .No
     let names = match got { .No => return 0, .Whole => "", .Without(all) => std.text.join(all, " ") }
     if names.len() <= lost.len() { let _ = std.slice.copy_bytes(mut lost, std.bytes.of_str(names)) }
     names.len() + 1

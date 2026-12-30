@@ -1,53 +1,5 @@
-/// What an app orders from its host, for one without a window: packages/flodd/embed_work.blood has the same numbers. Nothing here leaves this
-/// process, unless `--net` allows requests.
+/// What an app orders from its host, for one without a window. Nothing here leaves this process, unless `--net` allows requests.
 namespace command.agent
-
-priv const FETCH: u32 = 1
-priv const TIMER: u32 = 2
-priv const LOAD: u32 = 3
-priv const SAVE: u32 = 4
-priv const REMOVE: u32 = 5
-priv const FORGET: u32 = 6
-priv const DECODE: u32 = 7
-priv const OPEN: u32 = 10
-priv const ADDRESS: u32 = 11
-priv const VISIT: u32 = 12
-priv const SHARE: u32 = 14
-priv const FILE: u32 = 15
-priv const PHOTO: u32 = 16
-priv const NOTE: u32 = 17
-priv const QUERY: u32 = 18
-priv const CHANGE: u32 = 19
-priv const PLACE: u32 = 20
-priv const SCAN: u32 = 21
-priv const NOW: u32 = 22
-priv const PICK: u32 = 23
-priv const CLIP: u32 = 24
-priv const BUZZ: u32 = 25
-priv const AWAKE: u32 = 26
-priv const SOUND: u32 = 27
-priv const SOCKET: u32 = 28
-priv const TELL: u32 = 29
-priv const SHORTCUTS: u32 = 30
-priv const ONLINE: u32 = 32
-priv const VIEWS: u32 = 33
-priv const SECRET: u32 = 34
-priv const PROVE: u32 = 35
-priv const ENTER: u32 = 36
-priv const RECORD: u32 = 37
-priv const RECORDED: u32 = 38
-priv const STREAM: u32 = 39
-priv const TALK: u32 = 40
-priv const FULL: u32 = 41
-priv const CALL: u32 = 42
-priv const HELD: u32 = 43
-
-// How an order ends.
-priv const DONE: u32 = 0
-priv const OFFLINE: u32 = 1
-priv const GONE: u32 = 3
-priv const REFUSED: u32 = 5
-priv const PIECE: u32 = 100
 
 /// A tenth of a second of a microphone that hears nothing.
 priv fn silence() -> Vec<u8> {
@@ -82,93 +34,93 @@ fn App.carry_out(mut a: App, raw: [u8]) needs { Agent } fails { Problem, std.sys
     }
     let (name, head, body) = (lossy(parts[0]), lossy(parts[1]), parts[2].clone())
     match kind {
-        FETCH | STREAM => a.fetch(id, ms, name, head, body, kind == STREAM)?
-        TIMER => {
+        flodd.embed.FETCH | flodd.embed.STREAM => a.fetch(id, ms, name, head, body, kind == flodd.embed.STREAM)?
+        flodd.embed.TIMER => {
             a.forget_timer(id)
             a.timers.push(Timer { id, at: a.now + ms.to_f64() })
             if a.began < 0.0 { a.began = a.now }
         }
-        LOAD => { let kept = a.host.store.get_cloned(name); a.answer(id, if kept is .Some(_) { DONE } else { GONE }, "", kept ?? [])? }
-        SAVE => { a.host.store.insert(name, body); a.answer(id, DONE)? }
-        REMOVE => { let _ = a.host.store.remove(name); a.answer(id, DONE)? }
-        FORGET => {
+        flodd.embed.LOAD => { let kept = a.host.store.get_cloned(name); a.answer(id, if kept is .Some(_) { flodd.embed.DONE } else { flodd.embed.MISSING }, "", kept ?? [])? }
+        flodd.embed.SAVE => { a.host.store.insert(name, body); a.answer(id, flodd.embed.DONE)? }
+        flodd.embed.REMOVE => { let _ = a.host.store.remove(name); a.answer(id, flodd.embed.DONE)? }
+        flodd.embed.FORGET => {
             a.forget_timer(id)
             a.host.takes.retain { t => t != id }
             if a.host.hands.order == .Some(id) { a.host.hands.order = .None }
             if a.host.lines.contains(id) { a.host.lines.retain { l => l != id }; a.says("closed the line") }
         }
-        DECODE => a.host.pictures.push([id, ms, std.bytes.load_u32_le(body, 0), std.bytes.load_u32_le(body, 4)])
-        OPEN => a.says("opened $name")
-        ADDRESS => { a.place = name; a.title = head }
-        VISIT => {
+        flodd.embed.DECODE => a.host.pictures.push([id, ms, std.bytes.load_u32_le(body, 0), std.bytes.load_u32_le(body, 4)])
+        flodd.embed.OPEN => a.says("opened $name")
+        flodd.embed.ADDRESS => { a.place = name; a.title = head }
+        flodd.embed.VISIT => {
             a.host.visit = .Some(id)
             let first = a.host.address.clone()
             a.host.address = .None
             if first is .Some(address) { a.visit(address)? }
         }
-        QUERY | CHANGE => a.query(id, name, parts[1], kind == CHANGE, ms, body)?
-        NOW => a.answer(id, DONE, "", std.bytes.of_str(date_at(a.now)))?
-        CLIP => { a.clip = lossy(body); a.says("copied \"${a.clip}\"") }
-        BUZZ => a.says("trembled")
-        AWAKE => a.says(if ms != 0 { "keeps the screen on" } else { "lets the screen go dark" })
-        FULL => a.says(if ms == 0 { "gives the whole screen back" } else { "takes the whole screen${if ms & 2 != 0 { " on its side" } else { "" }}" })
-        SOUND => {
+        flodd.embed.QUERY | flodd.embed.CHANGE => a.query(id, name, parts[1], kind == flodd.embed.CHANGE, ms, body)?
+        flodd.embed.NOW => a.answer(id, flodd.embed.DONE, "", std.bytes.of_str(date_at(a.now)))?
+        flodd.embed.CLIP => { a.clip = lossy(body); a.says("copied \"${a.clip}\"") }
+        flodd.embed.BUZZ => a.says("trembled")
+        flodd.embed.AWAKE => a.says(if ms != 0 { "keeps the screen on" } else { "lets the screen go dark" })
+        flodd.embed.FULL => a.says(if ms == 0 { "gives the whole screen back" } else { "takes the whole screen${if ms & 2 != 0 { " on its side" } else { "" }}" })
+        flodd.embed.SOUND => {
             // Nobody hears it, so it is over at once, but for one that goes on until it is stopped.
             a.says("played ${if name.is_empty() { "${body.len()} bytes" } else { name.clone() }}")
-            if !head.ends_with("1") { a.answer(id, DONE)? }
+            if !head.ends_with("1") { a.answer(id, flodd.embed.DONE)? }
         }
-        SOCKET => {
+        flodd.embed.SOCKET => {
             a.says("called $name; `hear TEXT` lets the server say something")
             a.host.lines.push(id)
             a.answer(id, 101)?
         }
-        TELL => a.says(if head.is_empty() { "said \"${lossy(body)}\"" } else { "said ${body.len()} bytes" })
-        SHORTCUTS => { let all = std.text.split_whitespace(lossy(body)); a.host.shortcuts_id = id; a.host.shortcuts = all.map { w => w.clone() } }
-        HELD => { a.host.hands.order = .Some(id); a.tell_hands()? }
-        ONLINE => a.answer(id, DONE)?
-        VIEWS => for line in lossy(body).lines() {
-            let cells = line.split("\t")
+        flodd.embed.TELL => a.says(if head.is_empty() { "said \"${lossy(body)}\"" } else { "said ${body.len()} bytes" })
+        flodd.embed.COMPUTE => { let (code, found) = a.compute(body)?; a.answer(id, code, "", found)? }
+        flodd.embed.SHORTCUTS => { let all = std.text.split_whitespace(lossy(body)); a.host.shortcuts_id = id; a.host.shortcuts = all.map { w => w.clone() } }
+        flodd.embed.CONTROLS => { a.host.hands.order = .Some(id); a.tell_hands()? }
+        flodd.embed.ONLINE => a.answer(id, flodd.embed.DONE)?
+        flodd.embed.VIEWS => for line in lossy(body).split("\u{1e}") {
+            let cells = line.split("\u{1f}")
+            if cells.len() < 2 { continue }
             let flags: u64 = cells[0].split(" ")[1].parse_u64() ?? 0
-            let said = "shows ${if flags & 1 != 0 { "the web page" } else { "the video" }} ${cells[1]}, which is an empty place in a picture of this host"
+            let what = if flags & 1 != 0 { "the web page" } else if flags & 64 != 0 { "the moving picture" } else if flags & 128 != 0 { "the view" } else { "the video" }
+            let said = "shows $what ${cells[1]}, which is an empty place in a picture of this host"
             if !a.told.contains(said) { a.says(said) }
         }
-        TALK => if ms != 0 { a.says("said \"${lossy(body)}\" to the web page $name") }
-        SECRET => match ms {
-            0 => { let kept = a.host.secrets.get_cloned(name); a.answer(id, if kept is .Some(_) { DONE } else { GONE }, "", kept ?? [])? }
-            1 => { a.says("kept the secret $name"); a.host.secrets.insert(name, body); a.answer(id, DONE)? }
-            _ => { a.says("forgot the secret $name"); let _ = a.host.secrets.remove(name); a.answer(id, DONE)? }
+        flodd.embed.TALK => if ms != 0 { a.says("said \"${lossy(body)}\" to the web page $name") }
+        flodd.embed.SECRET => match ms {
+            0 => { let kept = a.host.secrets.get_cloned(name); a.answer(id, if kept is .Some(_) { flodd.embed.DONE } else { flodd.embed.MISSING }, "", kept ?? [])? }
+            1 => { a.says("kept the secret $name"); a.host.secrets.insert(name, body); a.answer(id, flodd.embed.DONE)? }
+            _ => { a.says("forgot the secret $name"); let _ = a.host.secrets.remove(name); a.answer(id, flodd.embed.DONE)? }
         }
-        PROVE => { a.says("asked the person to prove who they are: \"$name\", and they did"); a.answer(id, DONE)? }
-        ENTER => {
+        flodd.embed.PROVE => { a.says("asked the person to prove who they are: \"$name\", and they did"); a.answer(id, flodd.embed.DONE)? }
+        flodd.embed.ENTER => {
             let address = name.replace("{back}", "app%3A%2Fsigned-in").replace("{state}", "state").replace("{challenge}", "challenge")
             a.says("opened $address to sign in, and came back with the code `code`")
-            a.answer(id, DONE, "Back: app:/signed-in\nVerifier: verifier", std.bytes.of_str("app:/signed-in?code=code&state=state"))?
+            a.answer(id, flodd.embed.DONE, "Back: app:/signed-in\nVerifier: verifier", std.bytes.of_str("app:/signed-in?code=code&state=state"))?
         }
-        RECORD => a.host.takes.push(id)
-        RECORDED => if a.host.takes.contains(ms) {
+        flodd.embed.RECORD => a.host.takes.push(id)
+        flodd.embed.RECORDED => if a.host.takes.contains(ms) {
             a.host.takes.retain { t => t != ms }
             a.says("recorded nothing but silence")
-            a.answer(ms, DONE, "Type: audio/wav", silence())?
+            a.answer(ms, flodd.embed.DONE, "Type: audio/wav", silence())?
         }
-        CALL => {
-            for (part, reply) in a.host.replies.clone() {
-                if name.contains(part) { a.says("called $name with \"${lossy(body)}\": answered by --reply"); return a.answer(id, DONE, "", reply)? }
-            }
-            a.says("called $name with \"${lossy(body)}\": refused, --reply $name=FILE answers it")
-            a.answer(id, REFUSED)?
+        flodd.embed.CALL => {
+            a.says("called $name with \"${lossy(body)}\": refused, `reply $name FILE` answers it")
+            a.answer(id, flodd.embed.REFUSED)?
         }
-        SHARE | FILE | PHOTO | NOTE | PLACE | SCAN | PICK => {
+        flodd.embed.SHARE | flodd.embed.FILE | flodd.embed.PHOTO | flodd.embed.NOTE | flodd.embed.PLACE | flodd.embed.SCAN | flodd.embed.PICK => {
             let what = match kind {
-                SHARE => "share"
-                FILE => "share a file"
-                PHOTO => "take a photo"
-                NOTE => "notify"
-                PLACE => "tell the place"
-                SCAN => "scan a code"
+                flodd.embed.SHARE => "share"
+                flodd.embed.FILE => "share a file"
+                flodd.embed.PHOTO => "take a photo"
+                flodd.embed.NOTE => "notify"
+                flodd.embed.PLACE => "tell the place"
+                flodd.embed.SCAN => "scan a code"
                 _ => "choose a file"
             }
             a.says("asked to $what: refused, this host has no device")
-            a.answer(id, REFUSED)?
+            a.answer(id, flodd.embed.REFUSED)?
         }
         _ => {}
     }
@@ -192,22 +144,16 @@ priv fn App.query(mut a: App, id: u32, name: str, steps: Vec<u8>, change: bool, 
 priv fn App.give(mut a: App, id: u32, code: u32, heads: str, got: [u8], pieces: bool) needs { Agent } fails { Problem } {
     if !pieces { return a.answer(id, code, heads, got)? }
     a.answer(id, code, heads)?
-    if !got.is_empty() { a.answer(id, PIECE, "", got)? }
-    a.answer(id, DONE)?
+    if !got.is_empty() { a.answer(id, flodd.embed.PIECE, "", got)? }
+    a.answer(id, flodd.embed.DONE)?
 }
 
 priv fn App.fetch(mut a: App, id: u32, ms: u32, url: str, head: str, body: Vec<u8>, pieces: bool) needs { Agent } fails { Problem, std.sys.IoError } {
     let lines = head.split("\n")
     let method = lines[0].clone()
-    for (part, reply) in a.host.replies.clone() {
-        if url.contains(part) {
-            a.says("$method $url: 200 from --reply")
-            return a.give(id, 200, "", reply, pieces)?
-        }
-    }
     if !a.host.net || !(url.starts_with("http://") || url.starts_with("https://")) {
-        a.says("$method $url: offline, use --net or --reply")
-        return a.answer(id, OFFLINE)?
+        a.says("$method $url: offline, use --net or a step such as `reply $method ${path_of(url)} FILE`")
+        return a.answer(id, flodd.embed.OFFLINE)?
     }
     // Beside the libraries, and gone afterwards. Some servers turn away curl by its own name.
     let place = "$OUT/net-${std.sys.Process.pid()}"
@@ -233,7 +179,7 @@ priv fn App.fetch(mut a: App, id: u32, ms: u32, url: str, head: str, body: Vec<u
     std.sys.Fs.remove_tree(place)?
     if !said.ok {
         a.says("$method $url: ${said.err.trim()}")
-        return a.answer(id, OFFLINE)?
+        return a.answer(id, flodd.embed.OFFLINE)?
     }
     let code: u64 = said.out.trim().parse_u64() ?? 0
     a.says("$method $url: $code, ${got.len()} bytes")

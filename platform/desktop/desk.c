@@ -17,10 +17,6 @@
 #include "../matter/crew.h"
 #endif
 
-// Kinds of orders, see packages/flodd/embed_work.blood and embed_words.blood.
-enum { FETCH = 1, TIMER, LOAD, SAVE, REMOVE, FORGET, DECODE, WORDS, PIECES, OPEN, ADDRESS, VISIT, TEXTS, SHARE, SHARE_FILE, PHOTO, NOTE, QUERY, CHANGE, PLACE, SCAN, NOW,
-       SECRET = 34, PROVE, ENTER, RECORD, RECORDED, STREAM, TALK };
-
 // A line of text in logical pixels, for the arrow keys, and how long a step of the keys glides, as on the web.
 enum { LINE = 40, GLIDE = 45 };
 
@@ -152,7 +148,7 @@ static void keep(uint32_t kind, uint32_t id, const char *key, size_t key_len, co
     char path[4096];
     Bytes found = {0};
     path_of(path, sizeof path, key, key_len);
-    uint32_t code = kind == LOAD ? load(path, &found) : kind == SAVE ? save(path, body, len) : remove(path) == 0 || errno == ENOENT ? DONE : STORAGE;
+    uint32_t code = kind == ORDER_LOAD ? load(path, &found) : kind == ORDER_SAVE ? save(path, body, len) : remove(path) == 0 || errno == ENOENT ? DONE : STORAGE;
     fl_answer(desk_app, id, code, NULL, 0, found.at, found.len);
     free(found.at);
 }
@@ -250,7 +246,7 @@ static void words(uint32_t kind, uint32_t id, const uint8_t *at, size_t len) {
         uint32_t look = take_number(&at);
         int32_t left = (int32_t)take_number(&at), right = (int32_t)take_number(&at);
         size_t n = take_number(&at);
-        if (kind == WORDS) face_measure(&out, size, look, (const char *)at, n);
+        if (kind == ORDER_WORDS) face_measure(&out, size, look, (const char *)at, n);
         else face_draw_word(&out, size, look, (const char *)at, n, left, right);
         at += n;
     }
@@ -317,10 +313,10 @@ static double time_of(const char *when) {
 }
 
 static void device(uint32_t kind, uint32_t id, uint32_t ms, const char *name, char *head, const uint8_t *body, size_t len) {
-    if (kind == SHARE_FILE) { face_share_file(id, name, head, body, len); return; }
-    if (kind == PHOTO) { face_photo(id, ms == 0); return; }
+    if (kind == ORDER_FILE) { face_share_file(id, name, head, body, len); return; }
+    if (kind == ORDER_PHOTO) { face_photo(id, ms == 0); return; }
     const char *first = line(&head), *second = line(&head);
-    if (kind == SHARE) { face_share(id, first, second, head); return; }
+    if (kind == ORDER_SHARE) { face_share(id, first, second, head); return; }
     const char *title = line(&head);
     if (*title) face_note(id, first, time_of(second), title, head, name);
     else face_withdraw(first);
@@ -386,6 +382,9 @@ static bool forget_more(uint32_t id) {
 #ifdef HOLDS
     if (forget_controls(id)) return true;
 #endif
+#ifdef CALLS
+    if (call_hang_up(id)) return true;
+#endif
     return forget_gear(id);
 }
 
@@ -405,55 +404,58 @@ static bool take_order(void) {
     memcpy(head, part[1], size[1]); head[size[1]] = 0;
     memcpy(body, part[2], size[2]);
     switch (kind) {
-    case FETCH: case STREAM:
+    case ORDER_FETCH: case ORDER_STREAM:
         // A GET with a body is refused everywhere, because a browser refuses it.
         if ((strncasecmp(name, "https://", 8) && strncasecmp(name, "http://", 7)) || (size[2] && (!strncmp(head, "GET", 3) || !strncmp(head, "HEAD", 4))))
             fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0);
 #ifdef STREAMS
-        else if (kind == STREAM) face_stream(id, ms, name, head, (uint8_t *)body, size[2]);
+        else if (kind == ORDER_STREAM) face_stream(id, ms, name, head, (uint8_t *)body, size[2]);
 #endif
         else face_fetch(id, ms, name, head, (uint8_t *)body, size[2]);
         break;
-    case TIMER: add_timer(id, ms); break;
-    case LOAD: case SAVE: case REMOVE: keep(kind, id, name, size[0], (uint8_t *)body, size[2]); break;
-    case FORGET: if (id == desk.visit) desk.visit = 0; else if (!drop_timer(id) && !forget_more(id)) face_hang_up(id); break;
-    case DECODE: decode(id, (uint8_t *)body); break;
-    case WORDS: case PIECES: words(kind, id, (uint8_t *)body, size[2]); break;
-    case OPEN: if (may_open(name)) face_open(name); break;
-    case ADDRESS: dev_title(*head ? head : TITLE); break;
-    case VISIT:
+    case ORDER_TIMER: add_timer(id, ms); break;
+    case ORDER_LOAD: case ORDER_SAVE: case ORDER_REMOVE: keep(kind, id, name, size[0], (uint8_t *)body, size[2]); break;
+    case ORDER_FORGET: if (id == desk.visit) desk.visit = 0; else if (!drop_timer(id) && !forget_more(id)) face_hang_up(id); break;
+    case ORDER_DECODE: decode(id, (uint8_t *)body); break;
+    case ORDER_WORDS: case ORDER_PIECES: words(kind, id, (uint8_t *)body, size[2]); break;
+    case ORDER_OPEN: if (may_open(name)) face_open(name); break;
+    case ORDER_ADDRESS: dev_title(*head ? head : TITLE); break;
+    case ORDER_VISIT:
         if (desk.address) fl_answer(desk_app, id, DONE, NULL, 0, (const uint8_t *)desk.address, strlen(desk.address));
         else desk.visit = id;
         desk.address = NULL;
         break;
 #ifdef DEVICE
-    case SHARE: case SHARE_FILE: case PHOTO: case NOTE: device(kind, id, ms, name, head, (uint8_t *)body, size[2]); break;
+    case ORDER_SHARE: case ORDER_FILE: case ORDER_PHOTO: case ORDER_NOTE: device(kind, id, ms, name, head, (uint8_t *)body, size[2]); break;
 #endif
 #ifdef GEAR
-    case SHORTCUTS:
+    case ORDER_SHORTCUTS:
         gear.shortcuts = id;
         gear.keys = checked(realloc(gear.keys, size[2] + 1));
         memcpy(gear.keys, body, size[2]);
         gear.keys[size[2]] = 0;
         break;
-    case RETURNED: gear.returned = id; break;
-    case PICK: case CLIP: case BUZZ: case AWAKE: case SOUND: case SOCKET: case TELL: case ONLINE: case FULL:
+    case ORDER_RETURNED: gear.returned = id; break;
+    case ORDER_PICK: case ORDER_CLIP: case ORDER_BUZZ: case ORDER_AWAKE: case ORDER_SOUND: case ORDER_SOCKET: case ORDER_TELL: case ORDER_ONLINE: case ORDER_FULL:
         gear_order(kind, id, ms, name, head, (uint8_t *)body, size[2]);
         break;
 #endif
 #ifdef HOLDS
-    case HOLD_KEYS: desk_controls(id); break;
+    case ORDER_CONTROLS: desk_controls(id); break;
+#endif
+#ifdef COMPUTES
+    case ORDER_COMPUTE: compute_order(id, (uint8_t *)body, size[2]); break;
 #endif
 #ifdef VIEW
-    case VIEWS: views_order((uint8_t *)body, size[2]); break;
+    case ORDER_VIEWS: views_order((uint8_t *)body, size[2]); break;
 #endif
 #ifdef TALKS
-    case TALK: talk_order(id, ms, name, body, size[2]); break;
+    case ORDER_TALK: talk_order(id, ms, name, body, size[2]); break;
 #endif
 #ifdef DATABASE
-    case QUERY: case CHANGE: ask_database(kind == CHANGE, id, ms, name, size[0], (uint8_t *)head, size[1], (uint8_t *)body, size[2]); break;
+    case ORDER_QUERY: case ORDER_CHANGE: ask_database(kind == ORDER_CHANGE, id, ms, name, size[0], (uint8_t *)head, size[1], (uint8_t *)body, size[2]); break;
 #endif
-    case NOW: {
+    case ORDER_NOW: {
         time_t seconds = time(NULL);
         struct tm now;
         char text[64];
@@ -463,26 +465,36 @@ static bool take_order(void) {
         break;
     }
 #ifdef PLACES
-    case PLACE: face_place(id, ms); break;
+    case ORDER_PLACE: face_place(id, ms); break;
 #endif
 #ifdef SCANS
-    case SCAN: face_scan(id, name, head); break;
+    case ORDER_SCAN: face_scan(id, name, head); break;
 #endif
 #ifdef SECRETS
-    case SECRET: face_secret(id, ms, name, (uint8_t *)body, size[2]); break;
+    case ORDER_SECRET: face_secret(id, ms, name, (uint8_t *)body, size[2]); break;
 #endif
 #ifdef PROVES
-    case PROVE: face_prove(id, name); break;
-#else
-    case PROVE:
+    case ORDER_PROVE: face_prove(id, name); break;
 #endif
-    case CALL: fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0); break;
+#ifdef CALLS
+    case ORDER_CALL: face_call(id, name, (uint8_t *)body, size[2]); break;
+#endif
+    // What this app was built without. One branch for both, so that an app with neither does not grow.
+#ifndef PROVES
+    case ORDER_PROVE:
+#endif
+#ifndef CALLS
+    case ORDER_CALL:
+#endif
+#if !defined(PROVES) || !defined(CALLS)
+        fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0); break;
+#endif
 #ifdef ENTERS
-    case ENTER: face_enter(id, name, head); break;
+    case ORDER_ENTER: face_enter(id, name, head); break;
 #endif
 #ifdef RECORDS
-    case RECORD: face_record(id, ms); break;
-    case RECORDED: face_recorded(ms); break;
+    case ORDER_RECORD: face_record(id, ms); break;
+    case ORDER_RECORDED: face_recorded(ms); break;
 #endif
     default: break;
     }

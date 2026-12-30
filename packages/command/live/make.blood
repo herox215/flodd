@@ -1,4 +1,4 @@
-/// Builds the next version of an app that `flodd dev` shows: `flodd tool make APP KIND SOURCE [send]`. It runs beside `flodd dev`, which
+/// Builds the next version of an app that `flodd dev` shows: `flodd tool make APP KIND SOURCE [send] [mock=NAME]`. It runs beside `flodd dev`, which
 /// goes on answering the browser meanwhile. SOURCE is `-` in the workspace of Flodd itself.
 namespace command.live
 
@@ -6,27 +6,33 @@ const EMBED: str = "platform/dev/embed_dev.blood"
 /// What an app in which solids fall has more of, in the browser and elsewhere.
 const FAR: [str; 1] = ["platform/matter/embed_far.blood"]
 const NEAR: [str; 2] = ["platform/matter/embed_matter.blood", "platform/matter/embed_alone.blood"]
+/// Optimises a development build. To build it takes about half a second longer after a change.
+const FAST: [str; 3] = ["--opt", "2", "--symbols"]
 
-fn make(app: str, kind: str, source: str, send: bool) needs { command.tools.System } fails { command.Refused, std.sys.IoError } {
+fn make(app: str, kind: str, source: str, more: Vec<str>) needs { command.tools.System } fails { command.Refused, std.sys.IoError } {
     let files = Files { app: app.clone(), source: if source == "-" { "" } else { source.clone() } }
-    let start = now()
+    let (start, mocks): (u64, Vec<u8>) = (now(), [])
     try {
+        for word in more { if word.starts_with("mock=") { mocks = command.agent.prepared_for(if files.source.is_empty() { "examples/$app" } else { files.source }, command.tools.cut(word, 5, word.len()))? } }
         files.bring()?
         let out = folder_for(app, kind)
         std.sys.Fs.make_dir_all(out)?
         match kind {
-            "web" => { compile(app, out, "$out/app.wasm", ["--target", "wasm32-unknown-unknown"])?; page(files, out)? }
+            "web" => { compile(app, out, "$out/app.wasm", ["--target", "wasm32-unknown-unknown"], mocks)?; page(files, out)? }
             "android" => {
-                compile(app, out, "$out/core.so", ["--target", "android-arm64"])?
-                if send { push(app, "$out/core.so", start)? }
+                compile(app, out, "$out/core.so", ["--target", "android-arm64"], mocks)?
+                if more.contains("send") { push(app, "$out/core.so", start)? }
             }
             "terminal" => {
-                command.tools.terminal(app, "$out/app", .Reload)?
-                blood("$out/app", ["$app.terminal.main", "--dev", "-o", "${std.sys.Fs.resolve(out)?}/new"])?
+                command.tools.terminal(app, "$out/app", .Reload, mocks)?
+                // The processor draws spaces and shaders there, which takes five times as long without optimising.
+                let words = ["$app.terminal.main", "-o", "${std.sys.Fs.resolve(out)?}/new"].to_vec()
+                words.append_cloned(if says(app, [".space(", ".map3d(", "effect("])? { FAST.to_vec() } else { ["--dev"].to_vec() })
+                blood("$out/app", words)?
                 std.sys.Fs.rename("$out/new", "$out/news/next")?
             }
             _ => {
-                compile(app, out, "$out/core.so", [])?
+                compile(app, out, "$out/core.so", [], mocks)?
                 let old = command.tools.listed("$out/news", ".so")?
                 std.sys.Fs.rename("$out/core.so", "$out/news/core-${wall()}.so")?
                 for path in old { std.sys.Fs.remove(path)? }
@@ -45,13 +51,13 @@ priv fn blood(work: str, words: Vec<str>) needs { std.sys.Process } fails { comm
     let _ = command.tools.must(all, cwd: work.clone(), env: ["NO_COLOR=1"])?
 }
 
-/// Builds the app with the calls for hot reload.
-priv fn compile(app: str, out: str, target: str, options: Vec<str>) needs { command.tools.System } fails { command.Refused, std.sys.IoError } {
+/// Builds the app with the calls for hot reload and the prepared answers.
+priv fn compile(app: str, out: str, target: str, options: Vec<str>, mocks: Vec<u8>) needs { command.tools.System } fails { command.Refused, std.sys.IoError } {
     let extra = [EMBED, command.tools.BADGE].to_vec()
     let how = ["--dev"].to_vec()
-    if falls(app)? {
-        // Thousands of solids are too much for code that is not optimised: ten times as slow. To build it takes about half a second longer after a change.
-        how = ["--opt", "2", "--symbols"]
+    if says(app, [".matter("])? {
+        // Thousands of solids are too much for code that is not optimised: ten times as slow.
+        how = FAST.to_vec()
         extra.append_cloned(if target.ends_with(".wasm") { FAR.to_vec() } else { NEAR.to_vec() })
     }
     let words = [app.clone(), "--emit", "cdylib"].to_vec()
@@ -60,17 +66,20 @@ priv fn compile(app: str, out: str, target: str, options: Vec<str>) needs { comm
     words.append_cloned(["-o", "${std.sys.Fs.resolve(out)?}/${command.tools.name_of(target)}"])
     // With the line of the app that made each box, for `flodd use`. What the compiler says is about the sources as they are.
     let numbered = command.tools.gather(app, extra.clone())?
+    numbered.prepare(mocks)?
     command.tools.number_blocks(app, mut numbered)?
     numbered.lay("$out/app")?
     let done: Option<()> = try blood("$out/app", words)
     if done is .Some(_) { return }
-    command.tools.overlay(app, "$out/app", extra)?
+    let plain = command.tools.gather(app, extra)?
+    plain.prepare(mocks)?
+    plain.lay("$out/app")?
     blood("$out/app", words)?
 }
 
-/// Whether solids fall in this app.
-priv fn falls(app: str) -> bool needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
-    for path in command.tools.walk("examples/$app", ".blood")? { if command.read_text(path)?.contains(".matter(") { return true } }
+/// Whether the code of this app has one of the `words`, such as `.matter(` where solids fall.
+priv fn says(app: str, words: [str]) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    for path in command.tools.walk("examples/$app", ".blood")? { let text = command.read_text(path)?; if (words.any { w => text.contains(w) }) { return true } }
     false
 }
 

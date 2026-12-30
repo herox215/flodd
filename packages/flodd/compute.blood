@@ -1,0 +1,52 @@
+/// Work that takes longer than a picture may, beside the app: on a thread of its own, or in a worker of the browser. No picture and no touch waits for it.
+///
+/// ```blood
+/// @derive(flodd.Keep) enum Task { Primes(u64) }
+///
+/// fn compute(task: Task) -> Vec<u64> { match task { .Primes(below) => primes(below) } }
+///
+/// .Count => s.job = w.compute(Task.Primes(s.below), .Counted)
+/// .Counted => if w.reply() is .Ok(r) { s.primes = r.value() ?? [] }
+/// ```
+namespace flodd
+
+/// Runs the app's function `compute` with `task`, and sends `then` when it is done. That function lies beside `on` and `view`, and takes one type of task, mostly an
+/// enum. It sees nothing else of the app, because it runs in another place. [[Reply.value]] of [[Work.reply]] has what it gave back, or there is `.Err(.Refused)` when
+/// it broke off, or in a terminal. Several can run at once. After [[Work.cancel]] no message comes, and a browser stops the work; elsewhere it ends for nothing.
+pub fn Work.compute<Msg, T: Keep>(mut w: Work<Msg>, task: T, move then: Msg) -> u32 { w.ask(device_compute(packed(task)), move then) }
+
+@inline(never)
+priv fn device_compute(move task: Vec<u8>) -> Order { Order { job: .Compute, body: move task } }
+
+/// What the app's `compute` gave back. `.None` when it is of another type.
+pub fn Reply.value<T: Keep>(r: Reply) -> Option<T> { read<T>(r.body, mut []) }
+
+/// Runs `compute` for the body of an order with the job `.Compute`, and answers the body of its [[Reply]]: for hosts, and for tests that play one.
+/// `.None` when the task is none that it takes.
+pub fn run_task<T: Keep, Found: Keep>(task: [u8], compute: (T) -> Found) -> Option<Vec<u8>> {
+    let .Some(read) = read<T>(task, mut []) else { return .None }
+    .Some(packed(compute(read)))
+}
+
+priv fn packed<T: Keep>(value: T) -> Vec<u8> {
+    let out: Vec<u8> = []
+    Keep.keep(value, mut out)
+    out
+}
+
+/// Bytes in a task or in what comes back, such as a picture. A `Vec<u8>` works too, but takes six times the room.
+@derive(Eq)
+pub struct Blob { bytes: Vec<u8> = [] }
+
+priv const BYTES: u8 = 'b'
+
+impl Keep for Blob {
+    fn keep(x: Self, mut out: Vec<u8>) {
+        out.push(BYTES)
+        out.append_copy(x.bytes)
+    }
+    fn back(from: [u8], mut _lost: Vec<str>) -> Option<Self> {
+        if from.is_empty() || from[0] != BYTES { return .None }
+        .Some(Blob { bytes: from[1..].to_vec() })
+    }
+}

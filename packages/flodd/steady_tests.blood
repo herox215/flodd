@@ -65,7 +65,7 @@ test "a page follows the finger from the place where it became a scroll" {
         }
         assert near(last, 57.0 - SLOP)
         // What it took to get going still counts for the throw.
-        assert app.fling is .Some(f) && f.speed > 300.0
+        assert app.touching.fling is .Some(f) && f.speed > 300.0
     }
 }
 
@@ -77,9 +77,9 @@ test "a throw goes just as far at any frame rate, and does not creep at its end"
             app.has_pixels(2.625)
             let _ = app.frame(0.0, plates, plates_on)
             let root = app.ui.tree.root.to_u64()
-            app.fling = .Some(Fling { id: app.ui.tree.nodes[root].id, speed: 1200.0, t: 0.0 })
+            app.touching.fling = .Some(Fling { id: app.ui.tree.nodes[root].id, speed: 1200.0, t: 0.0 })
             let (n, still, was): (u64, u64, f32) = (0, 0, 0.0)
-            while app.fling is .Some(_) && n < 1000 {
+            while app.touching.fling is .Some(_) && n < 1000 {
                 n += 1
                 let _ = app.frame(n.to_f64() * 1000.0 / rate, plates, plates_on)
                 let at = std.f32.round(app.ui.tree.nodes[root].scroll * 2.625)

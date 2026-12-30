@@ -8,6 +8,14 @@ priv const PARTS: [str; 2] = ["packages", "examples"]
 /// Among the files to add, it stands for the badge that shows that an app is in development.
 pub const BADGE: str = "packages/flodd/badge.blood"
 
+/// Where the prepared answers get into the framework.
+priv const MOCKS: str = "packages/flodd/embed_mocks.blood"
+
+priv const COMPUTE: str = "platform/compute/embed_compute.blood"
+
+/// Whether an app has the function that `w.compute` runs.
+priv fn computes(c: Copy, own: str) -> bool { std.slice.any(c.files.keys_view(), { path => path.starts_with(own) && (c.files.get_cloned(path) ?? "").contains("\nfn compute(") }) }
+
 /// The files of a workspace by their paths, before they are written.
 pub struct Copy { files: Map<str, str> = Map.new() }
 
@@ -37,10 +45,14 @@ fn without_apps() -> Copy needs { std.sys.Fs } fails { std.sys.IoError } {
 fn gather(app: str, extra: Vec<str>) -> Copy needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
     let (c, own) = (without_apps()?, package(app)?)
     for path in walk(own, ".blood")? { c.files.insert(path.clone(), command.read_text(path)?) }
-    for path in extra {
+    // A development build has it as soon as the app has the function.
+    let all = extra.clone()
+    if std.slice.any(extra, { path => name_of(path) == "embed_dev.blood" }) && computes(c, own) { all.push(COMPUTE.clone()) }
+    for path in all {
+        if path == COMPUTE && !computes(c, own) { fail refuse("$app calls `w.compute`, which runs the app's own function `compute`. Write `fn compute(task: Task) -> Found` beside `on` and `view`: `flodd api compute`.") }
         if path == BADGE { mark_badge(mut c)?; continue }
         c.files.insert("$own/${name_of(path)}", command.read_text(path)?.replace("namespace APP", "namespace $app"))
-        if name_of(path) == "embed_dev.blood" { mark_overflows(mut c, "$own/embed.blood")? }
+        if name_of(path) == "embed_dev.blood" { mark_overflows(mut c, "$own/embed.blood")?; mark_mocks(mut c)? }
     }
     c
 }
@@ -53,11 +65,29 @@ priv fn mark_overflows(mut c: Copy, embed: str) fails { command.Refused } {
     c.files.insert(embed.clone(), text.replace(start, "${start}checks: true, ").replace("checks: true, }", "checks: true }"))
 }
 
+/// Has the framework look for prepared answers before its host does. A released app knows nothing of them.
+priv fn mark_mocks(mut c: Copy) needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    c.files.insert(MOCKS.clone(), command.read_text("platform/dev/embed_mocks.blood")?)
+    c.swap("packages/flodd/embed.blood", "    canvas: flodd.raster.Canvas\n", "    canvas: flodd.raster.Canvas\n    mocks: Mocks = prepared()\n")?
+    for name in ["order", "answer"] { c.swap("packages/flodd/embed_work.blood", "pub fn Host.$name<", "pub fn Host.${name}_of_host<")? }
+    let next = "/// Takes the oldest order"
+    c.swap("packages/flodd/work.blood", next, "pub fn App.ask_first<S, Msg>(mut app: App<S, Msg>, mut mocks: flodd.embed.Mocks) { mocks.look(mut app.work.orders) }\n\n$next")?
+    // A terminal takes the orders without `Host.order`.
+    let take = "        if host.app.next_order() is"
+    c.swap("packages/console/jobs.blood", take, "        host.app.ask_first(mut host.mocks)\n$take")?
+    let drive = "packages/flodd/drive.blood"
+    c.swap(drive, "        ASK_STATS => STATS\n", "        ASK_STATS => STATS\n        ASK_MOCKS => MOCKS\n        SET_MOCKS => { host.mocks.renew(ask[24..ask.len()]); USED }\n")?
+    c.swap(drive, "        STATS => return host.app.stats_bytes()\n", "        STATS => return host.app.stats_bytes()\n        MOCKS => return host.mocks.bytes()\n")?
+}
+
+/// Prepares answers with which the app starts, as `flodd.embed.Mocks.bytes`.
+fn Copy.prepare(mut c: Copy, mocks: [u8]) fails { command.Refused } { if !mocks.is_empty() { c.swap(MOCKS, "{ [] }", "{ ${literal(mocks)}.to_vec() }")? } }
+
 /// Has the framework draw its badge. What the badge remembers would make each released app larger, so only this copy has the field.
 priv fn mark_badge(mut c: Copy) fails { command.Refused } {
     let app = "packages/flodd/app.blood"
     c.swap(app, "    priv texts_told: u64 = 0\n", "    priv texts_told: u64 = 0\n    badge: Badge = Badge { }\n")?
-    c.swap(app, "    let work = app.stale ||", "    if app.badge.paints(now) { app.repaint = true }\n    let work = app.stale ||")?
+    c.swap(app, "    let work = app.ui.stale ||", "    if app.badge.paints(now) { app.ui.repaint = true }\n    let work = app.ui.stale ||")?
     c.swap(app, "app.paint_overflows() }", "app.paint_overflows(); app.badge.paint(mut app.list, app.ui.window, app.ui.insets.t, now, app.ui.around.still) }\n        if app.badge.next_timer(now, app.ui.around.still) is .Some(o) { app.work.orders.push(o) }")?
     // Not in `App.moves`, so that an agent does not wait for it.
     c.swap(app, "animating: app.moves(parts)\n", "animating: app.moves(parts) || app.badge.moves(now)\n")?

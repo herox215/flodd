@@ -2,7 +2,7 @@
 namespace showcase
 
 @derive(Copy, Eq, flodd.Keep)
-enum PopupMsg { Dialog(bool), Sheet(bool), Menu(bool), Drawer(bool), Sort(u64), Archive, Undo, Quiet, AskDay(bool), Day(flodd.DateStep), AskTime(bool), Time(flodd.Time), Now }
+enum PopupMsg { Dialog(bool), Sheet(bool), Menu(bool), Drawer(bool), Sort(u64), Archive, Undo, Quiet, Over(bool), Facts, AskDay(bool), Day(flodd.DateStep), AskTime(bool), Time(flodd.Time), Now }
 
 @derive(flodd.Keep)
 struct Popups {
@@ -13,6 +13,8 @@ struct Popups {
     sort: u64 = 0
     note: bool = false
     wait: u32 = 0
+    /// The mouse is on the name, or a tap has asked for the card.
+    over: bool = false
     archived: u64 = 0
     asks_day: bool = false
     dates: flodd.Dates = flodd.Dates { shown: flodd.Day { year: 2027, month: 1, day: 15 } }
@@ -38,6 +40,8 @@ fn Popups.on(mut p: Popups, m: PopupMsg, mut w: flodd.Work<Msg>) {
         }
         .Undo => { if p.archived > 0 { p.archived -= 1 }; p.note = false; w.cancel(p.wait) }
         .Quiet => p.note = false
+        .Over(on) => p.over = on
+        .Facts => p.over = !p.over
         // The picker opens at the month that the phone says.
         .AskDay(on) => { p.asks_day = on; if on && p.dates.picked is .None { let _ = w.now(.Popups(.Now)) } }
         .Now => if w.reply() is .Ok(r) { if r.moment() is .Some(now) { p.dates.shown = now.day } }
@@ -57,6 +61,18 @@ fn popups(p: Popups, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                 ui.text_box(["Sorted by name", "Sorted by date", "Sorted by size"][p.sort], th.body(), flodd.Style { grow: 1.0 })
                 ui.label("Menu")
                 ui.icon_button(flodd.icons.MORE_VERT, th.text, .Popups(.Menu(true)))
+            }
+        }
+        part("Beside the thing", "Rest the mouse on the name or the icon, or tap the name.", th, mut ui) { mut ui =>
+            ui.row(flodd.Style { w: .Fill, gap: 8.0, cross: .Center }) { mut ui =>
+                ui.hoverable(flodd.Style { }, { on => .Popups(.Over(on)) }) { mut ui =>
+                    ui.text_button("Ada Lovelace", th, .Popups(.Facts))
+                    ui.float(p.over, flodd.Style { w: .Px(240.0), pad: flodd.Insets.all(16.0), gap: 4.0, radius: th.radius, bg: th.surface, border: 1.0, border_color: th.line }) { mut ui =>
+                        ui.text("Ada Lovelace", th.heading())
+                        ui.text("She wrote the first program, in 1843. This card lies over the page and takes no space in it.", th.note())
+                    }
+                }
+                ui.tip("About Ada", th) { mut ui => ui.icon_button(flodd.icons.INFO, th.text, .Popups(.Facts)) }
             }
         }
         part("Message with undo", "It goes away after four seconds.", th, mut ui) { mut ui =>

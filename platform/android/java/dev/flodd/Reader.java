@@ -10,6 +10,7 @@ import android.util.SparseArray;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewParent;
+import android.view.ViewStructure;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -18,6 +19,8 @@ import android.view.accessibility.AccessibilityNodeInfo.CollectionInfo;
 import android.view.accessibility.AccessibilityNodeInfo.CollectionItemInfo;
 import android.view.accessibility.AccessibilityNodeInfo.RangeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
+import android.view.autofill.AutofillManager;
+import android.view.autofill.AutofillValue;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -30,16 +33,18 @@ import java.util.function.Consumer;
 
 /**
  * Tells TalkBack and other accessibility services what the app shows, from the core's semantics list. Without such a
- * service it only keeps Android's Back gesture away from sliders. All methods belong to the main thread.
+ * service it only keeps Android's Back gesture away from sliders and serves password managers. All methods belong to the main thread.
  */
 final class Reader extends AccessibilityNodeProvider {
     // Numbers of packages/flodd/embed.blood and reader.blood.
     private static final int CHANGED = 1, REWORDED = 128;
     private static final int NEW = 1, TOO_SMALL = 2, WORDS = 18;
-    private static final int ON = 1, TAPS = 2, FOCUSED = 4, AWAY = 8, LINES = 16, HOLDS = 32;
+    static final int FOCUSED = 4;
+    private static final int ON = 1, TAPS = 2, AWAY = 8, LINES = 16, HOLDS = 32;
     private static final int TAP = 1, SET = 2, SCROLL = 3, SHOW = 4, FOCUS = 5, HOLD = 6;
+    static final int FIELD = 11;
     private static final int TEXT = 2, HEADING = 3, STATUS = 4, BUTTON = 5, CHECKBOX = 6, SWITCH = 7, CHOICE = 8, SLIDER = 9,
-            PROGRESS = 10, FIELD = 11, IMAGE = 12, GROUP = 13, REGION = 14, LIST = 15, ROW = 16, DIALOG = 17, LINK = 18;
+            PROGRESS = 10, IMAGE = 12, GROUP = 13, REGION = 14, LIST = 15, ROW = 16, DIALOG = 17, LINK = 18;
     /** While the picture moves, services hear of it at most this often, in milliseconds. */
     private static final long PAUSE = 100;
     /** The same while no service listens and only the edges are kept. */
@@ -58,6 +63,11 @@ final class Reader extends AccessibilityNodeProvider {
 
     /** The field that has the focus. Places are UTF-16 units. */
     interface Typing {
+        /** Tells the fields apart, 0 without one. */
+        int id();
+        /** What the field is for, as FloddText numbers it. */
+        int purpose();
+        String text();
         int anchor();
         int caret();
         void select(int anchor, int caret);
@@ -68,7 +78,7 @@ final class Reader extends AccessibilityNodeProvider {
     }
 
     /** One entry of the list. */
-    private static final class Entry {
+    static final class Entry {
         long id;
         /** The number Android knows it by. */
         int number;
@@ -95,6 +105,7 @@ final class Reader extends AccessibilityNodeProvider {
     private final Runnable acted;
     private final Consumer<Rect> mark;
     private final Typing typing;
+    private final Filling filling;
     private final AccessibilityManager manager;
     private final AccessibilityManager.AccessibilityStateChangeListener listener;
     private final int[] info = new int[2];
@@ -124,6 +135,7 @@ final class Reader extends AccessibilityNodeProvider {
         this.acted = acted;
         this.mark = mark;
         this.typing = typing;
+        filling = Has.FILL ? new Filling(view, typing, view.getContext().getSystemService(AutofillManager.class)) : null;
         manager = view.getContext().getSystemService(AccessibilityManager.class);
         listener = on -> { if (on) { dirty = true; refresh(); } };
         manager.addAccessibilityStateChangeListener(listener);
@@ -139,8 +151,8 @@ final class Reader extends AccessibilityNodeProvider {
     /** Call it with the answer of every frame. */
     void frame(int bits) {
         if ((bits & (CHANGED | REWORDED)) != 0) dirty = true;
-        if (!dirty || waiting || closed || !(Has.EDGES || manager.isEnabled())) return;
-        long wait = last + (manager.isEnabled() ? PAUSE : LONG_PAUSE) - android.os.SystemClock.uptimeMillis();
+        if (!dirty || waiting || closed || !(Has.EDGES || manager.isEnabled() || fills())) return;
+        long wait = last + (manager.isEnabled() || fills() ? PAUSE : LONG_PAUSE) - android.os.SystemClock.uptimeMillis();
         if (wait <= 0) refresh();
         else { waiting = true; view.postDelayed(later, wait); }
     }
@@ -167,6 +179,33 @@ final class Reader extends AccessibilityNodeProvider {
             if (!e.is(AWAY) && !e.silent() && seen(e).contains(x, y)) return e.number;
         }
         return NOBODY;
+    }
+
+    // Password managers
+
+    private boolean fills() { return Has.FILL && filling.on(); }
+
+    /** Call it after every change of the text. */
+    void wrote() { filling.wrote(); }
+
+    void offer(ViewStructure out) {
+        read();
+        filling.offer(out, entries);
+    }
+
+    /** Writes what the manager has for these fields. The person stays in the one they are in. */
+    void fill(SparseArray<AutofillValue> values) {
+        read();
+        Entry here = focused();
+        for (int i = 0; i < values.size(); i++) {
+            Entry e = byNumber.get(values.keyAt(i));
+            if (e == null || !values.valueAt(i).isText()) continue;
+            act(e, FOCUS, 0);
+            typing.write(values.valueAt(i).getTextValue());
+            changed();
+            filling.filled(e.number, values.valueAt(i));
+        }
+        if (here != null) act(here, FOCUS, 0);
     }
 
     // The list
@@ -234,11 +273,12 @@ final class Reader extends AccessibilityNodeProvider {
     /** Reads the list again and tells the services what became different. */
     private void refresh() {
         boolean heard = manager.isEnabled();
-        if (closed || !(Has.EDGES || heard)) return;
+        if (closed || !(Has.EDGES || heard || fills())) return;
         last = android.os.SystemClock.uptimeMillis();
         Map<Long, Entry> before = byId;
         boolean changed = read();
         if (Has.EDGES && Build.VERSION.SDK_INT >= 29) keepEdges();
+        if (fills()) filling.update(entries);
         if (!heard) return;
         if (changed) compare(before);
         selection();

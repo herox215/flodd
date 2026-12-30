@@ -1,0 +1,46 @@
+/// A list on a server, behind a sign-in, for the tests of prepared answers.
+namespace shop
+
+@derive(Eq, flodd.Keep) enum Msg { Start, Name(str), Enter, Entered, Draft(str), Add, Added, Load, Loaded, Power, Level }
+@derive(flodd.Keep) struct State { name: str = "", inside: bool = false, note: str = "", draft: str = "", items: Vec<str> = [] }
+
+fn ask(method: str, path: str, body: str = "") -> flodd.Request { flodd.Request { url: "https://shop.example/api/$path", method: method.clone(), body: std.bytes.of_str(body) } }
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match move m {
+        .Start => ()
+        .Name(t) => s.name = t
+        .Enter => { let _ = w.fetch(ask("POST", "login", "{\"name\": \"${s.name}\", \"from\": \"app\"}"), .Entered) }
+        .Entered => match move w.reply() {
+            .Ok(r) => if r.is_ok() { s.inside = true; let _ = w.fetch(ask("GET", "items"), .Loaded) } else { s.note = "Refused with ${r.status}: ${r.text()}" }
+            .Err(why) => s.note = "$why"
+        }
+        .Load => { let _ = w.fetch(ask("GET", "items"), .Loaded) }
+        .Loaded => match move w.reply() {
+            .Ok(r) => if r.is_ok() { s.items = r.text().trim().lines() } else { s.note = "Status ${r.status}" }
+            .Err(why) => s.note = "$why"
+        }
+        .Draft(t) => s.draft = t
+        .Add => { let _ = w.fetch(ask("POST", "items", s.draft), .Added) }
+        .Added => { let _ = w.fetch(ask("GET", "items"), .Loaded) }
+        .Power => { let _ = w.call("Battery.level", "", .Level) }
+        .Level => s.note = if w.reply() is .Ok(r) { "Battery ${r.text()}" } else { "No battery" }
+    }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.light()
+    ui.page("Shop", .None, th) { mut ui =>
+        if s.inside {
+            ui.text_field(s.draft, "New item", th) { t => Msg.Draft(t.clone()) }
+            ui.button("Add", th, .Add)
+            ui.button("Load", th, .Load)
+            for i in s.items { ui.text(i, th.body()) }
+        } else {
+            ui.text_field(s.name, "Name", th) { t => Msg.Name(t.clone()) }
+            ui.button("Sign in", th, .Enter)
+            ui.button("Battery", th, .Power)
+        }
+        ui.text(s.note, th.note())
+    }
+}

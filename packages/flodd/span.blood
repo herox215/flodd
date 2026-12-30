@@ -90,7 +90,7 @@ priv fn sort_head<Msg>(mut ui: Ui<Msg>, head: str, on: bool, down: bool, th: The
     ui.label(if on { "$head ${if down { "↓" } else { "↑" }}" } else { head })
     ui.tappable(Style { h: .Least(th.touch), grow: 1.0, gap: 4.0, cross: .Center, radius: 8.0 }, move msg) { mut ui =>
         ui.text(head, font)
-        // Lines on each other make an arrow. The font has none, and `ui.draw` would cost 5 KB.
-        if on { ui.column(Style { cross: .Center }) { mut ui => for i in 0..4u32 { ui.box(Style { w: .Px((1 + 2 * (if down { 3 - i } else { i })).to_f32()), h: .Px(1.0), bg: th.text }) } } }
+        // Lines on each other make an arrow. The font has none, and `ui.draw` would cost 5 KB. A terminal has one.
+        if on { if CELL_H > 0.0 { ui.text(if down { "▾" } else { "▴" }, font) } else { ui.column(Style { cross: .Center }) { mut ui => for i in 0..4u32 { ui.box(Style { w: .Px((1 + 2 * (if down { 3 - i } else { i })).to_f32()), h: .Px(1.0), bg: th.text }) } } } }
     }
 }

@@ -17,7 +17,7 @@ import java.nio.charset.StandardCharsets;
  */
 final class FloddText implements Reader.Typing {
     // What a field is for, as the core numbers it. SHOWN is a password that the person has made readable.
-    private static final int ADDRESS = 1, MAIL = 2, NUMBER = 3, PHONE = 4, PASSWORD = 5, SHOWN = 6, USER = 7, NEW_PASSWORD = 8, SEARCH = 9;
+    private static final int ADDRESS = 1, MAIL = 2, NUMBER = 3, PHONE = 4, PASSWORD = 5, SHOWN = 6, USER = 7, NEW_PASSWORD = 8, SEARCH = 9, CODE = 10;
 
     private final FloddView view;
     private final Editable copy = new SpannableStringBuilder();
@@ -71,8 +71,11 @@ final class FloddText implements Reader.Typing {
         sync();
     }
 
-    // For screen readers
+    // For screen readers and password managers
 
+    @Override public int id() { return id; }
+    @Override public int purpose() { return purpose; }
+    @Override public String text() { return text; }
     @Override public int anchor() { return anchor; }
     @Override public int caret() { return caret; }
     @Override public boolean key(int key) { return view.key(key, false); }
@@ -116,12 +119,13 @@ final class FloddText implements Reader.Typing {
         return i > 0 && i < s.length() && Character.isSurrogatePair(s.charAt(i - 1), s.charAt(i));
     }
 
-    private int type() {
+    static int type(int purpose) {
         switch (purpose) {
             case ADDRESS: return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
             case MAIL: case USER: return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
             case NUMBER: return InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED;
             case PHONE: return InputType.TYPE_CLASS_PHONE;
+            case CODE: return InputType.TYPE_CLASS_NUMBER;
             case PASSWORD: case NEW_PASSWORD: return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
             case SHOWN: return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
             case SEARCH: return InputType.TYPE_CLASS_TEXT;
@@ -131,7 +135,7 @@ final class FloddText implements Reader.Typing {
 
     InputConnection connect(EditorInfo info) {
         if (id == 0) return null;
-        info.inputType = type();
+        info.inputType = type(purpose);
         info.imeOptions = (purpose == SEARCH ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE) | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
         boolean secret = purpose == PASSWORD || purpose == SHOWN || purpose == NEW_PASSWORD;
         if (secret) info.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;

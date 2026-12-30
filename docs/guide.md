@@ -11,7 +11,7 @@ guide to write an app. All commands run in the main folder of the repository.
 blood test
 blood build tasks.main -o out/draw                   # native, writes PNG files
 out/draw assets/WorkSans.fonts out assets
-examples/tasks/web/build.sh                          # WebAssembly, writes the website out/tasks/ and the single file out/tasks.html
+platform/web/build.sh                                # WebAssembly, writes the website out/tasks/ and the single file out/tasks.html
 platform/android/build.sh                            # Android, writes out/android/flodd.apk
 platform/terminal/build.sh                           # one file for a terminal, out/terminal/tasks
 platform/linux/build.sh                              # a window on Linux, in out/linux/tasks
@@ -34,30 +34,31 @@ platform/dev/program_test.sh                         # hot reload in a terminal;
 platform/android/dev/tests/run.sh                    # changes the code of a running app, as hot reload on Android and in windows does
 node platform/dev/build_test.mjs                      # builds a new app in a folder with a space, and opens it with `flodd serve`
 NODE_PATH=$(npm root -g) node platform/dev/dev_test.mjs            # changes the code of a new app in the browser, with `flodd dev`
-NODE_PATH=$(npm root -g) node examples/tasks/web/decoder_test.mjs  # decodes pictures in a browser
-NODE_PATH=$(npm root -g) node examples/tasks/web/reader_test.mjs   # uses the web example with the keyboard and like a UI test
+NODE_PATH=$(npm root -g) node platform/web/tests/decoder_test.mjs  # decodes pictures in a browser
+NODE_PATH=$(npm root -g) node platform/web/tests/reader_test.mjs   # uses the web example with the keyboard and like a UI test
 maestro -p web test --headless -e URL=.. examples/tasks/maestro/web.yaml   # the same with Maestro, see the file
-examples/tasks/web/build.sh device && NODE_PATH=$(npm root -g) node examples/tasks/web/device_test.mjs  # shares, takes photos, notifies, locates and scans
-examples/tasks/web/build.sh code && examples/tasks/web/build.sh remote && examples/tasks/web/build.sh nearby && NODE_PATH=$(npm root -g) node examples/tasks/web/call_test.mjs  # code in JavaScript, and messages from a server
-examples/tasks/web/build.sh gear && NODE_PATH=$(npm root -g) node examples/tasks/web/gear_test.mjs  # files, the clipboard, sounds, shortcuts and a line to a server
-examples/tasks/web/build.sh vault && NODE_PATH=$(npm root -g) node examples/tasks/web/vault_test.mjs  # keeps a secret, signs in and records
-examples/tasks/web/build.sh chat && NODE_PATH=$(npm root -g) node examples/tasks/web/chat_test.mjs    # hears an answer in pieces
-examples/tasks/web/build.sh cinema && NODE_PATH=$(npm root -g) node examples/tasks/web/views_test.mjs  # a video and a web page inside the app
-examples/tasks/web/build.sh space && NODE_PATH=$(npm root -g) node examples/tasks/web/space_test.mjs  # catches blocks, and compares the graphics chip with the core
-examples/tasks/web/build.sh tumble && NODE_PATH=$(npm root -g) node examples/tasks/web/matter_test.mjs # brings down a tower, with a worker and without
-examples/tasks/web/build.sh fox && NODE_PATH=$(npm root -g) node examples/tasks/web/fox_test.mjs      # compares shadows, pictures on surfaces and figures of the graphics chip with those of the core
-platform/gpu/tests/glass.sh && out/glass/examples/tasks/web/build.sh fox && NODE_PATH=$(npm root -g) node examples/tasks/web/glass_test.mjs   # the same with glass and a mixed layer over them
-examples/tasks/web/build.sh effects && NODE_PATH=$(npm root -g) node examples/tasks/web/effect_test.mjs  # compares an effect from the graphics chip with that of the core
-examples/tasks/web/build.sh design && NODE_PATH=$(npm root -g) node examples/tasks/web/look_test.mjs  # compares looks, glass and mixed layers of the graphics chip with those of the core
-examples/tasks/web/build.sh notes && NODE_PATH=$(npm root -g) node examples/tasks/web/letters_test.mjs   # sees that a word waits for its letters, when the fonts come in two parts
-examples/tasks/web/build.sh notes && NODE_PATH=$(npm root -g) node examples/tasks/web/database_test.mjs  # keeps notes, in several tabs and on a full disk
+platform/web/build.sh device && NODE_PATH=$(npm root -g) node platform/web/tests/device_test.mjs  # shares, takes photos, notifies, locates and scans
+platform/web/build.sh code && platform/web/build.sh remote && platform/web/build.sh nearby && platform/web/build.sh tilt && NODE_PATH=$(npm root -g) node platform/web/tests/call_test.mjs  # code in JavaScript, messages from a server, sensors
+platform/web/build.sh gear && NODE_PATH=$(npm root -g) node platform/web/tests/gear_test.mjs  # files, the clipboard, sounds, shortcuts and a line to a server
+platform/web/build.sh vault && NODE_PATH=$(npm root -g) node platform/web/tests/vault_test.mjs  # keeps a secret, signs in and records
+platform/web/build.sh primes && NODE_PATH=$(npm root -g) node platform/web/tests/compute_test.mjs  # counts prime numbers in a worker while pictures go on
+platform/web/build.sh chat && NODE_PATH=$(npm root -g) node platform/web/tests/chat_test.mjs    # hears an answer in pieces
+platform/web/build.sh cinema && NODE_PATH=$(npm root -g) node platform/web/tests/views_test.mjs  # a video and a web page inside the app
+platform/web/build.sh space && NODE_PATH=$(npm root -g) node platform/web/tests/space_test.mjs  # catches blocks, and compares the graphics chip with the core
+platform/web/build.sh tumble && NODE_PATH=$(npm root -g) node platform/web/tests/matter_test.mjs # brings down a tower, with a worker and without
+platform/web/build.sh fox && NODE_PATH=$(npm root -g) node platform/web/tests/fox_test.mjs      # compares shadows, pictures on surfaces and figures of the graphics chip with those of the core
+platform/gpu/tests/glass.sh && out/glass/platform/web/build.sh fox && NODE_PATH=$(npm root -g) node platform/web/tests/glass_test.mjs   # the same with glass and a mixed layer over them
+platform/web/build.sh effects && NODE_PATH=$(npm root -g) node platform/web/tests/effect_test.mjs  # compares an effect from the graphics chip with that of the core
+platform/web/build.sh design && NODE_PATH=$(npm root -g) node platform/web/tests/look_test.mjs  # compares looks, glass and mixed layers of the graphics chip with those of the core
+platform/web/build.sh notes && NODE_PATH=$(npm root -g) node platform/web/tests/letters_test.mjs   # sees that a word waits for its letters, when the fonts come in two parts
+platform/web/build.sh notes && NODE_PATH=$(npm root -g) node platform/web/tests/database_test.mjs  # keeps notes, in several tabs and on a full disk
 platform/database/tests/run.sh                       # tests the SQLite of the native hosts
 node platform/first/picture_test.mjs                  # tests the ready-made first picture
-NODE_PATH=$(npm root -g) node examples/tasks/web/site_test.mjs     # uses the website: addresses, Back, zoom, wheel, links
-NODE_PATH=$(npm root -g) node examples/tasks/web/install_test.mjs  # installs the website, starts it without a network and brings new versions out
+NODE_PATH=$(npm root -g) node platform/web/tests/site_test.mjs     # uses the website: addresses, Back, zoom, wheel, links
+NODE_PATH=$(npm root -g) node platform/web/tests/install_test.mjs  # installs the website, starts it without a network and brings new versions out
 flodd serve out/tasks                                # opens the website here and on a phone at the USB cable
-examples/tasks/web/build.sh native && NODE_PATH=$(npm root -g) node examples/tasks/web/system_test.mjs  # follows a dark, large and quiet system
-examples/tasks/web/build.sh scripts && NODE_PATH=$(npm root -g) node examples/tasks/web/words_test.mjs  # writes in many scripts
+platform/web/build.sh native && NODE_PATH=$(npm root -g) node platform/web/tests/system_test.mjs  # follows a dark, large and quiet system
+platform/web/build.sh scripts && NODE_PATH=$(npm root -g) node platform/web/tests/words_test.mjs  # writes in many scripts
 blood build bench.main -o out/bench
 out/bench assets/WorkSans.fonts
 ```
@@ -145,7 +146,7 @@ ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
 
 `flodd dev` in the folder of an app, or `tools/flodd dev [EXAMPLE]` here, shows the app in the browser and builds it after every saved change. The new code goes
 on where the old one was, about 0.8 s after saving. `flodd dev android` does the same on a phone or an emulator, `flodd dev linux`
-or `macos` in a window and `flodd dev terminal` in the terminal; `tools/flodd dev` has `--android`, `--window` and `--terminal` for that. In the browser the app has the whole page. How long a reload took, which fields went back to their default and what is larger than its box is in the browser's console.
+or `macos` in a window and `flodd dev terminal` in the terminal; `tools/flodd dev` has `--android`, `--window` and `--terminal` for that. In the browser the app has the whole page. `--mock NAME` answers the requests of the app from a file, see [An app without its server](#an-app-without-its-server). How long a reload took, which fields went back to their default and what is larger than its box is in the browser's console.
 A change that does not compile leaves the app as it was: the browser and the terminal
 show the error over it, a window says the place in its title, and all but the terminal print it where they were started. The app's state
 and messages derive `flodd.Keep`, and so does every type inside them:
@@ -211,12 +212,68 @@ An answer that takes long, such as that of an assistant, comes in pieces, and th
 
 - The state holds a `flodd.Stream { }`, and a `flodd.Events { }` when the server sends events (`text/event-stream`), as those of assistants do.
 - `ui.markdown` shows half an answer as well, and `ui.feed` with `Feed { end: true }` stays at its end while it grows. `examples/chat` has all of it,
-  and `node examples/tasks/web/assistant.mjs` is a server for it.
+  and `node platform/web/tests/assistant.mjs` is a server for it.
 - No letter comes in halves. `timeout` is how long nothing at all may come, 30 seconds by default.
 - The key of a provider belongs on your server, never into an app: anybody can read it there.
 - On macOS and Linux an answer without a length that breaks off can look like its end. Let the server say when it is done, as with `data: [DONE]`.
-- `flodd run chat --reply /chat=FILE` plays the answer of a file, in one piece.
+- `flodd run chat 'reply POST /chat FILE' ..` plays the answer of a file, in one piece.
 - It costs 1.5 KB of WebAssembly and 0.4 KB of script, `Events` 1.4 KB more, and nothing in an app without it.
+
+## Long calculations
+
+`on` and `view` run between two pictures. What takes longer than a few milliseconds, such as reading a large file or searching in ten thousand notes, goes to a function `compute` beside
+them, and `w.compute` runs it elsewhere. `examples/primes` has all of it:
+
+```blood
+@derive(flodd.Keep) enum Task { Primes(u64), Search { notes: Vec<str>, word: str } }
+
+fn compute(task: Task) -> Vec<u64> {
+    match task { .Primes(below) => primes(below), .Search { notes, word } => search(notes, word) }
+}
+
+// in `on`
+.Count => s.job = w.compute(Task.Primes(s.below), .Counted)
+.Counted => if w.reply() is .Ok(r) { s.primes = r.value() ?? [] }
+.Stop => w.cancel(s.job)                             // no message comes for it any more
+```
+
+- That is a thread of its own on Android, Linux, macOS, iPhones and iPads, and a worker of the browser on the web. Several run at once.
+- The function sees its task and nothing else of the app. The task goes there as bytes and what it gives back returns as bytes, so both have `@derive(flodd.Keep)`.
+  Pictures and files go as a `flodd.Blob`, which takes a sixth of the room of a `Vec<u8>`.
+- A task that breaks off, such as by reading behind the end of a `Vec`, answers `.Err(.Refused)`, and the app goes on.
+- After `w.cancel` a browser ends the worker at once. A thread elsewhere works to its end, and nobody hears of it.
+- A website whose rules allow no `blob:` worker calculates in the page, and an app in a terminal answers `.Err(.Refused)`.
+- `flodd run` and `flodd check` calculate at once, so a test needs no waiting. In a test of your own `flodd.run_task(o.body, compute)` plays the host.
+- It costs 2 KB of WebAssembly and 0.6 KB of script, 7 KB in an APK, which needs a heap for several threads then, and nothing in an app without it.
+
+## An app without its server
+
+Tests and work on an app need no server when somebody has written down what it answers: in `mocks/shop.mock` beside the app, a line for each request.
+
+```
+# As it was agreed on. The app is not signed in at first.
+reply POST /login {"token": "abc"}
+reply GET /items items.json
+reply GET /items more.json
+reply POST /items 201 after 300
+reply GET /items/* 404 {"error": "gone"}
+reply GET /prices network
+```
+
+```sh
+flodd dev --mock shop                        # the app gets these answers, on every platform, and new ones as soon as the file is saved
+flodd use 'reply GET /items 500' 'tap Reload'         # another answer in the running app, until it is opened again
+flodd run 'mock shop' 'tap Sign in' 'expect Milk'     # the same in `flodd run` and in tests
+```
+
+- The app does not know of it: it calls the same addresses, and gets its answers from the real server as soon as `--mock` is gone. No release contains any of this.
+- `flodd test -h` has the whole form of a line. An address is the end of a path, the answer is JSON, a text in quotes or a file, and `offline` and `timeout` are answers too.
+- Several lines for the same request take turns, and the last one stays: above the second `GET /items` gets `more.json`.
+- A request without a line does not leave the computer. A test fails with it and names the line that is missing, and a running app gets the status 501. `reply * network` sends all others to the real server.
+- `sent POST /items {"name": "Milk"}` in a test looks at what the app asked for: a text in a header or the body, or fields of JSON. `unsent` says that it did not.
+- A test starts with nothing saved, neither files nor databases, and `restart` in it keeps what was saved since. What it needs beforehand, it does in the app.
+- It answers what `w.fetch`, `w.stream` and `w.call` ask, and pictures from the network. A line of `w.connect` is played with the step `hear`.
+- The answers are compiled into the development build and take the place of the request before the platform hears of it (`platform/dev/embed_mocks.blood`), so no host needs code for it.
 
 ## Databases
 
@@ -350,7 +407,7 @@ permission, only for those. `examples/device` shows them all. What each adds, co
 `examples/gear` shows them all. As above, each is only in an app that calls it: the clipboard, a tremble and the screen take about 0.1 KB
 each, a shortcut 0.5 KB, a sound 0.7 KB and a line 3.6 KB of WebAssembly, and at most 1.1 KB of script for all of them but sounds and lines, which take 0.4 KB each.
 
-- Web, Android, Linux and macOS have all of them. A computer does not tremble, and a terminal answers `.Err(.Refused)`, but `w.shortcuts` and `w.when_back` never answer there, and `w.when_online` does after five seconds.
+- Web, Android, Linux and macOS have all of them. A computer does not tremble, and a terminal answers `.Err(.Refused)`, but `w.shortcuts` and `w.when_back` work there, and `w.when_online` answers after five seconds.
 - Sounds play on Linux only where the parts of GStreamer are installed, and in a browser only after the first tap.
 - Android allows `ws:` as little as `http:`, so a line needs `wss:`.
 - `flodd run` plays them: `'key Mod+K'` presses a shortcut, and `'hear TEXT'` lets the server speak. What the app copied, said and played stands in the output.
@@ -428,7 +485,7 @@ await push.sendNotification(JSON.parse(subscription), JSON.stringify({ title: "B
   describes that for its own library and not for apps, so try it on a phone before a release.
 - Browsers give pushes only to pages with https and to `localhost`, and ask only in answer to a tap. Safari on iPhones wants the website on the home screen.
 - Linux, macOS and terminals answer `.Err(.Refused)`.
-- `examples/remote` shows this and the next section. `node examples/tasks/web/call_test.mjs` plays the server in a browser.
+- `examples/remote` shows this and the next section. `node platform/web/tests/call_test.mjs` plays the server in a browser.
 
 ## Things to buy
 
@@ -468,9 +525,9 @@ await push.sendNotification(JSON.parse(subscription), JSON.stringify({ title: "B
 - Bluetooth Low Energy only, and not in Safari, Firefox, Linux, macOS and terminals, which answer `.Err(.Refused)`.
 - `examples/nearby` shows it, in 10 KB more of an APK than `examples/hello`, with its screen, and 1.7 KB of script.
 
-## Code in Java and JavaScript
+## Code of your own for a platform
 
-What Flodd has no block for is a class in the app's folder `android/` and a file in `web/`, with any library behind them. `w.call` reaches both by the same name:
+What Flodd has no block for is a class in the app's folder `android/`, a file in `web/` and one in `ios/`, with any library behind them. `w.call` reaches all of them by the same name:
 
 ```blood
 .Level => { let _ = w.call("Battery.level", "", .Told) }
@@ -496,8 +553,42 @@ export default {                                            // web/Battery.js
 }
 ```
 
+```objc
+#import "native.h"                                          // ios/Battery.m
+
+void Battery(FloddCall *call) {
+    if ([call.name isEqual:@"level"]) [call answer:level()]; else [call refuse];
+}
+```
+
+On Android and the web, the same class or file can also make a view of its own that stands in the layout, such as a live camera, a payment field, an ad or a map of another maker:
+
+```blood
+ui.native_view("Clock.face", "Asia/Tokyo", flodd.Style { w: .Fill, h: .Px(48.0) })
+```
+
+```java
+@Override public View view(Activity activity, String what, String text) { TextClock clock = new TextClock(activity); clock.setTimeZone(text); return clock; }
+```
+
+```js
+export default {                                            // web/Camera.js
+  async preview(text, el) {
+    const film = Object.assign(document.createElement("video"), { autoplay: true, playsInline: true })
+    film.style.cssText = "width:100%;height:100%;object-fit:cover"
+    film.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: text } })
+    el.append(film)
+    return () => film.srcObject.getTracks().forEach(track => track.stop())      // when the view goes
+  },
+}
+```
+
+- A view is made anew when its text changes. What else happens goes through `w.call` to the same class or file: a photo of the camera is a call, and what the person does in
+  the view comes with `call.more(..)`. On Android the view ends what it holds in `onDetachedFromWindow`.
+- It lies over the picture of the app and gets the touches there. A dialog hides it, as with `ui.video`. `ui.label` names it for a screen reader.
 - The text there and back is up to you, JSON for example. `w.call_bytes` sends bytes, and `call.answer` takes them too.
 - For something that goes on, such as a sensor, the code calls `call.more(..)` as often as it likes, and the app reads each with `w.called`. `w.cancel(id)` ends it and runs what the code gave to `call.onCancel(..)`.
+- On Android, `call.whileShown(start, stop)` is for what empties the battery, such as a sensor: it rests while the app is not on the screen, and ends when the app cancels the call.
 - `call.refuse()`, `dismiss()`, `missing()` and `offline()` are the errors of `w.reply()`. An exception, and a platform without this code, is `.Err(.Refused)`.
 - On Android, calls come on the main thread, and an answer may come from any. `call.allow(then, permissions..)` asks the person first, and `call.start(intent, then)` opens another activity.
 - Beside the classes, `android/` can have `libraries.txt`, `AndroidManifest.xml` with what to add to the app's own, `res/` and rules for R8 in `*.pro`. `libraries.txt` names libraries of Maven, one in a line:
@@ -510,13 +601,25 @@ export default {                                            // web/Battery.js
 
   `platform/android/Libraries.java` fetches them and what they need, without Gradle, and keeps them in `~/.cache/flodd/maven`. R8 takes out what the app does not reach.
 - The code can also be in Kotlin. Then `libraries.txt` names `org.jetbrains.kotlin:kotlin-stdlib` with a version, and the build fetches the compiler of that version. Flodd itself needs no Kotlin.
+- `platform/ios/native.h` has the methods of a `FloddCall`. The build links each framework that a file in `ios/` imports, as with `#import <CoreMotion/CoreMotion.h>`, and adds `ios/Info.plist` to that
+  of the app, for the sentences with which iOS asks a person.
 - A file in `web/` is part of the page's one script, so it has no `import` at its top. `await import("https://..")` loads a library when it is needed.
-- `flodd run` has no such code: `--reply Battery.level=FILE` answers with a file, and other calls are refused. Linux, macOS and terminals refuse them all.
-- `examples/code` shows it. An app without calls has nothing of this; the first costs about 3 KB on Android and 0.7 KB on the web, and then only your own code counts.
+- `flodd run` has no such code: the step `reply Battery.level "80"` answers a call, see [An app without its server](#an-app-without-its-server), and others are refused. Linux, macOS and terminals refuse them all.
+- `examples/code` shows both. An app without them has nothing of this; the first costs about 3 KB on Android and 0.7 KB on the web, and then only your own code counts.
 
 ## Packages
 
-A package is a folder in `packages/` of the app. Copy it there, or `git submodule add URL packages/battery`; the app names it nowhere else and calls it by its name:
+A package is what only some apps need. An app without it has not one byte of it.
+
+**A package of Flodd** needs only its name in the app's `package.blood`, and has the version of the Flodd that builds the app:
+
+```blood
+deps: [Dep { name: "flodd" }, Dep { name: "sensors" }]
+```
+
+So far there is one, for [the sensors of a phone](#the-sensors-of-a-phone).
+
+**A package of your own or of somebody else** is a folder in `packages/` of the app. Copy it there, or `git submodule add URL packages/battery`; the app names it nowhere else and calls it by its name:
 
 ```
 packages/battery/package.blood          its name, and that it uses flodd
@@ -524,6 +627,7 @@ packages/battery/battery.blood          what it can do: `namespace battery`, `pu
 packages/battery/battery_tests.blood    its tests, which `flodd test` plays with those of the app
 packages/battery/android/               Java, libraries and what else code for Android needs
 packages/battery/web/                   JavaScript
+packages/battery/ios/                   Objective-C, and what to add to Info.plist
 ```
 
 ```blood
@@ -532,7 +636,37 @@ namespace battery
 pub fn ask<Msg>(mut w: flodd.Work<Msg>, move then: Msg) -> u32 { w.call("Battery.level", "", move then) }
 ```
 
-`battery.ask(mut w, .Told)` then works in the app. The last two folders are as in the section above, and any of the parts can be missing: a package of widgets is only Blood. The classes of all packages for `w.call` need different names.
+`battery.ask(mut w, .Told)` then works in the app. The last three folders are as in the section above, and any of the parts can be missing: a package of widgets is only Blood. The classes of all packages for `w.call` need different names.
+`packages/sensors` in Flodd's repository has all of these parts.
+
+## The sensors of a phone
+
+How a phone turns, how it is held and shaken, and where north is. They come with `Dep { name: "sensors" }` in `package.blood`:
+
+```blood
+.Open => s.follows = sensors.accelerometer(mut w, 20, .Held)      // about every 20 milliseconds
+.Held => match move w.called(s.follows, .Held) {
+    .More(r) | .Last(r) => s.pull = sensors.axes(r)
+    .Failed(_) => s.follows = 0                                   // no sensor here, or the person said no
+}
+.Leave => { w.cancel(s.follows); s.follows = 0 }
+```
+
+| Call | A reading | On a table, face up |
+|---|---|---|
+| `sensors.gyroscope` | `sensors.axes(r)`: how fast it turns about each axis, in degrees a second | 0, 0, 0 |
+| `sensors.accelerometer` | `sensors.axes(r)`: what pushes it, with gravity, in metres per second squared | 0, 0, 9.8 |
+| `sensors.compass` | `sensors.heading(r)`: where its upper edge points, or its back when it stands, in degrees from magnetic north | 90 when it points to the east |
+
+- The axes are those of the screen, also when it lies on its side: `x` to the right, `y` up, `z` out of it. So a game needs no code for a phone that somebody turns.
+- A sensor empties the battery until `w.cancel`, so end it when its page closes. While nobody sees the app it rests by itself.
+- **Safari on an iPhone asks the person**, and only when the call comes from a tap, so begin with a button there. No is `.Err(.Dismissed)`. Android, Chrome and an app on an iPhone do not ask.
+- A website gets sensors only with `https`, or on `localhost`. A device without the sensor, as nearly every computer, answers `.Err(.Missing)`, in a browser after 1.5 seconds.
+  Linux, macOS and terminals answer `.Err(.Refused)`.
+- The step `reply Sensors.accelerometer "0 0 9807"` of `flodd run` and of a test gives a reading, in whole thousandths.
+- `examples/tilt` has a spirit level, a compass and the speed of a turn. The sensors cost it 3.8 KB of an APK and 2.3 KB of a compressed website, with the way to call code of a platform.
+- **Tried** on a Nothing Phone 3 that lay on a table, in an app and in Chrome: both agree with what Android itself tells, within one degree. Turning and tilting were only tried with Android's own classes on a
+  computer and with sensors that a test moves in Chromium. **Not tried yet** on a real iPhone, and so in Safari. The simulator has no sensors, and the app says so there.
 
 ## Links that open the app
 
@@ -585,7 +719,8 @@ w.address("notes/${s.open}", "Note ${s.open}")       // at the end of `on`: the 
   `"#notes/5"` and writes a folder with a page for each. The file names addresses that no link leads to, one per line, and may be
   empty. It needs no special server and works in any folder. Addresses without a page, such as those of new data, and
   the single file keep the `#`, and old links with `#` still work. `examples/blog` has paths.
-- The browser fills in saved logins and offers to save new ones, if fields say what they are for with `ui.entry`.
+- The browser fills in saved logins and offers to save new ones, if fields say what they are for with `ui.entry`. On Android the
+  password manager of the phone does, and a code from a message is offered on every phone: `.Code`.
 - Find in page finds what is on the screen, not the rows of a list that are further away.
 - When the browser translates the page, the app draws the translation and lays itself out again, also for texts that come later.
   What a person typed stays. With `translate: false` in `PARTS` the app stays as it is, and the page takes `translate="no"` once somebody tries.
@@ -816,7 +951,7 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
 - A sky or lamps add 2 KB to a compressed web app, a mirror 4 KB, `g.bloom` 5 KB and `g.spray` 6 KB, less beside the others.
 - The graphics chip draws, with four samples a pixel, and it looks the same on all platforms. Without one the core draws the same picture,
   coarser while something moves. On Linux an app with a space starts with the graphics driver, which takes more time and memory than one without.
-  A terminal leaves the space out.
+  A terminal shows spaces too: there the core draws them with all processor cores, up to 60 pictures a second.
 - A space is drawn at full size, always. An app that wants pictures in time on weak chips as well sets `Camera { coarse_if_slow: true }`: a chip that needs
   longer than a sixtieth of a second then draws the space at 3/4 or half of its size while it moves, and in full once it rests. Texts and controls stay sharp.
   It works on Android, on Linux and in browsers that tell the chip's time, see `platform/gpu/share.h`. The Mac always draws in full.
@@ -894,7 +1029,8 @@ ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // 
   passes with `wait`. In the running app, `flodd use` has the fingers but not `press`, `release` and `stick`.
 - Compressed WebAssembly: the held keys and gamepads take 2.3 KB and 1.5 KB of script, `ui.touches`, `ui.trigger` and `ui.stick` together 1.9 KB, a figure among walls 2.3 KB, and `ui.every_frame` 0.4 KB. An app without them has none of it.
 - What is missing: a wall is a block or a ball and never the shape of a model; the stones of `g.matter` are no walls; a lift does not carry who stands on it; two figures walk through each other;
-  gamepads do not tremble; a mouse is not caught. A terminal says neither when a key goes up nor what a gamepad does, so `w.hold` answers `.Err(.Refused)` there.
+  gamepads do not tremble; a mouse is not caught.
+- A terminal knows no gamepads. Ghostty and kitty say when a key goes up. Others only repeat the last key that is down, so there a figure cannot walk and turn at once.
 - Tried with made-up keys, gamepads and fingers in Chrome and on a Mac. Not tried: a real gamepad, two fingers on a phone, and Linux.
 
 ## Animations and effects from files
@@ -917,13 +1053,13 @@ ui.effect(GLOW, [ui.seconds(true), warmth], flodd.Style { w: .Fill, h: .Fill, bg
   `view` they stand still. Flodd fills a `vec2` named `uSize`, `uResolution` or `iResolution` with
   the size of the box itself. The constant has the list above it.
 - A shader is drawn anew only when an input changes, so without the time in it a page rests. The software renderer takes fewer pixels while it moves.
-- Give an effect a `bg` that is about as dark as it is. The status bar of a phone takes its black or white from that, and a terminal shows it in place of the effect.
+- Give an effect a `bg` that is about as dark as it is. The status bar of a phone takes its black or white from that.
 - A shader that reads pictures says `uniform sampler2D uPhoto;` for each, up to four, and `texture(uPhoto, place)`, where 0 and 1 are the edges of the picture:
   `ui.picture_effect(WATER, [t, 1.5], ["valley.jpg"], style) { }` names them in the order of the file, from `assets/` or from `w.add_picture`. Until all are there, the box shows its `bg`.
   One that is far larger than its box is halved until it fits better, and one of up to 512 pixels never, as it can be a table or noise. It costs about 1 KB more than `ui.effect`.
 - `struct`, `dFdx`, `textureSize` and `texelFetch` are not known; give the size of a picture as an input. `fract(sin(x) * 43758.5)`, a usual way to make noise, looks different on each chip, and the command warns of it.
   `hash` in `examples/effects/glow.frag` is one that is the same everywhere.
-- A terminal leaves both out. An app without them has none of their code. There is no player for Rive files: it alone would be twice as large as a whole app.
+- A terminal draws both, a shader with all processor cores. An app without them has none of their code. There is no player for Rive files: it alone would be twice as large as a whole app.
 
 ## Videos, moving pictures and web pages
 
@@ -1037,7 +1173,7 @@ ui.icon_button(flodd.icons.DELETE, th.muted, .Remove(id))
 
 ## Controls
 
-`examples/gallery` shows them all; `examples/tasks/web/build.sh gallery` builds it for the browser. [docs/flutter.md](flutter.md)
+`examples/gallery` shows them all; `platform/web/build.sh gallery` builds it for the browser. [docs/flutter.md](flutter.md)
 says which Flutter widget each one stands for, and what is missing. An app contains only those it calls.
 
 ```blood
@@ -1073,7 +1209,7 @@ ui.snackbar(s.gone, "Deleted", 0.0, th) { mut ui => ui.snackbar_action("Undo", t
 - `ui.tall_bar` has a large title that makes room when the page scrolls. The page takes the number it gets as `pad.t`.
 - `ui.drawer` with `ui.stops` shows the places of an app at the left edge.
 - `ui.reorder` gives rows a handle to change places: by finger, by arrow key or through a screen reader. `move_item` does it in the data.
-- `ui.search_field` with `ui.suggestions(matches(words, typed, 5), ..)` offers words while typing. `ui.checked_field` says below
+- `ui.search_field` with `ui.suggestions(matches(words, typed, 5), ..)` offers words while typing. They lie over the page below the field. `ui.checked_field` says below
   the field what is wrong with it, and `ui.on_enter(msg)` after a field sends `msg` for Enter.
 - `ui.selection(style) { .. }` is a column whose texts are selected as one, across paragraphs, headings and links, and copied with
   their line breaks: by mouse, by finger with handles, or all with Ctrl and A. `ui.selectable` is a single text on its own.
@@ -1081,10 +1217,18 @@ ui.snackbar(s.gone, "Deleted", 0.0, th) { mut ui => ui.snackbar_action("Undo", t
 - What can be tapped takes a light tint under the mouse, and the pointer becomes a hand, or a bar on text. A finger never sees it.
   The browser and Android have it, for a mouse on a tablet or a Chromebook, whose wheel scrolls too.
   `ui.hover = th.accent.alpha(30)` changes the tint for all that is built after it, and `flodd.CLEAR` removes it.
+- `ui.hoverable(style, { on => .Over(on) }) { .. }` is a row that tells the app when the mouse comes and goes. `ui.float(shown, style) { .. }` right after something
+  lies beside it over the page, and takes no space: below it, or above where there is more room, and always inside the window. It scrolls along, and the rest of the page
+  stays in use. Both together are a hover card: `ui.hoverable(row, { on => .Over(on) }) { mut ui => ui.text("Ada", th.body()); ui.float(s.over, card) { .. } }`. The mouse can go
+  from one to the other. A finger does not hover, so let a tap show it as well.
+- `ui.tip("Delete", th) { mut ui => ui.icon_button(..) }` names an icon for a mouse that rests on it, in the look of the app, and for a screen reader.
+- A mouse gets a bar at the side of what scrolls up and down under it, and can pull it. A finger never sees it.
 - `ui.rich` shows one paragraph in several colours, sizes and weights, with links: fill a `Rich` with `add` and `link`.
 - `Rich.link_to` and `ui.url` give a link its web address. In a browser it is a real link then: a new tab with Ctrl or the middle
   mouse button, and its menu to copy the address. A plain tap still sends its message.
-- `ui.entry(.Password)` before a field says what it is for, and the phone opens a fitting keyboard: `.Address`, `.Mail`, `.Number`, `.Phone`, `.User` for the name of a login, `.NewPassword`. `.Search` turns off what corrects words, and `ui.search_field` says it by itself. A password shows as dots, cannot be copied, and a screen reader does not hear it; `.Shown` is for "show password". A `flodd.Secret` in the state keeps it out of snapshots.
+- `ui.entry(.Password)` before a field says what it is for, and the phone opens a fitting keyboard: `.Address`, `.Mail`, `.Number`, `.Phone`, `.User` for the name of a login, `.NewPassword`, `.Code` for the digits from a message. `.Search` turns off what corrects words, and `ui.search_field` says it by itself. A password shows as dots, cannot be copied, and a screen reader does not hear it; `.Shown` is for "show password". A `flodd.Secret` in the state keeps it out of snapshots.
+- A field may show something else than was typed: `on` puts the digits of a card number in groups of four, or makes every letter large, and
+  the caret stays behind what was typed, also in the middle of the text. A unit such as kg stands beside the field, not in it.
 - `ui.table` shares the width between columns; in a browser a button named with `ui.label` shows that name to a resting mouse.
 - `ui.markdown(text, th) { url => Msg.Open(url.clone()) }` shows Markdown: headings, lists, check lists, quotes, code, tables, links and strong
   words. It takes half a text as well, so an answer can appear while it arrives.
@@ -1212,6 +1356,7 @@ They live in `packages/command/agent`, and nothing of them is in an app.
   answers with the screen after it (`packages/flodd/drive.blood`). On Android the files go through adb into the app's own folder, and on the web `flodd dev`
   hands them to the page that was opened last.
 - `mcp.blood` is the server behind `flodd mcp`: each of its tools calls a command of `flodd`, and it reads and writes only below the folder that it was given. Pictures come as images.
+- `mocks.blood` reads prepared answers and hands them to the app, which gives them to itself (`packages/flodd/mocks.blood`), without a window as well as in a running app.
 - `test.blood` plays files with the steps of `run.blood`, and saves them. `use.blood` writes down each step that worked, in `out/dev/APP-PLATFORM/steps`, so that they can
   become a test later. With `--on`, `flodd dev` opens the app with a storage for tests: another folder on a computer, other names in the browser (`/test/` in place of
   `/app/`), and on Android the files of the person lie in `flodd-kept` meanwhile.
@@ -1234,7 +1379,7 @@ They live in `packages/command/agent`, and nothing of them is in an app.
 | or on the CPU | `raster.blood` | Draws the changed rectangle into RGBA pixels |
 
 `gpu.blood` is shared by all platforms: it cuts clips, places glyphs and fills the glyph atlas. What a
-platform adds is small: `gl.c` with `android.c`, `metal.m` for Metal, and `examples/tasks/web/screen.js`
+platform adds is small: `gl.c` with `android.c`, `metal.m` for Metal, and `platform/web/screen.js`
 for WebGL 2. The shaders `box.vert`, `box.frag` and `box.metal` must draw the same and match `raster.blood`,
 which stays the reference picture and the fallback without a GPU.
 
@@ -1278,7 +1423,7 @@ answer has no `ANIMATING` bit. `packages/flodd/embed.blood` documents event kind
 
 An input method works on a copy of the field that the host keeps (`Editable` on Android, a hidden `<textarea>` on the
 web). The host sends each difference with `fl_edit` and reads `fl_field` again after every event and on `EDITED`.
-`examples/tasks/web/typing.js` is a complete example, `FloddText.java` the one for Android.
+`platform/web/typing.js` is a complete example, `FloddText.java` the one for Android.
 
 `platform/android` is the Android host: Android 9 or newer on arm64. `FloddView` owns the window, input and frames,
 draws into the window itself instead of a layer above it, and starts the GPU and reads the fonts on other threads while Android opens the window;
@@ -1292,7 +1437,7 @@ rested, which keeps them even. `examples/stress` is made to measure this: an end
 `fl_semantics` and `fl_action` serve screen readers; `packages/flodd/reader.blood` documents them. Read the list again
 after a frame that answers `CHANGED` or `REWORDED`.
 
-`packages/flodd/embed_work.blood` documents orders and codes, `platform/android/device.txt` what an order adds to the manifest, `embed_pictures.blood` the order for a picture. `examples/tasks/web/jobs.js` with `fetch.js` and `keep.js` carries them out in the browser,
+`packages/flodd/embed_work.blood` documents orders and codes, `platform/android/device.txt` what an order adds to the manifest, `embed_pictures.blood` the order for a picture. `platform/web/jobs.js` with `fetch.js` and `keep.js` carries them out in the browser,
 `platform/android/java/dev/flodd/Jobs.java` with `jobs.c` on Android.
 
 Native hosts do not call `fl_boxes`, `fl_steps` and `fl_load` themselves; `platform/gpu/flodd_gpu.h` has open, draw and close.
@@ -1376,6 +1521,9 @@ of its cells, so the core measures and breaks texts as the terminal shows them.
   without a selection it ends the program, as Ctrl+Q does.
 - Requests go through `curl`, and what an app saves lies in `~/Library/Application Support/flodd` or `~/.local/share/flodd`.
 - An address as the first argument opens the app there, like a link on the web.
+- Spaces and shaders are drawn with all processor cores, and the screen changes up to 60 times a second. `packages/flodd/space_crew.blood` shares the work out.
+- An app follows the terminal: it is dark where the background is, and has the language of the shell (`LANG`). `w.shortcuts`, `w.when_back` and `w.hold` work.
+- What a terminal cannot do answers `.Err(.Refused)`: sound, photos, files, sharing, notifications, web sockets, the place, codes, secrets, sign-in and the microphone. A video stays black.
 - Terminals with octants (Ghostty, kitty, WezTerm) show finer shapes; others get quarters of a cell. `BLOOD_TERM_GLYPHS=octant` forces them.
 - Letters of several sizes, small shadows, and film grain are lost. Text in a turned part stays upright.
 
@@ -1395,7 +1543,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 
 - Say in `embed.blood` what the app has, and it does not carry the rest: `const PARTS: flodd.Parts = flodd.Parts { icons: true,
   ..flodd.Parts.none() }`. Writing and selecting text is 13 KB of a compressed web app, icons 3 KB, `ui.draw` 3 KB more, pictures 7 KB, `ui.web_image` 3 KB more, `ui.turn` 7 KB,
-  `ui.zoom` 4 KB, `ui.space` 23 KB, `ui.lottie` 18 KB, `ui.effect` 13 KB, `ui.look` 12 KB, `translate` for the translation by a browser 1 KB. `flodd.Parts { }` is everything. The web and Android
+  `ui.zoom` 4 KB, `ui.space` 23 KB, `ui.lottie` 18 KB, `ui.effect` 13 KB, `ui.look` 12 KB, `translate` for the translation by a browser 1 KB, `scrollbars` 0.6 KB, `floats` for `ui.float`, `ui.hoverable` and `ui.tip` 1.6 KB. `flodd.Parts { }` is everything. The web and Android
   builds stop with a message when the app shows a part it left out; `tools/flodd parts APP` also names the parts it never shows.
 - A release for Android or Linux is linked by `packages/command/small/link.blood`: the app and its host become one library, and a heap of 150 lines takes
   the place of the one in Blood's runtime, which has caches for many threads, guards and a profiler, 45 KB of machine code. The app
@@ -1405,7 +1553,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
   `out/android/libflodd_host.so` has the names for a crash report. The APK holds the library compressed and Android unpacks it once.
 - Blood gives an app that is open to its host as a handle and looks at each call who owns it, whether it is still there and what type it has, with hashes and
   locks. `packages/command/small/boxes.blood` puts a list of the open apps in its place, as only one thread calls them: 3 KB. A closed app still answers nothing.
-  An app that scans or in which solids fall has more threads and keeps Blood's table.
+  An app that scans, that has `w.compute` or in which solids fall has more threads and keeps Blood's table.
 - What nobody calls on the other side is left out as well. The Android library exports the native methods that R8 left in the dex, and the web's
   module the `fl_*` that the scripts of the page name (`tools/flodd calls APP`), so all that only the others reach goes too. A native method needs
   no list, and the build stops when its C code is missing.

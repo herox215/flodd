@@ -7,7 +7,7 @@ pub fn main() -> u8 {
     let .Some(taken) = std.hot.try_box_take<APP.Handle>(raw) else { return 1 }
     let APP.Handle { host } = move taken
     PICTURES
-    provide { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, console.Databases.None, console.Changes.None } {
+    provide { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, console.Databases.None, console.Changes.None } {
         console.run<APP.State, APP.Msg>("APP", mut host, APP.view, APP.on, APP.PARTS)
     }
 }

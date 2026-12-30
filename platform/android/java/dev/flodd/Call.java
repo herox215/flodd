@@ -17,6 +17,7 @@ public final class Call {
     private final Calls calls;
     final int id;
     Runnable stop;
+    Runnable again;
     Brought brought;
 
     Call(Calls calls, Activity activity, int id, String name, byte[] body) {
@@ -33,26 +34,33 @@ public final class Call {
     /** {@code head} holds lines {@code Name: value}, which {@code r.header("Name")} finds in the app. */
     public void answer(String text, String head) { answer(text.getBytes(StandardCharsets.UTF_8), head); }
     public void answer(byte[] bytes) { answer(bytes, ""); }
-    public void answer(byte[] bytes, String head) { calls.answer(this, new Jobs.Result(Jobs.DONE, head, bytes), true); }
+    public void answer(byte[] bytes, String head) { calls.answer(this, new Jobs.Result(Orders.DONE, head, bytes), true); }
 
     /** An answer after which others follow. The app takes them with {@code w.called}. */
     public void more(String text) { more(text, ""); }
     public void more(String text, String head) { more(text.getBytes(StandardCharsets.UTF_8), head); }
     public void more(byte[] bytes) { more(bytes, ""); }
-    public void more(byte[] bytes, String head) { calls.answer(this, new Jobs.Result(Jobs.PIECE, head, bytes), false); }
+    public void more(byte[] bytes, String head) { calls.answer(this, new Jobs.Result(Orders.PIECE, head, bytes), false); }
 
     /** {@code .Err(.Refused)}: it does not work here. */
-    public void refuse() { fail(Jobs.REFUSED); }
+    public void refuse() { fail(Orders.REFUSED); }
     /** {@code .Err(.Dismissed)}: the person did not want it. */
-    public void dismiss() { fail(Jobs.DISMISSED); }
+    public void dismiss() { fail(Orders.DISMISSED); }
     /** {@code .Err(.Missing)}: there is no such thing. */
-    public void missing() { fail(Jobs.MISSING); }
+    public void missing() { fail(Orders.MISSING); }
     /** {@code .Err(.Offline)}: no connection. */
-    public void offline() { fail(Jobs.OFFLINE); }
+    public void offline() { fail(Orders.OFFLINE); }
     private void fail(int code) { calls.answer(this, new Jobs.Result(code), true); }
 
     /** Runs when the app cancels the call or closes before the last answer. */
     public void onCancel(Runnable stop) { this.stop = stop; }
+
+    /** For a sensor and the like: runs {@code start} now and whenever the person comes back to the app, and {@code stop} when they leave it or as in {@link #onCancel}. */
+    public void whileShown(Runnable start, Runnable stop) {
+        again = start;
+        onCancel(stop);
+        start.run();
+    }
 
     /** Asks the person for these permissions, unless they are given, and goes on. When they say no to one, the call ends with {@code .Err(.Dismissed)}. */
     public void allow(Runnable then, String... permissions) {

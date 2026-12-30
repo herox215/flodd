@@ -3,7 +3,10 @@
 namespace console
 
 /// Milliseconds between two frames of a movement, and between two looks at a running request.
-priv const FRAME: u64 = 33
+priv const FRAME: u64 = 16
+
+/// Milliseconds until a terminal has said its colours. The first picture waits so long for them, or a light app would flash up in a dark terminal.
+priv const COLORS: f64 = 50.0
 
 /// Milliseconds between two looks for a new version, in a development build.
 priv const LOOK: u64 = 20
@@ -35,7 +38,7 @@ struct Desk {
 }
 
 /// Shows an app until the person leaves it, and answers the exit code.
-pub fn run<S: flodd.Keep, Msg: std.Storable + std.Clone>(name: str, mut host: flodd.embed.Host<S, Msg>, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts) -> u8 needs { Changes, std.sys.Clock, Databases, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn run<S: flodd.Keep, Msg: std.Storable + std.Clone>(name: str, mut host: flodd.embed.Host<S, Msg>, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts) -> u8 needs { Changes, std.sys.Clock, Databases, std.tasks.Tasks, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let tty = terminal.Host.open()
     if !tty.is_tty() {
         let _ = terminal.Host.close(move tty)
@@ -57,8 +60,13 @@ pub fn run<S: flodd.Keep, Msg: std.Storable + std.Clone>(name: str, mut host: fl
     let code: u8 = 0
     // The request that waits for its answer, and what `drive` said to it.
     let asked: Option<(u32, u32)> = .None
+    let language: f32 = 0.0
+    for from in ["LC_ALL", "LC_MESSAGES", "LANG"] { let value = std.sys.Env.var(from) ?? ""; if value != "" { language = language_of(value); break } }
+    let _ = host.event(flodd.embed.AROUND, 0, -1.0, 0.0, language, 0.0, view, on, parts)
+    let colors = false
     loop {
         desk.now = (tty.now() - start).to_f64() / 1.0e6
+        let early = !colors && desk.now < COLORS
         jobs.run(mut host, mut tty, caps.mux, desk.now, on, parts)
         if Changes.watched() {
             if Changes.ready() { code = RENEWED; break }
@@ -66,7 +74,7 @@ pub fn run<S: flodd.Keep, Msg: std.Storable + std.Clone>(name: str, mut host: fl
             if trouble != desk.trouble { desk.trouble = trouble; desk.bits |= NEW_RING }
             if asked is .None && Changes.asked() is .Some((number, ask)) { asked = .Some((number, host.drive(ask, desk.now, view, on, parts))) }
         }
-        let f = host.frame(desk.now, mut none, mut nowhere, view, on, parts)
+        let f = if early { 0 } else { host.frame(desk.now, mut none, mut nowhere, view, on, parts) }
         // A frame can order something, such as the picture it lacks.
         jobs.run(mut host, mut tty, caps.mux, desk.now, on, parts)
         if Changes.watched() && f & flodd.embed.AGAIN == 0 && asked is .Some((number, bits)) {
@@ -78,7 +86,7 @@ pub fn run<S: flodd.Keep, Msg: std.Storable + std.Clone>(name: str, mut host: fl
             desk.find(mut host, parts)
             if desk.ring.rect != old { changed = true }
         }
-        if changed || drawn == 0 || desk.bits & NEW_RING != 0 {
+        if !early && (changed || drawn == 0 || desk.bits & NEW_RING != 0) {
             desk.bits = 0
             let caret = if f & flodd.embed.KEYBOARD != 0 { host.app.caret_rect(parts) } else { flodd.Rect { } }
             host.draw_leaves(parts)
@@ -88,10 +96,12 @@ pub fn run<S: flodd.Keep, Msg: std.Storable + std.Clone>(name: str, mut host: fl
             if parts.pictures && host.decode_waiting() { continue }
             if !desk.held && desk.x >= 0.0 { desk.bits |= host.event(flodd.embed.HOVER, 0, desk.x, desk.y, 0.0, desk.now, view, on, parts) }
         }
-        let bytes = screen.present(drawn)
-        if !tty.show(mut screen, bytes) { code = 1; break }
+        if !early {
+            let bytes = screen.present(drawn)
+            if !tty.show(mut screen, bytes) { code = 1; break }
+        }
         let wait: u64 = 0
-        let due: Option<f64> = if f & flodd.embed.ANIMATING != 0 || desk.bits & flodd.embed.USED != 0 { .Some(desk.now + FRAME.to_f64()) } else { jobs.due(desk.now) }
+        let due: Option<f64> = if early { .Some(COLORS) } else if f & flodd.embed.ANIMATING != 0 || desk.bits & flodd.embed.USED != 0 { .Some(desk.now + FRAME.to_f64()) } else { jobs.due(desk.now) }
         if due is .Some(t) { wait = start + (t * 1.0e6).to_u64() }
         if Changes.watched() {
             let look = tty.now() + LOOK * 1000000
@@ -115,6 +125,12 @@ pub fn run<S: flodd.Keep, Msg: std.Storable + std.Clone>(name: str, mut host: fl
                 let _ = host.app.event(.Text(text), view, on, parts)
                 continue
             }
+            if e is .Focus { gained } { jobs.grips.focus(gained) }
+            if e is .Background { light, .. } {
+                colors = true
+                let _ = host.event(flodd.embed.AROUND, if light { 0 } else { flodd.embed.DARK }, -1.0, 0.0, language, desk.now, view, on, parts)
+            }
+            if e is .Key { code, mods, kind, key, us_key } && jobs.grips.key(code, us_key ?? key, mods, kind, host.app.focus() != 0, desk.now) { continue }
             desk.take(e, mut host, view, on, parts)
             let used = desk.bits
             if used & flodd.embed.COPY != 0 {
@@ -136,3 +152,19 @@ priv fn fit<S, Msg: std.Storable + std.Clone>(mut p: Painter, screen: terminal.S
     p.fit(cols, rows)
     let _ = host.event(flodd.embed.RESIZE, 0, cols.to_f32() * flodd.CELL_W, rows.to_f32() * flodd.CELL_H, dot_scale(), 0.0, view, on, parts)
 }
+
+/// The language and region of a value such as `de_AT.UTF-8` in the letters of [[flodd.embed.AROUND]]. `C` and `POSIX` are none.
+fn language_of(value: str) -> f32 {
+    let place = value.len() > 2 && value.byte(2) == '_'
+    if value.len() > 2 && letter_of(value.byte(2)) != 0 { return 0.0 }
+    let n: u32 = 0
+    for i in [0u64, 1, 3, 4] {
+        let l = if i < value.len() && (i < 2 || place) { letter_of(value.byte(i)) } else { 0 }
+        if i < 2 && l == 0 { return 0.0 }
+        n = n * 32 + l
+    }
+    n.to_f32()
+}
+
+/// Its place in the alphabet, or 0 for what is no letter.
+priv fn letter_of(b: u8) -> u32 { let low = (b | 32).to_u32(); if low >= 'a' && low <= 'z' { low - 96 } else { 0 } }

@@ -203,7 +203,7 @@ fn App.took_words<S, Msg>(mut app: App<S, Msg>) {
     }
     // Room for twice of what the screen needs, or it would start over each time.
     if full { app.fonts.system.most = std.num.max(WORDS, live * 2) }
-    app.stale = true
+    app.ui.stale = true
 }
 
 /// Takes over pixels that the host drew.
@@ -213,7 +213,7 @@ fn App.take_piece<S, Msg>(mut app: App<S, Msg>, key: u64, move p: Piece) {
     app.fonts.system.pieces.push(move p)
     // A frame that waited remembers what it has to draw. Without one the pixels came late.
     if !app.waiting { app.ui.tree.damage = Rect { w: app.ui.window.w, h: app.ui.window.h } }
-    app.repaint = true
+    app.ui.repaint = true
 }
 
 /// The words and pixels to order now; each is ordered once.
@@ -252,7 +252,7 @@ fn App.remeasure<S, Msg>(mut app: App<S, Msg>) {
         app.ui.tree.nodes[i].repaint = true
         mark(mut app.ui.tree, i.to_u32())
     }
-    app.stale = true
+    app.ui.stale = true
 }
 
 /// Forgets pixels when there are too many. Only for the start of a frame, which then orders what it shows.

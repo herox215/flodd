@@ -3,18 +3,13 @@
 // platform/linux for GTK, platform/macos for AppKit. There is one app and one window, and everything runs on the main thread.
 #pragma once
 #include "../flodd_core.h"
+#include "../orders.h"
 #include <stdbool.h>
 
 // The place of a key in KEYS of packages/flodd/embed.blood, and behind them the keys that only desk.c knows.
 enum { KEY_BACKSPACE, KEY_DELETE, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_BACK, KEY_ALL, KEY_COPY,
        KEY_CUT, KEY_PASTE, KEY_WORD_LEFT, KEY_WORD_RIGHT, KEY_UP, KEY_DOWN, KEY_TOP, KEY_BOTTOM, KEY_UNDO, KEY_REDO,
        KEY_TAB, KEY_SPACE, KEY_PAGE_UP, KEY_PAGE_DOWN };
-
-// Codes of an answer, see packages/flodd/embed_work.blood.
-enum { DONE = 0, OFFLINE = 1, TIMEOUT = 2, MISSING = 3, STORAGE = 4, REFUSED = 5, DISMISSED = 6, PIECE = 100 };
-
-// The orders of packages/flodd/gear.blood, for gear.c and gear.m.
-enum { PICK = 23, CLIP, BUZZ, AWAKE, SOUND, SOCKET, TELL, SHORTCUTS, RETURNED, ONLINE, VIEWS, FULL = 41, CALL, HOLD_KEYS };
 
 // A file inside the program. The build writes the list: both fonts, then the pictures, then one without a name.
 typedef struct { const char *name; const uint8_t *from, *to; } DeskFile;
@@ -170,11 +165,15 @@ bool enter_hang_up(uint32_t id);
 void face_record(uint32_t id, uint32_t longest);
 void face_recorded(uint32_t id);
 bool record_hang_up(uint32_t id);
+// Runs code of the app's own, see packages/flodd/call.blood. Only with CALLS.
+void face_call(uint32_t id, const char *name, const uint8_t *body, size_t len);
+bool call_hang_up(uint32_t id);
 // The same for `gear.c`, with GEAR. The second one answers whether there was something to stop.
 void gear_order(uint32_t kind, uint32_t id, uint32_t ms, const char *name, const char *head, const uint8_t *body, size_t len);
 bool gear_hang_up(uint32_t id);
 // The same for `views.c`, with VIEW: shows exactly the videos and web pages of the order.
 void views_order(const uint8_t *body, size_t len);
+void compute_order(uint32_t id, const uint8_t *body, size_t len);
 // The messages of packages/flodd/talk.blood.
 void talk_order(uint32_t id, uint32_t says, const char *url, const char *text, size_t len);
 bool talk_hang_up(uint32_t id);

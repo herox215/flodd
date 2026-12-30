@@ -4,7 +4,7 @@
 #import <AVKit/AVKit.h>
 #import <WebKit/WebKit.h>
 
-enum { PAGE = 1, CONTROLS = 2, PLAYS = 4, LOOPS = 8, MUTED = 16, COVERED = 32, PICTURE = 64 };
+enum { PAGE = 1, CONTROLS = 2, PLAYS = 4, LOOPS = 8, MUTED = 16, COVERED = 32, PICTURE = 64, OWN = 128 };
 
 #if TARGET_OS_OSX
 
@@ -235,11 +235,12 @@ void views_order(const uint8_t *body, size_t len) {
     if (!cuts) { cuts = [NSMutableDictionary new]; urls = [NSMutableDictionary new]; }
     NSMutableSet *gone = [NSMutableSet setWithArray:cuts.allKeys];
     NSString *text = [[NSString alloc] initWithBytes:body length:len encoding:NSUTF8StringEncoding] ?: @"";
-    for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
-        NSArray<NSString *> *part = [line componentsSeparatedByString:@"\t"], *n = [part[0] componentsSeparatedByString:@" "];
+    for (NSString *line in [text componentsSeparatedByString:@"\x1e"]) {
+        NSArray<NSString *> *part = [line componentsSeparatedByString:@"\x1f"], *n = [part[0] componentsSeparatedByString:@" "];
         if (part.count < 3 || n.count < 10) continue;
         NSString *id = n[0];
         int flags = n[1].intValue;
+        if (flags & OWN) continue; // only Android and browsers have code of an app
         if (cuts[id] && ![urls[id] isEqual:part[1]]) remove_cut(id);
         FloddCut *cut = cuts[id] ?: (cuts[id] = make(part[1], flags));
         urls[id] = part[1];

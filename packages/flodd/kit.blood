@@ -178,10 +178,10 @@ pub fn Kit.switch<Msg>(k: Kit, mut ui: Ui<Msg>, on: bool, move msg: Msg) {
         let off = if k.apple { k.edge.dim(0.35) } else { k.grey }
         let track = Style {
             w: .Px(w), h: .Px(h), radius: h * 0.5, bg: off.lerp(k.lit, t), border: k.of(2.0, 0.0), border_color: k.edge.lerp(k.lit, t)
-            pad: Insets { l: k.of(8.0 + 16.0 * t, 2.0 + 21.0 * t), t: (h - high) * 0.5 }
+            pad: Insets { l: k.of(8.0 + 16.0 * t, 2.0 + 21.0 * t) }, cross: .Center
         }
         let knob = if k.apple { k.on_filled } else { k.edge.lerp(k.on_filled, t) }
-        ui.stack(track) { mut ui => ui.box(Style { w: .Px(wide), h: .Px(high), radius: high * 0.5, bg: knob }) }
+        ui.row(track) { mut ui => ui.box(Style { w: .Px(wide), h: .Px(high), radius: high * 0.5, bg: knob }) }
     }
 }
 
