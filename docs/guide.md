@@ -86,6 +86,7 @@ An app lies in its own folder: `app.blood`, its tests, and `flodd.json` with its
 - Before a build, `flodd` names every program that is missing and how to get it: lld for the web and for each release, the Android SDK
   with an NDK and a JDK for Android, the files of GTK for Linux. `packages/command/needs.blood` holds the list, also for a new platform.
   In a terminal it offers to install them, and runs nothing without a yes. `flodd setup` does the same for all platforms of an app at any time.
+  A release for Linux also builds without `llvm-dis`, which Fedora has in the package `llvm`, but is then up to three times as large. The build says so.
 - `build` and `check` show in a terminal how far they are: each step is a part of the shore that the water covers when it went well, and a rock
   stays where something is to fix. A pipe gets the plain lines. A command with steps of its own uses `packages/command/progress/tide.blood`.
 - `dev` checks the app by itself after each change, when a terminal shows it: the water stays at the lower end, and what is to fix stands above

@@ -34,7 +34,7 @@ fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) { match m { .Start => 
 
 ## Start
 
-You need Blood 0.0.26, clang and lld. `flodd setup` finds what is missing and offers to install it, also for Android. In this folder:
+You need Blood 0.0.27, clang and lld. `flodd setup` finds what is missing and offers to install it, also for Android. In this folder:
 
 ```sh
 export PATH="$PWD:$PATH"

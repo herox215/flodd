@@ -51,3 +51,15 @@ test "each system is told which apps it cannot build" {
         assert missing("macos", false, .Linux)? == ["Apps for macOS can only be built on a Mac."]
     }
 }
+
+test "a release for Linux names llvm-dis when it is not beside clang, and builds without it" {
+    provide { std.sys.MemFs, Home, Programs("clang pkg-config") } {
+        for file in ["/usr/bin/clang", "/usr/bin/wasm-ld"] { put_new(file, [])? }
+        assert missing("linux", true, .Linux)?.is_empty()
+        let lines = helpful(["linux"], .Linux)?.map { n => n.line() }
+        assert lines == ["llvm-dis is missing, so a released app for Linux is up to three times as large. Install it with: sudo apt install llvm"]
+        assert helpful(["web"], .Linux)?.is_empty() && helpful(["linux"], .Mac)?.is_empty()
+        put_new("/usr/bin/llvm-dis", [])?
+        assert helpful(["linux"], .Linux)?.is_empty()
+    }
+}

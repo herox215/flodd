@@ -141,7 +141,8 @@ priv fn scanner() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fail
     let now = hash(all.finish())
     if std.sys.Fs.exists(file)? && std.sys.Fs.exists(key)? { if command.read_text(key)? == now { return file } }
     std.sys.Fs.remove_tree(key)?
-    let _ = must(["sh", "platform/small/web.sh", "scanner", file.clone()])?
+    // The scanner has none of what the app has.
+    let _ = must(["env", "DEVICE=", "sh", "platform/small/web.sh", "scanner", file.clone()])?
     command.put(key, std.bytes.of_str(now))?
     file
 }

@@ -51,6 +51,15 @@ fn needed(platform: str, release: bool, system: System) -> Vec<Need> needs { std
     out
 }
 
+/// What a release can be built without, but is better with. A build goes on and names it, and `flodd setup` offers it.
+fn helpful(wanted: Vec<str>, system: System = this_system()) -> Vec<Need> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    if system is .Mac || !wanted.contains("linux") { return [] }
+    // Fedora has it in another package than clang. Without a clang, `needed` speaks first.
+    let .Some(clang) = command.tools.which("clang") else { return [] }
+    if std.sys.Fs.exists("${command.tools.folder_of(std.sys.Fs.resolve(clang)?)}/llvm-dis")? { return [] }
+    [Need { says: "llvm-dis is missing, so a released app for Linux is up to three times as large.", command: "sudo apt install llvm" }]
+}
+
 priv const STUDIO: str = "https://developer.android.com/studio"
 
 @derive(Copy) enum System { Mac, Linux }

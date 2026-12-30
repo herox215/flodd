@@ -50,7 +50,9 @@ else
   to=$PWD/$code
 fi
 # shellcheck disable=SC2046
-args=(-std=c17 -D_GNU_SOURCE -DGDK_VERSION_MIN_REQUIRED=GDK_VERSION_4_10 -DGDK_VERSION_MAX_ALLOWED=GDK_VERSION_4_10 -Wall -Wextra -Werror
+# The oldest versions that work are named, so that what newer ones call deprecated is no error.
+args=(-std=c17 -D_GNU_SOURCE -DGDK_VERSION_MIN_REQUIRED=GDK_VERSION_4_10 -DGDK_VERSION_MAX_ALLOWED=GDK_VERSION_4_10
+  -DGDK_PIXBUF_VERSION_MIN_REQUIRED=GDK_PIXBUF_VERSION_2_40 -DGDK_PIXBUF_VERSION_MAX_ALLOWED=GDK_PIXBUF_VERSION_2_40 -Wall -Wextra -Werror
   "${c[@]}" -include "$PWD/$made/app.h" -I"$PWD/$made" -I"$PWD/$desk" -I"$PWD/$gpu" $(pkg-config --cflags $libs | sed 's/-I/-isystem /g')
   $(printf "$PWD/%s " $here/window.c $here/work.c $here/reader.c "${more[@]}" $desk/desk.c "$made/files.c" $gpu/gl.c $gpu/loader.c $gpu/batch.c)
   -fuse-ld=lld "${link[@]}" -Wl,--as-needed $(pkg-config --libs $libs) -lm -lpthread)
@@ -63,6 +65,7 @@ if [ -z "${DEV:-}${RELOAD:-}" ] && [ -x "$bin/ld.lld" ] && [ -x "$bin/llvm-dis" 
   to=$PWD/$out/$name
   (cd "$from" && FLODD_CLANG="$bin/clang" FLODD_LINK="$OLDPWD/$made/link.txt" FLODD_THREADS=$extra BLOOD_CC="$OLDPWD/$made/cc/clang" blood build "$name" "${blood[@]}" --emit cdylib -o "$to")
 else
+  if [ -z "${DEV:-}${RELOAD:-}" ]; then echo "platform/linux: ld.lld or llvm-dis is not beside $bin/clang, so the app is up to three times as large. The packages lld and llvm have them." >&2; fi
   if [ -z "${RELOAD:-}" ]; then (cd "$from" && blood build "$name" "${blood[@]}" --emit staticlib -o "$to"); fi
   clang "${args[@]}" "$PWD/$code" -o "$out/$name"
 fi

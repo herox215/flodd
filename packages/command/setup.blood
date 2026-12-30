@@ -11,9 +11,13 @@ fn setup(words: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, 
     if person { while wanted.is_empty() { wanted = typed.platforms()? } }
     if wanted.is_empty() { wanted = chosen(DEFAULTS)? }
     report(wanted)?
-    if person { offer(wanted, true, mut typed)?; offer_path(mut typed)? }
+    if person { offer(wanted, true, mut typed, true)?; offer_path(mut typed)? }
     let left = needed_for(wanted, true)?
-    if left.is_empty() { say("Everything is there. In a new folder, `flodd create` makes an app.")?; return 0 }
+    if left.is_empty() {
+        for n in helpful(wanted)? { say(n.line())? }
+        say("Everything is there. In a new folder, `flodd create` makes an app.")?
+        return 0
+    }
     say("Still missing:\n  ${std.text.join(left.map { n => n.line() }, "\n  ")}\n`flodd setup` goes on from here.")?
     1
 }
@@ -31,17 +35,24 @@ priv fn mark(well: bool) -> str needs { std.sys.Env, std.sys.Stdio } {
     if is_person() && has_color() { "\x1b[38;5;${ink}m$sign\x1b[0m" } else { sign }
 }
 
-/// Goes through all that is missing for these platforms. What a person skips stays missing.
-fn offer(wanted: Vec<str>, release: bool, mut typed: Typed) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
-    for n in needed_for(wanted, release)? {
+/// Goes through all that is missing for these platforms, with `extras` also through what only makes a release better.
+/// What a person skips stays missing.
+fn offer(wanted: Vec<str>, release: bool, mut typed: Typed, extras: bool = false) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    for n in lacking(wanted, release, extras)? {
         // Something before it can have brought it along, as Android Studio does with Java.
-        if (n.command.is_empty() && n.how.is_empty()) || !needed_for(wanted, release)?.contains(n) { continue }
+        if (n.command.is_empty() && n.how.is_empty()) || !lacking(wanted, release, extras)?.contains(n) { continue }
         say("\n${n.says}")?
         while n.get(mut typed)? {
-            if !needed_for(wanted, release)?.contains(n) { say("${mark(true)} Now it is there.")?; break }
+            if !lacking(wanted, release, extras)?.contains(n) { say("${mark(true)} Now it is there.")?; break }
             if std.text.lower(typed.ask("It is not there yet. Press Enter to try again, or type s to skip it", "")?) == "s" { break }
         }
     }
+}
+
+priv fn lacking(wanted: Vec<str>, release: bool, extras: bool) -> Vec<Need> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let out = needed_for(wanted, release)?
+    if extras { out.append_cloned(helpful(wanted)?) }
+    out
 }
 
 /// One try to get it. False when the person does not want to.

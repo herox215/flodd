@@ -24,6 +24,7 @@ fn build(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pro
         std.sys.Stdio.eprintln("$platform: not built, something is missing\n  ${std.text.join(lines, "\n  ")}")
     }
     if ready.is_empty() { fail Refused { why: "not built: ${std.text.join(failed, ", ")}" } }
+    if release { for n in helpful(ready)? { std.sys.Stdio.eprintln(n.line()) } }
     let name = if release { "release" } else { "debug" }
     let to = std.path.join(dir, "build/$name")
     std.sys.Fs.make_dir_all(to)?
