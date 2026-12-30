@@ -1018,6 +1018,12 @@ ui.icon_button(flodd.icons.DELETE, th.muted, .Remove(id))
 - `fl_picture` adds files that the host brings, and `w.remove_picture` frees one.
 - The Android build packs the files of `assets/` whose full name stands in the app's source. A name put together at run time, such as
   `"photo$n.jpg"`, packs nothing, so write the names out, for example in a list.
+- A release for the web, Android and terminals makes pictures smaller without changing a pixel, and says for each what it did. A PNG becomes a lossless
+  WebP, often half as large, and a picture of one colour, such as a red one of 1000 x 1000 pixels, only that colour and its size, 34 bytes that stand in the
+  page of a website. The build opens each again and compares all pixels; if one differs, or nothing is saved, the file stays. The app calls a picture by its
+  old name and has no more code. Other JPEGs stay as they are, and so do files with a colour profile or 16 bits. On Android pictures with half see-through
+  pixels stay too, because it rounds those of a WebP otherwise. Development builds, Linux and macOS keep all files. The code is in
+  `packages/command/tools/pictures.blood` and `packages/command/webp`.
 - The app keeps encoded files by name. A renderer asks for the pixels when a picture is first visible, halved as
   often as its size on screen allows, and forgets the longest unseen ones above 96 MB.
 - No frame waits for a picture. `style.bg`, or another size of the same picture, shows until the host has decoded it.
@@ -1052,6 +1058,9 @@ ui.snackbar(s.gone, "Deleted", 0.0, th) { mut ui => ui.snackbar_action("Undo", t
 - Carrying things from one place to another takes four parts and a `flodd.Drag` in the state: `ui.draggable` around the thing, `ui.drop_zone` around each place, `ui.carried`
   last in the window, and `.Drag(d) => s.drag = d` in `on`. A finger rests first, so that the page can still scroll; a mouse picks it up at once.
 - `ui.wrap`, `ui.grid`, `ui.grid_list`, `ui.side_scroll`, `ui.ratio` and `ui.at_most` arrange what rows and columns cannot.
+- `ui.room(style) { mut ui, w, h => .. }` tells a part of the page how much room it has, so that it chooses its layout by its own place: `if w >= 480.0 { .. }`, or
+  `flodd.columns(w, 160.0)` for a grid. The same part then fits beside a sidebar, in a dialog and on a phone. When the room changes, the screen is built once more before it is
+  drawn, so nobody sees the wrong layout; while it stays, it costs nothing. In a page that scrolls, `h` is `flodd.UNBOUNDED`. For the whole screen take `ui.window()`.
 - `TextStyle { lines: 2, align: .Center }` limits a text to two lines with an ellipsis and centres them.
 - `font.italic()`, `font.underlined()` and `font.crossed()` change a `TextStyle`, for a whole text or a part of `ui.rich`. The letters are slanted from
   the upright ones, unless the app has a slanted font of that family.

@@ -58,6 +58,10 @@ fn build(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pro
             std.sys.Fs.rename(std.path.join(work, one.from.replace("APP", p.name)), result)?
             let path = std.path.relative(dir, result)
             open.push("${one.name}: ${one.open.replace("PATH", path).replace("APP", p.name)}")
+            let said: Vec<str> = []
+            for line in read_text(std.path.join(to, "${one.name}.log"))?.lines() {
+                if line.starts_with(command.tools.PICTURE) && !said.contains(line) { said.push(line.clone()); tide.say("  $line")? }
+            }
             tide.say("${one.name}: $path, ${size_of(result)? / 1000} KB, ${(std.perf.now_ns() - start) / 1000000000} s")?
         }
     }

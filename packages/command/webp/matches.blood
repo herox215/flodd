@@ -1,0 +1,242 @@
+/// Finds what a picture repeats, and which way to say it takes the fewest bits.
+namespace command.webp
+
+/// What stands in the file: a colour, one of the last colours by its place in a small table, or pixels that were there before, by their
+/// number and by how far back they are.
+@derive(Copy) enum Sign { Pixel(u32), Known(u32), Copy(u32, u32) }
+
+priv const LONGEST: u32 = 4096
+priv const FARTHEST: u64 = 1048576 - 120
+/// So many places with the same two pixels are looked at.
+priv const TRIES: u32 = 96
+
+/// The nearest places have the lowest numbers: by 8 rows above and 8 pixels to the right down to 7 to the left.
+priv const NEAR: [u8; 128] = [
+    96, 73, 55, 39, 23, 13, 5, 1, 255, 255, 255, 255, 255, 255, 255, 255,
+    101, 78, 58, 42, 26, 16, 8, 2, 0, 3, 9, 17, 27, 43, 59, 79,
+    102, 86, 62, 46, 32, 20, 10, 6, 4, 7, 11, 21, 33, 47, 63, 87,
+    105, 90, 70, 52, 37, 28, 18, 14, 12, 15, 19, 29, 38, 53, 71, 91,
+    110, 99, 82, 66, 48, 35, 30, 24, 22, 25, 31, 36, 49, 67, 83, 100,
+    115, 108, 94, 76, 64, 50, 44, 40, 34, 41, 45, 51, 65, 77, 95, 109,
+    118, 113, 103, 92, 80, 68, 60, 56, 54, 57, 61, 69, 81, 93, 104, 114,
+    119, 116, 111, 106, 97, 88, 84, 74, 72, 75, 85, 89, 98, 107, 112, 117,
+]
+
+@inline
+priv fn way_of(back: u64, wide: u64) -> u32 {
+    let y = back / wide
+    let x = back - y * wide
+    if x <= 8 && y < 8 { return NEAR[y * 16 + 8 - x].to_u32() + 1 }
+    if x + 8 > wide && y < 7 { return NEAR[(y + 1) * 16 + 8 + (wide - x)].to_u32() + 1 }
+    back.to_u32() + 120
+}
+
+/// The place of a colour in the table of 2 to the power of `cache` colours.
+@inline @overflow(wrap)
+priv fn slot_of(colour: u32, cache: u32) -> u32 { (colour * 0x1e35a7bd) >> (32 - cache) }
+
+@inline @overflow(wrap)
+priv fn key_of(a: u32, b: u32) -> u64 { ((a * 0x9e3779b1) ^ (b * 0x85ebca6b + (b >> 15))).to_u64() * 0x9e3779b97f4a7c15 >> 48 }
+
+/// For each pixel the longest repetition that begins there, as length and distance. Of equal ones the nearest.
+priv fn longest_of(px: [u32]) -> Vec<(u32, u32)> {
+    let n = px.len()
+    let out: Vec<(u32, u32)> = Vec.filled(n, (0, 0))
+    let first: Vec<u32> = Vec.filled(65536, 0xffffffff)
+    let next: Vec<u32> = Vec.filled(n, 0xffffffff)
+    let last: (u32, u32) = (0, 0)
+    for i in 0..n {
+        if i + 1 >= n { break }
+        let key = key_of(px[i], px[i + 1])
+        // What began one pixel earlier goes on here.
+        let best: (u32, u32) = if last.0 > 1 { (last.0 - 1, last.1) } else { (0, 0) }
+        let most = std.num.min(LONGEST.to_u64(), n - i).to_u32()
+        if best.0 < 256 {
+            let tries: u32 = 0
+            let at = first[key]
+            while at != 0xffffffff && tries < TRIES && i - at.to_u64() <= FARTHEST && best.0 < most {
+                let from = at.to_u64()
+                if px[from + best.0.to_u64()] == px[i + best.0.to_u64()] && px[from] == px[i] {
+                    let l: u32 = 0
+                    while l < most && px[from + l.to_u64()] == px[i + l.to_u64()] { l += 1 }
+                    if l > best.0 { best = (l, (i - from).to_u32()) }
+                }
+                at = next[from]
+                tries += 1
+            }
+        }
+        next[i] = first[key]
+        first[key] = i.to_u32()
+        out[i] = best
+        last = best
+    }
+    out
+}
+
+/// How often the pixels from each one on are the same as those `back` before them.
+priv fn runs_of(px: [u32], back: u64) -> Vec<u32> {
+    let n = px.len()
+    let out: Vec<u32> = Vec.filled(n + 1, 0)
+    for k in 0..n {
+        let i = n - 1 - k
+        if i < back { break }
+        if px[i] == px[i - back] { out[i] = std.num.min(out[i + 1] + 1, LONGEST) }
+    }
+    out
+}
+
+/// What each sign costs in bits, as it was counted the last time.
+priv struct Prices { sign: Vec<f32>, long: Vec<f32>, size: Alphabets }
+
+/// Bits of each sign of one alphabet. One that never came is dear, but not out of reach.
+priv fn push_prices(mut to: Vec<f32>, counts: [u32]) {
+    let sum: u64 = 0
+    let used: u64 = 0
+    for c in counts { sum += c.to_u64(); if c > 0 { used += 1 } }
+    let all = std.f32.log2(sum.to_f32() + 1.0)
+    for c in counts { to.push(if c == 0 { all + 4.0 } else if used == 1 { 0.0 } else { all - std.f32.log2(c.to_f32()) }) }
+}
+
+priv fn Prices.of(counts: [u32], size: Alphabets) -> Prices {
+    let sign: Vec<f32> = Vec.with_capacity(counts.len())
+    for (from, to) in size.parts() { push_prices(mut sign, counts[from..to]) }
+    let long: Vec<f32> = [0.0]
+    for l in 1..LONGEST + 1 { let p = prefix(l); long.push(sign[256 + p.sign] + p.bits.to_f32()) }
+    Prices { sign, long, size }
+}
+
+@inline
+priv fn Prices.pixel(p: Prices, v: u32) -> f32 {
+    p.sign[v >> 8 & 255] + p.sign[p.size.red() + (v >> 16 & 255).to_u64()] + p.sign[p.size.blue() + (v & 255).to_u64()] + p.sign[p.size.alpha() + (v >> 24).to_u64()]
+}
+
+/// How often each sign comes.
+fn counts_of(signs: [Sign], size: Alphabets) -> Vec<u32> {
+    let out: Vec<u32> = Vec.filled(size.all(), 0)
+    for s in signs { for at in places(s, size) { if at != NONE { out[at] += 1 } } }
+    out
+}
+
+const NONE: u64 = 0xffffffff
+
+/// Which counts a sign belongs to.
+@inline
+fn places(s: Sign, size: Alphabets) -> [u64; 4] {
+    match s {
+        .Pixel(v) => [(v >> 8 & 255).to_u64(), size.red() + (v >> 16 & 255).to_u64(), size.blue() + (v & 255).to_u64(), size.alpha() + (v >> 24).to_u64()]
+        .Known(slot) => [280 + slot.to_u64(), NONE, NONE, NONE]
+        .Copy(n, way) => [256 + prefix(n).sign.to_u64(), size.way() + prefix(way).sign.to_u64(), NONE, NONE]
+    }
+}
+
+/// Bits that all signs take with codes of their own, without those that name the codes.
+fn bits_of(counts: [u32], size: Alphabets) -> f64 {
+    let out: f64 = 0.0
+    for (from, to) in size.parts() {
+        let sum: u64 = 0
+        for i in from..to { let c = counts[i]; if c > 0 { sum += c.to_u64(); out -= c.to_f64() * std.f32.log2(c.to_f32()).to_f64() } }
+        if sum > 0 { out += sum.to_f64() * std.f64.log2(sum.to_f64()) }
+    }
+    out
+}
+
+/// Whether the table has the colour of each pixel when its turn comes. Every pixel goes into it, however it was written.
+priv fn known_of(px: [u32], cache: u32) -> Vec<bool> {
+    let table: Vec<u32> = Vec.filled(1u64 << cache.to_u64(), 0)
+    let out: Vec<bool> = Vec.with_capacity(px.len())
+    for v in px { let k = slot_of(v, cache); out.push(table[k] == v); table[k] = v }
+    out
+}
+
+/// The signs for a picture, and how large its table of colours is.
+fn signs_of(s: Sheet, work: Work) -> (Vec<Sign>, u32) {
+    let n = s.px.len()
+    let wide = s.w.to_u64()
+    let far = longest_of(s.px)
+    let left = runs_of(s.px, 1)
+    let above = runs_of(s.px, wide)
+    let none = Alphabets { cache: 0 }
+    let counts = counts_of(s.px.map { v => Sign.Pixel(v) }, none)
+    // Without a guess, no length or distance would seem worth its bits.
+    for i in 256..280u64 { counts[i] = (n / 200 + 1).to_u32() }
+    for i in none.way()..none.all() { counts[i] = (n / 200 + 1).to_u32() }
+    let signs = cheapest(s, far, left, above, Prices.of(counts, none), [])
+    signs = cheapest(s, far, left, above, Prices.of(counts_of(signs, none), none), [])
+    let cache: u32 = 0
+    if work != .Part {
+        let best = bits_of(counts_of(signs, none), none)
+        for size in 1..11u32 {
+            let known = known_of(s.px, size)
+            let a = Alphabets { cache: size }
+            let with = counts_of(replaced(signs, s.px, known, size), a)
+            let used: f64 = 0.0
+            for i in 280..a.red() { if with[i] > 0 { used += 3.0 } }
+            let bits = bits_of(with, a) + used
+            if bits < best { best = bits; cache = size }
+        }
+    }
+    let size = Alphabets { cache }
+    let known = if cache > 0 { known_of(s.px, cache) } else { [] }
+    if cache > 0 { signs = replaced(signs, s.px, known, cache) }
+    for _ in 0..(if work == .Full { 3u32 } else { 1 }) { signs = cheapest(s, far, left, above, Prices.of(counts_of(signs, size), size), known) }
+    (signs, cache)
+}
+
+/// The same signs with a table of colours.
+priv fn replaced(signs: [Sign], px: [u32], known: [bool], cache: u32) -> Vec<Sign> {
+    let at: u64 = 0
+    let out: Vec<Sign> = Vec.with_capacity(signs.len())
+    for s in signs {
+        match s {
+            .Copy(n, _) => { out.push(s); at += n.to_u64() }
+            _ => { out.push(if known[at] { Sign.Known(slot_of(px[at], cache)) } else { Sign.Pixel(px[at]) }); at += 1 }
+        }
+    }
+    out
+}
+
+/// The way through the picture that takes the fewest bits at these prices.
+priv fn cheapest(s: Sheet, far: [(u32, u32)], left: [u32], above: [u32], p: Prices, known: [bool]) -> Vec<Sign> {
+    let n = s.px.len()
+    let wide = s.w.to_u64()
+    let cost: Vec<f64> = Vec.filled(n + 1, 1.0e30)
+    let by: Vec<Sign> = Vec.filled(n + 1, Sign.Pixel(0))
+    cost[0] = 0.0
+    for i in 0..n {
+        let here = cost[i]
+        let v = s.px[i]
+        let one = Sign.Pixel(v)
+        let price = p.pixel(v)
+        if p.size.cache > 0 && known[i] {
+            let slot = slot_of(v, p.size.cache)
+            let less = p.sign[280 + slot]
+            if less < price { price = less; one = .Known(slot) }
+        }
+        if here + price.to_f64() < cost[i + 1] { cost[i + 1] = here + price.to_f64(); by[i + 1] = one }
+        // Inside of a long run of one colour, only its end matters.
+        let inside = i > 0 && left[i] > 32 && left[i - 1] > left[i]
+        for (most, back) in [(left[i], 1u64), (above[i], wide), (far[i].0, far[i].1.to_u64())] {
+            if most == 0 { continue }
+            let way = way_of(back, wide)
+            let to = prefix(way)
+            let start = here + p.sign[p.size.way() + to.sign.to_u64()].to_f64() + to.bits.to_f64()
+            let l: u32 = 1
+            while l <= most {
+                let sum = start + p.long[l].to_f64()
+                let at = i + l.to_u64()
+                if sum < cost[at] { cost[at] = sum; by[at] = .Copy(l, way) }
+                // Longer ones matter only where the sign changes.
+                if l == most { break }
+                l = if inside { most } else if l < 24 { l + 1 } else { let step = 1u32 << (30 - l.leading_zeros()); std.num.min((l / step + 1) * step, most) }
+            }
+        }
+    }
+    let back: Vec<Sign> = []
+    let at = n
+    while at > 0 {
+        back.push(by[at])
+        at -= match by[at] { .Copy(l, _) => l.to_u64(), _ => 1 }
+    }
+    back.reverse()
+    back
+}

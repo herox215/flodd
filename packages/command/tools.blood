@@ -6,6 +6,7 @@ priv const TOOLS: str = """
 flodd tool NAME ..., in the folder of the workspace:
   overlay APP FOLDER FILE...    a copy of the workspace with more files in the app
   about APP MANIFEST|links|letters      what flodd.json says of an app
+  pictures FOLDER               makes the pictures in it smaller for Android, without changing a pixel
   parts APP [TARGET]            checks the PARTS of an app, and prints what its host needs
   fill APP                      gives an app just the parts that it shows
   letters APP                   the file with the fonts of an app
@@ -35,6 +36,7 @@ fn tool(args: Vec<str>) -> u8 needs { command.live.Outside } fails { Refused, st
         ("about", 2) if given[1] == "letters" => print(std.text.join((command.tools.about(given[0])? ?? command.tools.About { }).letters, ","))?
         ("about", 2) => { let id = command.tools.fill_manifest(given[0], given[1])?; if !id.is_empty() { print(id)? } }
         ("parts", 1 | 2) => print(std.text.join(command.tools.check_parts(given[0], given.get_cloned(1) ?? "")?, " "))?
+        ("pictures", 1) => command.tools.pack_pictures(given[0])?
         ("fill", 1) => command.tools.fill(given[0])?
         ("letters", 1) => print(command.fonts.fonts_of(given[0])?)?
         ("piece", 1) => {
@@ -46,9 +48,9 @@ fn tool(args: Vec<str>) -> u8 needs { command.live.Outside } fails { Refused, st
         ("font", 3 | 4 | 5) => print(command.fonts.make(given[0], given[1], given[2], given.get_cloned(3) ?? "", given.get_cloned(4) ?? "")?)?
         ("cells", 1) => put("packages/console/cell_font.blood", std.bytes.of_str(command.tools.cells(std.sys.Fs.read(given[0])?)?))?
         ("desktop", 2) => for line in command.tools.desktop(given[0], given[1])? { print(line)? }
-        ("terminal", 2) => command.tools.terminal(given[0], given[1], false)?
-        ("page", 3 | 4) if given[2].ends_with("/") => command.tools.site(given[0], given[1], given[2], given.get_cloned(3) ?? "")?
-        ("page", 3) => put(given[2], std.bytes.of_str(command.tools.page(given[0], given[1])?))?
+        ("terminal", 2) => command.tools.terminal(given[0], given[1], if var("DEV").is_empty() { .Release } else { .Debug })?
+        ("page", 3 | 4) if given[2].ends_with("/") => command.tools.site(given[0], given[1], given[2], given.get_cloned(3) ?? "", var("DEV").is_empty())?
+        ("page", 3) => put(given[2], std.bytes.of_str(command.tools.page(given[0], given[1], var("DEV").is_empty())?))?
         ("calls", 1) => print(std.text.join(command.tools.calls(given[0])?, " "))?
         ("dev", _) => return command.live.dev(given)?
         ("make", 3) => command.live.make(given[0], given[1], given[2], false)?

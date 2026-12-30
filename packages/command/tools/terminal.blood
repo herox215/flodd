@@ -4,9 +4,12 @@ namespace command.tools
 
 priv const HERE: str = "platform/terminal"
 
-/// With `reload` the app makes room for its next version, see packages/console/changes.blood.
-fn terminal(app: str, folder: str, reload: bool) needs { std.sys.Fs, std.sys.Process } fails { command.Refused, std.sys.IoError } {
-    let c = gather(app, if reload { ["$HERE/dev/embed_terminal.blood", "platform/dev/embed_dev.blood"] } else { ["$HERE/embed_terminal.blood"] })?
+/// What a terminal build is for: `flodd dev`, `flodd build debug` or `flodd build release`.
+@derive(Copy, Eq) enum Build { Reload, Debug, Release }
+
+/// With `.Reload` the app makes room for its next version, see packages/console/changes.blood.
+fn terminal(app: str, folder: str, build: Build) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { command.Refused, std.sys.IoError } {
+    let c = gather(app, if build == .Reload { ["$HERE/dev/embed_terminal.blood", "platform/dev/embed_dev.blood"] } else { ["$HERE/embed_terminal.blood"] })?
     let own = package(app)?
     // A cell in the points that apps count in.
     c.swap("packages/flodd/cells.blood", "pub const CELL_W: f32 = 0.0", "pub const CELL_W: f32 = 8.0")?
@@ -25,7 +28,10 @@ fn terminal(app: str, folder: str, reload: bool) needs { std.sys.Fs, std.sys.Pro
     }
     let pictures = pictures_of(app)?
     let calls = ""
-    for path in pictures { calls.push("    let _ = host.picture(\"${name_of(path)}\", ${literal(std.sys.Fs.read(path)?)}, $app.PARTS)\n") }
+    for path in pictures {
+        let bytes = if build == .Release { packed_picture(path, .Straight)?.bytes } else { std.sys.Fs.read(path)? }
+        calls.push("    let _ = host.picture(\"${name_of(path)}\", ${literal(bytes)}, $app.PARTS)\n")
+    }
     c.swap(main, "    PICTURES\n", if calls.is_empty() { "    \n" } else { calls })?
     c.files.insert(main.clone(), c.text(main)?.replace("NAMES", std.text.join(pictures.map { path => "\"${name_of(path)}\"" }, ", ")))
     c.lay(folder)?

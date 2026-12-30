@@ -187,8 +187,8 @@ priv fn scanner() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fail
 
 priv fn inline(id: str, text: str) -> str { "<script type=\"text/plain\" id=\"$id\">$text</script>\n" }
 
-/// Everything in one file.
-fn page(app: str, module: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { command.Refused, std.sys.IoError } {
+/// Everything in one file. A released page has its pictures as pictures.blood makes them.
+fn page(app: str, module: str, release: bool = false) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { command.Refused, std.sys.IoError } {
     let uses = device()
     let data = uses.contains("database")
     let text = smaller(template(app, "page.html", if data { INLINE } else { "" }, uses)?)?.replace("/*WASM*/", b64(std.sys.Fs.read(module)?))
@@ -201,7 +201,8 @@ fn page(app: str, module: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.P
     let pictures: Vec<str> = []
     for path in pictures_of(app, true)? {
         let name = escaped(name_of(path))
-        pictures.push("<script type=\"text/plain\" id=\"picture ${name}\" data-picture=\"${name}\">${b64(std.sys.Fs.read(path)?)}</script>")
+        let bytes = if release { packed_picture(path, .Straight)?.bytes } else { std.sys.Fs.read(path)? }
+        pictures.push("<script type=\"text/plain\" id=\"picture ${name}\" data-picture=\"${name}\">${b64(bytes)}</script>")
     }
     text.replace("/*PICTURES*/", std.text.join(pictures, "\n"))
 }
@@ -243,7 +244,7 @@ priv fn installable(app: str, folder: str) -> Option<str> needs { std.sys.Fs } f
     .Some(written(joined(base.finish(), json_of("$web/manifest.json")?)))
 }
 
-fn site(app: str, module: str, to: str, pages_file: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { command.Refused, std.sys.IoError } {
+fn site(app: str, module: str, to: str, pages_file: str, release: bool = false) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { command.Refused, std.sys.IoError } {
     let folder = cut(to, 0, to.len() - 1)
     std.sys.Fs.remove_tree(folder)?
     std.sys.Fs.make_dir_all(folder)?
@@ -292,7 +293,13 @@ fn site(app: str, module: str, to: str, pages_file: str) needs { std.sys.Env, st
     text = text.replace("/*FONTS*/", fonts).replace("/*MORE*/", more).replace("/*LATER*/", later)
     let fetches: Vec<str> = []
     for path in pictures_of(app, true)? {
-        let name = put_file(folder, path, stem_of(path))?
+        let p = if release { packed_picture(path, .Straight)? } else { Packed { bytes: [], changed: false, tiny: false } }
+        if p.tiny {
+            // So few bytes stand in the page itself, which saves a request.
+            fetches.push("${quoted(name_of(path))}: Uint8Array.of(${std.text.join(p.bytes.map { b => "$b" }, ",")})")
+            continue
+        }
+        let name = if p.changed { put_named(folder, p.bytes, stem_of(path), ".webp")? } else { put_file(folder, path, stem_of(path))? }
         fetches.push("${quoted(name_of(path))}: fetch(${quoted(name)}, { priority: \"low\" })")
         files.push(name)
     }

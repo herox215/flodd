@@ -1,0 +1,145 @@
+/// Lossless WebP, as small as it gets in a few seconds. A release is built rarely and loaded often, so this tries several ways to write a
+/// picture and keeps the smallest, where the encoder of the package `image` writes at once and often more than a good PNG has.
+///
+/// The format is VP8L (RFC 9649): the pixels are turned into numbers that are easier to guess (transforms.blood), repetitions are named by
+/// length and distance (matches.blood), and codes give frequent signs few bits, with other codes in other parts (groups.blood).
+namespace command.webp
+
+/// WebP has 14 bits for each side.
+pub const WIDEST: u32 = 16384
+/// Above so many pixels only the way that is best for most pictures is tried.
+priv const MANY: u64 = 3000000
+
+/// A picture of 32-bit colours, or a small one that says something for each tile of a larger one.
+struct Sheet { w: u32, h: u32, px: Vec<u32> }
+
+/// How the colours are turned before they are written: by their places in a list, or by less green, a guess for tiles of 2 to the power of
+/// `tile` pixels a side, 0 for none, and less red.
+@derive(Copy) enum Way { Listed, Guessed { green: bool, tile: u32, red: bool } }
+
+/// How much work goes into a file: a rough one only tells which way is good.
+@derive(Copy, Eq) enum Work { Part, Rough, Full }
+
+/// The file for a picture of at most `WIDEST` on each side. It keeps the colours of clear pixels as well.
+pub fn encode(p: view image.Image) -> Vec<u8> {
+    let n = p.w.to_u64() * p.h.to_u64()
+    let px: Vec<u32> = Vec.with_capacity(n)
+    let clear = false
+    for i in 0..n {
+        let a = p.pixels[i * 4 + 3].to_u32()
+        if a != 255 { clear = true }
+        px.push(a << 24 | p.pixels[i * 4].to_u32() << 16 | p.pixels[i * 4 + 1].to_u32() << 8 | p.pixels[i * 4 + 2].to_u32())
+    }
+    let whole = Sheet { w: p.w, h: p.h, px }
+    let all = colours_of(whole.px) ?? []
+    let ways: Vec<Way> = []
+    if !all.is_empty() { ways.push(.Listed) }
+    if all.len() == 0 || all.len() > 16 || n < 65536 {
+        ways.push(.Guessed { green: true, tile: 4, red: true })
+        if n <= MANY {
+            ways.push(.Guessed { green: false, tile: 0, red: false })
+            ways.push(.Guessed { green: true, tile: 0, red: false })
+            for tile in [3u32, 5] { ways.push(.Guessed { green: true, tile, red: true }) }
+            ways.push(.Guessed { green: true, tile: 4, red: false })
+        }
+    }
+    if ways.len() == 1 { return written(whole, all, clear, ways[0], .Full) }
+    let rough: Vec<(u64, u64)> = []
+    for i in 0..ways.len() { rough.push((written(whole, all, clear, ways[i], .Rough).len(), i)) }
+    rough.sort()
+    let best = written(whole, all, clear, ways[rough[0].1], .Full)
+    let second = written(whole, all, clear, ways[rough[1].1], .Full)
+    if second.len() < best.len() { second } else { best }
+}
+
+priv fn written(whole: Sheet, colours: [u32], clear: bool, way: Way, work: Work) -> Vec<u8> {
+    let w = begin(whole.w, whole.h, clear)
+    match way {
+        .Listed => { let s = with_palette(whole, colours, mut w); write_sheet(mut w, s, work) }
+        .Guessed { green, tile, red } => {
+            let s = Sheet { w: whole.w, h: whole.h, px: if green { less_green(whole.px) } else { whole.px.clone() } }
+            if green { w.put(1 | 2 << 1, 3) }
+            if tile > 0 { s = guessed(s, tile, mut w) }
+            if red { s = less_red(s, tile, mut w) }
+            write_sheet(mut w, s, work)
+        }
+    }
+    finish(move w)
+}
+
+priv fn begin(w: u32, h: u32, clear: bool) -> image.entropy.Writer {
+    let out = image.entropy.Writer.new(4096)
+    out.push_bytes(b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0\x2f")
+    out.put(w - 1, 14)
+    out.put(h - 1, 14)
+    out.put(if clear { 1 } else { 0 }, 4)
+    out
+}
+
+/// The lengths in the head are known only now, and a part of odd length is followed by a 0.
+priv fn finish(move w: image.entropy.Writer) -> Vec<u8> {
+    let out = w.finish()
+    let long = out.len() - 20
+    if long & 1 == 1 { out.push(0) }
+    put_length(mut out, 16, long)
+    put_length(mut out, 4, out.len() - 8)
+    out
+}
+
+priv fn put_length(mut out: Vec<u8>, at: u64, n: u64) { for i in 0..4u64 { out[at + i] = (n >> (i * 8) & 255).to_u8() } }
+
+/// Writes the pixels after the transforms. The picture itself can have several groups of codes; a small one that is `.Part` of it has one.
+fn write_sheet(mut w: image.entropy.Writer, s: Sheet, work: Work) {
+    let main = work != .Part
+    if main { w.put(0, 1) }
+    let (signs, cache) = signs_of(s, work)
+    w.put(if cache > 0 { 1 | cache << 1 } else { 0 }, if cache > 0 { 5 } else { 1 })
+    let size = Alphabets { cache }
+    let g = if work == .Full { groups_of(signs, s, size) } else { Groups.one(signs, size) }
+    if main {
+        w.put(if g.count > 1 { 1 } else { 0 }, 1)
+        if g.count > 1 {
+            w.put(g.tile - 2, 3)
+            write_sheet(mut w, Sheet { w: tiles(s.w, g.tile), h: tiles(s.h, g.tile), px: g.of.map { k => 0xff000000 | k << 8 } }, .Part)
+        }
+    }
+    let codes: Vec<Vec<u32>> = []
+    for k in 0..g.count {
+        let counts = g.counts[k]
+        let all: Vec<u32> = []
+        for (from, to) in size.parts() {
+            let lengths = lengths_of(counts[from..to], 15)
+            write_lengths(mut w, lengths)
+            all.append_move(words_of(lengths))
+        }
+        codes.push(all)
+    }
+    let at: u64 = 0
+    let wide = s.w.to_u64()
+    for sign in signs {
+        let k = if g.count > 1 { g.of[(at / wide >> g.tile.to_u64()) * tiles(s.w, g.tile).to_u64() + (at % wide >> g.tile.to_u64())] } else { 0 }
+        let c = codes[k]
+        match sign {
+            .Pixel(v) => {
+                w.code(c[v >> 8 & 255])
+                w.code(c[size.red() + (v >> 16 & 255).to_u64()])
+                w.code(c[size.blue() + (v & 255).to_u64()])
+                w.code(c[size.alpha() + (v >> 24).to_u64()])
+                at += 1
+            }
+            .Known(slot) => { w.code(c[280 + slot]); at += 1 }
+            .Copy(n, way) => {
+                let long = prefix(n)
+                w.code(c[256 + long.sign])
+                w.put(long.more, long.bits)
+                let far = prefix(way)
+                w.code(c[size.way() + far.sign.to_u64()])
+                w.put(far.more, far.bits)
+                at += n.to_u64()
+            }
+        }
+    }
+}
+
+/// How many tiles of 2 to the power of `tile` pixels cover a side.
+fn tiles(side: u32, tile: u32) -> u32 { (side + (1 << tile) - 1) >> tile }

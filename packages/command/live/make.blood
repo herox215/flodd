@@ -21,7 +21,7 @@ fn make(app: str, kind: str, source: str, send: bool) needs { command.tools.Syst
                 if send { push(app, "$out/core.so", start)? }
             }
             "terminal" => {
-                command.tools.terminal(app, "$out/app", true)?
+                command.tools.terminal(app, "$out/app", .Reload)?
                 blood("$out/app", ["$app.terminal.main", "--dev", "-o", "${std.sys.Fs.resolve(out)?}/new"])?
                 std.sys.Fs.rename("$out/new", "$out/news/next")?
             }

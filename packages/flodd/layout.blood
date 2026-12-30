@@ -5,6 +5,7 @@ namespace flodd
 /// Lays out the whole tree for a window of this size.
 priv fn layout(mut t: Tree, fonts: Fonts, parts: Parts, w: f32, h: f32) {
     if t.root == NIL { return }
+    if parts.room { t.resized = false }
     let _ = measure(mut t, fonts, parts, t.root, Constraints.tight(w, h))
 }
 
@@ -22,6 +23,7 @@ priv fn measure(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints)
         min_w: std.f32.max(0.0, own.min_w - px), max_w: shrink(own.max_w, px)
         min_h: std.f32.max(0.0, own.min_h - py), max_h: shrink(own.max_h, py)
     }
+    if parts.room && t.nodes[i].spare == 1 && t.nodes[i].kind is .Column { tell_room(mut t, i, inner) }
     let content = match t.nodes[i].kind {
         .Row => flex(mut t, fonts, parts, n, inner, true)
         .Column => flex(mut t, fonts, parts, n, inner, false)

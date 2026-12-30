@@ -1,0 +1,90 @@
+namespace command.tools
+
+priv fn sheet(w: u32, h: u32, c: [u8; 4]) -> image.Image {
+    let pixels: Vec<u8> = []
+    for _ in 0..w * h { for part in c { pixels.push(part) } }
+    image.Image { w, h, pixels }
+}
+
+priv fn png(p: image.Image) -> Vec<u8> { image.png_encode(p) ?? [] }
+
+/// The file with more bytes at a place.
+priv fn with(file: [u8], at: u64, more: [u8]) -> Vec<u8> {
+    let out = file[0..at].to_vec()
+    for b in more { out.push(b) }
+    for b in file[at..file.len()] { out.push(b) }
+    out
+}
+
+/// What a release has in place of the file, or nothing.
+priv fn made(file: [u8], how: Opening = .Straight) -> Option<Packed> {
+    provide { std.sys.MemFs } { match move try smaller_file(file, how) { .Ok((p, _)) => p, .Err(_) => .None } }
+}
+
+/// Width, height and colour of a picture that became just that.
+priv fn short_of(file: [u8], how: Opening = .Straight) -> Option<(u32, u32, [u8; 4])> {
+    let .Some(short) = made(file, how) else { return .None }
+    if !short.tiny || short.bytes.len() != 34 { return .None }
+    let .Ok(p) = try image.decode(short.bytes, CAPS) else { return .None }
+    let .Some(colour) = only_colour(p.pixels) else { return .None }
+    .Some((p.w, p.h, colour))
+}
+
+test "a picture of one colour becomes that colour and its size" {
+    for c in [[200u8, 16, 46, 255], [200, 16, 46, 120], [9, 8, 7, 0]] { assert short_of(png(sheet(64, 40, c))) == .Some((64, 40, c)) }
+}
+
+test "a photo of one colour is upright, as the app knows it" {
+    let file = image.jpeg_encode(sheet(64, 40, [200, 16, 46, 255]), 90) ?? []
+    let .Ok(seen) = try image.decode(file, CAPS) else { assert false; return }
+    let .Some(colour) = only_colour(seen.pixels) else { assert false; return }
+    assert short_of(file) == .Some((64, 40, colour))
+    let turn = b"\xff\xe1\x00\x22Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0"
+    assert short_of(with(file, 2, turn)) == .Some((40, 64, colour))
+    // A profile, which says what the numbers mean.
+    assert made(with(file, 2, b"\xff\xe2\0\x04ab")) is .None
+}
+
+test "a PNG becomes a smaller file with the same pixels, and a JPEG stays" {
+    let p = sheet(64, 40, [200, 16, 46, 255])
+    for i in 0..64u64 * 40 { p.pixels[i * 4] = (i % 64 * 3).to_u8(); p.pixels[i * 4 + 1] = (i / 64 * 5).to_u8() }
+    let file = png(p)
+    let .Some(new) = made(file) else { assert false; return }
+    let .Ok(back) = try image.decode(new.bytes, CAPS) else { assert false; return }
+    assert !new.tiny && new.bytes.len() < file.len() && back.w == 64 && back.h == 40 && back.pixels == p.pixels
+    assert made(image.jpeg_encode(p, 90) ?? []) is .None
+}
+
+test "Android keeps a picture with half see-through pixels" {
+    assert short_of(png(sheet(64, 40, [200, 16, 46, 255])), .Multiplied) is .Some(_)
+    assert made(png(sheet(64, 40, [200, 16, 46, 120])), .Multiplied) is .None
+    let p = sheet(64, 40, [200, 16, 46, 255])
+    p.pixels[3] = 0
+    assert made(png(p), .Multiplied) is .Some(_)
+    p.pixels[3] = 254
+    assert made(png(p), .Multiplied) is .None
+    assert made(png(p)) is .Some(_)
+}
+
+test "a picture whose colours a platform may read in its own way stays" {
+    let file = png(sheet(64, 40, [200, 16, 46, 255]))
+    // How bright the numbers are, unless they are sRGB anyway.
+    let gamma = with(file, 33, b"\0\0\0\x04gAMA\0\0\xb1\x8f\x0b\xfc\x61\x05")
+    assert made(gamma) is .None
+    assert made(with(gamma, 33, b"\0\0\0\x01sRGB\0\xae\xce\x1c\xe9")) is .Some(_)
+    // 16 bits for each part.
+    let deep = file.clone()
+    deep[24] = 16
+    assert made(deep) is .None
+    for n in [0u64, 8, 40, file.len() - 14] { assert made(file[0..n]) is .None }
+}
+
+test "the short form is right for any size and colour" {
+    for (w, h) in [(1u32, 1u32), (16384, 1), (3, 16384), (1000, 1000)] {
+        for c in [[0u8, 0, 0, 255], [255, 255, 255, 255], [1, 128, 254, 77]] {
+            let short = colour_and_size(c, w, h)
+            let .Ok(p) = try image.decode(short, CAPS) else { assert false; return }
+            assert short.len() == 34 && p.w == w && p.h == h && only_colour(p.pixels) == .Some(c)
+        }
+    }
+}

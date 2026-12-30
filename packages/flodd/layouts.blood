@@ -10,6 +10,46 @@ pub fn Ui.wrap<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
     close(mut ui, place)
 }
 
+/// A column whose `body` gets the width and height it has room for, to choose between layouts by its own place and not by that of the window:
+/// `if w >= 480.0 { .. }`. The same part then fits beside a sidebar, in a dialog and on a phone. What is inside does not change its room, so with
+/// `Style { }` it is as large as its content and still knows how far it could go. In a page that scrolls the height is [[UNBOUNDED]].
+///
+/// When the room is another one, `body` runs again before anything is drawn. That takes one more build, and none while the room stays.
+/// For the whole screen, [[Ui.window]] is enough and costs nothing.
+///
+/// ```blood
+/// ui.room(flodd.Style { grow: 1.0 }) { mut ui, w, _h => ui.grid(6, flodd.columns(w, 160.0), 12.0) { mut ui, i => card(i, th, mut ui) } }
+/// ```
+@inline
+pub fn Ui.room<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>, f32, f32) -> ()) {
+    let place = open(mut ui, .Column, style)
+    let room = needs_room(mut ui.tree, place.node)
+    // Nobody knows it before the first layout, and a guess could start animations or send messages of a layout that never shows.
+    if room.w >= 0.0 { body(mut ui, room.w, room.h) }
+    close(mut ui, place)
+}
+
+/// The room of a node in the last layout, or a negative one before the first. It is kept in `up` and `down`, which are free in a column.
+@inline(never)
+priv fn needs_room(mut t: Tree, n: u32) -> Size {
+    let i = n.to_u64()
+    if t.nodes[i].spare == 0 {
+        t.nodes[i].spare = 1
+        t.nodes[i].up = -1.0
+        mark(mut t, n)
+    }
+    Size { w: t.nodes[i].up, h: t.nodes[i].down }
+}
+
+/// Notes the room of a node, and asks for another build when `body` has seen another one.
+priv fn tell_room(mut t: Tree, i: u64, room: Constraints) {
+    if t.nodes[i].up == room.max_w && t.nodes[i].down == room.max_h { return }
+    t.nodes[i].up = room.max_w
+    t.nodes[i].down = room.max_h
+    t.short_list = true
+    t.resized = true
+}
+
 /// Keeps `body` at `ratio` times as wide as high, as wide as the parent allows.
 @inline
 pub fn Ui.ratio<Msg>(mut ui: Ui<Msg>, ratio: f32, style: Style, body: (mut Ui<Msg>) -> ()) {

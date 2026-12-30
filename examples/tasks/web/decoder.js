@@ -8,7 +8,13 @@ async function decode(file, w, h) {
   try {
     // Photos come out upright. Of the other formats the core ignores the EXIF block, so the browser must too.
     const photo = file[0] === 0xff
-    let from = await createImageBitmap(new Blob([file]), photo ? {} : { imageOrientation: "none" }), pen
+    // Their colours come as they are in the file, and the first canvas multiplies them with their alpha. Else a browser rounds a WebP and a PNG each in its own way.
+    let from = await createImageBitmap(new Blob([file]), photo ? {} : { imageOrientation: "none", premultiplyAlpha: "none" }), pen
+    if (!photo && (from.width !== w || from.height !== h)) {
+      const whole = new OffscreenCanvas(from.width, from.height)
+      whole.getContext("2d", { willReadFrequently: true }).drawImage(from, 0, 0)
+      from = await createImageBitmap(whole)
+    }
     // Halving step by step averages all pixels; one large step would skip some.
     do {
       const to = new OffscreenCanvas(Math.max(w, from.width >> 1), Math.max(h, from.height >> 1))

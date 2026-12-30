@@ -116,6 +116,7 @@ mkdir "$out/assets/pictures"
 for file in assets/*.png assets/*.jpg; do # their names are what the app calls them
   if grep -qF "${file#assets/}" examples/"$name"/*.blood; then cp "$file" "$out/assets/pictures/"; fi
 done
+[ -n "${DEV:-}" ] || sh tools/flodd pictures "$out/assets/pictures"
 if [ -z "$(ls "$out/assets/pictures")" ] && grep -qF 'ui.image(' examples/"$name"/*.blood; then
   echo "$name calls ui.image, but no picture was packed: no file name from assets/ stands in full in examples/$name/*.blood. An app that only fetches its pictures needs none." >&2
 fi

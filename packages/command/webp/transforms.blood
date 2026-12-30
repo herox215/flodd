@@ -1,0 +1,238 @@
+/// Turns the colours of a picture into numbers that are easier to guess, in ways that a reader can undo.
+namespace command.webp
+
+/// All colours in order, or none when there are more than 256.
+fn colours_of(px: [u32]) -> Option<Vec<u32>> {
+    let all: Vec<u32> = []
+    let last: u32 = 0
+    for i in 0..px.len() {
+        let v = px[i]
+        if i > 0 && v == last { continue }
+        last = v
+        if all.contains(v) { continue }
+        if all.len() == 256 { return .None }
+        all.push(v)
+    }
+    all.sort()
+    .Some(all)
+}
+
+/// The picture as places in a list of its colours, several of them in a pixel when there are few.
+fn with_palette(s: Sheet, all: [u32], mut w: image.entropy.Writer) -> Sheet {
+    w.put(1 | 3 << 1, 3)
+    w.put(all.len().to_u32() - 1, 8)
+    let steps: Vec<u32> = []
+    for i in 0..all.len() { steps.push(if i == 0 { all[0] } else { minus(all[i], all[i - 1]) }) }
+    write_sheet(mut w, Sheet { w: all.len().to_u32(), h: 1, px: steps }, .Part)
+    let tile: u32 = if all.len() <= 2 { 3 } else if all.len() <= 4 { 2 } else if all.len() <= 16 { 1 } else { 0 }
+    let bits = 8u32 >> tile
+    let wide = tiles(s.w, tile)
+    let px: Vec<u32> = Vec.filled((wide * s.h).to_u64(), 0xff000000)
+    let (last, place): (u32, u32) = (all[0], 0)
+    for y in 0..s.h {
+        for x in 0..s.w {
+            let v = s.px[(y * s.w + x).to_u64()]
+            if v != last {
+                last = v
+                let (from, to): (u64, u64) = (0, all.len())
+                while to - from > 1 { let mid = (from + to) / 2; if all[mid] <= v { from = mid } else { to = mid } }
+                place = from.to_u32()
+            }
+            px[(y * wide + (x >> tile)).to_u64()] |= place << (8 + (x & ((1 << tile) - 1)) * bits)
+        }
+    }
+    Sheet { w: wide, h: s.h, px }
+}
+
+/// Each of the four parts of a colour by itself.
+@inline @overflow(wrap)
+priv fn minus(a: u32, b: u32) -> u32 {
+    let ag = 0x00ff00ff + (a & 0xff00ff00) - (b & 0xff00ff00)
+    let rb = 0xff00ff00 + (a & 0x00ff00ff) - (b & 0x00ff00ff)
+    ag & 0xff00ff00 | rb & 0x00ff00ff
+}
+
+@overflow(wrap)
+fn less_green(px: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(px.len())
+    for v in px { let g = v >> 8 & 255; out.push(v & 0xff00ff00 | (((v & 0x00ff00ff) | 0xff00ff00) - (g << 16 | g)) & 0x00ff00ff) }
+    out
+}
+
+@inline
+priv fn mean(a: u32, b: u32) -> u32 { (a & b) + ((a ^ b) >> 1 & 0x7f7f7f7f) }
+
+@inline
+priv fn part(v: u32, k: u32) -> i32 { (v >> (k * 8) & 255).to_i32() }
+
+/// What the pixel is likely to be, by the one to the left, above, above to the right and above to the left.
+@inline
+priv fn guess(way: u32, l: u32, t: u32, tr: u32, tl: u32) -> u32 {
+    match way {
+        0 => 0xff000000
+        1 => l
+        2 => t
+        3 => tr
+        4 => tl
+        5 => mean(mean(l, tr), t)
+        6 => mean(l, tl)
+        7 => mean(l, t)
+        8 => mean(tl, t)
+        9 => mean(t, tr)
+        10 => mean(mean(l, tl), mean(t, tr))
+        11 => {
+            let (a, b): (i32, i32) = (0, 0)
+            for k in 0..4u32 { a += (part(t, k) - part(tl, k)).abs(); b += (part(l, k) - part(tl, k)).abs() }
+            if a < b { l } else { t }
+        }
+        12 => {
+            let out: u32 = 0
+            for k in 0..4u32 { out |= bounded(part(l, k) + part(t, k) - part(tl, k)) << (k * 8) }
+            out
+        }
+        _ => {
+            let m = mean(l, t)
+            let out: u32 = 0
+            for k in 0..4u32 { let a = part(m, k); out |= bounded(a + (a - part(tl, k)) / 2) << (k * 8) }
+            out
+        }
+    }
+}
+
+@inline
+priv fn bounded(v: i32) -> u32 { if v < 0 { 0 } else if v > 255 { 255 } else { v.to_u32() } }
+
+@inline
+priv fn guess_at(px: [u32], wide: u64, x: u64, y: u64, way: u32) -> u32 {
+    let i = y * wide + x
+    if y == 0 { return if x == 0 { 0xff000000 } else { px[i - 1] } }
+    if x == 0 { return px[i - wide] }
+    // Right of the last pixel of a row comes the first one of the next.
+    guess(way, px[i - 1], px[i - wide], px[i - wide + 1], px[i - wide - 1])
+}
+
+/// Counts of all tiles so far, for each part of a colour, so that a tile takes what the others have as well.
+priv struct Seen { counts: Vec<u32>, all: u32 = 0 }
+
+/// Bits for the counts of a tile next to those that were seen.
+priv fn Seen.price(s: Seen, tile: [u32], from: u64, n: u32) -> f32 {
+    let out = n.to_f32() * std.f32.log2((s.all + n).to_f32())
+    for v in 0..256u64 { let c = tile[from + v]; if c > 0 { out -= c.to_f32() * std.f32.log2((s.counts[from + v] + c).to_f32()) } }
+    out
+}
+
+/// For each tile the guess that leaves the least, and what it leaves.
+fn guessed(s: Sheet, tile: u32, mut w: image.entropy.Writer) -> Sheet {
+    let (wide, high, side) = (s.w.to_u64(), s.h.to_u64(), 1u64 << tile.to_u64())
+    let across = tiles(s.w, tile).to_u64()
+    let ways: Vec<u32> = []
+    let out: Vec<u32> = Vec.filled(s.px.len(), 0)
+    let seen = Seen { counts: Vec.filled(1024, 0) }
+    for ty in 0..tiles(s.h, tile).to_u64() {
+        for tx in 0..across {
+            let (x0, x1) = (tx * side, std.num.min(tx * side + side, wide))
+            let (y0, y1) = (ty * side, std.num.min(ty * side + side, high))
+            let n = ((x1 - x0) * (y1 - y0)).to_u32()
+            let best: (f32, u32) = (1.0e30, 0)
+            let counts: Vec<u32> = []
+            for way in 0..14u32 {
+                let c: Vec<u32> = Vec.filled(1024, 0)
+                for y in y0..y1 { for x in x0..x1 {
+                    let v = minus(s.px[y * wide + x], guess_at(s.px, wide, x, y, way))
+                    c[v & 255] += 1
+                    c[256 + (v >> 8 & 255)] += 1
+                    c[512 + (v >> 16 & 255)] += 1
+                    c[768 + (v >> 24)] += 1
+                } }
+                let price: f32 = 0.0
+                for k in 0..4u64 { price += seen.price(c, k * 256, n) }
+                // Tiles that agree with their neighbours are named in fewer bits.
+                if tx > 0 && ways[ways.len() - 1] == way { price -= 2.0 }
+                if ty > 0 && ways[ways.len() - across] == way { price -= 2.0 }
+                if price < best.0 { best = (price, way); counts = move c }
+            }
+            ways.push(best.1)
+            for i in 0..1024u64 { seen.counts[i] += counts[i] }
+            seen.all += n
+            for y in y0..y1 { for x in x0..x1 { out[y * wide + x] = minus(s.px[y * wide + x], guess_at(s.px, wide, x, y, best.1)) } }
+        }
+    }
+    w.put(1, 3)
+    w.put(tile - 2, 3)
+    write_sheet(mut w, Sheet { w: across.to_u32(), h: tiles(s.h, tile), px: ways.map { way => 0xff000000 | way << 8 } }, .Part)
+    Sheet { w: s.w, h: s.h, px: out }
+}
+
+/// So much of a part follows from another one. Both have a sign.
+@inline
+priv fn share(by: i32, v: u32) -> i32 { (by * signed(v)) >> 5 }
+
+@inline
+priv fn signed(v: u32) -> i32 { let b = (v & 255).to_i32(); if b > 127 { b - 256 } else { b } }
+
+@inline @overflow(wrap)
+priv fn low(v: i32) -> u32 { (v & 255).to_u32() }
+
+/// What a tile takes when so much of its red follows from green, and the counts of what is left. A tile that does as the one before it is named
+/// in fewer bits.
+priv fn red(tile: [u32], by: i32, before: i32, seen: Seen) -> (f32, Vec<u32>) {
+    let c: Vec<u32> = Vec.filled(256, 0)
+    for v in tile { c[low((v >> 16 & 255).to_i32() - share(by, v >> 8))] += 1 }
+    (seen.price(c, 0, tile.len().to_u32()) + (if by == 0 { 0.0f32 } else if by == before { 1.0 } else { 6.0 }), move c)
+}
+
+/// The same for blue, which follows from green and from red.
+priv fn blue(tile: [u32], by: (i32, i32), before: (i32, i32), seen: Seen) -> (f32, Vec<u32>) {
+    let c: Vec<u32> = Vec.filled(256, 0)
+    for v in tile { c[low((v & 255).to_i32() - share(by.0, v >> 8) - share(by.1, v >> 16))] += 1 }
+    (seen.price(c, 0, tile.len().to_u32()) + (if by == (0, 0) { 0.0f32 } else if by == before { 1.0 } else { 10.0 }), move c)
+}
+
+/// Takes from red what follows from green, and from blue what follows from green and red, by as much as is best for each tile.
+fn less_red(s: Sheet, tile: u32, mut w: image.entropy.Writer) -> Sheet {
+    let (wide, high, side) = (s.w.to_u64(), s.h.to_u64(), 1u64 << tile.to_u64())
+    let across = tiles(s.w, tile).to_u64()
+    let out = s.px.clone()
+    let named: Vec<u32> = []
+    // Red first, then blue.
+    let seen = [Seen { counts: Vec.filled(256, 0) }, Seen { counts: Vec.filled(256, 0) }]
+    let (left_red, left_blue): (i32, (i32, i32)) = (0, (0, 0))
+    for ty in 0..tiles(s.h, tile).to_u64() {
+        for tx in 0..across {
+            let mine: Vec<u32> = []
+            for y in ty * side..std.num.min(ty * side + side, high) { for x in tx * side..std.num.min(tx * side + side, wide) { mine.push(s.px[y * wide + x]) } }
+            let n = mine.len().to_u32()
+            let (r, (g, b)): (i32, (i32, i32)) = (0, (0, 0))
+            let (best_red, red_counts) = red(mine, 0, left_red, seen[0])
+            let (best_blue, blue_counts) = blue(mine, (0, 0), left_blue, seen[1])
+            if left_red != 0 { let (p, c) = red(mine, left_red, left_red, seen[0]); if p < best_red { best_red = p; red_counts = move c; r = left_red } }
+            if left_blue != (0, 0) { let (p, c) = blue(mine, left_blue, left_blue, seen[1]); if p < best_blue { best_blue = p; blue_counts = move c; g = left_blue.0; b = left_blue.1 } }
+            for step in [32i32, 16, 8, 4, 2] {
+                for by in [r - step, r + step] {
+                    if by < -128 || by > 127 { continue }
+                    let (p, c) = red(mine, by, left_red, seen[0])
+                    if p < best_red { best_red = p; red_counts = move c; r = by }
+                }
+                for (by, and) in [(g - step, b), (g + step, b), (g, b - step), (g, b + step)] {
+                    if by < -128 || by > 127 || and < -128 || and > 127 { continue }
+                    let (p, c) = blue(mine, (by, and), left_blue, seen[1])
+                    if p < best_blue { best_blue = p; blue_counts = move c; g = by; b = and }
+                }
+            }
+            left_red = r
+            left_blue = (g, b)
+            named.push(0xff000000 | low(b) << 16 | low(g) << 8 | low(r))
+            for i in 0..256u64 { seen[0].counts[i] += red_counts[i]; seen[1].counts[i] += blue_counts[i] }
+            seen[0].all += n
+            seen[1].all += n
+            for y in ty * side..std.num.min(ty * side + side, high) { for x in tx * side..std.num.min(tx * side + side, wide) {
+                let v = s.px[y * wide + x]
+                out[y * wide + x] = v & 0xff00ff00 | low((v >> 16 & 255).to_i32() - share(r, v >> 8)) << 16 | low((v & 255).to_i32() - share(g, v >> 8) - share(b, v >> 16))
+            } }
+        }
+    }
+    w.put(1 | 1 << 1, 3)
+    w.put(tile - 2, 3)
+    write_sheet(mut w, Sheet { w: across.to_u32(), h: tiles(s.h, tile), px: named }, .Part)
+    Sheet { w: s.w, h: s.h, px: out }
+}

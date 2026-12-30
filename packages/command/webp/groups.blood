@@ -1,0 +1,156 @@
+/// Parts of a picture that are unlike each other get codes of their own.
+namespace command.webp
+
+/// Which group of codes each tile has, and how often each sign comes in each group.
+struct Groups { count: u64, tile: u32, of: Vec<u32>, counts: Vec<Vec<u32>> }
+
+priv const MOST: u64 = 48
+/// What it costs to name a group, and each sign in it.
+priv const NAMED: f64 = 60.0
+priv const EACH: f64 = 3.5
+
+fn Groups.one(signs: [Sign], size: Alphabets) -> Groups { Groups { count: 1, tile: 0, of: [], counts: [counts_of(signs, size)] } }
+
+/// All that a group takes in bits.
+priv fn weight(counts: [u32], size: Alphabets) -> f64 {
+    let used: u64 = 0
+    for c in counts { if c > 0 { used += 1 } }
+    bits_of(counts, size) + NAMED + EACH * used.to_f64()
+}
+
+/// The best of some sizes of tiles.
+fn groups_of(signs: [Sign], s: Sheet, size: Alphabets) -> Groups {
+    let best = Groups.one(signs, size)
+    let least = weight(best.counts[0], size)
+    let tile: u32 = 3
+    while tiles(s.w, tile) * tiles(s.h, tile) > 4096 { tile += 1 }
+    for t in tile..std.num.min(tile + 3, 10) {
+        let n = tiles(s.w, t) * tiles(s.h, t)
+        if n < 2 { break }
+        let g = grouped(signs, s, size, t)
+        let sum = n.to_f64() * 1.5
+        for c in g.counts { sum += weight(c, size) }
+        if sum < least { least = sum; best = move g }
+    }
+    best
+}
+
+priv fn grouped(signs: [Sign], s: Sheet, size: Alphabets, tile: u32) -> Groups {
+    let across = tiles(s.w, tile).to_u64()
+    let n = across * tiles(s.h, tile).to_u64()
+    // The signs that begin in each tile, by their places in the counts, and how often.
+    let all: Vec<Vec<u32>> = []
+    for _ in 0..n { all.push([]) }
+    let at: u64 = 0
+    let wide = s.w.to_u64()
+    for sign in signs {
+        let k = (at / wide >> tile.to_u64()) * across + (at % wide >> tile.to_u64())
+        for p in places(sign, size) { if p != NONE { all[k].push(p.to_u32()) } }
+        at += match sign { .Copy(l, _) => l.to_u64(), _ => 1 }
+    }
+    let has: Vec<Vec<(u32, u32)>> = all.map { list => counted(list) }
+    // At first those with equally many bits for their pixels are together.
+    let whole = prices_of(counts_of(signs, size), size)
+    let order: Vec<(u64, u64)> = []
+    for k in 0..n { order.push(((price(has[k], whole) * 16.0).to_u64(), k)) }
+    order.sort()
+    let count = std.num.min(MOST, n)
+    let of: Vec<u32> = Vec.filled(n, 0)
+    for i in 0..n { of[order[i].1] = (i * count / n).to_u32() }
+    let counts = gathered(has, of, count, size)
+    for _ in 0..4 { counts = moved(has, mut of, counts, size) }
+    joined(mut counts, mut of, size)
+    for _ in 0..2 { counts = moved(has, mut of, counts, size) }
+    joined(mut counts, mut of, size)
+    // Without those that nothing is left in.
+    let now: Vec<u32> = []
+    let kept: Vec<Vec<u32>> = []
+    for c in counts { now.push(kept.len().to_u32()); if c.any({ v => v > 0 }) { kept.push(c.clone()) } }
+    for i in 0..n { of[i] = if has[i].is_empty() { if i > 0 { of[i - 1] } else { 0 } } else { now[of[i]] } }
+    Groups { count: kept.len(), tile, of, counts: kept }
+}
+
+/// Each sign once, with how often it comes.
+priv fn counted(list: [u32]) -> Vec<(u32, u32)> {
+    let sorted = list.to_vec()
+    sorted.sort_unstable()
+    let out: Vec<(u32, u32)> = []
+    for p in sorted {
+        let last = out.len()
+        if last > 0 && out[last - 1].0 == p { out[last - 1].1 += 1 } else { out.push((p, 1)) }
+    }
+    out
+}
+
+priv fn price(has: [(u32, u32)], prices: [f32]) -> f32 {
+    let out: f32 = 0.0
+    for (p, n) in has { out += prices[p] * n.to_f32() }
+    out
+}
+
+/// Bits of each sign, where one that the group does not have yet costs its name as well.
+priv fn prices_of(counts: [u32], size: Alphabets) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(counts.len())
+    for (from, to) in size.parts() { push_prices(mut out, counts[from..to]) }
+    out
+}
+
+priv fn gathered(has: [Vec<(u32, u32)>], of: [u32], count: u64, size: Alphabets) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = []
+    for _ in 0..count { out.push(Vec.filled(size.all(), 0)) }
+    for i in 0..has.len() { let k = of[i].to_u64(); for (p, n) in has[i] { out[k][p] += n } }
+    out
+}
+
+/// Each tile goes to the group that writes it in the fewest bits.
+priv fn moved(has: [Vec<(u32, u32)>], mut of: [u32], counts: [Vec<u32>], size: Alphabets) -> Vec<Vec<u32>> {
+    let prices: Vec<Vec<f32>> = []
+    let some: Vec<bool> = []
+    for c in counts { prices.push(prices_of(c, size)); some.push(c.any({ v => v > 0 })) }
+    for i in 0..has.len() {
+        let best: (f32, u32) = (1.0e30, of[i])
+        for k in 0..counts.len() {
+            if !some[k] { continue }
+            let sum = price(has[i], prices[k])
+            if sum < best.0 { best = (sum, k.to_u32()) }
+        }
+        of[i] = best.1
+    }
+    gathered(has, of, counts.len(), size)
+}
+
+/// Joins two groups as long as that saves something, always the two that save most.
+priv fn joined(mut counts: [Vec<u32>], mut of: [u32], size: Alphabets) {
+    let n = counts.len()
+    let weights: Vec<f64> = []
+    for c in counts { weights.push(if c.any({ v => v > 0 }) { weight(c, size) } else { -1.0 }) }
+    let saves: Vec<f64> = Vec.filled(n * n, -1.0)
+    for a in 0..n { for b in a + 1..n { saves[a * n + b] = saved(counts, weights, a, b, size) } }
+    loop {
+        let best: (f64, u64) = (0.0, 0)
+        for i in 0..n * n { if saves[i] > best.0 { best = (saves[i], i) } }
+        if best.0 <= 0.0 { return }
+        let (a, b) = (best.1 / n, best.1 % n)
+        let both = sum_of(counts[a], counts[b])
+        weights[a] = weight(both, size)
+        weights[b] = -1.0
+        counts[a] = move both
+        counts[b] = Vec.filled(size.all(), 0)
+        for i in 0..of.len() { if of[i].to_u64() == b { of[i] = a.to_u32() } }
+        for k in 0..n {
+            if k != b { saves[std.num.min(k, b) * n + std.num.max(k, b)] = -1.0 }
+            if k != a { saves[std.num.min(k, a) * n + std.num.max(k, a)] = saved(counts, weights, a, k, size) }
+        }
+    }
+}
+
+priv fn sum_of(a: [u32], b: [u32]) -> Vec<u32> {
+    let out = a.to_vec()
+    for i in 0..b.len() { out[i] += b[i] }
+    out
+}
+
+priv fn saved(counts: [Vec<u32>], weights: [f64], a: u64, b: u64, size: Alphabets) -> f64 {
+    if weights[a] < 0.0 || weights[b] < 0.0 { return -1.0 }
+    weights[a] + weights[b] - weight(sum_of(counts[a], counts[b]), size)
+}

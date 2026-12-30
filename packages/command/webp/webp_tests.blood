@@ -1,0 +1,30 @@
+namespace command.webp
+
+/// A sheet of the kind `kind`, the same each time.
+priv fn made(w: u32, h: u32, kind: u32) -> image.Image {
+    let pixels: Vec<u8> = []
+    let luck: u32 = 7
+    for y in 0..h { for x in 0..w {
+        luck = (luck * 1103 + 12345) % 65521
+        let (r, g, b, a): (u32, u32, u32, u32) = match kind {
+            0 => (200, 16, 46, 255)
+            1 => (x % 2 * 255, 0, 0, 255)
+            2 => (luck % 15 * 16, y % 3, 9, 255)
+            3 => (x, y, (x + y) / 2, 255)
+            4 => (luck % 256, luck / 256, luck % 251, luck % 253)
+            _ => (x * 3 % 256, y * 5 % 256, luck % 4, if x < y { 0 } else { x * y % 256 })
+        }
+        for v in [r, g, b, a] { pixels.push((v % 256).to_u8()) }
+    } }
+    image.Image { w, h, pixels }
+}
+
+test "every pixel comes back, also below clear ones" {
+    for (w, h) in [(1u32, 1u32), (1, 9), (17, 1), (37, 23), (130, 70)] {
+        for kind in 0..6u32 {
+            let p = made(w, h, kind)
+            let .Ok(back) = try image.decode(encode(p), image.Caps { }) else { assert false; return }
+            assert back.w == w && back.h == h && back.pixels == p.pixels
+        }
+    }
+}

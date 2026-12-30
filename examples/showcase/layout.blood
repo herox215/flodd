@@ -1,10 +1,10 @@
 /// Ways to arrange things, below a large title that makes room.
 namespace showcase
 
-@derive(Copy, Eq, flodd.Keep) enum LayoutMsg { Turn(u64), Sorted(flodd.Sorted), Prices(f32, f32), Star }
+@derive(Copy, Eq, flodd.Keep) enum LayoutMsg { Turn(u64), Sorted(flodd.Sorted), Prices(f32, f32), Star, Width(f32) }
 
 @derive(Copy, flodd.Keep)
-struct Layout { turn: u64 = 0, sorted: flodd.Sorted = flodd.Sorted { }, low: f32 = 0.0, high: f32 = 1.0, starred: bool = false }
+struct Layout { turn: u64 = 0, sorted: flodd.Sorted = flodd.Sorted { }, low: f32 = 0.0, high: f32 = 1.0, starred: bool = false, width: f32 = 1.0 }
 
 /// Name, count and price in cents.
 priv const WARES: [(str, u32, u32); 6] = [("Bread", 2, 580), ("Coffee", 1, 749), ("Apples", 6, 320), ("Honey", 1, 899), ("Milk", 3, 145), ("Tea", 2, 410)]
@@ -14,6 +14,7 @@ fn Layout.on(mut l: Layout, m: LayoutMsg) {
         .Turn(i) => l.turn = i
         .Sorted(to) => l.sorted = to
         .Prices(a, b) => { l.low = a; l.high = b }
+        .Width(v) => l.width = v
         .Star => l.starred = !l.starred
     }
 }
@@ -49,6 +50,13 @@ fn layouts(l: Layout, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                     }
                 }
             }
+            part("Room", "Make the box narrower: it knows its own width and puts its parts below each other.", th, mut ui) { mut ui =>
+                ui.label("Width of the box")
+                ui.slider(l.width, th) { v => Msg.Layout(.Width(v)) }
+                ui.at_most(180.0 + l.width * 240.0) { mut ui =>
+                    ui.room(flodd.Style { w: .Fill }) { mut ui, w, _h => profile(w, th, mut ui) }
+                }
+            }
             part("Table", "Tap a head to sort, again to turn it around.", th, mut ui) { mut ui =>
                 ui.text("From ${(l.low * 10.0).round().to_u32()} to ${(l.high * 10.0).round().to_u32()} €", th.note())
                 ui.range_slider(l.low, l.high, ("Lowest price", "Highest price"), th) { a, b => Msg.Layout(.Prices(a, b)) }
@@ -64,6 +72,17 @@ fn layouts(l: Layout, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             }
         }
     }
+}
+
+/// The same part for a narrow and a wide place.
+priv fn profile(w: f32, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let look = flodd.Style { w: .Fill, gap: 12.0, pad: flodd.Insets.all(14.0), cross: .Center, radius: th.panel_radius, bg: th.page }
+    if w >= 260.0 { ui.row(look) { mut ui => face(w, .Start, th, mut ui) } } else { ui.column(look) { mut ui => face(w, .Center, th, mut ui) } }
+}
+
+priv fn face(w: f32, align: flodd.Align, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.stack(flodd.Style { w: .Px(48.0), h: .Px(48.0), main: .Center, cross: .Center, radius: 24.0, bg: th.accent }) { mut ui => ui.icon(flodd.icons.STAR, 26.0, th.on_accent) }
+    ui.text("${w.round().to_u32()} wide", flodd.TextStyle { align, ..th.body() })
 }
 
 /// The rows of the table within the prices, in its order.

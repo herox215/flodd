@@ -1,0 +1,137 @@
+namespace flodd
+
+@derive(Copy, Eq)
+priv enum RoomMsg { Shown(u64) }
+
+/// `side` is the width of what lies beside the part that asks for its room.
+priv struct Rooms { side: f32 = 100.0, plan: Setting = .Beside, memo: bool = false, heard: Vec<u64> = [] }
+
+@derive(Copy, Eq)
+priv enum Setting { Beside, Page, Nested(u64), Stretched, Hidden }
+
+priv fn hear(mut s: Rooms, move m: RoomMsg, mut _w: Work<RoomMsg>) { match m { .Shown(n) => s.heard.push(n) } }
+
+priv fn room_text(w: f32, h: f32) -> str { "${w.to_i64()} by ${if h < UNBOUNDED { h.to_i64() } else { -1 }}" }
+
+/// A part that says what it was told.
+priv fn as_told(style: Style, mut ui: Ui<RoomMsg>) { ui.room(style) { mut ui, w, h => ui.text(room_text(w, h), TextStyle { }) } }
+
+priv fn rooms(s: Rooms, mut ui: Ui<RoomMsg>) {
+    if s.memo {
+        ui.row(Style { w: .Fill, h: .Fill }) { mut ui =>
+            ui.box(Style { w: .Px(s.side) })
+            ui.memo(1, Style { grow: 1.0, h: .Fill }) { mut ui => as_told(Style { w: .Fill }, mut ui) }
+        }
+        return
+    }
+    match s.plan {
+        .Beside => ui.row(Style { w: .Fill, h: .Fill }) { mut ui =>
+            ui.box(Style { w: .Px(s.side) })
+            ui.room(Style { grow: 1.0, h: .Fill, pad: Insets.all(10.0) }) { mut ui, w, h =>
+                ui.text(room_text(w, h), TextStyle { })
+                if w >= 150.0 { ui.key(1); ui.on_show(.Shown(1)) } else { ui.key(2); ui.on_show(.Shown(2)) }
+            }
+        }
+        .Page => ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui => as_told(Style { }, mut ui) }
+        .Nested(deep) => nest(deep, s.side, mut ui)
+        .Stretched => ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
+            ui.row(Style { w: .Fill, cross: .Stretch }) { mut ui =>
+                ui.box(Style { w: .Px(s.side), h: .Px(80.0) })
+                as_told(Style { grow: 1.0 }, mut ui)
+            }
+        }
+        .Hidden => ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+            ui.dialog(false, Theme.light(), .Shown(9)) { mut ui => as_told(Style { }, mut ui) }
+        }
+    }
+}
+
+priv fn nest(deep: u64, side: f32, mut ui: Ui<RoomMsg>) {
+    ui.room(Style { w: .Fill, h: .Fill, pad: Insets { l: side } }) { mut ui, w, h =>
+        if deep == 0 { ui.text(room_text(w, h), TextStyle { }) } else { nest(deep - 1, side, mut ui) }
+    }
+}
+
+priv fn in_rooms(move s: Rooms) -> App<Rooms, RoomMsg> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Rooms, RoomMsg>(move s, test_fonts()?, 300.0, 400.0)
+    let _ = app.frame(0.0, rooms, hear)
+    app
+}
+
+priv fn shows_text(app: App<Rooms, RoomMsg>, text: str) -> bool { node_with(app.ui.tree, text) != NIL }
+
+test "a part knows its own room in the first frame, and builds nothing for another one" {
+    provide { std.sys.Host } {
+        let app = in_rooms(Rooms { })?
+        assert shows_text(app, "180 by 380")
+        assert app.state.heard == [1]
+        // While the room stays, a build is one build.
+        app.refresh()
+        let _ = app.frame(16.0, rooms, hear)
+        assert app.ui.tree.stats.builds == 1
+        let f = app.frame(32.0, rooms, hear)
+        assert app.ui.tree.stats.builds == 0 && !f.animating
+    }
+}
+
+test "a part follows its room when its neighbour or the window changes" {
+    provide { std.sys.Host } {
+        let app = in_rooms(Rooms { })?
+        app.state.side = 200.0
+        app.refresh()
+        let f = app.frame(16.0, rooms, hear)
+        assert shows_text(app, "80 by 380") && !f.animating
+        assert app.state.heard == [1, 2]
+        let _ = app.event(.Resize { w: 500.0, h: 300.0 }, rooms, hear)
+        let _ = app.frame(32.0, rooms, hear)
+        assert shows_text(app, "280 by 280")
+    }
+}
+
+test "a page that scrolls has no end, and a part that is as large as its content knows how far it could go" {
+    provide { std.sys.Host } {
+        let app = in_rooms(Rooms { plan: .Page })?
+        assert shows_text(app, "300 by -1")
+    }
+}
+
+test "a part in a memo follows its room too" {
+    provide { std.sys.Host } {
+        let app = in_rooms(Rooms { memo: true })?
+        assert shows_text(app, "200 by 400")
+        app.state.side = 50.0
+        app.refresh()
+        let _ = app.frame(16.0, rooms, hear)
+        assert shows_text(app, "250 by 400")
+        app.refresh()
+        let _ = app.frame(32.0, rooms, hear)
+        assert app.ui.tree.stats.builds == 1
+    }
+}
+
+test "rooms in rooms come to rest" {
+    provide { std.sys.Host } {
+        let app = in_rooms(Rooms { side: 10.0, plan: .Nested(2) })?
+        assert shows_text(app, "270 by 400")
+        app.state.side = 20.0
+        app.refresh()
+        let f = app.frame(16.0, rooms, hear)
+        assert shows_text(app, "240 by 400") && !f.animating
+        // More of them than a frame has rounds ask for the next frame.
+        let deep = in_rooms(Rooms { side: 10.0, plan: .Nested(5) })?
+        let last = deep.frame(16.0, rooms, hear)
+        assert shows_text(deep, "240 by 400") && !last.animating
+    }
+}
+
+test "a part in a stretched row and one out of sight come to rest" {
+    provide { std.sys.Host } {
+        let app = in_rooms(Rooms { plan: .Stretched })?
+        assert shows_text(app, "200 by 80")
+        let f = app.frame(16.0, rooms, hear)
+        assert !f.animating && app.ui.tree.stats.builds == 0
+        let hidden = in_rooms(Rooms { plan: .Hidden })?
+        let g = hidden.frame(16.0, rooms, hear)
+        assert !g.animating && hidden.ui.tree.stats.builds == 0
+    }
+}

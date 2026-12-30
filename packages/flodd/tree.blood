@@ -135,7 +135,7 @@ pub struct Node {
     test_id: str = ""
     meaning: Meaning = Meaning { }
     priv told: bool = false
-    /// Rows a list builds beyond each edge.
+    /// Rows a list builds beyond each edge. In a column 1 when its content depends on its room, see [[Ui.room]].
     priv spare: u64 = 0
 }
 
@@ -158,6 +158,8 @@ pub struct Tree {
     priv rolls: bool = false
     /// The build or the layout asks for another build: a list became taller than the rows it has, links moved, or something needs the places of this round.
     priv short_list: bool = false
+    /// That is because of a [[Ui.room]], which may lie in a memo.
+    priv resized: bool = false
     /// Nodes whose inside is turned or scaled, by their id, see `warp.blood`.
     priv warps: Vec<Warp> = []
     /// What the nodes that show a space have in it, by their id, see `space.blood`.

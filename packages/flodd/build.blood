@@ -174,8 +174,8 @@ pub fn Ui.tappable<Msg>(mut ui: Ui<Msg>, style: Style, move msg: Msg, body: (mut
 pub fn Ui.memo<Msg>(mut ui: Ui<Msg>, rev: u64, style: Style, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Column, style)
     let i = place.node.to_u64()
-    // A field or slider inside must be reached while input for it is waiting.
-    let waiting = ui.typed is .Some(_) || ui.drag is .Some(_) || ui.nudge is .Some(_)
+    // A field or slider inside must be reached while input for it is waiting, and so must a part with another room.
+    let waiting = ui.tree.resized || ui.typed is .Some(_) || ui.drag is .Some(_) || ui.nudge is .Some(_)
     let same = if ui.tree.nodes[i].rev is .Some(old) { old == rev } else { false }
     if same && !waiting {
         // Leave the old children alone.

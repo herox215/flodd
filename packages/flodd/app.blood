@@ -255,7 +255,8 @@ fn App.settle<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, view: (S, 
         app.ui.nudge = .None
         app.drop_input(parts)
         layout(mut app.ui.tree, app.fonts, parts, app.ui.window.w, app.ui.window.h)
-        if app.ui.tree.short_list { app.stale = true }
+        // Rooms in rooms in rooms may take more rounds than one frame has, and then go on in the next.
+        if app.ui.tree.short_list { app.stale = true; if parts.room { app.ui.animating = true } }
     }
 }
 
