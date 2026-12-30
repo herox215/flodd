@@ -1,0 +1,6 @@
+/// The steps of falling solids for hot reload, see `embed_matter.blood`. A core that is loaded from a file cannot call the host's crew, so one core does all.
+namespace APP
+
+/// Does the step. Any thread may call it.
+@export("fl_matter_step")
+pub fn fl_matter_step(job: u64) { let _ = std.hot.try_with_box_mut<flodd.matter.World, ()>(job) { w => w.step(flodd.matter.alone) } }

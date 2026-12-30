@@ -3,6 +3,9 @@
 namespace command.live
 
 const EMBED: str = "platform/dev/embed_dev.blood"
+/// What an app in which solids fall has more of, in the browser and elsewhere.
+const FAR: [str; 1] = ["platform/matter/embed_far.blood"]
+const NEAR: [str; 2] = ["platform/matter/embed_matter.blood", "platform/matter/embed_alone.blood"]
 
 fn make(app: str, kind: str, source: str, send: bool) needs { command.tools.System } fails { command.Refused, std.sys.IoError } {
     let files = Files { app: app.clone(), source: if source == "-" { "" } else { source.clone() } }
@@ -44,17 +47,31 @@ priv fn blood(work: str, words: Vec<str>) needs { std.sys.Process } fails { comm
 
 /// Builds the app with the calls for hot reload.
 priv fn compile(app: str, out: str, target: str, options: Vec<str>) needs { command.tools.System } fails { command.Refused, std.sys.IoError } {
-    let words = [app.clone(), "--dev", "--emit", "cdylib"].to_vec()
+    let extra = [EMBED].to_vec()
+    let how = ["--dev"].to_vec()
+    if falls(app)? {
+        // Thousands of solids are too much for code that is not optimised: ten times as slow. To build it takes about half a second longer after a change.
+        how = ["--opt", "2", "--symbols"]
+        extra.append_cloned(if target.ends_with(".wasm") { FAR.to_vec() } else { NEAR.to_vec() })
+    }
+    let words = [app.clone(), "--emit", "cdylib"].to_vec()
+    words.append_cloned(how)
     words.append_cloned(options)
     words.append_cloned(["-o", "${std.sys.Fs.resolve(out)?}/${command.tools.name_of(target)}"])
     // With the line of the app that made each box, for `flodd use`. What the compiler says is about the sources as they are.
-    let numbered = command.tools.gather(app, [EMBED])?
+    let numbered = command.tools.gather(app, extra.clone())?
     command.tools.number_blocks(app, mut numbered)?
     numbered.lay("$out/app")?
     let done: Option<()> = try blood("$out/app", words)
     if done is .Some(_) { return }
-    command.tools.overlay(app, "$out/app", [EMBED])?
+    command.tools.overlay(app, "$out/app", extra)?
     blood("$out/app", words)?
+}
+
+/// Whether solids fall in this app.
+priv fn falls(app: str) -> bool needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    for path in command.tools.walk("examples/$app", ".blood")? { if command.read_text(path)?.contains(".matter(") { return true } }
+    false
 }
 
 /// Puts the page together, or only gives it the new module when nothing else of it has changed.

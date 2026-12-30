@@ -43,10 +43,18 @@ uint32_t fl_scan(const uint8_t *gray, size_t gray_len, uint32_t w, uint32_t h, u
     X(fl_frame) X(fl_boxes) X(fl_steps) X(fl_load) X(fl_semantics) X(fl_action) X(fl_work) X(fl_answer) X(fl_file) \
     X(fl_pixels) X(fl_loaded) X(fl_dev_save) X(fl_dev_restore) X(fl_dev_overflows) X(fl_dev_drive) X(fl_dev_seen) X(fl_scan) X(blood_last_trap_code) X(blood_last_trap_msg)
 
+// platform/matter/embed_matter.blood; only a core in which solids fall has them.
+uint64_t fl_matter_lend(uint64_t app, uint64_t number);
+void fl_matter_step(uint64_t job);
+void fl_matter_return(uint64_t app, uint64_t number, uint64_t job);
+void fl_matter_end(uint64_t app);
+#define FALLS(X) X(fl_matter_lend) X(fl_matter_step) X(fl_matter_return) X(fl_matter_end)
+
 typedef struct {
     uint64_t app;
 #define FIELD(name) __typeof__(name) *name;
     CALLS(FIELD)
+    FALLS(FIELD)
 } Core;
 
 typedef struct { uint8_t *at; size_t len; } Bytes;
@@ -124,6 +132,8 @@ static bool load(Core *core, const char *path) {
     core->name = (__typeof__(name) *)dlsym(lib, #name); \
     if (!core->name) { LOG("reload: the core lacks " #name); return false; }
     CALLS(FIND)
+#define TRY(name) core->name = (__typeof__(name) *)dlsym(lib, #name);
+    FALLS(TRY)
     return true;
 }
 
@@ -202,6 +212,7 @@ static bool reload(Dev *d, Frame f, uint32_t *bits, bool *again) {
         well = well && !core.blood_last_trap_code();
         if (well) *bits = draw(&core, f) | FL_CHANGED;
         if (well && !core.blood_last_trap_code()) {
+            if (d->core.fl_matter_end) d->core.fl_matter_end(d->core.app);
             d->core.fl_close(d->core.app);
             d->core = core;
             d->trapped = false;
@@ -404,6 +415,21 @@ PASS(uint32_t, fl_semantics, (uint64_t app, uint32_t *words, size_t count, uint8
 // Not on the main thread, but a replaced core stays in memory.
 uint32_t fl_scan(const uint8_t *gray, size_t gray_len, uint32_t w, uint32_t h, uint8_t *out, size_t len) {
     return shown ? shown->core.fl_scan(gray, gray_len, w, h, out, len) : 0;
+}
+// The world that is away belongs to the core that gave it. When that has been replaced meanwhile, nobody misses the world, and it stays in memory like the core.
+static Core lender;
+uint64_t fl_matter_lend(uint64_t app, uint64_t number) {
+    lender = dev_of(app)->core;
+    return lender.fl_matter_lend ? lender.fl_matter_lend(lender.app, number) : 0;
+}
+void fl_matter_step(uint64_t job) { lender.fl_matter_step(job); }
+void fl_matter_return(uint64_t app, uint64_t number, uint64_t job) {
+    const Core *core = &dev_of(app)->core;
+    if (core->fl_open == lender.fl_open) core->fl_matter_return(core->app, number, job);
+}
+void fl_matter_end(uint64_t app) {
+    const Core *core = &dev_of(app)->core;
+    if (core->fl_matter_end) core->fl_matter_end(core->app);
 }
 int32_t blood_last_trap_code(void) { return shown && shown->core.app ? shown->core.blood_last_trap_code() : 0; }
 const char *blood_last_trap_msg(void) { return shown ? shown->core.blood_last_trap_msg() : ""; }

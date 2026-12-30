@@ -15,7 +15,10 @@ if [ -n "$FLODD_WASM_LD" ]; then
 fi
 # A space with thousands of solids is a lot to compute, see "Size" in docs/guide.md.
 case " ${DEVICE:-} " in *" space "*) opt=s ;; *) opt=z ;; esac
-blood build "$app" --opt $opt --lto full --strip-blame --target wasm32-unknown-unknown --emit cdylib -o "$out"
+# A worker does the steps of falling solids.
+from=.; case " ${DEVICE:-} " in *" matter "*) from=$small/$app-far; sh tools/flodd overlay "$app" "$from" platform/matter/embed_far.blood ;; esac
+case $out in /*) to=$out ;; *) to=$PWD/$out ;; esac
+(cd "$from" && blood build "$app" --opt $opt --lto full --strip-blame --target wasm32-unknown-unknown --emit cdylib -o "$to")
 # The functions stay in Blood's order, in which those alike are near each other, and no instruction says how its address is aligned,
 # which no browser asks for: the file repeats itself more often then.
 # Only what every browser with SIMD has. No app reads the first 1,024 bytes, which lie below the stack.

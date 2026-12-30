@@ -41,9 +41,9 @@ case " $uses " in *" all "*|*" behind "*) c+=(-DBEHIND) ;; esac
 case " $uses " in *" all "*|*" talk "*) case " $uses " in *" all "*|*" view "*) c+=(-DTALKS) ;; esac ;; esac
 case " $uses " in *" all "*|*" record "*) c+=(-DRECORDS); more+=("$here/record.m" -framework AVFoundation) ;; esac
 code=$made/app.a
-if [ -n "${RELOAD:-}" ]; then c+=(-DRELOAD); code=
+if [ -n "${RELOAD:-}" ]; then c+=(-DRELOAD -DMATTER); code=
 else
-  from=.; case " $uses " in *" matter "*) c+=(-DMATTER); from=$made/more; sh tools/flodd overlay "$name" "$from" platform/matter/embed_matter.blood ;; esac
+  from=.; case " $uses " in *" matter "*) c+=(-DMATTER); from=$made/more; sh tools/flodd overlay "$name" "$from" platform/matter/embed_matter.blood platform/matter/embed_crew.blood ;; esac
   if [ -z "${DEV:-}" ]; then
     # Blood gets a clang that gives bitcode, so that the last link sees the app and the host's code as one program and drops what this app never
     # uses. Blood's own --lto would make a finished object of the app first, in which every function stays.

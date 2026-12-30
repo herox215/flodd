@@ -1,0 +1,13 @@
+/// The steps of falling solids on several cores, see `embed_matter.blood`.
+namespace APP
+
+/// Does a number of jobs on several cores, see `platform/matter/crew.h`.
+shareable extern service Crew { fn all(count: u64, job: |u64, std.ffi.Ctx| -> (), data: std.ffi.Ctx) = "fl_matter_crew" }
+
+/// Does the step. Any thread may call it.
+@export("fl_matter_step")
+pub fn fl_matter_step(job: u64) {
+    provide { Crew } {
+        let _ = std.hot.try_with_box_mut<flodd.matter.World, ()>(job) { w => w.step(|mut w, count| Crew.all(count, |i, _| w.job(i), std.ffi.Ctx.null())) }
+    }
+}

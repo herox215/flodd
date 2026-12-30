@@ -75,8 +75,15 @@ struct Heap {
     lent: u64 = 0
     /// The next step is due, but the host has not begun it yet.
     wanted: bool = false
+    /// Something was thrown while the world was away, which gets no other step before it is back for that.
+    thrown: bool = false
     /// While steps come too late, and for that many steps after it, the next one begins at once and does not wait for the picture. A throw then takes a step longer.
     behind: u32 = 0
+    /// The true world is in the worker of a browser, see `matter_far.blood`. `sent` has what was thrown since its last step, and `told` the words for
+    /// the other side.
+    far: bool = false
+    sent: Vec<u32> = []
+    told: Vec<u32> = []
     /// How many moved after the last step that is shown, and after the last one that is done.
     awake: u64 = 0
     coming: u64 = 0
@@ -181,6 +188,7 @@ fn Heap.run(mut h: Heap, now: f64, throws: [Throw], rules: Rules) -> bool {
         if throws.len() < h.taken { h.taken = 0 }
         if throws.len() > h.taken { h.take(throws) }
     }
+    h.thrown = throws.len() != h.taken
     if !rules.runs { h.clock = NEXT_FRAME; h.wanted = false; return false }
     // Something else changed the page between two pictures, such as a touch.
     if now == NEXT_FRAME { return h.goes() }
@@ -223,7 +231,7 @@ fn Heap.run(mut h: Heap, now: f64, throws: [Throw], rules: Rules) -> bool {
 priv fn Heap.goes(h: Heap) -> bool { h.awake > 0 || h.coming > 0 || h.ready || h.lent != 0 }
 
 /// Asks the host for the next step if it is time for it.
-priv fn Heap.want(mut h: Heap) { h.wanted = h.lent == 0 && !h.done && h.coming > 0 && (!h.ready || h.behind > 0) }
+fn Heap.want(mut h: Heap) { h.wanted = h.lent == 0 && !h.thrown && !h.done && h.coming > 0 && (!h.ready || h.behind > 0) }
 
 /// Does the next half of a step, or all that is left of it.
 priv fn Heap.work(mut h: Heap, all: bool) {
@@ -233,7 +241,7 @@ priv fn Heap.work(mut h: Heap, all: bool) {
 }
 
 /// Notes where everything is after a step of the world, so that the world is free for another one.
-priv fn Heap.gather(mut h: Heap) {
+fn Heap.gather(mut h: Heap) {
     h.lose()
     h.coming = h.world.awake.len()
     h.done = h.ready
@@ -260,7 +268,10 @@ priv fn Heap.take(mut h: Heap, throws: [Throw]) {
         match throws[i] {
             .Ball { solid, speed, density } => { h.launch(solid, true, speed, density); new = true }
             .Block { solid, speed, density } => { h.launch(solid, false, speed, density); new = true }
-            .Blast { at, reach, speed } => h.world.blast(at, reach, speed)
+            .Blast { at, reach, speed } => {
+                h.world.blast(at, reach, speed)
+                if h.far { note_throw(mut h.sent, BLAST, at, std.simd.f32x4.splat(0.0), V3 { }, reach, speed, V3 { }) }
+            }
         }
     }
     h.taken = throws.len()
@@ -272,8 +283,10 @@ priv fn Heap.take(mut h: Heap, throws: [Throw]) {
 }
 
 priv fn Heap.launch(mut h: Heap, s: Solid, ball: bool, speed: V3, density: f32) {
-    let i = h.world.add(s.at, quat_of(s.turn), V3 { }.plus(s.size, 0.5), if ball { s.size.x * 0.5 } else { 0.0 }, density, true)
+    let (turn, half, radius) = (quat_of(s.turn), V3 { }.plus(s.size, 0.5), if ball { s.size.x * 0.5 } else { 0.0 })
+    let i = h.world.add(s.at, turn, half, radius, density, true)
     h.world.throw(i, speed)
+    if h.far { note_throw(mut h.sent, SOLID, s.at, turn, half, radius, density, speed) }
     add_look(mut h.looks, mut h.balls, s, ball)
 }
 
@@ -325,7 +338,7 @@ priv fn Heap.show(mut h: Heap) {
 priv fn put_poses(w: matter.World, which: [u32], slots: [u32], mut out: [u32]) { for i in which { w.pose(i.to_u64(), mut out, slots[i.to_u64() - 1].to_u64() * CROWDED) } }
 
 /// Forgets what flew or fell too far away.
-priv fn Heap.lose(mut h: Heap) {
+fn Heap.lose(mut h: Heap) {
     let far = h.edge * h.edge
     let lost = false
     for k in 0..h.world.awake.len() {

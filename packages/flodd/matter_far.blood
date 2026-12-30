@@ -1,0 +1,142 @@
+/// The steps of a [[Space.matter]] in the worker of a browser, which shares no memory with the page. The worker gets a copy of all the memory that the page
+/// has, once for each tower, and the module of the app itself, so it needs no other code and there is nothing to pack. From then on the true world is
+/// there. The page tells it what was thrown, and gets back where everything is that moved. `examples/tasks/web/matter.js` carries both.
+///
+/// The world of the page only has the places right, which is all that a picture needs. The browser does one tower like this, and any others in the page.
+namespace flodd
+
+/// Words of an order before what was thrown, and for each throw: what it is, its place, turn, half sides, radius, density and speed.
+priv const ORDER_HEAD: u64 = 3
+priv const THROW_WORDS: u64 = 16
+const SOLID: u32 = 0
+const BLAST: u32 = 1
+/// Words of an answer for each solid: its number, place and turn.
+priv const TOLD: u64 = 8
+
+fn note_throw(mut out: Vec<u32>, kind: u32, at: V3, turn: simd<f32, 4>, half: V3, radius: f32, density: f32, speed: V3) {
+    let q = std.simd.f32x4.to_array(turn)
+    out.push(kind)
+    for v in [at.x, at.y, at.z, q[0], q[1], q[2], q[3], half.x, half.y, half.z, radius, density, speed.x, speed.y, speed.z] { out.push(v.to_bits()) }
+}
+
+/// The one whose true world is in the worker, or 0.
+priv fn far_heap(t: Tree) -> u64 {
+    for s in t.spaces { for w in s.swarms { if std.hot.try_with_box_mut<Heap, bool>(w.heap, { h => h.far }) ?? false { return w.heap } } }
+    0
+}
+
+@inline
+priv fn real_in(words: [u32], i: u64) -> f32 { f32.from_bits(words[i]) }
+@inline
+priv fn three_in(words: [u32], i: u64) -> V3 { V3 { x: real_in(words, i), y: real_in(words, i + 1), z: real_in(words, i + 2) } }
+@inline
+priv fn four_in(words: [u32], i: u64) -> simd<f32, 4> { std.simd.f32x4.from_array([real_in(words, i), real_in(words, i + 1), real_in(words, i + 2), real_in(words, i + 3)]) }
+
+/// What the worker has to do next: 0 for nothing, 1 for a copy of the memory as it is after this call, or the length of the order for a step with this number.
+/// Call it after each frame and each answer.
+fn ask_heaps(mut t: Tree, number: u64) -> u32 {
+    let known = std.hot.try_with_box_mut<Heap, u32>(far_heap(t)) { h =>
+        // The worker does the second half too.
+        h.world.half = false
+        if h.wanted && h.lent == 0 {
+            h.wanted = false
+            h.lent = number
+            h.told.clear()
+            for v in [h.world.gravity, h.world.friction, h.world.ground] { h.told.push(v.to_bits()) }
+            h.told.append_copy(h.sent)
+            h.sent.clear()
+            h.told.len().to_u32()
+        } else { 0 }
+    }
+    if known is .Some(what) { return what }
+    for s in t.spaces {
+        for w in s.swarms {
+            let new = std.hot.try_with_box_mut<Heap, bool>(w.heap) { h =>
+                h.far = true
+                h.helped = true
+                // The page may have done a part of the work before the worker was there.
+                h.want()
+                true
+            }
+            if new ?? false { return 1 }
+        }
+    }
+    0
+}
+
+/// In the worker: throws what is new, and does the step.
+fn do_heap(mut t: Tree, order: [u32]) -> u32 {
+    std.hot.try_with_box_mut<Heap, u32>(far_heap(t)) { h =>
+        h.world.gravity = real_in(order, 0)
+        h.world.friction = real_in(order, 1)
+        h.world.ground = real_in(order, 2)
+        let empty = h.world.bodies.len() < 2
+        let at = ORDER_HEAD
+        while at + THROW_WORDS <= order.len() {
+            let (place, radius, density) = (three_in(order, at + 1), real_in(order, at + 11), real_in(order, at + 12))
+            if order[at] == BLAST { h.world.blast(place, radius, density) } else {
+                let i = h.world.add(place, four_in(order, at + 4), three_in(order, at + 8), radius, density, true)
+                h.world.throw(i, three_in(order, at + 13))
+            }
+            at += THROW_WORDS
+        }
+        if empty { h.world.fit() }
+        h.world.step(matter.alone)
+        h.lose()
+        h.told.clear()
+        h.told.reserve((h.world.awake.len() + h.world.rested.len()) * TOLD + 1)
+        h.told.push(h.world.awake.len().to_u32())
+        tell_moved(h.world, h.world.awake, mut h.told)
+        tell_moved(h.world, h.world.rested, mut h.told)
+        h.world.rested.clear()
+        h.told.len().to_u32()
+    } ?? 0
+}
+
+priv fn tell_moved(w: matter.World, which: [u32], mut out: Vec<u32>) {
+    for i in which {
+        let (p, q) = (w.place(i.to_u64()), std.simd.f32x4.to_array(w.turns[i.to_u64()]))
+        out.push(i)
+        for v in [p.x, p.y, p.z, q[0], q[1], q[2], q[3]] { out.push(v.to_bits()) }
+    }
+}
+
+/// The order in the page, or the answer in the worker.
+fn read_heap(t: Tree, mut out: [u32]) {
+    let _ = std.hot.try_with_box_mut<Heap, ()>(far_heap(t)) { h => for i in 0..std.num.min(out.len(), h.told.len()) { out[i] = h.told[i] } }
+}
+
+/// Brings an answer into the page. `words` is empty when the worker is gone: then the page goes on by itself, from the places that it knows.
+fn tell_heap(mut t: Tree, number: u64, words: [u32]) {
+    let _ = std.hot.try_with_box_mut<Heap, ()>(far_heap(t)) { h =>
+        if words.is_empty() {
+            h.far = false
+            h.helped = false
+            h.lent = 0
+            move_to(mut h.world, [0])
+            for i in 1..h.world.bodies.len() { h.world.wake(i.to_u32()) }
+            h.coming = h.world.awake.len()
+        } else if h.lent == number {
+            h.lent = 0
+            move_to(mut h.world, words)
+            h.gather()
+            h.want()
+        }
+    }
+}
+
+/// Puts the solids where they are in the worker. The first word is how many of them are awake; the others came to rest.
+priv fn move_to(mut w: matter.World, words: [u32]) {
+    for i in w.awake { w.flags[i.to_u64()] &= ~matter.AWAKE }
+    w.awake.clear()
+    let k: u64 = 0
+    while k * TOLD + TOLD < words.len() {
+        let at = k * TOLD + 1
+        let n = words[at]
+        let i = n.to_u64()
+        let radius = w.bodies[i].at.lane(3)
+        matter.put(mut w.bodies, mut w.spans, mut w.turns, i, three_in(words, at + 1), radius, four_in(words, at + 4))
+        if k < words[0].to_u64() { w.awake.push(n); w.flags[i] |= matter.AWAKE } else { w.rested.push(n) }
+        k += 1
+    }
+}

@@ -1,0 +1,23 @@
+/// Steps of falling solids in the worker of a browser, which only apps with `Space.matter` get. See `packages/flodd/matter_far.blood` and
+/// `examples/tasks/web/matter.js`.
+namespace APP
+
+/// What the worker has to do next: 0 nothing, 1 to take a copy of the memory as it is now, or the length of an order, which `fl_far_read` gives.
+@export("fl_far_ask")
+pub fn fl_far_ask(raw: u64, number: u64) -> u32 { std.hot.try_with_box_mut<Handle, u32>(raw) { h => h.host.ask_matter(number) } ?? 0 }
+
+/// In the worker: carries out an order, and answers the length of what `fl_far_read` gives.
+@export("fl_far_do")
+pub fn fl_far_do(raw: u64, order: [u32]) -> u32 { std.hot.try_with_box_mut<Handle, u32>(raw) { h => h.host.do_matter(order) } ?? 0 }
+
+/// The last order, or in the worker the last answer.
+@export("fl_far_read")
+pub fn fl_far_read(raw: u64, mut out: [u32]) {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return }
+    h.host.read_matter(mut out)
+    let _ = std.hot.try_box_put(raw, move h)
+}
+
+/// Brings an answer into the page, or no words when the worker is gone.
+@export("fl_far_tell")
+pub fn fl_far_tell(raw: u64, number: u64, words: [u32]) { let _ = std.hot.try_with_box_mut<Handle, ()>(raw) { h => h.host.tell_matter(number, words) } }

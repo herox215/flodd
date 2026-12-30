@@ -41,6 +41,7 @@ examples/tasks/web/build.sh vault && NODE_PATH=$(npm root -g) node examples/task
 examples/tasks/web/build.sh chat && NODE_PATH=$(npm root -g) node examples/tasks/web/chat_test.mjs    # hears an answer in pieces
 examples/tasks/web/build.sh cinema && NODE_PATH=$(npm root -g) node examples/tasks/web/views_test.mjs  # a video and a web page inside the app
 examples/tasks/web/build.sh space && NODE_PATH=$(npm root -g) node examples/tasks/web/space_test.mjs  # catches blocks, and compares the graphics chip with the core
+examples/tasks/web/build.sh tumble && NODE_PATH=$(npm root -g) node examples/tasks/web/matter_test.mjs # brings down a tower, with a worker and without
 examples/tasks/web/build.sh fox && NODE_PATH=$(npm root -g) node examples/tasks/web/fox_test.mjs      # compares shadows, pictures on surfaces and figures of the graphics chip with those of the core
 platform/gpu/tests/glass.sh && out/glass/examples/tasks/web/build.sh fox && NODE_PATH=$(npm root -g) node examples/tasks/web/glass_test.mjs   # the same with glass and a mixed layer over them
 examples/tasks/web/build.sh effects && NODE_PATH=$(npm root -g) node examples/tasks/web/effect_test.mjs  # compares an effect from the graphics chip with that of the core
@@ -146,6 +147,7 @@ and messages derive `flodd.Keep`, and so does every type inside them:
 @derive(flodd.Keep) pub struct State { page: Page = .Tasks, draft: str = "" }
 ```
 
+- An app with `g.matter` is optimised here too, because thousands of falling stones are ten times slower in a development build. A change then takes about half a second longer.
 - Kept: the state, open screens, scroll positions, the focus with its selection, orders that still run, and pictures the app added.
 - Fields and cases are found by name. A new field gets its default, a removed one is dropped, and one whose type
   changed goes back to its default and is reported.
@@ -676,7 +678,8 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   `.Blast`. `flodd.Rules` has the gravity, the friction, how far the ground reaches, and a pause. `stir` says how many solids there are, how many move, and with `pace` whether the
   device keeps up: below 1.0 it did not, and showed everything slower. A tower that stands in the first picture stands until something hits it, and what lies still costs nothing.
 - The same throws at the same times end the same way, on any number of cores, so a test can say what is left standing. All solids are opaque blocks and balls, none can be tapped, and nothing holds two of them together.
-- Released apps for Android, Linux and macOS work the steps out beside the page, on up to four processor cores. The page never waits for them. In a browser each picture does its part.
+- Released apps for Android, Linux and macOS work the steps out beside the page, on up to four processor cores. The page never waits for them.
+  In a browser a worker does them on one core. It has a copy of the app's memory, and where a website's rules allow no `blob:` worker each picture does its part instead.
   `examples/tumble` is a tower of up to 40,960 stones that balls bring down. On a Nothing A024 at 120 pictures a second, 5,760 stones fall at the real speed, 10,240 at 99 % of it
   and 23,040 at 76 % in the slowest second. For that, the Android build of an app with `g.matter` is compiled for speed, which makes it about 30 KB larger.
 - What moves in a way of its own is described anew in each picture. `flodd.quick_sin` and `quick_cos` take a fifth of the time of the exact ones there. A ball far away gets fewer

@@ -2,7 +2,7 @@
 import { AGAIN, ANIMATING, CHANGED, earlyGpu } from "./screen.js"
 import { MAC, USED, typing } from "./typing.js"
 import { pages } from "./history.js"
-import { jobs } from "./jobs.js"
+import { DEVICE, jobs } from "./jobs.js"
 import { decoder } from "./decoder.js"
 import { systemWords } from "./words.js"
 import { REWORDED, reader } from "./reader.js"
@@ -28,7 +28,10 @@ async function bytesOf(file) {
 async function moduleOf(file) {
   const got = await file
   const streams = got instanceof Response && got.ok && got.headers.get("Content-Type")?.startsWith("application/wasm")
-  const { instance } = await (streams ? WebAssembly.instantiateStreaming(got) : WebAssembly.instantiate(await bytesOf(got)))
+  const { instance, module } = await (streams ? WebAssembly.instantiateStreaming(got) : WebAssembly.instantiate(await bytesOf(got)))
+//#ifdef MATTER
+  DEVICE.module = module
+//#endif
   return instance.exports
 }
 
@@ -67,6 +70,9 @@ export async function start({ wasm, fonts, pictures = {}, canvas, input, shaders
   }
 
   let asked = -1 // not 0, so that a picture which is there early asks for no frame before there is a screen
+//#ifdef MATTER
+  let fall
+//#endif
   const ask = () => { asked ||= requestAnimationFrame(frame) }
   const now = () => {
     cancelAnimationFrame(asked)
@@ -132,6 +138,10 @@ export async function start({ wasm, fonts, pictures = {}, canvas, input, shaders
     places.sync(bits >>> BACKS)
     voice.frame(bits & (CHANGED | REWORDED))
     if (bits & CHANGED && mouse) hover()
+//#ifdef MATTER
+    fall ??= DEVICE.matter({ e, app, module: DEVICE.module }, ask)
+    fall()
+//#endif
     onFrame?.({ core, changed: !!(bits & CHANGED) })
     if (bits & ANIMATING || rest) ask()
   }

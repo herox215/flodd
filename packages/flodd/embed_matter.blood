@@ -1,5 +1,5 @@
-/// Lets a thread of the host do the steps of a [[flodd.Space.matter]], so that the page never waits for them. Without such a host, as on the web, each
-/// picture does a part of the work itself.
+/// Lets a thread of the host do the steps of a [[flodd.Space.matter]], so that the page never waits for them. A browser has a worker
+/// with a copy of the app for that, see `matter_far.blood`. Without either, each picture does a part of the work itself.
 namespace flodd.embed
 
 /// Takes the first world out of the app that wants its next step. Answers it with its number, which [[Host.return_matter]] needs. Call it after each frame.
@@ -10,3 +10,15 @@ pub fn Host.return_matter<S, Msg>(mut host: Host<S, Msg>, number: u64, move w: f
 
 /// Frees the worlds before the app itself ends.
 pub fn Host.end_matter<S, Msg>(host: Host<S, Msg>) { flodd.end_heaps(host.app.ui.tree) }
+
+/// What the worker of a browser has to do next, see [[flodd.ask_heaps]].
+pub fn Host.ask_matter<S, Msg>(mut host: Host<S, Msg>, number: u64) -> u32 { flodd.ask_heaps(mut host.app.ui.tree, number) }
+
+/// Does that there, and answers how many words [[Host.read_matter]] has.
+pub fn Host.do_matter<S, Msg>(mut host: Host<S, Msg>, order: [u32]) -> u32 { flodd.do_heap(mut host.app.ui.tree, order) }
+
+/// The order, or what moved.
+pub fn Host.read_matter<S, Msg>(host: Host<S, Msg>, mut out: [u32]) { flodd.read_heap(host.app.ui.tree, mut out) }
+
+/// Brings what moved into the page. No words say that there is no worker any more.
+pub fn Host.tell_matter<S, Msg>(mut host: Host<S, Msg>, number: u64, words: [u32]) { flodd.tell_heap(mut host.app.ui.tree, number, words) }

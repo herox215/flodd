@@ -135,6 +135,69 @@ test "a host does the steps on a thread of its own, and a slow one shows it slow
     }
 }
 
+test "what is thrown gets into the next step, also when each step comes late" {
+    provide { std.sys.Host } {
+        let e = Matters { app: App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0) }
+        let _ = e.next(2)
+        assert lend_heap(mut e.app.ui.tree, 1) is .None
+        e.app.state.hits.push(1)
+        e.again()
+        let number = 1u64
+        let away = [matter.World { }]
+        let lent = false
+        // The world is always away when a picture comes.
+        for i in 0..60u64 {
+            if i == 30 { e.app.state.hits.push(1); e.again() }
+            let _ = e.next(5)
+            if lent { away[0].step(matter.alone); return_heap(mut e.app.ui.tree, number, std.mem.take(mut away[0])) }
+            number += 1
+            lent = false
+            if move lend_heap(mut e.app.ui.tree, number) is .Some(w) { let back = [move w]; std.mem.swap(mut away[0], mut back[0]); lent = true }
+            if i > 33 { assert std.hot.try_with_box_mut<Heap, u64>(e.app.ui.tree.spaces[0].swarms[0].heap) { h => h.taken } == .Some(2) }
+        }
+    }
+}
+
+test "a worker with a copy of the page's memory shows the same as the page alone" {
+    provide { std.sys.Host } {
+        // On this computer a second page stands for the copy.
+        let (e, far) = (Matters { app: App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0) }, Matters { app: App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0) })
+        for page in [0u64, 1] { if page == 0 { let _ = e.next(2) } else { let _ = far.next(2) } }
+        assert ask_heaps(mut e.app.ui.tree, 1) == 1 && ask_heaps(mut far.app.ui.tree, 1) == 1
+        assert ask_heaps(mut e.app.ui.tree, 1) == 0
+        e.app.state.hits.push(1)
+        e.again()
+        let number = 1u64
+        let calm = false
+        for i in 0..4000u64 {
+            let f = e.next(2)
+            if !f.animating { calm = true; break }
+            if i == 40 { e.app.state.hits.push(1); e.again() }
+            number += 1
+            let count = ask_heaps(mut e.app.ui.tree, number)
+            if count > 1 {
+                let order: Vec<u32> = Vec.filled(count.to_u64(), 0)
+                read_heap(e.app.ui.tree, mut order)
+                let answer: Vec<u32> = Vec.filled(do_heap(mut far.app.ui.tree, order).to_u64(), 0)
+                read_heap(far.app.ui.tree, mut answer)
+                tell_heap(mut e.app.ui.tree, number, answer)
+            }
+        }
+        assert calm && e.heap().solids == 8 && e.heap().true_to && e.heap().top < 5.0
+        for i in 1..=8u64 { assert solid_at(e, i) == solid_at(far, i) }
+        // Without the worker the page goes on alone.
+        e.app.state.hits.push(1)
+        e.again()
+        let _ = e.next(2)
+        assert ask_heaps(mut e.app.ui.tree, number + 1) > 1
+        tell_heap(mut e.app.ui.tree, number + 1, [])
+        for _ in 0..400u64 { if !e.next(20).animating { break } }
+        assert e.heap().awake == 0 && e.heap().solids == 9 && e.heap().true_to && !e.heap().helped
+    }
+}
+
+priv fn solid_at(e: Matters, i: u64) -> Option<V3> { std.hot.try_with_box_mut<Heap, V3>(e.app.ui.tree.spaces[0].swarms[0].heap) { h => h.world.place(i) } }
+
 /// Builds the page anew, as after a message.
 priv fn Matters.again(mut e: Matters) { let _ = e.app.event(.Resize { w: 100.0, h: 100.0 }, stack_page, demo_on) }
 

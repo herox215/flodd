@@ -41,9 +41,9 @@ start_with() { # CLASS: makes it the app's Application
 reads_codes() { case " $uses " in *" scan "*) host+=("$here/scan.c") ;; esac; draws_spaces; }
 draws_spaces() { case " $uses " in *" space "*) native_host+=(-DSPACE) ;; esac; for part in surfaces shade figures crowds matter sky mirrors lamps bloom sprays; do case " $uses " in *" $part "*) native_host+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done; case " $uses " in *" effect "*) native_host+=(-DEFFECT) ;; esac; case " $uses " in *" looks "*) native_host+=(-DLOOKS) ;; esac; case " $uses " in *" behind "*) native_host+=(-DBEHIND) ;; esac; }
 # What an app that scans, or in which solids fall, has more of. Both use the core from another thread.
-more() { case " $uses " in *" scan "*) echo platform/scan/embed_scan.blood ;; esac; case " $uses " in *" matter "*) echo platform/matter/embed_matter.blood ;; esac; }
+more() { case " $uses " in *" scan "*) echo platform/scan/embed_scan.blood ;; esac; case " $uses " in *" matter "*) echo platform/matter/embed_matter.blood platform/matter/embed_crew.blood ;; esac; }
 # What the app uses of packages/flodd/device.blood and database.blood. A development build has all, because the next change may use it.
-uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online view secret prove enter record stream talk full fetch timer keep open texts pictures space surfaces shade figures crowds sky mirrors lamps bloom sprays effect looks behind"
+uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online view secret prove enter record stream talk full fetch timer keep open texts pictures space surfaces shade figures crowds sky mirrors lamps bloom sprays effect looks behind matter"
 
 cp "$here/AndroidManifest.xml" "$manifest"
 own=$(sh tools/flodd about "$name" "$manifest") # the app's own id, if it has one

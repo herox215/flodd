@@ -30,8 +30,8 @@ case " $uses " in *" all "*|*" view "*) c+=(-DVIEW); more+=($here/views.c)
 esac
 case " $uses " in *" all "*|*" place "*|*" exact "*) c+=(-DPLACES); more+=($here/where.c) ;; esac
 extra=; case " $uses " in *" all "*|*" scan "*) c+=(-DSCANS); more+=($here/scan.c); extra=platform/scan/embed_scan.blood ;; esac
-# Both use the core from another thread. A development build does without that for falling solids.
-case " $uses " in *" matter "*) c+=(-DMATTER); extra="$extra platform/matter/embed_matter.blood" ;; esac
+# Both use the core from another thread. With DEV=1 an app does without that for falling solids.
+case " $uses " in *" matter "*) c+=(-DMATTER); extra="$extra platform/matter/embed_matter.blood platform/matter/embed_crew.blood" ;; esac
 case " $uses " in *" all "*|*" secret "*) c+=(-DSECRETS); more+=($here/secrets.c); needs="$needs, libsecret-1-0" ;; esac
 case " $uses " in *" all "*|*" enter "*) c+=(-DENTERS); more+=($here/enter.c) ;; esac
 case " $uses " in *" all "*|*" stream "*) c+=(-DSTREAMS) ;; esac
@@ -44,7 +44,7 @@ case " $uses " in *" all "*|*" record "*) c+=(-DRECORDS); more+=($here/record.c)
 # The system's SQLite, only for an app with a database.
 if grep -q DATABASE "$made/app.h"; then libs="$libs sqlite3"; needs="$needs, libsqlite3-0"; more+=(platform/database/database.c platform/database/worker.c); fi
 code=$made/app.a
-if [ -n "${RELOAD:-}" ]; then c+=(-DRELOAD); more+=($desk/dev.c); code=platform/dev/core.c
+if [ -n "${RELOAD:-}" ]; then c+=(-DRELOAD -DMATTER); more+=($desk/dev.c); code=platform/dev/core.c
 else
   from=.; if [ -n "$extra" ]; then from=$made/more; sh tools/flodd overlay "$name" "$from" $extra; fi
   to=$PWD/$code
