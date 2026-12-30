@@ -170,6 +170,10 @@ priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, o
     let over = Overlay { alpha: above.alpha * layer.alpha, ..above }
     let s = t.nodes[i].style
     let kind = t.nodes[i].kind
+    if parts.texts && s.ring && over.focus != 0 {
+        let at = t.find(over.focus)
+        if at != NIL && (at == n || t.nodes[at.to_u64()].parent == n) { s.border += 1.0; s.border_color = t.nodes[at.to_u64()].font.mark }
+    }
     if parts.shadows && t.nodes[i].shadow() > 0.0 { out.shadow(r, t.nodes[i].shadow(), s.radius, over.alpha) }
     let bg = if parts.shadows && t.nodes[i].is_shaded() { out.shaded(t.nodes[i], r, clip, over.alpha); CLEAR } else { s.bg }
     if dressed {
@@ -228,7 +232,7 @@ priv fn paint_text(n: Node, fonts: Fonts, over: Overlay, sel: Option<Selection>,
     let size = n.font.size
     let step = row_height(n, face)
     let x = r.x + n.style.pad.l
-    let y = r.y + n.style.pad.t
+    let y = r.y + if parts.texts { text_top(n, face) } else { n.style.pad.t }
     let base = y + n.up + std.f32.round(face.ascent * size)
     if parts.texts && n.kind is .Field {
         let area = r.intersect(clip)

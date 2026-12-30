@@ -493,6 +493,7 @@ The default theme is "Tropfen", and an app can override all of it: blood red, ro
 - `flodd.Theme.light()` and `dark()` return plain structs. Change a colour with `flodd.Theme { accent: .., ..flodd.Theme.light() }`.
 - Shapes and sizes are fields too: `height` and `radius` of controls, `panel_radius` of cards, menus and dialogs, `text_size`, `border`.
   `Theme { radius: 6.0, panel_radius: 8.0, grain: flodd.CLEAR, ..Theme.light() }` is angular and plain.
+- `Style.ring` lets a border show that somebody types in the field, or in a field right inside the box. It takes the colour `mark` of the text.
 - A control of your own takes `radius: th.round(h)`, which is a pill for any height unless the theme says otherwise.
 - `style.grain` darkens a box towards its lower edge in an ordered pixel pattern. The colour's opacity is the
   strength. `Theme { grain: flodd.CLEAR, .. }` switches it off. Parts below about 30 pixels stay plain, where it would look like dirt.
@@ -611,7 +612,8 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
 - What moves in a way of its own is described anew in each picture. `flodd.quick_sin` and `quick_cos` take a fifth of the time of the exact ones there. A ball far away gets fewer
   faces, always so many that its edge is right to a quarter of a pixel on a phone.
 - `examples/storm` shows 57,635 solids that all move. On a Nothing A024 at 120 pictures a second the processor needs 1.9 million cycles for each with a swarm, and
-  10.6 million when each solid is described anew. The chip then has 40 % more to do, because it also works out the places: 7.2 ms of the 8.3 for a picture.
+  10.6 million when each solid is described anew. The chip then has 40 % more to do, because it also works out the places. How near the nearest solid is counts for it
+  too: an eye close to one tells less exactly what is hidden, and up to a sixth more is drawn for nothing.
 - It costs 8 KB of a compressed web app, and an app without `ui.space` has none of it. `examples/space` is a small game.
 
 ## Animations and effects from files

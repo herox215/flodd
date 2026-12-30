@@ -86,6 +86,84 @@ test "a control is a pill by default and follows the radius and height of its th
     }
 }
 
+/// A field and a button that are equally high.
+priv fn pair(th: Theme, mut ui: Ui<Tap>) {
+    ui.column(Style { w: .Fill }) { mut ui =>
+        ui.text_field(if th.border == 2.0 { "typed" } else { "" }, "hint", th) { _ => Tap.It }
+        ui.button("go", th, .It)
+    }
+}
+
+test "the text, the caret and the selection of a field lie in its middle, as the text of a button does" {
+    provide { std.sys.Host } {
+        let th = Theme.light()
+        for look in [th, th.compact(), Theme { height: 61.0, ..th }, Theme { text_size: 24.0, ..th }] {
+            for border in [1.0f32, 2.0] {
+                let app = App.new<Theme, Tap>(Theme { border, ..look }, test_fonts()?, 400.0, 300.0)
+                let _ = app.frame(0.0, pair, no_change)
+                let field: u64 = 0
+                while !(app.ui.tree.nodes[field].kind is .Field) { field += 1 }
+                let (_, top) = app.ui.tree.origin(field.to_u32())
+                let h = app.ui.tree.nodes[field].size.h
+                let lines: Vec<f32> = []
+                for c in app.list.cmds { if c is .Text { y, .. } { lines.push(y) } }
+                assert lines.len() == 2
+                // Both are `h` high, and the button lies right below the field.
+                assert (lines[1] - lines[0] - h).abs() < 0.01
+                app.focus_on(app.ui.tree.nodes[field].id, Selection { })
+                let caret = app.caret_rect()
+                assert caret.h > 0.0 && (caret.y + caret.h * 0.5 - top - h * 0.5).abs() < 0.01
+            }
+        }
+    }
+}
+
+priv fn forms(th: Theme, mut ui: Ui<Tap>) {
+    ui.column(Style { w: .Fill }) { mut ui =>
+        ui.text_field("", "one", th) { _ => Tap.It }
+        ui.search_field("", "two", "clear", th) { _ => Tap.It }
+        ui.checked_field("", "three", "wrong", th) { _ => Tap.It }
+    }
+}
+
+test "the border of a field takes the accent while somebody types in it, and an error stays" {
+    provide { std.sys.Host } {
+        let th = Theme.light()
+        let app = App.new<Theme, Tap>(th, test_fonts()?, 400.0, 400.0)
+        let _ = app.frame(0.0, forms, no_change)
+        let fields: Vec<u64> = []
+        for n in app.ui.tree.nodes { if n.kind is .Field { fields.push(n.id) } }
+        assert fields.len() == 3
+        // Which box has the accent, from above, when the caret is in the first field, the second, the third and in none.
+        for i in 0..4u64 {
+            app.focus_on(if i < 3 { fields[i] } else { 0 }, Selection { })
+            let _ = app.frame(10.0 + i.to_f64(), forms, no_change)
+            let at: u64 = 0
+            for c in app.list.cmds {
+                if c is .Fill { border, border_color, .. } {
+                    if border == 0.0 { continue }
+                    let on = i == at && at < 2
+                    assert (border_color == th.accent) == on && (border_color == th.wrong()) == (at == 2)
+                    assert border == if on || at == 2 { 2.0 } else { 1.0 }
+                    at += 1
+                }
+            }
+            assert at == 3
+            assert !app.list.damage.is_empty()
+        }
+    }
+}
+
+test "the edge of a field stands out from the card and from the field" {
+    for dark in [false, true] {
+        let own = [Theme.from(Color.hex(0x0b6e4f), dark), Theme.from(Color.hex(0xd98400), dark), Theme.from(Color.hex(0x4a5560), dark), if dark { Theme.dark() } else { Theme.light() }]
+        for th in own {
+            let edge = field_look(th).border_color
+            assert contrast(edge, th.surface) >= 3.0 && contrast(edge, th.page) >= 3.0
+        }
+    }
+}
+
 test "every control holds its text at any size of the theme" {
     provide { std.sys.Host } {
         for size in [16.0f32, 24.0, 32.0] {

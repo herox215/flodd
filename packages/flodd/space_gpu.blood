@@ -8,7 +8,7 @@
 ///   `f32` each and its colour as RGBA bytes; then the indices, three for each face, counterclockwise from outside.
 /// - a swarm, which stays as well until it is filled anew: 2 and eleven of no meaning; then 32 words for each solid: its place, `orbit`, its size, `gloss`,
 ///   its turn, `glow`, its spin and its colour as RGBA bytes; the way and the speed of three waves; their phases and 1 if it grows. See `swarm.blood`.
-/// - a space, which replaces the one before: 1, width and height of its texture, and how many runs; the lens, the direction to the light, the light in
+/// - a space, which replaces the one before: 1, width and height of its texture in 16 bits each, a distance as `f32` that everything keeps from the eye, and how many runs; the lens, the direction to the light, the light in
 ///   the shade and the mist as six `f32`; how many of the runs are opaque; how many swarms. Then for each run the place of its mesh, its first solid, how
 ///   many, and 0 or, from 1 on, the swarm they are in. Then for each swarm the frame that leads to the eye and the time as thirteen `f32`, its place, and two of no
 ///   meaning. Then sixteen words for each solid: three directions and the place as three `f32` each before the eye, which looks
@@ -127,7 +127,7 @@ priv fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, due: b
     }
     let e = s.eye
     let out: Vec<u32> = Vec.with_capacity(12 + runs.len())
-    for v in [1u32, w, h, (runs.len() / 4).to_u32()] { out.push(v) }
+    for v in [1u32, w << 16 | h, e.near.to_bits(), (runs.len() / 4).to_u32()] { out.push(v) }
     for v in [e.focus, e.sun.x, e.sun.y, e.sun.z, e.sky, e.mist] { out.push(v.to_bits()) }
     out.push(opaque)
     out.push(s.swarms.len().to_u32())

@@ -114,7 +114,7 @@ priv fn caret_spot(n: Node, fonts: Fonts, at: u64) -> (f32, f32) {
     let face = fonts.pick(n.font)
     let (row, from, to) = line_of(n, at)
     let x = line_start(n, row) + caret_x(n, fonts, from, to, std.num.clamp(at, from, to))
-    let top = n.style.pad.t + row.to_f32() * row_height(n, face)
+    let top = text_top(n, face) + row.to_f32() * row_height(n, face)
     match n.kind {
         .Field => (n.style.pad.l + x - n.scroll, top)
         // Spaces at the end of a full line may reach beyond it.

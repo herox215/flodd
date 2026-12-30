@@ -450,6 +450,9 @@ fn App.touch_up_pixels<S, Msg>(mut app: App<S, Msg>, id: u64) {
     let n = app.ui.tree.find(id)
     if n == NIL { return }
     app.ui.tree.nodes[n.to_u64()].repaint = true
+    // The border around a field can show that somebody types, see `Style.ring`.
+    let up = app.ui.tree.nodes[n.to_u64()].parent
+    if up != NIL { if app.ui.tree.nodes[up.to_u64()].style.ring { app.ui.tree.nodes[up.to_u64()].repaint = true } }
     app.repaint = true
 }
 

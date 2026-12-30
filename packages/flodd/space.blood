@@ -141,7 +141,11 @@ struct Shape { frame: Pose3, color: u32, gloss: f32, glow: f32, mesh: u32 }
 
 /// What the light and the lens are, for the eye.
 @derive(Copy, Eq)
-struct Eye { focus: f32 = 1.0, sun: V3 = V3 { z: 1.0 }, sky: f32 = 0.0, mist: f32 = 0.0 }
+struct Eye { focus: f32 = 1.0, sun: V3 = V3 { z: 1.0 }, sky: f32 = 0.0, mist: f32 = 0.0
+    /// Nothing is nearer than this. The closer it is to what is nearest, the finer the chip can tell what lies behind something else, and the sooner
+    /// it leaves that out.
+    near: f32 = NEAREST
+}
 
 /// The shapes `from` to `to` belong to the node `id`, which can be tapped or has a name.
 @derive(Copy, Eq)
@@ -182,6 +186,8 @@ pub struct Space<Msg> {
     priv swarmed: bool = false
     /// How wide on the page something is that is 1 wide and 1 before the eye, or 0 when nobody knows yet.
     priv near: f32 = 0.0
+    /// How far away the nearest solid is.
+    priv first: f32 = 1.0e9
     priv inside: Pose3 = STRAIGHT
     priv named: Vec<Named<Msg>> = []
 }
@@ -245,12 +251,14 @@ pub fn Space.tappable<Msg>(mut g: Space<Msg>, label: str, move msg: Msg, body: (
 }
 
 fn Space.add<Msg>(mut g: Space<Msg>, mesh: u32, s: Solid) {
-    if s.color.a > 0 { add_shape(mut g.shapes, mut g.counts, mut g.clear, g.inside, g.near, mesh, s) }
+    if s.color.a > 0 { add_shape(mut g.shapes, mut g.counts, mut g.clear, g.inside, g.near, mut g.first, mesh, s) }
 }
 
 @inline(never)
-priv fn add_shape(mut to: Vec<Shape>, mut counts: Vec<u32>, mut clear: Vec<u32>, inside: Pose3, near: f32, mesh: u32, s: Solid) {
+priv fn add_shape(mut to: Vec<Shape>, mut counts: Vec<u32>, mut clear: Vec<u32>, inside: Pose3, near: f32, mut first: f32, mesh: u32, s: Solid) {
     let frame = inside.holding(s)
+    // Every mesh is at most 1 wide around its middle.
+    first = std.f32.min(first, -frame.at.z - 0.5 * (frame.a.z.abs() + frame.b.z.abs() + frame.c.z.abs()))
     let mesh = if mesh == BALL { fit_ball(std.f32.max(std.f32.max(s.size.x, s.size.y), s.size.z) * inside.a.length() * near, -frame.at.z) } else { mesh }
     if s.color.a == 255 {
         while counts.len() <= mesh.to_u64() { counts.push(0) }
@@ -362,12 +370,14 @@ priv fn Ui.end_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera, move g: Space<Msg>
     let size = ui.tree.nodes[n.to_u64()].size
     let k = ui.tree.scene(id)
     ui.tree.spaces[k].meshes = std.mem.take(mut g.meshes)
-    let sun = c.frame().way(c.sun).unit()
-    let eye = Eye { focus: c.focus(), sun, sky: c.sky, mist: c.mist }
-    let moves = ui.animating
     let swarmed = g.swarmed || g.swarm_count < g.swarms.len()
     g.swarms.truncate(g.swarm_count)
     ui.tree.spaces[k].swarms = std.mem.take(mut g.swarms)
+    let first = g.first
+    for w in ui.tree.spaces[k].swarms { first = std.f32.min(first, w.first()) }
+    let sun = c.frame().way(c.sun).unit()
+    let eye = Eye { focus: c.focus(), sun, sky: c.sky, mist: c.mist, near: std.f32.max(first * 0.9, NEAREST) }
+    let moves = ui.animating
     ui.tree.set_scene(k, n, std.mem.take(mut g.shapes), std.mem.take(mut g.counts), std.mem.take(mut g.clear), eye, moves, swarmed)
     ui.tree.spaces[k].parts.clear()
     // The layout has not been there yet, so where they are is known in another round.

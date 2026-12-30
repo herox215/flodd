@@ -38,6 +38,8 @@ pub struct Style {
     main: Justify = .Start
     /// Placement across the main axis; the vertical axis of a stack.
     cross: Align = .Start
+    /// While the caret is in this field, or in a field right inside, the border is 1 wider and has the colour `mark` of its text.
+    ring: bool = false
     /// Share of the space that the other children of the row or column leave free. Children with the same number get
     /// the same size, whatever is in them. Without a free end, as in a scroll, there is nothing to share.
     grow: f32 = 0.0

@@ -12,6 +12,12 @@ fn Strip.back(p: Strip) -> bool { p.level % 2 == 1 }
 /// Height of a line of `n`, with room for words that are taller than the app's font.
 fn row_height(n: Node, face: Font) -> f32 { face.line_height(n.font.size) + n.up + n.down }
 
+/// Where the first line of `n` starts, from the top of the node. The line of a field lies in the middle of what
+/// its padding leaves, as the text of a button does, whatever the font and the height of the field are.
+fn text_top(n: Node, face: Font) -> f32 {
+    if n.kind is .Field { n.style.pad.t + cells(std.f32.max(0.0, view_length(n) - row_height(n, face)) * 0.5, CELL_H) } else { n.style.pad.t }
+}
+
 /// The font of a run.
 fn Node.look(n: Node, r: Run) -> TextStyle { if r.span == 0 { n.font } else { n.spans[r.span.to_u64() - 1].font } }
 

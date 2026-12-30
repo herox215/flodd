@@ -259,7 +259,7 @@ struct FloddGpu {
 
 - (bool)drawSpaces:(id<MTLCommandBuffer>)commands {
     for (NSNumber *place in self.spaces) {
-        const uint32_t *words = self.spaces[place].bytes, w = words[1], h = words[2], runs = words[3], *run = words + 12, *swarms = run + (size_t)runs * 4;
+        const uint32_t *words = self.spaces[place].bytes, w = words[1] >> 16, h = words[1] & 65535, runs = words[3], *run = words + 12, *swarms = run + (size_t)runs * 4;
         const NSUInteger start = 12 + (NSUInteger)runs * 4 + (NSUInteger)words[11] * 16, size = self.spaces[place].length - start * 4;
         id<MTLTexture> into = self.pictures[place];
         if (!into || into.width != w || into.height != h || !(into.usage & MTLTextureUsageRenderTarget)) into = [self textureOf:MTLPixelFormatRGBA8Unorm wide:w high:h samples:1];
@@ -279,12 +279,13 @@ struct FloddGpu {
         // Metal has no empty buffers, and a space can be nothing but swarms.
         id<MTLBuffer> bodies = size ? [self.device newBufferWithBytes:words + start length:size options:MTLResourceStorageModeShared] : nil;
         if (runs) {
-            const float wide = (float)w / (float)h;
+            float lens[2] = {(float)w / (float)h};
+            memcpy(&lens[1], words + 2, 4);
             [encoder setDepthStencilState:self.depth];
             [encoder setCullMode:MTLCullModeBack];
             [encoder setFrontFacingWinding:MTLWindingCounterClockwise];
             [encoder setVertexBytes:words + 4 length:24 atIndex:2];
-            [encoder setVertexBytes:&wide length:sizeof wide atIndex:3];
+            [encoder setVertexBytes:lens length:sizeof lens atIndex:3];
             [encoder setFragmentBytes:words + 4 length:24 atIndex:0];
         }
         for (uint32_t i = 0, now = UINT32_MAX; i < runs; i++, run += 4) {

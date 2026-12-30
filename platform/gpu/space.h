@@ -143,9 +143,10 @@ static uintptr_t load_bodies(struct FloddSpaces *s, uint64_t app, const FloddSte
 
 // `words` are those before the solids.
 static void draw_space(struct FloddSpaces *s, FloddSolid *to, const uint32_t *words, uintptr_t bodies) {
-    const uint32_t w = words[1], h = words[2], runs = words[3], opaque = words[10], *run = words + 12, *swarms = run + (size_t)runs * 4;
-    float light[6];
+    const uint32_t w = words[1] >> 16, h = words[1] & 65535, runs = words[3], opaque = words[10], *run = words + 12, *swarms = run + (size_t)runs * 4;
+    float light[6], near;
     memcpy(light, words + 4, sizeof light);
+    memcpy(&near, words + 2, sizeof near);
     if (to->w != w || to->h != h) {
         drop_solid(s, to);
         glGenTextures(1, &to->texture);
@@ -171,12 +172,12 @@ static void draw_space(struct FloddSpaces *s, FloddSolid *to, const uint32_t *wo
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (words[11]) {
         glUseProgram(s->swarm);
-        glUniform2f(s->swarm_lens, light[0] * (float)h / (float)w, light[0]);
+        glUniform3f(s->swarm_lens, light[0] * (float)h / (float)w, light[0], near);
         glUniform3f(s->swarm_sun, light[1], light[2], light[3]);
         glUniform2f(s->swarm_air, light[4], light[5]);
     }
     glUseProgram(s->program);
-    glUniform2f(s->lens, light[0] * (float)h / (float)w, light[0]);
+    glUniform3f(s->lens, light[0] * (float)h / (float)w, light[0], near);
     glUniform3f(s->sun, light[1], light[2], light[3]);
     glUniform2f(s->air, light[4], light[5]);
     glBindBuffer(GL_ARRAY_BUFFER, s->bodies[s->turn]);

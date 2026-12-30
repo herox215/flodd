@@ -10,7 +10,7 @@ layout(location = 6) in vec3 a_spin;
 layout(location = 7) in vec4 a_ink;
 layout(location = 8) in mat3x4 a_wave;
 layout(location = 11) in vec4 a_phase;
-uniform vec2 u_lens;
+uniform vec3 u_lens; // how much wide and high count, and the nearest distance
 uniform mat4x3 u_frame;
 uniform highp float u_time;
 out highp vec3 v_at;
@@ -36,5 +36,5 @@ void main() {
     v_ink = a_ink * a_dye;
     v_ink.rgb *= v_ink.rgb;
     v_look = vec2(a_size.w, a_turn.w);
-    gl_Position = vec4(v_at.x * u_lens.x, -v_at.y * u_lens.y, -v_at.z - 0.1, -v_at.z);
+    gl_Position = vec4(v_at.x * u_lens.x, -v_at.y * u_lens.y, -v_at.z - 2.0 * u_lens.z, -v_at.z);
 }

@@ -19,6 +19,10 @@ struct Air {
     float sky, mist;
 };
 
+struct Lens {
+    float wide, near; // the width for a height of 1, and the nearest distance
+};
+
 struct Varying {
     float4 position [[position]];
     float3 at, across;
@@ -27,7 +31,7 @@ struct Varying {
 };
 
 vertex Varying space_vertex(uint corner [[vertex_id]], uint index [[instance_id]], device const Corner *corners [[buffer(0)]],
-                            device const Body *bodies [[buffer(1)]], constant Air &air [[buffer(2)]], constant float &wide [[buffer(3)]]) {
+                            device const Body *bodies [[buffer(1)]], constant Air &air [[buffer(2)]], constant Lens &lens [[buffer(3)]]) {
     device const Corner &c = corners[corner];
     device const Body &b = bodies[index];
     float3x3 turn = float3x3(float3(b.a), float3(b.b), float3(b.c));
@@ -39,7 +43,7 @@ vertex Varying space_vertex(uint corner [[vertex_id]], uint index [[instance_id]
     v.ink = float4(b.ink) * float4(c.dye) / 65025;
     v.ink.rgb *= v.ink.rgb;
     v.look = float2(b.gloss, b.glow);
-    v.position = float4(v.at.x * air.focus / wide, v.at.y * air.focus, -v.at.z - 0.05, -v.at.z);
+    v.position = float4(v.at.x * air.focus / lens.wide, v.at.y * air.focus, -v.at.z - lens.near, -v.at.z);
     return v;
 }
 
@@ -62,7 +66,7 @@ struct Swarm {
 
 // One corner of a solid that moves on its own. The same formula as Body.shape in packages/flodd/swarm.blood.
 vertex Varying swarm_vertex(uint corner [[vertex_id]], uint index [[instance_id]], device const Corner *corners [[buffer(0)]],
-                            device const Drifter *bodies [[buffer(1)]], constant Air &air [[buffer(2)]], constant float &wide [[buffer(3)]],
+                            device const Drifter *bodies [[buffer(1)]], constant Air &air [[buffer(2)]], constant Lens &lens [[buffer(3)]],
                             constant Swarm &swarm [[buffer(4)]]) {
     const float degree = 0.017453292;
     device const Corner &c = corners[corner];
@@ -83,7 +87,7 @@ vertex Varying swarm_vertex(uint corner [[vertex_id]], uint index [[instance_id]
     v.ink = float4(b.ink) * float4(c.dye) / 65025;
     v.ink.rgb *= v.ink.rgb;
     v.look = float2(b.gloss, b.glow);
-    v.position = float4(v.at.x * air.focus / wide, v.at.y * air.focus, -v.at.z - 0.05, -v.at.z);
+    v.position = float4(v.at.x * air.focus / lens.wide, v.at.y * air.focus, -v.at.z - lens.near, -v.at.z);
     return v;
 }
 

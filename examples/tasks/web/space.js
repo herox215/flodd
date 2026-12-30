@@ -49,7 +49,7 @@ DEVICE.space = (gl, core, link) => {
     }
   }
   const draw = (words, old) => {
-    const [, w, h, runs] = words, [focus, x, y, z, sky, mist] = new Float32Array(words.buffer, words.byteOffset + 16, 6), solid = words[10]
+    const [, both, , runs] = words, w = both >>> 16, h = both & 65535, near = new Float32Array(words.buffer, words.byteOffset + 8, 1)[0], [focus, x, y, z, sky, mist] = new Float32Array(words.buffer, words.byteOffset + 16, 6), solid = words[10]
     const swarms = 12 + runs * 4, start = swarms + words[11] * 16
     let { texture, target } = old ?? {}
     if (old?.w !== w || old?.h !== h) {
@@ -73,7 +73,7 @@ DEVICE.space = (gl, core, link) => {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     for (const k of words[11] ? [1, 0] : [0]) {
       gl.useProgram(programs[k])
-      gl.uniform2f(at[k].lens, focus * h / w, focus)
+      gl.uniform3f(at[k].lens, focus * h / w, focus, near)
       gl.uniform3f(at[k].sun, x, y, z)
       gl.uniform2f(at[k].air, sky, mist)
     }

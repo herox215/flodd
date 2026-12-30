@@ -36,6 +36,8 @@ struct SwarmView {
     /// For what size on the page and which place of the eye the balls are round enough, see [[Swarm.eye]].
     near: f32 = 0.0
     eye: V3 = V3 { }
+    /// How far from its middle any of them can be.
+    reach: f32 = 0.0
     frame: Pose3 = STRAIGHT
     time: f32 = 0.0
 }
@@ -47,6 +49,7 @@ pub struct Swarm {
     priv near: f32 = 0.0
     /// Where the eye is in the swarm: `x` from its upright axis, `y` as high.
     priv eye: V3 = V3 { }
+    priv reach: f32 = 0.0
 }
 
 /// Solids that move on their own, each as its [[Drift]] says, `t` seconds after the start. `fill` runs once, and again only when `stamp` is another
@@ -95,6 +98,7 @@ priv fn Space.fill_swarm<Msg>(mut g: Space<Msg>, move w: Swarm) {
     let i = g.swarm_count
     g.meshes = std.mem.take(mut w.meshes)
     g.swarms[i].kinds = std.mem.take(mut w.kinds)
+    g.swarms[i].reach = w.reach
     g.swarms[i].version += 1
 }
 
@@ -121,6 +125,7 @@ priv fn Swarm.add(mut w: Swarm, mesh: u32, s: Solid, d: Drift) {
     while k < w.kinds.len() && w.kinds[k].mesh != mesh { k += 1 }
     if k == w.kinds.len() { w.kinds.push(Flock { mesh }) }
     let v = d.waves
+    w.reach = std.f32.max(w.reach, s.at.length() + s.size.length() * 0.5 + v[0].way.length() + v[1].way.length() + v[2].way.length())
     w.kinds[k].count += 1
     w.kinds[k].bodies.push(Body {
         at: s.at, orbit: d.orbit, size: s.size, gloss: s.gloss, turn: s.turn, glow: s.glow, spin: d.spin, color: Color { a: 255, ..s.color }.packed()
@@ -160,6 +165,12 @@ fn copy_swarms(from: Vec<SwarmView>, mut to: Vec<SwarmView>, chip: bool) {
         to[i].version = w.version
         to[i].kinds = w.kinds.map { k => Flock { mesh: k.mesh, count: k.count, bodies: if chip { [] } else { k.bodies.clone() } } }
     }
+}
+
+/// How far away its nearest solid can be at least.
+fn SwarmView.first(w: SwarmView) -> f32 {
+    let f = w.frame
+    -f.at.z - w.reach * (f.a.z * f.a.z + f.b.z * f.b.z + f.c.z * f.c.z).sqrt()
 }
 
 /// How many words come before the solids of a swarm.

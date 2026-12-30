@@ -33,8 +33,16 @@ pub const PILL: f32 = 1000.0
 /// The corner radius of a control that is `h` high.
 pub fn Theme.round(th: Theme, h: f32) -> f32 { std.f32.min(th.radius, h * 0.5) }
 
-/// Padding of a text field, which centres one line in `height`.
-priv fn field_pad(th: Theme) -> Insets { Insets.xy(18.0, std.f32.max(0.0, (th.height - th.text_size * 1.375) * 0.5)) }
+/// Padding of a text field, which centres one line in `height`. A pill needs more at its ends.
+priv fn field_pad(th: Theme) -> Insets { Insets.xy(if th.radius > 12.0 { 18.0 } else { 12.0 }, std.f32.max(0.0, (th.height - th.text_size * 1.375) * 0.5)) }
+
+/// What all fields look like: sunk into the card, with an edge that stays quiet until somebody types.
+priv fn field_look(th: Theme) -> Style {
+    Style {
+        w: .Fill, pad: field_pad(th), radius: th.round(th.height), bg: th.page
+        border: th.border, border_color: th.surface.lerp(th.muted, 0.75), ring: true
+    }
+}
 
 /// Dark blood. It is weaker on dark themes, where the text on it is dark too.
 const GRAIN: Color = Color { r: 60, g: 0, b: 12, a: 85 }
@@ -153,15 +161,12 @@ pub fn Ui.progress<Msg>(mut ui: Ui<Msg>, value: f32, th: Theme) {
 /// A single-line text field with a border.
 @inline
 pub fn Ui.text_field<Msg>(mut ui: Ui<Msg>, value: str, hint: str, th: Theme, send: (str) -> Msg) {
-    let style = Style {
-        w: .Fill, h: .Least(th.height), pad: field_pad(th), radius: th.round(th.height), bg: th.surface, border: th.border, border_color: th.muted
-    }
+    let style = Style { h: .Least(th.height), ..field_look(th) }
     ui.field(value, hint, TextStyle { size: th.text_size, color: th.text, mark: th.accent }, style) { x => send(x) }
 }
 
 /// A text field with several lines and a border. It grows from `least` to `most` rows.
 @inline
 pub fn Ui.text_area<Msg>(mut ui: Ui<Msg>, value: str, hint: str, th: Theme, least: u32, most: u32, send: (str) -> Msg) {
-    let style = Style { w: .Fill, pad: field_pad(th), radius: th.round(th.height), bg: th.surface, border: th.border, border_color: th.muted }
-    ui.area(value, hint, TextStyle { size: th.text_size, color: th.text, mark: th.accent }, style, least, most) { x => send(x) }
+    ui.area(value, hint, TextStyle { size: th.text_size, color: th.text, mark: th.accent }, field_look(th), least, most) { x => send(x) }
 }
