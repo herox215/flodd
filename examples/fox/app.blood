@@ -25,7 +25,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
     ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: flodd.Color.hex(0xbfdcec) }) { mut ui =>
         meadow(s, mut ui)
         let edge = ui.insets
-        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: flodd.Insets { l: 24.0, t: edge.t + 32.0, r: 24.0, b: edge.b + 24.0 } }) { mut ui =>
+        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: ui.safe(flodd.Insets { l: 24.0, t: edge.t + 32.0, r: 24.0, b: 24.0 }) }) { mut ui =>
             ui.column(flodd.Style { cross: .Center, gap: 8.0 }) { mut ui =>
                 ui.heading("Foxes", flodd.TextStyle { align: .Center, ..th.title() })
                 ui.text(if s.awake { "The one in the middle is up." } else { "Tap the one in the middle." }, flodd.TextStyle { align: .Center, ..th.body() })

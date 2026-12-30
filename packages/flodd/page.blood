@@ -20,6 +20,11 @@ pub fn Ui.page<Msg>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: The
     close(mut ui, all)
 }
 
+/// `pad` and the room that the system takes at the sides and at the bottom, such as for the camera of a phone that lies on its side. It is
+/// for the `pad` of a `ui.scroll` that fills the window. The bar above it keeps clear of the top; without one add `ui.insets.t`.
+@inline
+pub fn Ui.safe<Msg>(ui: Ui<Msg>, pad: Insets) -> Insets { let i = ui.insets; Insets { l: pad.l + i.l, t: pad.t, r: pad.r + i.r, b: pad.b + i.b } }
+
 /// The title of a page. For a change, such as `flodd.TextStyle { align: .Center, ..th.title() }`, this holds for the ones below too.
 @inline
 pub fn Theme.title(th: Theme) -> TextStyle { TextStyle { size: th.text_size * 1.75, color: th.text, bold: true } }

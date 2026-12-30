@@ -16,6 +16,9 @@ typedef struct FloddGpu FloddGpu;
 // `layer` is a CAMetalLayer *. NULL when the GPU can't be used, then the host falls back to pixels from the CPU.
 FloddGpu *flodd_gpu_open(void *layer);
 
+// Metal only, and nobody has to call it: the first flodd_gpu_open is faster the longer this is ago. Call it before the system opens the window.
+void flodd_gpu_warm(void);
+
 // Android has these two instead. The first needs no window and may run on a thread of its own, before anything else.
 // The second puts the renderer on an ANativeWindow *, or on none, which keeps all it knows for the next one.
 // False: close it. The window is then untouched.

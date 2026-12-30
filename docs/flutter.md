@@ -38,7 +38,7 @@ The order inside "Missing" is the order in which typical apps need it.
 | AspectRatio, ConstrainedBox | `ui.ratio`, `ui.at_most` |
 | Scaffold, CustomScrollView | `ui.page` |
 | TextTheme | `th.title()`, `th.heading()`, `th.body()`, `th.note()` |
-| SafeArea, MediaQuery | `ui.insets`, `ui.window()` |
+| SafeArea, MediaQuery | `ui.safe(pad)`, `ui.insets`, `ui.window()` |
 | LayoutBuilder | `ui.room`; its body gets the width and height it has room for |
 | `textAlign`, `TextAlign.justify`, `maxLines`, `TextOverflow.ellipsis` | `TextStyle.align`, `font.justified()`, `TextStyle.lines` |
 | Text, SelectableText, SelectionArea, TextField | `ui.text`, `ui.selectable`, `ui.selection`, `ui.text_field`, `ui.text_area`; `ui.entry` for the keyboard and passwords |

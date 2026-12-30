@@ -24,7 +24,7 @@ fn layouts(l: Layout, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
         ui.label("Star")
         ui.icon_button(flodd.icons.STAR, if l.starred { th.accent } else { th.muted }, .Layout(.Star))
     }) { mut ui, top =>
-        ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 14.0, pad: flodd.Insets { l: 16.0, t: top, r: 16.0, b: 24.0 + ui.insets.b } }) { mut ui =>
+        ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 14.0, pad: ui.safe(flodd.Insets { l: 16.0, t: top, r: 16.0, b: 24.0 }) }) { mut ui =>
             ui.text("The title gets small when this page scrolls. Turn the phone: the grid gets more columns.", th.note())
             ui.heading("Pages side by side", th.heading())
             ui.column(flodd.Style { w: .Fill, gap: 10.0, cross: .Center }) { mut ui =>

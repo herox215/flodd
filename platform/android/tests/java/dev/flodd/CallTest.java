@@ -11,10 +11,13 @@ import static org.robolectric.Shadows.shadowOf;
 import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationManager;
+import android.content.ComponentName;
 import android.content.Intent;
-import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageInfo;
+import android.os.Bundle;
+import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
+import android.os.Messenger;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -23,6 +26,8 @@ import java.security.KeyPairGenerator;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.security.spec.ECPrivateKeySpec;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -55,31 +60,26 @@ public class CallTest {
 
     @Test
     public void aSubscriptionAsksTheServicesAndAnswersLikeABrowser() throws Exception {
-        PackageInfo services = new PackageInfo();
-        services.packageName = Push.SERVICES;
-        services.applicationInfo = new ApplicationInfo();
-        services.applicationInfo.packageName = Push.SERVICES;
-        shadowOf(activity.getPackageManager()).installPackage(services);
         shadowOf(activity.getApplication()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+        // Their service, which keeps the questions.
+        List<Message> asked = new ArrayList<>();
+        Messenger services = new Messenger(new Handler(Looper.getMainLooper(), m -> asked.add(Message.obtain(m))));
+        shadowOf(activity.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(Push.SERVICES, "Registrar"), services.getBinder());
         Heard jobs = new Heard(activity);
         jobs.send(1, "Push.on", "KEY=");
-        List<Intent> sent = shadowOf(activity.getApplication()).getBroadcastIntents();
-        Intent ask = sent.get(sent.size() - 1);
-        assertEquals("com.google.iid.TOKEN_REQUEST", ask.getAction());
-        assertEquals(Push.SERVICES, ask.getPackage());
-        assertEquals("KEY", ask.getStringExtra("sender"));
-        String subtype = ask.getStringExtra("subtype");
-        // One of another subscription changes nothing.
-        new Pushed().onReceive(activity, new Intent("com.google.android.c2dm.intent.REGISTRATION").putExtra("registration_id", "wp:other:abc"));
+        Bundle ask = asked(asked);
+        assertEquals("KEY", ask.getString("sender"));
+        String subtype = ask.getString("subtype");
         assertNull(jobs.last());
-        new Pushed().onReceive(activity, new Intent("com.google.android.c2dm.intent.REGISTRATION").putExtra("registration_id", subtype + ":abc:def"));
+        answer(asked, "registration_id", "abc:def");
         JSONObject said = new JSONObject(new String(jobs.last().body, StandardCharsets.UTF_8));
         assertEquals("https://fcm.googleapis.com/fcm/send/abc:def", said.getString("endpoint"));
         assertEquals(65, Push.bytes(said.getJSONObject("keys").getString("p256dh")).length);
         assertEquals(16, Push.bytes(said.getJSONObject("keys").getString("auth")).length);
         // The next start keeps the keys.
         jobs.send(2, "Push.on", "KEY");
-        new Pushed().onReceive(activity, new Intent("com.google.android.c2dm.intent.REGISTRATION").putExtra("registration_id", subtype + ":new"));
+        assertEquals(subtype, asked(asked).getString("subtype"));
+        answer(asked, "registration_id", "new");
         JSONObject again = new JSONObject(new String(jobs.last().body, StandardCharsets.UTF_8));
         assertEquals(said.getString("keys"), again.getString("keys"));
         assertEquals(Push.ENDPOINT + "new", again.getString("endpoint"));
@@ -95,12 +95,39 @@ public class CallTest {
         assertEquals("{\"title\":\"Seen\"}", new String(jobs.last().body, StandardCharsets.UTF_8));
         assertEquals(Jobs.PIECE, jobs.last().code);
         jobs.send(4, "Push.off", "");
-        assertEquals("1", sent().getStringExtra("delete"));
+        assertEquals("1", asked(asked).getString("delete"));
         push(subtype, again, "{\"title\":\"Late\"}");
         assertEquals(1, shadowOf(activity.getSystemService(NotificationManager.class)).getAllNotifications().size());
+
+        // Two questions at once both get their answer, and one without an answer ends.
+        jobs.send(5, "Push.on", "KEY");
+        asked(asked);
+        jobs.send(6, "Push.on", "KEY");
+        asked(asked);
+        answer(asked.subList(0, asked.size() - 1), "registration_id", "one");
+        assertEquals(Push.ENDPOINT + "one", new JSONObject(new String(jobs.last().body, StandardCharsets.UTF_8)).getString("endpoint"));
+        answer(asked, "error", "SERVICE_NOT_AVAILABLE");
+        assertEquals(Jobs.OFFLINE, jobs.last().code);
+        jobs.send(7, "Push.on", "KEY");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1));
+        assertEquals(Jobs.REFUSED, jobs.last().code);
     }
 
-    private Intent sent() { List<Intent> all = shadowOf(activity.getApplication()).getBroadcastIntents(); return all.get(all.size() - 1); }
+    /** The newest question to the services. */
+    private static Bundle asked(List<Message> all) {
+        shadowOf(Looper.getMainLooper()).idle();
+        return all.get(all.size() - 1).getData().getBundle("data");
+    }
+
+    private static void answer(List<Message> all, String name, String value) throws Exception {
+        Bundle said = new Bundle(), data = new Bundle();
+        said.putString(name, value);
+        data.putBundle("data", said);
+        Message back = Message.obtain();
+        back.setData(data);
+        all.get(all.size() - 1).replyTo.send(back);
+        shadowOf(Looper.getMainLooper()).idle();
+    }
 
     private void push(String subtype, JSONObject to, String text) throws Exception {
         byte[] body = Sender.close(Push.bytes(to.getJSONObject("keys").getString("p256dh")), Push.bytes(to.getJSONObject("keys").getString("auth")), text.getBytes(StandardCharsets.UTF_8));

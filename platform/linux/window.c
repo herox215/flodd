@@ -214,7 +214,7 @@ static void tell_around(void) {
         if (g_settings_get_enum(win.desktop, "color-scheme") == 1) dark = TRUE;
         text = (float)g_settings_get_double(win.desktop, "text-scaling-factor");
     }
-    desk_around(-1, (dark ? FL_DARK : 0) | (moves ? 0 : FL_STILL), text, language);
+    desk_around(-1, FL_MOUSE | (dark ? FL_DARK : 0) | (moves ? 0 : FL_STILL), text, language);
 }
 
 static void view_size_allocate(GtkWidget *view, int width, int height, int baseline) {

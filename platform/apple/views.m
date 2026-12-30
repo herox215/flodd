@@ -6,6 +6,9 @@
 
 enum { PAGE = 1, CONTROLS = 2, PLAYS = 4, LOOPS = 8, MUTED = 16, COVERED = 32, PICTURE = 64 };
 
+#if TARGET_OS_OSX
+
+
 @interface FloddFilm : AVPlayerView
 @property NSString *url;
 @property bool plays, loops;
@@ -20,6 +23,7 @@ enum { PAGE = 1, CONTROLS = 2, PLAYS = 4, LOOPS = 8, MUTED = 16, COVERED = 32, P
     if (self.player.rate > 0) [self.player pause]; else [self.player play];
     return YES;
 }
+- (void)controls:(bool)on { self.controlsStyle = on ? AVPlayerViewControlsStyleInline : AVPlayerViewControlsStyleNone; }
 - (void)over:(NSNotification *)news {
     if (!self.loops || news.object != self.player.currentItem) return;
     [self.player seekToTime:kCMTimeZero];
@@ -44,6 +48,86 @@ enum { PAGE = 1, CONTROLS = 2, PLAYS = 4, LOOPS = 8, MUTED = 16, COVERED = 32, P
 - (BOOL)isFlipped { return YES; }
 - (NSView *)hitTest:(NSPoint)point { NSView *hit = [super hitTest:point]; return hit == self ? nil : hit; }
 @end
+
+static FloddMoving *moving_view(void) {
+    FloddMoving *moving = [FloddMoving new];
+    moving.animates = YES;
+    moving.cell.accessibilityElement = NO; // the app names it already
+    moving.imageScaling = NSImageScaleProportionallyUpOrDown;
+    // It gives in to the frame of the app instead of asking for the size of the picture.
+    [moving setContentCompressionResistancePriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [moving setContentCompressionResistancePriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+    return moving;
+}
+
+static void set_moving(FloddMoving *moving, NSData *file) { moving.image = file ? [[NSImage alloc] initWithData:file] : nil; }
+#else
+#import <ImageIO/ImageIO.h>
+
+
+// The player of the system comes as a controller. It speaks to VoiceOver by itself.
+@interface FloddFilm : UIView
+@property AVPlayerViewController *box;
+@property NSString *url;
+@property bool plays, loops;
+@property(nonatomic) AVPlayer *player;
+@end
+
+@implementation FloddFilm
+- (AVPlayer *)player { return self.box.player; }
+- (void)setPlayer:(AVPlayer *)player {
+    self.box = [AVPlayerViewController new];
+    self.box.player = player;
+    self.box.view.frame = self.bounds;
+    self.box.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.box.view.backgroundColor = UIColor.clearColor;
+    [self addSubview:self.box.view];
+}
+// Its buttons work only as a part of the controller of the window.
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.box) return;
+    if (self.window) { [self.window.rootViewController addChildViewController:self.box]; [self.box didMoveToParentViewController:self.window.rootViewController]; }
+    else [self.box removeFromParentViewController];
+}
+- (void)controls:(bool)on { self.box.showsPlaybackControls = on; self.userInteractionEnabled = on; }
+- (void)over:(NSNotification *)news {
+    if (!self.loops || news.object != self.player.currentItem) return;
+    [self.player seekToTime:kCMTimeZero];
+    [self.player play];
+}
+@end
+
+// A picture that moves. Touches go through it to the app, which also names it.
+@interface FloddMoving : UIImageView
+@end
+
+@implementation FloddMoving
+@end
+
+// What is seen of a view: a window onto it.
+@interface FloddCut : UIView
+@property UIView *seen;
+@end
+
+@implementation FloddCut
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event { UIView *hit = [super hitTest:point withEvent:event]; return hit == self ? nil : hit; }
+@end
+
+static FloddMoving *moving_view(void) {
+    FloddMoving *moving = [FloddMoving new];
+    moving.contentMode = UIViewContentModeScaleAspectFit;
+    return moving;
+}
+
+static void set_moving(FloddMoving *moving, NSData *file) {
+    __weak FloddMoving *shown = moving;
+    if (file) CGAnimateImageDataWithBlock((__bridge CFDataRef)file, NULL, ^(size_t n, CGImageRef image, bool *stop) {
+        (void)n;
+        if (shown) shown.image = [UIImage imageWithCGImage:image]; else *stop = true;
+    });
+}
+#endif
 
 static NSMutableDictionary<NSString *, FloddCut *> *cuts;
 
@@ -118,16 +202,10 @@ static FloddCut *make(NSString *url, int flags) {
     NSURL *to = [NSURL URLWithString:url];
     if (![@[@"http", @"https"] containsObject:to.scheme.lowercaseString ?: @""]) to = nil;
     if (flags & PICTURE) {
-        FloddMoving *moving = [FloddMoving new];
-        moving.animates = YES;
-        moving.cell.accessibilityElement = NO; // the app names it already
-        moving.imageScaling = NSImageScaleProportionallyUpOrDown;
-        // It gives in to the frame of the app instead of asking for the size of the picture.
-        [moving setContentCompressionResistancePriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
-        [moving setContentCompressionResistancePriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+        FloddMoving *moving = moving_view();
         if (to) [[NSURLSession.sharedSession dataTaskWithURL:to completionHandler:^(NSData *file, NSURLResponse *head, NSError *error) {
             (void)head; (void)error;
-            dispatch_async(dispatch_get_main_queue(), ^{ moving.image = file ? [[NSImage alloc] initWithData:file] : nil; });
+            dispatch_async(dispatch_get_main_queue(), ^{ set_moving(moving, file); });
         }] resume];
         cut.seen = moving;
     } else if (flags & PAGE) {
@@ -137,7 +215,7 @@ static FloddCut *make(NSString *url, int flags) {
         [look.userContentController addUserScript:[[WKUserScript alloc] initWithSource:@"window.flodd = { postMessage: text => webkit.messageHandlers.flodd.postMessage(text) }"
             injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
 #endif
-        WKWebView *web = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:look];
+        WKWebView *web = [[WKWebView alloc] initWithFrame:CGRectZero configuration:look];
         if (to) [web loadRequest:[NSURLRequest requestWithURL:to]];
         cut.seen = web;
     } else {
@@ -168,15 +246,17 @@ void views_order(const uint8_t *body, size_t len) {
         [gone removeObject:id];
         double x = n[2].doubleValue, y = n[3].doubleValue, w = n[4].doubleValue, h = n[5].doubleValue;
         double left = n[6].doubleValue, top = n[7].doubleValue, right = n[8].doubleValue, bottom = n[9].doubleValue;
-        NSView *view = window_view();
-        double high = h - top - bottom;
-        cut.frame = NSMakeRect(x + left, view.flipped ? y + top : view.bounds.size.height - y - top - high, w - left - right, high);
-        cut.seen.frame = NSMakeRect(-left, -top, w, h);
+        cut.frame = CGRectMake(x + left, y + top, w - left - right, h - top - bottom); // the view of the app counts from its top
+        cut.seen.frame = CGRectMake(-left, -top, w, h);
         cut.seen.accessibilityLabel = part[2].length ? part[2] : nil;
+#if TARGET_OS_OSX
         cut.hidden = (flags & COVERED) != 0;
+#else
+        cut.alpha = flags & COVERED ? 0 : 1; // a film that was `hidden` comes back as a still picture, while its sound goes on
+#endif
         if (flags & (PAGE | PICTURE)) continue;
         FloddFilm *film = (FloddFilm *)cut.seen;
-        film.controlsStyle = flags & CONTROLS ? AVPlayerViewControlsStyleInline : AVPlayerViewControlsStyleNone;
+        [film controls:flags & CONTROLS];
         film.loops = flags & LOOPS;
         film.player.muted = (flags & MUTED) != 0;
         bool plays = flags & PLAYS;

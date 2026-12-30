@@ -65,8 +65,12 @@ void desk_pointer(uint32_t kind, uint32_t id, float x, float y, bool mouse);
 void desk_hover(float x, float y);
 // Space at the edges that the system draws over, such as a title bar.
 void desk_insets(float left, float top, float right, float bottom);
+// Another app comes to the front, so what a finger began here is over.
+void desk_pause(void);
+// The Back gesture of a phone, see BACK_SWIPE in packages/flodd/embed.blood. False when no screen follows it.
+bool desk_back_swipe(uint32_t step, float far);
 // The accent colour of the system as 0xRRGGBB, or -1 without one. `is` is a sum of FL_GLASS, when the desktop shines through where nothing
-// is painted, FL_DARK and FL_STILL. `text` is how much larger texts should be, and `language` looks like "de-AT" or "de_AT.UTF-8".
+// is painted, FL_MOUSE, FL_DARK and FL_STILL. `text` is how much larger texts should be, and `language` looks like "de-AT" or "de_AT.UTF-8".
 void desk_around(int32_t accent, uint32_t is, float text, const char *language);
 // A wheel or touchpad, `side` for sideways. `pad` is FL_PAD_HELD or FL_PAD_ROLLS from a system that tells what the fingers do, or 0.
 // The way takes about `ms` to arrive, 0 for at once.

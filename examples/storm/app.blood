@@ -25,7 +25,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
         ui.label("A galaxy over a sea of blocks")
         ui.space(camera(t, narrow), flodd.Style { w: .Fill, h: .Fill }) { mut g => draw(s.sky, t, mut g) }
         let edge = ui.insets
-        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: flodd.Insets { l: 16.0, t: edge.t + 16.0, r: 16.0, b: edge.b + 16.0 } }) { mut ui =>
+        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: ui.safe(flodd.Insets { l: 16.0, t: edge.t + 16.0, r: 16.0, b: 16.0 }) }) { mut ui =>
             ui.text("${s.sky.count()} solids, all moving", flodd.TextStyle { align: .Center, size: 16.0, color: INK, ..th.body() })
             ui.row(flodd.Style { gap: 8.0 }) { mut ui =>
                 for k in 0..4u64 {

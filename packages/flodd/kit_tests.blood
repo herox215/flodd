@@ -82,6 +82,17 @@ test "the texts of every look can be read, light, dark and from any colour" {
     }
 }
 
+test "cards and dialogs of every look can be told from the page, light, dark and from any colour" {
+    for dark in [false, true] {
+        for color in [Color.hex(0x0b6e4f), Color.hex(0xffd000), Color.hex(0x808080), Color.hex(0x2040ff), Color.hex(0xc01030)] {
+            let (own, plain) = (Kit.material_from(color, dark), Kit.material(dark))
+            for (a, b, like_a, like_b) in [(own.th.page, own.th.surface, plain.th.page, plain.th.surface), (own.th.page, own.high, plain.th.page, plain.high), (own.th.surface, own.grey, plain.th.surface, plain.grey)] {
+                assert contrast(a, b) >= 1.0 + (contrast(like_a, like_b) - 1.0) * 0.7
+            }
+        }
+    }
+}
+
 test "all texts of a look grow with the text of the system" {
     provide { std.sys.Host } {
         for k in [Kit.material(true), Kit.apple(true)] {
@@ -95,5 +106,21 @@ test "all texts of a look grow with the text of the system" {
             }
             assert texts > 20
         }
+    }
+}
+
+priv fn poke_view(on: bool, mut ui: Ui<Poke>) { ui.column(Style { }) { mut ui => Kit.material(false).switch(mut ui, on, .It) } }
+priv fn poked(mut on: bool, move _m: Poke, mut _w: Work<Poke>) { on = !on }
+
+test "a switch shows its new state at once for someone who wants less movement" {
+    provide { std.sys.Host } {
+        let app = App.new<bool, Poke>(false, test_fonts()?, 400.0, 300.0)
+        app.ui.around.still = true
+        let _ = app.frame(0.0, poke_view, poked)
+        app.state = true
+        app.stale = true
+        let _ = app.frame(16.0, poke_view, poked)
+        let track = app.ui.tree.nodes.filter { n => n.style.border == 2.0 }
+        assert track.len() == 1 && track[0].style.bg == Kit.material(false).lit
     }
 }

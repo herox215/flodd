@@ -11,6 +11,8 @@ import android.media.MediaDataSource;
 import android.media.MediaPlayer;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.OpenableColumns;
@@ -125,14 +127,16 @@ final class Gear {
 
     // The network
 
-    /** Runs `then` once there is a connection, on a thread of the system. Answers how to stop waiting. */
+    /** Runs `then` when the internet can be reached, on a thread of the system and maybe for several networks. Answers how to stop waiting. A VPN does not
+     * count, because it stays when nothing carries it. */
     static Runnable online(Context context, Runnable then) {
         ConnectivityManager networks = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
         ConnectivityManager.NetworkCallback wait = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(Network network) { then.run(); }
         };
-        networks.registerDefaultNetworkCallback(wait);
+        networks.registerNetworkCallback(new NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED).build(), wait);
         return () -> networks.unregisterNetworkCallback(wait);
     }
 

@@ -26,12 +26,16 @@ fn missing_for(wanted: Vec<str>, release: bool) -> Vec<str> needs { std.sys.Env,
 fn needed(platform: str, release: bool, system: System) -> Vec<Need> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let mac = system is .Mac
     if platform == "macos" && !mac { return [Need { says: "Apps for macOS can only be built on a Mac." }] }
+    if platform == "ios" && !mac { return [Need { says: "Apps for iOS can only be built on a Mac." }] }
     if platform == "linux" && mac { return [Need { says: "Apps for Linux can only be built on Linux." }] }
     let out: Vec<Need> = []
     // Blood links with it. A new Mac has a `clang` that only offers to install the real one.
     if mac && !answers("xcode-select", "-p") { out.push(Need { says: "The compiler for C is missing.", command: "xcode-select --install" }) }
     if !mac && !answers("clang", "--version") { out.push(Need { says: "clang is missing.", command: system.get("", "clang", "clang") }) }
     if (platform == "web" || release) && !has_wasm_ld()? { out.push(Need { says: "wasm-ld is missing.", command: system.get("lld", "lld", "lld") }) }
+    if platform == "ios" && !answers("env", "${xcode_env()?} xcrun --sdk ${if release { "iphoneos" } else { "iphonesimulator" }} --show-sdk-path".trim()) {
+        out.push(Need { says: "Xcode with its iOS platform is missing.", how: "Install Xcode from the App Store, open it once and let it add iOS.", link: "https://apps.apple.com/app/xcode/id497799835" })
+    }
     if platform == "android" {
         let sdk = android_home()?
         if sdk.is_empty() {
@@ -114,6 +118,14 @@ fn android_env() -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
     let java = java_bin()? ?? ""
     let path = "${var("PATH")}:$sdk/platform-tools"
     ["ANDROID_HOME=$sdk", if java.is_empty() { "PATH=$path" } else { "PATH=$java:$path" }]
+}
+
+priv const XCODE: str = "/Applications/Xcode.app/Contents/Developer"
+
+/// What Apple's programs find Xcode with, as `env` takes it, where only the command line tools are chosen, which have none of iOS.
+/// Empty when they find it alone, or when the person has said where it is. platform/ios/xcode.sh does the same for the scripts.
+fn xcode_env() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if !var("DEVELOPER_DIR").is_empty() || !std.sys.Fs.exists(XCODE)? || answers("xcrun", "--sdk iphonesimulator --show-sdk-path") { "" } else { "DEVELOPER_DIR=$XCODE" }
 }
 
 /// Looks where Blood does, see `link_wasm_ld_program` in its compiler.

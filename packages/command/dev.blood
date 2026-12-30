@@ -9,6 +9,7 @@ fn dev(o: Options) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.s
         "android" => "--android"
         "macos" | "linux" => "--window"
         "terminal" => "--terminal"
+        "ios" => fail Refused { why: "there is no hot reload for ios yet. `flodd build debug --platforms ios` makes an app for the simulator." }
         _ => fail Refused { why: "there is no platform $where. Known are ${names(platforms())}.", usage: true }
     }
     if where != "web" && o.given.contains("port") { fail Refused { why: "--port is only for the browser", usage: true } }

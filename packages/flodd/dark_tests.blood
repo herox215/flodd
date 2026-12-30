@@ -1,12 +1,13 @@
 namespace flodd.embed
 
-/// The page's shade, and a dark box at the bottom edge.
+/// The page's shade, a dark box at the bottom edge, and a light one in the middle of the top edge.
 @derive(Copy)
-struct Look { dark: bool = false, bar: bool = false }
+struct Look { dark: bool = false, bar: bool = false, knob: bool = false }
 
 priv fn shaded(s: Look, mut ui: flodd.Ui<u32>) {
     let page = flodd.Color.hex(if s.dark { 0x1a0508 } else { 0xfdf5f5 })
-    ui.column(flodd.Style { w: .Fill, h: .Fill, main: .End, bg: page }) { mut ui =>
+    ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, bg: page }) { mut ui =>
+        ui.box(flodd.Style { w: .Px(60.0), h: .Px(20.0), bg: if s.knob { flodd.Color.hex(0xffffff) } else { flodd.CLEAR } })
         ui.column(flodd.Style { w: .Fill, h: .Px(20.0), bg: if s.bar { flodd.Color { } } else { flodd.CLEAR } }) { _ => }
     }
 }
@@ -30,5 +31,6 @@ test "a host hears which edges of the window are dark" {
         assert dark(Look { })? == 0
         assert dark(Look { bar: true })? == DARK_BOTTOM
         assert dark(Look { dark: true })? == DARK_TOP | DARK_BOTTOM
+        assert dark(Look { dark: true, knob: true })? == DARK_TOP | DARK_BOTTOM
     }
 }

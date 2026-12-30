@@ -38,9 +38,11 @@ pub fn Ui.fab<Msg>(mut ui: Ui<Msg>, icon: Icon, label: str, th: Theme, move msg:
 }
 
 /// Places `body` in the lower right corner of a stack, or the left one in a layout from right to left, above what the stack has so far.
+/// `gap` is around it. It keeps clear of the camera at the side of a phone, but not of the bar at the bottom.
 @inline
 pub fn Ui.corner<Msg>(mut ui: Ui<Msg>, gap: f32, body: (mut Ui<Msg>) -> ()) {
-    ui.stack(Style { w: .Fill, h: .Fill, main: .End, cross: .End, pad: Insets.all(gap) }) { mut ui => body(mut ui) }
+    let pad = Insets { r: gap + ui.insets.r, ..Insets.all(gap) }
+    ui.stack(Style { w: .Fill, h: .Fill, main: .End, cross: .End, pad }) { mut ui => body(mut ui) }
 }
 
 /// The ring of a radio button on its own, for a row that is tapped as a whole.

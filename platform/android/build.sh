@@ -87,6 +87,8 @@ if [ -n "${DEV:-}" ] || grep -qF 'swipe_back(' examples/"$name"/*.blood; then
   uses="$uses swipe"
   sed -i.bak 's/<application /&android:enableOnBackInvokedCallback="true" /' "$manifest"
 fi
+# A slider at the side of the screen keeps the finger from the Back gesture, see Reader.java.
+if [ -n "${DEV:-}" ] || grep -qE 'slider\(' examples/"$name"/*.blood $(ls packages/*/*.blood | grep -v ^packages/flodd/); then uses="$uses edges"; fi
 LINKS=$(sh tools/flodd about "$name" links); if [ -n "$LINKS" ]; then uses="$uses link"; fi
 own_code=; CODE=; jars=; res=(); classes=(); shrink=()
 # A development build would load the library of the store for every app.

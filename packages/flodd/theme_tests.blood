@@ -173,3 +173,30 @@ test "every control holds its text at any size of the theme" {
         }
     }
 }
+
+@derive(Copy)
+priv struct Choice { th: Theme, ground: Color }
+
+priv fn choice(c: Choice, mut ui: Ui<Tap>) {
+    ui.row(Style { w: .Fill, h: .Fill, bg: c.ground }) { mut ui =>
+        ui.segment("on", true, c.th, .It)
+        ui.segment("off", false, c.th, .It)
+    }
+}
+
+test "the segment that is on stands out from cards, pages and a strip below it, with any theme" {
+    provide { std.sys.Host } {
+        let themes = [Theme.light(), Theme.dark()].to_vec()
+        for color in [0xc31432u32, 0x0b6e4f, 0x2f5bd0, 0xd98400, 0xffe14d, 0x4a5560] {
+            for dark in [false, true] { themes.push(Theme.from(Color.hex(color), dark)) }
+        }
+        for th in themes { for ground in [th.surface, th.page, th.line] {
+            let app = App.new<Choice, Tap>(Choice { th, ground }, test_fonts()?, 400.0, 60.0)
+            let _ = app.frame(0.0, choice, { mut _s, move _m, mut _w => })
+            let parts: u64 = 0
+            for c in app.list.cmds { if c is .Fill { rect, color, .. } && rect.w < 300.0 { parts += 1; assert contrast(color, ground) >= 3.0 } }
+            // Only the one that is on has a ground of its own, and its name can be read there.
+            assert parts == 1 && contrast(th.on_accent, th.accent) >= 4.5
+        } }
+    }
+}

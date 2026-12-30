@@ -37,7 +37,7 @@ fn Lists.on(mut l: Lists, m: ListMsg, mut w: flodd.Work<Msg>) {
 fn lists(l: Lists, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     full("Lists to work with", th, mut ui) { mut ui =>
         ui.refresh(l.fresh, th, .Lists(.Refresh)) { mut ui =>
-            ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 14.0, pad: flodd.Insets { l: 16.0, t: 8.0, r: 16.0, b: 24.0 + ui.insets.b } }) { mut ui =>
+            ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 14.0, pad: ui.safe(flodd.Insets { l: 16.0, t: 8.0, r: 16.0, b: 24.0 }) }) { mut ui =>
                 ui.meaning(flodd.Meaning { role: .Status })
                 ui.text(if l.times == 0 { "Pull the page down to load again." } else { "Loaded again: ${l.times}" }, th.note())
                 part("Swipe a row to the left", "", th, mut ui) { mut ui =>

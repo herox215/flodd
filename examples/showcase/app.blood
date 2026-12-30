@@ -194,16 +194,19 @@ fn full(title: str, th: flodd.Theme, mut ui: flodd.Ui<Msg>, body: (mut flodd.Ui<
     }
 }
 
+/// The space around something between the bar at the top and the page, clear of the camera of a phone that lies on its side.
+fn beside(x: f32, y: f32, ui: flodd.Ui<Msg>) -> flodd.Insets { flodd.Insets { l: x + ui.insets.l, t: y, r: x + ui.insets.r, b: y } }
+
 /// A page of cards whose upper edge always shows what came of the last order.
 fn answers(title: str, said: str, th: flodd.Theme, mut ui: flodd.Ui<Msg>, body: (mut flodd.Ui<Msg>) -> ()) {
     full(title, th, mut ui) { mut ui =>
-        ui.stack(flodd.Style { w: .Fill, pad: flodd.Insets { l: 16.0, r: 16.0, b: 8.0 } }) { mut ui =>
+        ui.stack(flodd.Style { w: .Fill, pad: flodd.Insets { t: 0.0, ..beside(16.0, 8.0, ui) } }) { mut ui =>
             ui.raised(2.0, flodd.Style { w: .Fill, bg: th.surface, radius: th.panel_radius, pad: flodd.Insets.xy(16.0, 12.0) }) { mut ui =>
                 ui.meaning(flodd.Meaning { role: .Status })
                 ui.text(said, flodd.TextStyle { bold: true, ..th.body() })
             }
         }
-        ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: flodd.Insets { l: 16.0, t: 8.0, r: 16.0, b: 24.0 + ui.insets.b } }) { mut ui => body(mut ui) }
+        ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: ui.safe(flodd.Insets { l: 16.0, t: 8.0, r: 16.0, b: 24.0 }) }) { mut ui => body(mut ui) }
     }
 }
 

@@ -103,7 +103,8 @@ pub fn Ui.map<Msg>(
     let place = open(mut ui, .Layer, style)
     let shown = ui.map_ground(m, tiles)
     body(mut ui)
-    let corner = open(mut ui, .Stack, Style { w: .Fill, h: .Fill, main: .End, cross: .End, pad: Insets.all(10.0) })
+    let clear = ui.map_sides(shown.size.w)
+    let corner = open(mut ui, .Stack, Style { w: .Fill, h: .Fill, main: .End, cross: .End, pad: Insets { r: 10.0 + clear.r, ..Insets.all(10.0) } })
     let pair = open(mut ui, .Column, Style { bg: th.surface, radius: th.round(th.touch), border: th.border, border_color: th.line })
     for k in 0..3u32 {
         let next = if k == 0 { shown.next } else { m.step(if k == 1 { 1.0 } else { -1.0 }) }
@@ -113,7 +114,7 @@ pub fn Ui.map<Msg>(
     }
     close(mut ui, pair)
     close(mut ui, corner)
-    ui.map_credit(tiles.credit, th)
+    ui.map_credit(tiles.credit, clear.l, th)
     close(mut ui, place)
 }
 
@@ -254,9 +255,12 @@ fn Ui.map_button<Msg>(mut ui: Ui<Msg>, closer: bool, tiles: MapTiles, th: Theme,
     ui.icon_button(if closer { flodd.icons.ADD } else { FURTHER }, th.text, move msg, th.touch)
 }
 
-fn Ui.map_credit<Msg>(mut ui: Ui<Msg>, credit: str, th: Theme) {
+/// A map as wide as the window reaches below the camera of a phone that lies on its side. What stands on it does not.
+fn Ui.map_sides<Msg>(ui: Ui<Msg>, wide: f32) -> Insets { if wide < ui.window.w { Insets { } } else { Insets { l: ui.insets.l, r: ui.insets.r } } }
+
+fn Ui.map_credit<Msg>(mut ui: Ui<Msg>, credit: str, left: f32, th: Theme) {
     if credit.is_empty() { return }
-    let corner = open(mut ui, .Stack, Style { w: .Fill, h: .Fill, cross: .End })
+    let corner = open(mut ui, .Stack, Style { w: .Fill, h: .Fill, cross: .End, pad: Insets { l: left } })
     ui.text_box(credit, TextStyle { size: th.text_size * 0.7, color: th.text }, Style { bg: th.surface.dim(0.8), pad: Insets.xy(6.0, 2.0) })
     close(mut ui, corner)
 }

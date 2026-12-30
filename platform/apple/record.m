@@ -10,10 +10,13 @@
 
 static NSMutableDictionary<NSNumber *, FloddTake *> *takes; // also while the system asks
 
+static void rest(void);
+
 static void end(FloddTake *take, uint32_t code) {
     if (takes[@(take.order)] != take) return;
     [takes removeObjectForKey:@(take.order)];
     NSURL *file = take.recorder.url;
+    if (file) rest();
     NSData *sound = code == DONE ? [NSData dataWithContentsOfURL:file] : nil;
     if (file) [NSFileManager.defaultManager removeItemAtURL:file error:NULL];
     static const char head[] = "Type: audio/mp4";
@@ -22,6 +25,17 @@ static void end(FloddTake *take, uint32_t code) {
     else desk_answer(take.order, code, NULL, 0, NULL, 0);
 }
 
+#if TARGET_OS_IPHONE
+static void rest(void) {
+    if (takes.count) return;
+    AVAudioSession *session = AVAudioSession.sharedInstance;
+    [session setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:NULL];
+    [session setCategory:AVAudioSessionCategorySoloAmbient error:NULL];
+}
+#else
+static void rest(void) { }
+#endif
+
 @implementation FloddTake
 
 // After `stop`, and when the time is over.
@@ -29,6 +43,12 @@ static void end(FloddTake *take, uint32_t code) {
 - (void)audioRecorderEncodeErrorDidOccur:(AVAudioRecorder *)recorder error:(NSError *)error { (void)recorder; (void)error; end(self, REFUSED); }
 
 - (void)begin:(uint32_t)longest {
+#if TARGET_OS_IPHONE
+    // Until then a phone only plays, and what plays in another app goes on afterwards.
+    AVAudioSession *session = AVAudioSession.sharedInstance;
+    [session setCategory:AVAudioSessionCategoryPlayAndRecord withOptions:AVAudioSessionCategoryOptionDefaultToSpeaker error:NULL];
+    [session setActive:YES error:NULL];
+#endif
     NSURL *file = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".m4a"]];
     NSDictionary *how = @{AVFormatIDKey : @(kAudioFormatMPEG4AAC), AVSampleRateKey : @44100, AVNumberOfChannelsKey : @1, AVEncoderBitRateKey : @96000};
     self.recorder = [[AVAudioRecorder alloc] initWithURL:file settings:how error:NULL];
@@ -64,6 +84,7 @@ bool record_hang_up(uint32_t id) {
     if (!take) return false;
     [takes removeObjectForKey:@(id)];
     [take.recorder stop];
+    if (take.recorder) rest();
     if (take.recorder) [NSFileManager.defaultManager removeItemAtURL:take.recorder.url error:NULL];
     return true;
 }

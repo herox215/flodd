@@ -40,6 +40,7 @@ public class ReaderTest {
 
     private final List<AccessibilityEvent> events = new ArrayList<>();
     private AccessibilityManager manager;
+    private View view;
     private Reader reader;
     private long app;
     private double now;
@@ -66,7 +67,7 @@ public class ReaderTest {
             @Override public boolean requestSendAccessibilityEvent(View child, AccessibilityEvent event) { return events.add(event); }
         };
         // Without a real window no view counts as shown.
-        View view = new View(context) { @Override public boolean isShown() { return true; } };
+        view = new View(context) { @Override public boolean isShown() { return true; } };
         window.addView(view);
         window.layout(0, 0, 800, 1600);
         view.layout(0, 0, 800, 1600);
@@ -366,6 +367,20 @@ public class ReaderTest {
         events.clear();
         act(find("Dark mode"), CLICK);
         assertEquals(0, events.size());
+    }
+
+    @Test
+    public void aSliderKeepsTheBackGestureAwayAlsoWithoutAService() {
+        Rect slider = new Rect();
+        info("Text size").getBoundsInScreen(slider);
+        shadowOf(manager).setEnabled(false);
+        frame();
+        assertTrue(view.getSystemGestureExclusionRects().contains(slider));
+        // Only sliders do.
+        for (Rect kept : view.getSystemGestureExclusionRects()) assertTrue(kept.height() <= 80 * SCALE);
+        Rect button = new Rect();
+        info("Add").getBoundsInScreen(button);
+        assertFalse(view.getSystemGestureExclusionRects().contains(button));
     }
 
     private static native long open(float w, float h, float scale, byte[] fonts);

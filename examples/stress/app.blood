@@ -62,7 +62,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
     let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
     ui.column(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
         head(s, th, mut ui)
-        ui.feed(CARDS, flodd.Feed { guess: 320.0, gap: 16.0 }, flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { l: 16.0, t: 16.0, r: 16.0, b: ui.insets.b + 16.0 } }) { mut ui, n => card(s, n, th, mut ui) }
+        ui.feed(CARDS, flodd.Feed { guess: 320.0, gap: 16.0 }, flodd.Style { w: .Fill, h: .Fill, pad: ui.safe(flodd.Insets { l: 16.0, t: 16.0, r: 16.0, b: 16.0 }) }) { mut ui, n => card(s, n, th, mut ui) }
     }
 }
 

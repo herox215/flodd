@@ -3,8 +3,8 @@
 Flodd is a UI framework in [Blood](https://github.com/anomalyco/blood), a young language that you probably do not know. This file is enough
 to write an app; [docs/guide.md](docs/guide.md) has the details, by heading. Everything is in English: code, names, comments and texts.
 
-- `packages/flodd` is the framework, `examples/*` are apps, `platform/*` the hosts for web, Android, Linux, macOS and terminals.
-- Blood 0.0.27 lies in `~/.blood/bin`. If it is missing, `tools/install/install.sh` of https://github.com/anomalyco/blood installs it.
+- `packages/flodd` is the framework, `examples/*` are apps, `platform/*` the hosts for web, Android, iOS, Linux, macOS and terminals.
+- Blood 0.0.28 lies in `~/.blood/bin`. If it is missing, `tools/install/install.sh` of https://github.com/anomalyco/blood installs it.
 
 ## The loop
 
@@ -40,6 +40,7 @@ mkdir shop && cd shop
 flodd create --name Shop --description 'What to buy' --platforms android,web    # makes it in the current folder and asks nothing
 flodd dev                                                                       # hot reload in the browser; it runs until it is stopped
 flodd build debug                                                               # into build/debug; `release` for the small version
+flodd build debug --platforms ios                                               # for the simulator, on a Mac with Xcode; the guide, "iPhone and iPad"
 ```
 
 Change `app.blood`. All files of a folder share one namespace, so nothing is imported.
@@ -128,7 +129,8 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - `ui.page(title, back, th)` is a whole screen: it scrolls, keeps clear of the system bars and stays readable in a wide window. Texts are `th.title()`, `th.heading()`, `th.body()`
   and `th.note()`, and `flodd.TextStyle { align: .Center, ..th.note() }` changes one of them.
 - The dotted pattern at the lower edge of buttons and switches is the look of the default theme, not a flaw of the picture. `flodd.Theme { grain: flodd.CLEAR, ..th }` is plain.
-- A screen of another shape: `ui.insets` is the space of the system bars and the open keyboard. A page without a bar at its top keeps `insets.t` in a box around its `ui.scroll`; `insets.b` goes into the scroll, unless a `ui.nav_bar` below has it.
+- A screen of another shape: `ui.insets` is the space of the system bars and the open keyboard. A page without a bar at its top keeps `insets.t` in a box around its `ui.scroll`. The scroll takes
+  `pad: ui.safe(flodd.Insets { l: 16.0, t: 8.0, r: 16.0, b: 24.0 })`, which adds the bar at the bottom and the camera at the side of a phone that lies on its side; above a `ui.nav_bar` leave out the bottom.
 - `ui.show(s.turn)` right after a widget scrolls the page to it whenever that number changes, such as for a button that leads to a section. `ui.focus(s.turn)` right after a field puts the cursor there, also in a dialog that just opened.
 - A part that looks different where it is narrow asks for its own room, not for the window's: `ui.room(flodd.Style { grow: 1.0 }) { mut ui, w, _h => if w >= 480.0 { .. } else { .. } }`.
 - What does not fit side by side goes into `ui.wrap`. A page that can grow lies in `ui.scroll`. Hundreds of rows need `ui.list`, or `ui.feed` when they differ in height (chat, comments, posts): `ui.feed(s.posts.len(), flodd.Feed { }, style) { mut ui, i => .. }`.

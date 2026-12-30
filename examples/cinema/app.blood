@@ -25,7 +25,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
     let safe = ui.insets
     let body = flodd.TextStyle { size: th.text_size, color: th.muted }
     ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
-        ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 16.0, pad: flodd.Insets { l: 20.0, t: safe.t + 20.0, r: 20.0, b: safe.b + 20.0 } }) { mut ui =>
+        ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 16.0, pad: ui.safe(flodd.Insets { l: 20.0, t: safe.t + 20.0, r: 20.0, b: 20.0 }) }) { mut ui =>
             ui.heading("Cinema", flodd.TextStyle { size: 28.0, color: th.text, bold: true })
             ui.ratio(16.0 / 9.0, flodd.Style { w: .Fill }) { mut ui =>
                 ui.label("Trailer")

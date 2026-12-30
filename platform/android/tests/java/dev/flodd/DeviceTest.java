@@ -215,5 +215,11 @@ public class DeviceTest {
         assertEquals(List.of("a", "b", "c"), done);
         Allow.ask(activity, () -> done.add("d"), "three");
         assertEquals(4, done.size());
+        // With one of two, such as the rough place without the exact one, it asks for the rest.
+        Allow.ask(activity, () -> done.add("e"), "two", "three");
+        assertEquals(4, done.size());
+        assertArrayEquals(new String[] {"two", "three"}, shadowOf(activity).getLastRequestedPermission().requestedPermissions);
+        Allow.answered(activity); // refused
+        assertEquals(5, done.size());
     }
 }

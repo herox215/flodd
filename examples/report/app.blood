@@ -54,7 +54,7 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
     let th = flodd.Theme.from(flodd.Color.hex(0x2f5bd0), ui.is_dark()).with_text(ui.text_scale())
-    ui.column(flodd.Style { w: .Fill, h: .Fill, bg: th.page, pad: flodd.Insets { t: ui.insets.t, b: ui.insets.b } }) { mut ui =>
+    ui.column(flodd.Style { w: .Fill, h: .Fill, bg: th.page, pad: ui.safe(flodd.Insets { t: ui.insets.t }) }) { mut ui =>
         ui.stack(flodd.Style { w: .Fill, pad: flodd.Insets.xy(20.0, 10.0) }) { mut ui => ui.steps(STEPS, s.step, th) { i => Msg.Step(i) } }
         ui.scroll(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets.xy(20.0, 10.0), gap: 20.0 }) { mut ui =>
             ui.cross_fade(s.step, flodd.Style { w: .Fill }) { mut ui =>

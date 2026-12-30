@@ -81,7 +81,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
     let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
     let safe = ui.insets
     let quiet = flodd.TextStyle { size: th.text_size, color: th.muted }
-    ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: flodd.Insets { l: 24.0, t: safe.t + 24.0, r: 24.0, b: safe.b + 24.0 }, bg: th.page }) { mut ui =>
+    ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: ui.safe(flodd.Insets { l: 24.0, t: safe.t + 24.0, r: 24.0, b: 24.0 }), bg: th.page }) { mut ui =>
         ui.meaning(flodd.Meaning { role: .Status })
         ui.text(s.said, flodd.TextStyle { size: 24.0, color: th.text })
         ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>

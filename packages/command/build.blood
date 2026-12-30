@@ -57,10 +57,12 @@ fn build(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pro
             std.sys.Fs.remove_tree(result)?
             std.sys.Fs.rename(std.path.join(work, one.from.replace("APP", p.name)), result)?
             let path = std.path.relative(dir, result)
-            open.push("${one.name}: ${one.open.replace("PATH", path).replace("APP", p.name)}")
+            let how = if release && !one.open_release.is_empty() { one.open_release.clone() } else { one.open.clone() }
+            if one.name == "ios" { how = with_xcode(how, xcode_env()?) }
+            open.push("${one.name}: ${how.replace("PATH", path).replace("APP", p.name)}")
             let said: Vec<str> = []
             for line in read_text(std.path.join(to, "${one.name}.log"))?.lines() {
-                if line.starts_with(command.tools.PICTURE) && !said.contains(line) { said.push(line.clone()); tide.say("  $line")? }
+                if for_person(line, release) && !said.contains(line) { said.push(line.clone()); tide.say("  $line")? }
             }
             tide.say("${one.name}: $path, ${size_of(result)? / 1000} KB, ${(std.perf.now_ns() - start) / 1000000000} s")?
         }
@@ -68,6 +70,12 @@ fn build(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pro
     if !open.is_empty() { say("To see it:\n  ${std.text.join(open, "\n  ")}")? }
     if !failed.is_empty() { fail Refused { why: "not built: ${std.text.join(failed, ", ")}" } }
 }
+
+/// What a person wants to know of all that a script says: pictures that became smaller, and how a released app starts faster, see platform/gpu/library.sh.
+fn for_person(line: str, release: bool) -> bool { line.starts_with(command.tools.PICTURE) || release && line.starts_with("Shaders: ") }
+
+/// A command for the person that calls Apple's programs, which may have to be told where Xcode is.
+fn with_xcode(how: str, set: str) -> str { if set.is_empty() { how.clone() } else { how.replace("xcrun ", "$set xcrun ") } }
 
 /// Runs a command and keeps what it says for a file, if there is one, and for when it fails.
 fn quiet(command: std.sys.Command, p: Project, log: str) needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {

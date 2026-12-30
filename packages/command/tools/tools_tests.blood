@@ -9,6 +9,14 @@ test "links become filters of Android" {
     for wrong in ["greenhouse", "http://example.org/", "https://example.org/app", "a\" b://"] { assert !is_link(wrong) }
 }
 
+test "a launch screen has the colours of the app, or those of Flodd's own theme" {
+    assert launch_colors([]) == .Some("fbf6f5 1b0a0d")
+    assert launch_colors(["#0B6E4F"]) == .Some("0B6E4F 0B6E4F")
+    assert launch_colors(["#ffffff", "#000000"]) == .Some("ffffff 000000")
+    for wrong in ["fbf6f5", "#fff", "#fbf6fg", "red"] { assert launch_colors([wrong.clone()]) == .None }
+    assert launch_colors(["#ffffff", "#000000", "#0b6e4f"]) == .None
+}
+
 test "blocks that begin a statement know their line, and others stay" {
     let blocks: Set<str> = Set.new()
     find_blocks("pub fn Ui.text<Msg>(mut ui: Ui<Msg>) {\npub fn Ui.row<Msg>(mut ui: Ui<Msg>) {\npub fn Ui.window<Msg>(ui: Ui<Msg>) {\n", mut blocks)

@@ -39,7 +39,7 @@ fn rows(r: Rows, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     full("Very long lists", th, mut ui) { mut ui =>
         ui.row(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
             if wide { ui.nav_rail(stops, r.page, th) { i => Msg.Rows(.Page(i)) } }
-            ui.column(flodd.Style { grow: 1.0, h: .Fill }) { mut ui =>
+            ui.column(flodd.Style { grow: 1.0, h: .Fill, pad: flodd.Insets { r: ui.insets.r } }) { mut ui =>
                 ui.key(r.page)
                 ui.column(flodd.Style { w: .Fill, h: .Fill }) { mut ui => match r.page { 0 => many(th, mut ui), 1 => people(th, mut ui), _ => chat(r, th, mut ui) } }
             }

@@ -59,14 +59,14 @@ pub fn Kit.material_from(color: Color, dark: bool) -> Kit {
     let c = as_seen(color)
     let t = Theme.from(color, dark)
     // The words on a dialog have the colour of the accent too, and it is darker than the page.
-    let high = c.turned(dark, 0.93, 0.016)
+    let high = c.turned(dark, 0.93, 0.285, 0.016)
     let accent = t.accent.read_on(high, dark)
     Kit {
-        apple: false, th: kit_theme(c.turned(dark, 0.985, 0.008), c.turned(dark, 0.95, 0.014), t.text, t.muted, c.turned(dark, 0.83, 0.02), accent, t.on_accent, 48.0, 16.0, 16.0)
+        apple: false, th: kit_theme(c.turned(dark, 0.985, 0.19, 0.008), c.turned(dark, 0.95, 0.245, 0.014), t.text, t.muted, c.turned(dark, 0.83, 0.4, 0.02), accent, t.on_accent, 48.0, 16.0, 16.0)
         filled: accent, on_filled: t.on_accent, lit: accent
         main: if dark { c.tone(0.4, 0.11) } else { c.tone(0.91, 0.055) }, on_main: if dark { c.tone(0.92, 0.05) } else { c.tone(0.38, 0.11) }
         tonal: if dark { c.tone(0.4, 0.035) } else { c.tone(0.915, 0.03) }, on_tonal: if dark { c.tone(0.92, 0.03) } else { c.tone(0.4, 0.035) }
-        high, grey: c.turned(dark, 0.91, 0.018), edge: c.tone(if dark { 0.65 } else { 0.57 }, 0.02)
+        high, grey: c.turned(dark, 0.91, 0.33, 0.018), edge: c.tone(if dark { 0.65 } else { 0.57 }, 0.02)
     }
 }
 
@@ -103,8 +103,8 @@ priv fn apple_kit(accent: Color, filled: Color, dark: bool) -> Kit {
     }
 }
 
-/// [[Tint.tone]], as far from black in a dark scheme as from white in a light one.
-priv fn Tint.turned(c: Tint, dark: bool, light: f32, strong: f32) -> Color { c.tone(if dark { 1.0 - light } else { light }, strong) }
+/// [[Tint.tone]] with the light of the day or of the night. Both are those of [[Kit.material]], since eyes tell dark tones apart less well than light ones.
+priv fn Tint.turned(c: Tint, dark: bool, day: f32, night: f32, strong: f32) -> Color { c.tone(if dark { night } else { day }, strong) }
 
 priv fn by_day(dark: bool, light: u32, night: u32) -> Color { Color.hex(if dark { night } else { light }) }
 

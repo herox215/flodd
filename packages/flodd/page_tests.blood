@@ -33,3 +33,27 @@ test "a page keeps clear of the system bars and stays readable in a wide window"
         assert page_spot(narrow, "Words").x == 20.0 && page_spot(narrow, "Words").y >= 64.0
     }
 }
+
+priv fn sides_view(_s: PageState, mut ui: Ui<PageMsg>) {
+    let th = Theme.light()
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.scroll(Style { w: .Fill, h: .Fill, pad: ui.safe(Insets { l: 16.0, t: 8.0, r: 16.0, b: 24.0 }) }) { mut ui =>
+            ui.text("Words", th.body())
+            ui.text_box("Wide", th.body(), Style { w: .Fill })
+        }
+        ui.corner(16.0) { mut ui => ui.text("Corner", th.body()) }
+    }
+}
+
+test "beside the camera of a phone on its side stand neither texts nor a button in the corner" {
+    provide { std.sys.Host } {
+        let app = App.new<PageState, PageMsg>(PageState { bar: false }, test_fonts()?, 800.0, 400.0)
+        app.ui.insets = Insets { l: 62.0, r: 50.0, b: 20.0 }
+        let _ = app.frame(0.0, sides_view, page_on)
+        let wide = page_spot(app, "Wide")
+        let corner = page_spot(app, "Corner")
+        assert page_spot(app, "Words").x == 78.0 && page_spot(app, "Words").y == 8.0
+        assert wide.x == 78.0 && wide.x + wide.w == 800.0 - 66.0
+        assert corner.x + corner.w == 800.0 - 66.0 && corner.y + corner.h == 384.0
+    }
+}

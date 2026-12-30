@@ -53,8 +53,8 @@ fn Report.on(mut s: Report, m: ReportMsg) {
 
 fn report(s: Report, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     full("Markdown and charts", th, mut ui) { mut ui =>
-        ui.stack(flodd.Style { w: .Fill, pad: flodd.Insets.xy(20.0, 10.0) }) { mut ui => ui.steps(STEPS, s.step, th) { i => Msg.Report(.Step(i)) } }
-        ui.scroll(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { l: 20.0, t: 10.0, r: 20.0, b: 20.0 + ui.insets.b }, gap: 20.0 }) { mut ui =>
+        ui.stack(flodd.Style { w: .Fill, pad: beside(20.0, 10.0, ui) }) { mut ui => ui.steps(STEPS, s.step, th) { i => Msg.Report(.Step(i)) } }
+        ui.scroll(flodd.Style { w: .Fill, h: .Fill, pad: ui.safe(flodd.Insets { l: 20.0, t: 10.0, r: 20.0, b: 20.0 }), gap: 20.0 }) { mut ui =>
             ui.cross_fade(s.step, flodd.Style { w: .Fill }) { mut ui =>
                 ui.column(flodd.Style { w: .Fill, gap: 20.0 }) { mut ui =>
                     match s.step {

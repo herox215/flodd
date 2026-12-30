@@ -338,6 +338,8 @@ priv fn animate_on<Msg>(mut ui: Ui<Msg>, n: u32, k: u64, first: f32, target: f32
             a.target = target
             a.start = start
             a.ms = ms
+            // Without a movement no other frame follows that would show it.
+            if ms <= 0.0 { value = target }
         }
         moving = (a.start == NEXT_FRAME || now < a.start + a.ms) && a.from != a.target
     }

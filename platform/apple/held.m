@@ -1,7 +1,15 @@
-// Gamepads of a Mac, for packages/flodd/held.blood.
+// Gamepads of a Mac, iPhone or iPad, for packages/flodd/held.blood.
 #import <GameController/GameController.h>
-#import <Cocoa/Cocoa.h>
 #include "desk.h"
+#import "window.h"
+
+#if TARGET_OS_OSX
+#define LEFT NSApplicationDidResignActiveNotification
+#define RETURNED_TO NSApplicationDidBecomeActiveNotification
+#else
+#define LEFT UIApplicationWillResignActiveNotification
+#define RETURNED_TO UIApplicationDidBecomeActiveNotification
+#endif
 
 static NSArray *watches;
 static NSMutableArray<GCController *> *known; // its place is the number of a gamepad
@@ -46,8 +54,8 @@ void face_controls(bool on) {
     for (NSNotificationName name in @[GCControllerDidConnectNotification, GCControllerDidDisconnectNotification])
         [all addObject:[NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *news) { (void)news; find(); }]];
     // Without the keys of the person no news come, so what was held then would stay.
-    [all addObject:[NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *news) { (void)news; desk_pads(""); }]];
-    [all addObject:[NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *news) { (void)news; tell(); }]];
+    [all addObject:[NSNotificationCenter.defaultCenter addObserverForName:LEFT object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *news) { (void)news; desk_pads(""); }]];
+    [all addObject:[NSNotificationCenter.defaultCenter addObserverForName:RETURNED_TO object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *news) { (void)news; tell(); }]];
     watches = all;
     dispatch_async(dispatch_get_main_queue(), ^{ if (watches) find(); });
 }

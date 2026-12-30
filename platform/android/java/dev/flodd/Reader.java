@@ -1,8 +1,10 @@
 package dev.flodd;
 
+import android.annotation.TargetApi;
 import android.content.ClipboardManager;
 import android.graphics.Rect;
 import android.icu.text.BreakIterator;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.SparseArray;
 import android.view.MotionEvent;
@@ -28,7 +30,7 @@ import java.util.function.Consumer;
 
 /**
  * Tells TalkBack and other accessibility services what the app shows, from the core's semantics list. Without such a
- * service it does nothing. All methods belong to the main thread.
+ * service it only keeps Android's Back gesture away from sliders. All methods belong to the main thread.
  */
 final class Reader extends AccessibilityNodeProvider {
     // Numbers of packages/flodd/embed.blood and reader.blood.
@@ -40,8 +42,12 @@ final class Reader extends AccessibilityNodeProvider {
             PROGRESS = 10, FIELD = 11, IMAGE = 12, GROUP = 13, REGION = 14, LIST = 15, ROW = 16, DIALOG = 17, LINK = 18;
     /** While the picture moves, services hear of it at most this often, in milliseconds. */
     private static final long PAUSE = 100;
+    /** The same while no service listens and only the edges are kept. */
+    private static final long LONG_PAUSE = 500;
     /** The value of a field for a password, whose text the core keeps to itself. */
     private static final int PASSWORD = 5, NEW_PASSWORD = 8;
+    /** The height of the largest slider that keeps the finger from Android's Back gesture, in logical pixels. */
+    private static final float LOW = 80;
     /** What one step on a slider changes. */
     private static final float STEP = 0.05f;
     private static final int NOBODY = Integer.MIN_VALUE;
@@ -102,6 +108,7 @@ final class Reader extends AccessibilityNodeProvider {
     };
     private int next = 1, reading = NOBODY, hovered = NOBODY;
     private Rect marked = new Rect();
+    private List<Rect> edges = List.of();
     /** What the services know of the selection, and how far they have read in a text without a caret. */
     private int selected = NOBODY, anchor, caret, spotIn = NOBODY, spot;
     private boolean dirty = true, waiting, closed;
@@ -132,8 +139,8 @@ final class Reader extends AccessibilityNodeProvider {
     /** Call it with the answer of every frame. */
     void frame(int bits) {
         if ((bits & (CHANGED | REWORDED)) != 0) dirty = true;
-        if (!dirty || waiting || closed || !manager.isEnabled()) return;
-        long wait = last + PAUSE - android.os.SystemClock.uptimeMillis();
+        if (!dirty || waiting || closed || !(Has.EDGES || manager.isEnabled())) return;
+        long wait = last + (manager.isEnabled() ? PAUSE : LONG_PAUSE) - android.os.SystemClock.uptimeMillis();
         if (wait <= 0) refresh();
         else { waiting = true; view.postDelayed(later, wait); }
     }
@@ -226,11 +233,29 @@ final class Reader extends AccessibilityNodeProvider {
 
     /** Reads the list again and tells the services what became different. */
     private void refresh() {
-        if (closed || !manager.isEnabled()) return;
+        boolean heard = manager.isEnabled();
+        if (closed || !(Has.EDGES || heard)) return;
         last = android.os.SystemClock.uptimeMillis();
         Map<Long, Entry> before = byId;
-        if (read()) compare(before);
+        boolean changed = read();
+        if (Has.EDGES && Build.VERSION.SDK_INT >= 29) keepEdges();
+        if (!heard) return;
+        if (changed) compare(before);
         selection();
+    }
+
+    /**
+     * A finger on a slider at the side of the screen moves the slider and does not go back. Only low ones count, because Android leaves an app little of its
+     * edges, and Back shall work beside a large area to draw on.
+     */
+    @TargetApi(29)
+    private void keepEdges() {
+        List<Rect> kept = new ArrayList<>();
+        for (Entry e : entries) if (e.role == SLIDER && !e.is(AWAY) && e.height <= LOW) {
+            Rect box = seen(e);
+            if (!box.isEmpty()) kept.add(box);
+        }
+        if (!kept.equals(edges)) view.setSystemGestureExclusionRects(edges = kept);
     }
 
     private void compare(Map<Long, Entry> before) {

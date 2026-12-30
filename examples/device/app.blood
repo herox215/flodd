@@ -48,7 +48,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
     let th = flodd.Theme.light()
     let safe = ui.insets
     ui.column(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { t: safe.t }, bg: th.page }) { mut ui =>
-        ui.scroll(flodd.Style { w: .Fill, grow: 1.0, gap: 12.0, pad: flodd.Insets { l: 24.0, t: 24.0, r: 24.0, b: safe.b + 24.0 } }) { mut ui =>
+        ui.scroll(flodd.Style { w: .Fill, grow: 1.0, gap: 12.0, pad: ui.safe(flodd.Insets { l: 24.0, t: 24.0, r: 24.0, b: 24.0 }) }) { mut ui =>
             ui.meaning(flodd.Meaning { role: .Status })
             ui.text(s.said, flodd.TextStyle { size: 24.0, color: th.text })
             ui.text(if s.page == "" { "Start page" } else { "Page: ${s.page}" }, flodd.TextStyle { size: th.text_size, color: th.muted })

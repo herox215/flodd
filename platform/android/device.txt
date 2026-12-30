@@ -19,4 +19,4 @@ reminder | <receiver android:name="dev.flodd.Notes" android:exported="false"><in
 enter | <activity android:name="dev.flodd.SignedIn" android:exported="true" android:theme="@android:style/Theme.NoDisplay"><intent-filter><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /><category android:name="android.intent.category.BROWSABLE" /><data android:scheme="SCHEME" /></intent-filter></activity>
 push | <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" />
 push | <queries><package android:name="com.google.android.gms" /></queries>
-push | <receiver android:name="dev.flodd.Pushed" android:exported="true" android:permission="com.google.android.c2dm.permission.SEND"><intent-filter><action android:name="com.google.android.c2dm.intent.RECEIVE" /><action android:name="com.google.android.c2dm.intent.REGISTRATION" /></intent-filter></receiver>
+push | <receiver android:name="dev.flodd.Pushed" android:exported="true" android:permission="com.google.android.c2dm.permission.SEND"><intent-filter><action android:name="com.google.android.c2dm.intent.RECEIVE" /></intent-filter></receiver>

@@ -25,7 +25,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
     ui.shaded(flodd.Shade { to: sky.around }, flodd.Style { w: .Fill, h: .Fill, bg: sky.above }) { mut ui =>
         lake(s, sky, mut ui)
         let edge = ui.insets
-        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: flodd.Insets { l: 24.0, t: edge.t + 24.0, r: 24.0, b: edge.b + 20.0 } }) { mut ui =>
+        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: ui.safe(flodd.Insets { l: 24.0, t: edge.t + 24.0, r: 24.0, b: 20.0 }) }) { mut ui =>
             ui.row(flodd.Style { radius: 20.0, bg: PANEL, pad: flodd.Insets.xy(18.0, 8.0) }) { mut ui => ui.heading("Lake", th.title()) }
             ui.column(flodd.Style { w: .Px(300.0), gap: 10.0, cross: .Center, pad: flodd.Insets.all(16.0), radius: 20.0, bg: PANEL }) { mut ui =>
                 ui.text("From noon to night", th.body())

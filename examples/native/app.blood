@@ -85,7 +85,7 @@ priv fn inbox(s: State, wide: bool, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.column(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
         ui.app_bar("Inbox", .None, th) { mut _ui => }
         let edge = 12.0 + ui.insets.r
-        ui.scroll(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { l: edge, r: edge, b: 12.0 + ui.insets.b } }) { mut ui =>
+        ui.scroll(flodd.Style { w: .Fill, h: .Fill, pad: ui.safe(flodd.Insets { l: edge, r: edge, b: 12.0 }) }) { mut ui =>
             if !wide { options(s, th, mut ui) }
             for i in 0..40u64 {
                 ui.key(i)

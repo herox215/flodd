@@ -96,7 +96,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
             }
         }
         let edge = ui.insets
-        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: flodd.Insets { l: 16.0, t: edge.t + 16.0, r: 16.0, b: edge.b + 16.0 } }) { mut ui =>
+        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: ui.safe(flodd.Insets { l: 16.0, t: edge.t + 16.0, r: 16.0, b: 16.0 }) }) { mut ui =>
             ui.column(flodd.Style { cross: .Center, gap: 4.0 }) { mut ui =>
                 ui.heading("Tumble", th.title())
                 ui.text("${stir.solids} solids, ${stir.awake} moving, ${(stir.pace * 100.0).to_i32()} % speed", th.body())

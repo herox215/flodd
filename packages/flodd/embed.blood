@@ -260,9 +260,10 @@ pub fn Host.frame<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, now:
         bits |= CHANGED
         if !px.is_empty() { host.give_shapes(parts) }
         let (x, y, w, h) = host.canvas.draw(host.app.list, host.app.fonts, mut px, parts)
-        let mid = host.canvas.w.to_f32() / host.canvas.scale * 0.5
+        let wide = host.canvas.w.to_f32() / host.canvas.scale
         let low = host.canvas.h.to_f32() / host.canvas.scale - 1.0
-        host.dark = (if host.app.list.dark_at(mid, 1.0, parts) { DARK_TOP } else { 0 }) | (if host.app.list.dark_at(mid, low, parts) { DARK_BOTTOM } else { 0 })
+        // The clock of a phone stands left of its middle and halfway down the bar. What passes beside it does not count.
+        host.dark = (if host.app.list.dark_at(wide * 0.2, std.f32.max(host.app.ui.insets.t * 0.5, 1.0), parts) { DARK_TOP } else { 0 }) | (if host.app.list.dark_at(wide * 0.5, low, parts) { DARK_BOTTOM } else { 0 })
         if damage.len() >= 4 { damage[0] = x.to_i32(); damage[1] = y.to_i32(); damage[2] = w.to_i32(); damage[3] = h.to_i32() }
     }
     if f.animating { bits |= ANIMATING }

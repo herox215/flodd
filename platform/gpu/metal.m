@@ -24,6 +24,10 @@ enum { WHOLE, MIRRORED, GLOW, SPARE };
 struct More { float all[120], eye[3]; int pass; };
 #endif
 
+// What Metal compiles when an app starts for the first time. From source that takes most of a second, from the library of a build half of that
+// or less, and Metal remembers the result. So everything is compiled at once, each on a thread of its own, and a frame waits only for what it shows.
+enum { OF_BOXES, OF_LOOKS, OF_GLASS, OF_SPACES, KINDS };
+
 struct FloddGpu {
     FloddBatch batch;
     CFTypeRef renderer; // a retained FloddRenderer
@@ -67,20 +71,52 @@ struct FloddGpu {
 #endif
 @end
 
-@implementation FloddRenderer
+@implementation FloddRenderer {
+    dispatch_group_t compiled[KINDS];
+}
 
-- (instancetype)initWithLayer:(CAMetalLayer *)layer {
+- (void)compile:(int)kind with:(void (^)(void))work {
+    compiled[kind] = dispatch_group_create();
+    dispatch_group_async(compiled[kind], dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), work);
+}
+
+- (void)waitFor:(int)kind { dispatch_group_wait(compiled[kind], DISPATCH_TIME_FOREVER); }
+
+// The functions of a file. With BUILT the app brings all of them along, compiled for this system by library.sh.
+#ifdef BUILT
+#define SHADERS(source) [self.device newLibraryWithURL:[NSBundle.mainBundle URLForResource:@"shaders" withExtension:@"metallib"] error:&error]
+#else
+#define SHADERS(source) [self.device newLibraryWithSource:@(source) options:nil error:&error]
+#endif
+
+- (instancetype)init {
     if (!(self = [super init])) return nil;
-    _layer = layer;
     _device = MTLCreateSystemDefaultDevice();
     _queue = [_device newCommandQueue];
     _slots = dispatch_semaphore_create(IN_FLIGHT);
     _boxes = [NSMutableArray array];
     _pictures = [NSMutableDictionary dictionary];
-    NSError *error = nil;
-    id<MTLLibrary> library = [_device newLibraryWithSource:@(BOX_METAL) options:nil error:&error];
-    if (!_queue || !library) { NSLog(@"Flodd: no Metal: %@", error); return nil; }
+#ifdef BEHIND
+    _copies = [NSMutableDictionary dictionary];
+#endif
+    if (!_queue) { NSLog(@"Flodd: no Metal"); return nil; }
+    [self compile:OF_BOXES with:^{ [self compileBoxes]; }];
+#ifdef LOOKS
+    [self compile:OF_LOOKS with:^{ [self compileLooks]; }];
+#endif
+#ifdef BEHIND
+    [self compile:OF_GLASS with:^{ [self compileBlur]; }];
+#endif
+#ifdef SPACE
+    [self compile:OF_SPACES with:^{ [self compileSpaces]; }];
+#endif
+    return self;
+}
 
+- (void)compileBoxes {
+    NSError *error = nil;
+    id<MTLLibrary> library = SHADERS(BOX_METAL);
+    if (!library) { NSLog(@"Flodd: no Metal: %@", error); return; }
     MTLRenderPipelineDescriptor *want = [MTLRenderPipelineDescriptor new];
     want.vertexFunction = [library newFunctionWithName:@"box_vertex"];
     want.fragmentFunction = [library newFunctionWithName:@"box_fragment"];
@@ -89,19 +125,23 @@ struct FloddGpu {
     color.blendingEnabled = YES;
     color.sourceRGBBlendFactor = color.sourceAlphaBlendFactor = MTLBlendFactorOne;
     color.destinationRGBBlendFactor = color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-    _pipeline = [_device newRenderPipelineStateWithDescriptor:want error:&error];
-    if (!_pipeline) { NSLog(@"Flodd: no Metal pipeline: %@", error); return nil; }
+    self.pipeline = [self.device newRenderPipelineStateWithDescriptor:want error:&error];
+    if (!self.pipeline) NSLog(@"Flodd: no Metal pipeline: %@", error);
+}
 
-    // Only now, so that a host can still use the layer when Metal fails.
-    layer.device = _device;
+- (bool)showIn:(CAMetalLayer *)layer {
+    [self waitFor:OF_BOXES];
+    // The layer stays as it is when Metal fails, so that a host can still use it.
+    if (!self.pipeline) return false;
+    self.layer = layer;
+    layer.device = self.device;
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
 #ifdef BEHIND
-    _copies = [NSMutableDictionary dictionary];
     layer.framebufferOnly = NO; // glass reads what is under it
 #else
     layer.framebufferOnly = YES;
 #endif
-    return self;
+    return true;
 }
 
 - (bool)uploadAtlas:(const FloddBatch *)b {
@@ -146,11 +186,12 @@ struct FloddGpu {
 
 #ifdef LOOKS
 // The layers of looks, see packages/flodd/look_gpu.blood. `boxes` holds them among all others, three places for each.
-- (bool)openLooks {
-    if (self.looks) return true;
+- (bool)openLooks { [self waitFor:OF_LOOKS]; return self.looks != nil; }
+
+- (void)compileLooks {
     NSError *error = nil;
-    id<MTLLibrary> library = [self.device newLibraryWithSource:@(LOOK_METAL) options:nil error:&error];
-    if (!library) { NSLog(@"Flodd: no looks: %@", error); return false; }
+    id<MTLLibrary> library = SHADERS(LOOK_METAL);
+    if (!library) { NSLog(@"Flodd: no looks: %@", error); return; }
     MTLRenderPipelineDescriptor *want = [MTLRenderPipelineDescriptor new];
     want.vertexFunction = [library newFunctionWithName:@"look_vertex"];
     want.fragmentFunction = [library newFunctionWithName:@"look_fragment"];
@@ -161,24 +202,23 @@ struct FloddGpu {
     color.destinationRGBBlendFactor = color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     self.looks = [self.device newRenderPipelineStateWithDescriptor:want error:&error];
     if (!self.looks) NSLog(@"Flodd: no looks: %@", error);
-    return self.looks != nil;
 }
 #endif
 
 #ifdef BEHIND
 // Copies what is drawn so far, for glass and for layers that mix with it, see packages/flodd/behind.blood.
-- (bool)openBlur {
-    if (self.blur) return true;
+- (bool)openBlur { [self waitFor:OF_GLASS]; return self.blur != nil; }
+
+- (void)compileBlur {
     NSError *error = nil;
-    id<MTLLibrary> library = [self.device newLibraryWithSource:@(BEHIND_METAL) options:nil error:&error];
-    if (!library) { NSLog(@"Flodd: no blur: %@", error); return false; }
+    id<MTLLibrary> library = SHADERS(BEHIND_METAL);
+    if (!library) { NSLog(@"Flodd: no blur: %@", error); return; }
     MTLRenderPipelineDescriptor *want = [MTLRenderPipelineDescriptor new];
     want.vertexFunction = [library newFunctionWithName:@"behind_vertex"];
     want.fragmentFunction = [library newFunctionWithName:@"behind_fragment"];
     want.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
     self.blur = [self.device newRenderPipelineStateWithDescriptor:want error:&error];
     if (!self.blur) NSLog(@"Flodd: no blur: %@", error);
-    return self.blur != nil;
 }
 
 // The texture of pass `n`. It stays from frame to frame as long as the glass keeps its size.
@@ -229,11 +269,12 @@ struct FloddGpu {
 
 #ifdef SPACE
 // Spaces, see packages/flodd/space_gpu.blood: drawn into pictures of their own, with a depth buffer and four samples a pixel.
-- (bool)openSpaces {
-    if (self.depth) return true;
+- (bool)openSpaces { [self waitFor:OF_SPACES]; return self.depth != nil; }
+
+- (void)compileSpaces {
     NSError *error = nil;
-    id<MTLLibrary> library = [self.device newLibraryWithSource:@(SPACE_METAL) options:nil error:&error];
-    if (!library) { NSLog(@"Flodd: no spaces: %@", error); return false; }
+    id<MTLLibrary> library = SHADERS(SPACE_METAL);
+    if (!library) { NSLog(@"Flodd: no spaces: %@", error); return; }
     self.programs = [NSMutableDictionary dictionary];
     for (int which = SOLIDS; which < 3 * SEEN; which++) {
         const int part = which % GLASS;
@@ -267,7 +308,7 @@ struct FloddGpu {
             color.destinationRGBBlendFactor = color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
         }
         id<MTLRenderPipelineState> program = [self.device newRenderPipelineStateWithDescriptor:want error:&error];
-        if (!program) { NSLog(@"Flodd: no spaces: %@", error); return false; }
+        if (!program) { NSLog(@"Flodd: no spaces: %@", error); return; }
         self.programs[@(which)] = program;
     }
 #ifdef BLOOM
@@ -285,7 +326,7 @@ struct FloddGpu {
             color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
         }
         id<MTLRenderPipelineState> program = [self.device newRenderPipelineStateWithDescriptor:want error:&error];
-        if (!program) { NSLog(@"Flodd: no glow: %@", error); return false; }
+        if (!program) { NSLog(@"Flodd: no glow: %@", error); return; }
         self.programs[@(which)] = program;
     }
 #endif
@@ -302,7 +343,7 @@ struct FloddGpu {
         color.destinationRGBBlendFactor = which == SPARKS ? MTLBlendFactorOneMinusSourceColor : MTLBlendFactorOneMinusSourceAlpha; // light on light never gets brighter than white
         color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
         id<MTLRenderPipelineState> program = [self.device newRenderPipelineStateWithDescriptor:want error:&error];
-        if (!program) { NSLog(@"Flodd: no sprays: %@", error); return false; }
+        if (!program) { NSLog(@"Flodd: no sprays: %@", error); return; }
         self.programs[@(which)] = program;
     }
     MTLDepthStencilDescriptor *over = [MTLDepthStencilDescriptor new];
@@ -318,7 +359,6 @@ struct FloddGpu {
     self.depth = [self.device newDepthStencilStateWithDescriptor:near];
     self.spaces = [NSMutableDictionary dictionary];
     self.meshes = [NSMutableDictionary dictionary];
-    return self.depth != nil;
 }
 
 - (bool)loadWords:(const FloddStep *)step app:(uint64_t)app {
@@ -772,9 +812,14 @@ struct FloddGpu {
 
 @end
 
+static FloddRenderer *early;
+
+void flodd_gpu_warm(void) { early = [FloddRenderer new]; }
+
 FloddGpu *flodd_gpu_open(void *layer) {
-    FloddRenderer *renderer = [[FloddRenderer alloc] initWithLayer:(__bridge CAMetalLayer *)layer];
-    FloddGpu *g = renderer ? calloc(1, sizeof *g) : NULL;
+    FloddRenderer *renderer = early ?: [FloddRenderer new];
+    early = nil;
+    FloddGpu *g = [renderer showIn:(__bridge CAMetalLayer *)layer] ? calloc(1, sizeof *g) : NULL;
     if (!g) return NULL;
     // 8192 is the smallest texture limit of the devices that run iOS 17.
     if (!flodd_batch_open(&g->batch, 8192)) { free(g); return NULL; }

@@ -1,11 +1,17 @@
 package dev.flodd;
 
-import android.app.PendingIntent;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.SharedPreferences;
+import android.os.Bundle;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
+import android.os.Message;
+import android.os.Messenger;
+import android.os.RemoteException;
 import android.util.Base64;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
@@ -25,6 +31,7 @@ import java.security.spec.ECPublicKeySpec;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Arrays;
 import java.util.UUID;
+import java.util.function.Consumer;
 import javax.crypto.Cipher;
 import javax.crypto.KeyAgreement;
 import javax.crypto.Mac;
@@ -39,8 +46,8 @@ final class Push implements Native {
     static final String SERVICES = "com.google.android.gms", ENDPOINT = "https://fcm.googleapis.com/fcm/send/";
     private static final long PATIENCE = 30_000;
 
-    /** The calls that wait for a subscription and for messages. */
-    private static Call asking, ear;
+    /** The call that waits for messages. */
+    private static Call ear;
     /** Whether the person looks at the app, which FloddActivity knows. */
     static boolean front;
 
@@ -57,7 +64,7 @@ final class Push implements Native {
                 break;
             case "off":
                 String key = kept(call.activity).getString("server", null);
-                if (key != null) request(call.activity, key, kept(call.activity).getString("subtype", ""), true);
+                if (key != null) request(call.activity, key, kept(call.activity).getString("subtype", ""), true, said -> { });
                 kept(call.activity).edit().clear().apply();
                 call.answer("");
                 break;
@@ -72,7 +79,6 @@ final class Push implements Native {
     private static void subscribe(Call call) throws GeneralSecurityException {
         Context context = call.activity;
         String server = call.text().trim().replace("=", "");
-        if (!installed(context)) { call.refuse(); return; }
         SharedPreferences kept = kept(context);
         // Another server gets another subscription, with keys of its own.
         if (!server.equals(kept.getString("server", null))) {
@@ -84,49 +90,74 @@ final class Push implements Native {
             kept.edit().clear().putString("server", server).putString("subtype", "wp:" + UUID.randomUUID())
                     .putString("private", text(pair.getPrivate().getEncoded())).putString("public", text(point((ECPublicKey) pair.getPublic()))).putString("auth", text(auth)).apply();
         }
-        if (asking != null) asking.dismiss();
-        asking = call;
-        Runnable late = () -> { if (asking == call) { asking = null; call.offline(); } };
-        Handler main = new Handler(Looper.getMainLooper());
-        main.postDelayed(late, PATIENCE);
-        call.onCancel(() -> { main.removeCallbacks(late); if (asking == call) asking = null; });
-        request(context, server, kept.getString("subtype", ""), false);
+        Runnable stop = request(context, server, kept.getString("subtype", ""), false, said -> {
+            String token = said.getString("registration_id"), error = said.getString("error");
+            if (token != null) call.answer(subscription(context, token), "Type: application/json");
+            else if ("SERVICE_NOT_AVAILABLE".equals(error) || "TIMEOUT".equals(error)) call.offline();
+            else call.refuse();
+        });
+        call.onCancel(stop);
     }
 
-    private static boolean installed(Context context) {
-        try {
-            return context.getPackageManager().getApplicationInfo(SERVICES, 0).enabled;
-        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
-            return false;
+    /**
+     * Asks by a message to a service of theirs, as Google's own library does. A broadcast, which older phones took, is not answered any more. `then` gets
+     * the answer, with an error or nothing in it when there is no token. Answers how to stop waiting.
+     */
+    private static Runnable request(Context context, String server, String subtype, boolean delete, Consumer<Bundle> then) {
+        Bundle ask = new Bundle();
+        for (String name : new String[] {"sender", "subscription", "X-subscription"}) ask.putString(name, server);
+        for (String name : new String[] {"subtype", "X-subtype"}) ask.putString(name, subtype);
+        ask.putString("scope", "GCM");
+        if (delete) ask.putString("delete", "1");
+        Bundle all = new Bundle();
+        all.putString("pkg", context.getPackageName());
+        all.putBundle("data", ask);
+        Line line = new Line(context.getApplicationContext(), all, then);
+        if (!line.context.bindService(new Intent("com.google.android.c2dm.intent.REGISTER").setPackage(SERVICES), line, Context.BIND_AUTO_CREATE)) line.end(new Bundle());
+        else line.main.postDelayed(line.late, PATIENCE);
+        return line::stop;
+    }
+
+    /** The way to their service for one question. */
+    private static final class Line implements ServiceConnection {
+        final Context context;
+        final Handler main = new Handler(Looper.getMainLooper());
+        final Runnable late = () -> end(new Bundle());
+        private final Bundle ask;
+        private Consumer<Bundle> then;
+
+        Line(Context context, Bundle ask, Consumer<Bundle> then) {
+            this.context = context;
+            this.ask = ask;
+            this.then = then;
         }
-    }
 
-    /** The answer comes to Pushed.java. */
-    private static void request(Context context, String server, String subtype, boolean delete) {
-        Intent ask = new Intent("com.google.iid.TOKEN_REQUEST").setPackage(SERVICES).putExtra("scope", "GCM")
-                .putExtra("sender", server).putExtra("subscription", server).putExtra("X-subscription", server)
-                .putExtra("subtype", subtype).putExtra("X-subtype", subtype).putExtra("kid", subtype)
-                // It tells the services which app asks.
-                .putExtra("app", PendingIntent.getBroadcast(context, 0, new Intent().setPackage(context.getPackageName()), PendingIntent.FLAG_IMMUTABLE));
-        if (delete) ask.putExtra("delete", "1");
-        context.sendBroadcast(ask);
-    }
-
-    /** What the services answered: the name of the subscription, a colon and the token, or an error. */
-    static void subscribed(Context context, String answer, String error) {
-        Call call = asking;
-        if (call == null) return;
-        String subtype = kept(context).getString("subtype", "") + ":";
-        if (answer == null || !answer.startsWith(subtype) && answer.startsWith("wp:")) {
-            // Another subscription of before, or no network.
-            if (answer != null) return;
-            asking = null;
-            if ("SERVICE_NOT_AVAILABLE".equals(error) || "TIMEOUT".equals(error)) call.offline(); else call.refuse();
-            return;
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder service) {
+            Message message = Message.obtain(null, 1, 1, 0); // a question that waits for an answer, and its number
+            message.setData(ask);
+            message.replyTo = new Messenger(new Handler(Looper.getMainLooper(), answer -> {
+                Bundle said = answer.getData().getBundle("data");
+                end(said == null ? new Bundle() : said);
+                return true;
+            }));
+            try { new Messenger(service).send(message); } catch (RemoteException e) { end(new Bundle()); }
         }
-        asking = null;
-        String token = answer.startsWith(subtype) ? answer.substring(subtype.length()) : answer;
-        call.answer(subscription(context, token), "Type: application/json");
+
+        @Override public void onServiceDisconnected(ComponentName name) { end(new Bundle()); }
+
+        void end(Bundle said) {
+            Consumer<Bundle> now = then;
+            stop();
+            if (now != null) now.accept(said);
+        }
+
+        void stop() {
+            if (then == null) return;
+            then = null;
+            main.removeCallbacks(late);
+            context.unbindService(this); // also after a bind that failed, as Android asks for
+        }
     }
 
     static String subscription(Context context, String token) {

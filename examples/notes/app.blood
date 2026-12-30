@@ -84,7 +84,7 @@ fn told(why: flodd.Trouble) -> str {
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
     let th = flodd.Theme.light()
     let safe = ui.insets
-    ui.column(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: flodd.Insets { l: 16.0, t: safe.t + 16.0, r: 16.0, b: safe.b + 16.0 }, bg: th.page }) { mut ui =>
+    ui.column(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: ui.safe(flodd.Insets { l: 16.0, t: safe.t + 16.0, r: 16.0, b: 16.0 }), bg: th.page }) { mut ui =>
         ui.row(flodd.Style { w: .Fill, main: .Between, cross: .Center }) { mut ui =>
             ui.heading("Notes", flodd.TextStyle { size: 28.0, bold: true, color: th.text })
             ui.button("Add 10,000", th, .Fill)

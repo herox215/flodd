@@ -72,7 +72,7 @@ fn popups(p: Popups, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 
 /// They lie over all pages, so the whole app builds them after its screens.
 fn overlays(p: Popups, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
-    ui.snackbar(p.note, "Archived", ui.insets.b, th) { mut ui => ui.snackbar_action("Undo", th, .Popups(.Undo)) }
+    ui.snackbar(p.note, "Archived", 0.0, th) { mut ui => ui.snackbar_action("Undo", th, .Popups(.Undo)) }
     ui.dialog(p.dialog, th, .Popups(.Dialog(false))) { mut ui =>
         ui.heading("Delete the draft?", th.heading())
         ui.text("It cannot be brought back. Nothing is really deleted here.", th.body())

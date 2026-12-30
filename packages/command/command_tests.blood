@@ -16,7 +16,7 @@ test "an id is what Android takes" {
 test "platforms come as names or numbers, each once" {
     assert chosen("web, android,web")? == ["web", "android"]
     assert chosen("2 1")? == ["web", "android"]
-    assert (try chosen("ios")).is_err() && (try chosen(" , ")).is_err()
+    assert (try chosen("windows")).is_err() && (try chosen(" , ")).is_err()
 }
 
 test "options come with a space or an equals sign, and unknown ones are refused" {

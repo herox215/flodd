@@ -6,7 +6,7 @@ out="$PWD/out/android-tests"
 jdk="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
 mkdir -p "$out/reader/dev/flodd"
 cp platform/android/java/dev/flodd/*.java platform/android/dev/java/dev/flodd/*.java platform/android/state/java/dev/flodd/*.java "$out/reader/dev/flodd/"
-CODE="dev.flodd.Push dev.flodd.Echo" LINKS="greenhouse:// https://example.org/app/" sh platform/android/has.sh share file photo note reminder place exact scan now database swipe pick clip buzz awake sound socket keys back online view secret prove enter record stream link talk full call push fetch timer keep open texts pictures > "$out/reader/dev/flodd/Has.java"
+CODE="dev.flodd.Push dev.flodd.Echo" LINKS="greenhouse:// https://example.org/app/" sh platform/android/has.sh share file photo note reminder place exact scan now database swipe edges pick clip buzz awake sound socket keys back online view secret prove enter record stream link talk full call push fetch timer keep open texts pictures > "$out/reader/dev/flodd/Has.java"
 cp platform/android/purchases/dev/flodd/Purchases.java "$out/reader/dev/flodd/"
 if [ ! -f "$out/store/billing.jar" ]; then
   java platform/android/Libraries.java get "$out/store" platform/android/purchases/libraries.txt

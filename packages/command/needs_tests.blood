@@ -48,7 +48,38 @@ test "what Homebrew and Android Studio keep off the path is found" {
 test "each system is told which apps it cannot build" {
     provide { std.sys.MemFs, Home, Programs("xcode-select") } {
         assert missing("linux", false, .Mac)? == ["Apps for Linux can only be built on Linux."]
+        assert missing("ios", false, .Debian)? == ["Apps for iOS can only be built on a Mac."]
+        assert missing("ios", false, .Mac)?.len() == 1
         assert missing("macos", false, .Debian)? == ["Apps for macOS can only be built on a Mac."]
+    }
+}
+
+/// A Mac on which only the command line tools are chosen: `xcrun` finds nothing of iOS until it is told where Xcode is.
+priv layer OnlyTools: std.sys.Process {
+    fn run_status(c: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let told = c.program == "env" && c.args[0] == "DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer" && c.args[1] == "xcrun"
+        if c.program != "xcode-select" && !told { fail std.sys.io(.NotFound, c.program) }
+        std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { fail std.sys.io(.NotFound, "") }
+    fn pid() -> u32 { 1 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { }
+    fn ignore_sigpipe() { }
+    fn exit(_code: u8) { }
+}
+
+test "Xcode is found where only the command line tools are chosen" {
+    provide { std.sys.MemFs, Home, OnlyTools } {
+        assert xcode_env()?.is_empty() && missing("ios", false, .Mac)?.len() == 1
+        std.sys.Fs.make_dir_all("/Applications/Xcode.app/Contents/Developer")?
+        assert missing("ios", false, .Mac)?.is_empty()
+        // What a person is told to type finds it too.
+        assert with_xcode("xcrun simctl install booted a.app", xcode_env()?) == "DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun simctl install booted a.app"
+    }
+    // Where xcrun finds iOS by itself, nothing is said.
+    provide { std.sys.MemFs, Home, Programs("xcode-select xcrun env") } {
+        std.sys.Fs.make_dir_all("/Applications/Xcode.app/Contents/Developer")?
+        assert xcode_env()?.is_empty() && missing("ios", false, .Mac)?.is_empty() && with_xcode("xcrun simctl", "") == "xcrun simctl"
     }
 }
 
@@ -77,4 +108,10 @@ test "each system gets the command of its own installer" {
         assert gtk.len() == 1 && gtk[0].ends_with("sudo dnf install clang lld pkgconf-pkg-config gtk4-devel libsoup3-devel libglvnd-devel")
         assert missing("android", false, .Fedora)?.any { line => line.ends_with("sudo dnf install java-25-openjdk-devel") }
     }
+}
+
+test "a release says how the app starts faster, and a debug build keeps it to its log" {
+    let line = "Shaders: the app compiles them when it first starts."
+    assert for_person(line, true) && !for_person(line, false)
+    assert for_person("${command.tools.PICTURE}drop.png", false) && !for_person("ok: built tasks", true)
 }

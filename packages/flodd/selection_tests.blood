@@ -136,6 +136,26 @@ test "holding a finger selects a word and opens the menu" {
     }
 }
 
+test "a held word stays alone while the page moves below a finger that rests" {
+    provide { std.sys.Host } {
+        let app = opened("eins zwei drei")?
+        click(mut app, 5.0, 65.0, 0.0, false)
+        let (x, y) = letter(app, 6)
+        let _ = app.event(.Down { x, y, t: 1000.0 }, note, demo_on)
+        let _ = app.frame(1500.0, note, demo_on)
+        assert selected(app) == (5, 9)
+        // As if the text had moved to the left: another word lies below the finger now.
+        app.taps.x = letter(app, 12).0
+        let _ = app.event(.Move { x: app.taps.x + 3.0, y: y - 3.0, t: 1520.0 }, note, demo_on)
+        assert selected(app) == (5, 9)
+        // A finger that goes further adds words, and takes them back at the place where it began.
+        let _ = app.event(.Move { x: app.taps.x + 40.0, y, t: 1540.0 }, note, demo_on)
+        assert selected(app) == (5, 14)
+        let _ = app.event(.Move { x, y, t: 1560.0 }, note, demo_on)
+        assert selected(app) == (5, 9)
+    }
+}
+
 test "a second tap on the caret opens the menu and a third closes it" {
     provide { std.sys.Host } {
         let app = opened("eins")?

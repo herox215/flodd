@@ -33,7 +33,7 @@ fn town(m: Map, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             }
             if m.here is .Some((lat, lon)) { ui.key(9); ui.pin(m.shown, lat, lon) { mut ui => flag("You", .Map(.Where), th, mut ui) } }
         }
-        ui.row(flodd.Style { w: .Fill, gap: 12.0, cross: .Center, pad: flodd.Insets { l: 16.0, t: 10.0, r: 16.0, b: 10.0 + ui.insets.b } }) { mut ui =>
+        ui.row(flodd.Style { w: .Fill, gap: 12.0, cross: .Center, pad: ui.safe(flodd.Insets { l: 16.0, t: 10.0, r: 16.0, b: 10.0 }) }) { mut ui =>
             ui.meaning(flodd.Meaning { role: .Status })
             ui.text_box(if m.said == "" { "Move and zoom with your fingers" } else { m.said.clone() }, th.note(), flodd.Style { grow: 1.0 })
             ui.button("Where am I?", th, .Map(.Where))

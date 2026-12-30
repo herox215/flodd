@@ -11,6 +11,8 @@ pub struct Platform {
     to: str
     /// How to see the result. PATH stands for where it is.
     open: str
+    /// The same for a release build, where that runs on something else.
+    open_release: str = ""
 }
 
 const DEFAULTS: str = "android,web"
@@ -22,6 +24,8 @@ fn platforms() -> Vec<Platform> {
         Platform { name: "terminal", about: "one program for a terminal", script: "platform/terminal/build.sh", from: "out/terminal/APP", to: "APP", open: "./PATH" }
         Platform { name: "linux", about: "a program with a window for Linux", script: "platform/linux/build.sh", from: "out/linux/APP", to: "linux", open: "./PATH/APP" }
         Platform { name: "macos", about: "a program with a window for Macs", script: "platform/macos/build.sh", from: "out/macos/APP", to: "macos", open: "open PATH/*.app" }
+        Platform { name: "ios", about: "an app for iPhone and iPad", script: "platform/ios/build.sh", from: "out/ios/APP", to: "ios", open: "xcrun simctl install booted PATH/*.app"
+            open_release: "for an iPhone, which takes it only if SIGN and PROFILE were set, see platform/ios/build.sh: xcrun devicectl device install app --device NAME PATH/*.app" }
     ]
 }
 

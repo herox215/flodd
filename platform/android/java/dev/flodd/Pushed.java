@@ -9,14 +9,10 @@ import java.security.GeneralSecurityException;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Hears the services of Google, also while the app is closed: an answer to a subscription of Push.java, or a message. Only they may send it something. */
+/** Hears the services of Google, also while the app is closed: a message for a subscription of Push.java. Only they may send it something. */
 public final class Pushed extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
-        if ("com.google.android.c2dm.intent.REGISTRATION".equals(intent.getAction())) {
-            Push.subscribed(context, intent.getStringExtra("registration_id"), intent.getStringExtra("error"));
-            return;
-        }
         byte[] message = intent.getByteArrayExtra("rawData");
         // One of a subscription that is over.
         if (message == null || !Push.kept(context).getString("subtype", "-").equals(intent.getStringExtra("subtype"))) return;

@@ -1,6 +1,7 @@
 // The orders of packages/flodd/gear.blood, in an app that uses one of them: any file, the clipboard, sounds, lines to a server and more.
 #import "../desktop/desk.h"
 #import "window.h"
+#import "gear.h"
 #import <AVFoundation/AVFoundation.h>
 #import <Network/Network.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -29,25 +30,24 @@ static void over(uint32_t id, uint32_t code) {
 // Any file
 
 static void pick(uint32_t id, NSString *kinds) {
-    NSOpenPanel *panel = [NSOpenPanel openPanel];
     NSMutableArray<UTType *> *types = [NSMutableArray array];
     for (NSString *raw in [kinds componentsSeparatedByString:@","]) {
         NSString *kind = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
         UTType *type = [kind hasPrefix:@"."] ? [UTType typeWithFilenameExtension:[kind substringFromIndex:1]] : kind.length ? [UTType typeWithMIMEType:kind] : nil;
         if (type) [types addObject:type];
     }
-    panel.allowedContentTypes = types;
-    [panel beginSheetModalForWindow:window_view().window completionHandler:^(NSModalResponse pressed) {
-        if (pressed != NSModalResponseOK) { answer(id, DISMISSED, nil, nil); return; }
-        NSURL *url = panel.URL;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSData *file = [NSData dataWithContentsOfURL:url];
-            NSString *type = [UTType typeWithFilenameExtension:url.pathExtension].preferredMIMEType ?: @"";
-            NSString *name = [url.lastPathComponent stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
-            NSData *head = [[NSString stringWithFormat:@"Name: %@\nType: %@", name, type] dataUsingEncoding:NSUTF8StringEncoding];
-            dispatch_async(dispatch_get_main_queue(), ^{ answer(id, file ? DONE : STORAGE, head, file); });
-        });
-    }];
+    gear_pick(id, types);
+}
+
+void gear_picked(uint32_t id, NSURL *url) {
+    if (!url) { answer(id, DISMISSED, nil, nil); return; }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSData *file = [NSData dataWithContentsOfURL:url];
+        NSString *type = [UTType typeWithFilenameExtension:url.pathExtension].preferredMIMEType ?: @"";
+        NSString *name = [url.lastPathComponent stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+        NSData *head = [[NSString stringWithFormat:@"Name: %@\nType: %@", name, type] dataUsingEncoding:NSUTF8StringEncoding];
+        dispatch_async(dispatch_get_main_queue(), ^{ answer(id, file ? DONE : STORAGE, head, file); });
+    });
 }
 
 // Sounds
@@ -189,36 +189,7 @@ static void say(uint32_t id, bool text, NSData *body) {
     [lines[@(id)] sendMessage:message completionHandler:^(NSError *error) { (void)error; }]; // the listener hears of a lost line
 }
 
-// The screen and the network
-
-static void awake(bool on) {
-    static id held;
-    if (held) [NSProcessInfo.processInfo endActivity:held];
-    held = on ? [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityIdleDisplaySleepDisabled | NSActivityUserInitiated reason:@"Something is read or watched"] : nil;
-}
-
-// The system forgets a change that comes while the window still moves, so that one waits until it has come to rest.
-static void full(bool on) {
-    static bool watched, moves, late, wish;
-    NSWindow *window = window_view().window;
-    if (!watched) {
-        watched = true;
-        NSNotificationCenter *news = NSNotificationCenter.defaultCenter;
-        for (NSNotificationName name in @[NSWindowWillEnterFullScreenNotification, NSWindowWillExitFullScreenNotification])
-            [news addObserverForName:name object:window queue:nil usingBlock:^(NSNotification *n) { (void)n; moves = true; }];
-        for (NSNotificationName name in @[NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification])
-            [news addObserverForName:name object:window queue:nil usingBlock:^(NSNotification *n) {
-                (void)n;
-                // Inside this message the system still ignores a change, so it comes one turn later.
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    moves = false;
-                    if (late) { late = false; full(wish); }
-                });
-            }];
-    }
-    if (moves) { late = true; wish = on; return; }
-    if (on != ((window.styleMask & NSWindowStyleMaskFullScreen) != 0)) [window toggleFullScreen:nil];
-}
+// The network
 
 static void online(uint32_t id) {
     nw_path_monitor_t monitor = nw_path_monitor_create();
@@ -233,9 +204,9 @@ void gear_order(uint32_t kind, uint32_t id, uint32_t ms, const char *name, const
     switch (kind) {
     case PICK: pick(id, @(name)); break;
     case CLIP: face_copy((const char *)body, len); break;
-    case BUZZ: [NSHapticFeedbackManager.defaultPerformer performFeedbackPattern:NSHapticFeedbackPatternLevelChange performanceTime:NSHapticFeedbackPerformanceTimeNow]; break;
-    case AWAKE: awake(ms); break;
-    case FULL: full(ms); break;
+    case BUZZ: gear_buzz(); break;
+    case AWAKE: gear_awake(ms); break;
+    case FULL: gear_full(ms & 1, ms & 2); break;
     case SOUND: play(id, @(name), @(head), bytes); break;
     case SOCKET: call(id, @(name)); break;
     case TELL: say(ms, !*head, bytes); break;

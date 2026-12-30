@@ -37,9 +37,9 @@ fn Touch.on(mut t: Touch, m: TouchMsg) {
 fn touch(t: Touch, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
         full("Drawing and dragging", th, mut ui) { mut ui =>
-            ui.stack(flodd.Style { w: .Fill, pad: flodd.Insets.xy(16.0, 0.0) }) { mut ui => ui.tabs(["Draw", "Board", "Shapes"], t.page, th) { i => Msg.Touch(.Page(i)) } }
+            ui.stack(flodd.Style { w: .Fill, pad: beside(16.0, 0.0, ui) }) { mut ui => ui.tabs(["Draw", "Board", "Shapes"], t.page, th) { i => Msg.Touch(.Page(i)) } }
             ui.key(t.page)
-            ui.column(flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets { b: ui.insets.b } }) { mut ui => match t.page { 0 => sheet(t, th, mut ui), 1 => board(t, th, mut ui), _ => shapes(t, th, mut ui) } }
+            ui.column(flodd.Style { w: .Fill, h: .Fill, pad: ui.safe(flodd.Insets { }) }) { mut ui => match t.page { 0 => sheet(t, th, mut ui), 1 => board(t, th, mut ui), _ => shapes(t, th, mut ui) } }
         }
         ui.carried(t.drag) { mut ui, i => card(i, 9.0, th, mut ui) }
     }

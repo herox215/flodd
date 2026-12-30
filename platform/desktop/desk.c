@@ -807,6 +807,10 @@ void desk_insets(float left, float top, float right, float bottom) {
     event(FL_INSETS_END, 0, right, bottom, 0);
 }
 
+void desk_pause(void) { event(FL_PAUSE, 0, 0, 0, 0); }
+
+bool desk_back_swipe(uint32_t step, float far) { return event(FL_BACK_SWIPE, step, far, 0, 0) & FL_USED; }
+
 // Two letters as ten bits, or 0 when there are other signs or a third letter.
 static uint32_t two_letters(const char *t) {
     if (!isalpha((unsigned char)t[0]) || !isalpha((unsigned char)t[1]) || isalpha((unsigned char)t[2])) return 0;
@@ -819,7 +823,7 @@ void desk_around(int32_t accent, uint32_t is, float text, const char *language) 
     const char *last = first ? language + 2 : "";
     for (const char *t = last; *t && *t != '.' && *t != '@'; t++) if (*t == '-' || *t == '_') last = t;
     uint32_t region = first && *last && *last != '.' && *last != '@' ? two_letters(last + 1) : 0;
-    event(FL_AROUND, FL_MOUSE | is, (float)accent, text, (float)(first << 10 | region));
+    event(FL_AROUND, is, (float)accent, text, (float)(first << 10 | region));
 }
 
 bool desk_open(float w, float h, float scale, const char *address) {

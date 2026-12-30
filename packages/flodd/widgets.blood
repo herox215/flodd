@@ -85,15 +85,17 @@ pub fn Ui.button<Msg>(mut ui: Ui<Msg>, label: str, th: Theme, move msg: Msg) {
     }
 }
 
-/// One choice of a segmented control; put several in a row.
+/// One choice of a segmented control; put several in a row. The one that is on has the accent colour, so it stands out on a card, on the page
+/// and on a strip of its own.
 pub fn Ui.segment<Msg>(mut ui: Ui<Msg>, label: str, on: bool, th: Theme, move msg: Msg) {
     ui.meaning(Meaning { role: .Choice, on })
     let h = th.height - 8.0
     let style = Style {
-        h: .Least(h), grow: 1.0, main: .Center, cross: .Center, radius: th.round(h), bg: if on { th.surface } else { CLEAR }
+        h: .Least(h), grow: 1.0, main: .Center, cross: .Center, radius: th.round(h), bg: if on { th.accent } else { CLEAR }
+        grain: if on { th.grain } else { CLEAR }
     }
     ui.tappable(style, move msg) { mut ui =>
-        ui.text(label, TextStyle { size: th.text_size * 0.9375, color: if on { th.text } else { th.muted }, bold: on, lines: 1 })
+        ui.text(label, TextStyle { size: th.text_size * 0.9375, color: if on { th.on_accent } else { th.muted }, bold: on, lines: 1 })
     }
 }
 

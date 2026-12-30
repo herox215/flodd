@@ -19,28 +19,9 @@ mkdir -p "$inside/MacOS" "$inside/Resources"
 blood pkg fetch
 if [ -n "${DEV:-}${RELOAD:-}" ]; then blood=(--dev); c=(-g -O1); uses=all
 else blood=(--opt z --lto off --strip-blame); c=(-Oz -flto -fvisibility=hidden); uses=$(sh tools/flodd parts "$name" macos-arm64); fi
-case " $uses " in *" space "*) blood=("${blood[@]/#z/s}") ;; esac # a space is a lot to compute, see "Size" in docs/guide.md
-# What only some apps use of packages/flodd/device.blood.
 more=()
-case " $uses " in *" all "*|*" share "*|*" file "*|*" photo "*|*" note "*|*" reminder "*) uses="$uses device" ;; esac
-case " $uses " in *" all "*|*" pick "*|*" clip "*|*" buzz "*|*" awake "*|*" full "*|*" sound "*|*" socket "*|*" keys "*|*" back "*|*" online "*) uses="$uses gear" ;; esac
-if [ "${uses/ device/}" != "$uses" ]; then c+=(-DDEVICE); more=("$here/device.m" "$here/camera.m" -framework AVFoundation -framework UniformTypeIdentifiers -framework UserNotifications); fi
-if [ "${uses/ gear/}" != "$uses" ]; then c+=(-DGEAR); more+=("$here/gear.m" -framework AVFoundation -framework CoreMedia -framework UniformTypeIdentifiers -framework Network); fi
-case " $uses " in *" all "*|*" held "*) c+=(-DHOLDS); more+=("$desk/held.c" "$here/held.m" -framework GameController) ;; esac
-case " $uses " in *" all "*|*" view "*) c+=(-DVIEW); more+=("$here/views.m" -framework AVKit -framework AVFoundation -framework CoreMedia -framework WebKit) ;; esac
-case " $uses " in *" all "*|*" place "*|*" exact "*) c+=(-DPLACES); more+=("$here/where.m" -framework CoreLocation) ;; esac
-case " $uses " in *" all "*|*" scan "*) c+=(-DSCANS); more+=("$here/scan.m" -framework AVFoundation) ;; esac
-case " $uses " in *" all "*|*" secret "*) c+=(-DSECRETS); more+=("$here/secrets.m" -framework Security) ;; esac
-case " $uses " in *" all "*|*" prove "*) c+=(-DPROVES); more+=("$here/prove.m" -framework LocalAuthentication) ;; esac
-case " $uses " in *" all "*|*" enter "*) c+=(-DENTERS); more+=("$here/enter.m" -framework AuthenticationServices -framework Security) ;; esac
-case " $uses " in *" all "*|*" stream "*) c+=(-DSTREAMS) ;; esac
-case " $uses " in *" all "*|*" space "*) c+=(-DSPACE) ;; esac
-for part in surfaces shade figures crowds sky mirrors lamps bloom sprays samples; do case " $uses " in *" all "*|*" $part "*) c+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done
-case " $uses " in *" all "*|*" effect "*) c+=(-DEFFECT) ;; esac
-case " $uses " in *" all "*|*" looks "*) c+=(-DLOOKS) ;; esac
-case " $uses " in *" all "*|*" behind "*) c+=(-DBEHIND) ;; esac
-case " $uses " in *" all "*|*" talk "*) case " $uses " in *" all "*|*" view "*) c+=(-DTALKS) ;; esac ;; esac
-case " $uses " in *" all "*|*" record "*) c+=(-DRECORDS); more+=("$here/record.m" -framework AVFoundation) ;; esac
+. platform/apple/parts.sh
+if [ "${uses/ device/}" != "$uses" ]; then more+=("$here/camera.m"); fi
 code=$made/app.a
 if [ -n "${RELOAD:-}" ]; then c+=(-DRELOAD -DMATTER); code=
 else
@@ -53,13 +34,13 @@ else
   fi
   to=$PWD/$code; (cd "$from" && blood build "$name" "${blood[@]}" --emit staticlib --target macos-arm64 -o "$to")
 fi
-common=(-target "$target" -Wall -Wextra -Werror "${c[@]}" -include "$made/app.h" -I"$made" -I"$desk" -I"$gpu")
+common=(-target "$target" -Wall -Wextra -Werror "${c[@]}" -include "$made/app.h" -I"$made" -I"$here" -I"$desk" -I"$gpu")
 # The system's SQLite, only for an app with a database.
 files=("$desk/desk.c" "$made/files.c" "$gpu/batch.c"); sqlite=
 if grep -q DATABASE "$made/app.h"; then sqlite=-lsqlite3; files+=(platform/database/database.c platform/database/worker.c); fi
 if [ -n "${RELOAD:-}" ]; then files+=("$desk/dev.c" platform/dev/core.c); fi
 for file in "${files[@]}"; do clang -std=c17 "${common[@]}" -c "$file" -o "$made/$(basename "$file" .c).o"; done
-clang -fobjc-arc "${common[@]}" "$here"/window.m "$here"/work.m "$here"/reader.m ${more[@]+"${more[@]}"} "$gpu/metal.m" "$made"/*.o ${code:+"$code"} \
+clang -fobjc-arc "${common[@]}" "$here"/window.m "$apple"/work.m "$here"/reader.m ${more[@]+"${more[@]}"} "$gpu/metal.m" "$made"/*.o ${code:+"$code"} \
   -framework Cocoa -framework Metal -framework QuartzCore -framework CoreText -framework ImageIO ${sqlite:+"$sqlite"} -Wl,-dead_strip -o "$inside/MacOS/$name"
 if [ -z "${DEV:-}${RELOAD:-}" ]; then strip -x "$inside/MacOS/$name"; fi
 

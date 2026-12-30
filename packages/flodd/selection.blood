@@ -43,8 +43,9 @@ enum Grip {
     Wait { id: u64, at: u64, t: f64 }
     /// A mouse button is down and pulls the caret.
     Pull
-    /// Selects from the first word on.
-    Words { from: u64, to: u64 }
+    /// Selects from the first word on. `rests` until the finger that held the word moves away from where it went down: the page can move
+    /// below it, when the keyboard opens.
+    Words { from: u64, to: u64, rests: bool }
     /// Moves one end of the selection. The other one is byte `fixed` of the text `id`. `x` and `y` lead from the
     /// finger to the text line.
     Knob { id: u64, fixed: u64, x: f32, y: f32 }
@@ -463,7 +464,7 @@ priv fn App.select_word<S, Msg>(mut app: App<S, Msg>, id: u64, at: u64) {
     let hidden = app.ui.tree.nodes[n.to_u64()].secret()
     let (from, to) = if hidden { (0u64, app.ui.tree.nodes[n.to_u64()].text.len()) } else { word_at(app.ui.tree.nodes[n.to_u64()].text, at) }
     app.focus_on(id, Selection { anchor: from, caret: to })
-    app.grip = .Words { from, to }
+    app.grip = .Words { from, to, rests: app.by_finger }
 }
 
 /// A pointer went down on the menu or a handle. Answers true when nothing below may see it.
@@ -516,7 +517,11 @@ fn App.pull<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, parts: Parts) -> bool 
         .Free | .Wait { .. } => return false
         .Press(_) => {}
         .Pull => app.reach(app.ui.focus, app.ui.sel.anchor, app.ui.sel.anchor, x, y, parts)
-        .Words { from, to } => app.reach(app.ui.focus, from, to, x, y, parts)
+        .Words { from, to, rests } => {
+            if rests && (x - app.taps.x).abs() <= SLOP && (y - app.taps.y).abs() <= SLOP { return true }
+            app.grip = .Words { from, to, rests: false }
+            app.reach(app.ui.focus, from, to, x, y, parts)
+        }
         .Knob { id, fixed, x: dx, y: dy } => {
             app.reach(id, fixed, fixed, x + dx, y + dy, parts)
             app.edge.x = x

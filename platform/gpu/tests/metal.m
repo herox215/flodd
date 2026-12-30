@@ -45,7 +45,7 @@ static bool add(uint64_t app, NSString *name) {
     return file && fl_picture(app, (const uint8_t *)name.UTF8String, name.length, file.bytes, file.length);
 }
 
-// Reads the pictures that `app` waits for, as platform/macos/work.m does.
+// Reads the pictures that `app` waits for, as platform/apple/work.m does.
 static bool pictures(uint64_t app) {
     static uint8_t order[1 << 16];
     while (fl_work(app, order, sizeof order)) {

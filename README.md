@@ -5,7 +5,7 @@
 </picture>
 </h1>
 
-<img src="docs/art/initial-o.webp" alt="O" align="left" width="72">ne code for Android, the web, macOS, Linux and the terminal, written in
+<img src="docs/art/initial-o.webp" alt="O" align="left" width="72">ne code for Android, iPhone, the web, macOS, Linux and the terminal, written in
 [Blood](https://github.com/anomalyco/blood). An app carries only the parts that it shows, so it stays small.
 <br clear="left">
 
@@ -34,7 +34,7 @@ fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) { match m { .Start => 
 
 ## Start
 
-You need Blood 0.0.27, clang and lld. `flodd setup` finds what is missing and offers to install it, also for Android. In this folder:
+You need Blood 0.0.28, clang and lld. `flodd setup` finds what is missing and offers to install it, also for Android. In this folder:
 
 ```sh
 export PATH="$PWD:$PATH"
@@ -58,8 +58,8 @@ flodd build           # makes the app for its platforms
 
 ## How far it is
 
-Flodd is early. Its interface still changes, and Blood is a pre-alpha. iPhone and Windows are missing, only one Android phone was tried,
-and Safari was not. Flutter has far more widgets, packages and years of use.
+Flodd is early. Its interface still changes, and Blood is a pre-alpha. Windows is missing. iPhone and iPad run in the simulator, but no real one
+was tried, only one Android phone was, and Safari was not. Flutter has far more widgets, packages and years of use.
 
 <p align="center">
 <picture>

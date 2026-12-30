@@ -29,6 +29,7 @@ tools/speed.sh                                       # which frames take more wo
 platform/small/tests/run.sh                          # compares apps with and without what `platform/small` changes, natively and for the web, and tests its heap
 platform/gpu/tests/run.sh                            # compares the OpenGL with the software renderer; tests/metal.m does it for spaces and effects on a Mac
 platform/android/tests/run.sh                        # tests what TalkBack is told and how Android draws words, on a desktop JVM
+platform/ios/tests/run.sh                            # writes as the keyboard of iOS does and reads as VoiceOver, in the open simulator or with FOR=mac on a Mac
 platform/dev/program_test.sh                         # hot reload in a terminal; needs tmux
 platform/android/dev/tests/run.sh                    # changes the code of a running app, as hot reload on Android and in windows does
 node platform/dev/build_test.mjs                      # builds a new app in a folder with a space, and opens it with `flodd serve`
@@ -989,6 +990,7 @@ turns the first one on, and `false` brings the usual title bar of a Mac back:
 | `has_mouse` | yes | yes | with a mouse or touchpad | no |
 | `under_title_bar`, `glass` | yes | no | no | no |
 
+- On Android a finger that starts on a `ui.slider` near the side of the screen moves the slider and does not go back. The app does nothing for it.
 - Where a system lacks something the app looks and works as without the wish. `view` needs no question for the platform.
 - Only `system_font` gives texts other widths on each system. The app still carries its own font, for the height of lines and for hosts that
   cannot draw words.
@@ -1320,6 +1322,46 @@ names the exports of the core for every host in C.
 - On Linux a screen reader hears what is typed and where the caret is with GTK 4.14 or newer. `ui.test_id` reaches no UI test, because GTK does not pass ids on.
 - `device.c` and `device.m`, for sharing, photos and notifications, are only in an app that uses them. They add about 7 KB. So are `gear.c` and `gear.m`, for files, sounds and lines, `views.c` and `views.m`, for videos and web pages, and the files for places, codes, secrets, signing in and the microphone.
 - `DEV=1` builds with checks that say where a trap happened.
+
+### iPhone and iPad
+
+`flodd build debug --platforms ios` makes an app for the simulator, `flodd build release --platforms ios` the small one for a phone. Both
+need a Mac with Xcode and its iOS platform, and make an app for iOS 17.4 or newer. `flodd create` knows the platform as `ios`.
+
+```sh
+xcrun simctl boot 'iPhone 18 Pro'; open -a DeviceHub   # before Xcode 27 its window is `Simulator`
+xcrun simctl install booted build/debug/ios/*.app
+xcrun simctl launch booted com.example.shop          # the id in flodd.json
+```
+
+A phone takes only a signed app. Apple gives the certificate and a profile, which names the app and the phones it is for:
+
+```sh
+export SIGN="Apple Development: .." PROFILE=/full/path/to/shop.mobileprovision
+flodd build release --platforms ios
+xcrun devicectl device install app --device NAME build/release/ios/*.app
+```
+
+- `platform/ios` is the host with UIKit and Metal. `platform/apple` is what it shares with macOS, `platform/desktop` what all windows share.
+  `FOR=phone|simulator|mac platform/ios/build.sh APP` builds an example of this workspace. `mac` runs the same code on a Mac without Xcode, with Mac Catalyst.
+- `flodd build` finds Xcode in `/Applications` also where only the command line tools are chosen (`xcode-select -p`), and prints commands that do. Your own calls
+  of `xcrun simctl` find it after `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
+- The icon is `web/icon.png`, as everywhere. `"launch": ["#fbf6f5", "#1b0a0d"]` in `flodd.json` is the colour of the window until the first picture,
+  in the light and the dark look. One colour is for both, and without any it is that of Flodd's own theme.
+- Shaders are compiled by the build where Xcode has Apple's Metal toolchain, a download of 840 MB: `xcodebuild -downloadComponent MetalToolchain`.
+  Without it the app does that when it runs for the first time after it was installed, and nothing else differs. The first picture in the simulator, and the `.ipa`:
+
+  | App | First start without | First start with | Later starts | `.ipa` |
+  |---|---|---|---|---|
+  | the demo, with 3D and glass | 1.74 s | 1.37 s | 0.87 s | 1062 KB, now 1104 KB |
+  | `examples/tasks` | 0.92 s | 0.35 s | not measured | 444 KB, now 452 KB |
+
+  Effects of an app, `ui.effect`, are still compiled when they are first shown.
+- `booted` is any simulator that is open. With several, `xcrun simctl list devices` has the id to write in its place.
+- Test tools such as XCUITest find and tap everything by its name, and type into text fields. `ui.test_id` is the identifier.
+- `flodd dev` cannot show an app on iOS yet, so there is no hot reload. `flodd run` and `flodd dev web` stand in while you write.
+- **Not tried yet:** a real iPhone, and so speed, signing, camera, codes, microphone, Face ID and vibration; VoiceOver, large text and gamepads; Maestro.
+  The demo was used by hand and by XCUITest in the simulators of an iPhone 18 Pro and an iPad (A16) with iOS 27.3, upright and on their side.
 
 ### Terminal
 

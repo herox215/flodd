@@ -24,7 +24,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
     ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
         sky(s, mut ui)
         let edge = ui.insets
-        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: flodd.Insets { l: 24.0, t: edge.t + 40.0, r: 24.0, b: edge.b + 24.0 } }) { mut ui =>
+        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: ui.safe(flodd.Insets { l: 24.0, t: edge.t + 40.0, r: 24.0, b: 24.0 }) }) { mut ui =>
             ui.column(flodd.Style { cross: .Center, gap: 8.0 }) { mut ui =>
                 ui.heading("Catch the blocks", flodd.TextStyle { align: .Center, ..th.title() })
                 ui.text(if s.caught.len() == COUNT { "You have them all." } else { "${s.caught.len()} of $COUNT" }, flodd.TextStyle { align: .Center, ..th.body() })

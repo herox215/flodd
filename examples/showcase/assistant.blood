@@ -59,8 +59,8 @@ fn Assistant.leave(mut a: Assistant, mut w: flodd.Work<Msg>) { if a.busy { w.can
 
 fn assistant(a: Assistant, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     full("Answer word by word", th, mut ui) { mut ui =>
-        ui.text_box("No AI is asked. The app plays a written answer.", th.note(), flodd.Style { pad: flodd.Insets.xy(16.0, 4.0) })
-        ui.feed(a.talk.len(), flodd.Feed { end: true, gap: 16.0 }, flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets.all(16.0) }) { mut ui, i =>
+        ui.text_box("No AI is asked. The app plays a written answer.", th.note(), flodd.Style { pad: beside(16.0, 4.0, ui) })
+        ui.feed(a.talk.len(), flodd.Feed { end: true, gap: 16.0 }, flodd.Style { w: .Fill, h: .Fill, pad: beside(16.0, 16.0, ui) }) { mut ui, i =>
             let line = a.talk[i]
             if line.mine {
                 ui.row(flodd.Style { w: .Fill, main: .End, pad: flodd.Insets { l: 40.0 } }) { mut ui =>
@@ -69,7 +69,7 @@ fn assistant(a: Assistant, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             } else if line.text.is_empty() { ui.text(if a.busy { "Thinking" } else { "Stopped" }, th.note()) }
             else { ui.column(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui => ui.markdown(line.text, th) { url => Msg.Web(url.clone()) } } }
         }
-        ui.row(flodd.Style { w: .Fill, gap: 8.0, cross: .Center, pad: flodd.Insets { l: 12.0, t: 8.0, r: 12.0, b: 12.0 + ui.insets.b } }) { mut ui =>
+        ui.row(flodd.Style { w: .Fill, gap: 8.0, cross: .Center, pad: ui.safe(flodd.Insets { l: 12.0, t: 8.0, r: 12.0, b: 12.0 }) }) { mut ui =>
             ui.column(flodd.Style { grow: 1.0 }) { mut ui =>
                 ui.text_field(a.typed, "Message", th) { t => Msg.Assistant(.Typed(t.clone())) }
                 ui.on_enter(.Assistant(.Ask))

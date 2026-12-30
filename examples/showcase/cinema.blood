@@ -27,7 +27,7 @@ fn cinema(c: Cinema, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             if !c.full { ui.key(1); ui.app_bar("Video and web page", .Some(.Back), th) { mut _ui => } }
             // The film stays the same one when it gets the whole screen, so it goes on where it was.
             ui.key(2)
-            ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 14.0, pad: if c.full { flodd.Insets.all(0.0) } else { flodd.Insets { l: 16.0, t: 8.0, r: 16.0, b: 24.0 + ui.insets.b } } }) { mut ui =>
+            ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 14.0, pad: if c.full { flodd.Insets.all(0.0) } else { ui.safe(flodd.Insets { l: 16.0, t: 8.0, r: 16.0, b: 24.0 }) } }) { mut ui =>
                 ui.key(3)
                 ui.label("Trailer")
                 ui.video(FILM, flodd.Style { w: .Fill, h: .Px(if c.full { size.h - 60.0 } else { (std.f32.min(size.w, 720.0) - 32.0) * 9.0 / 16.0 }), bg: flodd.Color { } }, flodd.VideoStyle { plays: c.plays, loops: true })
