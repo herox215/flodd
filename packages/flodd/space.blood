@@ -567,6 +567,7 @@ fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList, p
         // Those of a map start again when there are too many.
         if out.spaces[at].meshes.len() > t.spaces[k].meshes.len() { out.spaces[at].meshes.clear() }
         for m in out.spaces[at].meshes.len()..t.spaces[k].meshes.len() { out.spaces[at].meshes.push(t.spaces[k].meshes[m].clone()) }
+        if parts.land { for m in 0..t.spaces[k].meshes.len() { out.spaces[at].meshes[m].until = t.spaces[k].meshes[m].until } }
     }
     out.cmds.push(.Space { rect: r, id: t.spaces[k].id, radius: t.nodes[i].style.radius, alpha: (clampf(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() })
 }

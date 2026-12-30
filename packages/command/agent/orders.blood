@@ -40,6 +40,7 @@ priv const STREAM: u32 = 39
 priv const TALK: u32 = 40
 priv const FULL: u32 = 41
 priv const CALL: u32 = 42
+priv const HELD: u32 = 43
 
 // How an order ends.
 priv const DONE: u32 = 0
@@ -93,6 +94,7 @@ fn App.carry_out(mut a: App, raw: [u8]) needs { Agent } fails { Problem, std.sys
         FORGET => {
             a.forget_timer(id)
             a.host.takes.retain { t => t != id }
+            if a.host.hands.order == .Some(id) { a.host.hands.order = .None }
             if a.host.lines.contains(id) { a.host.lines.retain { l => l != id }; a.says("closed the line") }
         }
         DECODE => a.host.pictures.push([id, ms, std.bytes.load_u32_le(body, 0), std.bytes.load_u32_le(body, 4)])
@@ -122,6 +124,7 @@ fn App.carry_out(mut a: App, raw: [u8]) needs { Agent } fails { Problem, std.sys
         }
         TELL => a.says(if head.is_empty() { "said \"${lossy(body)}\"" } else { "said ${body.len()} bytes" })
         SHORTCUTS => { let all = std.text.split_whitespace(lossy(body)); a.host.shortcuts_id = id; a.host.shortcuts = all.map { w => w.clone() } }
+        HELD => { a.host.hands.order = .Some(id); a.tell_hands()? }
         ONLINE => a.answer(id, DONE)?
         VIEWS => for line in lossy(body).lines() {
             let cells = line.split("\t")

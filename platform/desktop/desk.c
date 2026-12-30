@@ -383,6 +383,9 @@ static bool forget_more(uint32_t id) {
 #ifdef TALKS
     if (talk_hang_up(id)) return true;
 #endif
+#ifdef HOLDS
+    if (forget_controls(id)) return true;
+#endif
     return forget_gear(id);
 }
 
@@ -437,6 +440,9 @@ static bool take_order(void) {
     case PICK: case CLIP: case BUZZ: case AWAKE: case SOUND: case SOCKET: case TELL: case ONLINE: case FULL:
         gear_order(kind, id, ms, name, head, (uint8_t *)body, size[2]);
         break;
+#endif
+#ifdef HOLDS
+    case HOLD_KEYS: desk_controls(id); break;
 #endif
 #ifdef VIEW
     case VIEWS: views_order((uint8_t *)body, size[2]); break;

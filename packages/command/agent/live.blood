@@ -139,7 +139,7 @@ priv fn App.use_it(mut a: App, kind: u32, id: u64 = 0, x: f64 = 0.0, y: f64 = 0.
     bits & USED != 0
 }
 
-fn App.live_event(mut a: App, kind: u32, x: f64, y: f64, z: f64) -> bool needs { Agent } fails { Problem, std.sys.IoError } { a.use_it(EVENT, kind.to_u64(), x, y, z)? }
+fn App.live_event(mut a: App, kind: u32, x: f64, y: f64, z: f64, id: u32) -> bool needs { Agent } fails { Problem, std.sys.IoError } { a.use_it(EVENT, kind.to_u64() | id.to_u64() << 32, x, y, z)? }
 
 fn App.live_act(mut a: App, id: u64, kind: u32, value: f64) -> bool needs { Agent } fails { Problem, std.sys.IoError } { a.use_it(ACTION, id, kind.to_f64(), value)? }
 

@@ -282,7 +282,7 @@ priv fn paragraph(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraint
     let limit = match kind { .Field => UNBOUNDED, .Area => shrink(c.max_w, CARET), _ => if style.wrap { c.max_w } else { UNBOUNDED } }
     let lines = std.mem.take(mut t.nodes[i].lines)
     lines.clear()
-    find_runs(mut t.nodes[i], fonts, parts.directions, mut t.wanted)
+    find_runs(mut t.nodes[i], fonts, parts.directions, parts.spaced, mut t.wanted)
     let plain = t.nodes[i].runs.is_empty()
     let most = if kind is .Text { style.lines.to_u64() } else { 0 }
     let widest = if plain {

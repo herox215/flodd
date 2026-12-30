@@ -108,7 +108,7 @@ test "a model has the colours of its corners, and one cut short is empty" {
 test "only a space that allows it is drawn coarser" {
     let b = flodd.gpu.Batch.new()
     for (coarse_if_slow, near) in [(false, 2.0f32), (true, -2.0)] {
-        let words = scene_words(mut b, SpaceView { id: 1, meshes: [block_mesh()], eye: Eye { near: 2.0, coarse_if_slow } }, 40, 40, [], true, Parts { })
+        let words = scene_words(mut b, SpaceView { id: 1, meshes: [block_mesh()], eye: Eye { near: 2.0, coarse_if_slow } }, 40, 40, [], [], true, Parts { })
         assert std.f32.from_bits(words[2]) == near
     }
 }

@@ -402,6 +402,22 @@ void face_look(uint32_t bits) {
 
 // Keys and input methods
 
+#ifdef HOLDS
+const char *held_key(unsigned code);
+void held_front(bool front);
+
+static void turned_front(GtkWindow *window, GParamSpec *what, gpointer none) {
+    (void)what; (void)none;
+    held_front(gtk_window_is_active(window));
+}
+
+// GDK counts the keys from 8.
+static void key_up(GtkEventControllerKey *controller, guint value, guint code, GdkModifierType held, gpointer none) {
+    (void)controller; (void)value; (void)held; (void)none;
+    desk_hold(held_key(code - 8), false);
+}
+#endif
+
 #ifdef GEAR
 static void turned_active(GtkWindow *window, GParamSpec *what, gpointer none) {
     (void)what; (void)none;
@@ -422,6 +438,9 @@ static gboolean key(GtkEventControllerKey *controller, guint value, guint code, 
     else if (value >= GDK_KEY_F1 && value <= GDK_KEY_F12) snprintf(name, sizeof name, "F%u", value - GDK_KEY_F1 + 1);
     for (size_t i = 0; i < G_N_ELEMENTS(named); i++) if (named[i].value == value) g_strlcpy(name, named[i].name, sizeof name);
     if (desk_shortcut(ctrl, held & GDK_ALT_MASK, shift, name)) return TRUE;
+#endif
+#ifdef HOLDS
+    if (desk_hold(held_key(code - 8), true) && !ctrl && !(held & GDK_ALT_MASK)) return TRUE;
 #endif
     if (ctrl && (value == GDK_KEY_BackSpace || value == GDK_KEY_Delete)) {
         desk_erase(value == GDK_KEY_Delete ? KEY_WORD_RIGHT : KEY_WORD_LEFT);
@@ -673,10 +692,16 @@ static void activate(GApplication *app, gpointer none) {
 #ifdef GEAR
     g_signal_connect(win.window, "notify::is-active", G_CALLBACK(turned_active), NULL);
 #endif
+#ifdef HOLDS
+    g_signal_connect(win.window, "notify::is-active", G_CALLBACK(turned_front), NULL);
+#endif
     // Before the window's own keys, which would move GTK's focus.
     win.keys = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(win.keys, GTK_PHASE_CAPTURE);
     g_signal_connect(win.keys, "key-pressed", G_CALLBACK(key), NULL);
+#ifdef HOLDS
+    g_signal_connect(win.keys, "key-released", G_CALLBACK(key_up), NULL);
+#endif
     gtk_widget_add_controller(win.window, win.keys);
     GtkWidget *view = g_object_new(view_get_type(), NULL);
     if (!slim) add_area(view);

@@ -328,14 +328,15 @@ fn paint_runs(n: Node, fonts: Fonts, from: u64, to: u64, x: f32, y: f32, view: R
             continue
         }
         if r.word == DOTS { paint_dots(font.size, left, y, p.w, ink, mut out) }
-        if fonts.system.word(r.word) is .None { continue }
+        let .Some(word) = fonts.system.word(r.word) else { continue }
         // Columns of the whole word that this line shows.
         let a = r.reach(fonts, p.from)
-        let b = r.reach(fonts, p.to)
-        let lo = std.f32.round((if p.back() { r.w - b } else { a }) * scale).to_i32()
-        let hi = std.f32.round((if p.back() { r.w - a } else { b }) * scale).to_i32()
-        let origin = std.f32.round(left * scale).to_i32() - lo
-        let width = std.f32.round(r.w * scale).to_i32()
+        // Its pixels end before the space behind it, or that would need new ones for each spacing.
+        let b = if p.to >= r.to { word.w } else { r.reach(fonts, p.to) }
+        let lo = std.f32.round((if p.back() { word.w - b } else { a }) * scale).to_i32()
+        let hi = std.f32.round((if p.back() { word.w - a } else { b }) * scale).to_i32()
+        let origin = std.f32.round((if p.back() { left + p.w - b + a } else { left }) * scale).to_i32() - lo
+        let width = std.f32.round(word.w * scale).to_i32()
         let x0 = lo
         while x0 < hi {
             let x1 = std.num.min(hi, (x0 / PIECE_W + 1) * PIECE_W)
@@ -371,7 +372,7 @@ priv fn reversed(text: str) -> str {
 /// A text that belongs to no widget, laid out in one line.
 fn loose_text(fonts: Fonts, text: str, font: TextStyle, mut wanted: Vec<WordOrder>) -> Node {
     let n = Node { id: 0, kind: .Text, text: text.clone(), font }
-    find_runs(mut n, fonts, false, mut wanted)
+    find_runs(mut n, fonts, false, false, mut wanted)
     let w: f32 = 0.0
     if n.runs.is_empty() { w = fonts.pick(font).width(text, font.size, font.spacing) }
     for r in n.runs { w += r.w }

@@ -3,8 +3,8 @@
 namespace command.agent
 
 // The numbers of packages/flodd/embed.blood, embed_work.blood and reader.blood.
-priv const DOWN: u32 = 1
-priv const UP: u32 = 3
+const DOWN: u32 = 1
+const UP: u32 = 3
 const KEY: u32 = 6
 priv const RESIZE: u32 = 7
 priv const AROUND: u32 = 13
@@ -117,6 +117,7 @@ pub struct Host {
     shortcuts: Vec<str> = []
     /// The order that wants to hear of them.
     shortcuts_id: u32 = 0
+    hands: Hands = Hands { }
     dark: bool = false
     still: bool = false
     text: f64 = 1.0
@@ -181,7 +182,7 @@ priv fn App.read(mut a: App, name: str, one: Option<u32> = .None) -> Vec<u8> nee
 
 /// Answers whether the app used it.
 fn App.event(mut a: App, kind: u32, x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0, id: u32 = 0) -> bool needs { Agent } fails { Problem, std.sys.IoError } {
-    if a.is_live() { return a.live_event(kind, x, y, z)? }
+    if a.is_live() { return a.live_event(kind, x, y, z, id)? }
     let bits = Calls.event(a.at("fl_event"), a.host.handle, kind, id, x.to_f32(), y.to_f32(), z.to_f32(), a.now)
     a.crashed()?
     if bits & COPY != 0 { a.clip = lossy(a.read("fl_copied")?) }
@@ -262,6 +263,13 @@ fn App.press(mut a: App, name: str) needs { Agent } fails { Problem, std.sys.IoE
         a.host.shortcuts = []
         return a.answer(id, 0, "", std.bytes.of_str(name))?
     }
+    if a.host.hands.order is .Some(_) {
+        a.hold_key(name, true)?
+        a.now += FRAME
+        let none: Vec<u32> = []
+        let _ = a.frame(mut none)?
+        return a.hold_key(name, false)?
+    }
     for n in 0..KEYS.len() { if KEYS[n].lower() == name.lower() { let _ = a.event(KEY, n.to_f64())?; return } }
     let all = KEYS.to_vec()
     all.append_cloned(wanted)
@@ -308,7 +316,8 @@ fn App.settle(mut a: App, least: f64 = 0.0) needs { Agent } fails { Problem, std
         a.work()?
         if bits & AGAIN != 0 { continue }
         let moving = bits & ANIMATING != 0
-        if (!moving && a.now >= until) || a.now >= late { return }
+        // A game moves all the time, so there it goes on only as long as a step says.
+        if a.now >= (if moving && !a.is_game() { late } else { until }) { return }
         let step = a.now + FRAME
         if !moving {
             // Nothing happens before the next timer.

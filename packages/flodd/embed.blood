@@ -85,7 +85,7 @@ pub struct Host<S, Msg> {
     priv batch: flodd.gpu.Batch = flodd.gpu.Batch.new()
     /// The number of the last order to decode a picture.
     priv decodes: u32 = 0
-    /// The finger that drives the app. Others are ignored, except by [[Host.pinch]].
+    /// The finger that drives the app. Others are ignored, except by [[Host.pinch]] and [[Host.follows]].
     priv finger: Option<u32> = .None
     priv pinch: Pinch = Pinch { }
     /// The field as the host last heard of it.
@@ -111,6 +111,7 @@ pub fn Host.open<S, Msg>(move state: S, w: f32, h: f32, scale: f32, fonts: [u8])
 
 /// Feeds one event. The answer lacks `USED` for a key the app did not use, so the host can act on Back.
 pub fn Host.event<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, kind: u32, id: u32, a: f32, b: f32, c: f32, t: f64, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts = flodd.Parts { }) -> u32 {
+    if parts.fingers && host.follows(kind, id, a, b, view, on, parts) { return USED | HELD }
     if parts.zoom && host.pinch(kind, id, a, b, c, parts) { return USED | HELD }
     if kind == HOVER {
         let old = host.app.hovered
@@ -161,6 +162,20 @@ pub fn Host.event<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, kind
     if host.app.copied is .Some(_) { bits |= COPY }
     if host.app.wants_paste { bits |= PASTE }
     bits
+}
+
+/// Takes an event of a finger that is on a `Ui.touches`, and leaves all others to the rest of the app.
+priv fn Host.follows<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, kind: u32, id: u32, x: f32, y: f32, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts) -> bool {
+    if kind == PAUSE { host.app.drop_fingers(); return false }
+    // It meets what the last message made of the screen.
+    if kind == DOWN { host.app.settle(view, on, parts) }
+    match kind {
+        DOWN => host.app.finger(.Down, id, x, y, parts)
+        MOVE => host.app.finger(.Move, id, x, y, parts)
+        UP => host.app.finger(.Up, id, x, y, parts)
+        CANCEL => host.app.finger(.Gone, id, x, y, parts)
+        _ => false
+    }
 }
 
 /// How many numbers [[Host.field]] writes and [[Host.edit]] reads. Positions count UTF-16 units.

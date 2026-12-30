@@ -112,6 +112,17 @@ fn plain_text(face: Font, text: str) -> bool {
     true
 }
 
+/// True for scripts whose letters change with their neighbours. Latin, Greek and Cyrillic ones, Hebrew and signs do not.
+fn letters_join(text: str) -> bool {
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        if within(d.c, 0x600, 0x1dff) || within(d.c, 0xa800, 0xabff) || within(d.c, 0xfb50, 0xfefe) || within(d.c, 0x10a00, 0x11fff) { return true }
+        at += d.len
+    }
+    false
+}
+
 /// The end of the character that starts with `c` in front of `at`, with everything glued to it.
 priv fn letter_end(text: str, c: u32, at: u64) -> u64 {
     let end = at

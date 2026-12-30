@@ -1,0 +1,246 @@
+/// Tests of figures that walk among walls, and of rays.
+namespace flodd
+
+priv fn off_by(a: f32, b: f32, by: f32 = 0.005) -> bool { (a - b).abs() <= by }
+
+priv fn slab(x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, turn: V3 = V3 { }) -> Solid { Solid { at: V3.of(x, y, z), size: V3.of(w, h, d), turn } }
+
+/// A floor whose top is at 0.
+priv fn floor() -> Walls {
+    let w = Walls.new()
+    w.block(slab(0.0, -0.5, 0.0, 400.0, 1.0, 400.0))
+    w
+}
+
+priv fn go(w: Walls, mut who: Walker, way: V3, seconds: f32, rate: f32 = 60.0) {
+    for _ in 0..(seconds * rate + 0.5).to_u64() { w.walk(mut who, way, 1.0 / rate) }
+}
+
+test "a figure falls, stands, and jumps as high as it should with any number of pictures" {
+    for rate in [20.0f32, 60.0, 144.0] {
+        let w = floor()
+        let who = Walker { at: V3.of(0.0, 3.0, 0.0) }
+        w.walk(mut who, V3 { }, 1.0 / rate)
+        assert !who.stands
+        go(w, mut who, V3 { }, 2.0, rate)
+        assert who.stands && off_by(who.at.y, 0.0, 0.0001) && who.lift == 0.0
+        who.jump(1.2)
+        let top = 0.0f32
+        for _ in 0..rate.to_u64() * 2 { w.walk(mut who, V3 { }, 1.0 / rate); top = std.f32.max(top, who.at.y) }
+        assert off_by(top, 1.2, 0.03) && who.stands
+        // In the air there is no second jump.
+        who.jump(1.0)
+        w.walk(mut who, V3 { }, 1.0 / rate)
+        let lift = who.lift
+        who.jump(5.0)
+        assert who.lift == lift
+    }
+}
+
+test "it stops at a wall and slides along it, also when the wall is turned" {
+    let w = floor()
+    w.block(slab(3.0, 1.5, 0.0, 1.0, 3.0, 20.0))
+    let who = Walker { }
+    go(w, mut who, V3.of(5.0, 0.0, 2.0), 1.5)
+    assert off_by(who.at.x, 2.15) && off_by(who.at.z, 3.0, 0.02) && off_by(who.at.y, 0.0, 0.0001) && who.stands
+    let w = floor()
+    w.block(slab(3.0, 1.5, 0.0, 1.0, 3.0, 20.0, V3.of(0.0, 30.0, 0.0)))
+    let who = Walker { }
+    go(w, mut who, V3.of(5.0, 0.0, 0.0), 1.0)
+    // Its middle is as far from the plane of the wall as it is wide.
+    let n = V3.of(-0.8660254, 0.0, 0.5)
+    let gap = who.at.plus(V3.of(3.0, 0.0, 0.0), -1.0).dot(n) - 0.5
+    assert off_by(gap, 0.35) && who.at.z.abs() > 0.5
+}
+
+test "nothing is thin enough to be run through" {
+    let w = floor()
+    w.block(slab(3.0, 1.5, 0.0, 0.01, 3.0, 20.0))
+    for speed in [5.0f32, 50.0, 400.0] {
+        let who = Walker { }
+        for _ in 0..20u64 { w.walk(mut who, V3.of(speed, 0.0, 0.0), 0.05) }
+        assert off_by(who.at.x, 3.0 - 0.005 - 0.35)
+    }
+    // Nor to fall through.
+    let w = Walls.new()
+    w.block(slab(0.0, 0.0, 0.0, 9.0, 0.01, 9.0))
+    let who = Walker { at: V3 { y: 200.0 } }
+    go(w, mut who, V3 { }, 12.0, 20.0)
+    assert who.stands && off_by(who.at.y, 0.005)
+}
+
+test "it stays in a corner, and between walls that meet" {
+    let w = floor()
+    w.block(slab(3.0, 1.5, 0.0, 1.0, 3.0, 9.0))
+    w.block(slab(0.0, 1.5, 3.0, 9.0, 3.0, 1.0))
+    let who = Walker { }
+    go(w, mut who, V3.of(4.0, 0.0, 4.0), 2.0)
+    assert off_by(who.at.x, 2.15) && off_by(who.at.z, 2.15)
+    let w = floor()
+    w.block(slab(4.0, 1.5, 1.6, 10.0, 3.0, 1.0, V3.of(0.0, 12.0, 0.0)))
+    w.block(slab(4.0, 1.5, -1.6, 10.0, 3.0, 1.0, V3.of(0.0, -12.0, 0.0)))
+    let who = Walker { }
+    go(w, mut who, V3.of(8.0, 0.0, 0.0), 2.0)
+    let held = who.at
+    go(w, mut who, V3.of(8.0, 0.0, 0.0), 1.0)
+    assert who.at.x < 8.5 && off_by(who.at.x, held.x, 0.05) && who.at.z.abs() < 0.2 && deepest(w.all, who) < 0.01
+}
+
+test "it goes up and down stairs and no higher than a step" {
+    let w = floor()
+    for i in 0..6u64 { w.block(slab(2.0 + i.to_f32() * 0.4, 0.15 + i.to_f32() * 0.15, 0.0, 0.4, 0.3 * (i + 1).to_f32(), 4.0)) }
+    let who = Walker { }
+    go(w, mut who, V3.of(2.0, 0.0, 0.0), 1.95)
+    assert who.stands && off_by(who.at.y, 1.8)
+    let left = false
+    for _ in 0..90u64 { w.walk(mut who, V3.of(-2.0, 0.0, 0.0), 1.0 / 60.0); left = left || !who.stands }
+    assert !left && off_by(who.at.y, 0.0, 0.0001)
+    for (high, over) in [(0.34f32, true), (0.4f32, false), (0.6f32, false)] {
+        let w = floor()
+        w.block(slab(3.0, high * 0.5, 0.0, 2.0, high, 4.0))
+        let who = Walker { }
+        go(w, mut who, V3.of(2.0, 0.0, 0.0), 1.5)
+        assert (who.at.y > 0.1) == over
+        assert over || off_by(who.at.x, 1.65, 0.2)
+        // With a jump it gets there.
+        if !over {
+            who.jump(1.0)
+            go(w, mut who, V3.of(2.0, 0.0, 0.0), 0.95)
+            assert off_by(who.at.y, high) && who.stands
+        }
+    }
+}
+
+test "it walks up a ramp, rests on it, and not on one that is too steep" {
+    for (turn, climbs) in [(20.0f32, true), (45.0, true), (60.0, false), (80.0, false)] {
+        let w = floor()
+        w.block(slab(5.0, 0.0, 0.0, 12.0, 1.0, 6.0, V3.of(0.0, 0.0, turn)))
+        let who = Walker { at: V3.of(-3.0, 0.0, 0.0) }
+        go(w, mut who, V3.of(3.0, 0.0, 0.0), 3.0)
+        assert (who.at.y > 0.8) == climbs
+        let at = who.at
+        go(w, mut who, V3 { }, 2.0)
+        assert who.stands && who.at == at
+    }
+    // From above it slides down the steep one.
+    let w = floor()
+    w.block(slab(5.0, 0.0, 0.0, 12.0, 1.0, 6.0, V3.of(0.0, 0.0, 65.0)))
+    let who = Walker { at: V3.of(5.0, 6.0, 0.0) }
+    go(w, mut who, V3 { }, 4.0)
+    assert who.stands && off_by(who.at.y, 0.0, 0.0001)
+}
+
+test "a ceiling ends a jump, and a low one keeps it out" {
+    let w = floor()
+    w.block(slab(0.0, 2.5, 0.0, 4.0, 1.0, 4.0))
+    let who = Walker { }
+    go(w, mut who, V3 { }, 0.1)
+    who.jump(3.0)
+    let top = 0.0f32
+    for _ in 0..60u64 { w.walk(mut who, V3 { }, 1.0 / 60.0); top = std.f32.max(top, who.at.y) }
+    assert off_by(top, 0.2, 0.01) && who.stands && off_by(who.at.y, 0.0, 0.0001)
+    let w = floor()
+    w.block(slab(5.0, 2.0, 0.0, 4.0, 1.0, 4.0))
+    let who = Walker { }
+    go(w, mut who, V3.of(3.0, 0.0, 0.0), 2.0)
+    assert who.at.x < 3.0 && off_by(who.at.y, 0.0, 0.0001)
+    // A step leads up to where the head has no room.
+    let w = floor()
+    w.block(slab(5.0, 0.15, 0.0, 4.0, 0.3, 4.0))
+    w.block(slab(5.0, 2.4, 0.0, 4.0, 1.0, 4.0))
+    let who = Walker { }
+    go(w, mut who, V3.of(3.0, 0.0, 0.0), 2.0)
+    assert who.at.x < 3.2 && off_by(who.at.y, 0.0, 0.0001) && deepest(w.all, who) < 0.01
+}
+
+test "it stands at an edge, falls beyond it, and a door pushes it aside" {
+    let w = Walls.new()
+    w.block(slab(0.0, -0.5, 0.0, 4.0, 1.0, 4.0))
+    let who = Walker { at: V3 { x: 2.1 } }
+    go(w, mut who, V3 { }, 1.0)
+    assert who.stands && off_by(who.at.y, 0.0, 0.0001)
+    go(w, mut who, V3.of(2.0, 0.0, 0.0), 1.0)
+    assert !who.stands && who.at.y < -1.0
+    let w = floor()
+    w.block(slab(0.0, 1.5, 5.0, 1.0, 3.0, 1.0))
+    let who = Walker { }
+    go(w, mut who, V3 { }, 0.5)
+    w.move_block(1, slab(0.2, 1.5, 0.0, 1.0, 3.0, 1.0))
+    go(w, mut who, V3 { }, 0.5)
+    assert off_by(who.at.x, -0.65, 0.02) && off_by(who.at.y, 0.0, 0.0001)
+}
+
+test "a ball is a wall too" {
+    let w = floor()
+    w.ball(Solid { at: V3.of(3.0, 1.0, 0.0), size: V3.all(2.0) })
+    let who = Walker { }
+    go(w, mut who, V3.of(3.0, 0.0, 0.0), 1.0)
+    assert off_by(who.at.x, 1.65, 0.02)
+    // Past its side it slides around.
+    let who = Walker { at: V3 { z: 0.3 } }
+    go(w, mut who, V3.of(3.0, 0.0, 0.0), 3.0)
+    assert who.at.x > 4.0 && deepest(w.all, who) < 0.01
+}
+
+test "a ray meets what is nearest, from outside only" {
+    let w = floor()
+    w.block(slab(0.0, 1.0, -5.0, 2.0, 2.0, 1.0))
+    w.ball(Solid { at: V3.of(0.0, 1.0, -3.0), size: V3.all(1.0) })
+    let hit = w.ray(V3 { y: 1.0 }, V3 { z: -2.0 }) ?? Hit { }
+    assert hit.solid == 2 && off_by(hit.far, 2.5) && off_by(hit.at.z, -2.5) && off_by(hit.normal.z, 1.0)
+    let hit = w.ray(V3.of(0.9, 1.0, 0.0), V3 { z: -1.0 }) ?? Hit { }
+    assert hit.solid == 1 && off_by(hit.far, 4.5) && off_by(hit.normal.z, 1.0)
+    let hit = w.ray(V3 { y: 1.0, x: 3.0 }, V3.of(0.0, -1.0, 0.0)) ?? Hit { }
+    assert hit.solid == 0 && off_by(hit.far, 1.0) && off_by(hit.normal.y, 1.0)
+    assert w.ray(V3 { y: 1.0 }, V3 { z: 1.0 }) is .None
+    assert w.ray(V3 { y: 1.0 }, V3 { z: -1.0 }, 2.0) is .None
+    assert w.ray(V3 { y: 1.0 }, V3 { }) is .None
+    // From inside the ball it meets the block behind.
+    assert (w.ray(V3.of(0.0, 1.0, -3.0), V3 { z: -1.0 }) ?? Hit { }).solid == 1
+    // A turned block, by its corner.
+    let w = Walls.new()
+    w.block(slab(0.0, 0.0, 0.0, 2.0, 2.0, 2.0, V3.of(0.0, 45.0, 0.0)))
+    assert off_by((w.ray(V3 { z: 5.0 }, V3 { z: -1.0 }) ?? Hit { }).far, 5.0 - 1.4142135, 0.001)
+}
+
+test "a shot meets a figure at its side, its head and not beside it" {
+    let who = Walker { at: V3 { z: -5.0 } }
+    let hit = who.ray(V3 { y: 1.0 }, V3 { z: -1.0 }) ?? Hit { }
+    assert off_by(hit.far, 4.65) && off_by(hit.normal.z, 1.0)
+    assert who.ray(V3 { y: 1.75 }, V3 { z: -1.0 }) is .Some(_)
+    assert who.ray(V3 { y: 1.85 }, V3 { z: -1.0 }) is .None
+    assert who.ray(V3.of(0.36, 1.0, 0.0), V3 { z: -1.0 }) is .None
+    assert who.ray(V3 { y: 1.0 }, V3 { z: 1.0 }) is .None
+    assert off_by((who.ray(V3.of(0.0, 5.0, -5.0), V3 { y: -1.0 }) ?? Hit { }).far, 3.2)
+}
+
+/// The next of a row of numbers from 0 to 1 that look like chance and are always the same.
+priv fn chance(mut seed: u64) -> f32 {
+    seed = (seed * 48271) % 2147483647
+    (seed % 10000).to_f32() / 10000.0
+}
+
+test "wherever it walks and jumps in a heap of blocks, it is never in one" {
+    let seed = 77u64
+    for _ in 0..60u64 {
+        let w = floor()
+        for _ in 0..40u64 {
+            let at = V3.of(chance(mut seed) * 16.0 - 8.0, chance(mut seed) * 3.0, chance(mut seed) * 16.0 - 8.0)
+            let turn = V3.of(chance(mut seed) * 360.0, chance(mut seed) * 360.0, chance(mut seed) * 360.0)
+            // None where it starts.
+            if at.x * at.x + at.z * at.z < 9.0 { continue }
+            w.block(Solid { at, turn, size: V3.of(0.3 + chance(mut seed) * 2.0, 0.3 + chance(mut seed) * 2.0, 0.3 + chance(mut seed) * 2.0) })
+        }
+        let who = Walker { }
+        for _ in 0..12u64 {
+            let way = V3.of(chance(mut seed) * 16.0 - 8.0, 0.0, chance(mut seed) * 16.0 - 8.0)
+            for i in 0..40u64 {
+                if i % 15 == 0 { who.jump(chance(mut seed) * 2.0) }
+                let before = who.at
+                w.walk(mut who, way, 0.01 + chance(mut seed) * 0.03)
+                assert deepest(w.all, who) < 0.01 && who.at.y > -0.01
+                assert who.at.plus(before, -1.0).length() < 1.5
+            }
+        }
+    }
+}

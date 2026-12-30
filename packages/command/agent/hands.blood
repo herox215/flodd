@@ -1,0 +1,113 @@
+/// The steps for games: keys and buttons that stay down, the sticks of a gamepad, and fingers that rest on the screen.
+namespace command.agent
+
+priv const MOVE: u32 = 2
+
+const HELD_KEYS: [str; 25] = ["Space", "Enter", "Escape", "Tab", "Backspace", "Delete", "Up", "Down", "Left", "Right", "Shift", "Control", "Alt", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11",
+    "F12"]
+priv const BUTTONS: [str; 17] = ["A", "B", "X", "Y", "L", "R", "L2", "R2", "Select", "Start", "L3", "R3", "Up", "Down", "Left", "Right", "Home"]
+
+/// What is held in an app without a window.
+pub struct Hands {
+    /// The order that wants to hear of it.
+    order: Option<u32> = .None
+    /// Buttons of the gamepad begin with `Pad `.
+    down: Vec<str> = []
+    /// Both sticks of the gamepad, in percent.
+    sticks: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// Whether a step has used the gamepad.
+    pad: bool = false
+    /// The number of each finger that is down, and where it is.
+    fingers: Vec<(u32, f64, f64)> = []
+}
+
+/// Whether time only passes with `wait`, because the app is a game that never comes to rest.
+fn App.is_game(a: App) -> bool { a.host.hands.order is .Some(_) || !a.host.hands.fingers.is_empty() }
+
+fn App.tell_hands(mut a: App) needs { Agent } fails { Problem } {
+    let .Some(order) = a.host.hands.order else { return }
+    let keys: Vec<str> = a.host.hands.down.filter { k => !k.starts_with("Pad ") }
+    let text = std.text.join(keys, " ")
+    if a.host.hands.pad {
+        text.push("\n0")
+        for s in a.host.hands.sticks { text.push(" ${std.f64.round(s).to_i64()}") }
+        for b in ["L2", "R2"] { text.push(if a.host.hands.down.contains("Pad $b") { " 100" } else { " 0" }) }
+        for k in a.host.hands.down { if k.starts_with("Pad ") { text.push(" ${k[4..k.len()]}") } }
+    }
+    a.answer(order, 100, "", std.bytes.of_str(text))?
+}
+
+priv fn App.asks_for_hands(mut a: App) fails { Problem } {
+    if a.is_live() { fail problem("a running app hears its real keyboard; `press`, `release` and `stick` work in `flodd run`") }
+    if a.host.hands.order is .None { fail problem("the app does not ask what is held, see `flodd api Work.hold`; `key` presses a key for a moment") }
+}
+
+/// Puts a key or a button down, or lets it go.
+fn App.hold_key(mut a: App, key: str, down: bool) needs { Agent } fails { Problem } {
+    a.asks_for_hands()?
+    let name = held_name(key.trim())?
+    if down == a.host.hands.down.contains(name) { fail problem("$name is ${if down { "already down" } else { "not down" }}") }
+    if name.starts_with("Pad ") { a.host.hands.pad = true }
+    if down { a.host.hands.down.push(name) } else { a.host.hands.down.retain { k => k != name } }
+    a.tell_hands()?
+}
+
+/// A key as the app hears of it, or a failure with those that there are.
+fn held_name(key: str) -> str fails { Problem } {
+    if key.lower().starts_with("pad ") {
+        let button = key[4..key.len()].trim().upper()
+        for b in BUTTONS { if b.upper() == button { return "Pad $b" } }
+        fail problem("a gamepad has no button ${quote(button)}, only ${std.text.join(BUTTONS.to_vec(), " ")}")
+    }
+    for k in HELD_KEYS { if k.lower() == key.lower() { return k.clone() } }
+    if key.len() == 1 && key != " " { return key.upper() }
+    fail problem("no key ${quote(key)}: a letter, a digit or a sign, ${std.text.join(HELD_KEYS.to_vec(), " ")}, or a button of a gamepad such as `Pad A`")
+}
+
+/// `stick left 0 1` pushes it ahead.
+fn App.push_stick(mut a: App, rest: str) needs { Agent } fails { Problem } {
+    a.asks_for_hands()?
+    let words = std.text.split_whitespace(rest)
+    if words.len() != 3 || !(words[0] == "left" || words[0] == "right") { fail problem("write `stick left 0 1`: which one, how far to the right and how far ahead, from -1 to 1") }
+    let from: u64 = if words[0] == "left" { 0 } else { 2 }
+    for i in 0..2u64 { a.host.hands.sticks[from + i] = std.f64.clamp(number(words[i + 1])?, -1.0, 1.0) * 100.0 }
+    a.host.hands.pad = true
+    a.tell_hands()?
+}
+
+/// `finger 1 Walk 0,-40`: puts a finger down, or moves it when it is down.
+fn App.put_finger(mut a: App, rest: str) needs { Agent } fails { Problem, std.sys.IoError } {
+    let (first, place) = word_of(rest)
+    let id = finger_of(first)?
+    if place.trim().is_empty() { fail problem("write `finger 1 NAME`, `finger 1 NAME 0,-40` for so far from its middle, or `finger 1 100,300`") }
+    let (x, y) = (0.0f64, 0.0f64)
+    if pattern("^\\s*(\\d+)\\s*,\\s*(\\d+)\\s*$$").find(place) is .Some(at) { x = number(at.groups[0])?; y = number(at.groups[1])? } else {
+        let name = place.clone()
+        if pattern("^(.*\\S)\\s+(-?\\d+)\\s*,\\s*(-?\\d+)\\s*$$").find(place) is .Some(at) { name = at.groups[0].clone(); x = number(at.groups[1])?; y = number(at.groups[2])? }
+        // With a finger down nothing scrolls, so it has to be in sight.
+        let i = a.find_any(name)?
+        x += i.x + i.w / 2.0
+        y += i.y + i.h / 2.0
+    }
+    let down = a.host.hands.fingers.any { f => f.0 == id }
+    a.host.hands.fingers.retain { f => f.0 != id }
+    a.host.hands.fingers.push((id, x, y))
+    let _ = a.event(if down { MOVE } else { DOWN }, x, y, 0.0, id)?
+}
+
+fn App.lift_finger(mut a: App, rest: str) needs { Agent } fails { Problem, std.sys.IoError } {
+    let id = finger_of(rest)?
+    for f in a.host.hands.fingers.clone() {
+        if f.0 != id { continue }
+        a.host.hands.fingers.retain { f => f.0 != id }
+        let _ = a.event(UP, f.1, f.2, 0.0, id)?
+        return
+    }
+    fail problem("finger $id is not down")
+}
+
+priv fn finger_of(text: str) -> u32 fails { Problem } {
+    let n: u64 = text.trim().parse_u64() ?? fail problem("a finger has a number from 1 to 9, as in `finger 1 Walk`")
+    if n == 0 || n > 9 { fail problem("a finger has a number from 1 to 9") }
+    n.to_u32()
+}

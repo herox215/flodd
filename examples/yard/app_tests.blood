@@ -1,0 +1,74 @@
+/// The rules of the yard, without a screen.
+namespace yard
+
+const BEAT_OF_60: f32 = 0.016666668
+
+/// The hero walks for so long, in the direction of `x` and `z`.
+priv fn go(mut s: State, x: f32, z: f32, seconds: f32) {
+    let left = seconds
+    while left > 0.0 { s.walls.walk(mut s.hero, flodd.V3 { x: x * 5.0, z: z * 5.0 }, BEAT_OF_60); left -= BEAT_OF_60 }
+}
+
+priv fn started() -> State { let s = State { }; s.begin(); s }
+
+test "a wall stops the hero, and one at an angle lets them slide along" {
+    let s = started()
+    go(mut s, 1.0, 1.0, 6.0)
+    assert (s.hero.at.x - 11.15).abs() < 0.03 && (s.hero.at.z - 11.15).abs() < 0.03 && s.hero.at.y.abs() < 0.01
+    let s = started()
+    s.hero.at = flodd.V3 { z: 4.0 }
+    go(mut s, 0.0, -1.0, 0.8)
+    assert s.hero.at.x.abs() > 0.2 && s.hero.at.z > 0.9
+}
+
+test "the ramp and the stairs lead up to the wide wall" {
+    for x in [-6.5f32, 6.0] {
+        let s = started()
+        s.hero.at = flodd.V3 { x, z: 0.5 }
+        go(mut s, 0.0, -1.0, 1.9)
+        assert (s.hero.at.y - 2.4).abs() < 0.05 && s.hero.stands
+    }
+}
+
+test "a jump leads onto a low block, and not onto a high one" {
+    for (x, y) in [(-7.0f32, 1.0f32), (-9.2, 0.0)] {
+        let s = started()
+        s.hero.at = flodd.V3 { x, z: 7.5 }
+        go(mut s, 0.0, 0.0, 0.1)
+        s.hero.jump(1.3)
+        go(mut s, 0.0, -1.0, 0.45)
+        go(mut s, 0.0, 0.0, 1.0)
+        assert (s.hero.at.y - y).abs() < 0.02
+    }
+}
+
+test "a shot puts out the lamp it hits, but none behind a wall" {
+    let s = started()
+    // Straight at the clay wall, which hides the lamp behind it.
+    s.tilt = 0.0
+    s.shoot()
+    assert s.shots == 1 && !s.out.any { o => o }
+    for i in 0..LAMPS.len() {
+        let l = LAMPS[i]
+        // From a side where nothing stands between.
+        let (dx, dz): (f32, f32) = match i { 0 => (0.0f32, 5.0f32), 1 => (0.0, 4.4), 2 => (3.0, 3.0), 3 => (0.0, 6.0), 4 => (0.0, 4.0), _ => (-3.0, 0.5) }
+        s.hero.at = flodd.V3 { x: l.x + dx, y: l.y - 1.3, z: l.z + dz }
+        aim_at(mut s, l)
+        s.shoot()
+        assert s.out[i]
+    }
+    assert s.is_over()
+    s.shoot()
+    assert s.shots == 7
+    s.begin()
+    assert !s.is_over() && s.shots == 0
+}
+
+/// Turns until the middle of the picture shows this place. The eye moves with the view, so it takes a few rounds.
+priv fn aim_at(mut s: State, to: flodd.V3) {
+    for _ in 0..30 {
+        let way = to.plus(s.eye(), -1.0)
+        s.turn = std.f32.atan2(-way.x, -way.z) * 57.29578
+        s.tilt = std.f32.atan2(way.y, (way.x * way.x + way.z * way.z).sqrt()) * 57.29578
+    }
+}

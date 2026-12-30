@@ -1,7 +1,7 @@
 /// The steps of `flodd run`, `flodd use` and `flodd test`: what a person would do, and what they would look at.
 namespace command.agent
 
-const STEPS: [str; 17] = ["tap", "hold", "set", "type", "key", "scroll", "find", "wait", "open", "size", "restart", "expect", "gone", "see", "state", "why", "shot"]
+const STEPS: [str; 22] = ["tap", "hold", "set", "type", "key", "scroll", "find", "wait", "open", "size", "restart", "expect", "gone", "see", "state", "why", "shot", "press", "release", "stick", "finger", "lift"]
 /// These change nothing.
 priv const LOOKS: [str; 7] = ["expect", "gone", "see", "state", "why", "shot", "page"]
 
@@ -105,6 +105,11 @@ fn App.play(mut a: App, step: str) needs { Agent } fails { Problem, std.sys.IoEr
             a.write(rest)?
         }
         "key" => a.press(rest)?
+        "press" => a.hold_key(rest, true)?
+        "release" => a.hold_key(rest, false)?
+        "stick" => a.push_stick(rest)?
+        "finger" => a.put_finger(rest)?
+        "lift" => a.lift_finger(rest)?
         "hear" => a.hear(rest)?
         "scroll" => {
             let (name, by) = last_of(rest)

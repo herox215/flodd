@@ -30,7 +30,7 @@ priv fn SpaceView.lay(s: SpaceView, mut c: flodd.raster.Canvas, mut px: [u32], c
     let w = std.f32.max(1.0, std.f32.round(w * k)).to_u32()
     let h = std.f32.max(1.0, std.f32.round(h * k)).to_u32()
     // A picture that has come makes it another space.
-    let (covers, sum) = if parts.surfaces { s.covers(mut c, list.pictures) } else { (Vec.new<u64>(), 0u64) }
+    let (covers, sum) = if parts.surfaces { s.covers(mut c, list.pictures, parts) } else { (Vec.new<u64>(), 0u64) }
     let (at, due) = c.still(s.id, s.stamp + (sum << 20), w, h)
     if due { c.stills[at].px = s.pixels(w, h, covers, c.covers, parts) }
     flodd.sample.draw(c, mut px, c.stills[at], box, v, box.fit_radius(radius * c.scale), alpha, true)
@@ -67,7 +67,7 @@ priv fn SpaceView.draw_all<K: SceneKind>(s: SpaceView, w: u32, h: u32, covers: [
     let out: Vec<u32> = Vec.filled(w.to_u64() * h.to_u64(), 0)
     let faces: Vec<Face> = []
     let order = s.order()
-    for k in order.view_of() { s.add_faces(k, w.to_f32(), h.to_f32(), mut faces, rich && parts.mirrors && more.pass is .Mirrored, kind, parts) }
+    for k in order.view_of() { s.add_faces(k, w.to_f32(), h.to_f32(), mut faces, rich && parts.mirrors && more.pass is .Mirrored, covers, pyramids, kind, parts) }
     let drops = if rich && parts.sprays { more.drops(s.eye, w.to_f32(), h.to_f32()) } else { [] }
     let cells = w.to_u64() * BAND.to_u64() * 4
     let depth: Vec<f32> = Vec.filled(cells, 0.0)
@@ -127,10 +127,10 @@ priv fn dye_of(a: u32, b: u32, by: u32) -> f32 { ((a >> by) & 255).to_f32() * ((
 
 /// Adds the faces of a shape that look at the eye. In a mirror they go round the other way, and `turned` turns them back.
 @inline(never)
-priv fn SpaceView.add_faces<K: SceneKind>(s: SpaceView, k: u64, w: f32, h: f32, mut out: Vec<Face>, turned: bool, kind: K, parts: Parts) {
+priv fn SpaceView.add_faces<K: SceneKind>(s: SpaceView, k: u64, w: f32, h: f32, mut out: Vec<Face>, turned: bool, covers: [u64], pyramids: [flodd.shelf.Shown], kind: K, parts: Parts) {
     let rich = kind.is_rich()
     let one = s.shapes[k]
-    let m = s.meshes[one.mesh()]
+    let m = s.meshes[if parts.land { s.covering(one.mesh(), covers, pyramids) } else { one.mesh() }]
     // Sides of something mirrored, as cross products tell them, point inwards.
     let to = one.frame.facing(m.seen, V3 { }.plus(one.frame.at, if turned { 1.0 } else { -1.0 }), false)
     let pins: Vec<Pin> = Vec.with_capacity(m.corners.len())

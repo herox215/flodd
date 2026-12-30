@@ -144,7 +144,8 @@ ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
 
 `flodd dev` in the folder of an app, or `tools/flodd dev [EXAMPLE]` here, shows the app in the browser and builds it after every saved change. The new code goes
 on where the old one was, about 0.8 s after saving. `flodd dev android` does the same on a phone or an emulator, `flodd dev linux`
-or `macos` in a window and `flodd dev terminal` in the terminal; `tools/flodd dev` has `--android`, `--window` and `--terminal` for that. A change that does not compile leaves the app as it was: the browser and the terminal
+or `macos` in a window and `flodd dev terminal` in the terminal; `tools/flodd dev` has `--android`, `--window` and `--terminal` for that. In the browser the app has the whole page. How long a reload took, which fields went back to their default and what is larger than its box is in the browser's console.
+A change that does not compile leaves the app as it was: the browser and the terminal
 show the error over it, a window says the place in its title, and all but the terminal print it where they were started. The app's state
 and messages derive `flodd.Keep`, and so does every type inside them:
 
@@ -158,7 +159,7 @@ and messages derive `flodd.Keep`, and so does every type inside them:
   changed goes back to its default and is reported.
 - Not kept: the undo history, the keyboard's preview, touches and movements under way. A scroll position or the focus is lost
   when the code around it moves in the tree, unless `ui.key` names the place.
-- A new default for a field that the state already has shows after "Restart", or after starting the app again on Android.
+- A new default for a field that the state already has shows after loading the page again in the browser, after `flodd use restart`, or after starting the app again on Android.
 - In the browser, running requests answer `.Offline` and timers end at once, because each version has a page of its own.
 - Code that does not compile, or fails in its first frame, changes nothing: the old code goes on. After a later failure the next change
   goes on from the state at the last one.
@@ -717,8 +718,8 @@ ui.text("Aurora", flodd.TextStyle { size: 48.0, weight: 300, spacing: -0.5 }.fam
 - `ui.clip` and `ui.blend` keep pixels of their own, as `ui.turn` does, also for a while out of sight, and cut off what reaches beyond their box. Round corners of a block or a picture
   need no `ui.clip`: `Style.radius` and `Look.corners` cost less. In an app with `ui.blend` or glass the graphics chip draws these parts on Android, Linux and the web, so a change costs little there. It needs
   a block without see-through colours at the bottom of a part that has mixing inside, such as an `ui.image` with a `bg`; the core draws any other. A look on a `ui.turn` does nothing; put it on the block inside.
-- `weight` goes from 100 to 900, and `spacing` is in pixels. "The app's font" below says how an app gets its families. Words that the system draws have
-  no spacing.
+- `weight` goes from 100 to 900, and `spacing` is in pixels. "The app's font" below says how an app gets its families. In an app that calls
+  `ui.system_font`, words that the system draws have it too, except between letters that join, as in Arabic, Hindi or Thai. Elsewhere such words have none.
 - An app that uses none of this carries none of it. `ui.look` costs 12 KB of a compressed web app, glass 4 KB more, `ui.clip`
   10 KB more with what it shares with `ui.turn`, and `ui.blend` 3 KB on top of that.
 - `examples/design` shows them all.
@@ -859,6 +860,41 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
 - Without a finger on the screen that phone goes to 60 pictures a second after 3 seconds, whatever an app asks for. Measure with a finger that rests on it.
 - It costs 23 KB of a compressed web app, shadows 4 KB more, pictures on surfaces 1 KB more than `ui.image`, which they need as well, and figures 7 KB. An app has only what it
   uses, and one without `ui.space` has none of it. `examples/space` is a small game, `examples/fox` shows shadows, pictures and figures, and `examples/lake` light and mirrors.
+
+## Games
+
+`examples/yard` is a small one with all of this: a figure walks through a yard, climbs, jumps and shoots out the lamps, with a keyboard, a gamepad or two thumbs.
+
+```blood
+.Start => { s.walls.block(GROUND); for b in HOUSES { s.walls.block(b) }; s.held = w.hold(.Held) }    // the same solids that `g.block` draws
+.Held => {                                                                   // comes with each key or button that goes down or up
+    s.held.hear(mut w, .Held)                                                // call it once for each `.Held`
+    if s.held.hit("Space") || s.held.hit("Pad A") { s.hero.jump(1.3) }       // `hit` once when it goes down, `has` as long as it is down
+}
+.Stick(a) => s.stick = a
+.Tick(seconds) => s.walls.walk(mut s.hero, s.stick.plus(s.held.way()).over_ground(s.turn, 5.0), seconds)    // 5 metres a second
+.Shoot => if s.walls.ray(s.eye(), s.ahead(), 60.0) is .Some(hit) { s.mark = hit.at }                 // also `hit.solid`, `hit.normal`, `hit.far`
+
+ui.every_frame(!s.paused) { seconds => .Tick(seconds) }                      // once for each picture, and nothing while it is false
+ui.touches(style, { finger, f => .Look(finger, f) }) { mut ui => .. }        // every step of each finger, with a number that it keeps
+ui.stick(s.stick, 132.0, th) { a => .Stick(a) }                              // for a thumb
+ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // answers when a finger comes down, also while others are elsewhere
+```
+
+- Keys have the names of their places on an American keyboard, so `W A S D` lie together on every one. Until `w.cancel(s.held.id)` they do nothing else, such as scroll, except for `Tab`, `Enter`, `Escape`,
+  `F1` to `F12` and those with Command, Control or Alt. An app with other pages asks when the game opens and cancels when it closes. A field with the cursor keeps its keys.
+  All keys are up when the window is no longer in front. On a Mac they also are while Command is down, because the system does not say then when a key goes up.
+- `held.way()` is `W A S D`, the arrows, the left stick and the cross in one, and `held.look()` the right stick. Every button is there as `Pad A`, and `held.pads` has each gamepad by itself.
+  The middle 15 % of a stick count as rest. A browser shows a gamepad only after a button was pressed on it. On Linux they come from `/dev/input/js*`.
+- A figure is an upright pillar with round ends, `tall` and `wide`. It slides along walls, goes up steps of `step` and ramps of up to 50 degrees, stands on edges, and falls. Each step of stairs must be at least half as deep as
+  the figure is wide. `hero.stands` says whether it does, and `hero.at` is the place of its feet. However few pictures a device shows, it never goes through a wall.
+- `walls.ball` is a round obstacle, `walls.move_block(i, solid)` moves one, such as a door, and `hero.ray(from, way)` says whether a shot meets a figure.
+- For tests and agents: `flodd run yard 'press W' 'wait 500' 'press F' 'release W'`, `'stick left 0 1'`, `'key Pad X'`, `'finger 1 Walk'`, `'finger 1 Walk 0,-60'`, `'finger 2 Shoot'`, `'lift 1'`. Time only
+  passes with `wait`. In the running app, `flodd use` has the fingers but not `press`, `release` and `stick`.
+- Compressed WebAssembly: the held keys and gamepads take 2.3 KB and 1.5 KB of script, `ui.touches`, `ui.trigger` and `ui.stick` together 1.9 KB, a figure among walls 2.3 KB, and `ui.every_frame` 0.4 KB. An app without them has none of it.
+- What is missing: a wall is a block or a ball and never the shape of a model; the stones of `g.matter` are no walls; a lift does not carry who stands on it; two figures walk through each other;
+  gamepads do not tremble; a mouse is not caught. A terminal says neither when a key goes up nor what a gamepad does, so `w.hold` answers `.Err(.Refused)` there.
+- Tried with made-up keys, gamepads and fingers in Chrome and on a Mac. Not tried: a real gamepad, two fingers on a phone, and Linux.
 
 ## Animations and effects from files
 
@@ -1012,7 +1048,7 @@ ui.snackbar(s.gone, "Deleted", 0.0, th) { mut ui => ui.snackbar_action("Undo", t
   topmost one stays at the upper edge until the next one pushes it away. Give a head the colour of the page.
 - `ui.on_show(msg)` in one of the last rows of a `ui.list` or `ui.feed` sends `msg` when that comes into sight, which is when to load more.
 - `ui.show(turn)` right after a widget scrolls the page to it, and `ui.focus(turn)` right after a field puts the cursor there, whenever `turn` is another number.
-- `ui.touch(style, { f => .. })` hears every step of a finger, with its place in pixels: to draw, to sign, for a joystick.
+- `ui.touch(style, { f => .. })` hears every step of a finger, with its place in pixels: to draw, to sign. Several fingers at once are in "Games".
 - Carrying things from one place to another takes four parts and a `flodd.Drag` in the state: `ui.draggable` around the thing, `ui.drop_zone` around each place, `ui.carried`
   last in the window, and `.Drag(d) => s.drag = d` in `on`. A finger rests first, so that the page can still scroll; a mouse picks it up at once.
 - `ui.wrap`, `ui.grid`, `ui.grid_list`, `ui.side_scroll`, `ui.ratio` and `ui.at_most` arrange what rows and columns cannot.

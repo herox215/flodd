@@ -26,10 +26,13 @@ try {
   page.on("console", line => { if (line.type() === "error" || /service worker/.test(line.text())) errors.push(line.text()) })
   await page.goto(address)
   const app = page.frameLocator("iframe:not(.next)")
-  const said = text => page.locator("#say", { hasText: text }).waitFor({ timeout: 60_000 })
+  const said = text => page.locator("#say", { hasText: text }).waitFor({ state: "attached", timeout: 60_000 })
   const shows = text => app.getByText(text, { exact: true }).first().waitFor({ state: "attached", timeout: 10_000 })
 
   await said("Running")
+  // The app has the whole page, with nothing of the page around it in sight.
+  assert.deepEqual(await page.locator("iframe:not(.next)").boundingBox(), { x: 0, y: 0, ...page.viewportSize() })
+  for (const id of ["#say", "#error"]) assert.equal(await page.locator(id).isVisible(), false)
   for (let n = 1; n < 3; n++) {
     await app.getByRole("button", { name: "Add one" }).click({ force: true })
     await shows(`Count: ${n}`)
@@ -51,6 +54,11 @@ try {
   await shows("Add one")
   assert.equal(await page.locator("#error").innerText(), "")
 
+  // Loading the page again starts the app without its state.
+  await page.reload()
+  await said("Running")
+  await shows("Count: 0")
+
   // Its console stays clean, also of a missing service worker.
   assert.deepEqual(errors, [])
 
@@ -59,7 +67,7 @@ try {
   for (let n = 0; n < 8; n++) {
     const tab = await context.newPage()
     await tab.goto(address, { timeout: 10_000 })
-    await tab.locator("#say", { hasText: "Running" }).waitFor({ timeout: 10_000 })
+    await tab.locator("#say", { hasText: "Running" }).waitFor({ state: "attached", timeout: 10_000 })
   }
   await said("Paused")
   await page.locator("#say").click()

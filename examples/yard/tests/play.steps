@@ -1,0 +1,23 @@
+# Keys that are held walk, and two fingers walk and shoot at once.
+expect 6 lamps left
+press W
+wait 600
+expect state.hero.stands is true
+press F
+release F
+expect 1 shot
+release W
+finger 1 Walk
+finger 1 Walk 0,-60
+finger 2 Shoot
+expect 2 shots
+expect state.stick.y is 1
+lift 2
+lift 1
+expect state.stick.y is 0
+tap Jump
+wait 100
+expect state.hero.stands is false
+stick left 0 1
+key Pad X
+expect 3 shots

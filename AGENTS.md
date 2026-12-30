@@ -151,6 +151,9 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
   Stones that fall, hit each other and pile up are `g.matter(s.round, s.throws) { mut m => m.block(solid) }`, and a push to `s.throws` throws a ball: `examples/tumble`. All of it:
   the guide, "Things in three dimensions", `examples/space`, `examples/fox`, `examples/lake` and `examples/storm`. `Camera { coarse_if_slow: true }` lets weak
   chips draw a moving space coarser; without it the look never changes.
+- A game: keys that are held and gamepads are `w.hold(.Held)` with `s.held.has("W")`, several fingers `ui.touches`, `ui.stick` and `ui.trigger`, a beat for each picture
+  `ui.every_frame`, a figure that walls stop `s.walls.walk(mut s.hero, way, seconds)`, and what a shot hits `s.walls.ray(from, way)`: the guide, "Games", and `examples/yard`.
+  Its steps for `flodd run` are `'press W'`, `'release W'`, `'stick left 0 1'`, `'finger 1 Walk'` and `'lift 1'`.
 - An animation from a designer is `ui.lottie` after `flodd lottie FILE.json`, a shader `ui.effect` after `flodd effect FILE.frag`, or `ui.picture_effect` when it reads photos: the guide, "Animations and effects from files", and `examples/effects`.
 - A video is `ui.video`, a web page inside the app `ui.web_page`, a GIF `ui.moving_image`: the guide, "Videos, moving pictures and web pages". An answer in Markdown is `ui.markdown`, numbers are `ui.chart`.
 - An answer that arrives in pieces, as from an AI, is `w.stream` with `s.stream.hear`: the guide, "Network, timers and storage", and `examples/chat`. No key of a provider goes into an app.

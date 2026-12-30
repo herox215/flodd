@@ -42,6 +42,41 @@ test "the font of the system draws all words, for a host that can" {
     }
 }
 
+priv fn spaced_out(spacing: f32, mut ui: Ui<f32>) {
+    ui.system_font(true)
+    ui.text("Tow \u{645}\u{631}", TextStyle { size: 16.0, spacing, wrap: false })
+}
+
+priv fn spaced_out_on(mut s: f32, move m: f32, mut _w: Work<f32>) { s = m }
+
+test "space between letters also moves those that the system draws, but never tears joined ones apart" {
+    provide { std.sys.Host } {
+        let app = App.new<f32, f32>(5.0, test_fonts()?, 200.0, 100.0)
+        app.use_system(1.0)
+        let _ = app.frame(0.0, spaced_out, spaced_out_on)
+        let words = app.next_words()
+        assert words.len() == 4 && words[0].text == "T" && words[2].text == "w" && words[3].text == "\u{645}\u{631}"
+        for w in words { app.take_word(w.key, Word { w: 10.0, up: 10.0, down: 2.0 }) }
+        app.took_words()
+        let _ = app.frame(1.0, spaced_out, spaced_out_on)
+        let from = word_places(app.list)
+        assert from.len() == 4 && from[1] - from[0] == 15.0 && from[2] - from[1] == 15.0
+        // Another space needs no new pixels, only other places.
+        assert app.next_pieces().len() == 4
+        app.state = 9.0
+        app.refresh()
+        let _ = app.frame(2.0, spaced_out, spaced_out_on)
+        let to = word_places(app.list)
+        assert app.next_words().is_empty() && app.next_pieces().is_empty() && to[1] - to[0] == 19.0 && to[2] - to[1] == 19.0
+    }
+}
+
+priv fn word_places(l: DisplayList) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for c in l.cmds { if c is .Word { x, .. } { out.push(x) } }
+    out
+}
+
 test "an app follows the look, the language and the text size of the system" {
     let now = Around { dark: true, still: true, text_scale: 1.3, language: (4 << 15) | (5 << 10) | (1 << 5) | 20 }
     let ui: Ui<u32> = Ui { around: now }

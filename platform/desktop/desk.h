@@ -14,7 +14,7 @@ enum { KEY_BACKSPACE, KEY_DELETE, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END, KEY_EN
 enum { DONE = 0, OFFLINE = 1, TIMEOUT = 2, MISSING = 3, STORAGE = 4, REFUSED = 5, DISMISSED = 6, PIECE = 100 };
 
 // The orders of packages/flodd/gear.blood, for gear.c and gear.m.
-enum { PICK = 23, CLIP, BUZZ, AWAKE, SOUND, SOCKET, TELL, SHORTCUTS, RETURNED, ONLINE, VIEWS, FULL = 41, CALL };
+enum { PICK = 23, CLIP, BUZZ, AWAKE, SOUND, SOCKET, TELL, SHORTCUTS, RETURNED, ONLINE, VIEWS, FULL = 41, CALL, HOLD_KEYS };
 
 // A file inside the program. The build writes the list: both fonts, then the pictures, then one without a name.
 typedef struct { const char *name; const uint8_t *from, *to; } DeskFile;
@@ -100,6 +100,18 @@ uint64_t desk_ring(void); // the id of the control that the keys are on, 0 for n
 // key of the system for shortcuts.
 bool desk_shortcut(bool mod, bool alt, bool shift, const char *key);
 void desk_back(void); // the window has the keys again after it lost them
+#endif
+#ifdef HOLDS // held.c, for packages/flodd/held.blood
+// A key by its name there goes down or up, without the key for shortcuts. Answers whether it is for the app alone, so that it does nothing else.
+bool desk_hold(const char *key, bool down);
+void desk_drop(void); // all are up, such as when another window has the keys
+// The gamepads as lines behind the keys, see CONTROLS in packages/flodd/embed_work.blood.
+void desk_pads(const char *lines);
+void desk_controls(uint32_t id);
+bool forget_controls(uint32_t id);
+// Two numbers for a stick, each from -1 to 1 and ahead above 0. One that nobody touches trembles a little, which is left out.
+void add_stick(char **at, const char *end, float x, float y);
+void face_controls(bool on); // calls desk_pads, soon and then with each change, until it is `false`
 #endif
 void desk_act(const Sense *s, uint32_t kind, float value);
 

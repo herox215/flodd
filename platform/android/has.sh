@@ -4,7 +4,7 @@
 echo "package dev.flodd;"
 echo "/** What the app uses of the device, and whether it asks for swipe_back. R8 leaves out the rest. */"
 echo "final class Has {"
-for use in SHARE FILE PHOTO NOTE REMINDER PLACE EXACT SCAN NOW DATABASE SWIPE PICK CLIP BUZZ AWAKE SOUND SOCKET KEYS BACK ONLINE VIEW SECRET PROVE ENTER RECORD STREAM LINK TALK FULL CALL PUSH FETCH TIMER KEEP OPEN TEXTS PICTURES; do
+for use in SHARE FILE PHOTO NOTE REMINDER PLACE EXACT SCAN NOW DATABASE SWIPE PICK CLIP BUZZ AWAKE SOUND SOCKET KEYS BACK ONLINE HELD VIEW SECRET PROVE ENTER RECORD STREAM LINK TALK FULL CALL PUSH FETCH TIMER KEEP OPEN TEXTS PICTURES; do
   case " $(echo "$*" | tr a-z A-Z) " in *" $use "*) has=true ;; *) has=false ;; esac
   echo "    static final boolean $use = $has;"
 done

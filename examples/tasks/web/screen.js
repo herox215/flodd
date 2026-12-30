@@ -9,21 +9,24 @@ export const AGAIN = 64
 // The core draws so many rows at a time, which need little memory and stay in the cache of the processor.
 const STRIPE = 64
 
+// A canvas is empty once its size is set, so that waits until there is a frame to fill it. Until then the browser stretches the last one.
+const fit = (canvas, size) => { if (size) [canvas.width, canvas.height] = size }
+
 function pixelScreen(e, app, canvas) {
   const paint = canvas.getContext("2d", { alpha: false })
   const damage = e.blood_alloc(16, 16) >>> 0
-  let px = 0, len = 0
+  let px = 0, len = 0, next
   return {
-    size(width, height) {
+    size(...size) {
       if (px) e.blood_free(px, len * 4)
-      canvas.width = width
-      canvas.height = height
-      len = width * STRIPE
+      next = size
+      len = size[0] * STRIPE
       px = e.blood_alloc(len * 4, 16) >>> 0
     },
     frame(now) {
       const bits = e.fl_frame(app, now, 0, 0, damage, 4)
       if (bits & CHANGED) {
+        next = fit(canvas, next)
         const [x, y, w, h] = new Int32Array(e.memory.buffer, damage, 4)
         for (let top = y; w && top < y + h; top += STRIPE) {
           e.fl_rows(app, top, px, len)
@@ -132,7 +135,7 @@ function quickScreen(e, app, canvas, shaders, redraw, gpu) {
     size(...now) {
       size = now
       screen.size(...size)
-      rests = 0 // it is empty now
+      rests = 0 // the last picture has the wrong size
       const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = canvas
       over.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;pointer-events:none;border-radius:${getComputedStyle(canvas).borderRadius}`
     },
@@ -171,7 +174,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
   const info = e.blood_alloc(12, 16) >>> 0
   let boxes = 0, room = 0, atlas = 0, side = 0, fresh = 1, lost = false, stale = true
   let steps = 0, step_room = 0
-  let view, texture_side = 0, pictures = [], shown = 0
+  let view, texture_side = 0, pictures = [], shown = 0, next
 
   const boxRoom = count => {
     if (boxes) e.blood_free(boxes, room * BOX)
@@ -352,9 +355,8 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
   atlasRoom(1024)
   prepare()
   return {
-    size(width, height) {
-      canvas.width = width
-      canvas.height = height
+    size(...size) {
+      next = size
       stale = true
     },
     frame(now) {
@@ -362,6 +364,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
       const coarse = !lost && gpu.space?.moves(bits & ANIMATING)
       if (!lost && !(bits & AGAIN) && (stale || coarse || bits & CHANGED || gpu.effect?.late.size)) {
         stale = false
+        next = fit(canvas, next)
         draw()
         gpu.space?.over()
       }

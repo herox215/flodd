@@ -43,7 +43,7 @@ draws_spaces() { case " $uses " in *" space "*) native_host+=(-DSPACE) ;; esac; 
 # What an app that scans, or in which solids fall, has more of. Both use the core from another thread.
 more() { case " $uses " in *" scan "*) echo platform/scan/embed_scan.blood ;; esac; case " $uses " in *" matter "*) echo platform/matter/embed_matter.blood platform/matter/embed_crew.blood ;; esac; }
 # What the app uses of packages/flodd/device.blood and database.blood. A development build has all, because the next change may use it.
-uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online view secret prove enter record stream talk full call push bluetooth fetch timer keep open texts pictures space surfaces shade figures crowds sky mirrors lamps bloom sprays effect samples looks behind matter"
+uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online held view secret prove enter record stream talk full call push bluetooth fetch timer keep open texts pictures space surfaces shade figures crowds sky mirrors lamps bloom sprays effect samples looks behind matter"
 
 cp "$here/AndroidManifest.xml" "$manifest"
 own=$(sh tools/flodd about "$name" "$manifest") # the app's own id, if it has one

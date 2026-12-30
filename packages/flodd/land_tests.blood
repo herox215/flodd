@@ -45,7 +45,7 @@ test "a tilted map takes fine pictures where it is near and few in all" {
     let steep = Land.new(MapView { tilt: 60.0, turn: 30.0, ..m }, Size { w: 400.0, h: 800.0 }).tiles(MapTiles { })
     assert flat.any { t => t.level == 13 } && !flat.any { t => t.level == 14 || t.level == 11 }
     assert steep.any { t => t.level == 13 } && steep.any { t => t.level == 11 }
-    assert flat.len() < 30 && steep.len() < 60
+    assert flat.len() < 30 && steep.len() < 80
     // The whole world has its edge in the north, and goes on in the east.
     for t in Land.new(MapView { close: 1.0, tilt: 60.0 }, Size { w: 400.0, h: 800.0 }).tiles(MapTiles { }) { assert t.row >= 0 && t.row < 1i64 << t.level.to_i64() }
     assert LandTile { level: 2, column: 0 - 1, row: 1 }.url(MapTiles { url: "{z}/{x}/{y}" }) == "2/3/1"
@@ -83,4 +83,40 @@ priv fn use_land() needs { std.sys.Fs } fails { std.sys.IoError, BadFont, image.
 
 test "fingers move, turn and tilt a map, and a pin stays at its place" {
     provide { std.sys.Host } { use_land()? }
+}
+
+test "no two pictures of a map lie in one place" {
+    let m = MapView { tilt: 50.0, turn: 20.0, ..MapView.at(48.137, 11.575, 15.0) }
+    let wanted = Land.new(m, Size { w: 900.0, h: 700.0 }).tiles(MapTiles { })
+    let count = 0u32
+    for t in wanted { if t.last { count += 1 } }
+    let coarse: Vec<LandTile> = []
+    for t in wanted { if t.level == 11 { coarse.push(t) } }
+    assert !coarse.is_empty() && coarse.len() < wanted.len()
+    // As many pieces before the fine ones have come as after that.
+    for here in [coarse, wanted.clone()] {
+        let all = pieces(wanted, here)
+        assert all.len().to_u32() == count
+        for i in 0..all.len() { for k in 0..i {
+            let (a, b) = (all[i].tile, all[k].tile)
+            let up = std.num.min(a.level, b.level)
+            assert a.column >> (a.level - up).to_i64() != b.column >> (b.level - up).to_i64() || a.row >> (a.level - up).to_i64() != b.row >> (b.level - up).to_i64()
+        } }
+    }
+    for p in pieces(wanted, wanted) { assert p.from[p.from.len() - 1] == p.tile }
+}
+
+test "a coarser picture stays until the finer one is decoded" {
+    let pictures = Pictures { }
+    for key in [7u64, 8] { pictures.put(key, drawn_picture(4, 4, key)) }
+    let s = SpaceView { id: 1, meshes: [Mesh { id: 1, picture: 7 }, Mesh { id: 2, picture: 8, until: 0 }, Mesh { id: 3, picture: 8, until: 3 }, Mesh { id: 4, picture: 7 }] }
+    let shelf = flodd.shelf.Shelf.new()
+    assert s.cover_of(2, mut shelf, pictures, Parts { }) == (2, .None)
+    // Both were asked for. The coarse one comes first.
+    for key in [7u64, 8] {
+        for p in mut shelf.places { if p.key == key { p.state = .Asked; p.order = 40 + key.to_u32() } }
+        assert shelf.loaded(40 + key.to_u32()) is .Some(_)
+        let (mesh, place) = s.cover_of(2, mut shelf, pictures, Parts { })
+        assert mesh == (if key == 7 { 3 } else { 2 }) && place is .Some(_)
+    }
 }

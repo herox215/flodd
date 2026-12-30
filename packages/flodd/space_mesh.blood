@@ -13,6 +13,8 @@ struct Mesh {
     picture: u64 = 0
     spots: Vec<Spot2> = []
     tint: u32 = 0xffffff
+    /// The mesh with the same corners and another picture that stands in until this one's is decoded, or 0. Only a map has such.
+    until: u32 = 0
     /// Which bones hold each corner, and in the first mesh of a figure all that moves it, see `figure.blood`.
     grips: Vec<Hold> = []
     rig: Vec<f32> = []

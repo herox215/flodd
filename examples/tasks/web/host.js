@@ -275,6 +275,8 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
     send(KIND.resize, 0, w, h, scale())
     surface()
     voice.size()
+    // The browser shows the new size right after this, so the picture for it cannot wait for the next frame.
+    now()
   }).observe(canvas)
   document.addEventListener("visibilitychange", () => { if (document.hidden) send(KIND.pause, 0, 0, 0, 0) })
   surface()

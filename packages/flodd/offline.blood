@@ -82,12 +82,12 @@ fn Work.goes_on<Msg>(mut w: Work<Msg>, i: u64, id: u32, move got: Result<Reply, 
     .Some((done.then, move result))
 }
 
-/// The addresses of all pictures that a map needs within `wide` pixels around the middle of `m`: from three steps further away than `m` shows, as
+/// The addresses of all pictures that a map needs within `wide` pixels around the middle of `m`: from four steps further away than `m` shows, as
 /// a tilted map needs, to `deeper` steps closer. A step further away also reaches twice as far, for the ground at the horizon. A step closer has four times as many. The server has to allow that; the public one of OpenStreetMap does not.
 pub fn MapTiles.around(t: MapTiles, m: MapView, wide: f32, deeper: u32) -> Vec<str> {
     let out: Vec<str> = []
     let near = std.num.min(std.f32.round(m.close).to_u32(), t.most)
-    for level in (if near > 3 { near - 3 } else { 0 })..std.num.min(near + deeper, t.most) + 1 {
+    for level in (if near > 4 { near - 4 } else { 0 })..std.num.min(near + deeper, t.most) + 1 {
         let further = if near > level { (1u32 << (near - level)).to_f64() } else { 1.0 }
         let half = wide.to_f64() * 0.5 * further / world_of(m, t.side)
         let count = (1i64 << level.to_i64()).to_f64()

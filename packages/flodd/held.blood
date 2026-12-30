@@ -1,0 +1,188 @@
+/// What a game needs to know about a keyboard and gamepads: which keys and buttons are down now, and where the sticks are. [[Work.shortcuts]] is for
+/// commands, and says only that something was pressed.
+namespace flodd
+
+/// A direction with a length up to 1: `x` to the right and `y` ahead, which on a screen is up.
+@derive(Copy, Eq, Show, Keep)
+pub struct Lean { x: f32 = 0.0, y: f32 = 0.0 }
+
+pub fn Lean.length(a: Lean) -> f32 { (a.x * a.x + a.y * a.y).sqrt() }
+/// Both together, and no longer than 1, such as a stick on the screen and the keys.
+pub fn Lean.plus(a: Lean, b: Lean) -> Lean { a.and(b).short() }
+priv fn Lean.and(a: Lean, b: Lean) -> Lean { Lean { x: a.x + b.x, y: a.y + b.y } }
+priv fn Lean.short(a: Lean) -> Lean {
+    let l = a.length()
+    if l > 1.0 { Lean { x: a.x / l, y: a.y / l } } else { a }
+}
+
+/// The same over the ground of a space, `speed` long, for somebody who looks along -z and is turned by so many degrees to the left:
+/// the way that [[Walls.walk]] takes.
+pub fn Lean.over_ground(a: Lean, turn: f32, speed: f32) -> V3 {
+    let (sin, cos) = sines(V3 { y: turn })
+    V3 { x: (a.x * cos.y - a.y * sin.y) * speed, z: (-a.x * sin.y - a.y * cos.y) * speed }
+}
+
+/// A gamepad, with the names of an Xbox one for its buttons: `A B X Y L R L2 R2 L3 R3 Select Start Home Up Down Left Right`. On another
+/// one `A` is the lowest of the four on the right.
+@derive(Eq, Keep)
+pub struct Gamepad {
+    /// It stays the same as long as the gamepad is connected.
+    id: u32 = 0
+    /// The left stick, which rests at 0.
+    way: Lean = Lean { }
+    /// The right stick.
+    look: Lean = Lean { }
+    /// How far the lower buttons at the back are pulled, from 0 to 1.
+    l2: f32 = 0.0
+    r2: f32 = 0.0
+    /// What is down, with a space before and after each.
+    priv down: str = ""
+}
+
+pub fn Gamepad.has(p: Gamepad, button: str) -> bool { is_listed(p.down, button) }
+
+/// What is held now. The app keeps it, asks once with [[Work.hold]] and hears each change:
+///
+/// ```blood
+/// held: flodd.Controls = flodd.Controls.new()                  // in the state
+/// .Start => s.held = w.hold(.Held)
+/// .Held => {
+///     s.held.hear(mut w, .Held)
+///     if s.held.hit("Space") || s.held.hit("Pad A") { s.hero.jump(1.2) }
+/// }
+/// .Tick(seconds) => s.level.walk(mut s.hero, s.held.way().over_ground(s.turn, 5.0), seconds)      // from ui.every_frame
+/// ```
+///
+/// Keys have the names of their places on an American keyboard, so `W A S D` lie together on every one: a letter, a digit, a sign such as `,`,
+/// `Space Enter Escape Tab Backspace Delete Up Down Left Right Shift Control Alt` and `F1` to `F12`. Buttons of any gamepad are there as well, as `Pad A`.
+/// A field with the cursor keeps its keys, and all are up when the window is no longer in front.
+@derive(Eq, Keep)
+pub struct Controls {
+    /// The number of the order, for [[Work.cancel]]. 0 where the platform cannot tell, as in a terminal.
+    id: u32 = 0
+    pads: Vec<Gamepad> = []
+    /// The keys that are down, as in [[Gamepad]].
+    priv keys: str = ""
+    /// Both as they were before the last change. The gamepads are one text here.
+    priv old_keys: str = ""
+    priv old_pads: str = ""
+}
+
+/// Nothing held, for the state before [[Work.hold]].
+pub fn Controls.new() -> Controls { Controls { } }
+
+/// Asks what is held on the keyboard and on gamepads. `then` comes with each change, and [[Controls.hear]] takes it in. Until [[Work.cancel]] ends it the
+/// keys do nothing else, such as scroll the page, except for `Tab`, `Enter`, `Escape`, `F1` to `F12` and those with Command, Control or Alt.
+pub fn Work.hold<Msg>(mut w: Work<Msg>, move then: Msg) -> Controls { Controls { id: w.ask(device_held(), move then) } }
+
+@inline(never)
+priv fn device_held() -> Order { Order { job: .Held } }
+
+/// Takes in what changed. Call it once each time that `then` comes.
+pub fn Controls.hear<Msg>(mut c: Controls, mut w: Work<Msg>, move then: Msg) {
+    // One that was asked for before the last cancel is over.
+    let text = ""
+    match move w.reply() {
+        .Ok(r) => {
+            w.waiting.push(Waiting { id: c.id, msg: move then, job: .Held })
+            text = r.text()
+        }
+        // Hot reload in a browser ends all orders like this.
+        .Err(.Offline) => c.id = w.hold(move then).id
+        .Err(_) => c.id = 0
+    }
+    c.old_pads = ""
+    for p in c.pads { c.old_pads.push(p.down) }
+    c.old_keys = std.mem.take(mut c.keys)
+    c.pads.clear()
+    c.read(text)
+}
+
+/// The keys that are down stand in the first line. Each other one is a gamepad: its number, both sticks and the two pulled buttons in percent, and
+/// what is down. Written as one loop, because every app with it carries this code.
+priv fn Controls.read(mut c: Controls, text: str) {
+    let bytes = std.bytes.of_str(text)
+    let n: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let (from, word, first) = (0u64, 0u64, true)
+    let down = " "
+    for i in 0..bytes.len() + 1 {
+        let b = if i < bytes.len() { bytes[i] } else { '\n' }
+        if b != ' ' && b != '\n' { continue }
+        if i > from {
+            if first || word >= 7 { down.push(text[from..i]); down.push(" ") } else {
+                let v: f32 = 0.0
+                for d in bytes[from..i] { if d != '-' { v = v * 10.0 + (d - '0').to_f32() } }
+                n[word] = if bytes[from] == '-' { -v } else { v }
+            }
+            word += 1
+        }
+        from = i + 1
+        if b != '\n' { continue }
+        let all = std.mem.take(mut down)
+        down.push(" ")
+        if first { c.keys = move all } else if word > 0 {
+            c.pads.push(Gamepad { id: n[0].to_u32(), way: at_rest(n[1], n[2]), look: at_rest(n[3], n[4]), l2: n[5] * 0.01, r2: n[6] * 0.01, down: move all })
+        }
+        first = false
+        word = 0
+    }
+}
+
+/// Whether a name is in a list with a space before and after each.
+priv fn is_listed(all: str, name: str) -> bool {
+    let (a, b) = (std.bytes.of_str(all), std.bytes.of_str(name))
+    if b.is_empty() || b[0] == ' ' { return false }
+    for i in 0..a.len() {
+        if a[i] != ' ' || i + b.len() + 1 >= a.len() || a[i + b.len() + 1] != ' ' { continue }
+        let k: u64 = 0
+        while k < b.len() && a[i + 1 + k] == b[k] { k += 1 }
+        if k == b.len() { return true }
+    }
+    false
+}
+
+/// What follows `Pad ` in the name of a button.
+priv fn button_of(key: str) -> Option<str> { if key.starts_with("Pad ") { .Some(key[4..].clone()) } else { .None } }
+
+/// How far a stick can be off its middle although nobody touches it.
+priv const LOOSE: f32 = 0.15
+
+/// A stick without its slack. Behind that it begins at 0 again, so that slow steps are possible.
+priv fn at_rest(x: f32, y: f32) -> Lean {
+    let a = Lean { x: x * 0.01, y: y * 0.01 }
+    let l = a.length()
+    if l <= LOOSE { return Lean { } }
+    let k = (std.f32.min(l, 1.0) - LOOSE) / ((1.0 - LOOSE) * l)
+    Lean { x: a.x * k, y: a.y * k }
+}
+
+/// Whether a key or button is down now, such as `W` or `Pad A`.
+pub fn Controls.has(c: Controls, key: str) -> bool {
+    match button_of(key) { .Some(b) => c.pads.any { p => p.has(b) }, .None => is_listed(c.keys, key) }
+}
+
+/// Whether it went down with this change, for what happens once each time, such as a jump. Ask right after [[Controls.hear]].
+pub fn Controls.hit(c: Controls, key: str) -> bool {
+    c.has(key) && !(match button_of(key) { .Some(b) => is_listed(c.old_pads, b), .None => is_listed(c.old_keys, key) })
+}
+
+/// Where to walk: `W A S D`, the arrows, and the left stick and the cross of every gamepad.
+pub fn Controls.way(c: Controls) -> Lean {
+    // Shortened only at the end, so that the order does not matter.
+    let all = four_ways(c.keys, "W", "S", "A", "D").and(four_ways(c.keys, "Up", "Down", "Left", "Right"))
+    for p in c.pads { all = all.and(p.way).and(four_ways(p.down, "Up", "Down", "Left", "Right")) }
+    all.short()
+}
+
+priv fn four_ways(all: str, ahead: str, back: str, left: str, right: str) -> Lean {
+    Lean { x: one_if(all, right) - one_if(all, left), y: one_if(all, ahead) - one_if(all, back) }.short()
+}
+
+priv fn one_if(all: str, name: str) -> f32 { if is_listed(all, name) { 1.0 } else { 0.0 } }
+
+/// The right stick of every gamepad, to look around.
+pub fn Controls.look(c: Controls) -> Lean {
+    let all = Lean { }
+    for p in c.pads { all = all.plus(p.look) }
+    all
+}

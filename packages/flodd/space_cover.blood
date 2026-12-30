@@ -156,14 +156,33 @@ priv struct PyramidStep { w: u32, h: u32, from: u64 = 0 }
 /// The next smaller one.
 priv fn PyramidStep.half(s: PyramidStep) -> PyramidStep { PyramidStep { w: std.num.max(s.w / 2, 1), h: std.num.max(s.h / 2, 1), from: s.from + s.w.to_u64() * s.h.to_u64() } }
 
+/// Where the picture for mesh `i` is: its own, or that of the mesh that stands in for it so far, and which mesh that is. What is missing is asked for.
+fn SpaceView.cover_of(s: SpaceView, i: u64, mut shelf: flodd.shelf.Shelf, pictures: Pictures, parts: Parts) -> (u64, Option<u64>) {
+    let at = i
+    while true {
+        if shelf.cover(pictures, s.meshes[at].picture) is .Some(place) { return (at, .Some(place)) }
+        if !parts.land || s.meshes[at].until == 0 { return (i, .None) }
+        at = s.meshes[at].until.to_u64()
+    }
+    (i, .None)
+}
+
+/// The mesh whose picture covers mesh `i` on the CPU, see [[SpaceView.cover_of]].
+fn SpaceView.covering(s: SpaceView, i: u64, covers: [u64], pyramids: [flodd.shelf.Shown]) -> u64 {
+    if i >= covers.len() || covers[i] == 0 { return i }
+    let at = i
+    while s.meshes[at].picture != pyramids[covers[i] - 1].key && s.meshes[at].until > 0 { at = s.meshes[at].until.to_u64() }
+    at
+}
+
 /// What covers each mesh of a space on the CPU: its pyramid counted from 1, or 0; and a number that is another one when a picture has come.
-fn SpaceView.covers(s: SpaceView, mut c: flodd.raster.Canvas, pictures: Pictures) -> (Vec<u64>, u64) {
+fn SpaceView.covers(s: SpaceView, mut c: flodd.raster.Canvas, pictures: Pictures, parts: Parts) -> (Vec<u64>, u64) {
     let out: Vec<u64> = []
     let sum: u64 = 0
-    for m in s.meshes {
+    for k in 0..s.meshes.len() {
         out.push(0)
-        if m.picture == 0 { continue }
-        let .Some(at) = c.shelf.cover(pictures, m.picture) else { continue }
+        if s.meshes[k].picture == 0 { continue }
+        let .Some(at) = s.cover_of(k, mut c.shelf, pictures, parts).1 else { continue }
         let i = c.pyramid(at)
         out[out.len() - 1] = i + 1
         // Many pictures go beyond what the number holds, which does no harm.

@@ -522,7 +522,7 @@ fn Tree.meets_at(t: Tree, i: u64, x: f32, y: f32, parts: Parts) -> bool {
 
 /// The topmost node under a point. Later siblings lie above earlier ones. A plain container without
 /// a colour is only an arrangement: beside its children, touch reaches what lies below it.
-priv fn hit_test<Msg>(ui: Ui<Msg>, n: u32, x: f32, y: f32, parts: Parts) -> u32 {
+fn hit_test<Msg>(ui: Ui<Msg>, n: u32, x: f32, y: f32, parts: Parts) -> u32 {
     if n == NIL { return NIL }
     let i = n.to_u64()
     if ui.tree.nodes[i].layer.inert || !ui.tree.meets_at(i, x, y, parts) { return NIL }
@@ -535,11 +535,11 @@ priv fn hit_test<Msg>(ui: Ui<Msg>, n: u32, x: f32, y: f32, parts: Parts) -> u32 
         child = ui.tree.nodes[child.to_u64()].prev
     }
     let plain = ui.tree.nodes[i].kind is .Row | .Column | .Stack | .Wrap | .Ratio | .Narrow | .Spot && ui.tree.nodes[i].style.bg.a == 0
-    if plain && !ui.tree.nodes[i].drags && !ui.tree.nodes[i].selects && ui.taps[i] is .None { NIL } else { n }
+    if plain && !ui.tree.nodes[i].drags && !(parts.fingers && ui.tree.nodes[i].pulls) && !ui.tree.nodes[i].selects && ui.taps[i] is .None { NIL } else { n }
 }
 
 /// True for a node that a finger or a wheel can move up and down. An area whose text fits leaves that to the page.
-priv fn scrolls(n: Node) -> bool { n.kind is .Scroll | .List || (n.kind is .Area && n.content > view_length(n)) }
+fn scrolls(n: Node) -> bool { n.kind is .Scroll | .List || (n.kind is .Area && n.content > view_length(n)) }
 
 priv fn scroller_at<Msg>(ui: Ui<Msg>, x: f32, y: f32, side: bool, parts: Parts) -> u32 {
     let at = hit_test(ui, ui.tree.root, x, y, parts)

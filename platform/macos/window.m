@@ -192,9 +192,36 @@ static bool shortcut(NSEvent *event) {
 - (BOOL)performKeyEquivalent:(NSEvent *)event { return (event.modifierFlags & NSEventModifierFlagCommand && shortcut(event)) || [super performKeyEquivalent:event]; }
 #endif
 
+#ifdef HOLDS
+// The name of a key by its place, as on an American keyboard, or NULL.
+static const char *key_at(unsigned short code) {
+    static const char *const names[128] = {"A", "S", "D", "F", "H", "G", "Z", "X", "C", "V", "`", "B", "Q", "W", "E", "R", "Y", "T", "1", "2", "3", "4", "6", "5", "=", "9", "7", "-", "8", "0", "]", "O", "U", "[",
+        "I", "P", "Enter", "L", "J", "'", "K", ";", "\\", ",", "/", "N", "M", ".", "Tab", "Space", "`", "Backspace", [53] = "Escape", [76] = "Enter",
+        [82] = "0", [83] = "1", [84] = "2", [85] = "3", [86] = "4", [87] = "5", [88] = "6", [89] = "7", [91] = "8", [92] = "9",
+        [96] = "F5", [97] = "F6", [98] = "F7", [99] = "F3", [100] = "F8", [101] = "F9", [103] = "F11", [109] = "F10", [111] = "F12", [117] = "Delete", [118] = "F4", [120] = "F2", [122] = "F1",
+        [123] = "Left", [124] = "Right", [125] = "Down", [126] = "Up"};
+    return code < 128 ? names[code] : NULL;
+}
+
+- (void)keyUp:(NSEvent *)event { desk_hold(key_at(event.keyCode), false); }
+
+- (void)flagsChanged:(NSEvent *)event {
+    NSEventModifierFlags held = event.modifierFlags;
+    // Beside Command nobody hears when a key goes up.
+    if (held & NSEventModifierFlagCommand) { desk_drop(); return; }
+    desk_hold("Shift", held & NSEventModifierFlagShift);
+    desk_hold("Control", held & NSEventModifierFlagControl);
+    desk_hold("Alt", held & NSEventModifierFlagOption);
+}
+#endif
+
 - (void)keyDown:(NSEvent *)event {
 #ifdef GEAR
     if (shortcut(event)) return;
+#endif
+#ifdef HOLDS
+    if (!(event.modifierFlags & NSEventModifierFlagCommand) && desk_hold(key_at(event.keyCode), true)
+        && !(event.modifierFlags & (NSEventModifierFlagControl | NSEventModifierFlagOption))) return;
 #endif
     [NSCursor setHiddenUntilMouseMoves:desk_field()->id != 0];
     [self interpretKeyEvents:@[event]];
@@ -545,6 +572,9 @@ static bool left; // the start of the program is no return
                                                 usingBlock:^(NSNotification *seen) { (void)seen; window_seen(); }];
 #endif
     [window makeFirstResponder:view];
+#ifdef HOLDS
+    [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification object:window queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *lost) { (void)lost; desk_drop(); }];
+#endif
 #ifdef RELOAD
     // A test plays with the app while the person works in another one, perhaps on another desktop.
     if (getenv("FLODD_BEHIND")) { [window orderBack:nil]; return; }

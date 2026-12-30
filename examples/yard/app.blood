@@ -1,0 +1,243 @@
+/// A small game: a figure walks through a yard, climbs, jumps and shoots out the lamps. It shows what games need: keys that are held, gamepads,
+/// several fingers at once, a beat for each picture, figures that walls stop, and rays for shots.
+namespace yard
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Held, Tick(f32), Stick(flodd.Lean), Look(u64, flodd.Finger), Jump, Shoot, Again }
+
+@derive(flodd.Keep) struct State {
+    held: flodd.Controls = flodd.Controls.new()
+    stick: flodd.Lean = flodd.Lean { }
+    walls: flodd.Walls = flodd.Walls.new()
+    hero: flodd.Walker = START
+    /// Walks to and fro on the wall, and falls down when it is hit.
+    rover: flodd.Walker = ROVER
+    rover_left: bool = false
+    /// Where the hero looks, in degrees to the left and up.
+    turn: f32 = 0.0
+    tilt: f32 = -8.0
+    /// The finger that turns the view, where it was, and how far it went.
+    looker: Option<u64> = .None
+    x: f32 = 0.0
+    y: f32 = 0.0
+    went: f32 = 0.0
+    out: Vec<bool> = []
+    shots: u64 = 0
+    time: f32 = 0.0
+    /// The last shot, from and to, and how long it is still to be seen.
+    from: flodd.V3 = flodd.V3 { }
+    to: flodd.V3 = flodd.V3 { }
+    flash: f32 = 0.0
+}
+
+const START: flodd.Walker = flodd.Walker { at: flodd.V3 { x: 0.0, y: 0.0, z: 9.0 } }
+const ROVER: flodd.Walker = flodd.Walker { at: flodd.V3 { x: -6.0, y: 2.4, z: -9.0 } }
+const STONE: flodd.Color = flodd.Color { r: 214, g: 200, b: 178 }
+const CLAY: flodd.Color = flodd.Color { r: 190, g: 110, b: 84 }
+const MOSS: flodd.Color = flodd.Color { r: 142, g: 168, b: 122 }
+const SKY: flodd.Color = flodd.Color { r: 206, g: 224, b: 238 }
+
+/// Everything that stands. The first one is the ground.
+const YARD: [flodd.Solid; 21] = [
+    flodd.Solid { at: flodd.V3 { x: 0.0, y: -0.5, z: 0.0 }, size: flodd.V3 { x: 24.0, y: 1.0, z: 24.0 }, color: MOSS, gloss: 0.0 }
+    // Around it, and the wide wall at the back that can be walked on.
+    flodd.Solid { at: flodd.V3 { x: -12.0, y: 1.5, z: 0.0 }, size: flodd.V3 { x: 1.0, y: 5.0, z: 25.0 }, color: STONE, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: 12.0, y: 1.5, z: 0.0 }, size: flodd.V3 { x: 1.0, y: 5.0, z: 25.0 }, color: STONE, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: 0.0, y: 1.5, z: 12.0 }, size: flodd.V3 { x: 25.0, y: 5.0, z: 1.0 }, color: STONE, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: 0.0, y: 1.5, z: -12.0 }, size: flodd.V3 { x: 25.0, y: 5.0, z: 1.0 }, color: STONE, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: 0.0, y: 1.2, z: -9.0 }, size: flodd.V3 { x: 16.0, y: 2.4, z: 3.0 }, color: CLAY, gloss: 0.0 }
+    // A ramp to it on the left, and stairs on the right.
+    flodd.Solid { at: flodd.V3 { x: -6.5, y: 0.98, z: -4.55 }, size: flodd.V3 { x: 3.0, y: 0.4, z: 6.8 }, turn: flodd.V3 { x: 20.0, y: 0.0, z: 0.0 }, color: STONE, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: 6.0, y: 0.15, z: -4.3 }, size: flodd.V3 { x: 3.0, y: 0.3, z: 0.6 }, color: STONE, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: 6.0, y: 0.3, z: -4.8 }, size: flodd.V3 { x: 3.0, y: 0.6, z: 0.6 }, color: STONE, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: 6.0, y: 0.45, z: -5.3 }, size: flodd.V3 { x: 3.0, y: 0.9, z: 0.6 }, color: STONE, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: 6.0, y: 0.6, z: -5.8 }, size: flodd.V3 { x: 3.0, y: 1.2, z: 0.6 }, color: STONE, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: 6.0, y: 0.75, z: -6.3 }, size: flodd.V3 { x: 3.0, y: 1.5, z: 0.6 }, color: STONE, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: 6.0, y: 0.9, z: -6.8 }, size: flodd.V3 { x: 3.0, y: 1.8, z: 0.6 }, color: STONE, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: 6.0, y: 1.05, z: -7.3 }, size: flodd.V3 { x: 3.0, y: 2.1, z: 0.6 }, color: STONE, gloss: 0.0 }
+    // Things to hide behind and to jump on.
+    flodd.Solid { at: flodd.V3 { x: 0.0, y: 1.25, z: 1.0 }, size: flodd.V3 { x: 6.0, y: 2.5, z: 0.6 }, turn: flodd.V3 { x: 0.0, y: 25.0, z: 0.0 }, color: CLAY, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: -7.0, y: 0.5, z: 5.0 }, size: flodd.V3 { x: 2.0, y: 1.0, z: 2.0 }, color: CLAY, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: -9.2, y: 1.0, z: 5.0 }, size: flodd.V3 { x: 2.0, y: 2.0, z: 2.0 }, color: CLAY, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: 7.0, y: 1.5, z: 3.0 }, size: flodd.V3 { x: 0.8, y: 3.0, z: 0.8 }, turn: flodd.V3 { x: 0.0, y: 45.0, z: 0.0 }, color: STONE, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: 9.0, y: 1.5, z: 6.0 }, size: flodd.V3 { x: 0.8, y: 3.0, z: 0.8 }, turn: flodd.V3 { x: 0.0, y: 45.0, z: 0.0 }, color: STONE, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: 5.0, y: 1.5, z: 6.0 }, size: flodd.V3 { x: 0.8, y: 3.0, z: 0.8 }, turn: flodd.V3 { x: 0.0, y: 45.0, z: 0.0 }, color: STONE, gloss: 0.0 }
+    flodd.Solid { at: flodd.V3 { x: 7.0, y: 3.2, z: 5.0 }, size: flodd.V3 { x: 6.0, y: 0.4, z: 5.0 }, color: CLAY, gloss: 0.0 }
+]
+
+const LAMPS: [flodd.V3; 6] = [
+    flodd.V3 { x: 0.0, y: 3.4, z: 1.0 }, flodd.V3 { x: 7.0, y: 1.4, z: 5.0 }, flodd.V3 { x: -9.2, y: 2.8, z: 5.0 }
+    flodd.V3 { x: 0.0, y: 3.5, z: -10.5 }, flodd.V3 { x: 10.6, y: 0.8, z: -10.6 }, flodd.V3 { x: -2.0, y: 1.0, z: -2.0 }
+]
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { s.begin(); s.held = w.hold(.Held) }
+        .Held => {
+            s.held.hear(mut w, .Held)
+            if s.held.hit("Space") || s.held.hit("Pad A") { s.hero.jump(1.3) }
+            if s.held.hit("F") || s.held.hit("Pad X") || s.held.hit("Pad R2") { s.shoot() }
+        }
+        .Stick(a) => s.stick = a
+        .Look(finger, f) => s.look(finger, f)
+        .Jump => s.hero.jump(1.3)
+        .Shoot => s.shoot()
+        .Tick(t) => s.move_on(t)
+        .Again => s.begin()
+    }
+}
+
+fn State.begin(mut s: State) {
+    s.walls = flodd.Walls.new()
+    for solid in YARD { s.walls.block(solid) }
+    s.out = LAMPS.to_vec().map { _ => false }
+    s.hero = START
+    s.rover = ROVER
+    s.turn = 0.0
+    s.tilt = -8.0
+    s.time = 0.0
+    s.shots = 0
+    s.flash = 0.0
+}
+
+fn State.is_over(s: State) -> bool { !s.out.is_empty() && s.out.all { o => o } }
+
+/// One picture later.
+fn State.move_on(mut s: State, t: f32) {
+    let look = s.held.look()
+    let side = (if s.held.has("Q") { 1.0 } else { 0.0 }) - (if s.held.has("E") { 1.0f32 } else { 0.0 })
+    s.turn_by((side - look.x) * 140.0 * t, look.y * 90.0 * t)
+    s.walls.walk(mut s.hero, s.stick.plus(s.held.way()).over_ground(s.turn, 5.0), t)
+    if s.rover.at.x.abs() > 6.5 { s.rover_left = s.rover.at.x > 0.0 }
+    s.walls.walk(mut s.rover, flodd.V3 { x: if s.rover_left { -1.5 } else { 1.5 } }, t)
+    s.flash = std.f32.max(s.flash - t, 0.0)
+    s.time += t
+}
+
+fn State.turn_by(mut s: State, left: f32, up: f32) {
+    s.turn += left
+    s.tilt = std.f32.clamp(s.tilt + up, -50.0, 40.0)
+}
+
+/// A finger that moves turns the view, and one that only taps shoots.
+fn State.look(mut s: State, finger: u64, f: flodd.Finger) {
+    if f.phase is .Down && s.looker is .None { s.looker = .Some(finger); s.went = 0.0 } else if s.looker != .Some(finger) { return } else {
+        let (dx, dy) = (f.x - s.x, f.y - s.y)
+        s.went += dx.abs() + dy.abs()
+        if s.went > 8.0 { s.turn_by(dx * -0.3, dy * -0.3) }
+    }
+    s.x = f.x
+    s.y = f.y
+    if f.phase is .Up | .Gone { s.looker = .None }
+    if f.phase is .Up && s.went <= 8.0 { s.shoot() }
+}
+
+/// The direction of the view.
+fn State.ahead(s: State) -> flodd.V3 {
+    let (turn, tilt) = (s.turn * 0.017453292, s.tilt * 0.017453292)
+    flodd.V3 { x: -turn.sin() * tilt.cos(), y: tilt.sin(), z: -turn.cos() * tilt.cos() }
+}
+
+/// Behind the right shoulder of the hero, and nearer when a wall is there.
+fn State.eye(s: State) -> flodd.V3 {
+    let (turn, ahead) = (s.turn * 0.017453292, s.ahead())
+    let head = s.hero.at.plus(flodd.V3 { y: 1.7 })
+    let back = flodd.V3 { x: turn.cos() * 0.8, y: 0.5, z: -turn.sin() * 0.8 }.plus(ahead, -4.5)
+    let room = if s.walls.ray(head, back, 5.0) is .Some(hit) { hit.far } else { 5.0 }
+    head.plus(back.unit(), std.f32.max(std.f32.min(back.length(), room - 0.25), 0.1))
+}
+
+fn State.shoot(mut s: State) {
+    if s.is_over() { return }
+    // The shot goes from the hero to what the middle of the picture shows.
+    let (eye, ahead) = (s.eye(), s.ahead())
+    let from = s.hero.at.plus(flodd.V3 { y: 1.3 })
+    let far = 60.0f32
+    if s.walls.ray(eye, ahead, 60.0) is .Some(hit) { far = hit.far }
+    let lamps = flodd.Walls.new()
+    for i in 0..LAMPS.len() { if !s.out[i] { lamps.ball(lamp(i, false)) } else { lamps.ball(flodd.Solid { size: flodd.V3 { } }) } }
+    if lamps.ray(eye, ahead, far) is .Some(hit) { far = hit.far }
+    let way = eye.plus(ahead, far).plus(from, -1.0)
+    let most = way.length() + 0.1
+    s.shots += 1
+    s.flash = 0.12
+    s.from = from
+    s.to = from.plus(way.unit(), most)
+    if s.walls.ray(from, way, most) is .Some(hit) { most = hit.far; s.to = hit.at }
+    if s.rover.ray(from, way, most) is .Some(hit) {
+        s.to = hit.at
+        // It is thrown off the wall, and walks on below.
+        s.rover.at = flodd.V3 { x: 0.0, y: 2.6, z: -6.8 }
+        return
+    }
+    if lamps.ray(from, way, most) is .Some(hit) { s.to = hit.at; s.out[hit.solid] = true }
+}
+
+fn lamp(i: u64, out: bool) -> flodd.Solid {
+    flodd.Solid { at: LAMPS[i], size: flodd.V3.all(0.8), color: if out { flodd.Color.hex(0x4b5563) } else { flodd.Color.hex(0xffc83d) }, glow: if out { 0.0 } else { 0.9 } }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.light()
+    let left = s.out.filter({ o => !o }).len()
+    ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: SKY }) { mut ui =>
+        ui.every_frame(!s.is_over()) { t => .Tick(t) }
+        ui.label("The yard. Drag to look around, tap to shoot.")
+        ui.touches(flodd.Style { w: .Fill, h: .Fill }, { finger, f => .Look(finger, f) }) { mut ui => yard(s, mut ui) }
+        ui.stack(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center }) { mut ui =>
+            ui.box(flodd.Style { w: .Px(8.0), h: .Px(8.0), radius: 4.0, bg: flodd.Color.hex(0xffffff), border: 1.0, border_color: th.text })
+        }
+        let edge = ui.insets
+        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: flodd.Insets { l: edge.l + 16.0, t: edge.t + 12.0, r: edge.r + 16.0, b: edge.b + 20.0 } }) { mut ui =>
+            ui.column(flodd.Style { cross: .Center, gap: 2.0, pad: flodd.Insets.xy(16.0, 8.0), radius: 16.0, bg: th.page.alpha(200) }) { mut ui =>
+                ui.heading(if left == 1 { "1 lamp left" } else { "$left lamps left" }, th.title())
+                ui.text("${s.time.to_u64()} s, ${if s.shots == 1 { "1 shot" } else { "${s.shots} shots" }}", th.body())
+                if ui.has_mouse() { ui.text("W A S D to walk, Q and E to turn, Space to jump, F to shoot", th.body()) }
+            }
+            if s.is_over() {
+                ui.column(flodd.Style { w: .Fill, cross: .Center }) { mut ui => ui.button("Play again", th, .Again) }
+            } else {
+                ui.row(flodd.Style { w: .Fill, main: .Between, cross: .End }) { mut ui =>
+                    ui.label("Walk")
+                    ui.stick(s.stick, 132.0, th) { a => .Stick(a) }
+                    ui.row(flodd.Style { gap: 12.0, cross: .End }) { mut ui =>
+                        round(mut ui, "Jump", th, .Jump)
+                        round(mut ui, "Shoot", th, .Shoot)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn round(mut ui: flodd.Ui<Msg>, name: str, th: flodd.Theme, msg: Msg) {
+    ui.trigger(flodd.Style { w: .Px(72.0), h: .Px(72.0), radius: 36.0, bg: th.accent, main: .Center, cross: .Center }, msg) { mut ui =>
+        ui.text(name, flodd.TextStyle { color: th.on_accent, ..th.body() })
+    }
+}
+
+priv fn yard(s: State, mut ui: flodd.Ui<Msg>) {
+    let eye = s.eye()
+    // Upright, as on a phone, the picture is narrow, so it shows more.
+    let window = ui.window()
+    let lens: f32 = if window.h > window.w { 85.0 } else { 60.0 }
+    let camera = flodd.Camera { at: eye, to: eye.plus(s.ahead()), lens, sun: flodd.V3 { x: 0.5, y: 0.9, z: 0.35 }, sky: 0.45, coarse_if_slow: true }
+    ui.space(camera, flodd.Style { w: .Fill, h: .Fill }) { mut g =>
+        g.shadows(0.6)
+        for solid in YARD { g.block(solid) }
+        for i in 0..s.out.len() { g.ball(lamp(i, s.out[i])) }
+        figure(mut g, s.hero, s.turn, flodd.Color.hex(0x2f6fed))
+        figure(mut g, s.rover, if s.rover_left { 90.0 } else { -90.0 }, flodd.Color.hex(0xb3261e))
+        if s.flash > 0.0 {
+            let way = s.to.plus(s.from, -1.0)
+            for i in 1..12u64 { g.ball(flodd.Solid { at: s.from.plus(way, i.to_f32() / 11.0), size: flodd.V3.all(0.12), color: flodd.Color.hex(0xffffff), glow: 1.0 }) }
+        }
+    }
+}
+
+/// A body, a head and a nose, so that one sees where it looks.
+priv fn figure(mut g: flodd.Space<Msg>, who: flodd.Walker, turn: f32, color: flodd.Color) {
+    let ahead = flodd.Lean { y: 1.0 }.over_ground(turn, 0.24)
+    g.ball(flodd.Solid { at: who.at.plus(flodd.V3 { y: 0.7 }), size: flodd.V3 { x: 0.66, y: 1.4, z: 0.66 }, color })
+    g.ball(flodd.Solid { at: who.at.plus(flodd.V3 { y: 1.55 }), size: flodd.V3.all(0.5), color: flodd.Color.hex(0xf1d3b3) })
+    g.ball(flodd.Solid { at: who.at.plus(flodd.V3 { y: 1.55 }).plus(ahead), size: flodd.V3.all(0.14), color })
+}

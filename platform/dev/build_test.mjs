@@ -25,9 +25,10 @@ try {
   }
   server = spawn(flodd, ["serve", site], { stdio: ["ignore", "pipe", "inherit"] })
   const address = await new Promise(done => server.stdout.on("data", text => { const at = /http\S+/.exec(text); if (at) done(at[0]) }))
-  const whole = await fetch(address), head = await fetch(address, { method: "HEAD" })
+  // The page is read before the next request, because Node 22.23.4 crashes when a connection ends before that.
+  const whole = await fetch(address), body = await whole.arrayBuffer(), head = await fetch(address, { method: "HEAD" })
   assert.deepEqual([whole.status, head.status], [200, 200])
-  assert.equal(Number(head.headers.get("content-length")), (await whole.arrayBuffer()).byteLength)
+  assert.equal(Number(head.headers.get("content-length")), body.byteLength)
   assert.equal(head.headers.get("content-type"), whole.headers.get("content-type"))
   assert.equal((await head.arrayBuffer()).byteLength, 0)
   assert.equal((await fetch(`${address}none`, { method: "HEAD" })).status, 404)

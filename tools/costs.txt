@@ -48,6 +48,10 @@ draw_text [icons drawing]: ui.draw(90.0, 90.0) { mut d => d.text("Text", 45.0, 4
 draw_fade [icons drawing]: ui.draw(90.0, 90.0) { mut d => d.circle(45.0, 45.0, 40.0, th.accent, flodd.Fade.round(45.0, 45.0, 40.0, flodd.CLEAR)) }
 turn [turn]: ui.turn(flodd.Pose { degrees: 30.0 }, STYLE) WORDS
 zoom [zoom]: ui.zoom(flodd.Zoom { }, 4.0, STYLE, { z => Msg.Part(z.scale) }) WORDS
+touches [fingers]: ui.touches(STYLE, { _, f => Msg.Part(f.x) }) WORDS
+trigger [fingers]: ui.trigger(STYLE, .Start) WORDS
+stick [fingers]: ui.stick(flodd.Lean { }, 120.0, th) { a => Msg.Part(a.x) }
+every_frame: ui.every_frame(true) { t => Msg.Part(t) }
 space [space]: ui.space(flodd.Camera { }, STYLE) { mut g => g.block(color: th.accent) }
 space_picture [space surfaces pictures]: ui.space(flodd.Camera { }, STYLE) { mut g => g.picture("a.jpg", 1.0) { mut g => g.block(color: th.accent) } }
 space_shadow [space shade]: ui.space(flodd.Camera { }, STYLE) { mut g => g.shadows(0.5); g.block(color: th.accent) }
@@ -129,6 +133,9 @@ scan: w.scan(flodd.Scan { }, .Start)
 pick_file: w.pick_file(".csv", .Start)
 copy_text: w.copy_text("Text")
 buzz: w.buzz(.Tick)
+hold: { let c = w.hold(.Start); c.hear(mut w, .Start); if c.hit("F") { 1.0 } else { c.way().x } }
+walk: { let all = flodd.Walls.new(); all.block(flodd.Solid { }); let who = flodd.Walker { }; all.walk(mut who, flodd.V3 { x: 1.0 }, 0.02); who.at.x }
+walls_ray: { let all = flodd.Walls.new(); all.block(flodd.Solid { }); if all.ray(flodd.V3 { x: s.count.to_f32() }, flodd.V3 { x: 1.0 }) is .Some(hit) { hit.far } else { 0.0 } }
 full_screen: w.full_screen(.On)
 stay_awake: w.stay_awake(true)
 play: w.play(flodd.Sound { url: "a.mp3" }, .Start)

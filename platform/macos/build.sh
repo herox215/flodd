@@ -26,6 +26,7 @@ case " $uses " in *" all "*|*" share "*|*" file "*|*" photo "*|*" note "*|*" rem
 case " $uses " in *" all "*|*" pick "*|*" clip "*|*" buzz "*|*" awake "*|*" full "*|*" sound "*|*" socket "*|*" keys "*|*" back "*|*" online "*) uses="$uses gear" ;; esac
 if [ "${uses/ device/}" != "$uses" ]; then c+=(-DDEVICE); more=("$here/device.m" "$here/camera.m" -framework AVFoundation -framework UniformTypeIdentifiers -framework UserNotifications); fi
 if [ "${uses/ gear/}" != "$uses" ]; then c+=(-DGEAR); more+=("$here/gear.m" -framework AVFoundation -framework CoreMedia -framework UniformTypeIdentifiers -framework Network); fi
+case " $uses " in *" all "*|*" held "*) c+=(-DHOLDS); more+=("$desk/held.c" "$here/held.m" -framework GameController) ;; esac
 case " $uses " in *" all "*|*" view "*) c+=(-DVIEW); more+=("$here/views.m" -framework AVKit -framework AVFoundation -framework CoreMedia -framework WebKit) ;; esac
 case " $uses " in *" all "*|*" place "*|*" exact "*) c+=(-DPLACES); more+=("$here/where.m" -framework CoreLocation) ;; esac
 case " $uses " in *" all "*|*" scan "*) c+=(-DSCANS); more+=("$here/scan.m" -framework AVFoundation) ;; esac

@@ -11,7 +11,7 @@ priv const LAND_LENS: f32 = 45.0
 /// More pictures than this at once are not worth it.
 priv const MOST_TILES: u64 = 160
 /// So many meshes may gather before the unused ones go.
-priv const MOST_COVERS: u64 = 400
+priv const MOST_COVERS: u64 = 800
 
 /// How the ground lies before the viewer.
 @derive(Copy)
@@ -77,13 +77,23 @@ fn Land.moved(l: Land, from: (f32, f32), to: (f32, f32), by: f32, turn: f32, til
 }
 
 /// A picture on the ground. The columns go on beyond the edges of the world.
-@derive(Copy)
-struct LandTile { level: u32, column: i64, row: i64 }
+@derive(Copy, Eq)
+struct LandTile {
+    level: u32
+    column: i64
+    row: i64
+    /// Its place is not split any further, so all of these together are the ground, without two in one place.
+    last: bool = false
+}
 
-/// Adds the pictures of this part of the world that are in sight, fine ones where it is near. That of the level `base` is there as well, below them.
+/// A piece of the ground, and the pictures that are there for it, coarser ones around it first and its own last.
+struct LandPiece { tile: LandTile, from: Vec<LandTile> = [] }
+
+/// Adds the pictures of this part of the world that are in sight, fine ones where it is near. Those of the level `base`
+/// and of the next are loaded as well, for the time before finer ones come and for the next step of the map.
 priv fn Land.split(l: Land, t: LandTile, base: u32, tiles: MapTiles, mut out: Vec<LandTile>) {
     let count = (1i64 << t.level.to_i64()).to_f64()
-    if t.row < 0 || t.row.to_f64() >= count || out.len() >= MOST_TILES { return }
+    if t.row < 0 || t.row.to_f64() >= count { return }
     let side = (l.world / count).to_f32()
     let (right, near) = l.way((t.column.to_f64() + 0.5) / count, (t.row.to_f64() + 0.5) / count)
     let depth = l.far - near * l.lies
@@ -91,15 +101,15 @@ priv fn Land.split(l: Land, t: LandTile, base: u32, tiles: MapTiles, mut out: Ve
     let r = side * 0.75
     let k = std.f32.max(depth + r, 0.0) * 0.5 / l.far
     if right.abs() - r > k * l.size.w || (near * l.stands).abs() - r > k * l.size.h { return }
-    let fine = t.level >= tiles.most || side * l.far <= std.f32.max(depth, side * 0.5) * tiles.side * 1.42
-    if fine || t.level == base { out.push(t) }
+    let fine = t.level >= tiles.most || out.len() >= MOST_TILES || side * l.far <= std.f32.max(depth, side * 0.5) * tiles.side * 1.42
+    if fine || t.level <= base + 1 { out.push(LandTile { last: fine, ..t }) }
     if fine { return }
     for i in 0..4i64 { l.split(LandTile { level: t.level + 1, column: t.column * 2 + (i & 1), row: t.row * 2 + (i >> 1) }, base, tiles, mut out) }
 }
 
 fn Land.tiles(l: Land, tiles: MapTiles) -> Vec<LandTile> {
     let out: Vec<LandTile> = []
-    let level = std.num.min(std.f32.round(std.f32.max(l.m.close - 3.0, 0.0)).to_u32(), tiles.most)
+    let level = std.num.min(std.f32.round(std.f32.max(l.m.close - 4.0, 0.0)).to_u32(), tiles.most)
     let count = (1i64 << level.to_i64()).to_f64()
     let (column, row) = (std.f64.floor(l.m.x * count).to_i64(), std.f64.floor(l.m.y * count).to_i64())
     // From the middle on, so that the nearest are loaded first.
@@ -203,50 +213,76 @@ fn App.move_land<S, Msg>(mut app: App<S, Msg>, id: u64, from: (f32, f32), to: (f
     app.stale = true
 }
 
-/// Loads what is in sight. Nobody sees the images themselves, which are next to nothing in size; the ground shows their files. Answers which are there.
-priv fn Ui.land_pictures<Msg>(mut ui: Ui<Msg>, l: Land, tiles: MapTiles) -> Vec<LandTile> {
+/// Loads what is in sight. Nobody sees the images themselves, which are next to nothing in size; the ground shows their files. Answers what the ground is made of.
+priv fn Ui.land_pictures<Msg>(mut ui: Ui<Msg>, l: Land, tiles: MapTiles) -> Vec<LandPiece> {
     let place = open(mut ui, .Stack, Style { w: .Px(1.0), h: .Px(1.0) })
-    let shown: Vec<LandTile> = []
+    let wanted: Vec<LandTile> = []
+    let here: Vec<LandTile> = []
     if l.size.h > 0.0 {
-        for t in l.tiles(tiles) {
+        wanted = l.tiles(tiles)
+        for t in wanted {
             let url = t.url(tiles)
             ui.key((t.column + (1i64 << 22)).to_u64() * 0x20000000 + t.row.to_u64() * 32 + t.level.to_u64())
             ui.meaning(Meaning { role: .Hidden })
             ui.web_image(url, Style { w: .Px(0.01), h: .Px(0.01) })
-            if ui.web_state(url) is .Here { shown.push(t) }
+            if ui.web_state(url) is .Here { here.push(t) }
         }
     }
     close(mut ui, place)
-    shown
+    pieces(wanted, here)
 }
 
-/// The pictures on the ground, those of far away a little below the others.
-priv fn Space.lay<Msg>(mut g: Space<Msg>, l: Land, tiles: MapTiles, shown: [LandTile]) {
+/// Every place gets one picture. Two in one place would flicker, as far away the chip cannot tell which lies higher.
+fn pieces(wanted: [LandTile], here: [LandTile]) -> Vec<LandPiece> {
+    let out: Vec<LandPiece> = []
+    for t in wanted {
+        if !t.last { continue }
+        let from: Vec<LandTile> = []
+        // Coarser ones stand before those in them.
+        for h in here {
+            if h.level > t.level { continue }
+            let up = (t.level - h.level).to_i64()
+            if t.column >> up == h.column && t.row >> up == h.row { from.push(h) }
+        }
+        if !from.is_empty() { out.push(LandPiece { tile: t, from }) }
+    }
+    out
+}
+
+/// The pictures on the ground.
+priv fn Space.lay<Msg>(mut g: Space<Msg>, l: Land, tiles: MapTiles, shown: [LandPiece]) {
     if g.meshes.len() > MOST_COVERS { g.meshes.truncate(GREAT_BALL.to_u64() + 1) }
-    let least = 99u32
-    for t in shown { least = std.num.min(least, t.level) }
-    for t in shown {
+    for p in shown {
+        let t = p.tile
         let count = (1i64 << t.level.to_i64()).to_f64()
         let side = (l.world / count).to_f32()
         let (x, z) = ((t.column.to_f64() + 0.5) / count - l.m.x, (t.row.to_f64() + 0.5) / count - l.m.y)
-        g.add(ground_mesh(mut g.meshes, key_of(t.url(tiles))), Solid {
-            at: V3 { x: (x * l.world).to_f32(), y: if t.level == least { -1.0 } else { 0.0 }, z: (z * l.world).to_f32() }
-            size: V3 { x: side, y: 1.0, z: side }, gloss: 0.0, glow: 1.0
+        // A picture that has come still has to be decoded, and until then the one before it stays.
+        let mesh = 0u32
+        for from in p.from { mesh = ground_mesh(mut g.meshes, key_of(from.url(tiles)), from, t, mesh) }
+        g.add(mesh, Solid {
+            at: V3 { x: (x * l.world).to_f32(), z: (z * l.world).to_f32() }
+            // A little over its neighbours, or the sky would shine through the seams.
+            size: V3 { x: side * 1.002, y: 1.0, z: side * 1.002 }, gloss: 0.0, glow: 1.0
         })
     }
 }
 
-/// A flat square with this picture on it.
-priv fn ground_mesh(mut meshes: Vec<Mesh>, key: u64) -> u32 {
-    for i in 0..meshes.len() { if meshes[i].picture == key { return i.to_u32() } }
+/// A flat square with this picture on it, or with the part of it that belongs to `t`.
+priv fn ground_mesh(mut meshes: Vec<Mesh>, key: u64, from: LandTile, t: LandTile, until: u32) -> u32 {
+    let up = (t.level - from.level).to_i64()
+    let parts = 1i64 << up
+    let (column, row) = (t.column - from.column * parts, t.row - from.row * parts)
+    let id = key ^ 0x6c616e64 ^ ((parts - 1) * parts * parts + row * parts + column).to_u64()
+    for i in 0..meshes.len() { if meshes[i].id == id { meshes[i].until = until; return i.to_u32() } }
     // Grey until it is here.
-    let m = Mesh { id: key ^ 0x6c616e64, tint: 0xdfe3e5 }
+    let m = Mesh { id, tint: 0xdfe3e5, until }
     needs_surfaces(mut m, key)
     for i in 0..4u32 {
         let (x, z) = ((i & 1).to_f32(), (i >> 1).to_f32())
         m.corners.push(Corner { p: V3 { x: x - 0.5, z: z - 0.5 }, n: V3 { y: 1.0 } })
         // Half a pixel inside, or the opposite edge of the picture would show at the seams.
-        m.spots.push(Spot2 { x: 0.002 + x * 0.996, y: 0.002 + z * 0.996 })
+        m.spots.push(Spot2 { x: 0.002 + (column.to_f32() + x) / parts.to_f32() * 0.996, y: 0.002 + (row.to_f32() + z) / parts.to_f32() * 0.996 })
     }
     for i in [0u32, 2, 1, 1, 2, 3] { m.faces.push(i) }
     meshes.push(move m)

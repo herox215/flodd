@@ -1,0 +1,158 @@
+/// Several fingers at once, each followed by itself, and a stick for the thumb.
+namespace flodd
+
+/// An area that hears each finger on it, for what needs two hands: a stick to walk and a button to shoot, a piano, a drum. `send` gets the number of the
+/// finger, from 0 on and the same until it goes up, and what [[Ui.touch]] says of one. Several areas share the numbers. What can be tapped, written or scrolled in it
+/// keeps its own touches, and buttons beside it work while fingers are here. The steps come with the next picture, so a fast finger does not build the
+/// screen more often. An area that goes away says no more, not even [[Phase]]`.Up`.
+@inline
+pub fn Ui.touches<Msg: std.Storable>(mut ui: Ui<Msg>, style: Style, send: (u64, Finger) -> Msg, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Stack, style)
+    needs_fingers(mut ui.tree, place.node)
+    while ui.tree.next_step(place.node) is .Some((finger, at)) { ui.out.push(send(finger, at)) }
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// Something to press that answers when a finger comes down on it and not only when it goes up, also while other fingers are elsewhere: to shoot or to jump. A
+/// keyboard, a screen reader and a test tap it like [[Ui.tappable]]. For all that is no game that one is better, since a person can still slide off it.
+@inline
+pub fn Ui.trigger<Msg: std.Storable + std.Clone>(mut ui: Ui<Msg>, style: Style, move msg: Msg, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Stack, style)
+    needs_fingers(mut ui.tree, place.node)
+    while ui.tree.next_step(place.node) is .Some((_, at)) { if at.phase is .Down { ui.out.push(msg.clone()) } }
+    ui.taps[place.node.to_u64()] = .Some(move msg)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// A stick for a thumb, `wide` across, which says how far it is pushed and comes back when it is let go. `at` is where it is, as `send` said it last. A finger that
+/// began on it can leave it. Give people without a touchscreen [[Work.hold]] as well: `s.stick.plus(s.held.way())`.
+pub fn Ui.stick<Msg: std.Storable>(mut ui: Ui<Msg>, at: Lean, wide: f32, th: Theme, send: (Lean) -> Msg) {
+    let place = open(mut ui, .Stack, Style { w: .Px(wide), h: .Px(wide), radius: wide * 0.5, bg: th.text.alpha(30) })
+    let i = place.node.to_u64()
+    needs_fingers(mut ui.tree, place.node)
+    // `rev` is the finger that holds it. Others are not heard.
+    while ui.tree.next_step(place.node) is .Some((finger, f)) {
+        if ui.tree.nodes[i].rev is .None && f.phase is .Down { ui.tree.nodes[i].rev = .Some(finger) }
+        if ui.tree.nodes[i].rev != .Some(finger) { continue }
+        if f.phase is .Up | .Gone {
+            ui.tree.nodes[i].rev = .None
+            ui.out.push(send(Lean { }))
+        } else {
+            let reach = wide * 0.35
+            ui.out.push(send(Lean { x: (f.x - wide * 0.5) / reach, y: (wide * 0.5 - f.y) / reach }.plus(Lean { })))
+        }
+    }
+    let knob = wide * 0.44
+    let ball = open(mut ui, .Stack, Style { w: .Px(knob), h: .Px(knob), radius: knob * 0.5, bg: th.accent.alpha(220) })
+    let middle = (wide - knob) * 0.5
+    set_layer(mut ui.tree, ball.node, Layer { dx: (middle + at.x * wide * 0.35) / knob, dy: (middle - at.y * wide * 0.35) / knob })
+    close(mut ui, ball)
+    close(mut ui, place)
+}
+
+/// Marks a node that follows fingers. `pulls` means something else only for what scrolls.
+@inline(never)
+priv fn needs_fingers(mut t: Tree, n: u32) { t.nodes[n.to_u64()].pulls = true }
+
+// The node keeps what is about fingers among its movements, where nothing else has these keys: a finger on it with the key ON_IT and its number, and each step
+// that nobody heard yet with the key HEARD, its number and its phase. `from` and `target` are the place, and `start` is what the host calls the finger.
+
+priv const ON_IT: u64 = 0x5d20c96be8a70400
+priv const HEARD: u64 = 0x5d20c96be8a70800
+priv const FINGERS: u64 = 32
+
+/// The oldest step that was not heard.
+priv fn Tree.next_step(mut t: Tree, n: u32) -> Option<(u64, Finger)> {
+    let i = n.to_u64()
+    for at in 0..t.nodes[i].anims.len() {
+        let a = t.nodes[i].anims[at]
+        if a.key < HEARD || a.key >= HEARD + FINGERS * 4 { continue }
+        let _ = t.nodes[i].anims.try_remove(at)
+        let phase: Phase = match (a.key - HEARD) % 4 { 0 => .Down, 1 => .Move, 2 => .Up, _ => .Gone }
+        let (w, h) = (t.nodes[i].size.w, t.nodes[i].size.h)
+        return .Some(((a.key - HEARD) / 4, Finger { phase, x: a.from, y: a.target, w, h }))
+    }
+    .None
+}
+
+/// Takes an event of a finger when it began on an area for several, and answers whether it did. A build then says it to the app.
+fn App.finger<S, Msg>(mut app: App<S, Msg>, phase: Phase, id: u32, x: f32, y: f32, parts: Parts) -> bool {
+    let used: u64 = 0
+    let name = id.to_f64()
+    let (node, slot) = (NIL, 0u64)
+    for i in 0..app.ui.tree.nodes.len() {
+        if !app.ui.tree.nodes[i].pulls || !(app.ui.tree.nodes[i].kind is .Stack) { continue }
+        for a in app.ui.tree.nodes[i].anims {
+            if a.key < ON_IT || a.key >= ON_IT + FINGERS { continue }
+            used |= 1u64 << (a.key - ON_IT).to_u32()
+            if a.start == name { node = i.to_u32(); slot = a.key - ON_IT }
+        }
+    }
+    if phase is .Down {
+        // Its end got lost.
+        if node != NIL { app.step(node, slot, .Gone, x, y, name) }
+        node = app.fingers_at(x, y, parts)
+        if node == NIL { return false }
+        slot = 0
+        while slot + 1 < FINGERS && used >> slot.to_u32() & 1 != 0 { slot += 1 }
+    }
+    if node == NIL { return false }
+    let (x, y) = app.ui.tree.local(node, x, y, parts)
+    let (left, top) = app.ui.tree.origin(node)
+    app.step(node, slot, phase, x - left, y - top, name)
+    true
+}
+
+/// The area for several fingers that is touched at a point, unless something in it wants the touch for itself.
+priv fn App.fingers_at<S, Msg>(app: App<S, Msg>, x: f32, y: f32, parts: Parts) -> u32 {
+    let at = hit_test(app.ui, app.ui.tree.root, x, y, parts)
+    while at != NIL {
+        let i = at.to_u64()
+        let kind = app.ui.tree.nodes[i].kind
+        if app.ui.tree.nodes[i].pulls && kind is .Stack { return at }
+        if kind is .Layer | .Side || app.ui.taps[i] is .Some(_) || app.ui.tree.nodes[i].drags || app.ui.tree.nodes[i].selects || scrolls(app.ui.tree.nodes[i]) { return NIL }
+        at = app.ui.tree.nodes[i].parent
+    }
+    NIL
+}
+
+priv fn App.step<S, Msg>(mut app: App<S, Msg>, n: u32, slot: u64, phase: Phase, x: f32, y: f32, name: f64) {
+    app.stale = true
+    let i = n.to_u64()
+    let ends = phase is .Up | .Gone
+    let place = (x, y)
+    // Only a finger that comes or moves has a place of its own. One that is taken away ends where it was.
+    for at in 0..app.ui.tree.nodes[i].anims.len() {
+        if app.ui.tree.nodes[i].anims[at].key != ON_IT + slot { continue }
+        if phase is .Gone { place = (app.ui.tree.nodes[i].anims[at].from, app.ui.tree.nodes[i].anims[at].target) }
+        let _ = app.ui.tree.nodes[i].anims.try_remove(at)
+        break
+    }
+    let key = HEARD + slot * 4 + (match phase { .Down => 0u64, .Move => 1u64, .Up => 2u64, .Gone => 3u64 })
+    if !ends { app.ui.tree.nodes[i].anims.push(Anim { key: ON_IT + slot, from: place.0, target: place.1, start: name, ms: 0.0 }) }
+    if phase is .Move {
+        // Of many moves before a picture the last one is enough.
+        let last = app.ui.tree.nodes[i].anims.len()
+        for at in 0..last { let k = app.ui.tree.nodes[i].anims[at].key; if k >= HEARD && k < HEARD + FINGERS * 4 && (k - HEARD) / 4 == slot { last = at } }
+        if last < app.ui.tree.nodes[i].anims.len() && app.ui.tree.nodes[i].anims[last].key == key {
+            app.ui.tree.nodes[i].anims[last].from = place.0
+            app.ui.tree.nodes[i].anims[last].target = place.1
+            return
+        }
+    }
+    app.ui.tree.nodes[i].anims.push(Anim { key, from: place.0, target: place.1, start: name, ms: 0.0 })
+}
+
+/// The app went to the background, so no finger is on it any more.
+fn App.drop_fingers<S, Msg>(mut app: App<S, Msg>) {
+    for i in 0..app.ui.tree.nodes.len() {
+        if !app.ui.tree.nodes[i].pulls || !(app.ui.tree.nodes[i].kind is .Stack) { continue }
+        for slot in 0..FINGERS {
+            let name: Option<f64> = .None
+            for a in app.ui.tree.nodes[i].anims { if a.key == ON_IT + slot { name = .Some(a.start) } }
+            if name is .Some(id) { app.step(i.to_u32(), slot, .Gone, 0.0, 0.0, id) }
+        }
+    }
+}

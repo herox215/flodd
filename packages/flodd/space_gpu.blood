@@ -53,11 +53,13 @@ priv fn SpaceView.place(s: SpaceView, mut b: flodd.gpu.Batch, mut boxes: [u32], 
     let h = (box.y1 - box.y0).to_f32()
     let k = std.f32.min(1.0, LONGEST_SPACE / std.f32.max(w, h))
     let (w, h) = (std.f32.max(1.0, w * k).to_u32(), std.f32.max(1.0, h * k).to_u32())
-    let covers = if parts.surfaces { s.cover_places(mut b, list.pictures) } else { [] }
+    // Meshes that stand in for others, by the places of those.
+    let others: Vec<u32> = []
+    let covers = if parts.surfaces { s.cover_places(mut b, list.pictures, mut others, parts) } else { [] }
     // Another number for another size, and when a picture on a solid has come.
     let size = w << 16 | h
     for c in covers { size = (size ^ c).wrapping_mul(16777619) }
-    let words = scene_words(mut b, s, w, h, covers, !old || b.pictures.places[at].level != size, parts)
+    let words = scene_words(mut b, s, w, h, covers, others, !old || b.pictures.places[at].level != size, parts)
     if !words.is_empty() {
         b.pictures.places[at].level = size
         b.pictures.places[at].set_words(move words)
@@ -68,13 +70,16 @@ priv fn SpaceView.place(s: SpaceView, mut b: flodd.gpu.Batch, mut boxes: [u32], 
 }
 
 /// The places of the pictures on each mesh, from 1 on, and 0 where there is none.
-priv fn SpaceView.cover_places(s: SpaceView, mut b: flodd.gpu.Batch, pictures: Pictures) -> Vec<u32> {
+priv fn SpaceView.cover_places(s: SpaceView, mut b: flodd.gpu.Batch, pictures: Pictures, mut others: Vec<u32>, parts: Parts) -> Vec<u32> {
     let out: Vec<u32> = []
     // The first ones are blocks and balls.
     for i in GREAT_BALL.to_u64() + 1..s.meshes.len() {
         if s.meshes[i].picture == 0 { continue }
-        if out.is_empty() { out = Vec.filled(s.meshes.len(), 0) }
-        if s.uses(i) && b.pictures.cover(pictures, s.meshes[i].picture) is .Some(at) { out[i] = at.to_u32() + 1 }
+        if out.is_empty() { out = Vec.filled(s.meshes.len(), 0); if parts.land { others = Vec.filled(s.meshes.len(), 0) } }
+        if !s.uses(i) { continue }
+        let (mesh, place) = s.cover_of(i, mut b.pictures, pictures, parts)
+        if place is .Some(at) { out[i] = at.to_u32() + 1 }
+        if parts.land && mesh != i { others[i] = mesh.to_u32() }
     }
     out
 }
@@ -131,13 +136,14 @@ priv fn flodd.gpu.Batch.keep_list(mut b: flodd.gpu.Batch, key: u64, stamp: u64, 
 }
 
 /// All of a space but its solids.
-fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, covers: [u32], due: bool, parts: Parts) -> Vec<u32> {
+fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, covers: [u32], others: [u32], due: bool, parts: Parts) -> Vec<u32> {
     // The meshes stay as long as the space is seen, also when nothing in it changed.
     let places: Vec<u32> = []
     for i in 0..s.meshes.len() {
         if !s.uses(i) { places.push(0); continue }
-        let (at, old) = b.pictures.keep_words(s.meshes[i].id ^ MESH, NO_PICTURE)
-        if !old { b.pictures.places[at].set_words(s.meshes[i].words(parts)) }
+        let mesh = if parts.land && !others.is_empty() && others[i] > 0 { others[i].to_u64() } else { i }
+        let (at, old) = b.pictures.keep_words(s.meshes[mesh].id ^ MESH, NO_PICTURE)
+        if !old { b.pictures.places[at].set_words(s.meshes[mesh].words(parts)) }
         places.push(at.to_u32())
     }
     // So do the solids of swarms, which the chip has once.

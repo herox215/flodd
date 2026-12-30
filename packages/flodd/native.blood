@@ -52,7 +52,10 @@ pub fn Ui.glass<Msg>(ui: Ui<Msg>, color: Color) -> Color { if ui.around.glass { 
 
 /// Draws all letters with the font of the system instead of the app's own. Texts then have other widths on each system,
 /// so the app looks a little different on each. Call it at the top of `view`.
-pub fn Ui.system_font<Msg>(mut ui: Ui<Msg>, on: bool) { ui.tree.system_font = on }
+pub fn Ui.system_font<Msg>(mut ui: Ui<Msg>, on: bool) { needs_spaced(mut ui.tree, on) }
+
+@inline(never)
+priv fn needs_spaced(mut t: Tree, on: bool) { t.system_font = on }
 
 /// Takes over the font that the last build asked for.
 fn App.choose_font<S, Msg>(mut app: App<S, Msg>) {
