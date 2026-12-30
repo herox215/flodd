@@ -5,7 +5,7 @@
 static bool starts_with_leaf(const FloddBatch *b) {
     for (uint32_t i = 0; i < b->step_count; i++) {
         const uint32_t op = b->steps[i].op;
-        if (op != FLODD_LOAD && op != FLODD_DROP) return op == FLODD_INTO;
+        if (op != FLODD_LOAD && op != FLODD_DROP && op != FLODD_DONE) return op == FLODD_INTO;
     }
     return false;
 }

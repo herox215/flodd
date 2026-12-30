@@ -45,41 +45,41 @@ async function open(path = "tasks/", options = {}) {
 const tests = {
   async "each screen has an address, and Back and Forward follow it"() {
     const { get, tap, where, go, page } = await open()
-    assert.deepEqual(await where(), ["", "Aufgaben"])
-    await tap(get("button", "Zeilen"))
-    assert.deepEqual(await where(), ["#zeilen", "Zeilen"])
-    await tap(get("button", "Aufgaben"))
+    assert.deepEqual(await where(), ["", "Tasks"])
+    await tap(get("button", "Rows"))
+    assert.deepEqual(await where(), ["#rows", "Rows"])
+    await tap(get("button", "Tasks"))
     const before = await page.evaluate(() => history.length)
-    await page.evaluate(() => { location.hash = "aufgabe/2" })
+    await page.evaluate(() => { location.hash = "task/2" })
     await page.waitForTimeout(500)
-    assert.equal((await where())[0], "#aufgabe/2")
+    assert.equal((await where())[0], "#task/2")
     assert.equal(await page.evaluate(() => history.length), before + 1)
     await go(-1)
-    assert.deepEqual(await where(), ["", "Aufgaben"])
-    assert.equal(await get("heading", "Aufgabe").count(), 0)
+    assert.deepEqual(await where(), ["", "Tasks"])
+    assert.equal(await get("heading", "Task").count(), 0)
     await go(1)
-    assert.equal((await where())[0], "#aufgabe/2")
-    assert.equal(await get("heading", "Aufgabe").count(), 1)
+    assert.equal((await where())[0], "#task/2")
+    assert.equal(await get("heading", "Task").count(), 1)
     await page.reload()
     await page.waitForTimeout(700)
-    assert.equal(await get("heading", "Aufgabe").count(), 1)
+    assert.equal(await get("heading", "Task").count(), 1)
     await go(-1)
-    assert.deepEqual(await where(), ["", "Aufgaben"])
+    assert.deepEqual(await where(), ["", "Tasks"])
   },
   async "a shared address opens its screen, and Back leads to the first one"() {
-    const { get, where, go } = await open("tasks/#aufgabe/3")
-    assert.equal(await get("heading", "Aufgabe").count(), 1)
-    assert.equal((await where())[1], "Host für iOS und Android anschließen")
+    const { get, where, go } = await open("tasks/#task/3")
+    assert.equal(await get("heading", "Task").count(), 1)
+    assert.equal((await where())[1], "Connect the hosts for iOS and Android")
     await go(-1)
-    assert.deepEqual(await where(), ["", "Aufgaben"])
+    assert.deepEqual(await where(), ["", "Tasks"])
   },
   async "an unknown address does no harm"() {
     const { get, where } = await open("tasks/#gibt/es/nicht%")
-    assert.equal(await get("button", "Zeilen").count(), 1)
-    assert.deepEqual(await where(), ["", "Aufgaben"])
+    assert.equal(await get("button", "Rows").count(), 1)
+    assert.deepEqual(await where(), ["", "Tasks"])
   },
   async "the wheel and the keys scroll smoothly"() {
-    const { page, settle, scrolled } = await open("tasks/#zeilen")
+    const { page, settle, scrolled } = await open("tasks/#rows")
     await page.mouse.move(200, 500)
     await page.mouse.wheel(0, 120)
     await page.waitForTimeout(40)
@@ -101,7 +101,7 @@ const tests = {
     assert.equal(await scrolled(), 0)
   },
   async "no way of a touchpad or a wheel is lost, however long its steps are"() {
-    const { page, settle, scrolled } = await open("tasks/#zeilen")
+    const { page, settle, scrolled } = await open("tasks/#rows")
     // As Chrome and Safari on a Mac send them: a way of 40 looks like a notch of a wheel.
     const swipe = ways => page.evaluate(async ways => {
       for (const deltaY of ways) {
@@ -130,8 +130,8 @@ const tests = {
   async "a click or Enter on a link reaches the app, and Ctrl or the middle button leaves it to the browser"() {
     const { context, page, get, tap } = await open("gallery/")
     await context.route("https://**", r => r.fulfill({ body: "there" }))
-    await tap(get("button", "Raster"))
-    const link = get("link", "ins Netz")
+    await tap(get("button", "Grid"))
+    const link = get("link", "to the web")
     await link.focus()
     await page.waitForTimeout(500)
     const box = await link.boundingBox(), at = [box.x + box.width / 2, box.y + box.height / 2]
@@ -152,7 +152,7 @@ const tests = {
       assert.equal(await tab.evaluate(() => window.opener), null)
       await tab.close()
       assert.equal(context.pages().length, 1)
-      assert.ok(await get("heading", "Raster").count() > 0)
+      assert.ok(await get("heading", "Grid").count() > 0)
     }
   },
   async "a link inside the app goes there, and the middle button opens it in a new tab"() {
@@ -161,22 +161,22 @@ const tests = {
     const box = await link.boundingBox()
     const [tab] = await Promise.all([context.waitForEvent("page"), page.mouse.click(box.x + 40, box.y + 60, { button: "middle" })])
     await tab.waitForSelector(".flodd-reader h2, .flodd-reader [role=heading], .flodd-reader h1", { state: "attached" })
-    assert.equal(await tab.title(), "Zehn Sekunden sind lang")
+    assert.equal(await tab.title(), "Ten seconds are long")
     assert.equal(new URL(tab.url()).pathname, "/blog/web/")
     await tab.close()
     assert.equal(await path(), "/blog/")
     await tap(link)
     assert.equal(await path(), "/blog/web/")
-    assert.equal(await page.title(), "Zehn Sekunden sind lang")
-    await tap(get("link", "Alle Einträge"))
+    assert.equal(await page.title(), "Ten seconds are long")
+    await tap(get("link", "All entries"))
     assert.equal(await path(), "/blog/")
     assert.equal(await page.title(), "Flodd-Blog")
     assert.equal(context.pages().length, 1)
   },
   async "an app with real paths opens at each of them"() {
     const { page, get, tap, path, go, settle } = await open("blog/web/")
-    assert.equal(await page.title(), "Zehn Sekunden sind lang")
-    assert.equal(await get("heading", "Zehn Sekunden sind lang").count(), 1)
+    assert.equal(await page.title(), "Ten seconds are long")
+    assert.equal(await get("heading", "Ten seconds are long").count(), 1)
     assert.equal(await page.locator("#text").count(), 0)
     await go(-1)
     assert.equal(await path(), "/blog/")
@@ -187,7 +187,7 @@ const tests = {
     await settle()
     assert.equal(await path(), "/blog/web/")
     // Links from before the app had paths, and one that is wrong.
-    for (const [from, to] of [["#rot", "/blog/rot/"], ["#nichts", "/blog/"]]) {
+    for (const [from, to] of [["#red", "/blog/red/"], ["#nothing", "/blog/"]]) {
       const old = await open("blog/" + from)
       assert.equal(await old.path(), to)
     }
@@ -195,16 +195,16 @@ const tests = {
   async "without JavaScript every page can be read, and its links work"() {
     const context = await browser.newContext({ javaScriptEnabled: false }), page = await context.newPage()
     await page.goto(site + "blog/")
-    assert.equal(await page.locator("h1").innerText(), "Flodd, der erste Tag")
-    await page.getByRole("link", { name: "Zehn Sekunden sind lang" }).click()
+    assert.equal(await page.locator("h1").innerText(), "Flodd, the first day")
+    await page.getByRole("link", { name: "Ten seconds are long" }).click()
     assert.equal(new URL(page.url()).pathname, "/blog/web/")
-    assert.ok(await page.getByText("Der Browser übersetzt das Programm, während es noch ankommt").isVisible())
-    assert.match(await page.locator("meta[name=description]").getAttribute("content"), /^Flutter-Websites laden langsam/)
+    assert.ok(await page.getByText("The browser compiles the program while it is still arriving").isVisible())
+    assert.match(await page.locator("meta[name=description]").getAttribute("content"), /^Flutter websites load slowly/)
     const data = JSON.parse(await page.locator("script[type='application/ld+json']").textContent())
-    assert.deepEqual([data["@type"], data.headline, data.datePublished, data.inLanguage], ["Article", "Zehn Sekunden sind lang", "2026-12-28T12:36+01:00", "de"])
+    assert.deepEqual([data["@type"], data.headline, data.datePublished, data.inLanguage], ["Article", "Ten seconds are long", "2026-12-28T12:36+01:00", "en"])
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/plain.png` })
-    await page.getByRole("link", { name: "Vierzigmal kleiner, mit Fußnote" }).click()
-    assert.equal(await page.locator("h1").innerText(), "Vierzigmal kleiner, mit Fußnote")
+    await page.getByRole("link", { name: "Forty times smaller, with a footnote" }).click()
+    assert.equal(await page.locator("h1").innerText(), "Forty times smaller, with a footnote")
   },
   async "Back shows the focus to the keyboard, but not to a mouse"() {
     const { page, tap, go, settle } = await open("blog/")
@@ -243,17 +243,17 @@ const tests = {
       window.untranslate = () => { more.disconnect(); for (const [outer, text] of undo) outer.replaceWith(text) }
     })
     await settle(); await settle()
-    assert.equal(await get("button", "[ZEILEN]").count(), 1)
-    await tap(get("button", "[NETZ]"))
+    assert.equal(await get("button", "[ROWS]").count(), 1)
+    await tap(get("button", "[NETWORK]"))
     await settle(); await settle()
     await page.evaluate(() => window.untranslate())
     await settle(); await settle()
-    assert.equal(await get("button", "Zeilen").count(), 1)
+    assert.equal(await get("button", "Rows").count(), 1)
     assert.equal(await page.locator(".flodd-reader").evaluate(n => n.textContent.includes("[")), false)
   },
   async "a printed page has all rows from the first on as text, and the screen is as before"() {
     const { page, get, tap, settle } = await open("tasks/")
-    await tap(get("button", "Zeilen"))
+    await tap(get("button", "Rows"))
     await settle()
     await page.mouse.move(200, 500)
     await page.mouse.wheel(0, 900)
@@ -264,13 +264,13 @@ const tests = {
     await page.emulateMedia({ media: "print" })
     await page.evaluate(() => dispatchEvent(new Event("beforeprint")))
     const text = await page.evaluate(() => document.body.innerText)
-    assert.match(text, /Zeile 1,[^]*Zeile 100,/)
+    assert.match(text, /Row 1,[^]*Row 100,/)
     assert.ok(await page.evaluate(() => document.documentElement.scrollHeight) > 2000)
     await page.emulateMedia({ media: "screen" })
     await page.evaluate(() => dispatchEvent(new Event("afterprint")))
     await settle(); await settle()
     assert.equal(await place(), before)
-    assert.equal(await get("button", "Zeile 100").count(), 0)
+    assert.equal(await get("button", "Row 100").count(), 0)
   },
   async "what can be tapped reacts to the mouse, and to no finger"() {
     const { page, settle } = await open("blog/", { hasTouch: true })
@@ -298,8 +298,8 @@ const tests = {
     assert.equal(await other.page.screenshot({ clip: { ...box, height: 60 } }).then(png => png.toString("base64")), plain)
   },
   async "a mouse selects several paragraphs, and Ctrl and C copies them"() {
-    const { page, get, settle } = await open("blog/#telefon", { permissions: ["clipboard-read", "clipboard-write"] })
-    const title = await get("heading", "Der erste Vergleich auf einem Telefon").boundingBox()
+    const { page, get, settle } = await open("blog/#phone", { permissions: ["clipboard-read", "clipboard-write"] })
+    const title = await get("heading", "The first comparison on a phone").boundingBox()
     assert.equal(await page.evaluate(([x, y]) => getComputedStyle(document.elementFromPoint(x, y)).cursor, [title.x + 2, title.y + 9]), "auto")
     await page.mouse.move(title.x + 2, title.y + 9)
     assert.equal(await page.evaluate(([x, y]) => getComputedStyle(document.elementFromPoint(x, y)).cursor, [title.x + 2, title.y + 9]), "text")
@@ -309,7 +309,7 @@ const tests = {
     await page.keyboard.press("Control+c")
     await settle()
     const text = await page.evaluate(() => navigator.clipboard.readText())
-    assert.ok(text.startsWith("Der erste Vergleich auf einem Telefon\n\n") && text.split("\n\n").length > 2, text)
+    assert.ok(text.startsWith("The first comparison on a phone\n\n") && text.split("\n\n").length > 2, text)
     // The browser's menu offers to copy what the browser has selected.
     await page.mouse.click(title.x + 100, 600, { button: "right" })
     assert.equal(await page.evaluate(() => getSelection().toString()), text)
@@ -332,7 +332,7 @@ const tests = {
   async "the first frame does not wait for pictures, and they appear"() {
     const context = await browser.newContext({ viewport: { width: 420, height: 800 } }), page = await context.newPage()
     const started = Date.now()
-    await page.goto(site + "tasks/#bilder", { waitUntil: "commit" })
+    await page.goto(site + "tasks/#pictures", { waitUntil: "commit" })
     await page.waitForSelector(".flodd-reader :is(button, a)", { state: "attached" })
     const first = Date.now() - started, before = await page.screenshot()
     await page.waitForTimeout(1500)
@@ -384,11 +384,11 @@ Object.assign(tests, {
     await page.mouse.click(152, 99)
     await after()
     await page.waitForTimeout(1300)
-    assert.equal(await page.evaluate(() => location.hash), "#zeilen")
+    assert.equal(await page.evaluate(() => location.hash), "#rows")
     assert.equal(await page.locator("#first").count(), 0)
   },
   async "another address than the start does not show it"() {
-    const { page } = await open("tasks/#zeilen")
+    const { page } = await open("tasks/#rows")
     assert.equal(await page.locator("#first").count(), 0)
   },
 })

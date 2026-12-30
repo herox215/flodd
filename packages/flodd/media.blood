@@ -98,9 +98,12 @@ pub fn Work.add_picture<Msg>(mut w: Work<Msg>, name: str, move bytes: Vec<u8>) -
 pub fn Work.remove_picture<Msg>(mut w: Work<Msg>, name: str) { w.pictures.push(NewPicture { key: key_of(name), file: .None }) }
 
 /// Takes over what `on` did with pictures.
-fn App.take_pictures<S, Msg>(mut app: App<S, Msg>) {
+fn App.take_pictures<S, Msg>(mut app: App<S, Msg>, parts: Parts = Parts { }) {
     if app.work.pictures.is_empty() { return }
-    for p in move std.mem.take(mut app.work.pictures) { app.set_picture(p.key, move p.file) }
+    for p in move std.mem.take(mut app.work.pictures) {
+        if parts.surfaces { app.ui.tree.repaint_covered(p.key) }
+        app.set_picture(p.key, move p.file)
+    }
 }
 
 fn App.set_picture<S, Msg>(mut app: App<S, Msg>, key: u64, move file: Option<Picture>) {
@@ -120,10 +123,11 @@ fn App.set_picture<S, Msg>(mut app: App<S, Msg>, key: u64, move file: Option<Pic
 }
 
 /// Draws a picture again wherever it is shown, without a layout: its pixels arrived.
-fn App.repaint_picture<S, Msg>(mut app: App<S, Msg>, key: u64) {
+fn App.repaint_picture<S, Msg>(mut app: App<S, Msg>, key: u64, parts: Parts = Parts { }) {
     for i in 0..app.ui.tree.nodes.len() {
         if app.ui.tree.nodes[i].kind is .Image && app.ui.tree.nodes[i].media.key == key { app.ui.tree.nodes[i].repaint = true }
     }
+    if parts.surfaces { app.ui.tree.repaint_covered(key) }
     app.repaint = true
 }
 

@@ -18,11 +18,11 @@ test "a raised box throws a shadow that gets darker towards it, and takes it alo
 }
 
 @derive(Copy)
-priv enum Lamp { Off }
+priv enum Bulb { Off }
 
-priv fn lamp_on(mut s: bool, move m: Lamp, mut _w: Work<Lamp>) { match m { .Off => s = false } }
+priv fn lamp_on(mut s: bool, move m: Bulb, mut _w: Work<Bulb>) { match m { .Off => s = false } }
 
-priv fn lamp(s: bool, mut ui: Ui<Lamp>) {
+priv fn lamp(s: bool, mut ui: Ui<Bulb>) {
     ui.column(Style { pad: Insets.all(50.0) }) { mut ui =>
         let look = Style { w: .Px(40.0), h: .Px(20.0), bg: Color.hex(0xffffff) }
         if s { ui.raised(4.0, look) { mut _ui => () } } else { ui.stack(look) { mut _ui => () } }
@@ -31,7 +31,7 @@ priv fn lamp(s: bool, mut ui: Ui<Lamp>) {
 
 test "a flat box in the place of a raised one has no shadow, and all of the old one is drawn over" {
     provide { std.sys.Host } {
-        let app = App.new<bool, Lamp>(true, test_fonts()?, 200.0, 200.0)
+        let app = App.new<bool, Bulb>(true, test_fonts()?, 200.0, 200.0)
         let _ = app.frame(0.0, lamp, lamp_on, Parts { })
         let boxes = app.list.cmds.len()
         app.send(.Off, lamp_on, Parts { })
@@ -42,14 +42,14 @@ test "a flat box in the place of a raised one has no shadow, and all of the old 
     }
 }
 
-priv fn dusk(across: bool, mut ui: Ui<Lamp>) {
+priv fn dusk(across: bool, mut ui: Ui<Bulb>) {
     ui.column(Style { w: .Fill, h: .Fill }) { mut ui => ui.shaded(Shade { to: Color.hex(0x0000ff), across }, Style { w: .Px(40.0), h: .Px(20.0), bg: Color.hex(0xff0000), radius: 6.0 }) { mut _ui => () } }
 }
 
 test "a shaded box runs from one colour to the other without a gap, and turns when it is told" {
     provide { std.sys.Host } {
         for across in [false, true] {
-            let app = App.new<bool, Lamp>(across, test_fonts()?, 200.0, 200.0)
+            let app = App.new<bool, Bulb>(across, test_fonts()?, 200.0, 200.0)
             let _ = app.frame(0.0, dusk, lamp_on, Parts { })
             let end: f32 = 0.0
             let blue: u8 = 0

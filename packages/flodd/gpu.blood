@@ -327,7 +327,7 @@ fn Batch.pass(mut b: Batch, list: flodd.DisplayList, cmds: [flodd.Cmd], fonts: f
                 if parts.turn { flodd.place_leaf(mut b, mut boxes, clip, list, id, m, alpha, scale, parts) }
             }
             .Space { rect, id, radius, alpha } => {
-                if parts.space { flodd.place_space(mut b, mut boxes, clip, list, id, rect, radius, alpha, scale) }
+                if parts.space { flodd.place_space(mut b, mut boxes, clip, list, id, rect, radius, alpha, scale, parts) }
             }
             .Film { rect, id, radius, alpha } => {
                 if parts.lottie { flodd.place_lottie(mut b, mut boxes, clip, list, id, rect, radius, alpha, scale) }

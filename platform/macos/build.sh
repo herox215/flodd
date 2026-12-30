@@ -18,7 +18,7 @@ app=$out/${title//\//-}.app; inside=$app/Contents
 mkdir -p "$inside/MacOS" "$inside/Resources"
 blood pkg fetch
 if [ -n "${DEV:-}${RELOAD:-}" ]; then blood=(--dev); c=(-g -O1); uses=all
-else blood=(--opt z --lto full --strip-blame); c=(-Oz -flto -fvisibility=hidden); uses=$(sh tools/flodd parts "$name" macos-arm64); fi
+else blood=(--opt z --lto off --strip-blame); c=(-Oz -flto -fvisibility=hidden); uses=$(sh tools/flodd parts "$name" macos-arm64); fi
 case " $uses " in *" space "*) blood=("${blood[@]/#z/s}") ;; esac # a space is a lot to compute, see "Size" in docs/guide.md
 # What only some apps use of packages/flodd/device.blood.
 more=()
@@ -34,6 +34,7 @@ case " $uses " in *" all "*|*" prove "*) c+=(-DPROVES); more+=("$here/prove.m" -
 case " $uses " in *" all "*|*" enter "*) c+=(-DENTERS); more+=("$here/enter.m" -framework AuthenticationServices -framework Security) ;; esac
 case " $uses " in *" all "*|*" stream "*) c+=(-DSTREAMS) ;; esac
 case " $uses " in *" all "*|*" space "*) c+=(-DSPACE) ;; esac
+for part in surfaces shade figures crowds sky mirrors lamps bloom sprays; do case " $uses " in *" all "*|*" $part "*) c+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done
 case " $uses " in *" all "*|*" effect "*) c+=(-DEFFECT) ;; esac
 case " $uses " in *" all "*|*" looks "*) c+=(-DLOOKS) ;; esac
 case " $uses " in *" all "*|*" behind "*) c+=(-DBEHIND) ;; esac
@@ -41,7 +42,16 @@ case " $uses " in *" all "*|*" talk "*) case " $uses " in *" all "*|*" view "*) 
 case " $uses " in *" all "*|*" record "*) c+=(-DRECORDS); more+=("$here/record.m" -framework AVFoundation) ;; esac
 code=$made/app.a
 if [ -n "${RELOAD:-}" ]; then c+=(-DRELOAD); code=
-else blood build "$name" "${blood[@]}" --emit staticlib --target macos-arm64 -o "$PWD/$code"; fi
+else
+  from=.; case " $uses " in *" matter "*) c+=(-DMATTER); from=$made/more; sh tools/flodd overlay "$name" "$from" platform/matter/embed_matter.blood ;; esac
+  if [ -z "${DEV:-}" ]; then
+    # Blood gets a clang that gives bitcode, so that the last link sees the app and the host's code as one program and drops what this app never
+    # uses. Blood's own --lto would make a finished object of the app first, in which every function stays.
+    mkdir "$made/cc"; printf '#!/bin/sh\nexec "%s" -flto "$@"\n' "$(command -v clang)" > "$made/cc/clang"; chmod +x "$made/cc/clang"
+    export BLOOD_CC=$PWD/$made/cc/clang
+  fi
+  to=$PWD/$code; (cd "$from" && blood build "$name" "${blood[@]}" --emit staticlib --target macos-arm64 -o "$to")
+fi
 common=(-target "$target" -Wall -Wextra -Werror "${c[@]}" -include "$made/app.h" -I"$made" -I"$desk" -I"$gpu")
 # The system's SQLite, only for an app with a database.
 files=("$desk/desk.c" "$made/files.c" "$gpu/batch.c"); sqlite=

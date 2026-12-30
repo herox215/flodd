@@ -119,6 +119,8 @@ fn shown(app: str, target: str, root: str, program: bool) -> Found needs { std.s
     let sets: [Set<str>; 2] = [Set.new(), Set.new()]
     words_after(code, "flodd.needs_", mut sets[0])
     words_after(code, "flodd.device_", mut sets[1])
+    // They lie on solids and come the same way as those on the page.
+    if sets[0].contains("surfaces") { let _ = sets[0].insert("pictures") }
     let f = Found { sources, target: target.clone(), needs: sorted(sets[0]), device: sorted(sets[1]) }
     command.put(seen, std.bytes.of_str(std.json.encode(f)))?
     f

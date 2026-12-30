@@ -1,6 +1,11 @@
 // The window of an app on Linux, with GTK 4: what desk.c wants from a system, but for work.c and reader.c.
 #include "../desktop/desk.h"
 #include "../gpu/gl.h"
+#ifdef SPACE
+#include "../gpu/share.h"
+#include <GLES3/gl3.h>
+#include <GLES2/gl2ext.h>
+#endif
 #include "window.h"
 #include <gtk/gtk.h>
 #include <malloc.h>
@@ -52,13 +57,54 @@ static void renew(int top, int bottom) {
     for (int at = top / (ROWS * win.scale); at * ROWS * win.scale < bottom; at++) g_clear_object(&win.rows->pdata[at]);
 }
 
+#ifdef SPACE
+// How long the GPU works on a picture, as the rule in platform/gpu/share.h asks. One is measured at a time.
+static struct { FloddShare share; GLuint query; bool times, asked; int64_t busy; } pace;
+
+static void open_pace(void) {
+    const char *can = (const char *)glGetString(GL_EXTENSIONS);
+    pace.times = can && strstr(can, "GL_EXT_disjoint_timer_query");
+    pace.asked = false;
+    if (pace.times) glGenQueries(1, &pace.query);
+}
+
+// Answers whether the picture that follows is measured, and `end_pace` is due after it.
+static bool start_pace(void) {
+    GLuint done = !pace.asked, busy = 0;
+    if (!pace.times) return false;
+    if (pace.asked) glGetQueryObjectuiv(pace.query, GL_QUERY_RESULT_AVAILABLE, &done);
+    if (!done) return false;
+    if (pace.asked) {
+        GLint disjoint = 0;
+        glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
+        glGetQueryObjectuiv(pace.query, GL_QUERY_RESULT, &busy);
+        if (!disjoint) pace.busy = busy;
+    }
+    glBeginQuery(GL_TIME_ELAPSED_EXT, pace.query);
+    return pace.asked = true;
+}
+
+static void end_pace(void) { glEndQuery(GL_TIME_ELAPSED_EXT); }
+
+// Answers whether the last picture was coarser and has to be drawn again, as nothing moves any more.
+static bool settles(bool moves) {
+    if (moves) flodd_share_tell(&pace.share, pace.busy);
+    return win.gl && flodd_gl_share(win.gl, moves ? flodd_share(&pace.share) : 1) && !moves;
+}
+#else
+static void open_pace(void) {}
+static bool start_pace(void) { return false; }
+static void end_pace(void) {}
+static bool settles(bool moves) { (void)moves; return false; }
+#endif
+
 static void frame(double now) {
     if (!desk_app) return;
     int32_t damage[4] = {0};
     uint32_t bits = win.pixels ? desk_frame(now, win.pixels, (size_t)win.width * (size_t)win.height, damage) : desk_frame(now, NULL, 0, NULL);
     if (bits & FL_AGAIN) return;
     if (win.pixels && bits & FL_CHANGED) renew(damage[1], damage[1] + damage[3]);
-    if (bits & FL_CHANGED) {
+    if (settles(bits & FL_ANIMATING) || bits & FL_CHANGED) {
         if (win.gl) gtk_gl_area_queue_render(GTK_GL_AREA(win.area));
         gtk_widget_queue_draw(win.view);
     }
@@ -119,8 +165,12 @@ void face_soon(void) { g_idle_add_full(G_PRIORITY_DEFAULT, stored, NULL, NULL); 
 static gboolean draw(GtkGLArea *area, GdkGLContext *context, gpointer none) {
     (void)context; (void)none;
     int scale = gtk_widget_get_scale_factor(GTK_WIDGET(area));
-    if (win.gl && !flodd_gl_draw(win.gl, desk_app, gtk_widget_get_width(GTK_WIDGET(area)) * scale, gtk_widget_get_height(GTK_WIDGET(area)) * scale, NULL))
-        g_warning("the GPU could not draw a frame");
+    if (win.gl) {
+        bool timed = start_pace();
+        if (!flodd_gl_draw(win.gl, desk_app, gtk_widget_get_width(GTK_WIDGET(area)) * scale, gtk_widget_get_height(GTK_WIDGET(area)) * scale, NULL))
+            g_warning("the GPU could not draw a frame");
+        if (timed) end_pace();
+    }
     desk_work();
     return TRUE;
 }
@@ -129,6 +179,7 @@ static void open_gl(GtkGLArea *area, gpointer none) {
     (void)none;
     gtk_gl_area_make_current(area);
     if (!gtk_gl_area_get_error(area) && gdk_gl_context_get_use_es(gtk_gl_area_get_context(area))) win.gl = flodd_gl_open();
+    if (win.gl) open_pace();
     if (!win.gl) gtk_widget_set_child_visible(GTK_WIDGET(area), FALSE);
 }
 

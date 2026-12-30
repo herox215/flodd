@@ -64,10 +64,10 @@ public class ReaderTest {
         reader = new Reader(view, app, SCALE, () -> { }, box -> marked = box);
         frame();
         // The app starts empty until storage answers.
-        assertTrue(act(find("Neue Aufgabe"), CLICK));
-        type(app, "Brot".getBytes(StandardCharsets.UTF_8));
+        assertTrue(act(find("New task"), CLICK));
+        type(app, "Bread".getBytes(StandardCharsets.UTF_8));
         frame();
-        assertTrue(act(find("Anlegen"), CLICK));
+        assertTrue(act(find("Add"), CLICK));
     }
 
     private void frame() {
@@ -130,20 +130,20 @@ public class ReaderTest {
 
     @Test
     public void controlsHaveKindNameAndState() {
-        assertEquals("android.widget.Switch", info("Dunkles Design").getClassName());
-        assertFalse(info("Dunkles Design").isChecked());
-        assertTrue(act(find("Dunkles Design"), CLICK));
-        assertTrue(info("Dunkles Design").isChecked());
+        assertEquals("android.widget.Switch", info("Dark mode").getClassName());
+        assertFalse(info("Dark mode").isChecked());
+        assertTrue(act(find("Dark mode"), CLICK));
+        assertTrue(info("Dark mode").isChecked());
         assertTrue(info("Flodd").isHeading());
-        assertTrue(info("Aufgaben").isSelected());
-        assertEquals("android.widget.CheckBox", info("Erledigt: Brot").getClassName());
+        assertTrue(info("Tasks").isSelected());
+        assertEquals("android.widget.CheckBox", info("Done: Bread").getClassName());
         assertFalse(act(find("Flodd"), CLICK));
     }
 
     @Test
     public void placesAreInPixels() {
         Rect box = new Rect();
-        info("Dunkles Design").getBoundsInScreen(box);
+        info("Dark mode").getBoundsInScreen(box);
         assertEquals((int) (52 * SCALE), box.width());
         assertTrue(new Rect(0, 0, 800, 1600).contains(box));
     }
@@ -151,13 +151,13 @@ public class ReaderTest {
     @Test
     public void aStatusIsAnnounced() {
         events.clear();
-        act(find("Erledigt: Brot"), CLICK);
-        assertTrue(events.stream().anyMatch(e -> e.getContentChangeTypes() == AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT && e.getText().toString().contains("1 von 1")));
+        act(find("Done: Bread"), CLICK);
+        assertTrue(events.stream().anyMatch(e -> e.getContentChangeTypes() == AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT && e.getText().toString().contains("1 of 1")));
     }
 
     @Test
     public void aSliderMovesInStepsAndToAValue() {
-        String name = "Schriftgröße";
+        String name = "Text size";
         assertEquals(30, info(name).getRangeInfo().getCurrent(), 0);
         assertTrue(act(find(name), ON));
         assertEquals(35, info(name).getRangeInfo().getCurrent(), 0);
@@ -170,7 +170,7 @@ public class ReaderTest {
 
     @Test
     public void aListScrollsByPagesAndFollowsTheReader() {
-        act(find("Zeilen"), CLICK);
+        act(find("Rows"), CLICK);
         int list = 0;
         for (int number : all()) if (reader.createAccessibilityNodeInfo(number).getCollectionInfo() != null) list = number;
         assertEquals(10000, reader.createAccessibilityNodeInfo(list).getCollectionInfo().getRowCount());
@@ -194,25 +194,25 @@ public class ReaderTest {
 
     @Test
     public void aFieldTellsWhatIsTyped() {
-        assertTrue(act(find("Neue Aufgabe"), CLICK));
-        assertTrue(info("Neue Aufgabe").isFocused());
+        assertTrue(act(find("New task"), CLICK));
+        assertTrue(info("New task").isFocused());
         events.clear();
-        type(app, "Tee".getBytes(StandardCharsets.UTF_8));
+        type(app, "Tea".getBytes(StandardCharsets.UTF_8));
         frame();
-        assertEquals("Tee", info("Neue Aufgabe").getText().toString());
+        assertEquals("Tea", info("New task").getText().toString());
         assertTrue(events.stream().anyMatch(e -> e.getEventType() == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && e.getAddedCount() == 3 && e.getRemovedCount() == 0));
     }
 
     @Test
     public void fieldsHaveANameWhetherFilledOrEmpty() {
-        assertTrue(act(find("Brot"), CLICK));
-        AccessibilityNodeInfo title = info("Titel"), note = info("Notiz");
+        assertTrue(act(find("Bread"), CLICK));
+        AccessibilityNodeInfo title = info("Title"), note = info("Note");
         assertEquals("android.widget.EditText", title.getClassName());
-        assertEquals("Titel", title.getHintText().toString());
-        assertEquals("Brot", title.getText().toString());
+        assertEquals("Title", title.getHintText().toString());
+        assertEquals("Bread", title.getText().toString());
         assertFalse(title.isShowingHintText());
         assertEquals("android.widget.EditText", note.getClassName());
-        assertEquals("Notiz", note.getText().toString());
+        assertEquals("Note", note.getText().toString());
         assertTrue(note.isShowingHintText());
         assertTrue(note.isMultiLine());
         // The id that tools such as Maestro and UI Automator look for.
@@ -222,31 +222,31 @@ public class ReaderTest {
 
     @Test
     public void theOpenTabIsSelected() {
-        assertTrue(info("Aufgaben").isSelected());
-        assertFalse(info("Zeilen").isSelected());
-        assertTrue(act(find("Zeilen"), CLICK));
-        assertFalse(info("Aufgaben").isSelected());
-        assertTrue(info("Zeilen").isSelected());
+        assertTrue(info("Tasks").isSelected());
+        assertFalse(info("Rows").isSelected());
+        assertTrue(act(find("Rows"), CLICK));
+        assertFalse(info("Tasks").isSelected());
+        assertTrue(info("Rows").isSelected());
     }
 
     @Test
     public void aDialogStandsAlone() {
-        int below = find("Dunkles Design");
+        int below = find("Dark mode");
         events.clear();
-        act(find("Löschen: Brot"), CLICK);
+        act(find("Delete: Bread"), CLICK);
         assertEquals(1, reader.createAccessibilityNodeInfo(View.NO_ID).getChildCount());
-        assertEquals(0, find("Dunkles Design"));
+        assertEquals(0, find("Dark mode"));
         assertNull(reader.createAccessibilityNodeInfo(below));
         assertFalse(act(below, CLICK));
         assertTrue(events.stream().anyMatch(e -> e.getContentChangeTypes() == AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED));
-        act(find("Abbrechen"), CLICK);
-        assertEquals(below, find("Dunkles Design"));
+        act(find("Cancel"), CLICK);
+        assertEquals(below, find("Dark mode"));
     }
 
     @Test
     public void aFingerFindsWhatLiesUnderIt() {
         Rect box = new Rect();
-        info("Dunkles Design").getBoundsInScreen(box);
+        info("Dark mode").getBoundsInScreen(box);
         events.clear();
         assertTrue(reader.hover(MotionEvent.obtain(0, 0, MotionEvent.ACTION_HOVER_ENTER, box.centerX(), box.centerY(), 0)));
         assertEquals(AccessibilityEvent.TYPE_VIEW_HOVER_ENTER, events.get(0).getEventType());
@@ -258,7 +258,7 @@ public class ReaderTest {
     public void withoutAServiceNothingIsSent() {
         shadowOf(manager).setEnabled(false);
         events.clear();
-        act(find("Dunkles Design"), CLICK);
+        act(find("Dark mode"), CLICK);
         assertEquals(0, events.size());
     }
 

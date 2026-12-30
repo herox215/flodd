@@ -28,3 +28,8 @@ test "a line of tools/costs.txt says what an app needs for a block" {
     assert all.len() == 2 && all[0].name == "icon" && all[0].parts == ["icons", "zoom"] && all[0].code == "ui.icon(a: \n b)" && !all[0].order
     assert all[1].order && all[1].parts.is_empty() && all[1].code == "w.buzz(.Tick)"
 }
+
+test "a script keeps the lines of the parts that an app has" {
+    let script = "a\n//#ifdef MIRRORS BLOOM\nb\n//#endif\nc"
+    assert without_parts(script, ["bloom"]) == "a\nb\nc" && without_parts(script, ["space"]) == "a\nc"
+}

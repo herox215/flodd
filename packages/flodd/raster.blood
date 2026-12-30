@@ -27,6 +27,8 @@ pub struct Canvas {
     stills: Vec<flodd.shelf.Shown> = []
     /// Draw again after filling it.
     shelf: flodd.shelf.Shelf = flodd.shelf.Shelf.new()
+    /// Pictures that lie on solids of a space, with their halves, see `space_cover.blood`.
+    covers: Vec<flodd.shelf.Shown> = []
 }
 
 /// A canvas for a window of `w` by `h` logical pixels.
@@ -97,7 +99,7 @@ fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, mut p
                 if parts.turn { flodd.lay_leaf(c, mut px, clip, list, id, m, alpha) }
             }
             .Space { rect, id, radius, alpha } => {
-                if parts.space { flodd.lay_space(mut c, mut px, clip, list, id, rect, radius, alpha) }
+                if parts.space { flodd.lay_space(mut c, mut px, clip, list, id, rect, radius, alpha, parts) }
             }
             .Film { rect, id, radius, alpha } => {
                 if parts.lottie { flodd.lay_lottie(mut c, mut px, clip, list, id, rect, radius, alpha) }

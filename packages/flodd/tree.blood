@@ -74,6 +74,9 @@ pub struct Node {
     scroll: f32 = 0.0
     /// Height of everything inside a scrolling node, or the width in a sideways one.
     content: f32 = 0.0
+    /// Width of the longest line of a text, of which `content` is the height. Either can be more than the box has.
+    /// Of a node that scrolls, how far it was scrolled when it was drawn last. They share this, as frames get slower with a larger node.
+    priv wide: f32 = 0.0
     /// First built row, number of rows and row height of a list.
     row_at: u64 = 0
     rows: u64 = 0
@@ -104,6 +107,8 @@ pub struct Node {
     /// Where the node was last drawn in the window, whole and cut to what was visible.
     priv drawn: Rect = Rect { }
     priv painted: Rect = Rect { }
+    /// Where a text was that reaches out of its box. Empty for all others.
+    priv ink: Rect = Rect { }
     media: Media = Media { }
     /// Takes slider drags.
     priv drags: bool = false
@@ -149,6 +154,8 @@ pub struct Tree {
     priv web: Web = Web { }
     /// Window area that must be drawn again.
     priv damage: Rect = Rect { }
+    /// While drawing: all of the box around is drawn again anyway, since what it holds was scrolled. After a box in it this is not known.
+    priv rolls: bool = false
     /// The build or the layout asks for another build: a list became taller than the rows it has, links moved, or something needs the places of this round.
     priv short_list: bool = false
     /// Nodes whose inside is turned or scaled, by their id, see `warp.blood`.
@@ -235,6 +242,9 @@ priv fn unlink(mut t: Tree, n: u32) {
     if next == NIL { t.nodes[p].last = prev } else { t.nodes[next.to_u64()].prev = prev }
 }
 
+/// Draws again where the node `i` has paint.
+fn Tree.stain(mut t: Tree, i: u64) { t.damage = t.damage.union(t.nodes[i].painted).union(t.nodes[i].ink) }
+
 /// Unlinks and frees `n` with everything below it.
 priv fn remove(mut t: Tree, n: u32) {
     unlink(mut t, n)
@@ -249,7 +259,7 @@ priv fn release(mut t: Tree, n: u32) {
         release(mut t, child)
         child = next
     }
-    t.damage = t.damage.union(t.nodes[i].painted)
+    t.stain(i)
     let _ = t.by_id.remove(t.nodes[i].id)
     // Dropping the old value gives back its text and lines at once.
     t.nodes[i] = Node { id: 0, kind: .Stack }

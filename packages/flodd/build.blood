@@ -413,6 +413,9 @@ priv fn touch<Msg>(mut ui: Ui<Msg>, kind: Kind) -> u32 {
     } else {
         if n == ui.cursor { ui.cursor = ui.tree.nodes[n.to_u64()].next }
         unlink(mut ui.tree, n)
+        // Boxes that lie over each other change places without moving.
+        ui.tree.nodes[n.to_u64()].repaint = true
+        stain_inside(mut ui.tree, n.to_u64())
     }
     link(mut ui.tree, ui.parent, n, ui.cursor)
     mark(mut ui.tree, ui.parent)

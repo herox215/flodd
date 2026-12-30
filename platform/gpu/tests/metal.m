@@ -4,12 +4,17 @@
 //   clang -fobjc-arc -O2 -Wall -Wextra -Werror -DSPACE -DRELOAD -I$out -Iplatform/gpu platform/gpu/tests/metal.m platform/gpu/metal.m \
 //     platform/gpu/batch.c $out/libspace.a -framework Foundation -framework Metal -framework QuartzCore -o $out/metal
 //   $out/metal assets/WorkSans.fonts [frame.ppm]
-// And looks, glass and mixed layers: the same with `design` in place of `space`, -DLOOKS -DBEHIND in place of -DSPACE (but still -DRELOAD), and the fonts that
+// And shadows, pictures and figures: the same with `fox` in place of `space`, and -DSPACE -DSURFACES -DSHADE -DFIGURES -DCROWDS -DPAUSE=0 -framework ImageIO
+// -framework CoreGraphics. And a sky, a mirror, lamps and what glows: the same with `lake` in place of `space`, and -DSPACE -DSHADE -DSKY -DMIRRORS -DLAMPS -DBLOOM -DSPRAYS
+// -DPAUSE=66. And looks, glass and mixed layers: the same with `design` in place of `space`, -DLOOKS -DBEHIND in place of -DSPACE (but still -DRELOAD), and the fonts that
 // `tools/flodd letters design` names.
 #import "flodd_gpu.h"
 #import <Foundation/Foundation.h>
 #import <QuartzCore/CAMetalLayer.h>
 #include <stdlib.h>
+#ifdef SURFACES
+#import <ImageIO/ImageIO.h>
+#endif
 
 uint64_t fl_open(float w, float h, float scale, const uint8_t *fonts, size_t);
 uint32_t fl_event(uint64_t, uint32_t kind, uint32_t id, float a, float b, float c, double t);
@@ -23,8 +28,46 @@ uint32_t fl_frame(uint64_t, double now, uint32_t *px, size_t, int32_t *damage, s
 enum { DOWN = 1, UP = 3, WHEEL = 5, W = 390, H = 720, FEW = 1000 };
 #ifdef LOOKS
 enum { NEAR = 3 }; // see look.c
+#elif defined SURFACES || defined MIRRORS
+enum { NEAR = 4 }; // see run.sh
 #else
 enum { NEAR = 1 };
+#endif
+
+#ifdef SURFACES
+uint32_t fl_picture(uint64_t, const uint8_t *name, size_t, const uint8_t *, size_t);
+uint64_t fl_work(uint64_t, uint8_t *, size_t);
+uint64_t fl_file(uint64_t, uint32_t id, uint8_t *, size_t);
+uint32_t fl_pixels(uint64_t, uint32_t id, const uint32_t *, size_t);
+
+static bool add(uint64_t app, NSString *name) {
+    NSData *file = [NSData dataWithContentsOfFile:[@"assets/" stringByAppendingString:name]];
+    return file && fl_picture(app, (const uint8_t *)name.UTF8String, name.length, file.bytes, file.length);
+}
+
+// Reads the pictures that `app` waits for, as platform/macos/work.m does.
+static bool pictures(uint64_t app) {
+    static uint8_t order[1 << 16];
+    while (fl_work(app, order, sizeof order)) {
+        uint32_t w[9];
+        memcpy(w, order, sizeof w);
+        if (w[0] != 7) continue;
+        NSMutableData *file = [NSMutableData dataWithLength:fl_file(app, w[1], order, 0)], *pixels = [NSMutableData dataWithLength:(size_t)w[6] * w[7] * 4];
+        fl_file(app, w[1], file.mutableBytes, file.length);
+        CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)file, NULL);
+        CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+        CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef pen = CGBitmapContextCreate(pixels.mutableBytes, w[6], w[7], 8, w[6] * 4, color, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGContextDrawImage(pen, CGRectMake(0, 0, w[6], w[7]), image);
+        const bool ok = image && pen && fl_pixels(app, w[1], pixels.bytes, (size_t)w[6] * w[7]);
+        CGContextRelease(pen);
+        CGColorSpaceRelease(color);
+        CGImageRelease(image);
+        CFRelease(source);
+        if (!ok) return false;
+    }
+    return true;
+}
 #endif
 
 static bool still(NSData *fonts, float scale, const char *picture) {
@@ -37,6 +80,9 @@ static bool still(NSData *fonts, float scale, const char *picture) {
     uint32_t *soft = calloc(count, 4);
     uint8_t *hard = NULL;
     if (!app || !twin || !gpu || !soft) { puts("it does not open"); return false; }
+#ifdef SURFACES
+    for (int i = 0; i < 2; i++) if (!add(i ? app : twin, @"meadow.jpg") || !add(i ? app : twin, @"fox.png")) { puts("no pictures"); return false; }
+#endif
     int32_t damage[4];
     double now = 0;
     int frames = 0;
@@ -48,6 +94,9 @@ static bool still(NSData *fonts, float scale, const char *picture) {
 #ifdef LOOKS
         // The glass and the mixed layers are at the end of the page.
         if (i == 100) for (int k = 0; k < 2; k++) fl_event(k ? twin : app, WHEEL, 0, 200, 400, 600, now);
+#endif
+#ifdef SURFACES
+        if (!pictures(app) || !pictures(twin)) { puts("a picture is broken"); return false; }
 #endif
         const uint32_t bits = fl_frame(app, now, soft, count, damage, 4);
         if (fl_frame(twin, now, NULL, 0, damage, 4) != bits) { puts("the two differ"); return false; }

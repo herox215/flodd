@@ -21,28 +21,28 @@ pub struct Post { slug: str, time: str, title: str, lead: str }
 
 pub const POSTS: [Post; 6] = [
     Post {
-        slug: "luecken", time: "13:05", title: "Was dieser Blog verraten hat"
-        lead: "Wer mit dem eigenen Werkzeug baut, findet die Lücken schnell. Hier haben sechs kurze Texte gereicht."
+        slug: "gaps", time: "13:05", title: "What this blog gave away"
+        lead: "Whoever builds with their own tool finds its gaps quickly. Here, six short texts were enough."
     }
     Post {
-        slug: "web", time: "12:36", title: "Zehn Sekunden sind lang"
-        lead: "Flutter-Websites laden langsam. Das war die Schwachstelle, die wir unbedingt vermeiden wollten."
+        slug: "web", time: "12:36", title: "Ten seconds are long"
+        lead: "Flutter websites load slowly. That was the weak spot that we wanted to avoid at all costs."
     }
     Post {
-        slug: "groesse", time: "11:33", title: "Vierzigmal kleiner, mit Fußnote"
-        lead: "Dieselbe Android-App wiegt mit Flodd 346 KB und mit Flutter 13,8 MB. Die Zahl stimmt, aber sie gilt nicht für jede App."
+        slug: "size", time: "11:33", title: "Forty times smaller, with a footnote"
+        lead: "The same Android app weighs 346 KB with Flodd and 13.8 MB with Flutter. The number is right, but it does not hold for every app."
     }
     Post {
-        slug: "telefon", time: "11:18", title: "Der erste Vergleich auf einem Telefon"
-        lead: "Gegen Flutter gemessen hatten wir bisher nur auf einem Server. Jetzt laufen beide Apps auf demselben Android-Gerät."
+        slug: "phone", time: "11:18", title: "The first comparison on a phone"
+        lead: "So far we had measured against Flutter only on a server. Now both apps run on the same Android device."
     }
     Post {
-        slug: "rot", time: "10:20", title: "Flutter, nur in Rot"
-        lead: "Flutter ist blau und glatt. Die Idee war, beides umzudrehen."
+        slug: "red", time: "10:20", title: "Flutter, only in red"
+        lead: "Flutter is blue and smooth. The idea was to turn both around."
     }
     Post {
-        slug: "anfang", time: "08:36", title: "Vierzehn Minuten bis zum ersten Bild"
-        lead: "Um 08:22 Uhr stand der Auftrag im Chat: Flutter in Blood neu bauen, schneller und gut wartbar. Um 08:36 Uhr lag der erste Kern vor."
+        slug: "start", time: "08:36", title: "Fourteen minutes to the first picture"
+        lead: "At 08:22 the task was in the chat: build Flutter anew in Blood, faster and easy to maintain. At 08:36 the first core was there."
     }
 ]
 
@@ -50,65 +50,65 @@ pub const POSTS: [Post; 6] = [
 pub fn body(i: u64) -> Vec<Block> {
     match i {
         0 => [
-            .P("Die bisherigen Beispiele waren Listen, Knöpfe, Dialoge und Bilder. Dieser Blog ist der erste mit langen Texten, und dafür fehlte etwas Grundlegendes: ein Zeilenabstand. Ohne ihn kleben die Zeilen aneinander.")
-            .P("Den gibt es jetzt. Es ist ein Feld im Textstil, und jeder Absatz hier benutzt es.")
-            .H("Was dazugekommen ist")
-            .P("Zuerst reagierte nichts auf den Mauszeiger, und markieren ließ sich immer nur ein Absatz. Beides geht jetzt, auch über mehrere Absätze und Links hinweg.")
-            .P("Der Text stand anfangs nur im Programm. Suchmaschinen hätten eine leere Seite gesehen, für einen Blog die größte Lücke. Inzwischen schreibt der Build für jeden Eintrag eine eigene Seite, die sich auch ohne JavaScript lesen lässt. Die Vorschau in einer einzelnen Datei hat das nicht.")
-            .H("Was noch fehlt")
-            .P("Es gibt genau zwei Schriften, normal und fett. Eine für Code ist nicht dabei.")
-            .P("Ob dein System auf Dunkel steht, erfährt die Seite nicht. Deshalb gibt es oben den Schalter.")
-            .H("Was schon stimmt")
-            .P("Jeder Eintrag hat eine eigene Adresse, und Links dorthin sind echte Links, auch für die mittlere Maustaste. Zurück und Vorwärts im Browser führen dorthin, wo man es erwartet, und die Übersicht merkt sich, wie weit du gescrollt hattest.")
+            .P("The examples so far were lists, buttons, dialogs and pictures. This blog is the first one with long texts, and something basic was missing for them: a line spacing. Without it, the lines stick together.")
+            .P("Now there is one. It is a field in the style of a text, and each paragraph here uses it.")
+            .H("What was added")
+            .P("At first nothing answered to the mouse pointer, and only one paragraph at a time could be selected. Both work now, also across several paragraphs and links.")
+            .P("In the beginning the text was only in the program. Search engines would have seen an empty page, for a blog the largest gap of all. By now the build writes a page of its own for each entry, which can be read without JavaScript too. The preview in a single file does not have that.")
+            .H("What is still missing")
+            .P("There are exactly two fonts, regular and bold. None for code is among them.")
+            .P("The page is not told whether your system is set to dark. That is why there is a switch at the top.")
+            .H("What is right already")
+            .P("Each entry has an address of its own, and links to it are real links, for the middle mouse button too. Back and forward in the browser lead where you expect, and the overview remembers how far you had scrolled.")
         ]
         1 => [
-            .P("Wir haben dieselbe App zweimal gebaut, einmal mit Flodd und einmal mit Flutter für WebAssembly: eine Liste mit 10.000 Zeilen. Dann haben wir gemessen, wie lange ein erster Besuch bis zum ersten Bild braucht.")
-            .P("Unten laufen beide Zeiten für ein langsames Mobilfunknetz und ein langsames Handy, so lang wie gemessen.")
+            .P("We built the same app twice, once with Flodd and once with Flutter for WebAssembly: a list with 10,000 rows. Then we measured how long a first visit takes until the first picture.")
+            .P("Below, both times run for a slow mobile network and a slow phone, as long as they were measured.")
             .Race
-            .Note("Netz und Handy sind simuliert, der Testrechner hat keine Grafikkarte. Auf echten Geräten ist das Laden noch nicht gemessen.")
-            .H("In einem guten Netz")
-            .Bars("Gutes Mobilfunknetz, langsames Handy", 0.52, "0,52 s", 2.6, "2,6 s")
-            .Bars("Schnelles Netz, schneller Rechner", 0.24, "0,24 s", 0.74, "0,74 s")
-            .Bars("Übertragene Daten", 121.0, "121 KB", 1720.0, "1.720 KB")
-            .H("Woran es liegt")
-            .P("Ein guter Teil dürfte die Größe sein, denn es kommt viel weniger an. Dazu kommt die Reihenfolge: Der Browser übersetzt das Programm, während es noch ankommt, die Grafik bereitet sich in derselben Zeit vor, und Bilder warten bis nach dem ersten Bild.")
-            .Link("Warum das Programm so klein ist, steht im Eintrag ", "Vierzigmal kleiner, mit Fußnote", 2, ".")
+            .Note("Network and phone are simulated, and the test machine has no graphics card. Loading has not been measured on real devices yet.")
+            .H("In a good network")
+            .Bars("Good mobile network, slow phone", 0.52, "0.52 s", 2.6, "2.6 s")
+            .Bars("Fast network, fast computer", 0.24, "0.24 s", 0.74, "0.74 s")
+            .Bars("Data transferred", 121.0, "121 KB", 1720.0, "1,720 KB")
+            .H("Where it comes from")
+            .P("A good part is probably the size, as much less arrives. Then there is the order: The browser compiles the program while it is still arriving, the graphics get ready in the same time, and pictures wait until after the first frame.")
+            .Link("Why the program is so small is told in the entry ", "Forty times smaller, with a footnote", 2, ".")
         ]
         2 => [
-            .Bars("Vergleichs-App für Android, ohne ihre Fotos", 0.346, "0,35 MB", 13.8, "13,8 MB")
-            .P("Flutter legt in jede App seine komplette Engine. Allein diese Datei ist 11,3 MB groß. Bei Flodd kommt nur in die App, was ihre Oberfläche wirklich aufruft.")
-            .P("Am Vormittag war unsere Demo-App noch 1,6 MB groß, gegen 10:47 Uhr rund ein halbes Megabyte. Schriften ohne ungenutzte Zeichen, die Bilddecoder des Geräts statt eigener und ein Build, der auf Größe achtet, haben dabei geholfen.")
-            .H("Die Fußnote")
-            .P("Vierzigmal gilt für kleine Apps ohne Bilder. Je mehr eigene Fotos und eigener Code dazukommen, desto kleiner wird der Faktor. Gespart bleiben rund 13 MB.")
-            .P("Beim Herunterladen ist der Abstand geringer, weil sich Flutter gut komprimieren lässt. Wir schätzen ihn auf das Dreißigfache.")
-            .P("Und Flodd kann weniger. Neue Bausteine kosten bisher allerdings nur wenige Kilobyte.")
+            .Bars("App for the comparison on Android, without its photos", 0.346, "0.35 MB", 13.8, "13.8 MB")
+            .P("Flutter puts its complete engine into each app. This file alone has 11.3 MB. With Flodd, only what the app's screens really call gets into the app.")
+            .P("In the morning our demo app still had 1.6 MB, and towards 10:47 about half a megabyte. Fonts without unused characters, the device's own picture decoders and a build that cares about size have helped.")
+            .H("The footnote")
+            .P("Forty times holds for small apps without pictures. The more photos and code of their own they get, the smaller the factor becomes. What stays saved are about 13 MB.")
+            .P("In a download the distance is shorter, because Flutter compresses well. We estimate it at thirty times.")
+            .P("And Flodd can do less. So far, however, new widgets cost only a few kilobytes.")
         ]
         3 => [
-            .P("Die Testapps zeigen dieselben Bildschirme, und ein Skript wischt in beiden auf die gleiche Weise. Gemessen haben wir, wie viel Arbeit der Prozessor pro Bild hat und wie viel Speicher die App belegt.")
-            .Bars("Rechenzeit pro Bild, lange Liste", 2.5, "2,5 ms", 6.6, "6,6 ms")
-            .Bars("Rechenzeit pro Bild, Bilderseite", 2.4, "2,4 ms", 4.5, "4,5 ms")
-            .Bars("Speicher", 59.0, "59 MB", 88.0, "87 bis 89 MB")
+            .P("The test apps show the same screens, and a script swipes in both in the same way. We measured how much work the processor has for each frame and how much memory the app takes.")
+            .Bars("Processor time per frame, long list", 2.5, "2.5 ms", 6.6, "6.6 ms")
+            .Bars("Processor time per frame, page of pictures", 2.4, "2.4 ms", 4.5, "4.5 ms")
+            .Bars("Memory", 59.0, "59 MB", 88.0, "87 to 89 MB")
             .Bars("Start", 172.0, "172 ms", 184.0, "184 ms")
-            .Note("Ein Gerät mit 120 Hz, Stand 11:18 Uhr. Die Zeit der Grafikeinheit ist nicht enthalten.")
-            .H("Wo Flutter vorn liegt")
-            .P("Weniger Rechenzeit heißt nicht automatisch, dass es ruhiger läuft. Auf der Bilderseite kam bei Flutter in diesem Test kein Bild zu spät, bei Flodd waren es 13 bis 22 pro Durchgang.")
-            .P("Daran arbeiten wir. Die Messungen dazu laufen noch, deshalb steht hier kein Endergebnis.")
+            .Note("One device with 120 Hz, as of 11:18. The time of the graphics chip is not included.")
+            .H("Where Flutter is ahead")
+            .P("Less processor time does not by itself mean that things run more smoothly. On the page of pictures, no frame of Flutter was late in this test, and with Flodd it was 13 to 22 in each run.")
+            .P("We are working on it. The measurements are still running, which is why there is no final result here.")
         ]
         4 => [
-            .P("Blood heißt die Sprache, Flodd das Framework, also wurde das Zeichen ein Tropfen und die Farbe Rot. Statt glatter Flächen gibt es ein Raster aus einzelnen Punkten, wie bei alten Bildschirmen mit wenigen Farben.")
-            .P("Der erste Versuch war so vorsichtig, dass man das Raster kaum sah. Im zweiten sind die Körner doppelt so groß. Sie sammeln sich unten wie ein Bodensatz, und wenn du einen Knopf gedrückt hältst, steigen sie bis zum Rand.")
+            .P("The language is called Blood and the framework Flodd, so the sign became a drop and the colour red. In place of smooth surfaces there is a grain of single dots, as on old screens with few colours.")
+            .P("The first attempt was so careful that the grain was hardly seen. In the second one the dots are twice as large. They gather at the bottom like sediment, and when you hold a button down they rise to its edge.")
             .Grain
-            .P("Das Raster ist kein Bild. Eine kurze Formel entscheidet für jeden Punkt, ob er dunkler wird, und die Grafikeinheit rechnet sie nebenbei aus.")
-            .H("Nur eine Vorlage")
-            .P("So sieht eine App aus, die nichts anderes sagt. Farben, Rundungen, Größen und das Raster stehen in einem Theme und lassen sich überschreiben.")
+            .P("The grain is not a picture. A short formula decides for each dot whether it gets darker, and the graphics chip works it out on the side.")
+            .H("Only a template")
+            .P("This is how an app looks that says nothing else. Colours, corners, sizes and the grain are in a theme and can be replaced.")
         ]
         _ => [
-            .P("Blood ist eine junge Sprache, noch in einer frühen Pre-Alpha. Sie kommt ohne Garbage Collector aus und wird direkt zu Maschinencode oder zu WebAssembly. Es gibt also keine Laufzeitumgebung, die jede App mitschleppen muss.")
-            .P("Der erste Kern konnte Zeilen und Spalten anordnen, Text setzen, auf Berührungen reagieren und das Ergebnis Pixel für Pixel in einen Browser malen. Eine kleine Aufgabenliste reichte als Beweis.")
-            .H("So sieht eine App aus")
+            .P("Blood is a young language, still in an early pre-alpha. It does without a garbage collector and becomes machine code or WebAssembly directly. So there is no runtime that each app has to carry along.")
+            .P("The first core could arrange rows and columns, set text, answer to touches and paint the result into a browser pixel by pixel. A small list of tasks was enough as a proof.")
+            .H("This is how an app looks")
             .Code("ui.column(style) { mut ui =>\n    ui.text(\"Count: $${s.count}\", big)\n    ui.button(\"Add one\", theme, .Add)\n}")
-            .P("Wer Flutter kennt, findet sich zurecht. Der Unterschied steckt darunter: Flutter führt drei Bäume, für Widgets, Elemente und Darstellung. Flodd kommt mit einem aus.")
-            .P("Zustand gibt es an genau einer Stelle, und genau eine Funktion ändert ihn. Das ist weniger bequem als Flutters viele Wege, aber man muss nie suchen.")
+            .P("Whoever knows Flutter finds their way. The difference is below: Flutter keeps three trees, for widgets, elements and rendering. Flodd gets by with one.")
+            .P("State is in exactly one place, and exactly one function changes it. That is less convenient than the many ways of Flutter, but you never have to search.")
         ]
     }
 }

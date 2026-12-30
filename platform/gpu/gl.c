@@ -21,6 +21,7 @@ struct FloddGl {
     bool tried;            // whether there was a first picture
 #ifdef SPACE
     struct FloddSpaces *spaces; // from the first on
+    struct { GLuint program; GLint view; } show; // see show.vert, from the first space on
 #endif
 #ifdef EFFECT
     struct FloddEffects *effects; // from the first on
@@ -41,19 +42,32 @@ static GLuint compile(GLenum kind, const char *source) {
     return shader;
 }
 
-static GLuint link_program(const char *vertices, const char *pixels) {
-    GLuint vert = compile(GL_VERTEX_SHADER, vertices), frag = compile(GL_FRAGMENT_SHADER, pixels);
+// Many drivers do this on the side, until someone asks for the program.
+static GLuint start_link(GLuint vert, GLuint frag) {
     GLuint program = glCreateProgram();
     glAttachShader(program, vert);
     glAttachShader(program, frag);
     glLinkProgram(program); // also fails when a shader did not compile
     glDeleteShader(vert);
     glDeleteShader(frag);
+    return program;
+}
+
+static bool is_linked(GLuint program) {
     GLint ok = 0;
     glGetProgramiv(program, GL_LINK_STATUS, &ok);
-    if (ok) return program;
+    return ok;
+}
+
+static GLuint link_shaders(GLuint vert, GLuint frag) {
+    const GLuint program = start_link(vert, frag);
+    if (is_linked(program)) return program;
     glDeleteProgram(program);
     return 0;
+}
+
+static GLuint link_program(const char *vertices, const char *pixels) {
+    return link_shaders(compile(GL_VERTEX_SHADER, vertices), compile(GL_FRAGMENT_SHADER, pixels));
 }
 
 #ifdef SPACE
@@ -168,6 +182,23 @@ static bool load_picture(FloddGl *gl, uint64_t app, const FloddStep *step) {
     return keep(gl, step->texture, texture);
 }
 
+#ifdef SURFACES
+// Pictures can lie on the solids of a space, so they are there before it is drawn.
+static bool load_surfaces(FloddGl *gl, uint64_t app) {
+    bool ok = true;
+    glActiveTexture(GL_TEXTURE1);
+    for (uint32_t i = 0; ok && i < gl->batch.step_count && gl->batch.steps[i].op < FLODD_BIND; i++) {
+        FloddStep *step = &gl->batch.steps[i];
+        if (step->op == FLODD_LOAD && !step->b) continue;
+        if (gl->spaces && step->texture < gl->spaces->room) drop_solid(gl->spaces, &gl->spaces->all[step->texture]);
+        ok = step->op == FLODD_DROP ? keep(gl, step->texture, 0) : load_picture(gl, app, step);
+        step->op = FLODD_DONE;
+    }
+    glActiveTexture(GL_TEXTURE0);
+    return ok;
+}
+#endif
+
 #ifdef BEHIND
 #include "leaf.h"
 #endif
@@ -185,6 +216,35 @@ static GLuint picture(const FloddGl *gl, uint32_t place) {
     return gl->pictures[place];
 }
 
+#ifdef SPACE
+// Draws the box `first` if it is nothing but a whole space. Answers the first that is still to draw.
+static uint32_t show_space(FloddGl *gl, const FloddStep *step, int32_t w, int32_t h) {
+    if (gl->spaces && gl->spaces->held.box && step->texture == gl->spaces->held.place) {
+        draw_direct(gl->spaces, &gl->batch, h);
+        glActiveTexture(GL_TEXTURE1);
+        glViewport(0, 0, w, h);
+        glBindVertexArray(gl->layout);
+        glBindBuffer(GL_ARRAY_BUFFER, gl->boxes);
+        glUseProgram(gl->program);
+        return step->a + 1;
+    }
+    const uint32_t first = step->a, *box = gl->batch.boxes + (size_t)first * (FLODD_BOX / 4);
+    if (step->texture == FLODD_NO_TEXTURE || gl->pictures[step->texture] || first >= gl->batch.count || box[6] || box[7] != FLODD_STRETCHED << 16) return first;
+    if (!gl->show.program) {
+        gl->show.program = link_program(SHOW_VERT, SHOW_FRAG);
+        if (!gl->show.program) return first;
+        gl->show.view = glGetUniformLocation(gl->show.program, "u_view");
+        glUseProgram(gl->show.program);
+        glUniform1i(glGetUniformLocation(gl->show.program, "u_picture"), 1);
+    }
+    glUseProgram(gl->show.program);
+    glUniform2f(gl->show.view, (float)w, (float)h);
+    draw_boxes(first, first + 1);
+    glUseProgram(gl->program);
+    return first + 1;
+}
+#endif
+
 // Clears the window for the boxes from `first` on. Answers the first that is still to draw.
 static uint32_t start_window(const FloddGl *gl, uint32_t first, int32_t width, int32_t height, const int32_t part[4]) {
     glViewport(0, 0, width, height);
@@ -196,7 +256,11 @@ static uint32_t start_window(const FloddGl *gl, uint32_t first, int32_t width, i
     float c[3];
     const bool page = flodd_batch_page(&gl->batch, first, width, height, c);
     if (page) glClearColor(c[0], c[1], c[2], 1);
-    glClear(GL_COLOR_BUFFER_BIT);
+    GLbitfield what = GL_COLOR_BUFFER_BIT;
+#ifdef SPACE
+    if (gl->spaces && gl->spaces->held.box) what |= GL_DEPTH_BUFFER_BIT;
+#endif
+    glClear(what);
     if (page) glClearColor(1, 1, 1, 1);
     return first + page;
 }
@@ -219,6 +283,7 @@ static bool draw_steps(FloddGl *gl, uint64_t app, int32_t width, int32_t height,
             ok = load_picture(gl, app, step);
         } else if (step->op == FLODD_DROP) {
             keep(gl, step->texture, 0);
+        } else if (step->op == FLODD_DONE) {
 #ifdef BEHIND
         } else if (step->op == FLODD_BEHIND) {
             // The look after it needs all that is under it.
@@ -263,6 +328,9 @@ static bool draw_steps(FloddGl *gl, uint64_t app, int32_t width, int32_t height,
             draw_boxes(drawn, step->a);
             glBindTexture(GL_TEXTURE_2D, picture(gl, step->texture));
             drawn = step->a;
+#ifdef SPACE
+            drawn = show_space(gl, step, w, h);
+#endif
         }
     }
     draw_boxes(drawn, gl->batch.count);
@@ -273,8 +341,11 @@ static bool draw_steps(FloddGl *gl, uint64_t app, int32_t width, int32_t height,
 
 bool flodd_gl_draw(FloddGl *gl, uint64_t app, int32_t width, int32_t height, const int32_t part[4]) {
     if (!flodd_batch_fetch(&gl->batch, app)) return false;
+#ifdef SURFACES
+    if (!load_surfaces(gl, app)) return false;
+#endif
 #ifdef SPACE
-    if (!do_spaces(&gl->spaces, app, &gl->batch)) return false;
+    if (!do_spaces(&gl->spaces, gl->pictures, app, &gl->batch)) return false;
 #endif
 #ifdef EFFECT
     if (!do_effects(gl, app)) return false;
@@ -289,6 +360,17 @@ bool flodd_gl_draw(FloddGl *gl, uint64_t app, int32_t width, int32_t height, con
     bool ok = draw_steps(gl, app, width, height, part);
     if (part) glDisable(GL_SCISSOR_TEST);
     return ok && glGetError() == GL_NO_ERROR;
+}
+
+bool flodd_gl_share(FloddGl *gl, float share) {
+#ifdef SPACE
+    if (gl->spaces) {
+        gl->spaces->share = share;
+        return gl->spaces->held.words && !gl->spaces->held.box;
+    }
+#endif
+    (void)gl; (void)share;
+    return false;
 }
 
 void flodd_gl_ring(const int32_t b[4], int32_t line, int32_t height) {
@@ -325,6 +407,7 @@ void flodd_gl_close(FloddGl *gl) {
     if (!gl) return;
 #ifdef SPACE
     spaces_close(gl->spaces);
+    glDeleteProgram(gl->show.program);
 #endif
 #ifdef EFFECT
     effects_close(gl->effects);

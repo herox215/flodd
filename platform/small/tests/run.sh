@@ -1,7 +1,7 @@
 #!/bin/sh
 # Uses each app in two forms in the same random way, as Blood links it and as platform/small does, and compares every frame,
 # answer and text for screen readers. Needs Linux, blood, and clang with lld and LLVM's tools beside it.
-#   platform/small/tests/run.sh [APP...]    default hello tasks gallery notes
+#   platform/small/tests/run.sh [APP...]    default hello tasks gallery notes, and space without the web
 set -eu
 cd "$(dirname "$0")/../../.."
 out=$PWD/out/small-tests; bin=$(dirname "$(readlink -f "$(command -v clang)")")
@@ -16,9 +16,11 @@ for with in "" -DTHREADS; do
 done
 clang -std=c17 -Wall -Wextra -Werror -O2 platform/small/tests/compare.c -ldl -lm -o "$out/compare"
 checks=
-for app in ${@:-hello tasks gallery notes}; do
-  blood build "$app" --opt z --lto full --strip-blame --emit cdylib -o "$out/$app-blood.so"
-  small blood build "$app" --opt z --lto full --strip-blame --emit cdylib -o "$out/$app-small.so"
+for app in ${@:-hello tasks gallery notes space}; do
+  # As platform/linux/build.sh does it, a space is made for speed.
+  case $app in space) how=s ;; *) how=z ;; esac
+  blood build "$app" --opt $how --lto full --strip-blame --emit cdylib -o "$out/$app-blood.so"
+  small blood build "$app" --opt $how --lto full --strip-blame --emit cdylib -o "$out/$app-small.so"
   "$out/compare" "$out/$app-blood.so" "$out/$app-small.so" assets/WorkSans.fonts &
   checks="$checks $!"
 done

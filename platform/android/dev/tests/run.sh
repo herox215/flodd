@@ -10,7 +10,7 @@ core() { # NAME: builds what is in $out/app
 sh tools/flodd overlay tasks "$out/app" platform/dev/embed_dev.blood
 core first
 view="$out/app/examples/tasks/app.blood"
-sed -i 's/"Anlegen"/"Dazu"/; s/    size: f32 = 0.3/    size: str = "big"/; s/s\.size = v/s.size = "$v"/; s/\* s\.size/* 0.3/; s/ui.slider(s.size,/ui.slider(0.3,/' "$view"
+sed -i 's/"Add"/"Put in"/; s/    size: f32 = 0.3/    size: str = "big"/; s/s\.size = v/s.size = "$v"/; s/\* s\.size/* 0.3/; s/ui.slider(s.size,/ui.slider(0.3,/' "$view"
 core changed
 sed -i 's/^pub fn view(.*/&\n    let none: Vec<u64> = []\n    if none[s.tasks.len()] == 1 { return }/' "$view"
 core broken

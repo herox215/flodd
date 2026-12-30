@@ -9,6 +9,10 @@ blood build tasks --release --emit staticlib -o $out/libtasks.a
 # The prefix keeps the runtimes of the two libraries apart.
 blood build decoder --release --emit staticlib --rt-prefix decoder -o $out/libdecoder.a
 blood build space --release --emit staticlib -o $out/libspace.a
+blood build fox --release --emit staticlib -o $out/libfox.a
+platform/gpu/tests/glass.sh # fox with glass over it
+(cd out/glass && blood build fox --release --emit staticlib -o "$OLDPWD/$out/libglass.a")
+blood build lake --release --emit staticlib -o $out/liblake.a
 blood build effects --release --emit staticlib -o $out/libeffects.a
 blood build design --release --emit staticlib -o $out/libdesign.a
 platform/gpu/shaders.sh $out
@@ -17,6 +21,12 @@ clang $strict -I$out platform/gpu/tests/compare.c platform/gpu/gl.c platform/gpu
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/compare
 clang $strict -DSPACE -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libspace.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/space
+clang $strict -DSPACE -DSURFACES -DSHADE -DFIGURES -DCROWDS -DPAUSE=0 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libfox.a $out/libdecoder.a \
+  -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/fox
+clang $strict -DSPACE -DLOOKS -DBEHIND -DSURFACES -DSHADE -DFIGURES -DCROWDS -DPAUSE=0 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libglass.a $out/libdecoder.a \
+  -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/glass-over
+clang $strict -DSPACE -DSHADE -DSKY -DMIRRORS -DLAMPS -DBLOOM -DSPRAYS -DCOARSE=true -DPAUSE=66 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/liblake.a $out/libdecoder.a \
+  -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/lake
 clang $strict -DEFFECT -DPAUSE=85 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libeffects.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/effects
 clang $strict -DLOOKS -DBEHIND -Wno-unused-function -I$out platform/gpu/tests/look.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libdesign.a $out/libdecoder.a \
@@ -25,5 +35,8 @@ clang $strict -I$out platform/gpu/tests/parts.c -o $out/parts
 $out/parts
 $out/compare assets/WorkSans.fonts assets/valley.jpg assets/drop.png ${1:-}
 $out/space assets/WorkSans.fonts
+$out/fox assets/WorkSans.fonts
+$out/glass-over assets/WorkSans.fonts
+$out/lake assets/WorkSans.fonts
 $out/effects assets/WorkSans.fonts
 $out/look "$(tools/flodd letters design)"

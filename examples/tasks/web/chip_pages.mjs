@@ -1,12 +1,12 @@
 // Opens the built website of an example twice, once with pixels of the core and once with a graphics chip that the processor plays, and
-// compares what they show. space_test.mjs and effect_test.mjs use it.
+// compares what they show. space_test.mjs, fox_test.mjs and effect_test.mjs use it.
 import { readFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { extname } from "node:path"
 import { createRequire } from "node:module"
 const { chromium } = createRequire(import.meta.url)("playwright")
 
-const KINDS = { ".html": "text/html", ".wasm": "application/wasm", ".fonts": "application/octet-stream" }
+const KINDS = { ".html": "text/html", ".wasm": "application/wasm", ".fonts": "application/octet-stream", ".png": "image/png", ".jpg": "image/jpeg" }
 
 // `app` is the name of the example.
 export const pagesOf = async app => {
@@ -29,6 +29,18 @@ export const pagesOf = async app => {
     await page.addInitScript(real => {
       // A page that moves from its first frame on may never be idle.
       window.requestIdleCallback = (run, { timeout } = {}) => { if (timeout) setTimeout(run, timeout) }
+      if (location.hash === "#texture") { // a canvas without samples, so that a space needs a texture
+        const context = HTMLCanvasElement.prototype.getContext
+        HTMLCanvasElement.prototype.getContext = function (kind, how) { return context.call(this, kind, { ...how, antialias: false }) }
+      }
+      if (location.hash === "#slow") { // a chip that says that each picture takes it 30 ms
+        const gl = WebGL2RenderingContext.prototype, { getExtension, getQueryParameter, texStorage2D } = gl
+        gl.getExtension = function (name) { return name === "EXT_disjoint_timer_query_webgl2" ? {} : getExtension.call(this, name) }
+        gl.getQueryParameter = function (query, name) { return name === this.QUERY_RESULT ? 30e6 : true }
+        gl.beginQuery = gl.endQuery = () => {}
+        window.sizes = []
+        gl.texStorage2D = function (...all) { window.sizes.push(all[3]); return texStorage2D.apply(this, all) }
+      }
       const get = WebGL2RenderingContext.prototype.getParameter
       WebGL2RenderingContext.prototype.getParameter = function (name) {
         window.chip = this
@@ -68,16 +80,16 @@ export const pagesOf = async app => {
   }
   const button = (page, name) => page.locator(".flodd-reader").getByRole("button", { name, exact: true })
   const press = async (page, name) => { const b = await button(page, name).boundingBox(); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await go(page, await page.evaluate(() => window.clock) + 600) }
-  // How many pixels differ by more than 2.
-  const apart = (page, a, b) => page.evaluate(async files => {
+  // How many pixels differ by more than `slack` in a colour.
+  const apart = (page, a, b, slack = 2) => page.evaluate(async ([slack, ...files]) => {
     const [a, b] = await Promise.all(files.map(async file => {
       const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${file}`)).blob()), paint = new OffscreenCanvas(image.width, image.height).getContext("2d")
       paint.drawImage(image, 0, 0)
       return paint.getImageData(0, 0, image.width, image.height).data
     }))
     let off = 0
-    for (let i = 0; i < a.length; i += 4) off += Math.max(...[0, 1, 2].map(c => Math.abs(a[i + c] - b[i + c]))) > 2
+    for (let i = 0; i < a.length; i += 4) off += Math.max(...[0, 1, 2].map(c => Math.abs(a[i + c] - b[i + c]))) > slack
     return off
-  }, [a.toString("base64"), b.toString("base64")])
+  }, [slack, a.toString("base64"), b.toString("base64")])
   return { open, go, button, press, apart, close: async () => { await browser.close(); server.close() } }
 }

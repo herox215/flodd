@@ -1,0 +1,83 @@
+/// Three foxes on a meadow in the sun: one walks around, one runs, and the one in the middle gets up when it is tapped. They come from a file with
+/// `flodd model`, and so do their movements. Whose work they are is in assets/fox.txt.
+namespace fox
+
+@derive(Eq, flodd.Keep) enum Msg { Call, Sun(f32), Pause }
+
+@derive(flodd.Keep) struct State {
+    /// The fox in the middle trots.
+    awake: bool = false
+    /// The time of day, 0 for the morning and 1 for the evening.
+    day: f32 = 0.3
+    paused: bool = false
+}
+
+fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
+    match m {
+        .Call => s.awake = !s.awake
+        .Sun(v) => s.day = v
+        .Pause => s.paused = !s.paused
+    }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.light()
+    ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: flodd.Color.hex(0xbfdcec) }) { mut ui =>
+        meadow(s, mut ui)
+        let edge = ui.insets
+        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: flodd.Insets { l: 24.0, t: edge.t + 32.0, r: 24.0, b: edge.b + 24.0 } }) { mut ui =>
+            ui.column(flodd.Style { cross: .Center, gap: 8.0 }) { mut ui =>
+                ui.heading("Foxes", flodd.TextStyle { align: .Center, ..th.title() })
+                ui.text(if s.awake { "The one in the middle is up." } else { "Tap the one in the middle." }, flodd.TextStyle { align: .Center, ..th.body() })
+            }
+            ui.column(flodd.Style { w: .Px(260.0), gap: 4.0, cross: .Center }) { mut ui =>
+                ui.text("Time of day", th.body())
+                ui.label("Time of day")
+                ui.slider(s.day, th) { v => .Sun(v) }
+                ui.button(if s.paused { "Go on" } else { "Pause" }, th, .Pause)
+            }
+        }
+    }
+}
+
+priv fn meadow(s: State, mut ui: flodd.Ui<Msg>) {
+    let t = ui.seconds(!s.paused)
+    let up = ui.animate("up", if s.awake { 1.0 } else { 0.0 }, 500.0)
+    // A narrow window shows less to the sides, so the eye goes further away.
+    let far = if ui.window().w < ui.window().h { 1.75 } else { 1.0 }
+    let turn = (s.day - 0.5) * 2.4
+    let camera = flodd.Camera { at: flodd.V3.of(0.0, 5.0 * far, 9.0 * far), to: flodd.V3.of(0.0, 0.3, 0.0), lens: 40.0, sun: flodd.V3.of(-turn.sin(), 0.35 + turn.cos() * 0.6, 0.45), sky: 0.45 }
+    ui.space(camera, flodd.Style { w: .Fill, h: .Fill }) { mut g =>
+        g.shadows(0.8)
+        g.picture("meadow.jpg", 4.0) { mut g => g.block(flodd.Solid { at: flodd.V3.of(0.0, -0.25, 0.0), size: flodd.V3.of(9.0, 0.5, 9.0), gloss: 0.0 }) }
+        g.tappable("Fox in the middle", .Call) { mut g => g.figure(FOX, [FOX_SURVEY.at(t, 1.0 - up), FOX_WALK.at(t * 1.5, up)], standing(0.0, 0.0, -20.0 + up * 60.0)) }
+        around(2.0, t * 0.45) { x, z, way => g.figure(FOX, [FOX_WALK.at(t)], standing(x, z, way)) }
+        around(3.5, t * 0.9 + 2.0) { x, z, way => g.figure(FOX, [FOX_RUN.at(t)], standing(x, z, way)) }
+        // The pond is clear, and what flies over it casts shadows on the bottom and on the water.
+        g.block(flodd.Solid { at: flodd.V3.of(-2.6, 0.04, 2.7), size: flodd.V3.of(1.7, 0.08, 1.3), turn: flodd.V3.of(0.0, 20.0, 0.0), color: flodd.Color.hex(0x3f8fd0).alpha(170), gloss: 1.0 })
+        g.swarm(0, t) { mut w => flies(mut w) }
+        for i in 0..9u64 {
+            let k = i.to_f32()
+            let (x, z, high) = ((k * 2.4).sin() * 4.1, (k * 2.4).cos() * 4.1, 0.9 + (k * 1.7).sin() * 0.3)
+            g.block(flodd.Solid { at: flodd.V3.of(x, high * 0.25, z), size: flodd.V3.of(0.12, high * 0.5, 0.12), color: flodd.Color.hex(0x6b4a2f), gloss: 0.0 })
+            g.ball(flodd.Solid { at: flodd.V3.of(x, high * 0.85, z), size: flodd.V3.of(0.6, high * 0.9, 0.6), color: flodd.Color.hex(0x4f7f3a), gloss: 0.05 })
+        }
+    }
+}
+
+/// Bees that the graphics chip moves.
+priv fn flies(mut w: flodd.Swarm) {
+    for i in 0..24u64 {
+        let k = i.to_f32()
+        let sway = flodd.Wave { way: flodd.V3.of(0.2, 0.1, 0.3), speed: 160.0 + k * 9.0, phase: k * 50.0 }
+        let bee = flodd.Solid { at: flodd.V3.of((k * 1.7).sin() * 3.0, 0.7 + (k * 2.9).sin() * 0.3, (k * 1.7).cos() * 3.0), size: flodd.V3.of(0.1, 0.08, 0.08), color: flodd.Color.hex(0xf2b32f) }
+        w.ball(bee, flodd.Drift { orbit: 6.0 + k * 0.7, waves: [sway, flodd.Wave { }, flodd.Wave { }] })
+    }
+}
+
+/// Hands on a place on a circle around the middle, and which way something looks that goes along there.
+@inline
+priv fn around(wide: f32, turn: f32, body: (f32, f32, f32) -> ()) { body(turn.sin() * wide, turn.cos() * wide, turn * 57.29578 + 90.0) }
+
+/// A fox is 1.25 long and stands on the ground. Its file has it look along z.
+priv fn standing(x: f32, z: f32, way: f32) -> flodd.Solid { flodd.Solid { at: flodd.V3.of(x, 0.32, z), size: flodd.V3.all(1.25), turn: flodd.V3.of(0.0, way, 0.0), gloss: 0.05 } }

@@ -16,14 +16,16 @@ platform/android/build.sh                            # Android, writes out/andro
 platform/terminal/build.sh                           # one file for a terminal, out/terminal/tasks
 platform/linux/build.sh                              # a window on Linux, in out/linux/tasks
 platform/macos/build.sh                              # a double-clickable app for the Mac, in out/macos/tasks
-flodd run tasks 'tap Zeilen'                         # uses an app without a window and prints its screen as text
+flodd run tasks 'tap Rows'                           # uses an app without a window and prints its screen as text
 flodd test tasks                                     # plays the tests in examples/tasks/tests, which `flodd run --save` makes
 flodd check                                          # compiler, lint, tests, layout, names and size, with a place and a fix for each finding
+blood test -k "random steps" --seeds 0:3000 --release    # tries many random changes against a fresh start, `-k damaged` the same with broken files; `blood test` does eight of each
 node --test platform/agent/tests/run_test.mjs         # tests these three and `flodd api`
 node --test platform/agent/tests/mcp_test.mjs         # tests `flodd mcp`
 node platform/agent/tests/use_test.mjs                # tests `flodd use` and `flodd test --on` in a window of Linux, a terminal and a browser
 tools/flodd dev                                      # hot reload of an example in the browser, with --android on a device
 tools/size.sh                                        # how much apps grew since main
+tools/speed.sh                                       # which frames take more work than on main
 platform/small/tests/run.sh                          # compares apps with and without what `platform/small` changes, natively and for the web, and tests its heap
 platform/gpu/tests/run.sh                            # compares the OpenGL with the software renderer; tests/metal.m does it for spaces and effects on a Mac
 platform/android/tests/run.sh                        # tests what TalkBack is told and how Android draws words, on a desktop JVM
@@ -39,6 +41,8 @@ examples/tasks/web/build.sh vault && NODE_PATH=$(npm root -g) node examples/task
 examples/tasks/web/build.sh chat && NODE_PATH=$(npm root -g) node examples/tasks/web/chat_test.mjs    # hears an answer in pieces
 examples/tasks/web/build.sh cinema && NODE_PATH=$(npm root -g) node examples/tasks/web/views_test.mjs  # a video and a web page inside the app
 examples/tasks/web/build.sh space && NODE_PATH=$(npm root -g) node examples/tasks/web/space_test.mjs  # catches blocks, and compares the graphics chip with the core
+examples/tasks/web/build.sh fox && NODE_PATH=$(npm root -g) node examples/tasks/web/fox_test.mjs      # compares shadows, pictures on surfaces and figures of the graphics chip with those of the core
+platform/gpu/tests/glass.sh && out/glass/examples/tasks/web/build.sh fox && NODE_PATH=$(npm root -g) node examples/tasks/web/glass_test.mjs   # the same with glass and a mixed layer over them
 examples/tasks/web/build.sh effects && NODE_PATH=$(npm root -g) node examples/tasks/web/effect_test.mjs  # compares an effect from the graphics chip with that of the core
 examples/tasks/web/build.sh design && NODE_PATH=$(npm root -g) node examples/tasks/web/look_test.mjs  # compares looks, glass and mixed layers of the graphics chip with those of the core
 examples/tasks/web/build.sh notes && NODE_PATH=$(npm root -g) node examples/tasks/web/database_test.mjs  # keeps notes, in several tabs and on a full disk
@@ -454,7 +458,7 @@ A website with a file `web/manifest.json` can be installed from the browser's me
 browser's bars and starts without a network, also if it was only visited. `examples/tasks` has one:
 
 ```json
-{ "name": "Aufgaben", "display": "standalone", "background_color": "#fbf6f5", "theme_color": "#fbf6f5" }
+{ "name": "Tasks", "display": "standalone", "background_color": "#fbf6f5", "theme_color": "#fbf6f5" }
 ```
 
 - `web/icon.png` beside it is a square of 512 pixels without transparent parts. Launchers may cut away all but its middle 80 %.
@@ -592,12 +596,57 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   space in which nothing moves is not drawn again. For someone who wants no movement `ui.seconds` stays at 0, so things should look good there, too.
 - `g.tappable` is a button with a name for a finger, a mouse, a screen reader and a test. A tap meets what is seen in front, by its shape and not by the box around it. Give
   a name to what matters, because each is a stop for a screen reader; the space as a whole takes `ui.label` like a picture.
-- `flodd model FILE.glb` writes `file.blood` with a constant in capital letters. Colours of materials and corners come along, and a figure stands as it does in the file.
-  Pictures on the surface and movements of the file do not. 1,000 faces are about 7 KB of a compressed web app.
-- The light comes from `sun`, seen from the camera, and `sky` is the light in the shade. There are no shadows and no mirrors. A `color` with an alpha lets one see through.
+- `flodd model FILE.glb` writes `file.blood` with a constant in capital letters. Colours of materials and corners come along, and pictures on the surface, which become
+  files in `assets/`. A file with movements becomes a figure, see below. Mirrors, bumps and holes of a surface and faces that speak are left out, and the
+  command says so. 1,000 faces are about 7 KB of a compressed web app, and 9 KB with places in a picture and bones.
+- The light comes from `sun`, seen from the camera, and `sky` is the light in the shade. A `color` with an alpha lets one see through.
+- Shadows, pictures on surfaces and figures that move are one line each:
+
+  ```blood
+  g.shadows(0.8)                                                          // how much of the sun a shadow takes away
+  g.picture("meadow.jpg", 4.0) { mut g => g.block(flodd.Solid { size: flodd.V3.of(9.0, 0.5, 9.0) }) }     // four times along each side
+  g.figure(FOX, [FOX_WALK.at(t)], flodd.Solid { size: flodd.V3.all(1.25) })                               // from `flodd model fox.glb`
+  ```
+
+- `g.shadows` lets all solids of the space cast shadows on each other, also those of a swarm and figures as they stand right now. What one can see through casts none. The
+  shadows are as sharp as the scene is small: a floor that reaches far beyond what stands on it makes them soft.
+- `g.picture` covers blocks, balls and models with a picture from `assets/`, on all sides, and `color` dyes it. In a swarm it is `w.picture`. Until the file has been read the solid
+  has its colour alone. JPEG and PNG work as for `ui.image`, but what is clear in a PNG is not here. A model from a file with pictures shows them without a word.
+- `FOX_WALK` is a movement of the file, and `.at(t)` says how many seconds after its start the figure is. It begins anew at its end, and `.at(t, 1.0, true)` stays there. Two
+  movements at once pass one over into the other: `[FOX_WALK.at(t, 1.0 - run), FOX_RUN.at(t, run)]` with `let run = ui.animate("run", if s.fast { 1.0 } else { 0.0 }, 300.0)`.
+  Up to four bones hold a corner and up to 255 a figure. The figure stays where `Solid.at` says, so the app moves it forward.
+- What makes a scene look real is one line each, too, and `examples/lake` has all of it:
+
+  ```blood
+  g.sky(flodd.Sky { above: NIGHT, around: DUSK, sun: flodd.Color.hex(0x2c3650) })     // colours the shade, and what has gloss mirrors it
+  g.ball(flodd.Solid { gloss: flodd.METAL, color: GOLD })                             // metal, which shows the sky in its own colour
+  g.mirror(flodd.Mirror { clear: 0.12, waves: 0.05, t })                              // what is flat at the height 0 mirrors: water, a floor, a table
+  g.lamp(flodd.Lamp { at: flodd.V3.of(0.0, 2.0, 0.0), reach: 4.0 })                   // shines on what is near it
+  g.bloom(1.0)                                                                        // light around all that has `glow`
+  ```
+
+- `g.sky` is not seen itself: a `ui.shaded` behind the space with the same colours shows it, as in the example. A dark `sun` makes it night.
+- `g.mirror` takes blocks and models that are flat on top at the height `at`, and only one height in a space. It draws all solids once more at half the size, so it costs the
+  most of these. A lamp casts no shadow and cannot be seen, so put a ball with `glow: 1.0` at its place. A space has up to `flodd.MOST_LAMPS`, which is 8.
+- Dust, smoke, sparks, fire and snow are a `g.spray`. One line describes thousands of small soft things, and where each is follows from the time, so the state holds only when
+  it began:
+
+  ```blood
+  g.spray(flodd.Spray { at: hit, t: now - s.hit_at, once: true, from: flodd.V3.of(2.0, 0.0, 2.0), way: flodd.V3.of(0.0, 0.8, 0.0), spread: 2.0, slow: 3.0, lasts: 2.0, size: 0.6, grows: 3.0, ground: .Some(0.0) })  // dust
+  g.spray(flodd.Spray { at: hit, t: now - s.hit_at, once: true, bright: true, way: flodd.V3.of(0.0, 3.0, 0.0), spread: 1.0, fall: 9.8, size: 0.04, color: flodd.Color.hex(0xffc060) })          // sparks
+  g.spray(flodd.Spray { t, lasts: 4.0, way: flodd.V3.of(0.0, 0.8, 0.0), fall: -0.1, size: 0.4, grows: 4.0, color: flodd.Color.hex(0x60606a).alpha(90) })                                    // smoke
+  ```
+
+- With `once` all start at `t` 0, and before that and after `lasts` there is nothing. Without it new ones come all the time. What is `bright` adds its light, and `g.bloom`
+  makes it glow. `ground: .Some(0.0)` is the height of a floor, over which a cloud fades so that no
+  edge shows. The processor passes 40 numbers for a spray, no matter how many there are. The chip pays for the area they cover, so make few large ones or many small ones.
+- A sky or lamps add 2 KB to a compressed web app, a mirror 4 KB, `g.bloom` 5 KB and `g.spray` 6 KB, less beside the others.
 - The graphics chip draws, with four samples a pixel, and it looks the same on all platforms. Without one the core draws the same picture,
   coarser while something moves. On Linux an app with a space starts with the graphics driver, which takes more time and memory than one without.
   A terminal leaves the space out.
+- A space is drawn at full size, always. An app that wants pictures in time on weak chips as well sets `Camera { coarse_if_slow: true }`: a chip that needs
+  longer than a sixtieth of a second then draws the space at 3/4 or half of its size while it moves, and in full once it rests. Texts and controls stay sharp.
+  It works on Android, on Linux and in browsers that tell the chip's time, see `platform/gpu/share.h`. The Mac always draws in full.
 - On a Nothing A024 the chip needs 2.6 ms for a picture of `examples/space` with its 36 solids over the whole screen, and the APK has 131 KB.
 - Thousands of solids that all move are a swarm. The app says once how each of them moves, and the graphics chip works out where it is in each picture:
 
@@ -609,12 +658,35 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
 
   A `flodd.Drift` has a `spin` about itself, an `orbit` around the upright axis of the swarm, both in degrees a second, and up to three `waves`, each with a way, a speed and a phase.
   With `grows` the waves move only the far side, as with a column that stands on the ground. `g.group` moves the whole swarm. Solids of a swarm are opaque and cannot be tapped.
+- Thousands of solids that a simulation moves, such as stones that fall, are a crowd. `g.crowd(c)` takes a `flodd.Crowd` with how they look and where they stood after its last two
+  steps, and `blend` says how far the picture is from one to the other. The simulation can run at 60 steps a second, and pictures between them cost the processor one number.
+- A space with square corners and without a mirror, glow or sprays is drawn right into the window on Android and the web, and one with `mist` as well if it lies straight on an
+  opaque page of one colour. That saves the chip a copy of all its pixels in each picture.
+- Stones that fall, hit each other, pile up and come to rest need no simulation of the app's own, only their list:
+
+  ```blood
+  let stir = g.matter(s.round, s.throws) { mut m =>      // runs again only when s.round is another number, which starts anew
+      for k in s.bricks { m.block(flodd.Solid { at: k, size: BRICK, color: th.accent }) }        // and m.ball(solid, density)
+  }
+  // in `on`, for a tap that `ui.touch(style, { f => .Aim(f) })` around the space reports: a ball flies to where the finger is
+  .Aim(f) => if f.phase is .Down { s.throws.push(.Ball { solid: flodd.Solid { at: EYE.at }, speed: flodd.V3 { }.plus(EYE.ray(f.x, f.y, f.w, f.h), 40.0), density: 5.0 }) }
+  ```
+
+  The ground is at `y` 0, and the app draws it. `density: 0.0` is for what never moves, such as a wall. Each new item at the end of `throws` happens once: a `.Ball`, a `.Block` or a
+  `.Blast`. `flodd.Rules` has the gravity, the friction, how far the ground reaches, and a pause. `stir` says how many solids there are, how many move, and with `pace` whether the
+  device keeps up: below 1.0 it did not, and showed everything slower. A tower that stands in the first picture stands until something hits it, and what lies still costs nothing.
+- The same throws at the same times end the same way, on any number of cores, so a test can say what is left standing. All solids are opaque blocks and balls, none can be tapped, and nothing holds two of them together.
+- Released apps for Android, Linux and macOS work the steps out beside the page, on up to four processor cores. The page never waits for them. In a browser each picture does its part.
+  `examples/tumble` is a tower of up to 40,960 stones that balls bring down. On a Nothing A024 at 120 pictures a second, 5,760 stones fall at the real speed, 10,240 at 99 % of it
+  and 23,040 at 76 % in the slowest second. For that, the Android build of an app with `g.matter` is compiled for speed, which makes it about 30 KB larger.
 - What moves in a way of its own is described anew in each picture. `flodd.quick_sin` and `quick_cos` take a fifth of the time of the exact ones there. A ball far away gets fewer
   faces, always so many that its edge is right to a quarter of a pixel on a phone.
-- `examples/storm` shows 57,635 solids that all move. On a Nothing A024 at 120 pictures a second the processor needs 1.9 million cycles for each with a swarm, and
-  10.6 million when each solid is described anew. The chip then has 40 % more to do, because it also works out the places. How near the nearest solid is counts for it
-  too: an eye close to one tells less exactly what is hidden, and up to a sixth more is drawn for nothing.
-- It costs 8 KB of a compressed web app, and an app without `ui.space` has none of it. `examples/space` is a small game.
+- `examples/storm` shows 57,634 solids that all move. On a Nothing A024 at 120 pictures a second the processor needs 1.9 million cycles for each with a swarm, and
+  8.6 million when each solid is described anew. The chip needs 2.5 million with a swarm, 6.8 ms at a low clock, and 2.2 million without, as it also works out the places. How near
+  the nearest solid is counts for it too: an eye close to one tells less exactly what is hidden, and up to a sixth more is drawn for nothing.
+- Without a finger on the screen that phone goes to 60 pictures a second after 3 seconds, whatever an app asks for. Measure with a finger that rests on it.
+- It costs 23 KB of a compressed web app, shadows 4 KB more, pictures on surfaces 1 KB more than `ui.image`, which they need as well, and figures 7 KB. An app has only what it
+  uses, and one without `ui.space` has none of it. `examples/space` is a small game, `examples/fox` shows shadows, pictures and figures, and `examples/lake` light and mirrors.
 
 ## Animations and effects from files
 
@@ -888,7 +960,7 @@ ui.icon_button(flodd.icons.DELETE, th.muted, .Remove(id))
 - Nothing has to be switched on. On the web the elements are always in the page: buttons hold their name as text, fields are
   real `<input>` and `<textarea>` elements, and an id is both `id` and `data-testid`. On Android it is the resource id.
 - `examples/tasks/maestro` has one flow for both platforms.
-- A control is one element with all its texts, `Zeile 60, 490` for a row with two, so Maestro needs `text: "Zeile 60, .*"`.
+- A control is one element with all its texts, `Row 60, 490` for a row with two, so Maestro needs `text: "Row 60, .*"`.
 - A list has elements only for the rows in sight. `scrollUntilVisible` finds the others; add `speed: 80`, because at its usual
   speed Maestro scrolls further than most lists are high.
 - The elements lie in one named `flutter-view`: Maestro turns the wheel only over that and else scrolls the page itself.
@@ -1056,7 +1128,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 
 - Say in `embed.blood` what the app has, and it does not carry the rest: `const PARTS: flodd.Parts = flodd.Parts { icons: true,
   ..flodd.Parts.none() }`. Writing and selecting text is 13 KB of a compressed web app, icons 3 KB, `ui.draw` 3 KB more, pictures 7 KB, `ui.web_image` 3 KB more, `ui.turn` 7 KB,
-  `ui.zoom` 4 KB, `ui.space` 8 KB, `ui.lottie` 18 KB, `ui.effect` 13 KB, `ui.look` 12 KB, `translate` for the translation by a browser 1 KB. `flodd.Parts { }` is everything. The web and Android
+  `ui.zoom` 4 KB, `ui.space` 23 KB, `ui.lottie` 18 KB, `ui.effect` 13 KB, `ui.look` 12 KB, `translate` for the translation by a browser 1 KB. `flodd.Parts { }` is everything. The web and Android
   builds stop with a message when the app shows a part it left out; `tools/flodd parts APP` also names the parts it never shows.
 - A release for Android or Linux is linked by `packages/command/small/link.blood`: the app and its host become one library, and a heap of 150 lines takes
   the place of the one in Blood's runtime, which has caches for many threads, guards and a profiler, 45 KB of machine code. The app
@@ -1066,6 +1138,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
   `out/android/libflodd_host.so` has the names for a crash report. The APK holds the library compressed and Android unpacks it once.
 - Emoji and all scripts are 12 KB of each web app and 35 KB of each APK, because any text can contain them.
 - `tools/size.sh` compares the working tree with `main`. Run it before a merge. A new widget must not change `hello`.
+- `tools/speed.sh` does the same for the work that frames take, with the cases in `examples/bench`. Run it before a merge that changes how things are built, laid out or drawn. It fails when a case takes over 2 % more. `tools/speed.sh origin/main solids swarm soft-3d` runs only the spaces. It counts what the processor does, not the graphics chip.
 - A control written over the primitives costs nothing until a view calls it. A new `Kind` or `Cmd`, an `fl_*` export, and
   anything named in a table of all widgets are in every app.
 - `tools/flodd costs` builds one app per block and shows what each adds to `hello`: a divider or a card 0.1 KB, most controls 0.3 to
@@ -1077,6 +1150,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
   the few loops over pixels in `raster.blood` are written for that. The GPU's frame takes 1 to 3 µs longer than with `--release`,
   a build of 1,000 rows about 15 µs; the CPU renderer is as fast as it was before.
   An app with a `ui.space` is built for speed: `--opt s` on the web, Linux and macOS, and on Android with small functions put into those that call them. That costs about 13 KB of the app there.
+  On macOS it is `--lto off` with a clang that gives bitcode, and the last link optimises the app and the host's code together: `hello` has 313 KB, 170 KB zipped.
 - `platform/small/web.sh` builds the module for the web. `packages/command/small/wasm.blood` stands before `wasm-ld` there and takes out what a released app
   cannot use: the notes about traps, the variables of threads, and what Blood repeats at every change of a `Vec`. It needs `llvm-link`,
   `llvm-dis` and `llvm-as`, which come with LLVM. `FLODD_SMALL=0` leaves it out.

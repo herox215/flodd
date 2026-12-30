@@ -2,28 +2,28 @@
 appId: any
 ---
 - assertVisible: "Flodd"
-- tapOn: "Neue Aufgabe"
-- inputText: "Brot"
+- tapOn: "New task"
+- inputText: "Bread"
 - hideKeyboard
-- tapOn: "Anlegen"
-- assertVisible: "1 von 4 erledigt"
-- tapOn: "Erledigt: Brot"
-- assertVisible: "2 von 4 erledigt"
-- tapOn: "Brot"
-- assertVisible: "Aufgabe"
+- tapOn: "Add"
+- assertVisible: "1 of 4 done"
+- tapOn: "Done: Bread"
+- assertVisible: "2 of 4 done"
+- tapOn: "Bread"
+- assertVisible: "Task"
 - tapOn:
     id: "title"
 - eraseText
-- inputText: "Milch"
+- inputText: "Milk"
 - hideKeyboard
-- tapOn: "Zurück"
+- tapOn: "Back"
 - assertVisible:
     id: "task-4"
-    text: "Milch"
-- assertNotVisible: "Brot"
+    text: "Milk"
+- assertNotVisible: "Bread"
 - tapOn:
     id: "delete-4"
-- assertVisible: "Aufgabe löschen?"
-- tapOn: "Löschen"
-- assertVisible: "1 von 3 erledigt"
-- assertNotVisible: "Milch"
+- assertVisible: "Delete task?"
+- tapOn: "Delete"
+- assertVisible: "1 of 3 done"
+- assertNotVisible: "Milk"

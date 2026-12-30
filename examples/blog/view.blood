@@ -39,13 +39,13 @@ priv fn bar(s: State, route: Route, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                     ui.url("#")
                     ui.tappable(flodd.Style { h: .Least(flodd.TOUCH), gap: 10.0, cross: .Center, radius: 12.0 }, .Home) { mut ui =>
                         ui.icon(flodd.icons.ARROW_BACK, 22.0, th.accent)
-                        ui.text("Alle Einträge", flodd.TextStyle { size: 16.0, color: th.text, bold: true, wrap: false })
+                        ui.text("All entries", flodd.TextStyle { size: 16.0, color: th.text, bold: true, wrap: false })
                     }
                 }
                 ui.row(flodd.Style { gap: 10.0, cross: .Center }) { mut ui =>
                     ui.meaning(flodd.Meaning { role: .Hidden })
-                    ui.text("Dunkel", flodd.TextStyle { size: 15.0, color: th.muted, wrap: false })
-                    ui.label("Dunkles Design")
+                    ui.text("Dark", flodd.TextStyle { size: 15.0, color: th.muted, wrap: false })
+                    ui.label("Dark mode")
                     ui.switch(s.dark, th, .Dark)
                 }
             }
@@ -66,8 +66,8 @@ priv fn home(th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             ui.at_most(WIDE) { mut ui =>
                 ui.row(flodd.Style { w: .Fill, gap: 24.0, pad: flodd.Insets { l: side, r: side, t: if wide { 64.0 } else { 40.0 }, b: 16.0 } }) { mut ui =>
                     ui.column(flodd.Style { grow: 1.0, gap: 18.0 }) { mut ui =>
-                        ui.heading("Flodd, der erste Tag", flodd.TextStyle { size: if wide { 56.0 } else { 40.0 }, color: PALE, bold: true })
-                        ui.text("Wie an einem Tag aus einer Idee ein kleines UI-Framework wurde. Geschrieben ist dieser Blog mit dem, wovon er erzählt.", flodd.TextStyle { size: if wide { 20.0 } else { 18.0 }, lead: 7.0, color: PALE })
+                        ui.heading("Flodd, the first day", flodd.TextStyle { size: if wide { 56.0 } else { 40.0 }, color: PALE, bold: true })
+                        ui.text("How an idea became a small UI framework in one day. This blog is written with what it tells about.", flodd.TextStyle { size: if wide { 20.0 } else { 18.0 }, lead: 7.0, color: PALE })
                     }
                     if wide { ui.mark(230.0, flodd.Theme { accent: PALE, grain: RED.alpha(120), ..th }) }
                 }
@@ -87,7 +87,7 @@ priv fn home(th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
         ui.column(flodd.Style { w: .Fill, cross: .Center, bg: th.surface }) { mut ui =>
             ui.at_most(WIDE) { mut ui =>
                 ui.column(flodd.Style { w: .Fill, pad: flodd.Insets.xy(side, 32.0) }) { mut ui =>
-                    ui.text("28. Dezember 2026. Ein Demo-Blog, komplett in Blood geschrieben und mit Flodd gezeichnet.", flodd.TextStyle { size: 15.0, lead: 6.0, color: th.muted })
+                    ui.text("28 December 2026. A demo blog, written completely in Blood and drawn with Flodd.", flodd.TextStyle { size: 15.0, lead: 6.0, color: th.muted })
                 }
             }
         }
@@ -116,7 +116,7 @@ priv fn post(s: State, i: u64, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.scroll(flodd.Style { w: .Fill, h: .Fill, cross: .Center }) { mut ui =>
         ui.at_most(READ + side * 2.0) { mut ui =>
             ui.selection(flodd.Style { w: .Fill, gap: 20.0, pad: flodd.Insets { l: side, r: side, t: if wide { 48.0 } else { 24.0 }, b: 64.0 } }) { mut ui =>
-                ui.text("${POSTS[i].time} Uhr", flodd.TextStyle { size: 17.0, color: th.accent, mark: th.accent })
+                ui.text("${POSTS[i].time}", flodd.TextStyle { size: 17.0, color: th.accent, mark: th.accent })
                 ui.heading(POSTS[i].title, flodd.TextStyle { size: if wide { 46.0 } else { 34.0 }, color: th.text, mark: th.accent, bold: true })
                 ui.selectable(POSTS[i].lead, flodd.TextStyle { size: if wide { 22.0 } else { 20.0 }, lead: 8.0, color: th.muted, mark: th.accent }, flodd.Style { w: .Fill, pad: flodd.Insets { b: 12.0 } })
                 for b in body(i) { block(s, b, th, mut ui) }
@@ -133,7 +133,7 @@ priv fn onward(i: u64, wide: bool, side: f32, mut ui: flodd.Ui<Msg>) {
     ui.tappable(flodd.Style { w: .Fill, main: .Center, bg: RED, grain: SEDIMENT }, .Open(i)) { mut ui =>
         ui.at_most(READ + side * 2.0) { mut ui =>
             ui.column(flodd.Style { w: .Fill, gap: 8.0, pad: flodd.Insets { l: side, r: side, t: 36.0, b: 52.0 } }) { mut ui =>
-                ui.text("Wie es weiterging, ${POSTS[i].time} Uhr", flodd.TextStyle { size: 16.0, color: PALE })
+                ui.text("How it went on, ${POSTS[i].time}", flodd.TextStyle { size: 16.0, color: PALE })
                 ui.text(POSTS[i].title, flodd.TextStyle { size: if wide { 32.0 } else { 26.0 }, color: PALE, bold: true })
             }
         }
@@ -190,8 +190,8 @@ priv fn grain(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
         }
         ui.row(flodd.Style { w: .Fill, gap: 16.0, cross: .Center }) { mut ui =>
             ui.meaning(flodd.Meaning { role: .Hidden })
-            ui.text("Raster", flodd.TextStyle { size: 16.0, color: th.muted, wrap: false })
-            ui.column(flodd.Style { grow: 1.0 }) { mut ui => ui.label("Stärke des Rasters"); ui.slider(s.grain, th) { v => Msg.Grain(v) } }
+            ui.text("Grain", flodd.TextStyle { size: 16.0, color: th.muted, wrap: false })
+            ui.column(flodd.Style { grow: 1.0 }) { mut ui => ui.label("Strength of the grain"); ui.slider(s.grain, th) { v => Msg.Grain(v) } }
         }
     }
 }
@@ -202,11 +202,11 @@ const THEIRS_MS: f32 = 10100.0
 /// Both waits of a first visit in their real length.
 priv fn race(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.column(flodd.Style { w: .Fill, gap: 14.0, pad: flodd.Insets.all(20.0), radius: 20.0, bg: th.surface }) { mut ui =>
-        lane("Flodd", OURS_MS, "1,2 s", s.racing, th, mut ui)
-        lane("Flutter", THEIRS_MS, "10,1 s", s.racing, th, mut ui)
+        lane("Flodd", OURS_MS, "1.2 s", s.racing, th, mut ui)
+        lane("Flutter", THEIRS_MS, "10.1 s", s.racing, th, mut ui)
         ui.row(flodd.Style { }) { mut ui =>
             ui.test_id("race")
-            ui.button(if s.racing { "Zurücksetzen" } else { "Laden vergleichen" }, th, .Race)
+            ui.button(if s.racing { "Reset" } else { "Compare loading" }, th, .Race)
         }
     }
 }
@@ -217,9 +217,9 @@ priv fn lane(name: str, ms: f32, value: str, racing: bool, th: flodd.Theme, mut 
         let way = steady(eased)
         ui.row(flodd.Style { w: .Fill, main: .Between }) { mut ui =>
             ui.text(name, flodd.TextStyle { size: 16.0, color: th.text, bold: true })
-            ui.text(if racing && way >= 1.0 { "Fertig nach $value" } else { value.clone() }, flodd.TextStyle { size: 16.0, color: th.muted })
+            ui.text(if racing && way >= 1.0 { "Done after $value" } else { value.clone() }, flodd.TextStyle { size: 16.0, color: th.muted })
         }
-        ui.label("Ladezeit $name")
+        ui.label("Loading time $name")
         ui.meaning(flodd.Meaning { role: .Progress, value: way })
         ui.row(flodd.Style { w: .Fill, h: .Px(12.0), radius: 6.0, bg: th.line }) { mut ui =>
             if way > 0.0 { ui.box(flodd.Style { h: .Fill, grow: way, radius: 6.0, bg: if ms == OURS_MS { th.accent } else { th.muted } }) }

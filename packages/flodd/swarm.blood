@@ -20,12 +20,17 @@ pub struct Drift {
     grows: bool = false
 }
 
-/// The 32 words that a chip reads for each solid.
+/// A solid of a swarm. Its numbers are only as exact as those for the chip, see [[Body.words]], so that both see it in the same place.
 @derive(Copy, Eq)
 struct Body { at: V3, orbit: f32, size: V3, gloss: f32, turn: V3, glow: f32, spin: V3, color: u32, waves: [(V3, f32); 3], phase: V3, grows: f32 }
 
-/// All of a swarm that have the same mesh. The list for a graphics chip knows only their number.
-struct Flock { mesh: u32, count: u64 = 0, bodies: Vec<Body> = [] }
+/// All of a swarm that have the same mesh, and need all numbers or not. The list for a graphics chip knows only how many they are.
+struct Flock { mesh: u32, full: bool = false, count: u64 = 0, bodies: Vec<Body> = [] }
+
+/// How many words the chip reads for each of them.
+fn Flock.size(k: Flock) -> u64 { if k.full { 23 } else { 18 } }
+
+fn Flock.copied(k: Flock, chip: bool) -> Flock { Flock { mesh: k.mesh, full: k.full, count: k.count, bodies: if chip { [] } else { k.bodies.clone() } } }
 
 /// A swarm as it was filled last, and where and when it is now.
 struct SwarmView {
@@ -40,6 +45,13 @@ struct SwarmView {
     reach: f32 = 0.0
     frame: Pose3 = STRAIGHT
     time: f32 = 0.0
+    /// Only for a [[Crowd]]: how its solids look, and where they were after two steps; the numbers of these steps, and the widest ball. `time` is
+    /// where the picture lies between the steps.
+    crowd: Vec<Vec<u32>> = []
+    steps: [u64; 2] = [0, 0]
+    wide: f32 = 0.0
+    /// Only for a [[Space.matter]]: the handle of the box with its [[Heap]], or 0. With the world itself in here, every app would carry the code that frees one.
+    heap: u64 = 0
 }
 
 /// What the body of [[Space.swarm]] puts its solids into.
@@ -61,7 +73,7 @@ pub struct Swarm {
 @inline
 pub fn Space.swarm<Msg>(mut g: Space<Msg>, stamp: u64, t: f32, fill: (mut Swarm) -> ()) {
     if g.empty_swarm(stamp, t) {
-        let w = Swarm { meshes: std.mem.take(mut g.meshes), near: g.near, eye: g.inside.eye() }
+        let w = Swarm { meshes: std.mem.take(mut g.meshes), near: g.pile.near, eye: g.pile.inside.eye() }
         fill(mut w)
         g.fill_swarm(move w)
     }
@@ -84,12 +96,12 @@ priv fn Pose3.eye(f: Pose3) -> V3 {
 priv fn Space.empty_swarm<Msg>(mut g: Space<Msg>, stamp: u64, t: f32) -> bool {
     let i = g.swarm_count
     if i == g.swarms.len() { g.swarms.push(SwarmView { stamp }) }
-    let eye = g.inside.eye()
-    let old = g.swarms[i].version != 0 && g.swarms[i].stamp == stamp && g.swarms[i].near == g.near && eye.plus(g.swarms[i].eye, -1.0).length() <= g.swarms[i].eye.length() * MOVED
-    if !old { g.swarms[i].stamp = stamp; g.swarms[i].near = g.near; g.swarms[i].eye = eye }
-    if !old || g.swarms[i].time != t || g.swarms[i].frame != g.inside { g.swarmed = true }
+    let eye = g.pile.inside.eye()
+    let old = g.swarms[i].version != 0 && g.swarms[i].crowd.is_empty() && g.swarms[i].stamp == stamp && g.swarms[i].near == g.pile.near && eye.plus(g.swarms[i].eye, -1.0).length() <= g.swarms[i].eye.length() * MOVED
+    if !old { g.swarms[i].stamp = stamp; g.swarms[i].near = g.pile.near; g.swarms[i].eye = eye }
+    if !old || g.swarms[i].time != t || g.swarms[i].frame != g.pile.inside { g.swarmed = true }
     g.swarms[i].time = t
-    g.swarms[i].frame = g.inside
+    g.swarms[i].frame = g.pile.inside
     !old
 }
 
@@ -100,6 +112,8 @@ priv fn Space.fill_swarm<Msg>(mut g: Space<Msg>, move w: Swarm) {
     g.swarms[i].kinds = std.mem.take(mut w.kinds)
     g.swarms[i].reach = w.reach
     g.swarms[i].version += 1
+    g.swarms[i].crowd.clear()
+    g.swarms[i].steps = [0, 0]
 }
 
 /// See [[Space.block]].
@@ -110,21 +124,25 @@ pub fn Swarm.ball(mut w: Swarm, s: Solid, d: Drift = Drift { }) {
     // As near as its way and that of the eye may take it.
     let far = V3 { x: std.f32.max(w.eye.x - V3 { x: s.at.x, z: s.at.z }.length(), 0.0), y: w.eye.y - s.at.y }.length() - w.eye.length() * MOVED
     for v in d.waves { far -= v.way.length() }
-    w.add(fit_ball(std.f32.max(std.f32.max(s.size.x, s.size.y), s.size.z) * w.near, far), s, d)
+    w.add(fit_ball(s.size.widest() * w.near, far), s, d)
 }
 
 /// See [[Space.model]].
-pub fn Swarm.model(mut w: Swarm, m: Model, s: Solid, d: Drift = Drift { }) {
+pub fn Swarm.model<M: Shaped>(mut w: Swarm, m: M, s: Solid, d: Drift = Drift { }) {
     let mesh = find_model(mut w.meshes, m)
     w.add(mesh, s, d)
+    while w.meshes[mesh.to_u64()].more { mesh += 1; w.add(mesh, s, d) }
 }
 
 @inline(never)
 priv fn Swarm.add(mut w: Swarm, mesh: u32, s: Solid, d: Drift) {
-    let k: u64 = 0
-    while k < w.kinds.len() && w.kinds[k].mesh != mesh { k += 1 }
-    if k == w.kinds.len() { w.kinds.push(Flock { mesh }) }
     let v = d.waves
+    let none = V3 { }
+    let one = !d.grows && v[1].way == none && v[2].way == none
+    let full = !one && (s.turn != none || d.spin != none || d.orbit != 0.0)
+    let k: u64 = 0
+    while k < w.kinds.len() && (w.kinds[k].mesh != mesh || w.kinds[k].full != full) { k += 1 }
+    if k == w.kinds.len() { w.kinds.push(Flock { mesh, full }) }
     w.reach = std.f32.max(w.reach, s.at.length() + s.size.length() * 0.5 + v[0].way.length() + v[1].way.length() + v[2].way.length())
     w.kinds[k].count += 1
     w.kinds[k].bodies.push(Body {
@@ -142,13 +160,13 @@ priv fn Body.shape(b: Body, f: Pose3, t: f32, mesh: u32) -> Shape {
     let (sin, cos) = sines(V3 { x: b.orbit * t })
     let at = V3 { x: at.x * cos.x + at.z * sin.x, y: at.y, z: at.z * cos.x - at.x * sin.x }
     let frame = f.holding(Solid { at, size: b.size.plus(way, b.grows), turn: b.turn.plus(b.spin, t) })
-    Shape { frame, color: b.color, gloss: b.gloss, glow: b.glow, mesh }
+    Shape { frame, color: b.color, gloss: b.gloss, glow: b.glow, what: mesh }
 }
 
 /// The space with the solids of its swarms among the others, for the CPU.
 fn SpaceView.whole(s: SpaceView) -> SpaceView {
-    let out = SpaceView { id: s.id, shapes: s.shapes.clone(), clear: s.clear.clone(), meshes: s.meshes.clone(), eye: s.eye }
-    for w in s.swarms { for k in w.kinds { for b in k.bodies { out.shapes.push(b.shape(w.frame, w.time, k.mesh)) } } }
+    let out = SpaceView { id: s.id, shapes: s.shapes.clone(), clear: s.clear.clone(), meshes: s.meshes.clone(), eye: s.eye, figures: s.figures.clone(), bones: s.bones.clone(), cast: s.cast, fx: s.fx.clone() }
+    for w in s.swarms { w.add_crowd(mut out.shapes); for k in w.kinds { for b in k.bodies { out.shapes.push(b.shape(w.frame, w.time, k.mesh)) } } }
     out
 }
 
@@ -160,10 +178,19 @@ fn copy_swarms(from: Vec<SwarmView>, mut to: Vec<SwarmView>, chip: bool) {
         let w = from[i]
         to[i].frame = w.frame
         to[i].time = w.time
+        to[i].reach = w.reach
+        // A crowd does not hold its solids in its kinds, and its balls can get another mesh at any time.
+        if !w.crowd.is_empty() || !to[i].crowd.is_empty() || w.steps != to[i].steps {
+            to[i].version = w.version
+            to[i].steps = w.steps
+            to[i].kinds = w.kinds.map { k => k.copied(chip) }
+            to[i].crowd = if chip { [] } else { w.crowd.clone() }
+            continue
+        }
         let there = to[i].version == w.version && (chip || to[i].kinds.all { k => k.bodies.len() == k.count })
         if there { continue }
         to[i].version = w.version
-        to[i].kinds = w.kinds.map { k => Flock { mesh: k.mesh, count: k.count, bodies: if chip { [] } else { k.bodies.clone() } } }
+        to[i].kinds = w.kinds.map { k => k.copied(chip) }
     }
 }
 
@@ -174,11 +201,60 @@ fn SwarmView.first(w: SwarmView) -> f32 {
 }
 
 /// How many words come before the solids of a swarm.
-const SWARM_HEAD: u64 = 12
+const SWARM_HEAD: u64 = SPACE_HEAD
 
 fn SwarmView.count(w: SwarmView) -> u64 {
     let n: u64 = 0
     for k in w.kinds { n += k.count }
+    n
+}
+
+/// The nearest whole number, for all below 4 million, as [[to_whole]] does for four at once.
+@inline(always)
+priv fn evened(v: f32) -> f32 { v + 12582912.0 - 12582912.0 }
+
+@inline(always)
+priv fn halves(a: f32, b: f32) -> u32 { a.to_f16().to_bits().to_u32() | b.to_f16().to_bits().to_u32() << 16 }
+
+/// Two angles as one of 65,535 steps each.
+@inline(always)
+priv fn turns(a: f32, b: f32) -> u32 { steps_in(a) & 0xffff | steps_in(b) << 16 }
+
+/// The last bits of a number this large are those of a whole one.
+@inline(always)
+priv fn steps_in(v: f32) -> u32 { ((v - evened(v / 360.0) * 360.0) * (32767.0 / 180.0) + 12582912.0).to_bits() }
+
+/// The words that a chip reads: the place; the colour as RGBA bytes; the size; and two in one word each, `gloss` and `glow` as `f16`. Then
+/// - for one that swings on three waves and does not turn: their ways and `grows` as ten `f16`, their speeds as `f32`, and their phases as 16 bits, of
+///   which 32767 are half a turn. Another 16 bits stay free;
+/// - for one that turns and swings on one wave at most, where `glow` is -1 less that: the way and 0 as four `f16`, `spin`, the speed and `orbit` as
+///   `f32`, a word of no meaning, and the phase and `turn` as 16 bits each;
+/// - for one that does all of this, in a [[Flock]] that is `full`: as the first, with `turn.z` as the last 16 bits, then `spin` and `orbit` as `f32`, and
+///   the other two of `turn`.
+///
+/// The chip reads all of this for each solid in each picture, which takes it longer than to work with it.
+@inline(always)
+fn Body.words(b: Body, full: bool, mut out: [u32], at: u64) {
+    let none = V3 { }
+    let (one, two, three) = (b.waves[0], b.waves[1], b.waves[2])
+    let (v, t) = (b.spin, b.turn)
+    let spins = !full && (t != none || v != none || b.orbit != 0.0)
+    let head = [b.at.x.to_bits(), b.at.y.to_bits(), b.at.z.to_bits(), b.color, b.size.x.to_bits(), b.size.y.to_bits(), b.size.z.to_bits(), halves(b.gloss, if spins { -1.0 - b.glow } else { b.glow }), halves(one.0.x, one.0.y)]
+    let rest = if spins {
+        [halves(one.0.z, 0.0), v.x.to_bits(), v.y.to_bits(), v.z.to_bits(), one.1.to_bits(), b.orbit.to_bits(), 0u32, turns(b.phase.x, t.x), turns(t.y, t.z)]
+    } else {
+        [halves(one.0.z, two.0.x), halves(two.0.y, two.0.z), halves(three.0.x, three.0.y), halves(three.0.z, b.grows), one.1.to_bits(), two.1.to_bits(), three.1.to_bits(), turns(b.phase.x, b.phase.y), turns(b.phase.z, t.z)]
+    }
+    for i in 0..9u64 { out[at + i] = head[i]; out[at + 9 + i] = rest[i] }
+    if !full { return }
+    let more = [v.x.to_bits(), v.y.to_bits(), v.z.to_bits(), b.orbit.to_bits(), turns(t.x, t.y)]
+    for i in 0..5u64 { out[at + 18 + i] = more[i] }
+}
+
+/// How many words all of them take.
+fn SwarmView.size(w: SwarmView) -> u64 {
+    let n: u64 = 0
+    for k in w.kinds { n += k.count * k.size() }
     n
 }
 
@@ -187,9 +263,7 @@ fn SwarmView.count(w: SwarmView) -> u64 {
 fn SwarmView.write(w: SwarmView, mut out: [u32]) {
     let at = SWARM_HEAD
     for k in w.kinds { for b in k.bodies {
-        for v in [(b.at, b.orbit), (b.size, b.gloss), (b.turn, b.glow), (b.spin, std.f32.from_bits(b.color)), b.waves[0], b.waves[1], b.waves[2], (b.phase, b.grows)] {
-            out[at] = v.0.x.to_bits(); out[at + 1] = v.0.y.to_bits(); out[at + 2] = v.0.z.to_bits(); out[at + 3] = v.1.to_bits()
-            at += 4
-        }
+        b.words(k.full, mut out, at)
+        at += k.size()
     } }
 }

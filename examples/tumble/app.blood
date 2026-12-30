@@ -1,0 +1,120 @@
+/// A tower of thousands of stones. A tap throws a ball at it, a finger that moves throws many.
+namespace tumble
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Aim(flodd.Finger), Turn(f32), Size(u64), Again, Barrage, Shot(u64, u64), Shadows }
+
+@derive(flodd.Keep) struct State {
+    /// Counts up with each new tower.
+    round: u64 = 0
+    size: u64 = 2
+    throws: Vec<flodd.Throw> = []
+    /// Which way the eye looks, 0 to 1 once around.
+    turn: f32 = 0.1
+    shadows: bool = true
+    /// Where the last ball of a moving finger went.
+    last: flodd.Finger = flodd.Finger { }
+}
+
+/// Stones in a ring of each tower. Its layers are two and a half times as many.
+const RINGS: [u64; 6] = [20, 32, 48, 64, 96, 128]
+const STONE: flodd.V3 = flodd.V3 { x: 1.0, y: 0.5, z: 0.6 }
+const SKY: flodd.Color = flodd.Color { r: 222, g: 232, b: 240 }
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Aim(f) => {
+            let (dx, dy) = (f.x - s.last.x, f.y - s.last.y)
+            if f.phase is .Down || f.phase is .Move && dx * dx + dy * dy > 1600.0 {
+                s.last = f
+                let c = s.camera(f.w < f.h)
+                s.throws.push(ball(s.size, c.at.plus(c.ray(f.x, f.y, f.w, f.h), 4.0), c.ray(f.x, f.y, f.w, f.h)))
+            }
+        }
+        .Turn(v) => s.turn = v
+        .Size(k) => { s.size = k; s.build() }
+        .Again => s.build()
+        .Barrage => { s.build(); let _ = w.after(500.0, .Shot(s.round, 0)) }
+        // From all sides, one each second.
+        .Shot(round, k) => if round == s.round && k < 7 {
+            let ring = RINGS[s.size].to_f32()
+            let (a, far) = ((k.to_f32() * 60.0 + 30.0) * 0.7, ring * 0.1655 + 20.0)
+            let from = flodd.V3.of(far * a.sin(), 6.0 + k.to_f32() * 2.0, far * a.cos())
+            s.throws.push(ball(s.size, from, flodd.V3.of(-a.sin(), 0.05, -a.cos())))
+            let _ = w.after(1000.0, .Shot(round, k + 1))
+        }
+        .Shadows => s.shadows = !s.shadows
+    }
+}
+
+fn State.build(mut s: State) { s.round += 1; s.throws.clear() }
+
+/// A ball as large as the tower needs.
+fn ball(size: u64, from: flodd.V3, way: flodd.V3) -> flodd.Throw {
+    let k = RINGS[size].to_f32() / 64.0
+    flodd.Throw.Ball { solid: flodd.Solid { at: from, size: flodd.V3.all(4.0 * k), color: flodd.Color.hex(0x2b3a55), gloss: 0.8 }, speed: flodd.V3 { }.plus(way, 60.0 * k.sqrt()), density: 4.0 }
+}
+
+/// All of the tower is in the picture, also in a narrow window.
+fn State.camera(s: State, narrow: bool) -> flodd.Camera {
+    let ring = RINGS[s.size].to_f32()
+    let far = ring * (if narrow { 2.1 } else { 1.75 })
+    let a = s.turn * 6.2831855
+    flodd.Camera { at: flodd.V3.of(far * a.sin(), ring * 0.75, far * a.cos()), to: flodd.V3.of(0.0, ring * 0.5, 0.0), lens: 45.0, sun: flodd.V3.of(0.6, 0.8, 0.5), sky: 0.35 }
+}
+
+priv fn build(size: u64, mut m: flodd.Matter) {
+    let ring = RINGS[size]
+    let r = ring.to_f32() * 1.04 / 6.2831855
+    for l in 0..ring * 5 / 2 {
+        for i in 0..ring {
+            let a = (i.to_f32() + (l % 2).to_f32() * 0.5) * 6.2831855 / ring.to_f32()
+            m.block(flodd.Solid { at: flodd.V3.of(r * a.sin(), 0.25 + l.to_f32() * 0.5, r * a.cos()), size: STONE, turn: flodd.V3.of(0.0, a * 57.29578, 0.0), color: tint(l, i), gloss: 0.1 })
+        }
+    }
+}
+
+/// Sandstone, with a dark band now and then.
+priv fn tint(layer: u64, i: u64) -> flodd.Color {
+    let k = ((layer * 7919 + i * 104729) % 97).to_f32() / 97.0
+    let base = if layer % 16 == 15 { flodd.Color.hex(0xb4553a) } else { flodd.Color.hex(0xd9b77e) }
+    let light = 0.82 + 0.18 * k
+    flodd.Color { r: (base.r.to_f32() * light).to_u8(), g: (base.g.to_f32() * light).to_u8(), b: (base.b.to_f32() * light).to_u8() }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.light()
+    let narrow = ui.window().w < ui.window().h
+    ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: SKY }) { mut ui =>
+        let stir = flodd.Stir { }
+        ui.label("The tower. Tap it to throw a ball.")
+        ui.touch(flodd.Style { w: .Fill, h: .Fill }, { f => .Aim(f) }) { mut ui =>
+            ui.space(s.camera(narrow), flodd.Style { w: .Fill, h: .Fill }) { mut g =>
+                if s.shadows { g.shadows(0.7) }
+                let wide = RINGS[s.size].to_f32() * 1.6
+                g.block(flodd.Solid { at: flodd.V3.of(0.0, -0.5, 0.0), size: flodd.V3.of(wide, 1.0, wide), color: flodd.Color.hex(0x9db58a), gloss: 0.0 })
+                stir = g.matter(s.round, s.throws, flodd.Rules { ground: wide * 0.5 }) { mut m => build(s.size, mut m) }
+            }
+        }
+        let edge = ui.insets
+        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: flodd.Insets { l: 16.0, t: edge.t + 16.0, r: 16.0, b: edge.b + 16.0 } }) { mut ui =>
+            ui.column(flodd.Style { cross: .Center, gap: 4.0 }) { mut ui =>
+                ui.heading("Tumble", th.title())
+                ui.text("${stir.solids} solids, ${stir.awake} moving, ${(stir.pace * 100.0).to_i32()} % speed", th.body())
+            }
+            ui.column(flodd.Style { w: .Fill, cross: .Center, gap: 8.0 }) { mut ui =>
+                ui.wrap(flodd.Style { gap: 8.0, main: .Center }) { mut ui =>
+                    for k in 0..RINGS.len() { ui.chip("${RINGS[k] * (RINGS[k] * 5 / 2)}", s.size == k, th, .Size(k)) }
+                    ui.chip("Shadows", s.shadows, th, .Shadows)
+                }
+                ui.column(flodd.Style { w: .Px(280.0) }) { mut ui =>
+                    ui.label("Walk around")
+                    ui.slider(s.turn, th) { v => .Turn(v) }
+                }
+                ui.wrap(flodd.Style { gap: 8.0, main: .Center }) { mut ui =>
+                    ui.button("New tower", th, .Again)
+                    ui.button("Seven balls", th, .Barrage)
+                }
+            }
+        }
+    }
+}

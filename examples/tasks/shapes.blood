@@ -3,46 +3,46 @@ namespace tasks
 
 const CLOSEST: f32 = 6.0
 const WEEK: [f32; 7] = [3.0, 5.0, 2.0, 6.0, 4.0, 8.0, 7.0]
-const DAYS: [str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+const DAYS: [str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
 
 /// A photo for two fingers, with buttons that do the same.
 priv fn zoom_part(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     let view = flodd.Style { w: .Fill, h: .Px(190.0) }
     ui.zoom(s.zoom, CLOSEST, view, { z => Msg.Zoom(z) }) { mut ui =>
-        ui.label("Sonnenuntergang über Bergketten")
+        ui.label("Sunset over mountain ridges")
         ui.image("valley.jpg", flodd.ImageStyle { }, flodd.Style { h: .Fill, bg: th.line, ..view })
     }
-    ui.text("Mit zwei Fingern näher heran", flodd.TextStyle { size: 14.0, color: th.muted })
+    ui.text("Closer with two fingers", flodd.TextStyle { size: 14.0, color: th.muted })
     ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
-        ui.outlined_button("Weiter weg", th, .Zoom(s.zoom.step(0.5, CLOSEST)))
-        ui.outlined_button("Näher", th, .Zoom(s.zoom.step(2.0, CLOSEST)))
+        ui.outlined_button("Further away", th, .Zoom(s.zoom.step(0.5, CLOSEST)))
+        ui.outlined_button("Closer", th, .Zoom(s.zoom.step(2.0, CLOSEST)))
     }
 }
 
 /// A card that a slider turns. It still takes a tap where it is seen.
 priv fn turn_part(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     let note = flodd.TextStyle { size: 14.0, color: th.muted }
-    ui.text("Drehen und schräg stellen", note)
+    ui.text("Turn and tilt", note)
     ui.row(flodd.Style { w: .Fill, h: .Px(170.0), main: .Between, pad: flodd.Insets.xy(16.0, 0.0), cross: .Center }) { mut ui =>
         let card = flodd.Style { w: .Px(120.0), h: .Px(80.0), main: .Center, cross: .Center, radius: th.panel_radius, bg: th.accent }
         let look = flodd.TextStyle { color: th.on_accent, bold: true }
         let size = flodd.Style { w: card.w, h: card.h }
         ui.turn(flodd.Pose { degrees: s.angle * 360.0 }, size) { mut ui =>
-            ui.tappable(card, .Angle(if s.angle > 0.95 { 0.0 } else { s.angle + 0.125 })) { mut ui => ui.text("Tipp mich", look) }
+            ui.tappable(card, .Angle(if s.angle > 0.95 { 0.0 } else { s.angle + 0.125 })) { mut ui => ui.text("Tap me", look) }
         }
         ui.turn(flodd.Pose { skew_x: s.angle * 60.0 - 30.0 }, size) { mut ui =>
-            ui.column(flodd.Style { bg: th.surface, ..card }) { mut ui => ui.text("Schräg", flodd.TextStyle { color: th.text, ..look }) }
+            ui.column(flodd.Style { bg: th.surface, ..card }) { mut ui => ui.text("Tilted", flodd.TextStyle { color: th.text, ..look }) }
         }
     }
-    ui.label("Winkel")
+    ui.label("Angle")
     ui.slider(s.angle, th) { v => Msg.Angle(v) }
 }
 
 /// A curve drawn point by point.
 priv fn curve_part(th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
-    ui.text("Frei gezeichnet", flodd.TextStyle { size: 14.0, color: th.muted })
+    ui.text("Drawn freely", flodd.TextStyle { size: 14.0, color: th.muted })
     let wide = std.f32.min(ui.window().w - 40.0, 560.0)
-    ui.label("Erledigte Aufgaben je Tag, zuletzt 7")
+    ui.label("Tasks done per day, 7 on the last")
     ui.draw(wide, 140.0) { mut d =>
         let small = flodd.TextStyle { size: 12.0, color: th.muted }
         let line: Vec<(f32, f32)> = []

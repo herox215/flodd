@@ -54,7 +54,7 @@ pub fn Constraints.clamp(c: Constraints, s: Size) -> Size {
 pub fn clampf(v: f32, lo: f32, hi: f32) -> f32 { std.f32.max(lo, std.f32.min(v, hi)) }
 
 /// A straight-alpha colour.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, Keep)
 pub struct Color { r: u8 = 0, g: u8 = 0, b: u8 = 0, a: u8 = 255 }
 
 pub const CLEAR: Color = Color { r: 0, g: 0, b: 0, a: 0 }

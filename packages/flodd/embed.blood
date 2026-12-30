@@ -283,7 +283,7 @@ pub fn Host.rows<S, Msg>(mut host: Host<S, Msg>, top: u32, mut px: [u32], parts:
 pub fn Host.boxes<S, Msg>(mut host: Host<S, Msg>, mut boxes: [u32], mut atlas: [u8], side: u32, fresh: bool, mut info: [u32], parts: flodd.Parts = flodd.Parts { }) -> u32 {
     let view = flodd.Box2 { x0: 0, y0: 0, x1: host.canvas.w.to_i32(), y1: host.canvas.h.to_i32() }
     if parts.space { host.app.list.chip = true }
-    if parts.turn {
+    if parts.turn && !host.app.list.leaves.is_empty() {
         if !(parts.behind && info.len() > 0 && info[0] == flodd.LEAVES) || !host.app.list.leaves_for_chip(host.canvas.scale) { host.draw_leaves(parts) }
     }
     let b = host.batch.build(host.app.list, host.app.fonts, view, host.canvas.scale, mut boxes, mut atlas, side, fresh, parts)
@@ -301,6 +301,6 @@ pub fn Host.steps<S, Msg>(mut host: Host<S, Msg>, mut out: [u32], parts: flodd.P
 /// The pixels for a texture, see [[flodd.gpu.Batch.load]].
 pub fn Host.load<S, Msg>(mut host: Host<S, Msg>, texture: u32, mut out: [u32], parts: flodd.Parts = flodd.Parts { }) -> bool {
     if !(parts.pictures || parts.turn || parts.space || parts.lottie || parts.effects) { return false }
-    if parts.space && !flodd.load_space(host.batch, host.app.ui.tree, texture.to_u64(), mut out) { return false }
+    if parts.space && !flodd.load_space(host.batch, host.app.ui.tree, texture.to_u64(), mut out, parts) { return false }
     host.batch.load(texture.to_u64(), mut out)
 }

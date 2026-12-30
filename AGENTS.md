@@ -143,8 +143,12 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - An app in its own colour takes `flodd.Theme.from(flodd.Color.hex(0x0b6e4f), ui.is_dark())` in place of `Theme.light()` and `Theme.dark()`: all the colours follow and stay readable.
 - A design from Figma: gradients, corners that differ, coloured shadows, dashed or uneven borders and glass are `ui.look` right after the block, other shapes `ui.clip`, modes to mix `ui.blend`, and its fonts go into `"fonts"` of `flodd.json`: the guide, "Looks from a design tool", and `examples/design`.
 - A map is `ui.map` with `ui.pin`, a soft shadow `ui.raised`: the guide, "Shadows and maps", and `examples/tour`.
-- Things in three dimensions, moving or to tap, are `ui.space` with `g.block`, `g.ball` and `g.model`, and `flodd model FILE.glb` brings a shape. Thousands that move are a `g.swarm`:
-  the guide, "Things in three dimensions", `examples/space` and `examples/storm`.
+- Things in three dimensions, moving or to tap, are `ui.space` with `g.block`, `g.ball` and `g.model`, and `flodd model FILE.glb` brings a shape. Shadows are `g.shadows(0.8)`,
+  a picture on solids `g.picture("grass.jpg", 4.0) { mut g => .. }`, a figure that walks `g.figure(FOX, [FOX_WALK.at(t)], solid)`, water and floors that mirror `g.mirror`, metal `gloss: flodd.METAL` with
+  `g.sky`, lamps `g.lamp`, light around what glows `g.bloom`, and dust, smoke or sparks `g.spray`. Thousands that move are a `g.swarm`, or a `g.crowd` when a simulation moves them.
+  Stones that fall, hit each other and pile up are `g.matter(s.round, s.throws) { mut m => m.block(solid) }`, and a push to `s.throws` throws a ball: `examples/tumble`. All of it:
+  the guide, "Things in three dimensions", `examples/space`, `examples/fox`, `examples/lake` and `examples/storm`. `Camera { coarse_if_slow: true }` lets weak
+  chips draw a moving space coarser; without it the look never changes.
 - An animation from a designer is `ui.lottie` after `flodd lottie FILE.json`, a shader `ui.effect` after `flodd effect FILE.frag`: the guide, "Animations and effects from files", and `examples/effects`.
 - A video is `ui.video`, a web page inside the app `ui.web_page`, a GIF `ui.moving_image`: the guide, "Videos, moving pictures and web pages". An answer in Markdown is `ui.markdown`, numbers are `ui.chart`.
 - An answer that arrives in pieces, as from an AI, is `w.stream` with `s.stream.hear`: the guide, "Network, timers and storage", and `examples/chat`. No key of a provider goes into an app.
@@ -203,7 +207,7 @@ test "an item is added once and survives a restart" {
 
 ## Work on the framework
 
-- A new block lies over the existing primitives in a file of its own, with `///` above it, which is what `api` shows. It must not make `examples/hello` larger: `tools/size.sh`.
+- A new block lies over the existing primitives in a file of its own, with `///` above it, which is what `api` shows. It must not make `examples/hello` larger: `tools/size.sh`. Frames must not take more work: `tools/speed.sh`.
 - `packages/flodd` has no native code and no capabilities; that belongs to `platform/`. The section "How a frame works" in `docs/guide.md` names the file for each stage.
 - A new `Cmd` needs a case in `paint.blood`, `raster.blood`, `gpu.blood` and the three shaders.
 - `flodd check` without a name covers all apps and all tests.

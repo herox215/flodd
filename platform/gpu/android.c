@@ -1,6 +1,7 @@
 // Puts the OpenGL renderer on an ANativeWindow.
 #include "flodd_gpu.h"
 #include "gl.h"
+#include "share.h"
 #define EGL_EGLEXT_PROTOTYPES
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -22,6 +23,8 @@ struct FloddGpu {
     PFNEGLGETFRAMETIMESTAMPSANDROIDPROC times;
     struct { EGLuint64KHR id; int64_t sent; } sent[4]; // the latest first
     int64_t busy;
+    FloddShare share;
+    bool coarse; // the last picture has a space that is not in full
     int32_t past[3][4]; // what the last frames changed, the latest first: the buffer to draw into misses some of it
 };
 
@@ -32,7 +35,14 @@ static bool connect(FloddGpu *g) {
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
     EGLint found = 0;
-    if (!eglChooseConfig(g->display, want, &g->config, 1, &found) || found < 1) return false;
+#if defined SPACE && !defined BEHIND // glass copies the window, which takes longer with samples
+    // A space can go right into a window like this, see goes_direct in space.h. The samples never leave the chip.
+    const EGLint fine[] = {
+        EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_SAMPLES, 4, EGL_NONE};
+    if (!eglChooseConfig(g->display, fine, &g->config, 1, &found)) found = 0;
+#endif
+    if (found < 1 && (!eglChooseConfig(g->display, want, &g->config, 1, &found) || found < 1)) return false;
     const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     g->context = eglCreateContext(g->display, g->config, EGL_NO_CONTEXT, version);
     if (g->context == EGL_NO_CONTEXT) return false;
@@ -93,6 +103,17 @@ int64_t flodd_gpu_busy(FloddGpu *g) {
     return g->busy;
 }
 
+bool flodd_gpu_moves(FloddGpu *g, bool moves) {
+#ifdef SPACE
+    if (moves) flodd_share_tell(&g->share, flodd_gpu_busy(g));
+    g->coarse = g->gl && flodd_gl_share(g->gl, moves ? flodd_share(&g->share) : 1);
+    return g->coarse && !moves;
+#else
+    (void)g; (void)moves;
+    return false;
+#endif
+}
+
 // Android can put two activities of an app into one thread, and what the other one did last left its own context there, or none.
 static bool use(FloddGpu *g) {
     return eglGetCurrentContext() == g->context || eglMakeCurrent(g->display, g->surface, g->surface, g->context);
@@ -118,6 +139,7 @@ static void add(int32_t to[4], const int32_t part[4]) {
 
 bool flodd_gpu_draw(FloddGpu *g, uint64_t app, int32_t width, int32_t height, const int32_t *part) {
     if (!use(g)) return false;
+    if (g->coarse) part = NULL;
     const int32_t all[4] = {0, 0, width, height};
     int32_t now[4], area[4];
     memcpy(now, part && g->ring_width <= 0 ? part : all, sizeof now);

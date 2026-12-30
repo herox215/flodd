@@ -1,0 +1,64 @@
+/// Files and texts from outside may be damaged: each ends in an answer and never in a trap. `blood test` tries eight cases of each;
+/// `blood test -k damaged --seeds 0:1500 --release` tries many more.
+namespace flodd
+
+/// `good` with a few bytes changed, moved, added or cut off.
+priv fn spoiled(good: [u8], mut t: std.Tape) -> Vec<u8> {
+    let b = good.to_vec()
+    for _ in 0..1 + t.pick(6) {
+        if b.is_empty() { return b }
+        let i = t.pick(b.len())
+        match t.pick(5) {
+            0 => b[i] = t.pick(256).to_u8()
+            1 => b.truncate(i)
+            2 => b[i] = 255
+            3 => { let j = t.pick(b.len()); let x = b[i]; b[i] = b[j]; b[j] = x }
+            _ => { let _ = try b.insert(i, t.pick(256).to_u8()) }
+        }
+    }
+    b
+}
+
+test "a damaged animation draws something or nothing" (seed: u64, mut t: std.Tape) {
+    let b = spoiled(std.bytes.of_str(LOTTIE_FILE), mut t)
+    let n = if read_lottie(std.text.from_utf8_lossy(b)) is .Some(l) { lottie_pixels(l, 3.0, 8, 8).len() } else { 64 }
+    assert n == 64
+    let _ = seed
+}
+
+test "damaged fonts are refused or draw something" (seed: u64, mut t: std.Tape) {
+    provide { std.sys.Host } {
+        let b = spoiled(std.sys.Fs.read("assets/WorkSans.fonts")?, mut t)
+        if (try Fonts.unpack(b)).ok() is .Some(f) {
+            let a = App.new<Demo, Say>(Demo { text: "Hello Wörld (1.5)" }, move f, 80.0, 60.0)
+            let _ = a.frame(0.0, wrapped, demo_on)
+            let c = raster.Canvas.new(80.0, 60.0, 1.0)
+            let px: Vec<u32> = Vec.filled<u32>(4800, 0)
+            let _ = c.draw(a.list, a.fonts, mut px)
+        }
+    }
+    let _ = seed
+}
+
+test "a damaged picture is refused or read" (seed: u64, mut t: std.Tape) {
+    provide { std.sys.Host } {
+        let f = std.sys.Fs.read(if t.bool() { "assets/drop.png" } else { "assets/valley.jpg" })?
+        let small = spoiled(f[0..std.num.min(f.len(), 20000)], mut t)
+        let _ = (try decode_picture(small, 2)).ok()
+        let _ = (try Picture.read(small.clone())).ok()
+    }
+    let _ = seed
+}
+
+priv fn marked(s: Demo, mut ui: Ui<Say>) { ui.column(Style { w: .Fill }) { mut ui => ui.markdown(s.text, Theme.light()) { l => Say.Typed(l.clone()) } } }
+
+test "a text of damaged Markdown is drawn" (seed: u64, mut t: std.Tape) {
+    provide { std.sys.Host } {
+        let bits: [str; 24] = ["#", " ", "\n", "*", "**", "`", "```", "[", "](", ")", "- ", "1. ", "> ", "|", "---", "a", "word ", "ü", "\n\n", "    ", "_", "~~", "http://a.b", "\\"]
+        let text = ""
+        for _ in 0..t.pick(40) { text.push(bits[t.pick(24)]) }
+        let a = App.new<Demo, Say>(Demo { text }, test_fonts()?, 80.0, 60.0)
+        let _ = a.frame(0.0, marked, demo_on)
+    }
+    let _ = seed
+}

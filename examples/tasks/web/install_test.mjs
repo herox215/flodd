@@ -85,8 +85,8 @@ const tests = {
     await ready(first)
     await first.close()
     net.gone = true
-    const page = await open("?from=home#bilder")
-    assert.equal(await page.title(), "Bilder")
+    const page = await open("?from=home#pictures")
+    assert.equal(await page.title(), "Pictures")
     assert.equal(await page.evaluate(async name => (await fetch(name)).status, "drop.v1.png"), 200)
     await end()
   },

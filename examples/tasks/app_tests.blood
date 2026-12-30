@@ -30,7 +30,7 @@ test "tasks survive a restart" {
         first.send(.Start, on)
         play(mut first, mut disk)
         assert first.state.tasks.len() == 3 && disk.len() == 0
-        first.send(.Draft("Käse \"holen\""), on)
+        first.send(.Draft("Crème \"fraîche\""), on)
         first.send(.Add, on)
         first.send(.Toggle(4), on)
         first.send(.Remove(1), on)
@@ -39,7 +39,7 @@ test "tasks survive a restart" {
         second.send(.Start, on)
         play(mut second, mut disk)
         assert second.state.tasks.len() == 3 && second.state.next_id == 5
-        assert second.state.tasks[2].title == "Käse \"holen\"" && second.state.tasks[2].done
+        assert second.state.tasks[2].title == "Crème \"fraîche\"" && second.state.tasks[2].done
     }
 }
 
@@ -55,7 +55,7 @@ test "a request without a connection is tried again until it is stopped" {
         assert again.job == .Fetch
         app.send(.Net(.Stop), on)
         assert !app.answer(again.id, .Ok(flodd.Reply { }), on)
-        assert app.state.net.title == "Abgebrochen" && app.state.net.order == 0
+        assert app.state.net.title == "Cancelled" && app.state.net.order == 0
     }
 }
 
@@ -85,7 +85,7 @@ test "saved tasks that cannot be read are never overwritten" {
             if broken { got = .Ok(flodd.Reply { body: std.bytes.of_str("{\"tasks\":") }) }
             assert app.answer(o.id, move got, on)
             assert app.state.tasks.is_empty()
-            app.send(.Draft("Neu"), on)
+            app.send(.Draft("New"), on)
             app.send(.Add, on)
             assert app.state.tasks.len() == 1 && next(mut app) is .None
         }
@@ -115,11 +115,11 @@ test "a task added before the saved ones arrive is kept with them" {
         play(mut first, mut disk)
         let app = test_app()?
         app.send(.Start, on)
-        app.send(.Draft("Früh"), on)
+        app.send(.Draft("Early"), on)
         app.send(.Add, on)
         play(mut app, mut disk)
         assert app.state.tasks.len() == 4 && app.state.dark && app.state.tasks[1].done
-        assert app.state.tasks[3].title == "Früh" && app.state.tasks[3].id == 4 && app.state.next_id == 5
+        assert app.state.tasks[3].title == "Early" && app.state.tasks[3].id == 4 && app.state.next_id == 5
         // The merged list is on the device too.
         let again = test_app()?
         again.send(.Start, on)
@@ -133,12 +133,12 @@ test "an address opens its page and the app tells where it is" {
         let app = test_app()?
         app.send(.Start, on)
         play(mut app, mut Map.new())
-        app.state.go("bilder")
-        assert app.state.page is .Pictures && app.state.place().0 == "bilder"
-        app.state.go("aufgabe/2")
-        assert app.state.place() == ("aufgabe/2", "Layout: Constraints runter, Größen hoch")
-        for wrong in ["aufgabe/x", "aufgabe/", "nichts"] { app.state.go(wrong) }
-        assert app.state.place().0 == "aufgabe/2"
+        app.state.go("pictures")
+        assert app.state.page is .Pictures && app.state.place().0 == "pictures"
+        app.state.go("task/2")
+        assert app.state.place() == ("task/2", "Layout: constraints down, sizes up")
+        for wrong in ["task/x", "task/", "nothing"] { app.state.go(wrong) }
+        assert app.state.place().0 == "task/2"
         app.state.go("")
         assert app.state.routes.len() == 1 && app.state.place().0 == ""
     }

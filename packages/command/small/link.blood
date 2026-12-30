@@ -5,7 +5,7 @@
 ///     FLODD_CLANG    the clang to use, with llvm-link, llvm-dis and llvm-as beside it, as in the NDK of Android
 ///     FLODD_LINK     a file with more arguments for the link, one in each line, such as the C files of the host
 ///     FLODD_THREADS  not empty when the core is used by several threads at once
-///     FLODD_FAST     not empty for an app that computes much: LLVM may then make functions larger where that makes them faster
+///     FLODD_FAST     not empty for an app that computes much: LLVM may then make functions larger where that makes them faster, with 2 much larger
 ///     FLODD_SMALL    0 leaves the runtime as it is, to find out whether an error comes from here
 ///
 /// Blood hands over all of the app as LLVM bitcode. What a released app cannot use goes out of it here, before the linker optimises
@@ -38,6 +38,7 @@ priv const FLAGS: [str; 12] = [
 /// `@inline`, and instructions stand where the processor does several at once.
 priv const SLOW: [str; 6] = ["-enable-misched=0", "-enable-post-misched=0", "-disable-block-placement", "-disable-machine-licm", "-inline-threshold=-10", "-vectorize-slp=0"]
 priv const FAST: str = "-inline-threshold=100"
+priv const FASTER: str = "-inline-threshold=225"
 priv const LINKER: [str; 3] = ["--icf=all", "-O2", "--no-eh-frame-hdr"]
 /// Blood writes no tables to unwind the stack with, so those of the host's C code alone lead nowhere. A crash still names its function.
 priv const COMPILER: [str; 2] = ["-fno-asynchronous-unwind-tables", "-fno-unwind-tables"]
@@ -102,6 +103,10 @@ priv fn call_heap(d: Define, function: str, mut declared: Vec<str>) -> str fails
     body
 }
 
+/// What an app never gets to: chains of boxes and strings for C, which a core does not have; and the old heap's lists of free blocks, where a text looks
+/// first, but which nothing fills any more.
+priv const NEVER: [str; 5] = ["buf_free_sized_rare_sentinel", "cache_next", "str_pop_charge", "slab_cell", "slab_pop"]
+
 /// What to put in place of the body of a function, or nothing.
 priv fn new_body(d: Define, heap: Set<str>, mut declared: Vec<str>) -> Option<str> fails { command.Refused } {
     if is_trap(d.name) { return .Some(STOP) }
@@ -111,13 +116,11 @@ priv fn new_body(d: Define, heap: Set<str>, mut declared: Vec<str>) -> Option<st
     match short {
         // "Looked at the environment, and nothing is on".
         "rt_sanitize_flags" => .Some("  ret i64 2147483648\n")
-        // Chains of boxes and strings for C, which a core does not have.
-        "buf_free_sized_rare_sentinel" => .Some(STOP)
-        _ => .None
+        _ => if NEVER.to_vec().contains(short) { .Some(STOP) } else { .None }
     }
 }
 
-fn shrink(text: str, heap: Set<str>, one_thread: bool, fast: bool) -> str fails { command.Refused } {
+fn shrink(text: str, heap: Set<str>, one_thread: bool, fast: bool, faster: bool) -> str fails { command.Refused } {
     let out = std.text.with_capacity(text.len())
     let declared: Vec<str> = []
     let skipping = false
@@ -136,6 +139,7 @@ fn shrink(text: str, heap: Set<str>, one_thread: bool, fast: bool) -> str fails 
         if one_thread && (line.contains("thread_local") || line.contains("@llvm.threadlocal")) { new = plain_variables(new) }
         if line.starts_with("attributes ") { new = new.replace("\"frame-pointer\"=\"non-leaf\"", "\"frame-pointer\"=\"none\"").replace("\"probe-stack\"=\"inline-asm\" ", "") }
         if fast && line.starts_with("attributes ") { new = new.replace(" minsize ", " ") }
+        if faster && line.starts_with("attributes ") { new = new.replace(" optsize ", " ") }
         out.push(new)
         out.push("\n")
     }
@@ -144,11 +148,13 @@ fn shrink(text: str, heap: Set<str>, one_thread: bool, fast: bool) -> str fails 
     out
 }
 
-/// Whether a part of the runtime knows how the old heap keeps its blocks, so that nothing may reach it any more.
+/// Whether a part of the runtime knows how the old heap keeps its blocks, so that nothing may reach it any more. `buf_class` and
+/// `buf_alloc` only say which list a block of some size belongs to, and `buf_heap` counts.
 fn is_old_heap(name: str) -> bool {
     let short = runtime(name)
+    if NEVER.to_vec().contains(short) { return false }
     for start in ["slab", "cache", "block", "guard", "rt_guard", "prof", "rt_prof", "box", "ring", "rt_scrub"] { if short.starts_with(start) { return true } }
-    short.starts_with("buf_") && !["alloc", "free", "grow", "regrow", "copy"].to_vec().any { part => short.starts_with("buf_$part") }
+    short.starts_with("buf_") && !["alloc", "free", "grow", "regrow", "copy", "class", "heap_"].to_vec().any { part => short.starts_with("buf_$part") }
 }
 
 /// Answers the exit code. `here` is the folder platform/small.
@@ -167,6 +173,7 @@ fn link(here: str, args: Vec<str>) -> u8 needs { command.tools.System } fails { 
     if bitcode.len() < objects.len() - bitcode.len() { fail command.Refused { why: "platform/small: Blood gave machine code instead of bitcode. Is ld.lld beside BLOOD_CC?" } }
     let one_thread = command.tools.var("FLODD_THREADS").is_empty()
     let fast = !command.tools.var("FLODD_FAST").is_empty()
+    let faster = command.tools.var("FLODD_FAST") == "2"
     let bin = command.tools.folder_of(clang)
     in_folder({ folder =>
         let (whole, text, small) = ("$folder/whole.bc", "$folder/app.ll", "$folder/app.o")
@@ -183,7 +190,7 @@ fn link(here: str, args: Vec<str>) -> u8 needs { command.tools.System } fails { 
             let source = command.read_text(text)?
             let heap = heap_functions(command.read_text("$here/heap.c")?)
             if fingerprint(source, heap) == KNOWN {
-                let new = shrink(source, heap, one_thread, fast)?
+                let new = shrink(source, heap, one_thread, fast, faster)?
                 let left = reached(new).items_view().to_vec().filter { n => is_old_heap(n) }
                 left.sort()
                 if !left.is_empty() { fail command.Refused { why: "platform/small: the app still reaches the old heap through ${left[0]}. FLODD_SMALL=0 builds it with Blood's own." } }
@@ -198,7 +205,7 @@ fn link(here: str, args: Vec<str>) -> u8 needs { command.tools.System } fails { 
         words.append_cloned(["-o", out.clone()])
         // A program needs the start files, a library does not.
         let library = more.contains("-shared")
-        let flags: Vec<str> = if fast { [FAST.clone()] } else { [] }
+        let flags: Vec<str> = if faster { [FASTER.clone()] } else if fast { [FAST.clone()] } else { [] }
         for f in FLAGS { if !f.is_empty() && !(fast && SLOW.to_vec().contains(f)) { flags.push(f.clone()) } }
         for tuning in (if changed { [2u64, 1, 0].to_vec() } else { [0u64].to_vec() }) {
             let all: Vec<str> = words.clone()

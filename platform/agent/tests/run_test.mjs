@@ -17,7 +17,7 @@ async function inFolder(use, base = os.tmpdir()) {
 // Each works with an app of its own, so several can run at once.
 describe("flodd", { concurrency: Math.max(2, Math.floor(os.availableParallelism() / 2)) }, () => {
   it("steps change the screen, and a restart keeps what was saved", async () => {
-    has(await run("tasks", "tap #new-task", "type Milk", "key Enter", "tap #done-4", "restart", "expect 2 von 4"), 'checkbox "Erledigt: Milk" #done-4 on', "+ ")
+    has(await run("tasks", "tap #new-task", "type Milk", "key Enter", "tap #done-4", "restart", "expect 2 of 4"), 'checkbox "Done: Milk" #done-4 on', "+ ")
   })
 
   it("a database answers, and a restart keeps it", () =>
@@ -27,17 +27,17 @@ describe("flodd", { concurrency: Math.max(2, Math.floor(os.availableParallelism(
     fails("hello", ["tap Add one", "tap Nothing"], 'text "Count: 1"', 'step 2 `tap Nothing`: nothing on the screen is named "Nothing"'))
 
   it("find scrolls a long list", async () =>
-    assert.match(await run("tasks", "tap Zeilen", "find Zeile 300", "tap Zeile 300", "expect Zeile 300"), /choice "Zeile 300, \d+" on/))
+    assert.match(await run("tasks", "tap Rows", "find Row 300", "tap Row 300", "expect Row 300"), /choice "Row 300, \d+" on/))
 
   it("a role and the start of a name pick one of several", async () => {
-    await run("tasks", "tap #delete-1", "tap button Löschen", "expect 0 von 2")
-    await run("tasks", "tap Element-Baum in Blood", "expect Titel")
+    await run("tasks", "tap #delete-1", "tap button Delete", "expect 0 of 2")
+    await run("tasks", "tap Element tree in Blood", "expect Title")
   })
 
   it("time passes only when told", async () =>
-    assert.equal((await run("tasks", "tap Netz", "tap Abrufen", "see", "wait 3000")).split("> GET ").length, 3))
+    assert.equal((await run("tasks", "tap Network", "tap Fetch", "see", "wait 3000")).split("> GET ").length, 3))
 
-  it("a change of the page is a change of the state", async () => has(await run("tasks", "tap Netz"), "state page: .Tasks -> .Net"))
+  it("a change of the page is a change of the state", async () => has(await run("tasks", "tap Network"), "state page: .Tasks -> .Net"))
 
   it("the system can be dark, large and in another language", async () => {
     await run("native", "system dark text 1.5 de-AT", "restart", "see")
@@ -95,7 +95,7 @@ describe("flodd", { concurrency: Math.max(2, Math.floor(os.availableParallelism(
     assert(!fs.existsSync(folder), "examples/tasks/tests is in the way")
     try {
       fs.writeFileSync(body, "Hello from a file")
-      await run("tasks", "--reply", `http=${body}`, "--save", "net", "tap Netz", "tap Abrufen", "expect Hello from a file")
+      await run("tasks", "--reply", `http=${body}`, "--save", "net", "tap Network", "tap Fetch", "expect Hello from a file")
       assert(fs.readFileSync(path.join(folder, "net.steps"), "utf8").startsWith(`reply http=../${path.basename(place)}/body\n`))
       await check(["test", "tasks"])
     } finally { fs.rmSync(folder, { recursive: true, force: true }) }
@@ -120,8 +120,8 @@ describe("flodd", { concurrency: Math.max(2, Math.floor(os.availableParallelism(
   }, text => text.replace('ui.label("Dark mode")', 'ui.box(flodd.Style { h: .Px(5000.0) })\n        ui.label("Dark mode")')))
 
   it("what lies behind a dialog is not missing", async () => {
-    has(await run("tasks", "tap #delete-1", "tap Abbrechen"), "the rest lies behind it", 'not:  heading "Flodd"')
-    await fails("tasks", ["tap #delete-1", "tap Zeilen"], "lies behind what is open")
+    has(await run("tasks", "tap #delete-1", "tap Cancel"), "the rest lies behind it", 'not:  heading "Flodd"')
+    await fails("tasks", ["tap #delete-1", "tap Rows"], "lies behind what is open")
   })
 
   it("the app in AGENTS.md works as a project", () => inFolder(async place => {

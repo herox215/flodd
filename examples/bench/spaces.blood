@@ -1,0 +1,60 @@
+/// The spaces that tools/speed.sh watches.
+namespace bench
+
+/// `Solids` all move and are written anew for every picture, as things that fall and roll do. `Swarm` moves without that.
+@derive(Copy, Eq) enum Scene { Solids, Swarm, Stones }
+
+fn scene(which: Scene, mut ui: flodd.Ui<Msg>) {
+    ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui => show(which, mut ui) }
+}
+
+priv fn show(which: Scene, mut ui: flodd.Ui<Msg>) {
+    let t = ui.seconds(true)
+    ui.space(flodd.Camera { at: flodd.V3.of(0.0, 8.0, 30.0) }, flodd.Style { w: .Fill, h: .Fill, bg: flodd.Color.hex(0x101020) }) { mut g =>
+        match which {
+            .Solids => for i in 0..2000u64 {
+                let s = solid(i, t)
+                if i % 4 == 0 { g.ball(s) } else { g.block(s) }
+            }
+            .Swarm => g.swarm(1, t) { mut w =>
+                for i in 0..20000u64 { w.block(solid(i, 0.0), flodd.Drift { spin: flodd.V3.of(50.0, 35.0, 0.0), orbit: 9.0 }) }
+            }
+            .Stones => {
+                let ball: Vec<flodd.Throw> = if t == 0.0 { [] } else { [.Ball { solid: flodd.Solid { at: flodd.V3.of(-9.0, 4.0, 0.0), size: flodd.V3.all(2.0) }, speed: flodd.V3.of(30.0, 0.0, 0.0), density: 6.0 }] }
+                let _ = g.matter(1, ball) { mut m => for i in 0..2000u64 { m.block(stone(i)) } }
+            }
+        }
+    }
+}
+
+/// One of many in a tower of ten by ten.
+priv fn solid(i: u64, t: f32) -> flodd.Solid {
+    let k = i.to_f32()
+    flodd.Solid {
+        at: flodd.V3.of((i % 10).to_f32() - 4.5, (i / 100 % 20).to_f32() - 8.0 + flodd.quick_sin(t + k), (i / 10 % 10).to_f32() - 4.5)
+        size: flodd.V3.all(0.8), turn: flodd.V3.of(t * 40.0 + k, k * 7.0, 0.0), color: flodd.Color.hex((i * 0x305070 % 0x1000000).to_u32())
+    }
+}
+
+/// Fetches what a graphics chip needs for the last frame, as a host does, and answers how many words that is.
+fn hand_over(mut host: flodd.embed.Host<State, Msg>, mut boxes: [u32], mut atlas: [u8], mut spare: Vec<u32>) -> u64 {
+    let info: [u32; 3] = [0; 3]
+    assert host.boxes(mut boxes, mut atlas, 1024, false, mut info) == 0
+    let steps: [u32; 256] = [0; 256]
+    let n = host.steps(mut steps).to_u64()
+    assert n <= steps.len()
+    let sum = n
+    for at in 0..n / flodd.gpu.STEP_WORDS {
+        let s = at * flodd.gpu.STEP_WORDS
+        if steps[s] != flodd.gpu.LOAD { continue }
+        let (w, h) = (steps[s + 2] & 0x7fffffff, steps[s + 3])
+        let size = w.to_u64() * std.num.max(h, 1).to_u64()
+        if spare.len() < size { spare = Vec.filled(size, 0) }
+        assert host.load(steps[s + 1], mut spare[0..size])
+        sum += size
+    }
+    sum
+}
+
+/// One of a tower whose layers have six by six.
+priv fn stone(i: u64) -> flodd.Solid { flodd.Solid { at: flodd.V3.of((i % 6).to_f32() - 2.5, (i / 36).to_f32() * 0.8 + 0.4, (i / 6 % 6).to_f32() - 2.5), size: flodd.V3.of(0.96, 0.8, 0.96) } }

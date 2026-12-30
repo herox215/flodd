@@ -301,6 +301,7 @@ priv fn paragraph(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
     let row = row_height(t.nodes[i], face)
     let rows = lines.len().to_f32()
     t.nodes[i].content = rows * row
+    t.nodes[i].wide = widest
     let h = if kind is .Area { clampf(rows, t.nodes[i].least.to_f32(), t.nodes[i].most.to_f32()) * row } else { rows * row }
     t.nodes[i].lines = move lines
     // Links lie where the lines put them, so they are built once more.

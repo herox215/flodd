@@ -44,7 +44,13 @@ const DROP = 0, LOAD = 1, BIND = 2, LAYERS = 4, BEHIND = 5, INTO = 6, CUT = 7, S
 // Hands the shaders to the graphics driver, which compiles them beside the page. Answers null without a graphics chip: then
 // the browser has no WebGL 2, or plays one on the processor, which takes several times as long as the pixels of the core.
 function openGpu(canvas, { vert, frag }, core, redraw) {
-  const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false })
+  // A space can go right into a canvas with samples and a depth. Glass copies the canvas, which takes longer with samples. A space with a mirror, a glow
+  // or sprays has a texture of its own, and then the samples of the canvas would cost four times the pixels for nothing.
+  let fine = !!DEVICE.space && !DEVICE.behind
+//#ifdef MIRRORS BLOOM SPRAYS
+  fine = false
+//#endif
+  const gl = canvas.getContext("webgl2", { alpha: false, antialias: fine, depth: fine })
   if (!gl) return null
   gl.into = canvas // what is drawn into, for the parts that need its size
   const real = gl.getExtension("WEBGL_debug_renderer_info")
@@ -279,7 +285,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
     const [lt, rb, , , ink, , round, kind] = new Uint32Array(e.memory.buffer, boxes + first * BOX, 8)
     const page = first < shown && !lt && rb === (canvas.width | canvas.height << 16) >>> 0 && ink >>> 24 === 255 && !round && !kind
     gl.clearColor(...[0, 8, 16].map(by => page ? (ink >> by & 255) / 255 : 1), 1)
-    gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     return first + page
   }
 
@@ -295,7 +301,8 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, from, side, to - from, gl.RED, gl.UNSIGNED_BYTE, rows)
     }
     const todo = fetchSteps()
-    gpu.space?.(todo, pictures)
+    const boxAt = i => new Uint32Array(e.memory.buffer, boxes + i * BOX, 8)
+    gpu.space?.(todo, pictures, loadPicture, boxAt)
     gpu.effect?.(todo, pictures)
     gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(e.memory.buffer, boxes, count * BOX), gl.STREAM_DRAW)
     gl.activeTexture(gl.TEXTURE1)
@@ -309,6 +316,9 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
         drawBoxes(drawn, a)
         gl.bindTexture(gl.TEXTURE_2D, pictures[slot])
         drawn = a
+//#ifdef SPACE
+        if (a < count && gpu.space.lay(slot, boxAt(a), boxAt(0)[4], gpu.program, () => drawBoxes(a, a + 1))) drawn++
+//#endif
       }
       if (op === BEHIND) {
         // The layers after it need all that is under them.
@@ -347,9 +357,11 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
     },
     frame(now) {
       const bits = e.fl_frame(app, now, 0, 0, 0, 0)
-      if (!lost && !(bits & AGAIN) && (stale || bits & CHANGED || gpu.effect?.late.size)) {
+      const coarse = !lost && gpu.space?.moves(bits & ANIMATING)
+      if (!lost && !(bits & AGAIN) && (stale || coarse || bits & CHANGED || gpu.effect?.late.size)) {
         stale = false
         draw()
+        gpu.space?.over()
       }
       return bits
     },

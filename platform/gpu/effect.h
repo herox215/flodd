@@ -106,6 +106,7 @@ static bool do_effects(FloddGl *gl, uint64_t app) {
     bool ok = true, any = false;
     for (uint32_t i = 0; ok && i < gl->batch.step_count; i++) {
         const FloddStep *step = &gl->batch.steps[i];
+        if (step->op == FLODD_DONE) continue;
         if (step->op >= FLODD_BIND) break;
         if (!is_effect(step)) {
             if (s && step->texture < s->room) s->sizes[step->texture][0] = 0;

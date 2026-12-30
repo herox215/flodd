@@ -1,0 +1,183 @@
+/// Shadows that the solids of a space cast on each other. The light looks at the space first and notes how far it gets everywhere, in a square picture
+/// of depths. Whatever lies further than that is in the shade. A chip draws that picture with the same solids, see `platform/gpu/space.h`.
+namespace flodd
+
+/// Lets the solids of this space cast shadows on each other. `dark` is how much of the sun they take away, 0 for nothing and 1 for all, which leaves
+/// the light of `Camera.sky`. What one can see through casts none. The picture of the light is as sharp as the solids that are seen
+/// lie close together, so a floor for a small scene should be small as well.
+pub fn Space.shadows<Msg>(mut g: Space<Msg>, dark: f32) { needs_shade(mut g.dark, dark) }
+
+/// Its name tells the build that the app has shadows.
+@inline(never)
+priv fn needs_shade(mut to: f32, dark: f32) { device_shade(mut to, clampf(dark, 0.0, 1.0)) }
+/// Its name tells the build that the host needs code for this.
+@inline(never)
+priv fn device_shade(mut to: f32, dark: f32) { to = dark }
+
+/// What the light sees: `way` leads from the eye to it, with x and y across and z towards the light, and all solids lie between `low` and `top`
+/// there. Before the eye they reach from `near` to `far`.
+@derive(Copy, Eq)
+struct Cast { way: Pose3 = STRAIGHT, low: V3 = V3 { }, top: V3 = V3 { }, near: f32 = 0.0, far: f32 = 0.0 }
+
+/// How to look up a place before the eye: `to` leads to the picture of the light with 0 to 1 in all three directions and 0 nearest to the light. It
+/// has `side` pixels each way, none for no shadows. A place is looked up `step` off its surface and `slack` nearer to the light, so that nothing
+/// throws a shadow on itself.
+@derive(Copy, Eq)
+struct LightMap { side: u32 = 0, to: Pose3 = STRAIGHT, dark: f32 = 0.0, step: f32 = 0.0, slack: f32 = 0.0 }
+
+/// A box that grows with what it has to hold.
+@derive(Copy)
+struct Bounds { low: V3 = V3 { x: 1.0e9, y: 1.0e9, z: 1.0e9 }, top: V3 = V3 { x: -1.0e9, y: -1.0e9, z: -1.0e9 } }
+
+/// Takes in the box from `low` to `top`, as it lies in `f`.
+fn Bounds.hold(mut b: Bounds, f: Pose3, low: V3, top: V3) {
+    let half = V3 { }.plus(top, 0.5).plus(low, -0.5)
+    let at = f.point(V3 { }.plus(top, 0.5).plus(low, 0.5))
+    let reach = V3 { x: std.f32.abs(f.a.x) * half.x + std.f32.abs(f.b.x) * half.y + std.f32.abs(f.c.x) * half.z
+        y: std.f32.abs(f.a.y) * half.x + std.f32.abs(f.b.y) * half.y + std.f32.abs(f.c.y) * half.z
+        z: std.f32.abs(f.a.z) * half.x + std.f32.abs(f.b.z) * half.y + std.f32.abs(f.c.z) * half.z }
+    b.take(at.plus(reach, -1.0))
+    b.take(at.plus(reach))
+}
+
+fn Bounds.take(mut b: Bounds, p: V3) {
+    b.low = V3 { x: std.f32.min(b.low.x, p.x), y: std.f32.min(b.low.y, p.y), z: std.f32.min(b.low.z, p.z) }
+    b.top = V3 { x: std.f32.max(b.top.x, p.x), y: std.f32.max(b.top.y, p.y), z: std.f32.max(b.top.z, p.z) }
+}
+
+fn Pose3.after(f: Pose3, g: Pose3) -> Pose3 { Pose3 { a: f.way(g.a), b: f.way(g.b), c: f.way(g.c), at: f.point(g.at) } }
+
+/// From the eye to the light. Its middle is that of the space and its directions are too, so shadows stay calm while the eye moves.
+priv fn Eye.to_light(e: Eye) -> Pose3 {
+    let h = e.home
+    let sun = V3 { x: h.a.dot(e.sun), y: h.b.dot(e.sun), z: h.c.dot(e.sun) }
+    let right = (if std.f32.abs(sun.y) > 0.9 { V3 { x: 1.0 } } else { V3 { y: 1.0 } }).cross(sun).unit()
+    let (x, y, z) = (h.way(right), h.way(sun.cross(right)), e.sun)
+    let turned = Pose3 { a: V3 { x: x.x, y: y.x, z: z.x }, b: V3 { x: x.y, y: y.y, z: z.y }, c: V3 { x: x.z, y: y.z, z: z.z }, at: V3 { } }
+    Pose3 { at: turned.way(V3 { }.plus(h.at, -1.0)), ..turned }
+}
+
+/// Measures all solids. No side of a mesh is longer than 1.
+@inline(never)
+fn SpaceView.light_sees(s: SpaceView) -> Cast {
+    let way = s.eye.to_light()
+    let (seen, deep) = (Bounds { }, Bounds { })
+    let half = V3.all(0.5)
+    for one in s.shapes {
+        let one = one.placed(s.eye.home)
+        let (low, top) = if one.figure() > 0 { let f = s.figures[one.figure() - 1]; (f.low, f.top) } else { (V3.all(-0.5), half) }
+        seen.hold(way.after(one.frame), low, top)
+        deep.hold(one.frame, low, top)
+    }
+    for w in s.swarms {
+        let far = V3.all(w.reach)
+        seen.hold(way.after(w.frame), V3 { }.plus(far, -1.0), far)
+        deep.hold(w.frame, V3 { }.plus(far, -1.0), far)
+    }
+    Cast { way, low: seen.low, top: seen.top, near: std.f32.max(-deep.top.z, s.eye.near), far: std.f32.max(-deep.low.z, s.eye.near) }
+}
+
+/// Where the picture of the light lies for a box of `w` by `h` pixels: around all that both the light and the eye can see.
+fn SpaceView.shade(s: SpaceView, w: u32, h: u32) -> LightMap {
+    let c = s.cast
+    if s.eye.dark <= 0.0 || c.far <= c.near { return LightMap { } }
+    let view = Bounds { }
+    for d in [c.near, c.far] {
+        let up = d / s.eye.focus
+        let side = up * w.to_f32() / h.to_f32()
+        for x in [-side, side] { for y in [-up, up] { view.take(c.way.point(V3 { x, y, z: -d })) } }
+    }
+    let (x0, x1) = (std.f32.max(c.low.x, view.low.x), std.f32.min(c.top.x, view.top.x))
+    let (y0, y1) = (std.f32.max(c.low.y, view.low.y), std.f32.min(c.top.y, view.top.y))
+    if x1 <= x0 || y1 <= y0 { return LightMap { } }
+    let side: u32 = 512
+    while side < 2048 && side < std.num.max(w, h) { side *= 2 }
+    // Its size goes in steps and its middle from pixel to pixel, or the edges of shadows would crawl while something moves.
+    let least = std.f32.max(x1 - x0, y1 - y0) * (1.0 + 10.0 / side.to_f32())
+    let wide: f32 = 1.0 / 1024.0
+    while wide < least { wide *= 1.1892071 }
+    let pixel = wide / side.to_f32()
+    let (mx, my) = (std.f32.round((x0 + x1) * 0.5 / pixel) * pixel, std.f32.round((y0 + y1) * 0.5 / pixel) * pixel)
+    let deep = std.f32.max(c.top.z - c.low.z, pixel)
+    let (k, d, f) = (1.0 / wide, 1.0 / deep, c.way)
+    let to = Pose3 { a: V3 { x: f.a.x * k, y: f.a.y * k, z: -f.a.z * d }, b: V3 { x: f.b.x * k, y: f.b.y * k, z: -f.b.z * d }, c: V3 { x: f.c.x * k, y: f.c.y * k, z: -f.c.z * d }
+        at: V3 { x: (f.at.x - mx) * k + 0.5, y: (f.at.y - my) * k + 0.5, z: (c.top.z - f.at.z) * d } }
+    LightMap { side, to, dark: s.eye.dark, step: pixel * 3.0, slack: pixel * d + 0.0001 }
+}
+
+/// The picture of the light, on the CPU.
+struct Depths { shade: LightMap = LightMap { }, px: Vec<f32> = [] }
+
+/// Draws all solids that cast a shadow.
+@inline(never)
+fn SpaceView.depths(s: SpaceView, w: u32, h: u32) -> Depths {
+    let shade = s.shade(w, h)
+    let out = Depths { shade, px: Vec.filled(shade.side.to_u64() * shade.side.to_u64(), 1.0) }
+    if shade.side == 0 { return out }
+    for one in s.shapes {
+        if one.color >> 24 != 255 { continue }
+        let spots: Vec<V3> = []
+        // The light sees the far half of a ball, or its few faces would lie before those that the eye sees and darken them.
+        let seen = s.meshes[one.mesh()].seen
+        let to = one.frame.facing(seen, V3 { }.plus(s.eye.sun, if seen == CAP { -1.0 } else { 1.0 }), true)
+        for i in 0..s.meshes[one.mesh()].corners.len() {
+            let p = shade.to.point(s.corner(one, to, i))
+            spots.push(V3 { x: p.x * shade.side.to_f32(), y: p.y * shade.side.to_f32(), z: p.z + shade.slack })
+        }
+        let faces = s.meshes[one.mesh()].faces
+        let i: u64 = 0
+        while i < faces.len() { out.face(spots[faces[i].to_u64()], spots[faces[i + 1].to_u64()], spots[faces[i + 2].to_u64()]); i += 3 }
+    }
+    out
+}
+
+/// Notes the depth of a face, whichever side it shows, in the pixels whose middle it covers.
+priv fn Depths.face(mut d: Depths, a: V3, b: V3, c: V3) {
+    let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    if area == 0.0 { return }
+    let r = 1.0 / area
+    let side = d.shade.side.to_f32()
+    let x0 = clampf(std.f32.ceil(std.f32.min(a.x, std.f32.min(b.x, c.x)) - 0.5), 0.0, side).to_u64()
+    let x1 = clampf(std.f32.floor(std.f32.max(a.x, std.f32.max(b.x, c.x)) + 0.5), 0.0, side).to_u64()
+    let y0 = clampf(std.f32.ceil(std.f32.min(a.y, std.f32.min(b.y, c.y)) - 0.5), 0.0, side).to_u64()
+    let y1 = clampf(std.f32.floor(std.f32.max(a.y, std.f32.max(b.y, c.y)) + 0.5), 0.0, side).to_u64()
+    for y in y0..y1 {
+        let fy = y.to_f32() + 0.5 - a.y
+        let row = y * d.shade.side.to_u64()
+        for x in x0..x1 {
+            let fx = x.to_f32() + 0.5 - a.x
+            let kb = (fx * (c.y - a.y) - fy * (c.x - a.x)) * r
+            let kc = (fy * (b.x - a.x) - fx * (b.y - a.y)) * r
+            if kb < 0.0 || kc < 0.0 || kb + kc > 1.0 { continue }
+            let z = a.z + (b.z - a.z) * kb + (c.z - a.z) * kc
+            if z < d.px[row + x] { d.px[row + x] = z }
+        }
+    }
+}
+
+/// How much of the sun reaches a place with the normal `n`, which the sun meets at an angle with the cosine `facing`. The same formula as in
+/// `platform/gpu/space.frag`: four looks, each between four pixels.
+fn Depths.open(d: Depths, p: V3, n: V3, facing: f32) -> f32 {
+    let s = d.shade
+    if s.side == 0 || facing <= 0.0 { return 1.0 }
+    let at = s.to.point(p.plus(n, s.step * std.f32.max(1.0 - facing * facing, 0.0).sqrt()))
+    let (x, y, z) = (at.x * s.side.to_f32(), at.y * s.side.to_f32(), std.f32.min(at.z, 1.0))
+    let lit = d.look(x - 1.0, y - 1.0, z) + d.look(x + 1.0, y - 1.0, z) + d.look(x - 1.0, y + 1.0, z) + d.look(x + 1.0, y + 1.0, z)
+    1.0 - s.dark * (1.0 - lit * 0.25)
+}
+
+/// The share of light around a place in pixels.
+priv fn Depths.look(d: Depths, x: f32, y: f32, z: f32) -> f32 {
+    let (x, y) = (x - 0.5, y - 0.5)
+    let (left, up) = (std.f32.floor(x), std.f32.floor(y))
+    let (fx, fy) = (x - left, y - up)
+    let above = d.lit(left, up, z) * (1.0 - fx) + d.lit(left + 1.0, up, z) * fx
+    let below = d.lit(left, up + 1.0, z) * (1.0 - fx) + d.lit(left + 1.0, up + 1.0, z) * fx
+    above * (1.0 - fy) + below * fy
+}
+
+priv fn Depths.lit(d: Depths, x: f32, y: f32, z: f32) -> f32 {
+    let last = (d.shade.side - 1).to_f32()
+    let at = clampf(y, 0.0, last).to_u64() * d.shade.side.to_u64() + clampf(x, 0.0, last).to_u64()
+    if z <= d.px[at] { 1.0 } else { 0.0 }
+}

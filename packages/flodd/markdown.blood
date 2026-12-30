@@ -137,7 +137,7 @@ fn marks_of(text: str) -> Vec<Passage> {
             continue
         }
         if rest.is_empty() { open = false; continue }
-        if mark_line(rest, (at / 2).to_u32(), mut out) { open = !(out[out.len() - 1].kind is .Heading | .Row | .Head | .Rule); continue }
+        if mark_line(rest, (at / 2).to_u32(), mut out) { open = !out.is_empty() && !(out[out.len() - 1].kind is .Heading | .Row | .Head | .Rule); continue }
         if open {
             let i = out.len() - 1
             if out[i].cells[0].ends_with("\\") { out[i].cells[0] = out[i].cells[0][0..out[i].cells[0].len() - 1].clone() }

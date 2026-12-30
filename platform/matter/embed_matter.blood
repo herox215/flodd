@@ -1,0 +1,34 @@
+/// Steps of falling solids on a thread of the host, which only apps with `Space.matter` get. See `platform/matter/crew.h` and `packages/flodd/embed_matter.blood`.
+namespace APP
+
+/// Does a number of jobs on several cores, see `platform/matter/crew.h`.
+shareable extern service Crew { fn all(count: u64, job: |u64, std.ffi.Ctx| -> (), data: std.ffi.Ctx) = "fl_matter_crew" }
+
+/// Takes a world out of the app whose next step is due. Answers a handle for the other two, or 0.
+@export("fl_matter_lend")
+pub fn fl_matter_lend(raw: u64, number: u64) -> u64 {
+    let got = std.hot.try_with_box_mut<Handle, Option<flodd.matter.World>>(raw) { h => h.host.lend_matter(number) } ?? .None
+    let .Some(w) = move got else { return 0 }
+    match move std.hot.try_box_new_shared(move w) { .Ok(job) => job, .Err(_) => 0 }
+}
+
+/// Does the step. Any thread may call it.
+@export("fl_matter_step")
+pub fn fl_matter_step(job: u64) {
+    provide { Crew } {
+        let _ = std.hot.try_with_box_mut<flodd.matter.World, ()>(job) { w => w.step(|mut w, count| Crew.all(count, |i, _| w.job(i), std.ffi.Ctx.null())) }
+    }
+}
+
+/// Brings the world back into the app.
+@export("fl_matter_return")
+pub fn fl_matter_return(raw: u64, number: u64, job: u64) {
+    if move std.hot.try_box_into_inner<flodd.matter.World>(job) is .Some(w) {
+        let back = [move w]
+        let _ = std.hot.try_with_box_mut<Handle, ()>(raw) { h => h.host.return_matter(number, std.mem.take(mut back[0])) }
+    }
+}
+
+/// Frees what is left of all worlds. An app calls it before `fl_close`.
+@export("fl_matter_end")
+pub fn fl_matter_end(raw: u64) { let _ = std.hot.try_with_box_mut<Handle, ()>(raw) { h => h.host.end_matter() } }

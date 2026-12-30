@@ -1,0 +1,366 @@
+/// The movements of a .glb file for `flodd model`: what in it moves and holds the corners, and where that is at which time. `Digits.rig` of packages/flodd
+/// reads what comes out. Keys that lie on the way between their neighbours are left out, which is most of them in many files.
+namespace command
+
+@derive(std.Json) struct Motion { name: str = "", channels: Vec<Channel>, samplers: Vec<Sampler> }
+@derive(std.Json) struct Channel { sampler: u64, target: Target }
+@derive(std.Json) struct Target { node: Option<u64>, path: str }
+@derive(std.Json) struct Sampler { input: u64, output: u64, interpolation: str = "LINEAR" }
+
+/// Up to four bones that hold a corner, a byte for each, and how much, which is 255 together.
+@derive(Copy) struct Grip { bones: u32 = 0, shares: u32 = 0 }
+
+/// The bones of a figure. Each hangs on a node of the file, or on none if nothing moves it, and `back` leads from the corners to there.
+@derive(Copy) priv struct Bone { node: Option<u64>, back: Frame }
+
+/// What moves a node: 0 its place, 1 its turn, 2 its size. Four numbers for each time, of which only a turn has the last one.
+priv struct Track { node: u64, kind: u64, times: Vec<f32>, values: Vec<[f32; 4]> }
+
+@derive(Copy) priv struct Joint { above: Option<u64>, at: Dot, turn: [f32; 4], size: Dot, scale: f32 }
+
+struct Rig { priv bones: Vec<Bone> = [], priv skins: Vec<(u64, u64, Frame)> = [], priv order: Vec<u64>, priv joints: Vec<Joint>, priv clips: Vec<(str, f32, Vec<Track>)> = [] }
+
+/// All that moves.
+fn Gltf.rig(g: Gltf, bin: Vec<u8>, frames: Vec<Frame>, seen: Vec<u64>, mut out: Shape3) -> Rig fails { Refused } {
+    let rig = Rig { order: seen.clone(), joints: [] }
+    for i in 0..g.nodes.len() {
+        let (at, turn, size) = g.nodes[i].parts()
+        rig.joints.push(Joint { above: .None, at, turn, size, scale: 1.0 })
+    }
+    for i in seen { for child in g.nodes[i].children {
+        rig.joints[child].above = .Some(i)
+        rig.joints[child].scale = std.f32.pow(std.f32.max(frames[i].volume().abs(), 1e-30), 1.0 / 3.0)
+    } }
+    for m in g.animations {
+        let tracks: Vec<Track> = []
+        let (first, last) = (1e30f32, 0.0f32)
+        for c in m.channels {
+            if c.target.path == "weights" { out.leave("changes of its shape, such as those of a face that speaks (morph targets)"); continue }
+            let .Some(node) = c.target.node else { continue }
+            if c.sampler >= m.samplers.len() || !seen.contains(node) { continue }
+            let kind: u64 = match c.target.path { "translation" => 0, "rotation" => 1, "scale" => 2, _ => continue }
+            let track = g.track(bin, m.samplers[c.sampler], node, kind)?
+            if track.times.is_empty() { continue }
+            first = std.f32.min(first, track.times[0])
+            last = std.f32.max(last, track.times[track.times.len() - 1])
+            tracks.push(move track)
+        }
+        if tracks.is_empty() { continue }
+        for t in mut tracks { for v in mut t.times { v -= first } }
+        let name = clip_name(m.name)
+        if name == "" { name = "MOVE" }
+        let n: u64 = 2
+        let whole = name.clone()
+        while rig.clips.any({ c => c.0 == whole }) { whole = "${name}_$n"; n += 1 }
+        rig.clips.push((whole, last - first, move tracks))
+    }
+    rig
+}
+
+fn Rig.has_clips(r: Rig) -> bool { !r.clips.is_empty() }
+
+/// `Walk cycle.001` as `WALK_CYCLE_001`.
+priv fn clip_name(name: str) -> str {
+    let out = ""
+    for c in name.upper().chars() {
+        if c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' { out.push_char(c) } else if out != "" && !out.ends_with("_") { out.push("_") }
+    }
+    if out.ends_with("_") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+/// So many keys a second stand for a curve.
+priv const CURVE_KEYS: f32 = 30.0
+
+priv fn Gltf.track(g: Gltf, bin: Vec<u8>, s: Sampler, node: u64, kind: u64) -> Track fails { Refused } {
+    let each: u64 = if kind == 1 { 4 } else { 3 }
+    let times = g.numbers(bin, s.input, 1)?
+    let all = g.numbers(bin, s.output, each)?
+    let curved = s.interpolation == "CUBICSPLINE"
+    let wide: u64 = if curved { 3 } else { 1 }
+    if all.len() < times.len() * each * wide { fail broken("a movement") }
+    let out = Track { node, kind, times: [], values: [] }
+    for i in 0..times.len() {
+        let v = four(all, i * wide + (if curved { 1 } else { 0 }), each)
+        if i > 0 && s.interpolation == "STEP" { out.push(times[i], four(all, (i - 1) * wide + 0, each)) }
+        if i > 0 && curved {
+            let (a, long) = (four(all, (i - 1) * wide + 1, each), times[i] - times[i - 1])
+            let (from, to) = (four(all, (i - 1) * wide + 2, each), four(all, i * wide + 0, each))
+            let steps = std.f32.ceil(long * CURVE_KEYS).to_u64()
+            for n in 1..steps {
+                let t = n.to_f32() / steps.to_f32()
+                let (t2, t3) = (t * t, t * t * t)
+                let mid: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+                for k in 0..each { mid[k] = (2.0 * t3 - 3.0 * t2 + 1.0) * a[k] + (t3 - 2.0 * t2 + t) * long * from[k] + (3.0 * t2 - 2.0 * t3) * v[k] + (t3 - t2) * long * to[k] }
+                out.push(times[i - 1] + long * t, mid)
+            }
+        }
+        out.push(times[i], v)
+    }
+    out
+}
+
+/// The numbers of one place in a list, `each` of them.
+priv fn four(all: Vec<f32>, at: u64, each: u64) -> [f32; 4] {
+    let v: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    for k in 0..each { v[k] = all[at * each + k] }
+    v
+}
+
+/// Turns get the length 1 and lie on the same side as the one before, as both sides mean the same.
+priv fn Track.push(mut t: Track, time: f32, value: [f32; 4]) {
+    let v = value
+    if t.kind == 1 {
+        let long = std.f32.max((v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3]).sqrt(), 1e-9)
+        let same = if t.values.is_empty() { 1.0 } else { let b = t.values[t.values.len() - 1]; b[0] * v[0] + b[1] * v[1] + b[2] * v[2] + b[3] * v[3] }
+        for k in 0..4u64 { v[k] /= if same < 0.0 { -long } else { long } }
+    }
+    t.times.push(time)
+    t.values.push(v)
+}
+
+/// Only the keys that nothing between them is further than `slack` from the straight way.
+priv fn Track.thin(t: Track, slack: f32) -> Track {
+    let out = Track { node: t.node, kind: t.kind, times: [], values: [] }
+    let i: u64 = 0
+    while i < t.times.len() {
+        out.times.push(t.times[i])
+        out.values.push(t.values[i])
+        let next = i + 1
+        while next + 1 < t.times.len() && t.fits(i, next + 1, slack) { next += 1 }
+        i = next
+    }
+    // One that stands still.
+    if out.times.len() == 2 && far(out.values[0], out.values[1]) <= slack { out.times.truncate(1); out.values.truncate(1) }
+    out
+}
+
+priv fn Track.fits(t: Track, a: u64, b: u64, slack: f32) -> bool {
+    let long = t.times[b] - t.times[a]
+    if long <= 0.0 { return false }
+    for i in a + 1..b {
+        let k = (t.times[i] - t.times[a]) / long
+        let v: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        for n in 0..4u64 { v[n] = t.values[a][n] * (1.0 - k) + t.values[b][n] * k }
+        if t.kind == 1 { let l = std.f32.max((v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3]).sqrt(), 1e-9); for n in 0..4u64 { v[n] /= l } }
+        if far(v, t.values[i]) > slack { return false }
+    }
+    true
+}
+
+priv fn far(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let out: f32 = 0.0
+    for i in 0..4u64 { out = std.f32.max(out, (a[i] - b[i]).abs()) }
+    out
+}
+
+/// How much larger things are in it, negative for a mirrored one.
+fn Frame.volume(f: Frame) -> f32 { f.a.dot(f.b.cross(f.c)) }
+
+/// The way back. The frame must have a volume.
+fn Frame.back(f: Frame) -> Frame {
+    let k = 1.0 / f.volume()
+    let (x, y, z) = (f.b.cross(f.c), f.c.cross(f.a), f.a.cross(f.b))
+    let out = Frame { a: Dot { x: x.x * k, y: y.x * k, z: z.x * k }, b: Dot { x: x.y * k, y: y.y * k, z: z.y * k }, c: Dot { x: x.z * k, y: y.z * k, z: z.z * k }, at: Dot { x: 0.0, y: 0.0, z: 0.0 } }
+    Frame { at: out.way(Dot { x: -f.at.x, y: -f.at.y, z: -f.at.z }), ..out }
+}
+
+priv fn Frame.whole(f: Frame) -> bool { let v = f.volume().abs(); v > 1e-18 && v < 1e18 }
+
+/// The bones of a skin in the figure: the first one, and where the corners go.
+fn Gltf.hold_skin(g: Gltf, mut r: Rig, bin: Vec<u8>, skin: u64, frames: Vec<Frame>) -> (u64, Frame) fails { Refused } {
+    for s in r.skins { if s.0 == skin { return (s.1, s.2) } }
+    let rest = g.bones(bin, skin, frames)?
+    let s = g.skins[skin]
+    let back: Vec<f32> = if s.inverse_bind_matrices is .Some(at) { g.numbers(bin, at, 16)? } else { [] }
+    // They lie as at rest then, if the figure rests as it was made.
+    let base = if !rest.is_empty() && rest[0].whole() { rest[0] } else { STRAIGHT }
+    let first = r.bones.len()
+    for i in 0..s.joints.len() {
+        let own = if back.len() >= (i + 1) * 16 { of_matrix(back[i * 16..i * 16 + 16]) } else { STRAIGHT }
+        r.bones.push(Bone { node: .Some(s.joints[i]), back: own.with(base.back()) })
+    }
+    r.skins.push((skin, first, base))
+    (first, base)
+}
+
+/// The bone for all that hangs on a node, namely the nearest one above it that moves.
+fn Gltf.hold_node(g: Gltf, mut r: Rig, node: u64, frames: Vec<Frame>) -> (u64, Frame) {
+    let base = if frames[node].whole() { frames[node] } else { STRAIGHT }
+    let own = STRAIGHT
+    let at: Option<u64> = .Some(node)
+    while at is .Some(n) && !r.moves(n) {
+        own = g.nodes[n].frame().with(own)
+        at = r.joints[n].above
+    }
+    let back = own.with(base.back())
+    // Those that do not move at all share one.
+    for i in 0..r.bones.len() { if r.bones[i].node == at && r.bones[i].back.near(back) { return (i, base) } }
+    r.bones.push(Bone { node: at, back })
+    (r.bones.len() - 1, base)
+}
+
+priv fn Rig.moves(r: Rig, node: u64) -> bool { r.clips.any { c => c.2.any { t => t.node == node } } }
+
+priv fn Frame.near(f: Frame, g: Frame) -> bool {
+    let scale = 1e-4 * (f.a.x.abs() + f.a.y.abs() + f.a.z.abs() + f.at.x.abs() + f.at.y.abs() + f.at.z.abs())
+    for v in [f.a.minus(g.a), f.b.minus(g.b), f.c.minus(g.c), f.at.minus(g.at)] { if v.x.abs() + v.y.abs() + v.z.abs() > scale { return false } }
+    true
+}
+
+/// The bones of a corner in the order of their share. Rounded, these are still 255 together.
+fn grip_of(first: u64, joints: [f32], weights: [f32]) -> Grip {
+    let all: Vec<(u32, f32)> = []
+    let sum: f32 = 0.0
+    for k in 0..4u64 {
+        let w = weights[k]
+        if w <= 0.0 { continue }
+        sum += w
+        let bone = first.to_u32() + (joints[k] + 0.5).to_u32()
+        let known = false
+        for one in mut all { if one.0 == bone { one.1 += w; known = true } }
+        if !known { all.push((bone, w)) }
+    }
+    if all.is_empty() { return Grip { bones: first.to_u32() & 255, shares: 255 } }
+    all.sort_by_key { one => -one.1 }
+    let out = Grip { }
+    let left: u32 = 255
+    for i in 0..all.len() {
+        let share = if i + 1 == all.len() { left } else { std.num.min((all[i].1 / sum * 255.0 + 0.5).to_u32(), left) }
+        left -= share
+        if all[i].0 > 255 { return Grip { bones: 255, shares: 0 } }
+        out.bones |= all[i].0 << (i.to_u32() * 8)
+        out.shares |= share << (i.to_u32() * 8)
+    }
+    out
+}
+
+/// How many bones, and each with its share but for the last one, which has the rest.
+fn Grip.pack(g: Grip, mut to: str) {
+    let count: u32 = 0
+    while count < 4 && (g.shares >> (count * 8)) & 255 > 0 { count += 1 }
+    digits(mut to, count)
+    for k in 0..count {
+        digits(mut to, g.bones >> (k * 8) & 255)
+        if k + 1 < count { digits(mut to, g.shares >> (k * 8) & 255) }
+    }
+}
+
+priv fn place(mut to: str, d: Dot) { number(mut to, d.x); number(mut to, d.y); number(mut to, d.z) }
+
+/// The three smaller parts with eleven bits each, and which one is missing.
+priv fn turn(mut to: str, v: [f32; 4]) {
+    let most: u64 = 0
+    for i in 1..4u64 { if v[i].abs() > v[most].abs() { most = i } }
+    let out = most << 33
+    let by: u32 = 22
+    for i in 0..4u64 {
+        if i == most { continue }
+        let one = if v[most] < 0.0 { -v[i] } else { v[i] }
+        out |= std.num.min(((one + 0.70710678) * (2046.0 / 1.4142136) + 0.5).to_u64(), 2046) << by
+        by = by.saturating_sub(11)
+    }
+    for by in [24u32, 12, 0] { digits(mut to, (out >> by & 4095).to_u32()) }
+}
+
+/// Writes what moves the figure behind its meshes. The first joint puts all of it into the middle and makes it 1 long.
+fn Rig.pack(r: Rig, middle: Dot, longest: f32, mut out: Packed) fails { Refused } {
+    if r.bones.len() > 255 { fail Refused { why: "it has ${r.bones.len()} bones and moving parts, and 255 are the most" } }
+    // Only what leads to a bone counts.
+    let used: Vec<bool> = Vec.filled(r.joints.len(), false)
+    for b in r.bones {
+        let at = b.node
+        while at is .Some(n) && !used[n] { used[n] = true; at = r.joints[n].above }
+    }
+    let straight: [f32; 4] = [0.0, 0.0, 0.0, 1.0]
+    let places: Vec<u32> = Vec.filled(r.joints.len(), 0)
+    let joints = ""
+    let k = 1.0 / longest
+    digits(mut joints, 0)
+    place(mut joints, Dot { x: -middle.x * k, y: -middle.y * k, z: -middle.z * k })
+    turn(mut joints, straight)
+    place(mut joints, Dot { x: k, y: k, z: k })
+    let count: u32 = 1
+    for i in r.order {
+        if !used[i] { continue }
+        let j = r.joints[i]
+        places[i] = count
+        count += 1
+        digits(mut joints, if j.above is .Some(a) { places[a] + 1 } else { 1 })
+        place(mut joints, j.at)
+        turn(mut joints, j.turn)
+        place(mut joints, j.size)
+    }
+    if count > 4095 { fail Refused { why: "it has more than 4,095 moving parts" } }
+    digits(mut out.data, count)
+    out.data.push(joints)
+    digits(mut out.data, r.bones.len().to_u32())
+    let away = Frame { a: Dot { x: longest, y: 0.0, z: 0.0 }, b: Dot { x: 0.0, y: longest, z: 0.0 }, c: Dot { x: 0.0, y: 0.0, z: longest }, at: middle }
+    for b in r.bones {
+        digits(mut out.data, if b.node is .Some(n) { places[n] } else { 0 })
+        let f = b.back.with(away)
+        for d in [f.a, f.b, f.c, f.at] { place(mut out.data, d) }
+    }
+    digits(mut out.data, r.clips.len().to_u32())
+    for c in r.clips {
+        let tracks: Vec<Track> = []
+        for t in c.2 {
+            if !used[t.node] { continue }
+            let j = r.joints[t.node]
+            let slack: f32 = if t.kind == 0 { 0.0004 * longest / j.scale } else { 0.0008 }
+            let thin = t.thin(slack)
+            // What stays as it is at rest needs no word.
+            let rest = match t.kind { 0 => [j.at.x, j.at.y, j.at.z, 0.0], 1 => j.turn, _ => [j.size.x, j.size.y, j.size.z, 0.0] }
+            if thin.times.len() == 1 && far(rest, thin.values[0]) <= slack { continue }
+            if thin.times.len() > 4095 { fail Refused { why: "its movement ${c.0} is too long" } }
+            tracks.push(move thin)
+        }
+        out.clips.push((c.0.clone(), c.1))
+        number(mut out.data, c.1)
+        digits(mut out.data, tracks.len().to_u32())
+        for t in tracks { t.pack(places[t.node], c.1, mut out.data) }
+    }
+}
+
+priv fn Track.pack(t: Track, joint: u32, seconds: f32, mut out: str) {
+    digits(mut out, joint)
+    digits(mut out, t.kind.to_u32())
+    digits(mut out, t.times.len().to_u32())
+    let low: [f32; 3] = [1e30, 1e30, 1e30]
+    let wide: f32 = 0.0
+    if t.kind != 1 {
+        for v in t.values { for k in 0..3u64 { low[k] = std.f32.min(low[k], v[k]) } }
+        for v in t.values { for k in 0..3u64 { wide = std.f32.max(wide, v[k] - low[k]) } }
+        number(mut out, wide / 4095.0)
+        for v in low { number(mut out, v) }
+    }
+    for v in t.times { digits(mut out, if seconds > 0.0 { std.num.min((v / seconds * 4095.0 + 0.5).to_u32(), 4095) } else { 0 }) }
+    for v in t.values {
+        if t.kind == 1 { turn(mut out, v) } else { for k in 0..3u64 { digits(mut out, if wide > 0.0 { std.num.min(((v[k] - low[k]) / wide * 4095.0 + 0.5).to_u32(), 4095) } else { 0 }) } }
+    }
+}
+
+/// The place, the turn and the size of a node.
+priv fn Placed.parts(n: Placed) -> (Dot, [f32; 4], Dot) {
+    let f = n.frame()
+    if n.matrix.len() != 16 {
+        let q = n.rotation
+        let v: [f32; 4] = if q.len() == 4 { [q[0], q[1], q[2], q[3]] } else { [0.0, 0.0, 0.0, 1.0] }
+        let size = if n.scale.len() == 3 { Dot { x: n.scale[0], y: n.scale[1], z: n.scale[2] } } else { Dot { x: 1.0, y: 1.0, z: 1.0 } }
+        return (f.at, v, size)
+    }
+    let size = Dot { x: if f.volume() < 0.0 { -f.a.length() } else { f.a.length() }, y: f.b.length(), z: f.c.length() }
+    let none = Dot { x: 0.0, y: 0.0, z: 0.0 }
+    let (a, b, c) = (none.plus(f.a, 1.0 / size.x), none.plus(f.b, 1.0 / size.y), none.plus(f.c, 1.0 / size.z))
+    let q: [f32; 4] = [0.0, 0.0, 0.0, 1.0]
+    let sum = a.x + b.y + c.z
+    if sum > 0.0 { q = [b.z - c.y, c.x - a.z, a.y - b.x, 1.0 + sum] }
+        else if a.x >= b.y && a.x >= c.z { q = [1.0 + a.x - b.y - c.z, a.y + b.x, c.x + a.z, b.z - c.y] }
+        else if b.y >= c.z { q = [a.y + b.x, 1.0 + b.y - a.x - c.z, b.z + c.y, c.x - a.z] }
+        else { q = [c.x + a.z, b.z + c.y, 1.0 + c.z - a.x - b.y, a.y - b.x] }
+    let l = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt()
+    for k in 0..4u64 { q[k] /= l }
+    (f.at, q, size)
+}
+
+priv fn Dot.length(d: Dot) -> f32 { std.f32.max(d.dot(d).sqrt(), 1e-12) }

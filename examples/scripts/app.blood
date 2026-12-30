@@ -23,8 +23,8 @@ priv const SAID: [str; 13] = [
     "안녕하세요 세계, 한국어 문장입니다."
     "Γειά σου Κόσμε, Привет, мир!"
     "বাংলা, தமிழ், తెలుగు, ქართული, አማርኛ"
-    "Übergänge, naïve, Łódź und e\u{301} aus zwei Zeichen"
-    "Tiếng Việt: Xin chào Nguyễn! Ǎ und ⅔ gehören nicht zur App-Schrift."
+    "Übergänge, naïve, Łódź and e\u{301} of two characters"
+    "Tiếng Việt: Xin chào Nguyễn! Ǎ and ⅔ are not in the app's font."
     "In English with عربي inside, and עברית too."
 ]
 
@@ -48,18 +48,18 @@ pub fn view(s: State, mut ui: flodd.Ui<Msg>) {
     let safe = ui.insets
     ui.column(flodd.Style { w: .Fill, h: .Fill, bg: th.page, gap: 10.0, pad: flodd.Insets { l: 14.0 + safe.l, t: 14.0 + safe.t, r: 14.0 + safe.r, b: 14.0 + safe.b } }) { mut ui =>
         ui.row(flodd.Style { w: .Fill, cross: .Center, main: .Between }) { mut ui =>
-            ui.heading("Schriften 🌍", flodd.TextStyle { size: 24.0, bold: true, color: th.text })
-            ui.label("Dunkles Design")
+            ui.heading("Scripts 🌍", flodd.TextStyle { size: 24.0, bold: true, color: th.text })
+            ui.label("Dark mode")
             ui.switch(s.dark, th, .Dark)
         }
         ui.scroll(flodd.Style { w: .Fill, grow: 1.0, gap: 8.0 }) { mut ui =>
             for t in SAID { bubble(t, false, th, mut ui) }
             for t in s.sent { bubble(t, true, th, mut ui) }
         }
-        ui.text_area(s.note, "Notiz", th, 2, 4) { t => Msg.Note(t.clone()) }
+        ui.text_area(s.note, "Note", th, 2, 4) { t => Msg.Note(t.clone()) }
         ui.row(flodd.Style { w: .Fill, gap: 8.0, cross: .Center }) { mut ui =>
             ui.row(flodd.Style { grow: 1.0 }) { mut ui => ui.text_field(s.draft, "اكتب رسالة 😀", th) { t => Msg.Typed(t.clone()) } }
-            ui.button("Senden", th, .Send)
+            ui.button("Send", th, .Send)
         }
     }
 }

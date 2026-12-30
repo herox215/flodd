@@ -2,20 +2,20 @@
 # this list is high and may skip the row.
 appId: any
 ---
-- tapOn: "Zeilen"
-- assertVisible: "Zeile 1, 0"
-- assertNotVisible: "Zeile 60, .*"
+- tapOn: "Rows"
+- assertVisible: "Row 1, 0"
+- assertNotVisible: "Row 60, .*"
 - scrollUntilVisible:
-    element: "Zeile 60, .*"
+    element: "Row 60, .*"
     speed: 80
     timeout: 120000 # an emulator without KVM needs seconds for each swipe
-- tapOn: "Zeile 60, .*"
+- tapOn: "Row 60, .*"
 - scrollUntilVisible:
-    element: "Zeile 1, 0"
+    element: "Row 1, 0"
     direction: UP
     speed: 80
     timeout: 120000 # an emulator without KVM needs seconds for each swipe
 - swipe:
     start: 50%, 70%
     end: 50%, 40%
-- assertNotVisible: "Zeile 1, 0"
+- assertNotVisible: "Row 1, 0"

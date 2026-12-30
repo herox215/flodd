@@ -1,0 +1,191 @@
+/// An app that changes in random steps looks like one that starts with the same state. `blood test` tries eight cases;
+/// `blood test -k "random steps" --seeds 0:3000 --release` tries many more, and `--seeds N:1` plays number N again.
+namespace flodd
+
+/// A block with a random kind and look, and what is in it.
+priv struct Bit { key: u64, kind: u64, w: u64, h: u64, grow: u64, pad: u64, cross: u64, main: u64, color: u64, words: u64, kids: Vec<Bit> }
+/// The state of an app that shows random blocks.
+priv struct Chaos { top: Vec<Bit> = [] }
+
+priv const SAYINGS: [str; 6] = ["a", "one two", "a longer line of words that wraps", "", "x\ny", "Wort"]
+
+priv fn some_dim(n: u64) -> Dim { match n { 0 => .Hug, 1 => .Fill, 2 => .Px(33.0), 3 => .Least(20.0), _ => .Hug } }
+
+priv fn bit_style(p: Bit) -> Style {
+    Style {
+        w: some_dim(p.w), h: some_dim(p.h), grow: (p.grow % 3).to_f32(), pad: Insets.all((p.pad * 3).to_f32()), gap: p.pad.to_f32()
+        cross: match p.cross { 0 => .Start, 1 => .Center, 2 => .End, _ => .Stretch }
+        main: match p.main { 0 => .Start, 1 => .Center, 2 => .End, _ => .Between }
+        bg: if p.color == 0 { CLEAR } else { Color.hex((p.color * 0x305070).to_u32()) }
+    }
+}
+
+priv fn show_bit(p: Bit, mut ui: Ui<Say>) {
+    ui.key(p.key)
+    match p.kind {
+        0 => ui.text(SAYINGS[p.words], TextStyle { size: 10.0 + p.pad.to_f32() })
+        1 => ui.box(bit_style(p))
+        2 => ui.row(bit_style(p)) { mut ui => for k in p.kids { show_bit(k, mut ui) } }
+        3 => ui.column(bit_style(p)) { mut ui => for k in p.kids { show_bit(k, mut ui) } }
+        4 => ui.stack(bit_style(p)) { mut ui => for k in p.kids { show_bit(k, mut ui) } }
+        5 => ui.wrap(bit_style(p)) { mut ui => for k in p.kids { show_bit(k, mut ui) } }
+        6 => ui.scroll(bit_style(p)) { mut ui => for k in p.kids { show_bit(k, mut ui) } }
+        _ => ui.tappable(bit_style(p), .Swap) { mut ui => for k in p.kids { show_bit(k, mut ui) } }
+    }
+}
+priv fn world(s: Chaos, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui => for p in s.top { show_bit(p, mut ui) } }
+}
+priv fn world_on(mut _s: Chaos, move _m: Say, mut _w: Work<Say>) { }
+
+priv fn some_bit(mut t: std.Tape, mut next: u64, deep: u64) -> Bit {
+    next += 1
+    let p = Bit { key: next, kind: t.pick(if deep == 0 { 2 } else { 8 }), w: t.pick(4), h: t.pick(4), grow: t.pick(3), pad: t.pick(3), cross: t.pick(4), main: t.pick(4), color: t.pick(4), words: t.pick(6), kids: [] }
+    if p.kind > 1 { for _ in 0..t.pick(4) { p.kids.push(some_bit(mut t, mut next, deep - 1)) } }
+    p
+}
+
+/// One random change somewhere in the list.
+priv fn alter(mut all: Vec<Bit>, mut t: std.Tape, mut next: u64, deep: u64) {
+    let n = all.len()
+    if n == 0 { all.push(some_bit(mut t, mut next, deep)); return }
+    let i = t.pick(n)
+    if deep > 0 && all[i].kind > 1 && t.pick(3) > 0 { alter(mut all[i].kids, mut t, mut next, deep - 1); return }
+    match t.pick(9) {
+        0 => all.push(some_bit(mut t, mut next, deep))
+        1 => { let _ = all.try_remove(i) }
+        2 => all.reverse()
+        3 => all[i].w = t.pick(4)
+        4 => all[i].h = t.pick(4)
+        5 => all[i].words = t.pick(6)
+        6 => all[i].color = t.pick(4)
+        7 => all[i].grow = t.pick(3)
+        _ => all[i].pad = t.pick(3)
+    }
+}
+
+/// The text, place and size of `n` and all below it.
+priv fn told(t: Tree, n: u32, mut out: Vec<str>) {
+    let i = n.to_u64()
+    let o = t.origin(n)
+    out.push("${t.nodes[i].text} ${o.0} ${o.1} ${t.nodes[i].size.w} ${t.nodes[i].size.h}")
+    let k = t.nodes[i].first
+    while k != NIL { told(t, k, mut out); k = t.nodes[k.to_u64()].next }
+}
+
+test "random steps end where a fresh start does" (seed: u64, mut t: std.Tape) {
+    provide { std.sys.Host } {
+        let next = 1u64
+        let a = App.new<Chaos, Say>(Chaos { }, test_fonts()?, 120.0, 160.0)
+        for _ in 0..1 + t.pick(3) { let p = some_bit(mut t, mut next, 2); a.state.top.push(p) }
+        let c = raster.Canvas.new(120.0, 160.0, 1.0)
+        let px: Vec<u32> = Vec.filled<u32>(19200, 0)
+        let _ = a.frame(0.0, world, world_on)
+        let _ = c.draw(a.list, a.fonts, mut px)
+        for step in 1..2 + t.pick(5) {
+            alter(mut a.state.top, mut t, mut next, 2)
+            a.refresh()
+            let _ = a.frame(step.to_f64() * 1000.0, world, world_on)
+            let _ = c.draw(a.list, a.fonts, mut px)
+            let b = App.new<Chaos, Say>(Chaos { top: a.state.top.clone() }, test_fonts()?, 120.0, 160.0)
+            let _ = b.frame(step.to_f64() * 1000.0, world, world_on)
+            let one: Vec<str> = []
+            let two: Vec<str> = []
+            told(a.ui.tree, a.ui.tree.root, mut one)
+            told(b.ui.tree, b.ui.tree.root, mut two)
+            assert one == two
+            let d = raster.Canvas.new(120.0, 160.0, 1.0)
+            let qx: Vec<u32> = Vec.filled<u32>(19200, 0)
+            let _ = d.draw(b.list, b.fonts, mut qx)
+            assert px == qx
+        }
+    }
+    let _ = seed
+}
+
+/// The same blocks in a page that scrolls.
+priv fn long_world(s: Chaos, mut ui: Ui<Say>) {
+    ui.scroll(Style { w: .Fill, h: .Fill, gap: 3.0 }) { mut ui =>
+        for p in s.top { show_bit(p, mut ui) }
+        ui.box(Style { w: .Px(50.0), h: .Px(170.0), bg: Color.hex(0x305070) })
+    }
+}
+
+test "random scrolling draws all that it moves" (seed: u64, mut t: std.Tape) {
+    provide { std.sys.Host } {
+        let next = 1u64
+        let a = App.new<Chaos, Say>(Chaos { }, test_fonts()?, 120.0, 160.0)
+        for _ in 0..1 + t.pick(4) { let p = some_bit(mut t, mut next, 2); a.state.top.push(p) }
+        let c = raster.Canvas.new(120.0, 160.0, 1.0)
+        let px: Vec<u32> = Vec.filled<u32>(19200, 0)
+        let _ = a.frame(0.0, long_world, world_on)
+        let _ = c.draw(a.list, a.fonts, mut px)
+        for step in 1..3 + t.pick(6) {
+            if t.pick(3) == 0 { alter(mut a.state.top, mut t, mut next, 2); a.refresh() }
+            if t.pick(4) > 0 { let _ = a.event(.Wheel { x: t.pick(120).to_f32(), y: t.pick(160).to_f32(), dy: t.pick(90).to_f32() - 40.0 }, long_world, world_on) }
+            let _ = a.frame(step.to_f64() * 1000.0, long_world, world_on)
+            let _ = c.draw(a.list, a.fonts, mut px)
+            // The same page with nothing left out.
+            a.list.damage = Rect { w: 120.0, h: 160.0 }
+            let d = raster.Canvas.new(120.0, 160.0, 1.0)
+            let qx: Vec<u32> = Vec.filled<u32>(19200, 0)
+            let _ = d.draw(a.list, a.fonts, mut qx)
+            assert px == qx
+        }
+    }
+    let _ = seed
+}
+
+priv fn piled(s: Demo, mut ui: Ui<Say>) {
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+        for k in s.order {
+            ui.key(k)
+            ui.box(Style { w: .Fill, h: .Fill, bg: Color.hex((k * 0x305070).to_u32()) })
+        }
+    }
+}
+
+test "boxes that change places in a stack are drawn again" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 40.0, 40.0)
+        let _ = app.frame(0.0, piled, demo_on)
+        app.state.order.reverse()
+        app.refresh()
+        assert app.frame(1000.0, piled, demo_on).damage == Rect { w: 40.0, h: 40.0 }
+    }
+}
+
+priv fn outgrown(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { cross: .Start }) { mut ui =>
+        ui.stack(Style { w: .Px(30.0), h: .Px(12.0) }) { mut ui => ui.text(if s.on { "" } else { "one two three" }, TextStyle { size: 12.0 }) }
+    }
+}
+
+test "a text larger than its box leaves nothing behind" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 60.0, 80.0)
+        let _ = app.frame(0.0, outgrown, demo_on)
+        app.state.on = true
+        app.refresh()
+        assert app.frame(1000.0, outgrown, demo_on).damage.h > 30.0
+    }
+}
+
+priv fn shaded_word(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { pad: Insets.all(30.0) }) { mut ui =>
+        if !s.on {
+            ui.text("one", TextStyle { size: 12.0 })
+            ui.look(Look { shadows: [Shadow { blur: 12.0, color: Color.hex(0x305070) }] })
+        }
+    }
+}
+
+test "a text's shadow leaves nothing behind" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 120.0, 80.0)
+        let _ = app.frame(0.0, shaded_word, demo_on)
+        app.state.on = true
+        app.refresh()
+        assert app.frame(1000.0, shaded_word, demo_on).damage.x < 15.0
+    }
+}

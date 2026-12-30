@@ -1,0 +1,129 @@
+namespace flodd
+
+/// `rev` says which effect there is, and `level` how much of it.
+priv fn shine_page(s: Demo, mut ui: Ui<Say>) {
+    let camera = Camera { at: V3.of(0.0, 2.0, 8.0), sun: if s.rev == 0 { V3.of(-1.0, 0.0, 0.0) } else { V3.of(0.0, 1.0, 0.0) }, sky: if s.rev == 2 { 0.0 } else { 0.5 } }
+    let bright = Solid { at: V3.of(0.0, 1.0, 0.0), color: Color.hex(0xff0000), gloss: 0.0, glow: 1.0 }
+    let floor = Solid { at: V3.of(0.0, -0.05, 0.0), size: V3.of(6.0, 0.1, 6.0), color: Color.hex(0x808080), gloss: 0.0 }
+    ui.space(camera, Style { w: .Fill, h: .Fill, bg: Color.hex(0x000000) }) { mut g =>
+        match s.rev {
+            0 => {
+                if s.level > 0.0 { g.sky(Sky { above: Color.hex(0x0000ff), around: Color.hex(0x00ff00), below: Color.hex(0xff0000) }) }
+                g.ball(Solid { size: V3.all(4.0), gloss: METAL })
+            }
+            1 => {
+                g.mirror(Mirror { clear: s.level })
+                g.block(floor)
+                g.block(Solid { at: V3.of(-1.5, 1.0, 0.0), ..bright })
+                g.ball(Solid { at: V3.of(1.5, 1.0, 0.0), ..bright })
+            }
+            2 => {
+                g.sky(Sky { sun: Color.hex(0x000000) })
+                g.lamp(Lamp { at: V3.of(-2.0, 0.5, 0.0), color: Color.hex(0xffffff), reach: 2.0, bright: s.level })
+                g.block(floor)
+            }
+            4 => {
+                // From a block to the left, which hides those behind it.
+                g.block(Solid { at: V3.of(-2.0, 0.0, 1.0), size: V3.all(2.0), color: Color.hex(0x000000), gloss: 0.0 })
+                g.spray(Spray { t: s.level, once: true, count: 400, from: V3.of(6.0, 2.0, 0.0), way: V3 { }, lasts: 1.0, size: 0.5, color: Color.hex(0xff0000), fades: Color.hex(0xff0000), bright: true })
+            }
+            5 => g.spray(Spray { t: 0.3, once: true, count: 200, from: V3.of(4.0, 0.0, 0.0), way: V3 { }, size: 2.0, color: Color.hex(0xffffff), fades: Color.hex(0xffffff), ground: if s.level > 0.0 { .Some(0.0) } else { .None } })
+            _ => {
+                g.bloom(s.level)
+                g.ball(Solid { at: V3 { }, ..bright })
+            }
+        }
+    }
+}
+
+/// The pixels of a window 100 wide and high.
+priv fn shine(rev: u64, level: f32) -> Vec<u32> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Demo, Say>(Demo { rev, level }, test_fonts()?, 100.0, 100.0)
+    let canvas = flodd.raster.Canvas.new(100.0, 100.0, 1.0)
+    let px: Vec<u32> = Vec.filled(10000, 0)
+    for now in [0.0f64, 16.0] { if app.frame(now, shine_page, demo_on).changed { let _ = canvas.draw(app.list, app.fonts, mut px) } }
+    px
+}
+
+priv fn brightness(c: u32) -> u32 { (c & 255) + (c >> 8 & 255) + (c >> 16 & 255) }
+
+/// How many pixels between two columns are clearly red.
+priv fn reds(px: [u32], from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..px.len() { if i % 100 >= from && i % 100 < to && px[i] & 255 > 150 && px[i] >> 8 & 255 < 100 { n += 1 } }
+    n
+}
+
+test "metal mirrors the sky: what is above at its top and what is below at its foot" {
+    provide { std.sys.Host } {
+        let plain = shine(0, 0.0)?
+        let px = shine(0, 1.0)?
+        let (top, foot) = (px[3250], px[7250])
+        assert top >> 16 & 255 > (top & 255) + 60
+        assert foot & 255 > (foot >> 16 & 255) + 60
+        // Without a sky it is as grey as before.
+        assert plain[3250] & 255 == plain[3250] >> 16 & 255
+    }
+}
+
+test "a floor mirrors blocks and balls that stand over it" {
+    provide { std.sys.Host } {
+        let (without, with) = (shine(1, 0.0)?, shine(1, 1.0)?)
+        for (from, to) in [(0u64, 50u64), (50, 100)] {
+            let (a, b) = (reds(without, from, to), reds(with, from, to))
+            assert a > 50 && b * 10 > a * 16
+        }
+    }
+}
+
+test "a lamp lights what is near it and nothing else" {
+    provide { std.sys.Host } {
+        let (without, with) = (shine(2, 0.0)?, shine(2, 1.0)?)
+        let (left, right) = (0u32, 0u32)
+        for y in 40..80u64 {
+            left = std.num.max(left, brightness(with[y * 100 + 28]))
+            right = std.num.max(right, brightness(with[y * 100 + 75]))
+            assert brightness(without[y * 100 + 28]) == 0
+        }
+        assert left > 150 && right == 0
+    }
+}
+
+test "what glows lightens the dark around it, and keeps to itself without bloom" {
+    provide { std.sys.Host } {
+        let (without, with) = (shine(3, 0.0)?, shine(3, 1.0)?)
+        let (near, far): (u32, u32) = (0, 0)
+        for x in 0..50u64 {
+            let c = with[5000 + x]
+            if brightness(without[5000 + x]) == 0 { near = std.num.max(near, brightness(c)) }
+            if x == 0 { far = brightness(c) }
+        }
+        assert near > 60 && far < near / 2
+    }
+}
+
+test "a spray is there from its start to its end, and solids hide what is behind them" {
+    provide { std.sys.Host } {
+        for t in [-0.1f32, 1.1] { assert shine(4, t)?.all({ c => brightness(c) == 0 }) }
+        let px = shine(4, 0.2)?
+        let (left, right) = (0u32, 0u32)
+        for y in 48..56u64 { left += brightness(px[y * 100 + 28]); right += brightness(px[y * 100 + 72]) }
+        assert left == 0 && right > 800
+        // Without its time there is no difference.
+        assert shine(4, 0.2)? == px
+    }
+}
+
+test "a cloud fades towards the ground and is not below it" {
+    provide { std.sys.Host } {
+        let (free, held) = (shine(5, 0.0)?, shine(5, 1.0)?)
+        let (above, below, last): (u32, u32, u32) = (0, 0, 0)
+        for y in 0..100u64 {
+            let (a, b) = (brightness(free[y * 100 + 50]), brightness(held[y * 100 + 50]))
+            if y < 46 { above += b }
+            if y >= 51 { below += b; last += a }
+            assert b <= a
+        }
+        assert above > 300 && below == 0 && last > 300
+    }
+}

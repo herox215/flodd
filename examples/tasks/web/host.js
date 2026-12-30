@@ -66,7 +66,7 @@ export async function start({ wasm, fonts, pictures = {}, canvas, input, shaders
     else bytesOf(file).then(bytes => { addPicture(name, bytes); ask() }, err => console.warn(`${name} is missing:`, err.message))
   }
 
-  let asked = 0
+  let asked = -1 // not 0, so that a picture which is there early asks for no frame before there is a screen
   const ask = () => { asked ||= requestAnimationFrame(frame) }
   const now = () => {
     cancelAnimationFrame(asked)
@@ -74,6 +74,7 @@ export async function start({ wasm, fonts, pictures = {}, canvas, input, shaders
     frame(document.timeline.currentTime)
   }
   const screen = await screenOf(Object.assign(core, { e, app }))
+  asked = 0
   const surface = () => {
     const size = e.fl_size(app)
     screen.size(Number(size >> 32n), Number(size & 0xffffffffn))

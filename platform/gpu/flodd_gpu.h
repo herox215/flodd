@@ -39,6 +39,10 @@ void flodd_gpu_show_at(FloddGpu *gpu, int64_t nanos);
 // Android only: how long the GPU worked on one of the last frames, in nanoseconds; 0 when the driver does not tell.
 int64_t flodd_gpu_busy(FloddGpu *gpu);
 
+// Android only, before each picture: whether something `moves` in it. Then a space can be drawn coarser on a chip that is too slow for it.
+// True: the last picture has such a space, so draw once more even if nothing changed.
+bool flodd_gpu_moves(FloddGpu *gpu, bool moves);
+
 // Android only: the answer to a DECODE order goes to the GPU on another thread, and not through fl_pixels. Not for one
 // whose third number says that the core needs the pixels itself.
 // `release` frees the pixels, on the thread that calls this. False: use fl_pixels, they are still the caller's.

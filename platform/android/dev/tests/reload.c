@@ -149,69 +149,69 @@ int main(int argc, char **argv) {
     CHECK(load);
     settle();
     change("changed");
-    CHECK(frame() & FL_ANIMATING && find("Anlegen") && !find("Dazu"));
+    CHECK(frame() & FL_ANIMATING && find("Add") && !find("Put in"));
     fl_answer(app, load, MISSING, text, 0, text, 0);
     order(0);
     settle();
-    CHECK(find("Dazu"));
+    CHECK(find("Put in"));
     change("first");
     settle();
-    CHECK(find("Anlegen"));
+    CHECK(find("Add"));
 
     // The same code again shows the same pixels, and typing goes on.
-    fl_action(app, find("Neue Aufgabe"), FOCUS, 0);
-    fl_text(app, (const uint8_t *)"Hallo", 5);
+    fl_action(app, find("New task"), FOCUS, 0);
+    fl_text(app, (const uint8_t *)"Hello", 5);
     settle();
-    CHECK(typed("Hallo"));
+    CHECK(typed("Hello"));
     memcpy(before, pixels, sizeof pixels);
     change("first");
     settle();
-    CHECK(typed("Hallo") && memcmp(before, pixels, sizeof pixels) == 0);
+    CHECK(typed("Hello") && memcmp(before, pixels, sizeof pixels) == 0);
 
     // Words that the system draws are ordered again for the new code, and look the same.
     fl_text(app, (const uint8_t *)" 😀 सब", strlen(" 😀 सब"));
     settle();
-    CHECK(measured == 2 && drawn == 2 && typed("Hallo 😀 सब"));
+    CHECK(measured == 2 && drawn == 2 && typed("Hello 😀 सब"));
     memcpy(before, pixels, sizeof pixels);
     change("first");
     settle();
-    CHECK(measured == 4 && drawn == 4 && typed("Hallo 😀 सब") && memcmp(before, pixels, sizeof pixels) == 0);
+    CHECK(measured == 4 && drawn == 4 && typed("Hello 😀 सब") && memcmp(before, pixels, sizeof pixels) == 0);
     for (int i = 0; i < 5; i++) fl_event(app, FL_KEY, 0, 0, 0, 0, now); // Backspace
     settle();
-    CHECK(typed("Hallo"));
+    CHECK(typed("Hello"));
 
     // Other code: a new label, and a field of the state that has another type now.
     change("changed");
     settle();
-    CHECK(find("Dazu") && !find("Anlegen") && typed("Hallo"));
+    CHECK(find("Put in") && !find("Add") && typed("Hello"));
     fl_text(app, (const uint8_t *)"!", 1);
     settle();
-    CHECK(typed("Hallo!"));
-    tap("Dazu");
-    tap("Hallo!");
-    CHECK(find("Titel"));
+    CHECK(typed("Hello!"));
+    tap("Put in");
+    tap("Hello!");
+    CHECK(find("Title"));
 
     // Code that fails at once is not used.
     memcpy(before, pixels, sizeof pixels);
     change("broken");
     settle();
-    CHECK(find("Titel") && memcmp(before, pixels, sizeof pixels) == 0);
+    CHECK(find("Title") && memcmp(before, pixels, sizeof pixels) == 0);
     change("late");
     settle();
-    CHECK(find("Titel"));
-    tap("Zurück");
+    CHECK(find("Title"));
+    tap("Back");
     // Code that fails later leaves the state from before that change.
-    tap("Dunkles Design");
-    CHECK(!find("Dazu"));
+    tap("Dark mode");
+    CHECK(!find("Put in"));
     change("first");
     settle();
-    CHECK(find("Titel"));
-    tap("Zurück");
-    CHECK(find("Anlegen") && find("Erledigt: Hallo!"));
+    CHECK(find("Title"));
+    tap("Back");
+    CHECK(find("Add") && find("Done: Hello!"));
 
     // A renderer on the GPU gets a whole new atlas. Pixels that the old core ordered are not used.
     uint32_t info[3];
-    tap("Bilder");
+    tap("Pictures");
     fl_event(app, WHEEL, 0, 200, 400, 400, now); // to drop.png
     settle();
     CHECK(fl_boxes(app, boxes, 200000, atlas, sizeof atlas, SIDE, 1, info, 3) == 0);

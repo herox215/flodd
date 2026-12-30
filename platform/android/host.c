@@ -10,6 +10,9 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef MATTER
+#include "../matter/crew.h"
+#endif
 
 #define LOG(...) __android_log_print(ANDROID_LOG_ERROR, "Flodd", __VA_ARGS__)
 #define JAVA(result, name) JNIEXPORT result JNICALL Java_dev_flodd_Core_##name
@@ -266,15 +269,26 @@ JAVA(jint, frame)(JNIEnv *env, jclass type, jlong raw, jdouble now, jlong show_a
     Host *h = (Host *)(intptr_t)raw;
     if (!h->window) return 0;
     if (h->gpu) {
+#ifdef MATTER
+        const int64_t start = hint_now();
+#endif
         bool loads = flodd_gpu_loads(h->gpu, h->core);
         int32_t part[4] = {0};
         uint32_t bits = fl_frame(h->core, now, NULL, 0, part, 4) | (loads ? FL_ANIMATING : 0);
         check("fl_frame");
         if (bits & FL_AGAIN) return (jint)bits;
-        if (!h->repaint && !(bits & FL_CHANGED) && !again) return (jint)bits;
+#ifdef SPACE
+        const bool coarse = flodd_gpu_moves(h->gpu, bits & FL_ANIMATING);
+#else
+        const bool coarse = false;
+#endif
+        if (!h->repaint && !(bits & FL_CHANGED) && !again && !coarse) return (jint)bits;
         flodd_gpu_ring(h->gpu, h->ring, h->line);
         if (show_at) flodd_gpu_show_at(h->gpu, show_at);
-        h->repaint = !flodd_gpu_draw(h->gpu, h->core, ANativeWindow_getWidth(h->window), ANativeWindow_getHeight(h->window), h->repaint ? NULL : part);
+        h->repaint = !flodd_gpu_draw(h->gpu, h->core, ANativeWindow_getWidth(h->window), ANativeWindow_getHeight(h->window), h->repaint || coarse ? NULL : part);
+#ifdef MATTER
+        crew_drew(start);
+#endif
         if (!h->repaint) return (jint)bits;
         LOG("the GPU failed, going on with the CPU");
         drop_gpu(h);

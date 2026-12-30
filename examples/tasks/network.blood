@@ -11,7 +11,7 @@ const FETCHED: str = "fetched"
 
 /// `order` is the running request or the timer for the next try, 0 for none.
 @derive(flodd.Keep)
-pub struct Net { url: str = "https://api.github.com/zen", order: u32 = 0, title: str = "Noch nichts abgerufen", body: str = "", picture: bool = false }
+pub struct Net { url: str = "https://api.github.com/zen", order: u32 = 0, title: str = "Nothing fetched yet", body: str = "", picture: bool = false }
 
 priv fn net_on(mut n: Net, move m: NetMsg, mut w: flodd.Work<Msg>) {
     match move m {
@@ -19,26 +19,26 @@ priv fn net_on(mut n: Net, move m: NetMsg, mut w: flodd.Work<Msg>) {
         .Send => {
             w.cancel(n.order)
             n.order = w.fetch(flodd.Request { url: n.url.trim(), timeout: 10000.0 }, .Net(.Answer))
-            n.title = "Lädt"
+            n.title = "Loading"
             n.body = ""
             n.picture = false
         }
-        .Stop => { w.cancel(n.order); n.order = 0; n.title = "Abgebrochen" }
+        .Stop => { w.cancel(n.order); n.order = 0; n.title = "Cancelled" }
         .Answer => {
             n.order = 0
             match move w.reply() {
                 .Ok(r) => {
-                    n.title = "Status ${r.status}, ${r.body.len()} Bytes"
+                    n.title = "Status ${r.status}, ${r.body.len()} bytes"
                     n.picture = (try w.add_picture(FETCHED, r.body.clone())).is_ok()
                     if !n.picture { n.body = shortened(r.text()) }
                 }
                 .Err(.Offline) => {
-                    n.title = "Keine Verbindung, neuer Versuch in $RETRY_SECONDS Sekunden"
+                    n.title = "No connection, next attempt in $RETRY_SECONDS seconds"
                     n.order = w.after(RETRY_SECONDS.to_f64() * 1000.0, .Net(.Send))
                 }
-                .Err(.Timeout) => n.title = "Keine Antwort nach 10 Sekunden"
-                .Err(.Refused) => n.title = "Diese Adresse ist ungültig oder nicht vertrauenswürdig"
-                .Err(.Missing) | .Err(.Storage) | .Err(.Dismissed) | .Err(.Conflict) => n.title = "Kein Ergebnis"
+                .Err(.Timeout) => n.title = "No answer after 10 seconds"
+                .Err(.Refused) => n.title = "This address is not valid or cannot be trusted"
+                .Err(.Missing) | .Err(.Storage) | .Err(.Dismissed) | .Err(.Conflict) => n.title = "No result"
             }
         }
     }
@@ -49,12 +49,12 @@ priv fn shortened(t: str) -> str {
 }
 
 priv fn net_page(n: Net, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
-    ui.label("Adresse")
+    ui.label("Address")
     ui.entry(.Address)
-    ui.text_field(n.url, "Adresse", th) { t => Msg.Net(.Url(t.clone())) }
+    ui.text_field(n.url, "Address", th) { t => Msg.Net(.Url(t.clone())) }
     ui.row(flodd.Style { w: .Fill, gap: 10.0, cross: .Center }) { mut ui =>
-        ui.button("Abrufen", th, .Net(.Send))
-        if n.order != 0 { text_button("Abbrechen", th, .Net(.Stop), mut ui) }
+        ui.button("Fetch", th, .Net(.Send))
+        if n.order != 0 { text_button("Cancel", th, .Net(.Stop), mut ui) }
     }
     ui.meaning(flodd.Meaning { role: .Status })
     ui.text(n.title, flodd.TextStyle { color: th.text, bold: true })

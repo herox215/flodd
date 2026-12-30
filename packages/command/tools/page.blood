@@ -15,14 +15,13 @@ namespace command.tools
 priv const FROM: str = "examples/tasks/web"
 priv const SCRIPTS: [str; 10] = ["screen.js", "typing.js", "history.js", "jobs.js", "decoder.js", "words.js", "reader.js", "translation.js", "print.js", "host.js"]
 /// Without a word from build.sh in DEVICE, see parts.blood, a page can do everything.
-priv const EVERYTHING: str = "share file photo note reminder place exact scan now database pick clip buzz awake keys back online sound socket view secret prove enter record stream talk full fetch keep space effect looks behind"
+priv const EVERYTHING: str = "share file photo note reminder place exact scan now database pick clip buzz awake keys back online sound socket view secret prove enter record stream talk full fetch keep space surfaces shade figures crowds sky mirrors lamps bloom sprays effect looks behind"
 /// The script for each of them.
 priv const FOR_DEVICE: [(str, str); 23] = [
     ("fetch.js", "fetch"), ("keep.js", "keep secret"), ("share.js", "share file"), ("photo.js", "photo"), ("note.js", "note"), ("place.js", "place exact"), ("scan.js", "scan"),
     ("now.js", "now"), ("database.js", "database"), ("gear.js", "pick clip buzz awake full keys back online"), ("sound.js", "sound"), ("socket.js", "socket"), ("views.js", "view"),
     ("secret.js", "secret"), ("prove.js", "prove"), ("enter.js", "enter"), ("record.js", "record"), ("stream.js", "stream"), ("talk.js", "talk"), ("space.js", "space"), ("effect.js", "effect"), ("look.js", "looks"), ("behind.js", "behind"),
 ]
-priv const PICTURES: [(str, str); 2] = [("VALLEY", "valley.jpg"), ("DROP", "drop.png")]
 priv const SQLITE: str = "platform/database/web/sqlite.wasm"
 
 /// Where database.js finds what it loads for the first order to a database: its worker, and SQLite. A single file has both in it, and
@@ -90,21 +89,25 @@ priv fn smaller(text: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Proce
 /// A shader without comments, indentation and empty lines.
 fn without_notes(shader: str) -> str { std.text.join(shader.lines().map({ line => line.split("//")[0].trim() }).filter({ line => !line.is_empty() }), "\n") }
 
-/// A shader without what stands between `#ifdef BEHIND` and `#endif`, unless the app uses that part.
+/// A shader without what stands between `#ifdef BEHIND` and `#endif`, unless the app uses that part, or one of several. In a script these lines are comments.
 fn without_parts(shader: str, uses: Vec<str>) -> str {
     let out: Vec<str> = []
     let open = true
     for line in shader.lines() {
-        if line.starts_with("#ifdef ") { open = uses.contains(cut(line, 7, line.len()).lower()) } else if line == "#endif" { open = true } else if open { out.push(line.clone()) }
+        let word = if line.starts_with("//#") { cut(line, 2, line.len()) } else { line.clone() }
+        if word.starts_with("#ifdef ") { open = cut(word, 7, word.len()).lower().split(" ").any({ part => has_part(uses, part) }) } else if word == "#endif" { open = true } else if open { out.push(line.clone()) }
     }
     std.text.join(out, "\n")
 }
+
+/// LIT stands for any of the effects of `space_effects.blood`.
+priv fn has_part(uses: Vec<str>, name: str) -> bool { uses.contains(name) || name == "lit" && ["sky", "mirrors", "lamps", "bloom"].any({ one => uses.contains(one) }) }
 
 /// The page with its script and shaders, but without its files. An app may bring its own in web/.
 priv fn template(app: str, name: str, extra: str, uses: Vec<str>) -> str needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
     let own = "examples/$app/web/$name"
     let text = command.read_text(if std.sys.Fs.exists(own)? { own } else { "$FROM/$name" })?
-    if about(app)? is .Some(facts) { text = text.replace("lang=\"de\"", "lang=\"${escaped(facts.language)}\"").replace("Flodd Demo", escaped(facts.title)) } else if app != "tasks" { text = text.replace("Flodd Demo", "Flodd $app") }
+    if about(app)? is .Some(facts) { text = text.replace("lang=\"en\"", "lang=\"${escaped(facts.language)}\"").replace("Flodd Demo", escaped(facts.title)) } else if app != "tasks" { text = text.replace("Flodd Demo", "Flodd $app") }
     let parts = named(app, known()?)?
     let lines: Vec<str> = []
     let scripts = SCRIPTS.to_vec()
@@ -117,11 +120,11 @@ priv fn template(app: str, name: str, extra: str, uses: Vec<str>) -> str needs {
             "translation.js" if !parts.contains("translate") => "const translation = () => () => {}"
             _ => command.read_text("$FROM/$file")?
         }
-        for line in script.lines() { if !line.starts_with("import ") { lines.push(if line.starts_with("export ") { cut(line, 7, line.len()) } else { line.clone() }) } }
+        for line in without_parts(script, uses).lines() { if !line.starts_with("import ") { lines.push(if line.starts_with("export ") { cut(line, 7, line.len()) } else { line.clone() }) } }
     }
     lines.push(extra.clone())
     text = text.replace("/*HOST*/", std.text.join(lines, "\n"))
-    for (mark, file) in [("VERT", "box.vert"), ("FRAG", "box.frag"), ("SPACE_VERT", "space.vert"), ("SWARM_VERT", "swarm.vert"), ("SPACE_FRAG", "space.frag"), ("EFFECT_VERT", "effect.vert"), ("EFFECT_FRAG", "effect.frag"), ("LOOK_VERT", "look.vert"), ("LOOK_FRAG", "look.frag"), ("BEHIND_VERT", "behind.vert"), ("BEHIND_FRAG", "behind.frag")] {
+    for (mark, file) in [("VERT", "box.vert"), ("FRAG", "box.frag"), ("SOLID_VERT", "solid.vert"), ("SPACE_VERT", "space.vert"), ("SWARM_VERT", "swarm.vert"), ("CROWD_VERT", "crowd.vert"), ("SPACE_FRAG", "space.frag"), ("BLUR_VERT", "blur.vert"), ("BLUR_FRAG", "blur.frag"), ("SHOW_VERT", "show.vert"), ("SHOW_FRAG", "show.frag"), ("SPRAY_VERT", "spray.vert"), ("SPRAY_FRAG", "spray.frag"), ("EFFECT_VERT", "effect.vert"), ("EFFECT_FRAG", "effect.frag"), ("LOOK_VERT", "look.vert"), ("LOOK_FRAG", "look.frag"), ("BEHIND_VERT", "behind.vert"), ("BEHIND_FRAG", "behind.frag")] {
         text = text.replace("/*$mark*/", without_notes(without_parts(command.read_text("platform/gpu/$file")?, uses)))
     }
     text
@@ -156,12 +159,12 @@ fn page(app: str, module: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.P
     }
     if uses.contains("scan") { text = text.replace("/*SCANNER*/", "data:application/wasm;base64,${b64(std.sys.Fs.read(scanner()?)?)}") }
     text = text.replace("/*FONTS*/", b64(std.sys.Fs.read(command.fonts.fonts_of(app)?)?))
-    let here = pictures_of(app, true)?
-    for (name, file) in PICTURES {
-        let path = "assets/$file"
-        text = text.replace("/*$name*/", if here.contains(path) { b64(std.sys.Fs.read(path)?) } else { "" })
+    let pictures: Vec<str> = []
+    for path in pictures_of(app, true)? {
+        let name = escaped(name_of(path))
+        pictures.push("<script type=\"text/plain\" id=\"picture ${name}\" data-picture=\"${name}\">${b64(std.sys.Fs.read(path)?)}</script>")
     }
-    text
+    text.replace("/*PICTURES*/", std.text.join(pictures, "\n"))
 }
 
 /// Puts a file in the folder of the website under a name with the hash of its content, and answers that name.

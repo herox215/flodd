@@ -27,6 +27,10 @@ uint64_t fl_file(uint64_t, uint32_t id, uint8_t *, size_t);
 uint32_t fl_pixels(uint64_t, uint32_t id, const uint32_t *, size_t);
 uint32_t fl_decode(const uint8_t *, size_t, uint32_t level, uint32_t *, size_t);
 
+// Chips read a picture that lies askew each a little differently.
+#ifndef SLACK
+#define SLACK 1
+#endif
 enum { DECODE = 7, DOWN = 1, MOVE = 2, UP = 3, WHEEL = 5, KEY = 6, BACK = 8, MISSING = 3, W = 390, H = 720, WORST = 3 };
 
 typedef struct { uint8_t *data; size_t len; } File;
@@ -71,12 +75,19 @@ typedef struct {
     uint32_t *soft, *hard;
     double now;
     int frames, worst;
-    size_t off; // pixels that differ by more than 1 in a channel
+    size_t off; // pixels that differ by more than SLACK in a channel
+    GLuint plain, fine; // what is read, and what is drawn into instead when a window has four samples a pixel and a depth buffer
 } Run;
 
 // The framebuffer keeps the frame before, so only `part` is drawn, as Android does.
 static void compare(Run *r, const int32_t part[4]) {
+    if (r->fine) glBindFramebuffer(GL_FRAMEBUFFER, r->fine);
     need(flodd_gl_draw(r->gl, r->twin, r->w, r->h, r->frames ? part : NULL), "flodd_gl_draw");
+    if (r->fine) {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, r->plain);
+        glBlitFramebuffer(0, 0, r->w, r->h, 0, 0, r->w, r->h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER, r->plain);
+    }
     glReadPixels(0, 0, r->w, r->h, GL_RGBA, GL_UNSIGNED_BYTE, r->hard);
     for (int32_t y = 0; y < r->h; y++) {
         const uint8_t *a = (uint8_t *)(r->soft + (size_t)y * r->w), *b = (uint8_t *)(r->hard + (size_t)(r->h - 1 - y) * r->w);
@@ -86,7 +97,7 @@ static void compare(Run *r, const int32_t part[4]) {
                 int d = abs(a[x * 4 + c] - b[x * 4 + c]);
                 if (d > most) most = d;
             }
-            if (most > 1) r->off++;
+            if (most > SLACK) r->off++;
             if (most > r->worst) r->worst = most;
         }
     }
@@ -201,7 +212,7 @@ static bool play(File fonts, File photo, File logo, float scale, const char *pic
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, target);
     need(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE, "framebuffer");
 
-    const char *typed = "Übergänge prüfen";
+    const char *typed = "Crème brûlée, naïve";
     rest(&r);
     tap(&r, 100, 150);
     fl_text(r.app, (const uint8_t *)typed, strlen(typed));

@@ -13,7 +13,6 @@ pub fn fl_open(w: f32, h: f32, scale: f32, fonts: [u8]) -> u64 {
     match move try flodd.embed.Host.open<State, Msg>(State { }, w, h, scale, fonts) {
         .Ok(opened) => {
             let host = opened
-            host.app.ui.labels = flodd.Labels { cut: "Ausschneiden", copy: "Kopieren", paste: "Einfügen", all: "Alles", back: "Zurück" }
             host.app.send(.Start, on, PARTS)
             match move std.hot.try_box_new(Handle { host }) { .Ok(raw) => raw, .Err(_) => 0 }
         }

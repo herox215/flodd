@@ -8,6 +8,19 @@ const { open, go, button, press, apart, close } = await pagesOf("space")
 try {
   const [core, chip] = await Promise.all([open("#cpu"), open("")])
   assert.ok(!await core.evaluate(() => window.chip) && await chip.evaluate(() => window.chip.getError() === 0))
+  // While it moves it goes right into the canvas, and a texture is only made once it rests. The samples lie the other way round there, which counts at edges.
+  const copies = await chip.evaluate(() => {
+    window.copies = 0
+    const copy = window.chip.blitFramebuffer
+    window.chip.blitFramebuffer = function (...all) { window.copies++; return copy.apply(this, all) }
+    return new Promise(done => requestAnimationFrame(() => done(window.copies)))
+  })
+  const texture = await open("#texture")
+  for (const page of [core, chip, texture]) await go(page, 1700)
+  const moving = await apart(core, await texture.screenshot(), await chip.screenshot(process.argv[3] ? { path: process.argv[3] } : {}), 16)
+  assert.ok(moving < 700 * 560 / 200, `${moving} pixels differ with and without a texture`)
+  await texture.close()
+  assert.equal(copies + await chip.evaluate(() => window.copies), 0)
   for (const page of [core, chip]) { await press(page, "Pause"); await page.mouse.move(1, 1); await go(page, 2600) }
   const [a, b] = [await core.screenshot(), await chip.screenshot(process.argv[2] ? { path: process.argv[2] } : {})]
   const off = await apart(core, a, b)

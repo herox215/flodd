@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -18,8 +18,8 @@
 </style>
 </head>
 <body>
-<canvas id="app" aria-label="Flodd Beispiel-App"></canvas>
-<div id="info">Lädt</div>
+<canvas id="app" aria-label="Flodd example app"></canvas>
+<div id="info">Loading</div>
 <textarea id="input" autocomplete="off" autocapitalize="sentences" aria-label="Text input" tabindex="-1"></textarea>
 <script type="module">
 /*HOST*/
@@ -30,14 +30,14 @@ const times = []
 try {
   window.flodd = await start({
     wasm: bytes("wasm"), fonts: bytes("fonts"),
-    pictures: Object.fromEntries([["valley.jpg", bytes("valley")], ["drop.png", bytes("drop")]].filter(p => p[1].length)),
+    pictures: Object.fromEntries([...document.querySelectorAll("[data-picture]")].map(p => [p.dataset.picture, bytes(p.id)])),
     shaders: location.hash === "#cpu" ? null : { vert: text("vert"), frag: text("frag") },
     canvas: document.getElementById("app"), input: document.getElementById("input"),
     onFrame({ core }) {
       times.push(core)
       if (times.length > 60) times.shift()
       const mid = [...times].sort((a, b) => a - b)[times.length >> 1]
-      info.textContent = `CPU-Zeit pro Bild: ${mid.toFixed(1)} ms (Median, ${times.length} Bilder)`
+      info.textContent = `CPU time per frame: ${mid.toFixed(1)} ms (median of ${times.length})`
     },
   })
 } catch (err) { info.textContent = "It could not start: " + err.message }
@@ -46,7 +46,6 @@ try {
 <script type="text/plain" id="frag">/*FRAG*/</script>
 <script type="text/plain" id="wasm">/*WASM*/</script>
 <script type="text/plain" id="fonts">/*FONTS*/</script>
-<script type="text/plain" id="valley">/*VALLEY*/</script>
-<script type="text/plain" id="drop">/*DROP*/</script>
+/*PICTURES*/
 </body>
 </html>

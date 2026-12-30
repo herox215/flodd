@@ -1,0 +1,104 @@
+namespace flodd.matter
+
+/// A round tower of stones that nothing has touched yet.
+priv fn tower(layers: u64, ring: u64) -> World {
+    let w = World { gravity: 10.0 }
+    let r = ring.to_f32() * 1.04 / 6.2831853
+    for l in 0..layers {
+        for i in 0..ring {
+            let a = (i.to_f32() + (l % 2).to_f32() * 0.5) * 6.2831853 / ring.to_f32()
+            let _ = w.add(flodd.V3.of(r * a.sin(), 0.25 + l.to_f32() * 0.5, r * a.cos()), four(0.0, (a * 0.5).sin(), 0.0, (a * 0.5).cos()), flodd.V3.of(0.5, 0.25, 0.3), 0.0, 1.0, false)
+        }
+    }
+    w.settle()
+    w
+}
+
+priv fn World.shoot(mut w: World) {
+    let ball = w.add(flodd.V3.of(20.0, 4.0, 0.0), four(0.0, 0.0, 0.0, 1.0), flodd.V3.all(1.0), 1.0, 4.0, true)
+    w.throw(ball, flodd.V3.of(-50.0, 0.0, 0.0))
+}
+
+priv fn World.higher(w: World, y: f32) -> u64 {
+    let n: u64 = 0
+    for i in 1..w.bodies.len() { if w.bodies[i].at.lane(1) > y { n += 1 } }
+    n
+}
+
+/// How far any solid is in the ground.
+priv fn World.sunk(w: World) -> f32 {
+    let most: f32 = 0.0
+    for i in 1..w.bodies.len() { most = std.f32.max(most, w.spans[i].lane(1) - w.bodies[i].at.lane(1)) }
+    most
+}
+
+test "a high tower stands, asleep and awake" {
+    let w = tower(40, 24)
+    assert w.awake.is_empty()
+    for _ in 0..20u64 { w.step(alone) }
+    assert w.awake.is_empty() && w.place(w.bodies.len() - 1).y == 19.75
+    for i in 1..w.bodies.len() { w.wake(i.to_u32()) }
+    for _ in 0..90u64 { w.step(alone) }
+    // Each layer sinks into the one below by a hundredth, and it may lean a little.
+    let (top, then) = (w.place(w.bodies.len() - 1), tower(40, 24).place(40 * 24))
+    assert (top.y - 19.75).abs() < 0.5 && minus(top, then).x.abs() < 0.5 && minus(top, then).z.abs() < 0.5
+}
+
+test "a ball brings the tower down, and all comes to rest" {
+    let w = tower(24, 16)
+    w.shoot()
+    for _ in 0..60u64 { w.step(alone) }
+    assert w.awake.len() > 100
+    for _ in 0..1200u64 { if w.awake.is_empty() { break }; w.step(alone) }
+    // The ball may still roll away.
+    assert w.awake.len() < 4 && w.higher(8.0) < 60 && w.sunk() < 0.1 && w.higher(-0.1) == 24 * 16 + 1
+}
+
+test "the same throw ends the same way" {
+    let (a, b) = (tower(16, 12), tower(16, 12))
+    a.shoot()
+    b.shoot()
+    for _ in 0..200u64 { a.step(alone); b.step(alone) }
+    for i in 1..a.bodies.len() { assert a.place(i) == b.place(i) }
+}
+
+test "what stands in the way of something that falls stops it, and what never moves stays" {
+    let w = World { }
+    let shelf = w.add(flodd.V3.of(0.0, 3.0, 0.0), four(0.0, 0.0, 0.0, 1.0), flodd.V3.of(2.0, 0.1, 2.0), 0.0, 0.0, false)
+    let box = w.add(flodd.V3.of(0.0, 5.0, 0.0), four(0.1, 0.2, 0.0, 0.9746794), flodd.V3.of(0.5, 0.3, 0.4), 0.0, 1.0, false)
+    let ball = w.add(flodd.V3.of(5.0, 4.0, 0.0), four(0.0, 0.0, 0.0, 1.0), flodd.V3.all(0.5), 0.5, 1.0, false)
+    w.settle()
+    assert w.awake.len() == 2
+    for _ in 0..300u64 { w.step(alone) }
+    assert w.place(shelf.to_u64()) == flodd.V3.of(0.0, 3.0, 0.0)
+    let on = w.place(box.to_u64())
+    assert on.y > 3.3 && on.y < 3.65
+    assert (w.place(ball.to_u64()).y - 0.5).abs() < 0.03 && w.awake.is_empty()
+}
+
+test "a solid wakes when what it lies on is gone" {
+    let w = World { }
+    for i in 0..4u64 { let _ = w.add(flodd.V3.of(0.0, 0.25 + i.to_f32() * 0.5, 0.0), four(0.0, 0.0, 0.0, 1.0), flodd.V3.of(0.5, 0.25, 0.3), 0.0, 1.0, false) }
+    w.settle()
+    for _ in 0..30u64 { w.step(alone) }
+    assert w.awake.is_empty() && w.place(4).y == 1.75
+    w.wake(1)
+    w.throw(1, flodd.V3.of(0.0, 0.0, 40.0))
+    for _ in 0..120u64 { w.step(alone) }
+    assert w.place(4).y < 1.4
+}
+
+test "friction holds on a slope, and ice slides" {
+    let far = [0.0f32, 0.0]
+    for k in 0..2u64 {
+        let w = World { friction: if k == 0 { 0.6 } else { 0.0 } }
+        // A quarter of a right angle steep.
+        let lean = four(0.0, 0.0, 0.19509032, 0.98078528)
+        let _ = w.add(flodd.V3.of(0.0, 5.0, 0.0), lean, flodd.V3.of(6.0, 0.5, 6.0), 0.0, 0.0, false)
+        let box = w.add(flodd.V3.of(-0.4, 5.95, 0.0), lean, flodd.V3.of(0.4, 0.4, 0.4), 0.0, 1.0, false)
+        w.settle()
+        for _ in 0..60u64 { w.step(alone) }
+        far[k] = w.place(box.to_u64()).x
+    }
+    assert (far[0] + 0.4).abs() < 0.15 && far[1] < -1.0
+}

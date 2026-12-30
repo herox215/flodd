@@ -13,6 +13,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifdef MATTER
+#include "../matter/crew.h"
+#endif
+
 // Kinds of orders, see packages/flodd/embed_work.blood and embed_words.blood.
 enum { FETCH = 1, TIMER, LOAD, SAVE, REMOVE, FORGET, DECODE, WORDS, PIECES, OPEN, ADDRESS, VISIT, TEXTS, SHARE, SHARE_FILE, PHOTO, NOTE, QUERY, CHANGE, PLACE, SCAN, NOW,
        SECRET = 34, PROVE, ENTER, RECORD, RECORDED, STREAM, TALK };

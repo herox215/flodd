@@ -24,7 +24,7 @@ The order inside "Missing" is the order in which typical apps need it.
 | `http.MultipartRequest` | `flodd.Upload` |
 | Tooltip | `ui.label`; a browser shows the name of a button to a resting mouse |
 | Transform, RotatedBox | `ui.turn` with a `Pose`: angle, scale, slant, distance |
-| The packages flutter_scene, model_viewer_plus and three_js | `ui.space` with blocks, balls and models from .glb files; without shadows and pictures on surfaces |
+| The packages flutter_scene, model_viewer_plus and three_js | `ui.space` with blocks, balls, models and figures that move from .glb files, shadows, pictures on surfaces, a sky, metal, lamps, a mirror, a glow, dust and sparks; without bumps |
 | The package lottie | `ui.lottie`, from `flodd lottie FILE` |
 | FragmentProgram, FragmentShader, the package flutter_shaders | `ui.effect`, from `flodd effect FILE.frag`; without `sampler2D` |
 | InteractiveViewer | `ui.zoom` with a `Zoom` that the app keeps |

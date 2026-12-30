@@ -51,3 +51,8 @@ test "strong words, code and links in a paragraph" {
     assert parts_of("a ~~b~~ c") == "[a ][-b][ c]"
     assert parts_of("ä **ö** ü") == "[ä ][*ö][ ü]"
 }
+
+test "dashes of a table without a head are left out" {
+    assert marks_of("|---|---|").is_empty()
+    assert marks_of("|-\nText").len() == 1
+}

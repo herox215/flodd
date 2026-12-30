@@ -69,10 +69,38 @@ EGLBoolean eglTerminate(EGLDisplay d) { (void)d; return EGL_FALSE; }
 EGLSurface eglCreateWindowSurface(EGLDisplay d, EGLConfig c, EGLNativeWindowType w, const EGLint *a) { (void)d; (void)c; (void)w; (void)a; return EGL_NO_SURFACE; }
 EGLBoolean eglPresentationTimeANDROID(EGLDisplay d, EGLSurface s, EGLnsecsANDROID t) { (void)d; (void)s; (void)t; return EGL_FALSE; }
 FloddGl *flodd_gl_open(void) { return NULL; }
+bool flodd_gl_share(FloddGl *gl, float share) { (void)gl; (void)share; return false; }
 void flodd_gl_ring(const int32_t b[4], int32_t line, int32_t height) { (void)b; (void)line; (void)height; }
 bool flodd_gl_load(FloddGl *gl, uint32_t o, const uint32_t *p, uint32_t w, uint32_t h, void (*r)(void *), void *of) { (void)gl; (void)o; (void)p; (void)w; (void)h; (void)r; (void)of; return false; }
 bool flodd_gl_loads(FloddGl *gl, uint64_t app) { (void)gl; (void)app; return false; }
 void flodd_gl_close(FloddGl *gl) { (void)gl; }
+
+// Plays a chip that needs `full` nanoseconds for a whole space, and answers how many of the `pictures` came too late.
+static int late(FloddShare *s, int64_t full, int pictures) {
+    int out = 0;
+    for (int i = 0; i < pictures; i++) {
+        const float share = flodd_share(s);
+        const int64_t busy = (int64_t)((float)full * share * share);
+        out += busy > FLODD_TURN;
+        flodd_share_tell(s, busy);
+    }
+    return out;
+}
+
+static void shares(void) {
+    FloddShare s = {0};
+    late(&s, 16000000, 10000);
+    for (int i = 0; i < 1000; i++) flodd_share_tell(&s, i % 3 ? 5000000 : 40000000);
+    need(s.step == 0, "a chip that keeps up draws in full, also after some slow pictures");
+    late(&s, 25000000, 20);
+    need(s.step == 1, "three quarters for one that needs a bit longer");
+    need(late(&s, 25000000, 36000) < 36000 / 100, "it tries in full less and less often"); // ten minutes
+    late(&s, 60000000, 1000);
+    need(s.step == 2, "half for a slow one");
+    late(&s, 5000000, 2 * FLODD_PATIENCE);
+    need(s.step == 0, "in full again once it can");
+    puts("ok: a space is as fine as the chip can draw in time");
+}
 
 int main(void) {
     for (count = 1; count <= MOST; count++) {
@@ -98,4 +126,5 @@ int main(void) {
         }
     }
     puts("ok: only the changed part, with 1 to 6 buffers");
+    shares();
 }

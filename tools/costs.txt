@@ -45,6 +45,16 @@ draw_fade [icons drawing]: ui.draw(90.0, 90.0) { mut d => d.circle(45.0, 45.0, 4
 turn [turn]: ui.turn(flodd.Pose { degrees: 30.0 }, STYLE) WORDS
 zoom [zoom]: ui.zoom(flodd.Zoom { }, 4.0, STYLE, { z => Msg.Part(z.scale) }) WORDS
 space [space]: ui.space(flodd.Camera { }, STYLE) { mut g => g.block(color: th.accent) }
+space_picture [space surfaces pictures]: ui.space(flodd.Camera { }, STYLE) { mut g => g.picture("a.jpg", 1.0) { mut g => g.block(color: th.accent) } }
+space_shadow [space shade]: ui.space(flodd.Camera { }, STYLE) { mut g => g.shadows(0.5); g.block(color: th.accent) }
+space_model [space]: ui.space(flodd.Camera { }, STYLE) { mut g => g.model(flodd.Model { id: 9, data: "" }, flodd.Solid { }) }
+space_crowd [space crowds]: ui.space(flodd.Camera { }, STYLE) { mut g => g.crowd(flodd.Crowd { }) }
+space_figure [space figures]: ui.space(flodd.Camera { }, STYLE) { mut g => g.figure(flodd.Figure { id: 9, data: "" }, [flodd.Clip { index: 0, seconds: 1.0 }.at(0.5)], flodd.Solid { }) }
+space_sky [space sky]: ui.space(flodd.Camera { }, STYLE) { mut g => g.sky(flodd.Sky { }); g.block(gloss: flodd.METAL) }
+space_mirror [space mirrors]: ui.space(flodd.Camera { }, STYLE) { mut g => g.mirror(flodd.Mirror { }); g.block(color: th.accent) }
+space_lamp [space lamps]: ui.space(flodd.Camera { }, STYLE) { mut g => g.lamp(flodd.Lamp { }); g.block(color: th.accent) }
+space_bloom [space bloom]: ui.space(flodd.Camera { }, STYLE) { mut g => g.bloom(1.0); g.block(glow: 1.0) }
+space_spray [space sprays]: ui.space(flodd.Camera { }, STYLE) { mut g => g.spray(flodd.Spray { }); g.block(color: th.accent) }
 wrap: ui.wrap(STYLE) WORDS
 ratio: ui.ratio(1.5, STYLE) WORDS
 at_most: ui.at_most(300.0) WORDS

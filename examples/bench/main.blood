@@ -1,6 +1,7 @@
 /// `out/bench FONTS` prints the median and 95th percentile per case in microseconds.
 /// `core` is build, layout and painting to a display list. `boxes` turns that list into what the GPU
-/// draws, and `pixels` is the software renderer; a host uses one of the two.
+/// draws, and `pixels` is the software renderer; a host uses one of the two. `out/bench FONTS CASE` does the work of one of `JOBS`
+/// without a clock, for tools/speed.sh, which counts what it takes.
 namespace bench
 
 const W: f32 = 390.0
@@ -9,7 +10,7 @@ const H: f32 = 844.0
 const SCALE: f32 = 2.77
 const ROUNDS: u64 = 300
 
-@derive(Copy, Eq) enum Case { Idle, Rebuild, OneRow, OneRowMemo, Scroll, FullScreen }
+@derive(Copy, Eq) enum Case { Idle, Rebuild, OneRow, OneRowMemo, Scroll, FullScreen, Space(Scene) }
 
 @derive(Copy, Eq) enum Msg { Tap(u64) }
 
@@ -27,6 +28,7 @@ fn row(on: bool, n: u64, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 }
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    if s.which is .Space(which) { scene(which, mut ui); return }
     let th = if s.dark { flodd.Theme.dark() } else { flodd.Theme.light() }
     let page = flodd.Style { w: .Fill, h: .Fill, bg: th.page, gap: 4.0 }
     if s.which is .Scroll | .FullScreen {
@@ -51,6 +53,17 @@ fn at(times: [u64], part: u64) -> str {
     "${tenth / 10}.${tenth % 10}"
 }
 
+/// What happens before frame `i`.
+fn change(which: Case, i: u64, mut host: flodd.embed.Host<State, Msg>) {
+    match which {
+        .Idle | .Space(_) => ()
+        .Rebuild => host.app.refresh()
+        .OneRow | .OneRowMemo => { host.app.state.marked = i % 8; host.app.refresh() }
+        .Scroll => { let _ = host.app.event(.Wheel { x: 50.0, y: 50.0, dy: 7.0 }, view, on) }
+        .FullScreen => { host.app.state.dark = !host.app.state.dark; host.app.refresh() }
+    }
+}
+
 fn measure(which: Case, name: str, reading: bool, fonts: [u8]) -> str fails { flodd.BadFont } {
     let host = flodd.embed.Host.open<State, Msg>(State { which }, W, H, SCALE, fonts)?
     // As every host with system fonts does. The texts here need none.
@@ -72,13 +85,7 @@ fn measure(which: Case, name: str, reading: bool, fonts: [u8]) -> str fails { fl
     let now: f64 = 0.0
     // The first rounds fill caches and let animations end.
     for i in 0..ROUNDS + 60 {
-        match which {
-            .Idle => ()
-            .Rebuild => host.app.refresh()
-            .OneRow | .OneRowMemo => { host.app.state.marked = i % 8; host.app.refresh() }
-            .Scroll => { let _ = host.app.event(.Wheel { x: 50.0, y: 50.0, dy: 7.0 }, view, on) }
-            .FullScreen => { host.app.state.dark = !host.app.state.dark; host.app.refresh() }
-        }
+        change(which, i, mut host)
         now += 1000.0
         let t0 = std.perf.now_ns()
         let f = host.app.frame(now, view, on)
@@ -103,11 +110,71 @@ fn measure(which: Case, name: str, reading: bool, fonts: [u8]) -> str fails { fl
     "$name\tnodes ${host.app.ui.tree.live()}\tcore ${at(core, 50)} / ${at(core, 95)}\tboxes ${at(boxes, 50)} / ${at(boxes, 95)} (up to $most)\tpixels ${at(pixels, 50)} / ${at(pixels, 95)}${if reading { "\tsemantics ${at(reader, 50)} / ${at(reader, 95)} (${info[0]} entries)" } else { "" }}\n"
 }
 
+struct Job { name: str, which: Case, rounds: u64, boxes: bool = false, pixels: bool = false, reading: bool = false, chip: bool = false }
+
+/// The cases for tools/speed.sh. `start` opens the app and shows its first frame, again and again.
+const JOBS: [Job; 13] = [
+    Job { name: "start", which: .Idle, rounds: 1, boxes: true }
+    Job { name: "idle", which: .Idle, rounds: 1000000 }
+    Job { name: "rebuild", which: .Rebuild, rounds: 300 }
+    Job { name: "one-row", which: .OneRow, rounds: 300 }
+    Job { name: "memo", which: .OneRowMemo, rounds: 1000 }
+    Job { name: "scroll", which: .Scroll, rounds: 5000 }
+    Job { name: "boxes", which: .Scroll, rounds: 5000, boxes: true }
+    Job { name: "pixels", which: .Scroll, rounds: 60, pixels: true }
+    Job { name: "reader", which: .Scroll, rounds: 3000, reading: true }
+    Job { name: "solids", which: .Space(.Solids), rounds: 300, chip: true }
+    Job { name: "swarm", which: .Space(.Swarm), rounds: 20000, chip: true }
+    Job { name: "stones", which: .Space(.Stones), rounds: 200, chip: true }
+    Job { name: "soft-3d", which: .Space(.Solids), rounds: 1, pixels: true }
+]
+
+/// Does the work of a job and answers a sum of what came out.
+fn work(j: Job, fonts: [u8]) -> u64 fails { flodd.BadFont } {
+    let host = flodd.embed.Host.open<State, Msg>(State { which: j.which }, W, H, SCALE, fonts)?
+    host.app.use_system(SCALE)
+    let canvas = flodd.raster.Canvas.new(W, H, SCALE)
+    let area = flodd.Box2 { x0: 0, y0: 0, x1: canvas.w.to_i32(), y1: canvas.h.to_i32() }
+    let px: Vec<u32> = Vec.filled(if j.pixels { canvas.pixels() } else { 0 }, 0)
+    let batch = flodd.gpu.Batch.new()
+    let list: Vec<u32> = Vec.filled(if j.boxes || j.chip { 4096 * flodd.gpu.WORDS } else { 0 }, 0)
+    let atlas: Vec<u8> = Vec.filled(if j.boxes || j.chip { 1024 * 1024 } else { 0 }, 0)
+    let words: Vec<u32> = Vec.filled(if j.reading { 1024 * flodd.embed.SENSE_WORDS } else { 0 }, 0)
+    let text: Vec<u8> = Vec.filled(if j.reading { 65536 } else { 0 }, 0)
+    let info: [u32; 2] = [0; 2]
+    let spare: Vec<u32> = []
+    let sum: u64 = 0
+    // A space moves on by a picture of a screen with 60 a second.
+    let long = if j.which is .Space(_) { 16.0 } else { 1000.0 }
+    for i in 0..j.rounds {
+        change(j.which, i, mut host)
+        let f = host.app.frame(i.to_f64() * long, view, on)
+        sum += host.app.list.cmds.len()
+        if !f.changed { continue }
+        if j.pixels { let _ = canvas.draw(host.app.list, host.app.fonts, mut px); sum += px[(i * 7919) % px.len()].to_u64() }
+        if j.boxes { sum += batch.build(host.app.list, host.app.fonts, area, SCALE, mut list, mut atlas, 1024, false).count }
+        if j.chip { sum += hand_over(mut host, mut list, mut atlas, mut spare) }
+        if j.reading { let _ = host.semantics(mut words, mut text, mut info); sum += info[0].to_u64() }
+    }
+    sum
+}
+
 pub fn main() fails { std.sys.IoError, flodd.BadFont } {
     provide { std.sys.Host } {
         let args = std.os.args()
-        if args.len() < 1 { std.sys.Stdio.eprintln("usage: bench FONTS"); return }
+        if args.len() < 1 { std.sys.Stdio.eprintln("usage: bench FONTS [CASE]"); return }
         let fonts = std.sys.Fs.read(args[0])?
+        if args.len() > 1 {
+            for j in JOBS {
+                if j.name != args[1] { continue }
+                let sum: u64 = 0
+                for _ in 0..if j.name == "start" { 40u64 } else { 1 } { sum += work(j, fonts)? }
+                std.sys.Stdio.write_out("$sum\n")?
+                return
+            }
+            std.sys.Stdio.eprintln("no case ${args[1]}")
+            return
+        }
         std.sys.Stdio.write_out("microseconds, median / 95th percentile\n")?
         std.sys.Stdio.write_out(measure(.Idle, "idle, 1000 rows", false, fonts)?)?
         std.sys.Stdio.write_out(measure(.Rebuild, "rebuild, nothing changed", false, fonts)?)?

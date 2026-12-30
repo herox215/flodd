@@ -27,10 +27,10 @@ native_host=(-Oz -flto -mno-outline-atomics -fvisibility=hidden -I"$PWD/$gpu" -I
 released() { # FOLDER
   printf '%s\n' "${c[@]}" "${host[@]/#/$PWD/}" "${native_host[@]}" -Wl,--exclude-libs,ALL -Wl,--gc-sections "-Wl,--version-script=$PWD/$here/exports.txt" > "$out/link.txt"
   mkdir -p "$out/cc"; ln -sf "$bin/ld.lld" "$out/cc/"
-  case " $uses " in *" space "*) fast=1 ;; *) fast= ;; esac # a space is a lot to compute, see "Size" in docs/guide.md
+  case " $uses " in *" matter "*) fast=2 ;; *" space "*) fast=1 ;; *) fast= ;; esac # a space is a lot to compute, see "Size" in docs/guide.md
   # Blood links again only when the app or this script changed, so it hears of all else that goes into the library.
-  { echo "${FLODD_SMALL:-} $fast" "$(scanner)"; cat "$gpu"/*.* "$here"/*.* "$out"/*.txt "$out"/*.h; } | sh platform/small/stand_in.sh link "$out/cc/clang"
-  FLODD_CLANG="$bin/clang" FLODD_LINK="$PWD/$out/link.txt" FLODD_THREADS=$(scanner) FLODD_FAST=$fast BLOOD_CC="$PWD/$out/cc/clang" \
+  { echo "${FLODD_SMALL:-} $fast" "$(more)"; cat "$gpu"/*.* "$here"/*.* "$out"/*.txt "$out"/*.h; } | sh platform/small/stand_in.sh link "$out/cc/clang"
+  FLODD_CLANG="$bin/clang" FLODD_LINK="$PWD/$out/link.txt" FLODD_THREADS=$(more) FLODD_FAST=$fast BLOOD_CC="$PWD/$out/cc/clang" \
     blood_lib "$1" "$PWD/$out/libflodd_host.so" --opt z --lto full --strip-blame
   "$bin/llvm-strip" -s "$out/libflodd_host.so" -o "$lib/libflodd_host.so"
 }
@@ -39,10 +39,11 @@ start_with() { # CLASS: makes it the app's Application
   sed -i.bak "s/<application /&android:name=\"dev.flodd.$1\" /" "$manifest"
 }
 reads_codes() { case " $uses " in *" scan "*) host+=("$here/scan.c") ;; esac; draws_spaces; }
-draws_spaces() { case " $uses " in *" space "*) native_host+=(-DSPACE) ;; esac; case " $uses " in *" effect "*) native_host+=(-DEFFECT) ;; esac; case " $uses " in *" looks "*) native_host+=(-DLOOKS) ;; esac; case " $uses " in *" behind "*) native_host+=(-DBEHIND) ;; esac; }
-scanner() { case " $uses " in *" scan "*) echo platform/scan/embed_scan.blood ;; esac; } # what an app that scans has more of
+draws_spaces() { case " $uses " in *" space "*) native_host+=(-DSPACE) ;; esac; for part in surfaces shade figures crowds matter sky mirrors lamps bloom sprays; do case " $uses " in *" $part "*) native_host+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done; case " $uses " in *" effect "*) native_host+=(-DEFFECT) ;; esac; case " $uses " in *" looks "*) native_host+=(-DLOOKS) ;; esac; case " $uses " in *" behind "*) native_host+=(-DBEHIND) ;; esac; }
+# What an app that scans, or in which solids fall, has more of. Both use the core from another thread.
+more() { case " $uses " in *" scan "*) echo platform/scan/embed_scan.blood ;; esac; case " $uses " in *" matter "*) echo platform/matter/embed_matter.blood ;; esac; }
 # What the app uses of packages/flodd/device.blood and database.blood. A development build has all, because the next change may use it.
-uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online view secret prove enter record stream talk full fetch timer keep open texts pictures space effect looks behind"
+uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online view secret prove enter record stream talk full fetch timer keep open texts pictures space surfaces shade figures crowds sky mirrors lamps bloom sprays effect looks behind"
 
 cp "$here/AndroidManifest.xml" "$manifest"
 own=$(sh tools/flodd about "$name" "$manifest") # the app's own id, if it has one
@@ -66,7 +67,7 @@ if [ -n "${DEV:-}" ]; then
   native "${host[@]}" "${native_host[@]}" -L"$lib" -lflodd_core -Wl,-s -o "$lib/libflodd_host.so"
 elif [ -n "${STATE:-}" ]; then
   uses=$(sh tools/flodd parts "$name" android-arm64)
-  sh tools/flodd overlay "$name" "$out/state" platform/state/embed_state.blood $(scanner)
+  sh tools/flodd overlay "$name" "$out/state" platform/state/embed_state.blood $(more)
   host+=($here/state/state.c)
   reads_codes
   released "$out/state"
@@ -76,7 +77,7 @@ elif [ -n "${STATE:-}" ]; then
 else
   uses=$(sh tools/flodd parts "$name" android-arm64)
   from=.
-  if [ -n "$(scanner)" ]; then from=$out/scan; sh tools/flodd overlay "$name" "$from" $(scanner); fi
+  if [ -n "$(more)" ]; then from=$out/more; sh tools/flodd overlay "$name" "$from" $(more); fi
   reads_codes
   released "$from" & core=$! # beside the Java code
 fi

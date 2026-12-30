@@ -1,0 +1,671 @@
+/// Who is close to whom, and where they touch.
+namespace flodd.matter
+
+/// Cells that lie beside each other along x lie beside each other in `start`, so three of them are one look. Cells that share a place by chance do no harm.
+@derive(std.Default)
+struct Grid {
+    start: Vec<u32> = []
+    fill: Vec<u32> = []
+    /// Whether something at rest is in a cell.
+    ice: Vec<bool> = []
+    /// How many solids have their cell in `World.cells`, and the place of each in the lists below.
+    keyed: u64 = 0
+    rank: Vec<u32> = []
+    who: Vec<u32> = []
+    x: Vec<f32> = []
+    y: Vec<f32> = []
+    z: Vec<f32> = []
+    dx: Vec<f32> = []
+    dy: Vec<f32> = []
+    dz: Vec<f32> = []
+    mask: u32 = 0
+}
+
+@inline(always)
+priv fn row(y: i32, z: i32) -> u32 { ((y.cast_unsigned().wrapping_mul(0x9e3779b1) ^ z.cast_unsigned().wrapping_mul(0x85ebca77)).wrapping_mul(0xc2b2ae3d)) >> 7 }
+
+/// The cell of a place. What flies very far away shares the last one.
+@inline(always)
+priv fn cell(v: f32) -> i32 { std.f32.floor(std.f32.min(std.f32.max(v, -1.0e6), 1.0e6)).to_i32() }
+
+@inline(always)
+priv fn spot(row: u32, x: i32, mask: u32) -> u32 { row.wrapping_add(x.cast_unsigned()) & mask }
+
+/// The cell of a solid.
+@inline(always)
+fn key_of(at: simd<f32, 4>, k: f32, mask: u32) -> u32 { let p = xyz(at); spot(row(cell(p.y * k), cell(p.z * k)), cell(p.x * k), mask) }
+
+priv fn World.sort_grid(mut w: World, crew: |mut World, u64| -> ()) {
+    let count = w.bodies.len()
+    let room: u32 = 1024
+    while room.to_u64() < count * 2 && room < 1 << 18 { room *= 2 }
+    if w.grid.mask != room - 1 {
+        w.grid.mask = room - 1
+        w.grid.keyed = 0
+        w.grid.start = Vec.filled(room.to_u64() + 8, 0)
+        w.grid.fill = Vec.filled(room.to_u64() + 8, 0)
+        w.grid.ice = Vec.filled(room.to_u64(), false)
+    } else {
+        std.slice.fill(mut w.grid.start, 0)
+        std.slice.fill(mut w.grid.ice, false)
+    }
+    if w.cells.len() < count + 4 {
+        w.grid.keyed = 0
+        w.cells = Vec.filled(count + 64, 0)
+        w.grid.rank = Vec.filled(count + 64, 0)
+        w.grid.who = Vec.filled(count + 64, 0)
+        w.grid.x = Vec.filled(count + 64, 0.0)
+        w.grid.y = Vec.filled(count + 64, 0.0)
+        w.grid.z = Vec.filled(count + 64, 0.0)
+        w.grid.dx = Vec.filled(count + 64, 0.0)
+        w.grid.dy = Vec.filled(count + 64, 0.0)
+        w.grid.dz = Vec.filled(count + 64, 0.0)
+    }
+    // Whoever moves keeps this up to date, see [[move_on]].
+    for i in w.grid.keyed..count { w.cells[i] = key_of(w.bodies[i].at, 1.0 / w.scale.cell, w.grid.mask) }
+    w.grid.keyed = count
+    sort_cells(mut w.grid.start, mut w.grid.fill, mut w.grid.ice, w.cells, mut w.grid.rank, w.flags)
+    w.now = .Fill
+    crew(mut w, (count + CROWD * 8 - 1) / (CROWD * 8))
+}
+
+priv fn sort_cells(mut start: [u32], mut fill: [u32], mut ice: [bool], key: [u32], mut rank: [u32], flags: [u8]) {
+    for i in 1..flags.len() {
+        if flags[i] & LARGE != 0 { continue }
+        let h = key[i].to_u64()
+        start[h + 1] += 1
+        if flags[i] & AWAKE == 0 { ice[h] = true }
+    }
+    let sum: u32 = 0
+    for i in 0..start.len() { sum += start[i]; start[i] = sum }
+    let _ = std.slice.copy_from(mut fill, start)
+    for i in 1..flags.len() {
+        if flags[i] & LARGE != 0 { continue }
+        let h = key[i].to_u64()
+        rank[i] = fill[h]
+        fill[h] += 1
+    }
+}
+
+/// Writes some of the solids to their places in the lists.
+fn fill_cells(job: u64, rank: [u32], bodies: [Body], spans: [simd<f32, 4>], flags: [u8], mut who: [u32], mut x: [f32], mut y: [f32], mut z: [f32], mut dx: [f32], mut dy: [f32], mut dz: [f32]) {
+    for i in std.num.max(job * CROWD * 8, 1)..std.num.min((job + 1) * CROWD * 8, bodies.len()) {
+        if flags[i] & LARGE != 0 { continue }
+        let j = rank[i].to_u64()
+        let p = xyz(bodies[i].at)
+        let s = xyz(spans[i])
+        who[j] = i.to_u32()
+        x[j] = p.x
+        y[j] = p.y
+        z[j] = p.z
+        dx[j] = s.x
+        dy[j] = s.y
+        dz[j] = s.z
+    }
+}
+
+/// Where a pair is in the table of the odd ones.
+@inline(always)
+priv fn mix(a: u32, b: u32) -> u32 { (a.wrapping_mul(0x9e3779b1) ^ b.wrapping_mul(0x85ebca77)).wrapping_mul(0xc2b2ae3d) >> 8 }
+
+priv fn World.index_odd(mut w: World) {
+    let room: u64 = 64
+    while room < w.odd.len() * 2 { room *= 2 }
+    if w.table.len() != room { w.table = Vec.filled(room, 0) } else { std.slice.fill(mut w.table, 0) }
+    for i in w.odd {
+        let p = w.old_pairs[i.to_u64()]
+        let h = mix(p.a, p.b).to_u64() & (room - 1)
+        while w.table[h] != 0 { h = (h + 1) & (room - 1) }
+        w.table[h] = i + 1
+    }
+}
+
+/// Where the pair of `i`, which looks, and `o` was in the step before.
+@inline(always)
+priv fn known(pairs: [Pair], from: [u32], to: [u32], i: u32, o: u32) -> u32 {
+    let k = i ^ o
+    for j in from[i.to_u64()].to_u64()..to[i.to_u64()].to_u64() { if pairs[j].a ^ pairs[j].b == k { return j.to_u32() } }
+    if o != 0 { for j in from[o.to_u64()].to_u64()..to[o.to_u64()].to_u64() { if pairs[j].a ^ pairs[j].b == k { return j.to_u32() } } }
+    std.u32.MAX
+}
+
+@inline
+priv fn World.pair_up(w: World, mut found: Found, i: u32, o: u32) {
+    // A block comes before a ball, else the smaller number before the larger one.
+    let ball = w.bodies[i.to_u64()].at.lane(3) > 0.0
+    let other = w.bodies[o.to_u64()].at.lane(3) > 0.0
+    let (a, b) = if o == 0 { (o, i) } else if ball != other { if ball { (o, i) } else { (i, o) } } else if i < o { (i, o) } else { (o, i) }
+    let at = known(w.old_pairs, w.from, w.to, i, o)
+    if at == std.u32.MAX && !w.odd.is_empty() {
+        let mask = w.table.len() - 1
+        let h = mix(a, b).to_u64() & mask
+        while w.table[h] != 0 {
+            let p = w.old_pairs[w.table[h].to_u64() - 1]
+            if p.a == a && p.b == b { at = w.table[h] - 1; break }
+            h = (h + 1) & mask
+        }
+    }
+    found.pairs.push(if at == std.u32.MAX { Pair { a, b, slack: -1.0, n: 0, by: b == i } } else { Pair { by: b == i, ..w.old_pairs[at.to_u64()] } })
+    found.old.push(at)
+}
+
+/// The pairs of the awake solids from `first` to `last`, with where each was in the step before, and where the pairs of each solid end. `start` is how many
+/// pairs those before it have.
+@derive(std.Default)
+struct Found { pairs: Vec<Pair> = [], old: Vec<u32> = [], ends: Vec<u32> = [], start: u64 = 0, first: u64 = 0, last: u64 = 0 }
+
+/// How many solids look for their neighbours in one job.
+const CROWD: u64 = 256
+
+/// Finds all pairs. Who has hardly moved keeps those of the step before.
+fn World.look(mut w: World, crew: |mut World, u64| -> ()) {
+    w.sort_grid(crew)
+    if !w.odd.is_empty() { w.index_odd() }
+    let jobs = w.jobs
+    w.now = .Look
+    crew(mut w, jobs)
+    let sum: u64 = 0
+    for i in 0..jobs { w.found[i].start = sum; sum += w.found[i].pairs.len() }
+    w.pairs.truncate(sum)
+    while w.pairs.len() < sum { w.pairs.push(Pair { a: 0, b: 0, slack: 0.0, n: 0, by: false }) }
+    // This list never gets shorter, because to fill it again takes a while.
+    while w.touches.len() < sum { w.touches.push(NO_TOUCH) }
+}
+
+/// Looks for the neighbours of some solids.
+fn World.look_some(w: World, mut found: Found) {
+    found.pairs.clear()
+    found.old.clear()
+    found.ends.clear()
+    let s = w.scale
+    let g = w.grid
+    let k = 1.0 / s.cell
+    let gap = s.near + s.skin
+    let wide = s.reach + gap
+    for n in found.first..found.last {
+        if n > found.first { found.ends.push(found.pairs.len().to_u32()) }
+        let me = w.awake[n]
+        let i = me.to_u64()
+        if w.flags[i] & LOOKS == 0 {
+            for j in w.from[i].to_u64()..w.to[i].to_u64() {
+                let p = w.old_pairs[j]
+                let o = p.a ^ p.b ^ me
+                // It looks itself.
+                if o != 0 && w.flags[o.to_u64()] & LOOKS != 0 { continue }
+                found.pairs.push(Pair { by: p.b == me, ..p })
+                found.old.push(j.to_u32())
+            }
+            continue
+        }
+        let p = xyz(w.bodies[i].at)
+        let e = xyz(w.spans[i])
+        let big = w.flags[i] & LARGE != 0
+        if p.y - e.y < 2.0 * gap && std.f32.max(p.x.abs(), p.z.abs()) < w.ground && p.y > -s.unit { w.pair_up(mut found, me, 0) }
+        for q in 0..w.large.len() {
+            let o = w.large[q]
+            if o == me || w.has(o, AWAKE) && !(big && o > me) { continue }
+            let c = xyz(w.bodies[o.to_u64()].at)
+            let f = xyz(w.spans[o.to_u64()])
+            if (c.x - p.x).abs() < f.x + e.x + gap && (c.y - p.y).abs() < f.y + e.y + gap && (c.z - p.z).abs() < f.z + e.z + gap { w.pair_up(mut found, me, o) }
+        }
+        let (x0, x1) = (cell((p.x - e.x - wide) * k), cell((p.x + e.x + wide) * k))
+        let (y0, y1) = (cell((p.y - e.y - wide) * k), cell((p.y + e.y + wide) * k))
+        let (z0, z1) = (cell((p.z - e.z - wide) * k), cell((p.z + e.z + wide) * k))
+        let span = (x1 - x0 + 1).to_u32()
+        let (x, y, z) = (all(p.x), all(p.y), all(p.z))
+        let (ex, ey, ez) = (all(e.x + gap), all(e.y + gap), all(e.z + gap))
+        for cz in z0..=z1 {
+            for cy in y0..=y1 {
+                let first = spot(row(cy, cz), x0, g.mask)
+                let last = std.num.min(first + span, g.mask + 1)
+                let (from, to) = (g.start[first.to_u64()].to_u64(), g.start[last.to_u64()].to_u64())
+                // A row that runs over the end of the table goes on at its start.
+                let rest = if first + span > g.mask + 1 { g.start[std.num.min(first + span - g.mask - 1, g.mask).to_u64()].to_u64() } else { 0 }
+                for part in 0..2u64 {
+                    let (j, end) = if part == 0 { (from, to) } else { (0u64, rest) }
+                    while j < end {
+                        let m = std.simd.f32x4.abs(std.simd.f32x4.load_slice(g.x, j) - x) < ex + std.simd.f32x4.load_slice(g.dx, j)
+                        let m = m & (std.simd.f32x4.abs(std.simd.f32x4.load_slice(g.y, j) - y) < ey + std.simd.f32x4.load_slice(g.dy, j))
+                        let m = m & (std.simd.f32x4.abs(std.simd.f32x4.load_slice(g.z, j) - z) < ez + std.simd.f32x4.load_slice(g.dz, j))
+                        let bits = std.simd.boolx4.bitmask(m)
+                        if end - j < 4 { bits &= (1 << (end - j).to_u32()) - 1 }
+                        while bits != 0 {
+                            let o = g.who[j + bits.trailing_zeros().to_u64()]
+                            bits &= bits - 1
+                            if o == me { continue }
+                            if !big && o < me && w.flags[o.to_u64()] & (AWAKE | LOOKS) == AWAKE | LOOKS { continue }
+                            w.pair_up(mut found, me, o)
+                        }
+                        j += 4
+                    }
+                }
+            }
+        }
+    }
+    found.ends.push(found.pairs.len().to_u32())
+}
+
+/// Notes what rests in the way of something fast, so that both can give way when they meet.
+@inline
+fn look_ahead(mut found: Vec<u32>, g: Grid, s: Scale, at: simd<f32, 4>, span: simd<f32, 4>, speed: flodd.V3, flags: [u8]) {
+    let k = 1.0 / s.cell
+    let v = times(speed, STEP * 1.5)
+    if dot(v, v) < 0.01 * s.unit * s.unit { return }
+    let c = plus(xyz(at), times(v, 0.5))
+    let e = xyz(span)
+    let e = flodd.V3 { x: e.x + v.x.abs() * 0.5, y: e.y + v.y.abs() * 0.5, z: e.z + v.z.abs() * 0.5 }
+    for cz in cell((c.z - e.z - s.reach) * k)..=cell((c.z + e.z + s.reach) * k) {
+        for cy in cell((c.y - e.y - s.reach) * k)..=cell((c.y + e.y + s.reach) * k) {
+            let line = row(cy, cz)
+            for cx in cell((c.x - e.x - s.reach) * k)..=cell((c.x + e.x + s.reach) * k) {
+                let h = spot(line, cx, g.mask).to_u64()
+                if !g.ice[h] { continue }
+                for j in g.start[h].to_u64()..g.start[h + 1].to_u64() {
+                    if flags[g.who[j].to_u64()] & AWAKE != 0 { continue }
+                    let d = flodd.V3 { x: g.x[j] - c.x, y: g.y[j] - c.y, z: g.z[j] - c.z }
+                    if d.x.abs() < e.x + g.dx[j] && d.y.abs() < e.y + g.dy[j] && d.z.abs() < e.z + g.dz[j] && dot(d, v) > 0.0 { found.push(g.who[j]) }
+                }
+            }
+        }
+    }
+}
+
+/// Works out where the pairs touch. One that hardly changed only moves along.
+fn World.meet(mut w: World, crew: |mut World, u64| -> ()) {
+    w.now = .Meet
+    crew(mut w, w.jobs)
+}
+
+/// The same for what [[World.look_some]] found in one job.
+@inline(never)
+fn meet_some(found: Found, awake: [u32], mut from: [u32], mut to: [u32], mut pairs: [Pair], mut touches: [Touch], old: [Touch], bodies: [Body], moved: [Twin], s: Scale) {
+    let end = found.start.to_u32()
+    for n in found.first..found.last {
+        let i = awake[n].to_u64()
+        from[i] = end
+        end = found.start.to_u32() + found.ends[n - found.first]
+        to[i] = end
+    }
+    let waiting: [u32; 4] = [0, 0, 0, 0]
+    let have: u64 = 0
+    for j in 0..found.pairs.len() {
+        let c = found.start + j
+        let p = found.pairs[j]
+        pairs[c] = p
+        touches[c] = if p.n > 0 { old[found.old[j].to_u64()] } else { NO_TOUCH }
+        let (a, b) = (p.a.to_u64(), p.b.to_u64())
+        if bodies[b].at.lane(3) > 0.0 { round(mut pairs[c], mut touches[c], bodies[a], bodies[b], s.near); continue }
+        if a == 0 { ground(mut pairs[c], mut touches[c], bodies[b], s.near); continue }
+        if p.slack > 0.0 {
+            let (x, y) = (moved[a], moved[b])
+            let (ta, tb) = (xyz(x.b), xyz(y.b))
+            let far = minus(xyz(bodies[b].at), xyz(bodies[a].at))
+            let d = minus(xyz(y.a), xyz(x.a))
+            if p.n == 0 {
+                let left = p.slack - length(d) - length(minus(tb, ta)) * s.reach - length(ta) * length(far)
+                pairs[c].slack = left
+                if left > 0.0 { continue }
+            } else {
+                let t = touches[c]
+                let from = minus(far, d)
+                let r = xyz(t.p0)
+                let slid = minus(plus(d, cross(tb, minus(r, from))), cross(ta, r))
+                let left = p.slack - length(slid) - length(minus(tb, ta)) * 1.5 * s.unit
+                pairs[c].slack = left
+                if left > 0.0 {
+                    let n = xyz(t.n)
+                    let next = plus(n, cross(ta, n))
+                    touches[c] = Touch {
+                        n: vec(times(next, 1.0 / length(next)), t.n.lane(3))
+                        p0: along(t.p0, n, ta, tb, d, from), p1: along(t.p1, n, ta, tb, d, from), p2: along(t.p2, n, ta, tb, d, from), p3: along(t.p3, n, ta, tb, d, from)
+                        ..t
+                    }
+                    continue
+                }
+            }
+        }
+        waiting[have] = c.to_u32()
+        have += 1
+        if have == 4 { compare(mut pairs, mut touches, bodies, s, waiting, 4); have = 0 }
+    }
+    if have > 0 { for i in have..4 { waiting[i] = waiting[0] }; compare(mut pairs, mut touches, bodies, s, waiting, have) }
+}
+
+/// A point of a contact after both solids moved.
+@inline(always)
+priv fn along(p: simd<f32, 4>, n: flodd.V3, ta: flodd.V3, tb: flodd.V3, d: flodd.V3, from: flodd.V3) -> simd<f32, 4> {
+    let r = xyz(p)
+    let a = cross(ta, r)
+    let b = plus(d, cross(tb, minus(r, from)))
+    vec(plus(r, times(plus(a, b), 0.5)), p.lane(3) + dot(n, minus(b, a)))
+}
+
+priv fn single(mut p: Pair, mut t: Touch, n: flodd.V3, at: flodd.V3, gap: f32) {
+    t = Touch { n: vec(n, 0.0), slide: if p.n > 0 { four(t.slide.lane(0), t.slide.lane(1), t.slide.lane(2), 0.0) } else { all(0.0) }, push: if p.n > 0 { four(t.push.lane(0), 0.0, 0.0, 0.0) } else { all(0.0) }, p0: vec(at, gap), ..NO_TOUCH }
+    p.n = 1
+}
+
+@inline(always)
+priv fn inside(b: Body, d: flodd.V3) -> flodd.V3 { flodd.V3 { x: dot(xyz(b.u), d), y: dot(xyz(b.v), d), z: dot(xyz(b.w), d) } }
+@inline(always)
+priv fn outside(b: Body, d: flodd.V3) -> flodd.V3 { plus(plus(times(xyz(b.u), d.x), times(xyz(b.v), d.y)), times(xyz(b.w), d.z)) }
+@inline(always)
+priv fn half(b: Body) -> flodd.V3 { flodd.V3 { x: b.u.lane(3), y: b.v.lane(3), z: b.w.lane(3) } }
+
+@inline(always)
+priv fn limit(v: f32, h: f32) -> f32 { std.f32.max(-h, std.f32.min(h, v)) }
+
+/// A ball with the ground, a ball or a block.
+@inline(never)
+priv fn round(mut p: Pair, mut t: Touch, a: Body, b: Body, near: f32) {
+    p.slack = -1.0
+    let r = b.at.lane(3)
+    let d = minus(xyz(b.at), xyz(a.at))
+    if p.a == 0 {
+        if d.y - r > near { p.n = 0; return }
+        single(mut p, mut t, flodd.V3 { y: 1.0 }, flodd.V3 { x: d.x, y: d.y - r, z: d.z }, d.y - r)
+        return
+    }
+    let ra = a.at.lane(3)
+    if ra > 0.0 {
+        let l = length(d)
+        if l - ra - r > near { p.n = 0; return }
+        let n = if l > 1.0e-5 { times(d, 1.0 / l) } else { flodd.V3 { y: 1.0 } }
+        single(mut p, mut t, n, times(n, ra), l - ra - r)
+        return
+    }
+    let q = inside(a, d)
+    let h = half(a)
+    let x = flodd.V3 { x: limit(q.x, h.x), y: limit(q.y, h.y), z: limit(q.z, h.z) }
+    let e = minus(q, x)
+    let l = length(e)
+    let (n, gap) = if l > 1.0e-5 { (times(e, 1.0 / l), l) } else {
+        // The middle of the ball is in the block, so it leaves by the nearest side.
+        let (u, v, w) = (h.x - q.x.abs(), h.y - q.y.abs(), h.z - q.z.abs())
+        if u < v && u < w { (flodd.V3 { x: if q.x < 0.0 { -1.0 } else { 1.0 } }, -u) }
+        else if v < w { (flodd.V3 { y: if q.y < 0.0 { -1.0 } else { 1.0 } }, -v) }
+        else { (flodd.V3 { z: if q.z < 0.0 { -1.0 } else { 1.0 } }, -w) }
+    }
+    if gap - r > near { p.n = 0; return }
+    single(mut p, mut t, outside(a, n), outside(a, x), gap - r)
+}
+
+/// The corners of a cut polygon, before the best four are chosen.
+@derive(Copy)
+struct Cut { x: [f32; 16], y: [f32; 16], z: [f32; 16], id: [u32; 16], n: u64 }
+
+@inline(never)
+priv fn ground(mut p: Pair, mut t: Touch, b: Body, near: f32) {
+    p.slack = -1.0
+    let h = half(b)
+    let at = xyz(b.at)
+    let (u, v, w) = (times(xyz(b.u), h.x), times(xyz(b.v), h.y), times(xyz(b.w), h.z))
+    let c = Cut { x: [0.0; 16], y: [0.0; 16], z: [0.0; 16], id: [0; 16], n: 0 }
+    let gaps: [f32; 16] = [0.0; 16]
+    for i in 0..8u32 {
+        let r = plus(plus(plus(at, times(u, if i & 1 != 0 { 1.0 } else { -1.0 })), times(v, if i & 2 != 0 { 1.0 } else { -1.0 })), times(w, if i & 4 != 0 { 1.0 } else { -1.0 }))
+        if r.y >= near { continue }
+        c.x[c.n] = r.x; c.y[c.n] = r.y; c.z[c.n] = r.z; c.id[c.n] = i
+        gaps[c.n] = r.y
+        c.n += 1
+    }
+    if c.n == 0 { p.n = 0; return }
+    keep(mut p, mut t, flodd.V3 { y: 1.0 }, c, gaps)
+}
+
+/// Keeps the four points that say most, with what they did before.
+@inline(never)
+priv fn keep(mut p: Pair, mut t: Touch, n: flodd.V3, c: Cut, gaps: [f32; 16]) {
+    let best: [u64; 4] = [0, 1, 2, 3]
+    let count = c.n
+    if count > 4 {
+        let deep: u64 = 0
+        for i in 1..count { if gaps[i] < gaps[deep] { deep = i } }
+        let o = flodd.V3 { x: c.x[deep], y: c.y[deep], z: c.z[deep] }
+        let far: u64 = 0
+        let most: f32 = -1.0
+        for i in 0..count {
+            let e = flodd.V3 { x: c.x[i] - o.x, y: c.y[i] - o.y, z: c.z[i] - o.z }
+            let q = dot(e, e)
+            if q > most { most = q; far = i }
+        }
+        let side = cross(n, flodd.V3 { x: c.x[far] - o.x, y: c.y[far] - o.y, z: c.z[far] - o.z })
+        let (left, right) = (deep, deep)
+        let (low, high) = (-1.0e-6f32, 1.0e-6f32)
+        for i in 0..count {
+            let q = dot(side, flodd.V3 { x: c.x[i] - o.x, y: c.y[i] - o.y, z: c.z[i] - o.z })
+            if q > high { high = q; right = i }
+            if q < low { low = q; left = i }
+        }
+        best = [deep, far, right, left]
+        count = 4
+        if left == deep { count = 3 }
+        if right == deep { best[2] = left; count -= 1 }
+    }
+    let was = t.n.lane(3).to_bits()
+    let push = std.simd.f32x4.to_array(t.push)
+    let next: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    let points: [simd<f32, 4>; 4] = [all(0.0), all(0.0), all(0.0), all(0.0)]
+    let ids: u32 = 0
+    let middle = all(0.0)
+    for i in 0..count {
+        let j = best[i]
+        for q in 0..p.n.to_u32() { if was >> (q * 8) & 255 == c.id[j] { next[i] = push[q.to_u64()] } }
+        ids |= c.id[j] << (i.to_u32() * 8)
+        points[i] = four(c.x[j], c.y[j], c.z[j], gaps[j])
+        middle = middle + points[i]
+    }
+    let k = 1.0 / count.to_f32()
+    let m = xyz(middle * all(k))
+    let arm: f32 = 0.0
+    for i in 0..count { arm += length(minus(xyz(points[i]), m)) }
+    let old = if p.n > 0 { std.simd.f32x4.to_array(t.slide) } else { [0.0f32, 0.0, 0.0, 0.0] }
+    t = Touch { n: vec(n, std.f32.from_bits(ids)), slide: four(old[0], old[1], old[2], arm * k), push: std.simd.f32x4.from_array(next), p0: points[0], p1: points[1], p2: points[2], p3: points[3] }
+    p.n = count.to_u8()
+}
+
+/// Three numbers of each of four solids.
+@derive(Copy)
+struct Row3 { x: simd<f32, 4>, y: simd<f32, 4>, z: simd<f32, 4> }
+
+@inline(always)
+priv fn across(a: Row3, b: Row3) -> simd<f32, 4> { a.x * b.x + a.y * b.y + a.z * b.z }
+
+/// The best axis so far of four pairs: how far apart they are along it, and which it is.
+@derive(Copy)
+struct Axis { gap: simd<f32, 4>, which: simd<f32, 4> }
+
+@inline(always)
+priv fn Axis.better(o: Axis, gap: simd<f32, 4>, which: f32, by: f32) -> Axis {
+    let m = gap > o.gap + all(by)
+    Axis { gap: pick(m, gap, o.gap), which: pick(m, all(which), o.which) }
+}
+
+/// Four pairs of blocks at once: whether there is a direction along which they are apart, and if not, the one in which they are the least deep in each other.
+@inline(never)
+priv fn compare(mut pairs: [Pair], mut touches: [Touch], bodies: [Body], scale: Scale, which: [u32; 4], have: u64) {
+    let near = scale.near
+    let unit = scale.unit
+    let (p0, p1, p2, p3) = (pairs[which[0].to_u64()], pairs[which[1].to_u64()], pairs[which[2].to_u64()], pairs[which[3].to_u64()])
+    let (a0, a1, a2, a3) = (bodies[p0.a.to_u64()], bodies[p1.a.to_u64()], bodies[p2.a.to_u64()], bodies[p3.a.to_u64()])
+    let (b0, b1, b2, b3) = (bodies[p0.b.to_u64()], bodies[p1.b.to_u64()], bodies[p2.b.to_u64()], bodies[p3.b.to_u64()])
+    let (x, y, z, hx) = turn(a0.u, a1.u, a2.u, a3.u)
+    let au = Row3 { x, y, z }
+    let (x, y, z, hy) = turn(a0.v, a1.v, a2.v, a3.v)
+    let av = Row3 { x, y, z }
+    let (x, y, z, hz) = turn(a0.w, a1.w, a2.w, a3.w)
+    let aw = Row3 { x, y, z }
+    let (x, y, z, kx) = turn(b0.u, b1.u, b2.u, b3.u)
+    let bu = Row3 { x, y, z }
+    let (x, y, z, ky) = turn(b0.v, b1.v, b2.v, b3.v)
+    let bv = Row3 { x, y, z }
+    let (x, y, z, kz) = turn(b0.w, b1.w, b2.w, b3.w)
+    let bw = Row3 { x, y, z }
+    let (x, y, z, _) = turn(b0.at - a0.at, b1.at - a1.at, b2.at - a2.at, b3.at - a3.at)
+    let d = Row3 { x, y, z }
+    let (r00, r01, r02) = (across(au, bu), across(au, bv), across(au, bw))
+    let (r10, r11, r12) = (across(av, bu), across(av, bv), across(av, bw))
+    let (r20, r21, r22) = (across(aw, bu), across(aw, bv), across(aw, bw))
+    let t = all(1.0e-6)
+    let (q00, q01, q02) = (std.simd.f32x4.abs(r00) + t, std.simd.f32x4.abs(r01) + t, std.simd.f32x4.abs(r02) + t)
+    let (q10, q11, q12) = (std.simd.f32x4.abs(r10) + t, std.simd.f32x4.abs(r11) + t, std.simd.f32x4.abs(r12) + t)
+    let (q20, q21, q22) = (std.simd.f32x4.abs(r20) + t, std.simd.f32x4.abs(r21) + t, std.simd.f32x4.abs(r22) + t)
+    let (ta, tb, tc) = (across(au, d), across(av, d), across(aw, d))
+    let best = Axis { gap: all(-1.0e9), which: all(0.0) }
+    let best = best.better(std.simd.f32x4.abs(ta) - (hx + kx * q00 + ky * q01 + kz * q02), 0.0, 0.0)
+    let best = best.better(std.simd.f32x4.abs(tb) - (hy + kx * q10 + ky * q11 + kz * q12), 1.0, 0.0)
+    let best = best.better(std.simd.f32x4.abs(tc) - (hz + kx * q20 + ky * q21 + kz * q22), 2.0, 0.0)
+    // The faces of the first one are preferred, so that the choice does not go back and forth.
+    let some = 0.004 * unit
+    let g3 = std.simd.f32x4.abs(across(bu, d)) - (kx + hx * q00 + hy * q10 + hz * q20)
+    let g4 = std.simd.f32x4.abs(across(bv, d)) - (ky + hx * q01 + hy * q11 + hz * q21)
+    let g5 = std.simd.f32x4.abs(across(bw, d)) - (kz + hx * q02 + hy * q12 + hz * q22)
+    let apart = vmax(vmax(best.gap, g3), vmax(g4, g5))
+    let best = best.better(g3, 3.0, some).better(g4, 4.0, some).better(g5, 5.0, some)
+    if std.simd.boolx4.bitmask(apart > all(near)) != 15 {
+        let e = Axis { gap: all(-1.0e9), which: all(6.0) }
+        let e = e.better(edge(r00, tc * r10 - tb * r20, hy * q20 + hz * q10 + ky * q02 + kz * q01), 6.0, 0.0)
+        let e = e.better(edge(r01, tc * r11 - tb * r21, hy * q21 + hz * q11 + kz * q00 + kx * q02), 7.0, 0.0)
+        let e = e.better(edge(r02, tc * r12 - tb * r22, hy * q22 + hz * q12 + kx * q01 + ky * q00), 8.0, 0.0)
+        let e = e.better(edge(r10, ta * r20 - tc * r00, hz * q00 + hx * q20 + ky * q12 + kz * q11), 9.0, 0.0)
+        let e = e.better(edge(r11, ta * r21 - tc * r01, hz * q01 + hx * q21 + kz * q10 + kx * q12), 10.0, 0.0)
+        let e = e.better(edge(r12, ta * r22 - tc * r02, hz * q02 + hx * q22 + kx * q11 + ky * q10), 11.0, 0.0)
+        let e = e.better(edge(r20, tb * r00 - ta * r10, hx * q10 + hy * q00 + ky * q22 + kz * q21), 12.0, 0.0)
+        let e = e.better(edge(r21, tb * r01 - ta * r11, hx * q11 + hy * q01 + kz * q20 + kx * q22), 13.0, 0.0)
+        let e = e.better(edge(r22, tb * r02 - ta * r12, hx * q12 + hy * q02 + kx * q21 + ky * q20), 14.0, 0.0)
+        apart = vmax(apart, e.gap)
+        let m = e.gap > best.gap + all(0.01 * unit)
+        best = Axis { gap: pick(m, e.gap, best.gap), which: pick(m, e.which, best.which) }
+    }
+    let gaps = std.simd.f32x4.to_array(apart)
+    let depth = std.simd.f32x4.to_array(best.gap)
+    let codes = std.simd.f32x4.to_array(best.which)
+    let ends = [(a0, b0), (a1, b1), (a2, b2), (a3, b3)]
+    for l in 0..have {
+        let c = which[l].to_u64()
+        if gaps[l] > near {
+            pairs[c].n = 0
+            pairs[c].slack = gaps[l] - near
+        } else {
+            let (a, b) = ends[l]
+            cut(mut pairs[c], mut touches[c], a, b, codes[l].to_i32(), depth[l], scale)
+        }
+    }
+}
+
+/// How far two blocks are apart along what is at right angles to an edge of each. Nothing for edges that run the same way.
+@inline(always)
+priv fn edge(r: simd<f32, 4>, t: simd<f32, 4>, both: simd<f32, 4>) -> simd<f32, 4> {
+    let l = all(1.0) - r * r
+    let ok = l > all(1.0e-3)
+    pick(ok, (std.simd.f32x4.abs(t) - both) / std.simd.f32x4.sqrt(vmax(l, all(1.0e-3))), all(-1.0e9))
+}
+
+@inline(always)
+priv fn Body.axis(b: Body, i: i32) -> flodd.V3 { if i == 0 { xyz(b.u) } else if i == 1 { xyz(b.v) } else { xyz(b.w) } }
+@inline(always)
+priv fn Body.side(b: Body, i: i32) -> f32 { if i == 0 { b.u.lane(3) } else if i == 1 { b.v.lane(3) } else { b.w.lane(3) } }
+@inline(always)
+priv fn after(i: i32) -> i32 { if i == 2 { 0 } else { i + 1 } }
+
+/// The points where two blocks touch, once the axis is known.
+@inline(never)
+priv fn cut(mut p: Pair, mut t: Touch, a: Body, b: Body, code: i32, depth: f32, s: Scale) {
+    let d = minus(xyz(b.at), xyz(a.at))
+    p.slack = 0.03 * s.unit
+    let c = Cut { x: [0.0; 16], y: [0.0; 16], z: [0.0; 16], id: [0; 16], n: 0 }
+    let gaps: [f32; 16] = [0.0; 16]
+    if code >= 6 {
+        // Two edges, which touch in one point.
+        let (i, j) = ((code - 6) / 3, (code - 6) % 3)
+        let (u, v) = (a.axis(i), b.axis(j))
+        let n = cross(u, v)
+        let n = times(n, 1.0 / length(n))
+        let n = if dot(n, d) < 0.0 { times(n, -1.0) } else { n }
+        let x = flodd.V3 { }
+        let y = d
+        for k in 0..3i32 {
+            if k != i { let e = a.axis(k); x = plus(x, times(e, if dot(e, n) > 0.0 { a.side(k) } else { -a.side(k) })) }
+            if k != j { let e = b.axis(k); y = plus(y, times(e, if dot(e, n) > 0.0 { -b.side(k) } else { b.side(k) })) }
+        }
+        let e = minus(y, x)
+        let uv = dot(u, v)
+        let k = 1.0 / (1.0 - uv * uv)
+        let (eu, ev) = (dot(e, u), dot(e, v))
+        let at = times(plus(plus(x, times(u, limit((eu - uv * ev) * k, a.side(i)))), plus(y, times(v, limit((uv * eu - ev) * k, b.side(j))))), 0.5)
+        c.x[0] = at.x; c.y[0] = at.y; c.z[0] = at.z; c.id[0] = 200; c.n = 1
+        gaps[0] = depth
+        keep(mut p, mut t, n, c, gaps)
+        return
+    }
+    // A face of one of them, `f`, and the face of the other one, `o`, that looks at it the most.
+    let first = code < 3
+    let i = if first { code } else { code - 3 }
+    let (f, o) = if first { (a, b) } else { (b, a) }
+    let away = if first { d } else { times(d, -1.0) }
+    let n = f.axis(i)
+    let n = if dot(n, away) < 0.0 { times(n, -1.0) } else { n }
+    let (iu, iv) = (after(i), after(after(i)))
+    let (fu, fv) = (f.axis(iu), f.axis(iv))
+    let (hu, hv, hn) = (f.side(iu), f.side(iv), f.side(i))
+    let (qx, qy, qz) = (dot(xyz(o.u), n), dot(xyz(o.v), n), dot(xyz(o.w), n))
+    let (k, q) = if qx.abs() >= qy.abs() && qx.abs() >= qz.abs() { (0i32, qx) } else if qy.abs() >= qz.abs() { (1i32, qy) } else { (2i32, qz) }
+    let middle = plus(away, times(o.axis(k), if q > 0.0 { -o.side(k) } else { o.side(k) }))
+    let (ku, kv) = (after(k), after(after(k)))
+    let eu = times(o.axis(ku), o.side(ku))
+    let ev = times(o.axis(kv), o.side(kv))
+    let (mu, mv, mn) = (dot(middle, fu), dot(middle, fv), dot(middle, n) - hn)
+    let (uu, uv, un) = (dot(eu, fu), dot(eu, fv), dot(eu, n))
+    let (vu, vv, vn) = (dot(ev, fu), dot(ev, fv), dot(ev, n))
+    c.x[0] = mu - uu - vu; c.y[0] = mv - uv - vv; c.z[0] = mn - un - vn; c.id[0] = 0
+    c.x[1] = mu + uu - vu; c.y[1] = mv + uv - vv; c.z[1] = mn + un - vn; c.id[1] = 1
+    c.x[2] = mu + uu + vu; c.y[2] = mv + uv + vv; c.z[2] = mn + un + vn; c.id[2] = 2
+    c.x[3] = mu - uu + vu; c.y[3] = mv - uv + vv; c.z[3] = mn - un + vn; c.id[3] = 3
+    c.n = 4
+    clip(mut c, true, -1.0, hu, 16)
+    clip(mut c, true, 1.0, hu, 48)
+    clip(mut c, false, -1.0, hv, 80)
+    clip(mut c, false, 1.0, hv, 112)
+    let base = if first { flodd.V3 { } } else { d }
+    let kept: u64 = 0
+    for j in 0..c.n {
+        let g = c.z[j]
+        if g >= s.near { continue }
+        let at = plus(plus(plus(base, times(fu, c.x[j])), times(fv, c.y[j])), times(n, hn + g * 0.5))
+        c.x[kept] = at.x; c.y[kept] = at.y; c.z[kept] = at.z; c.id[kept] = c.id[j]
+        gaps[kept] = g
+        kept += 1
+    }
+    c.n = kept
+    if kept == 0 { p.n = 0; p.slack = -1.0; return }
+    keep(mut p, mut t, if first { n } else { times(n, -1.0) }, c, gaps)
+}
+
+/// Cuts off what lies beyond `h` on one side.
+@inline(always)
+priv fn clip(mut c: Cut, along_x: bool, sign: f32, h: f32, name: u32) {
+    let beyond = false
+    for j in 0..c.n { if (if along_x { c.x[j] } else { c.y[j] }) * sign > h { beyond = true } }
+    if beyond { clip_more(mut c, along_x, sign, h, name) }
+}
+
+@inline(never)
+priv fn clip_more(mut c: Cut, along_x: bool, sign: f32, h: f32, name: u32) {
+    let o = c
+    let n: u64 = 0
+    for j in 0..o.n {
+        let l = if j + 1 == o.n { 0 } else { j + 1 }
+        let d0 = (if along_x { o.x[j] } else { o.y[j] }) * sign - h
+        let d1 = (if along_x { o.x[l] } else { o.y[l] }) * sign - h
+        if d0 <= 0.0 && n < 16 { c.x[n] = o.x[j]; c.y[n] = o.y[j]; c.z[n] = o.z[j]; c.id[n] = o.id[j]; n += 1 }
+        if (d0 <= 0.0) != (d1 <= 0.0) && n < 16 {
+            let t = d0 / (d0 - d1)
+            c.x[n] = o.x[j] + t * (o.x[l] - o.x[j])
+            c.y[n] = o.y[j] + t * (o.y[l] - o.y[j])
+            c.z[n] = o.z[j] + t * (o.z[l] - o.z[j])
+            c.id[n] = name + if d0 <= 0.0 { o.id[j] & 15 } else { (o.id[l] & 15) + 16 }
+            n += 1
+        }
+    }
+    c.n = n
+}

@@ -3,7 +3,8 @@
 /// The app describes the space anew in each build, like everything else, and [[Ui.seconds]] moves it. The box is see-through, so it can
 /// lie behind or in front of other content. An app says with [[Parts]] whether it has any of this, so that the others do not carry it.
 ///
-/// `space_paint.blood` draws it on the CPU, `space_gpu.blood` hands it to a graphics chip.
+/// `space_paint.blood` draws it on the CPU, `space_gpu.blood` hands it to a graphics chip. Pictures on solids are in `space_cover.blood`, shadows in
+/// `space_shade.blood` and figures that move in `figure.blood`; each is a part of its own.
 namespace flodd
 
 /// A place or a direction: `x` to the right, `y` up, `z` towards the viewer. The unit is up to the app.
@@ -26,7 +27,7 @@ pub fn V3.length(a: V3) -> f32 { a.dot(a).sqrt() }
 pub fn V3.unit(a: V3) -> V3 { V3 { }.plus(a, 1.0 / std.f32.max(a.length(), 1.0e-9)) }
 
 /// Where a solid is and how it looks.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, Keep)
 pub struct Solid {
     /// The place of its middle.
     at: V3 = V3 { }
@@ -56,6 +57,8 @@ pub struct Camera {
     sky: f32 = 0.3
     /// How far away a solid has faded into what lies behind the box. 0 for never.
     mist: f32 = 0.0
+    /// Lets a graphics chip that is too slow for this space draw it coarser while it moves, and in full once it rests. Without it the look never changes.
+    coarse_if_slow: bool = false
 }
 
 /// A shape from a file, which `flodd model FILE.glb` writes into the app as a constant.
@@ -85,23 +88,33 @@ fn Pose3.holding(f: Pose3, s: Solid) -> Pose3 {
 
 @inline(never)
 priv fn Pose3.turned(f: Pose3, s: Solid) -> Pose3 {
-    let none = V3 { }
-    let at = f.point(s.at)
     let (sin, cos) = sines(s.turn)
     let (ss, cs) = (sin.x * sin.y, cos.x * sin.y)
+    // Four numbers at once, of which the last one is left over.
+    let a = std.simd.f32x4.from_array([f.a.x, f.a.y, f.a.z, f.b.x])
+    let b = std.simd.f32x4.from_array([f.b.x, f.b.y, f.b.z, f.c.x])
+    let c = std.simd.f32x4.from_array([f.c.x, f.c.y, f.c.z, f.at.x])
+    let at = std.simd.f32x4.from_array([f.at.x, f.at.y, f.at.z, 0.0])
+    let (w, h, d) = (s.size.x, s.size.y, s.size.z)
     Pose3 {
-        a: none.plus(f.way(V3 { x: cos.y * cos.z, y: cos.y * sin.z, z: -sin.y }), s.size.x)
-        b: none.plus(f.way(V3 { x: ss * cos.z - cos.x * sin.z, y: ss * sin.z + cos.x * cos.z, z: sin.x * cos.y }), s.size.y)
-        c: none.plus(f.way(V3 { x: cs * cos.z + sin.x * sin.z, y: cs * sin.z - sin.x * cos.z, z: cos.x * cos.y }), s.size.z)
-        at
+        a: first_three(a * all(cos.y * cos.z * w) + b * all(cos.y * sin.z * w) - c * all(sin.y * w))
+        b: first_three(a * all((ss * cos.z - cos.x * sin.z) * h) + b * all((ss * sin.z + cos.x * cos.z) * h) + c * all(sin.x * cos.y * h))
+        c: first_three(a * all((cs * cos.z + sin.x * sin.z) * d) + b * all((cs * sin.z - sin.x * cos.z) * d) + c * all(cos.x * cos.y * d))
+        at: first_three(at + a * all(s.at.x) + b * all(s.at.y) + c * all(s.at.z))
     }
+}
+
+@inline(always)
+priv fn first_three(v: simd<f32, 4>) -> V3 {
+    let out = std.simd.f32x4.to_array(v)
+    V3 { x: out[0], y: out[1], z: out[2] }
 }
 
 /// To the nearest whole number, for what is below four millions.
 @inline(always)
 priv fn to_whole(v: simd<f32, 4>) -> simd<f32, 4> { v + all(12582912.0) - all(12582912.0) }
 
-/// The sines and the cosines of three angles in degrees at once, right to six digits.
+/// The sines and the cosines of three angles in degrees at once, right to seven digits.
 @inline(always)
 fn sines(v: V3) -> (V3, V3) {
     let d = std.simd.f32x4.from_array([v.x, v.y, v.z, 0.0])
@@ -115,13 +128,12 @@ priv fn sine_each(d: simd<f32, 4>) -> V3 {
     let x = (d - half * all(180.0)) * all(0.017453292)
     let odd = std.simd.f32x4.abs(half - to_whole(half * all(0.5)) * all(2.0))
     let q = x * x
-    let s = x * (all(1.0) + q * (all(-0.16666654611) + q * (all(0.0083321608736) + q * all(-0.00019515295891)))) * (all(1.0) - odd * all(2.0))
-    let out = std.simd.f32x4.to_array(s)
-    V3 { x: out[0], y: out[1], z: out[2] }
+    let s = x * (all(1.0) + q * (all(-0.16666667) + q * (all(0.0083333310) + q * (all(-0.00019840874) + q * (all(0.0000027525562) + q * all(-0.000000023889859)))))) * (all(1.0) - odd * all(2.0))
+    first_three(s)
 }
 
 /// How far from the middle of the picture to its upper edge a thing reaches that is 1 high and 1 before the eye.
-priv fn Camera.focus(c: Camera) -> f32 { sine(90.0 - c.lens * 0.5) / std.f32.max(sine(c.lens * 0.5), 0.001) }
+fn Camera.focus(c: Camera) -> f32 { sine(90.0 - c.lens * 0.5) / std.f32.max(sine(c.lens * 0.5), 0.001) }
 
 /// From the space to the eye, which looks along -z.
 fn Camera.frame(c: Camera) -> Pose3 {
@@ -134,17 +146,38 @@ fn Camera.frame(c: Camera) -> Pose3 {
     Pose3 { at: turned.way(V3 { }.plus(c.at, -1.0)), ..turned }
 }
 
-/// A solid as the renderers get it: `frame` leads to the eye, and `mesh` is a place in [[SpaceView.meshes]]. These are the sixteen words that a
+/// A solid as the renderers get it: `frame` leads to the eye, and `what` has [[Shape.mesh]] below and [[Shape.figure]] above. These are the sixteen words that a
 /// graphics chip reads, see `space_gpu.blood`.
 @derive(Copy, Eq)
-struct Shape { frame: Pose3, color: u32, gloss: f32, glow: f32, mesh: u32 }
+struct Shape { frame: Pose3, color: u32, gloss: f32, glow: f32, what: u32 }
 
-/// What the light and the lens are, for the eye.
+/// A solid that has yet to be turned, which is a third of the work for one of thousands: `frame` has its size, its angles and only then its place before the eye,
+/// and `glow` is below 0. A graphics chip turns it itself, and everyone else asks for [[Shape.placed]].
+@inline(always)
+fn Shape.loose(s: Shape) -> bool { s.glow < 0.0 }
+
+/// The shape with the three directions that it has before the eye. `home` leads there from the space.
+@inline
+fn Shape.placed(s: Shape, home: Pose3) -> Shape {
+    if !s.loose() { return s }
+    let f = Pose3 { at: V3 { }, ..home }.holding(Solid { size: s.frame.a, turn: s.frame.b })
+    Shape { frame: Pose3 { at: s.frame.at, ..f }, glow: -1.0 - s.glow, ..s }
+}
+
+/// Its place in [[SpaceView.meshes]].
+@inline(always)
+fn Shape.mesh(s: Shape) -> u64 { (s.what & 0xffff).to_u64() }
+/// Counts [[SpaceView.figures]] from 1 and is 0 for all that has no bones.
+@inline(always)
+fn Shape.figure(s: Shape) -> u64 { (s.what >> 16).to_u64() }
+
+/// What the light and the lens are, for the eye. `home` leads from the space to the eye, and `dark` is how dark shadows are.
 @derive(Copy, Eq)
-struct Eye { focus: f32 = 1.0, sun: V3 = V3 { z: 1.0 }, sky: f32 = 0.0, mist: f32 = 0.0
+struct Eye { focus: f32 = 1.0, sun: V3 = V3 { z: 1.0 }, sky: f32 = 0.0, mist: f32 = 0.0, home: Pose3 = STRAIGHT, dark: f32 = 0.0
     /// Nothing is nearer than this. The closer it is to what is nearest, the finer the chip can tell what lies behind something else, and the sooner
     /// it leaves that out.
     near: f32 = NEAREST
+    coarse_if_slow: bool = false
 }
 
 /// The shapes `from` to `to` belong to the node `id`, which can be tapped or has a name.
@@ -163,36 +196,60 @@ struct SpaceView {
     glass: Vec<u32> = []
     /// How many shapes there are. The list for a graphics chip does not have them, see [[give_shapes]].
     count: u64 = 0
+    /// Some of them are, see [[Shape.loose]].
+    loose: bool = false
     eye: Eye = Eye { }
     /// Solids that move on their own, see `swarm.blood`.
     swarms: Vec<SwarmView> = []
+    /// How the figures stand, with all their bones one after the other, see `figure.blood`.
+    figures: Vec<Stance> = []
+    bones: Vec<Pose3> = []
+    /// What the light sees, see `space_shade.blood`. Only the display list has it.
+    cast: Cast = Cast { }
     parts: Vec<SpacePart> = []
     meshes: Vec<Mesh> = []
     /// Another number for another picture.
     stamp: u64 = 0
     /// It is about to change again, so a renderer without a graphics chip may draw it coarser.
     moves: bool = false
+    /// The numbers of its effects, see `space_effects.blood`.
+    fx: Vec<f32> = []
 }
 
 /// What the body of [[Ui.space]] puts its solids into.
 pub struct Space<Msg> {
-    priv shapes: Vec<Shape> = []
-    priv counts: Vec<u32> = []
-    priv clear: Vec<u32> = []
+    priv pile: Pile = Pile { }
     priv meshes: Vec<Mesh> = []
     /// Those of the picture before, of which the first `swarm_count` are in this one too. `swarmed` says that one of them changed.
     priv swarms: Vec<SwarmView> = []
     priv swarm_count: u64 = 0
     priv swarmed: bool = false
-    /// How wide on the page something is that is 1 wide and 1 before the eye, or 0 when nobody knows yet.
-    priv near: f32 = 0.0
-    /// How far away the nearest solid is.
-    priv first: f32 = 1.0e9
-    priv inside: Pose3 = STRAIGHT
+    /// The time of this picture, and whether something in here goes on by itself, see [[Space.matter]].
+    priv now: f64 = NEXT_FRAME
+    priv restless: bool = false
+    priv figures: Vec<Stance> = []
+    priv bones: Vec<Pose3> = []
+    priv dark: f32 = 0.0
     priv named: Vec<Named<Msg>> = []
+    priv fx: Vec<f32> = []
 }
 
 priv struct Named<Msg> { label: str, msg: Msg, from: u64, to: u64 }
+
+/// The solids of a space, and what counts for each that comes.
+priv struct Pile {
+    shapes: Vec<Shape> = []
+    /// How many opaque ones there are of each mesh.
+    counts: Vec<u32> = []
+    clear: Vec<u32> = []
+    /// How wide on the page something is that is 1 wide and 1 before the eye, or 0 when nobody knows yet.
+    near: f32 = 0.0
+    /// How far away the nearest solid is.
+    first: f32 = 1.0e9
+    inside: Pose3 = STRAIGHT
+    /// Whether that is just the way to the eye, and nothing of the app's.
+    plain: bool = true
+}
 
 /// A box of the page that shows a space. Give both sides in `style`, or `.Fill`. Nothing is drawn where no solid is, so what lies below
 /// shines through, and a touch goes there as well unless it meets something that can be tapped.
@@ -203,8 +260,11 @@ priv struct Named<Msg> { label: str, msg: Msg, from: u64, to: u64 }
 @inline
 pub fn Ui.space<Msg>(mut ui: Ui<Msg>, camera: Camera, style: Style, body: (mut Space<Msg>) -> ()) {
     let place = open(mut ui, .Stack, style)
-    let g = Space<Msg> { meshes: needs_space(mut ui.tree, place.node), shapes: spare_shapes(mut ui.tree, place.node), swarms: last_swarms(mut ui.tree, place.node), near: ui.tree.nodes[place.node.to_u64()].size.h * 0.5 * camera.focus() }
-    g.inside = camera.frame()
+    let g = Space<Msg> { meshes: needs_space(mut ui.tree, place.node), swarms: last_swarms(mut ui.tree, place.node) }
+    g.pile.shapes = spare_shapes(mut ui.tree, place.node)
+    g.pile.inside = camera.frame()
+    g.pile.near = ui.tree.nodes[place.node.to_u64()].size.h * 0.5 * camera.focus()
+    if ui.in_frame { g.now = ui.now }
     body(mut g)
     ui.end_space(place.node, camera, move g)
     close(mut ui, place)
@@ -220,51 +280,102 @@ pub fn Space.ball<Msg>(mut g: Space<Msg>, s: Solid) {
     g.add(BALL, s)
 }
 
-/// A shape from a file. Its longest side is 1 before `Solid.size`.
-pub fn Space.model<Msg>(mut g: Space<Msg>, m: Model, s: Solid) {
+/// A shape from a file, a [[Model]] or a [[PaintedModel]]. Its longest side is 1 before `Solid.size`.
+pub fn Space.model<Msg, M: Shaped>(mut g: Space<Msg>, m: M, s: Solid) {
     let mesh = find_model(mut g.meshes, m)
-    g.add(mesh, s)
+    g.add_all(mesh, s)
 }
 
-fn find_model(mut meshes: Vec<Mesh>, m: Model) -> u32 {
+/// Adds a mesh and those that belong to it.
+@inline(never)
+priv fn Space.add_all<Msg>(mut g: Space<Msg>, mesh: u32, s: Solid) {
+    let at = mesh
+    g.add(at, s)
+    while g.meshes[at.to_u64()].more { at += 1; g.add(at, s) }
+}
+
+/// What `flodd model` makes of a file. A type of its own for each kind keeps the code of the others out of an app.
+pub trait Shaped {
+    fn number(m: Self) -> u64
+    /// Its meshes, at least one.
+    fn unpack(m: Self) -> Vec<Mesh>
+}
+
+impl Shaped for Model {
+    fn number(m: Model) -> u64 { m.id }
+    fn unpack(m: Model) -> Vec<Mesh> { [unpack_model(m)] }
+}
+
+/// The place of its first mesh. The others follow as long as `Mesh.more` says so.
+fn find_model<M: Shaped>(mut meshes: Vec<Mesh>, m: M) -> u32 {
+    let at = mesh_place(meshes, m.number())
+    if at.to_u64() == meshes.len() { meshes.append_move(m.unpack()) }
+    at
+}
+
+/// Behind all where it is not there yet.
+@inline(never)
+priv fn mesh_place(meshes: Vec<Mesh>, id: u64) -> u32 {
     let at: u64 = 0
-    while at < meshes.len() && meshes[at].id != m.id { at += 1 }
-    if at == meshes.len() { meshes.push(unpack_model(m)) }
+    while at < meshes.len() && meshes[at].id != id { at += 1 }
     at.to_u32()
 }
 
 /// Moves, turns and scales all that `body` adds, as one thing. The colour and light of `s` have no meaning here.
 @inline
 pub fn Space.group<Msg>(mut g: Space<Msg>, s: Solid, body: (mut Space<Msg>) -> ()) {
-    let before = g.inside
-    g.inside = before.holding(s)
+    let (before, plain) = (g.pile.inside, g.pile.plain)
+    g.pile.inside = before.holding(s)
+    g.pile.plain = false
     body(mut g)
-    g.inside = before
+    g.pile.inside = before
+    g.pile.plain = plain
 }
 
 /// What `body` adds is one thing that can be tapped, for a finger, the keyboard, a screen reader and a test. `label` is its name.
 @inline
 pub fn Space.tappable<Msg>(mut g: Space<Msg>, label: str, move msg: Msg, body: (mut Space<Msg>) -> ()) {
-    let from = g.shapes.len()
+    let from = g.pile.shapes.len()
     body(mut g)
-    g.named.push(Named { label: label.clone(), msg, from, to: g.shapes.len() })
+    g.named.push(Named { label: label.clone(), msg, from, to: g.pile.shapes.len() })
 }
 
-fn Space.add<Msg>(mut g: Space<Msg>, mesh: u32, s: Solid) {
-    if s.color.a > 0 { add_shape(mut g.shapes, mut g.counts, mut g.clear, g.inside, g.near, mut g.first, mesh, s) }
+fn Space.add<Msg>(mut g: Space<Msg>, mesh: u32, s: Solid) { g.pile.add(mesh, s) }
+
+/// The way of thousands: with one pointer in place of all it needs, and what is rare in a function of its own.
+@inline(never)
+priv fn Pile.add(mut p: Pile, mesh: u32, s: Solid) {
+    if !p.plain || mesh > BALL || s.color.a != 255 || p.counts.is_empty() { p.add_rare(mesh, s); return }
+    let at = p.inside.point(s.at)
+    // However it is turned, it comes no nearer than half of its diagonal. A root takes a phone long, and its sides together are always longer than that, so only
+    // a solid that could be the nearest so far needs one.
+    let sides = 0.5 * (s.size.x.abs() + s.size.y.abs() + s.size.z.abs())
+    if -at.z - sides < p.first { p.first = std.f32.min(p.first, -at.z - 0.5 * s.size.length()) }
+    let mesh = if mesh == BALL { fit_ball(s.size.widest() * p.near, -at.z) } else { mesh }
+    p.counts[mesh.to_u64()] += 1
+    // Number by number, which takes a phone fewer steps than whole sizes and turns.
+    let frame = Pose3 { a: V3 { x: s.size.x, y: s.size.y, z: s.size.z }, b: V3 { x: s.turn.x, y: s.turn.y, z: s.turn.z }, c: V3 { }, at }
+    p.shapes.push(Shape { frame, color: s.color.packed(), gloss: s.gloss, glow: -1.0 - s.glow, what: mesh })
 }
 
 @inline(never)
-priv fn add_shape(mut to: Vec<Shape>, mut counts: Vec<u32>, mut clear: Vec<u32>, inside: Pose3, near: f32, mut first: f32, mesh: u32, s: Solid) {
-    let frame = inside.holding(s)
+priv fn Pile.add_rare(mut p: Pile, mesh: u32, s: Solid) {
+    if s.color.a == 0 { return }
+    if p.counts.is_empty() { p.counts = Vec.filled(GREAT_BALL.to_u64() + 1, 0); p.add(mesh, s); return }
+    let frame = p.inside.holding(s)
     // Every mesh is at most 1 wide around its middle.
-    first = std.f32.min(first, -frame.at.z - 0.5 * (frame.a.z.abs() + frame.b.z.abs() + frame.c.z.abs()))
-    let mesh = if mesh == BALL { fit_ball(std.f32.max(std.f32.max(s.size.x, s.size.y), s.size.z) * inside.a.length() * near, -frame.at.z) } else { mesh }
-    if s.color.a == 255 {
-        while counts.len() <= mesh.to_u64() { counts.push(0) }
-        counts[mesh.to_u64()] += 1
-    } else { clear.push(to.len().to_u32()) }
-    to.push(Shape { frame, color: s.color.packed(), gloss: s.gloss, glow: s.glow, mesh })
+    p.first = std.f32.min(p.first, -frame.at.z - 0.5 * (frame.a.z.abs() + frame.b.z.abs() + frame.c.z.abs()))
+    let mesh = if mesh == BALL { fit_ball(s.size.widest() * p.inside.a.length() * p.near, -frame.at.z) } else { mesh }
+    while p.counts.len() <= mesh.to_u64() { p.counts.push(0) }
+    if s.color.a == 255 { p.counts[mesh.to_u64()] += 1 } else { p.clear.push(p.shapes.len().to_u32()) }
+    p.shapes.push(Shape { frame, color: s.color.packed(), gloss: s.gloss, glow: s.glow, what: mesh })
+}
+
+
+@inline(always)
+fn V3.widest(v: V3) -> f32 {
+    let wide = if v.x > v.y { v.x } else { v.y }
+    if wide > v.z { wide } else { v.z }
 }
 
 /// The sine of an angle in radians, right to five digits as long as it is below 10,000. It takes a fifth of the time of `std.f32.sin`, which is
@@ -327,7 +438,7 @@ fn Ui.wake<Msg>(mut ui: Ui<Msg>) { for n in ui.naps { if !ui.tree.far_away(n, ui
 
 /// Its name tells the build that the host needs code for this.
 @inline(never)
-priv fn device_space(id: u64) -> SpaceView { SpaceView { id, meshes: [block_mesh(), ball_mesh(BALL, 24), ball_mesh(SMALL_BALL, 12), ball_mesh(TINY_BALL, 6), ball_mesh(LITTLE_BALL, 8)] } }
+priv fn device_space(id: u64) -> SpaceView { SpaceView { id, meshes: first_meshes() } }
 
 /// Finds the scene of a node, or makes one, and lends its meshes.
 @inline(never)
@@ -339,7 +450,7 @@ priv fn needs_space(mut t: Tree, n: u32) -> Vec<Mesh> {
         k = 0
         while k < t.spaces.len() && t.find(t.spaces[k].id) != NIL { k += 1 }
         let next = device_space(id)
-        if k == t.spaces.len() { t.spaces.push(move next) } else { t.spaces[k] = move next }
+        if k == t.spaces.len() { t.spaces.push(move next) } else { drop_heaps(t.spaces[k].swarms); t.spaces[k] = move next }
     }
     std.mem.take(mut t.spaces[k].meshes)
 }
@@ -366,19 +477,24 @@ fn Tree.scene(t: Tree, id: u64) -> u64 {
 }
 
 priv fn Ui.end_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera, move g: Space<Msg>) {
+    if g.restless { if ui.tree.far_away(n, ui.window) { ui.naps.push(n) } else { ui.animating = true } }
     let id = ui.tree.nodes[n.to_u64()].id
     let size = ui.tree.nodes[n.to_u64()].size
     let k = ui.tree.scene(id)
     ui.tree.spaces[k].meshes = std.mem.take(mut g.meshes)
-    let swarmed = g.swarmed || g.swarm_count < g.swarms.len()
-    g.swarms.truncate(g.swarm_count)
+    // Most spaces have no bones, and then both lists are empty.
+    let changed = g.swarmed || g.swarm_count < g.swarms.len() || ui.tree.spaces[k].bones != g.bones || ui.tree.spaces[k].fx != g.fx
+    ui.tree.spaces[k].fx = std.mem.take(mut g.fx)
+    ui.tree.spaces[k].figures = std.mem.take(mut g.figures)
+    ui.tree.spaces[k].bones = std.mem.take(mut g.bones)
+    if g.swarm_count < g.swarms.len() { drop_heaps(g.swarms[g.swarm_count..]); g.swarms.truncate(g.swarm_count) }
     ui.tree.spaces[k].swarms = std.mem.take(mut g.swarms)
-    let first = g.first
+    let first = g.pile.first
     for w in ui.tree.spaces[k].swarms { first = std.f32.min(first, w.first()) }
-    let sun = c.frame().way(c.sun).unit()
-    let eye = Eye { focus: c.focus(), sun, sky: c.sky, mist: c.mist, near: std.f32.max(first * 0.9, NEAREST) }
+    let home = c.frame()
+    let eye = Eye { focus: c.focus(), sun: home.way(c.sun).unit(), sky: c.sky, mist: c.mist, home, dark: g.dark, near: std.f32.max(first * 0.9, NEAREST), coarse_if_slow: c.coarse_if_slow }
     let moves = ui.animating
-    ui.tree.set_scene(k, n, std.mem.take(mut g.shapes), std.mem.take(mut g.counts), std.mem.take(mut g.clear), eye, moves, swarmed)
+    ui.tree.set_scene(k, n, move g.pile.shapes, move g.pile.counts, move g.pile.clear, eye, moves, changed)
     ui.tree.spaces[k].parts.clear()
     // The layout has not been there yet, so where they are is known in another round.
     if !g.named.is_empty() && size.w <= 0.0 { ui.tree.short_list = true }
@@ -403,14 +519,15 @@ priv fn Ui.end_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera, move g: Space<Msg>
 }
 
 @inline(never)
-priv fn Tree.set_scene(mut t: Tree, k: u64, n: u32, move shapes: Vec<Shape>, move counts: Vec<u32>, move clear: Vec<u32>, eye: Eye, moves: bool, swarmed: bool) {
+priv fn Tree.set_scene(mut t: Tree, k: u64, n: u32, move shapes: Vec<Shape>, move counts: Vec<u32>, move clear: Vec<u32>, eye: Eye, moves: bool, changed: bool) {
     // A last picture without movement is due when it ends, see [[SpaceView.moves]].
-    if t.spaces[k].stamp != 0 && !swarmed && t.spaces[k].eye == eye && t.spaces[k].shapes == shapes && t.spaces[k].moves == moves { t.spaces[k].spare = move shapes; return }
+    if t.spaces[k].stamp != 0 && !changed && t.spaces[k].eye == eye && t.spaces[k].shapes == shapes && t.spaces[k].moves == moves { t.spaces[k].spare = move shapes; return }
     t.spaces[k].spare = std.mem.replace(mut t.spaces[k].shapes, move shapes)
     t.spaces[k].count = t.spaces[k].shapes.len()
+    t.spaces[k].loose = t.spaces[k].shapes.any { one => one.loose() }
     t.spaces[k].counts = move counts
     clear.sort_by_key { i => t.spaces[k].shapes[i.to_u64()].frame.at.z }
-    t.spaces[k].glass = clear.map { i => t.spaces[k].shapes[i.to_u64()].mesh }
+    t.spaces[k].glass = clear.map { i => t.spaces[k].shapes[i.to_u64()].mesh().to_u32() }
     t.spaces[k].clear = move clear
     t.spaces[k].eye = eye
     t.spaces[k].moves = moves
@@ -419,9 +536,9 @@ priv fn Tree.set_scene(mut t: Tree, k: u64, n: u32, move shapes: Vec<Shape>, mov
 }
 
 /// Puts the space into the list. Its copy there gets what is new.
-fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList) {
+fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList, parts: Parts) {
     let k = t.scene(t.nodes[i].id)
-    if k == t.spaces.len() || t.spaces[k].shapes.is_empty() && t.spaces[k].swarms.is_empty() { return }
+    if k == t.spaces.len() || t.spaces[k].shapes.is_empty() && t.spaces[k].swarms.is_empty() && t.spaces[k].fx.len() <= FX { return }
     let at: u64 = 0
     while at < out.spaces.len() && out.spaces[at].id != t.spaces[k].id { at += 1 }
     if at == out.spaces.len() {
@@ -432,14 +549,21 @@ fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList) {
     if out.spaces[at].stamp != t.spaces[k].stamp {
         out.spaces[at].stamp = t.spaces[k].stamp
         out.spaces[at].shapes.clear()
-        if !out.chip { out.spaces[at].shapes.append_copy(t.spaces[k].shapes) }
+        if !out.chip { t.spaces[k].copy_shapes(mut out.spaces[at].shapes) }
         copy_swarms(t.spaces[k].swarms, mut out.spaces[at].swarms, out.chip)
         out.spaces[at].count = t.spaces[k].count
+        out.spaces[at].loose = t.spaces[k].loose
         out.spaces[at].counts = t.spaces[k].counts.clone()
         out.spaces[at].clear = t.spaces[k].clear.clone()
         out.spaces[at].glass = t.spaces[k].glass.clone()
         out.spaces[at].eye = t.spaces[k].eye
         out.spaces[at].moves = t.spaces[k].moves
+        if parts.figures {
+            out.spaces[at].figures = t.spaces[k].figures.clone()
+            out.spaces[at].bones = t.spaces[k].bones.clone()
+        }
+        if parts.has_effects() { out.spaces[at].fx = t.spaces[k].fx.clone() }
+        if parts.shade && t.spaces[k].eye.dark > 0.0 { out.spaces[at].cast = t.spaces[k].light_sees() }
         for m in out.spaces[at].meshes.len()..t.spaces[k].meshes.len() { out.spaces[at].meshes.push(t.spaces[k].meshes[m].clone()) }
     }
     out.cmds.push(.Space { rect: r, id: t.spaces[k].id, radius: t.nodes[i].style.radius, alpha: (clampf(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() })
@@ -454,9 +578,11 @@ fn give_shapes(t: Tree, mut list: DisplayList) {
         copy_swarms(t.spaces[k].swarms, mut s.swarms, false)
         if s.shapes.len() == s.count { continue }
         s.shapes.clear()
-        s.shapes.append_copy(t.spaces[k].shapes)
+        t.spaces[k].copy_shapes(mut s.shapes)
     }
 }
+
+fn SpaceView.copy_shapes(s: SpaceView, mut to: Vec<Shape>) { for one in s.shapes { to.push(one.placed(s.eye.home)) } }
 
 /// A corner on the screen: pixels from the upper left of the box, and one by its distance.
 @derive(Copy)
@@ -477,9 +603,15 @@ fn Eye.see(e: Eye, p: V3, w: f32, h: f32) -> Spot3 {
 fn SpaceView.around(s: SpaceView, from: u64, to: u64, size: Size) -> Rect {
     let (x0, y0, x1, y1) = (size.w, size.h, 0.0f32, 0.0f32)
     for i in from..to {
-        let one = s.shapes[i]
-        for c in s.meshes[one.mesh.to_u64()].corners {
-            let p = one.frame.point(c.p)
+        let one = s.shapes[i].placed(s.eye.home)
+        // Around a figure is the box of its bones, for its corners would take long to find in each picture.
+        let of = one.figure()
+        let to = s.facing(one)
+        for c in 0..(if of > 0 { 8 } else { s.meshes[one.mesh()].corners.len() }) {
+            let p = if of == 0 { to.place(s.meshes[one.mesh()].corners[c]) } else {
+                let (low, top) = (s.figures[of - 1].low, s.figures[of - 1].top)
+                one.frame.point(V3 { x: if c & 1 == 0 { low.x } else { top.x }, y: if c & 2 == 0 { low.y } else { top.y }, z: if c & 4 == 0 { low.z } else { top.z } })
+            }
             if p.z > -NEAREST { continue }
             let at = s.eye.see(p, size.w, size.h)
             x0 = std.f32.min(x0, at.x); x1 = std.f32.max(x1, at.x)
@@ -492,36 +624,47 @@ fn SpaceView.around(s: SpaceView, from: u64, to: u64, size: Size) -> Rect {
     Rect { x: clampf(r.x - dx * 0.5, 0.0, std.f32.max(size.w - r.w - dx, 0.0)), y: clampf(r.y - dy * 0.5, 0.0, std.f32.max(size.h - r.h - dy, 0.0)), w: r.w + dx, h: r.h + dy }
 }
 
+/// The shape turned to the eye.
+fn SpaceView.facing(s: SpaceView, one: Shape) -> Facing { one.frame.facing(s.meshes[one.mesh()].seen, V3 { }.plus(one.frame.at, -1.0), false) }
+
+/// Where a corner of a shape is before the eye. `f` is how the shape faces whoever looks.
+@inline
+fn SpaceView.corner(s: SpaceView, one: Shape, f: Facing, at: u64, parts: Parts = Parts { }) -> V3 {
+    let c = s.meshes[one.mesh()].corners[at]
+    if parts.figures && one.figure() > 0 { one.frame.point(s.held(one, at).point(c.p)) } else { f.place(c) }
+}
+
 /// Whether a touch meets a node that lies in a space.
-fn Tree.meets(t: Tree, i: u64, x: f32, y: f32) -> bool {
-    for s in t.spaces { for p in s.parts { if p.id == t.nodes[i].id { return hits_space(t, s, i, x, y) } } }
+fn Tree.meets(t: Tree, i: u64, x: f32, y: f32, parts: Parts) -> bool {
+    for s in t.spaces { for p in s.parts { if p.id == t.nodes[i].id { return hits_space(t, s, i, x, y, parts) } } }
     true
 }
 
 /// Whether a touch at `x`, `y` of the window meets the part with the node `i`, and nothing before it. Beside a small one it counts as well,
 /// as long as it meets nothing else.
-priv fn hits_space(t: Tree, s: SpaceView, i: u64, x: f32, y: f32) -> bool {
+priv fn hits_space(t: Tree, s: SpaceView, i: u64, x: f32, y: f32, parts: Parts) -> bool {
     let n = t.find(s.id)
     if n == NIL { return true }
     let r = t.nodes[n.to_u64()].drawn
     let own = SpacePart { id: 0, from: 0, to: 0 }
     for p in s.parts { if p.id == t.nodes[i].id { own = p } }
-    if s.front(x - r.x, y - r.y, Size { w: r.w, h: r.h }) is .Some(k) { return k >= own.from && k < own.to }
+    if s.front(x - r.x, y - r.y, Size { w: r.w, h: r.h }, parts) is .Some(k) { return k >= own.from && k < own.to }
     t.nodes[i].size.w <= TOUCH && t.nodes[i].size.h <= TOUCH
 }
 
 /// The shape that is seen at a point of the box.
-priv fn SpaceView.front(s: SpaceView, x: f32, y: f32, size: Size) -> Option<u64> {
+priv fn SpaceView.front(s: SpaceView, x: f32, y: f32, size: Size, parts: Parts) -> Option<u64> {
     let found: Option<u64> = .None
     let best: f32 = 0.0
     for k in 0..s.shapes.len() {
         let a = s.around(k, k + 1, size)
         if !a.contains(x, y) { continue }
-        let m = s.meshes[s.shapes[k].mesh.to_u64()]
-        let f = s.shapes[k].frame
+        let m = s.meshes[s.shapes[k].mesh()]
+        let one = s.shapes[k].placed(s.eye.home)
+        let to = s.facing(one)
         let i: u64 = 0
         while i < m.faces.len() {
-            let (p, q, r) = (f.point(m.corners[m.faces[i].to_u64()].p), f.point(m.corners[m.faces[i + 1].to_u64()].p), f.point(m.corners[m.faces[i + 2].to_u64()].p))
+            let (p, q, r) = (s.corner(one, to, m.faces[i].to_u64(), parts), s.corner(one, to, m.faces[i + 1].to_u64(), parts), s.corner(one, to, m.faces[i + 2].to_u64(), parts))
             i += 3
             if p.z > -NEAREST || q.z > -NEAREST || r.z > -NEAREST { continue }
             let (a, b, c) = (s.eye.see(p, size.w, size.h), s.eye.see(q, size.w, size.h), s.eye.see(r, size.w, size.h))
