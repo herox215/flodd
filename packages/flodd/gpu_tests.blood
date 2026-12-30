@@ -30,6 +30,27 @@ test "clips cut the quad and leave the box as it is" {
     }
 }
 
+test "a page over the whole window drops the boxes before it, and only such a page" {
+    provide { std.sys.Host } {
+        let page = flodd.Rect { x: 0.0, y: 0.0, w: 200.0, h: 100.0 }
+        let paper = flodd.Color { r: 9 }
+        // The second page, what cuts it, and how many boxes stay with one more box on top.
+        for (second, color, radius, clip, left) in [(page, paper, 0.0f32, page, 2u64), (page, paper.alpha(254), 0.0, page, 4), (page, paper, 5.0, page, 4), (flodd.Rect { w: 199.0, ..page }, paper, 0.0, page, 4), (page, paper, 0.0, flodd.Rect { y: 1.0, ..page }, 4)] {
+            let l = flodd.DisplayList { }
+            l.fill(page, flodd.Color { g: 7 }, 0.0)
+            l.fill(flodd.Rect { x: 5.0, y: 5.0, w: 9.0, h: 9.0 }, flodd.Color { b: 7 }, 3.0)
+            l.cmds.push(.Clip { rect: clip })
+            l.fill(second, color, radius)
+            l.fill(flodd.Rect { x: 50.0, y: 5.0, w: 9.0, h: 9.0 }, flodd.Color { b: 7 }, 3.0)
+            let boxes: [u32; 32] = [0; 32]
+            let atlas: [u8; 16] = [0; 16]
+            let b = Batch.new()
+            assert b.build(l, fonts()?, VIEW, 1.0, mut boxes, mut atlas, 4, true) == Built { count: left }
+            assert left == 4 || boxes[4] == paper.packed() && boxes[8] == pair(50, 5)
+        }
+    }
+}
+
 test "a short box buffer loses neither boxes nor changed atlas rows" {
     provide { std.sys.Host } {
         let l = write("abc", 16.0)

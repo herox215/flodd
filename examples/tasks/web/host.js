@@ -38,8 +38,9 @@ async function moduleOf(file) {
 // `shaders` holds the texts of platform/gpu/box.vert and box.frag. Without them the CPU draws.
 // `paths` lists the addresses that have a page of their own, see history.js.
 // `service` is a promise of the registered service worker, for note.js. A single file has none.
+// `more` is for `fonts` with only the letters that the app's own texts need: `file` has all of them, and `letters` matches those that are only there.
 // `pictures` maps names for `ui.image` to encoded files. Those that are fetched may come after the first frame.
-export async function start({ wasm, fonts, pictures = {}, canvas, input, shaders, paths, service, onFrame }) {
+export async function start({ wasm, fonts, more, pictures = {}, canvas, input, shaders, paths, service, onFrame }) {
   const core = {}, screenOf = earlyGpu(canvas, shaders, core, () => ask())
   const [e, given] = await Promise.all([moduleOf(wasm), bytesOf(fonts)])
   e.__wasm_call_ctors?.()
@@ -126,6 +127,7 @@ export async function start({ wasm, fonts, pictures = {}, canvas, input, shaders
 
   function frame(now) {
     asked = 0
+    if (words.waits) return
     if (rest) step(now)
     const t0 = performance.now()
     let bits = screen.frame(now)
@@ -159,7 +161,7 @@ export async function start({ wasm, fonts, pictures = {}, canvas, input, shaders
     send(KIND.key, 0, BACK, 0, 0)
     keyboard.mirror()
   }, paths)
-  const work = jobs({ e, app, canvas, lend, ask, decode: decoder(), words, places, service, texts: all => translated(all) })
+  const work = jobs({ e, app, canvas, lend, ask, decode: decoder(), words, more, places, service, texts: all => translated(all) })
   const keyboard = typing({ e, app, canvas, input, lend, send, ask })
   const voice = reader({ e, app, canvas, now, keyboard, link: places.link, acted: () => { work(); ask() }, leave: () => send(KIND.key, 0, ESCAPE, 0, 0) })
   printing({ voice, resize: high => { send(KIND.resize, 0, w, high ?? h, scale()); now() } })

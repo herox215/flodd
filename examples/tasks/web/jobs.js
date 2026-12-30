@@ -1,17 +1,18 @@
 // Carries out what the app orders: timers and addresses of `flodd.Work`, pictures to decode, and all that other files add.
 // The numbers are those of packages/flodd/embed_work.blood.
 const JOB = { timer: 2, forget: 6, decode: 7, words: 8, pieces: 9, open: 10, address: 11, visit: 12, texts: 13 }
-export const RESULT = { done: 0, offline: 1, timeout: 2, missing: 3, storage: 4, refused: 5, dismissed: 6, conflict: 7 }
+export const RESULT = { done: 0, fonts: 1, offline: 1, timeout: 2, missing: 3, storage: 4, refused: 5, dismissed: 6, conflict: 7 }
 // The other orders of packages/flodd/work.blood, device.blood, gear.blood, safe.blood, record.blood, stream.blood, talk.blood, views.blood and database.blood by their number. Their files, such as fetch.js, keep.js and share.js, add themselves here,
 // and `flodd tool page` takes only those that the app uses.
 export const DEVICE = {}
 const NONE = new Uint8Array(0)
 const ROOM = 4096
+const PATIENCE = 1000 // ms that a frame waits for letters
 
 // Answers a function that takes all waiting orders. Call it after every call that can run the app.
 // `decode` comes from decoder.js, `words` from words.js, `places` from history.js and
 // `texts` from translation.js.
-export function jobs({ e, app, canvas, lend, ask, decode, words, places, service, texts, store = "flodd" }) {
+export function jobs({ e, app, canvas, lend, ask, decode, words, places, service, texts, more, store = "flodd" }) {
   Object.assign(DEVICE, { places, service, canvas, store })
   // How to stop the timers and requests that still run.
   const running = new Map()
@@ -49,7 +50,20 @@ export function jobs({ e, app, canvas, lend, ask, decode, words, places, service
     // The frame waits for these, so they are answered on the spot, except for the very first.
     else if (kind === JOB.words || kind === JOB.pieces) {
       const reply = () => lend(kind === JOB.words ? words.measure(body) : words.draw(body), (b, bn) => e.fl_answer(app, id, RESULT.done, 0, 0, b, bn))
-      if (words.ready()) reply()
+      // No frame comes until the other letters are there, so nothing is shown in two fonts one after the other. Without a network the system draws them.
+      const { file, letters } = more ?? {}
+      if (kind === JOB.words && file && words.texts(body).some(text => letters.test(text))) {
+        words.waits = true
+        fetch(file, { signal: AbortSignal.timeout(PATIENCE) })
+          .then(async got => {
+            const all = new Uint8Array(await got.arrayBuffer())
+            if (!lend(all, (b, bn) => e.fl_answer(app, id, RESULT.fonts, 0, 0, b, bn))) throw new Error(`the server answers ${got.status}`)
+            more = null
+          })
+          .catch(async err => { console.warn(`${file} is missing:`, err.message); await words.load(); reply() })
+          .finally(() => { words.waits = false; ask() })
+      }
+      else if (words.ready()) reply()
       else words.load().then(() => { reply(); ask() })
     }
     else if (kind === JOB.open) {

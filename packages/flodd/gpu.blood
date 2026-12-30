@@ -119,6 +119,9 @@ pub struct Batch {
 
 pub fn Batch.new() -> Batch { Batch { } }
 
+/// The next frame draws every glyph anew.
+fn Batch.forget_glyphs(mut b: Batch) { b.side = 0 }
+
 /// Writes the frame. The host owns `boxes` and `atlas` (`side` times `side` coverage bytes) and
 /// keeps the atlas between calls; `fresh` says that it is a new one and that there are no textures
 /// of pictures. On any other answer than `Need.Nothing` the host enlarges that buffer and calls
@@ -253,6 +256,7 @@ priv fn Batch.whole(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, v
 
 fn Batch.pass(mut b: Batch, list: flodd.DisplayList, cmds: [flodd.Cmd], fonts: flodd.Fonts, view: flodd.Box2, scale: f32, mut boxes: [u32], mut atlas: [u8], parts: flodd.Parts) {
     let clip = view
+    let (start, runs) = (b.count, b.runs.len())
     for i in 0..cmds.len() {
         match cmds[i] {
             .Clip { rect } => clip = rect.outer(scale).cut(view)
@@ -264,6 +268,8 @@ fn Batch.pass(mut b: Batch, list: flodd.DisplayList, cmds: [flodd.Cmd], fonts: f
                 if seen.is_empty() { continue }
                 let width = if edged { flodd.border_px(border, scale).to_u32() } else { 0 }
                 let r = box.fit_radius(radius * scale)
+                // A page within a page hides all before it. As the first box it is what the host clears with, which costs the chip nothing.
+                if color.a == 255 && seen == view && r == 0.0 && !edged && b.runs.len() == runs { b.count = start }
                 let (first, last) = (pair(near(box.x0), near(box.y0)), pair(near(box.x1), near(box.y1)))
                 if parts.shadows && !edged && color.a < 255 {
                     let hidden = flodd.hidden_part(cmds[i + 1..], seen, clip, scale)

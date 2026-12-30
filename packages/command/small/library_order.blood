@@ -1,0 +1,52 @@
+/// The order of order.blood for the functions of a linked library or program, for the linker to put them in.
+namespace command.small
+
+/// A function of the machine code: its name, where it stands in the file, and its length.
+priv struct Code { name: str, at: u64, size: u64 }
+
+/// `n` bytes as a number, the lowest first, or 0 behind the end.
+priv fn little(b: Vec<u8>, at: u64, n: u64) -> u64 {
+    let value: u64 = 0
+    if at + n <= b.len() { for i in 0..n { value = value | b[at + i].to_u64() << (8 * i) } }
+    value
+}
+
+/// The functions that the table of symbols names, in the order in which they stand in the section of the code. `b` is an ELF file of 64 bits.
+priv fn functions(b: Vec<u8>) -> Vec<Code> {
+    let (table, each, sections) = (little(b, 40, 8), little(b, 58, 2), little(b, 60, 2))
+    let found: Map<u64, Code> = Map.new()
+    for s in 0..sections {
+        let head = table + s * each
+        // The kind 2 is the table of symbols, which says where their names stand.
+        if little(b, head + 4, 4) != 2 { continue }
+        let names = little(b, table + little(b, head + 40, 4) * each + 24, 8)
+        let from = little(b, head + 24, 8)
+        for i in 0..little(b, head + 32, 8) / 24 {
+            let symbol = from + i * 24
+            let (kind, section, size) = (little(b, symbol + 4, 1) & 15, little(b, symbol + 6, 2), little(b, symbol + 16, 8))
+            if kind != 2 || section == 0 || section >= sections || size == 0 { continue }
+            let home = table + section * each
+            let at = little(b, home + 24, 8) + little(b, symbol + 8, 8) - little(b, home + 16, 8)
+            if at + size > b.len() { continue }
+            let name = names + little(b, symbol, 4)
+            let end = name
+            while little(b, end, 1) != 0 { end += 1 }
+            if !found.contains(at) { found.insert(at, Code { name: std.text.from_utf8_lossy(b[name..end].to_vec()), at, size }) }
+        }
+    }
+    let places = found.keys_view().to_vec()
+    places.sort()
+    let out: Vec<Code> = []
+    for at in places { if found.lookup(at) is .Some(one) { out.push(one) } }
+    out
+}
+
+/// The names of the functions in their new order, a line for each, as the linker reads them.
+fn names_in_order(file: Vec<u8>) -> str {
+    let all = functions(file)
+    let bodies: Vec<Vec<u8>> = []
+    for one in all { bodies.push(file[one.at..one.at + one.size].to_vec()) }
+    let out = ""
+    for i in alike(bodies) { out.push("${all[i].name}\n") }
+    out
+}

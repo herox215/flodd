@@ -218,6 +218,13 @@ pub fn App.use_system<S, Msg>(mut app: App<S, Msg>, scale: f32) {
     app.remeasure()
 }
 
+/// Other fonts for all texts, see [[flodd.embed.Host.answer]].
+pub fn App.use_fonts<S, Msg>(mut app: App<S, Msg>, move fonts: Fonts) {
+    app.fonts.faces = move fonts.faces
+    app.fonts.system = System { scale: app.fonts.system.scale, all: app.fonts.system.all }
+    app.remeasure()
+}
+
 /// Lays out all texts again.
 fn App.remeasure<S, Msg>(mut app: App<S, Msg>) {
     app.ui.tree.wanted.clear()

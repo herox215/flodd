@@ -18,6 +18,7 @@ flodd tool NAME ..., in the folder of the workspace:
   calls APP                     the functions of the core that its page calls
   dev [APP] [--port N|--android|--window|--terminal]    shows an app and every change of it
   make APP KIND SOURCE [send]   its next version, for `dev`
+  order MODULE.wasm             puts functions that are alike next to each other, for a smaller download
   link|wasm platform/small ...  stands in for clang or wasm-ld in a small build
   costs [NAME...]               what each block adds to the size of an app
   self                          where this program is, for a script that calls it often
@@ -56,6 +57,11 @@ fn tool(args: Vec<str>) -> u8 needs { command.live.Outside } fails { Refused, st
         ("wasm", n) if n > 1 => return command.small.wasm(given[0], given.slice(1, n))?
         ("costs", _) => command.tools.costs(given)?
         ("self", 0) => print(std.sys.Process.self_path()?)?
+        ("order", 1) => {
+            let module = std.sys.Fs.read(given[0])?
+            let new = command.small.reordered(module) catch { command.small.Unread { at } => { print("${given[0]} keeps its order: byte $at is not what Flodd knows")?; return 0 } }
+            put(given[0], new)?
+        }
         ("known", 1) => { let text = read_text(given[0])?; print("${command.small.fingerprint(text, command.small.heap_functions(read_text("platform/small/heap.c")?))}, boxes ${command.small.boxes_of(text)}")? }
         _ => fail Refused { why: TOOLS.trim(), usage: true }
     }

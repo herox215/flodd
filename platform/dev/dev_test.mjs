@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -12,13 +12,18 @@ import { fileURLToPath } from "node:url"
 const { chromium } = createRequire(import.meta.url)("playwright")
 
 const flodd = fileURLToPath(new URL("../../flodd", import.meta.url))
-const dir = await mkdtemp(join(tmpdir(), "flodd-dev-"))
+const dir = await mkdtemp(join(tmpdir(), "flodd dev "))
 execFileSync(flodd, ["create", "--name", "Counter", "--platforms", "web"], { cwd: dir })
+// With these a website has a service worker.
+await mkdir(join(dir, "web"), { recursive: true })
+for (const name of ["manifest.json", "icon.png"]) await copyFile(new URL(`../../examples/tasks/web/${name}`, import.meta.url), join(dir, "web", name))
 const dev = spawn(flodd, ["dev"], { cwd: dir, stdio: ["ignore", "pipe", "inherit"] })
 const browser = await chromium.launch()
 try {
   const address = await new Promise(done => dev.stdout.on("data", text => { const at = /http\S+/.exec(text); if (at) done(at[0]) }))
   const page = await browser.newPage()
+  const errors = []
+  page.on("console", line => { if (line.type() === "error" || /service worker/.test(line.text())) errors.push(line.text()) })
   await page.goto(address)
   const app = page.frameLocator("iframe:not(.next)")
   const said = text => page.locator("#say", { hasText: text }).waitFor({ timeout: 60_000 })
@@ -45,6 +50,9 @@ try {
   await said("Reloaded")
   await shows("Add one")
   assert.equal(await page.locator("#error").innerText(), "")
+
+  // Its console stays clean, also of a missing service worker.
+  assert.deepEqual(errors, [])
 
   // A browser has six connections for all tabs of an address, so tabs that were left open must not keep a new one from starting.
   const context = await browser.newContext()

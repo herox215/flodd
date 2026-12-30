@@ -121,3 +121,45 @@ fn fonts_of(app: str) -> str needs { std.sys.Fs } fails { command.Refused, std.s
     command.put_new(out, to_file(fonts.map { f => fewer(f, chars) }, notice)?)?
     out
 }
+
+/// What a website loads first of the fonts in the file `all`: those with ASCII, the common signs and every letter that stands in the code of the app. The
+/// other letters come as ranges for a regular expression. An app that saves too little by it gets all at once, and then there are none.
+fn first_of(app: str, all: str) -> (str, str) needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let chars = letters_of([])?
+    for c in command.tools.source_of(app)?.chars() { let _ = chars.insert(c.to_u64()) }
+    let whole = std.sys.Fs.read(all)?
+    let (fonts, notice) = from_file(whole)?
+    let others: Vec<u64> = []
+    for f in fonts { for l in f.letters { if !chars.contains(l.char) { others.push(l.char) } } }
+    let some = to_file(fonts.map { f => fewer(f, chars) }, notice)?
+    if some.len() + WORTH > whole.len() { return (all.clone(), "") }
+    let out = "out/fonts/$app/first.fonts"
+    command.put_new(out, some)?
+    (out, ranges(others))
+}
+
+/// So many bytes have to be saved for a second file.
+priv const WORTH: u64 = 3000
+
+/// Characters as `\u00e0-\u00ff`.
+priv fn ranges(chars: Vec<u64>) -> str {
+    let sorted = chars.clone()
+    sorted.sort()
+    sorted.dedup()
+    let out = ""
+    let at: u64 = 0
+    while at < sorted.len() {
+        let from = sorted[at]
+        while at + 1 < sorted.len() && sorted[at + 1] == sorted[at] + 1 { at += 1 }
+        out.push(escaped(from))
+        if sorted[at] > from { out.push("-${escaped(sorted[at])}") }
+        at += 1
+    }
+    out
+}
+
+priv fn escaped(char: u64) -> str {
+    let out = "\\u"
+    for by in [12u64, 8, 4, 0] { let digit = (char >> by & 15).to_u8(); out.push(std.text.from_utf8_lossy([if digit < 10 { 48 + digit } else { 87 + digit }])) }
+    out
+}

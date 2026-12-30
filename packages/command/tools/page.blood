@@ -278,9 +278,18 @@ fn site(app: str, module: str, to: str, pages_file: str) needs { std.sys.Env, st
     if uses.contains("scan") { files.push(put_file(folder, scanner()?, "scanner")?) }
     text = text.replace("/*SCANNER*/", files.get_cloned(1) ?? "")
     let letters = command.fonts.fonts_of(app)?
-    let fonts = put_file(folder, letters, stem_of(letters))?
-    text = text.replace("/*FONTS*/", fonts)
-    files.push(fonts)
+    let (first, others) = command.fonts.first_of(app, letters)?
+    let fonts = put_file(folder, first, stem_of(letters))?
+    files.push(fonts.clone())
+    let (more, later) = ("null", "")
+    if !others.is_empty() {
+        let all = put_file(folder, letters, stem_of(letters))?
+        more = "{ file: ${quoted(all)}, letters: /[$others]/ }"
+        // The service worker keeps the file anyway. Else a browser gets it when it has nothing else to do.
+        if worker.is_empty() { later = "<link rel=\"prefetch\" href=\"$all\" as=\"fetch\" crossorigin>\n" }
+        files.push(all)
+    }
+    text = text.replace("/*FONTS*/", fonts).replace("/*MORE*/", more).replace("/*LATER*/", later)
     let fetches: Vec<str> = []
     for path in pictures_of(app, true)? {
         let name = put_file(folder, path, stem_of(path))?

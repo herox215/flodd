@@ -4,7 +4,7 @@ namespace command.live
 
 pub struct Request { from: u64, method: str, path: str, query: str = "", key: str = "", body: Vec<u8> = [] }
 
-priv struct Line { id: u64, fd: i32, got: std.bytes.Bytes, send: std.bytes.Bytes, sent: u64 = 0, asked: bool = false, stays: bool = false, over: bool = false }
+priv struct Line { id: u64, fd: i32, got: std.bytes.Bytes, send: std.bytes.Bytes, sent: u64 = 0, asked: bool = false, brief: bool = false, stays: bool = false, over: bool = false }
 
 pub struct Http { port: u16, priv listener: i32, priv poller: std.sys.Poller, priv lines: Vec<Line> = [], priv next: u64 = 1 }
 
@@ -71,7 +71,7 @@ fn Http.turn(mut h: Http, ms: u64) -> Vec<Request> needs { std.sys.Net, std.sys.
     let asked: Vec<Request> = []
     for i in 0..h.lines.len() {
         h.lines[i].hear()
-        if !h.lines[i].asked { if h.lines[i].request() is .Some(r) { h.lines[i].asked = true; asked.push(r) } }
+        if !h.lines[i].asked { if h.lines[i].request() is .Some(r) { h.lines[i].asked = true; h.lines[i].brief = r.method == "HEAD"; asked.push(r) } }
         h.lines[i].flush()
     }
     h.sweep()
@@ -131,12 +131,12 @@ priv fn Line.request(l: Line) -> Option<Request> {
     .Some(Request { from: l.id, method: words[0].clone(), path: asked[0].clone(), query: if asked.len() > 1 { asked[1].clone() } else { "" }, key, body: all[end + 4..end + 4 + size].to_vec() })
 }
 
-/// Sends an answer, after which the connection ends.
+/// Sends an answer, after which the connection ends. Who asked with HEAD gets it without the body.
 fn Http.answer(mut h: Http, id: u64, status: str, kind: str, body: [u8], more: str = "Cache-Control: no-store\r\n") needs { std.sys.Net } {
     for i in 0..h.lines.len() {
         if h.lines[i].id != id { continue }
         h.lines[i].send.push_str("HTTP/1.1 $status\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\n${more}Connection: close\r\n\r\n")
-        h.lines[i].send.push_bytes(body)
+        if !h.lines[i].brief { h.lines[i].send.push_bytes(body) }
         h.lines[i].flush()
     }
 }

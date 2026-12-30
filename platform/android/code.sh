@@ -6,7 +6,8 @@ code=$out/code
 # Which folders there are, and the classes for w.call: those that implement dev.flodd.Native and are called like their file.
 find_code() {
   folders=()
-  for folder in "examples/$name/android" packages/*/android $(case " $uses " in *" purchases "*) echo "$here/purchases" ;; esac); do if [ -d "$folder" ]; then folders+=("$folder"); fi; done
+  # The bash of macOS wants the first bracket of a pattern inside $( ).
+  for folder in "examples/$name/android" packages/*/android $(case " $uses " in (*" purchases "*) echo "$here/purchases" ;; esac); do if [ -d "$folder" ]; then folders+=("$folder"); fi; done
   rm -rf "$code"; mkdir -p "$code/classes" "$code/java" "$code/res"
   java_code=(); kotlin_code=(); lists=(); parts=()
   while IFS= read -r file; do

@@ -71,7 +71,7 @@ fn wishes(args: Vec<str>) -> Wishes fails { command.Refused } {
             "--port" | "--device" | "--source" => {
                 let value = args.get_cloned(i) ?? fail command.Refused { why: "$arg needs a value", usage: true }
                 i += 1
-                match arg { "--port" => w.port = value.parse_u64() ?? fail command.Refused { why: "--port needs a number", usage: true }, "--device" => w.device = value, _ => w.source = value }
+                match arg { "--port" => w.port = port_of(value)?, "--device" => w.device = value, _ => w.source = value }
             }
             _ => { if arg.starts_with("-") { fail command.Refused { why: "dev has no option $arg", usage: true } }; w.app = arg }
         }

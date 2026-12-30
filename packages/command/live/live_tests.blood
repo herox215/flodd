@@ -27,3 +27,11 @@ test "an app that was signed with another key says how to remove it, and other f
     assert other_key(command.tools.Said { out: "Performing Streamed Install", err: said, ok: false }, s).ends_with("adb -s A1 uninstall dev.flodd.design.dev")
     assert other_key(command.tools.Said { out: "", err: "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]", ok: false }, s) == ""
 }
+
+test "only a number up to 65535 is a port" {
+    assert port_of("0")? == 0 && port_of("8123")? == 8123 && port_of("65535")? == 65535
+    for text in ["65536", "99999999999999999999", "abc", "-1", ""] {
+        let said = try { port_of(text)?; "" } catch { command.Refused { why, .. } => why }
+        assert said == "$text is not a port, which is a number up to 65535"
+    }
+}

@@ -145,5 +145,7 @@ export function systemWords() {
     return bytes
   }
 
-  return { measure, draw, ready: () => !!paint, load: () => loading ??= prepare() }
+  const texts = body => Array.from(entries(body), entry => entry.text)
+
+  return { measure, draw, texts, ready: () => !!paint, load: () => loading ??= prepare() }
 }

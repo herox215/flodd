@@ -166,7 +166,7 @@ priv fn chunk_to(mut out: [u8], mut at: u64, from: [u8]) {
 /// Hands in the result of an order: a code from above or an HTTP status, for HTTP the headers as
 /// lines `Name: value`, and the bytes. Answers false when the app does not wait for it.
 pub fn Host.answer<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, id: u32, code: u32, head: [u8], body: [u8], on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts = flodd.Parts { }) -> bool {
-    if id & WORD_ORDER != 0 { return host.words_done(id, body) }
+    if id & WORD_ORDER != 0 { return if code == FONTS { host.take_fonts(id, body) } else { host.words_done(id, body) } }
     if id == SAID {
         if parts.translate { host.app.say(flodd.text_from(head), flodd.text_from(body)) }
         return parts.translate

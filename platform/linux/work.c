@@ -121,6 +121,9 @@ static void request(uint32_t id, uint32_t ms, const char *url, char *head, const
         if (g_ascii_strcasecmp(lines[i], "Content-Type") == 0) type = value;
         soup_message_headers_append(soup_message_get_request_headers(message), lines[i], value);
     }
+    // Some servers, such as that of OpenStreetMap, turn away who does not say what it is.
+    if (message && !soup_message_headers_get_one(soup_message_get_request_headers(message), "User-Agent"))
+        soup_message_headers_append(soup_message_get_request_headers(message), "User-Agent", "flodd");
     if (message && len) {
         GBytes *sent = g_bytes_new(body, len);
         soup_message_set_request_body_from_bytes(message, type, sent);

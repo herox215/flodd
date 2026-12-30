@@ -4,6 +4,9 @@ namespace command.live
 
 priv const PORT: u16 = 8123
 priv const BEAT: u64 = 15000
+/// What the app's page gets first. The script sw.js is not there, see `Page.app`, so the page must not ask for it, or each start shows an error.
+priv const HEAD: str = r#"<head>
+<script>parent.floddDev?.watch(window); if (navigator.serviceWorker) navigator.serviceWorker.register = async () => {}</script>"#
 /// So many pages hear of changes. Each keeps a connection, and a browser has six for all its tabs, which the app needs too.
 priv const PAGES: u64 = 3
 
@@ -20,12 +23,18 @@ pub struct Page {
     priv beat: u64 = 0
 }
 
+/// The port that a person wrote. 0 is no wish.
+fn port_of(text: str) -> u64 fails { command.Refused } {
+    let port = text.parse_u64() ?? 65536
+    if port > 65535 { fail command.Refused { why: "$text is not a port, which is a number up to 65535", usage: true } }
+    port
+}
+
 /// Without a wish it takes the next port that nobody uses.
 fn listen(wish: u64, first: u16 = PORT) -> Http needs { std.sys.Net, std.sys.Poll } fails { command.Refused } {
     let (from, count): (u64, u64) = if wish > 0 { (wish, 1) } else { (first.to_u64(), 100) }
     let why = ""
     for port in from..from + count {
-        if port > 65535 { break }
         match move try Http.open(port.to_u16()) { .Ok(h) => return h, .Err(e) => why = "port $port: ${e.kind.message()}" }
     }
     fail command.tools.refuse(why)
@@ -91,7 +100,7 @@ priv fn Page.app(mut p: Page, id: u64, wanted: str, apart: bool) needs { std.sys
     if name.contains("/") || name == "sw.js" || name == ".." { p.http.missing(id); return }
     let body = std.sys.Fs.read(path) ?? { p.http.missing(id); return }
     if name == "index.html" {
-        body = std.bytes.of_str(command.tools.replace_first(std.text.from_utf8_lossy(body), "<head>", "<head>\n<script>parent.floddDev?.watch(window)</script>"))
+        body = std.bytes.of_str(command.tools.replace_first(std.text.from_utf8_lossy(body), "<head>", HEAD))
     }
     // The worker has no window in which dev.html could change the name of its folder.
     if apart && name.starts_with("database") { body = std.bytes.of_str(std.text.from_utf8_lossy(body).replace("getDirectoryHandle(\"flodd\"", "getDirectoryHandle(\"flodd-test\"")) }

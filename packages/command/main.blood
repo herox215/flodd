@@ -67,7 +67,7 @@ priv fn run(args: Vec<str>) -> u8 needs { command.agent.Agent, std.sys.Tty, std.
         "run" | "use" | "test" | "check" | "api" => return look(verb, args.slice(1, args.len()))?
         "agent" => return command.agent.start(args.slice(1, args.len()))?
         "tool" => return tool(args.slice(1, args.len()))?
-        "serve" if args.len() > 1 => return command.live.serve(args[1], (args.get_cloned(2) ?? "0").parse_u64() ?? 0)?
+        "serve" if args.len() > 1 => return command.live.serve(args[1], command.live.port_of(args.get_cloned(2) ?? "0")?)?
         "mcp" => return serve(args.slice(1, args.len()))?
         "model" => model(Options.read(args, [])?)?
         "lottie" => lottie(Options.read(args, [])?)?

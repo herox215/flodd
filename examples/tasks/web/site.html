@@ -7,7 +7,7 @@
 /*ABOUT*//*DATA*//*MANIFEST*/<link rel="icon" href="data:,">
 <link rel="preload" href="/*WASM*/" as="fetch" type="application/wasm" crossorigin>
 <link rel="preload" href="/*FONTS*/" as="fetch" crossorigin>
-<style>
+/*LATER*/<style>
   :root { color-scheme: light dark }
   html, body { margin: 0 }
   .js, .js body { height: 100%; overflow: hidden }
@@ -29,7 +29,7 @@
 const text = id => document.getElementById(id).textContent
 /*BEFORE*/
 start({
-  wasm: fetch("/*WASM*/"), fonts: fetch("/*FONTS*/"),
+  wasm: fetch("/*WASM*/"), fonts: fetch("/*FONTS*/"), more: /*MORE*/,
   pictures: /*PICTURES*/,
   shaders: location.hash === "#cpu" ? null : { vert: text("vert"), frag: text("frag") },
   canvas: document.getElementById("app"), input: document.getElementById("input"),

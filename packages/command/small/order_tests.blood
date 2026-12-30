@@ -1,0 +1,40 @@
+namespace command.small
+
+test "functions that are alike get next to each other" {
+    let pieces = ["first of all", "a long tale of the sea", "12345678", "a long tale of the hills", "12345679"].to_vec().map { t => std.bytes.of_str(t) }
+    let order = alike(pieces)
+    assert order[0] == 0
+    let place = Vec.filled(5, 0u64)
+    for i in 0..5u64 { place[order[i]] = i }
+    assert std.num.max(place[1], place[3]) - std.num.min(place[1], place[3]) == 1
+    assert std.num.max(place[2], place[4]) - std.num.min(place[2], place[4]) == 1
+    assert alike([]).is_empty()
+}
+
+/// Four functions without parameters. The first calls the last and the third, and the last is like the second.
+priv const MODULE: [u8; 75] = [
+    0, 97, 115, 109, 1, 0, 0, 0,
+    1, 4, 1, 96, 0, 0,
+    3, 5, 4, 0, 0, 0, 0,
+    7, 5, 1, 1, 102, 0, 3,
+    9, 8, 1, 0, 65, 1, 11, 2, 1, 3,
+    10, 35, 4,
+    6, 0, 16, 3, 16, 2, 11,
+    8, 0, 65, 1, 65, 2, 26, 26, 11,
+    8, 0, 67, 9, 8, 7, 6, 26, 11,
+    8, 0, 65, 1, 65, 2, 26, 26, 11,
+]
+
+test "all that names a function of a module knows its new number" {
+    let new = reordered(MODULE.to_vec())?
+    assert new[27] == 2
+    assert new[36..38].to_vec() == [1u8, 2].to_vec()
+    assert new[41..75].to_vec() == [6u8, 0, 16, 2, 16, 3, 11, 8, 0, 65, 1, 65, 2, 26, 26, 11, 8, 0, 65, 1, 65, 2, 26, 26, 11, 8, 0, 67, 9, 8, 7, 6, 26, 11].to_vec()
+}
+
+test "a module that is not as expected stays as it is" {
+    let broken = MODULE.to_vec()
+    broken[broken.len() - 2] = 6
+    assert (try reordered(broken)).is_err()
+    assert (try reordered(MODULE[0..30].to_vec())).is_err()
+}

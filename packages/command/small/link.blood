@@ -16,6 +16,7 @@
 /// - The table of handles gives way to boxes.blood, and the loops that end lists to one, see drops.blood.
 /// - What a call from the host saves for the way back out of a trap.
 /// - Variables of a thread become plain ones, because the core runs on one.
+/// - Functions that are alike get next to each other, see order.blood. An app that computes much keeps the order in which they call each other.
 ///
 /// Only the runtime this was written for is changed, which its names tell: each ends in a hash of its code. With another one the app gets
 /// the runtime as it is, and is larger.
@@ -238,14 +239,30 @@ fn link(here: str, args: Vec<str>) -> u8 needs { command.tools.System } fails { 
         for tuning in (if changed { [2u64, 1, 0].to_vec() } else { [0u64].to_vec() }) {
             let all: Vec<str> = words.clone()
             if tuning > 0 { all.append_move(tuned(flags.slice(0, flags.len() + tuning - 2), library)) }
+            // The machine code that LLVM made, for the second link.
+            let code = "$folder/code.o"
+            if tuning > 0 && !fast { all.push("-Wl,--lto-obj-path=$code") }
             let done = command.tools.ask(all)?
             if !done.ok && tuning > 0 { continue }
             if changed && tuning == 0 { std.sys.Stdio.eprintln("platform/small: this clang refused FLAGS of link.blood, so the app is larger.") }
             std.sys.Stdio.write_err_bytes(std.bytes.of_str(done.err))?
+            if done.ok && std.sys.Fs.exists(code)? { in_order(all, code, out, folder)? }
             return if done.ok { 0 } else { 1 }
         }
         1
     })?
+}
+
+/// Links the machine code in `code` once more, with functions that are alike next to each other: only their order differs. `all` is the first link, and
+/// without a second one its result stays.
+priv fn in_order(all: Vec<str>, code: str, out: str, folder: str) needs { command.tools.System } fails { std.sys.IoError } {
+    let (names, new) = ("$folder/names.txt", "$folder/new")
+    std.sys.Fs.write(names, std.bytes.of_str(names_in_order(std.sys.Fs.read(out)?)))?
+    let words: Vec<str> = []
+    // All that was compiled is in `code` by now.
+    for a in all { if !a.ends_with(".c") && !a.ends_with("/app.o") && !a.starts_with("-flto") && !a.starts_with("-Wl,-mllvm") && !a.starts_with("-Wl,--lto") { words.push(if a == out { new.clone() } else { a.clone() }) } }
+    words.append_cloned([code.clone(), "-Wno-unused-command-line-argument", "-Wl,--symbol-ordering-file=$names", "-Wl,--no-warn-symbol-ordering"])
+    if command.tools.ask(words)?.ok { std.sys.Fs.write(out, std.sys.Fs.read(new)?)? } else { std.sys.Stdio.eprintln("platform/small: the second link failed, so the functions keep their order and the app is larger.") }
 }
 
 priv fn tuned(flags: Vec<str>, library: bool) -> Vec<str> {

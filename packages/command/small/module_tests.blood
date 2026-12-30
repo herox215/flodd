@@ -1,0 +1,6 @@
+namespace command.small
+
+test "a list for the linker may name files in folders with a space" {
+    assert words_in("/a/one.o\n\"/home/ada/My Apps/two.o\"\n/a/three.o /a/four.o\r\n") == ["/a/one.o", "/home/ada/My Apps/two.o", "/a/three.o", "/a/four.o"]
+    assert words_in("\"/a \\\"b\\\"/c.o\"") == ["/a \"b\"/c.o"] && words_in(" \n").is_empty()
+}

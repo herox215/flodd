@@ -1,0 +1,198 @@
+/// The functions of a finished WebAssembly module in the order of order.blood. They get new numbers with it, so all that names one is written anew.
+namespace command.small
+
+/// Where a module is not as expected, it stays as it is.
+@derive(Copy, Eq, Show)
+pub struct Unread { at: u64 }
+
+/// Reads and copies the bytes of a module.
+priv struct Walk { from: Vec<u8>, at: u64, out: Vec<u8> = [] }
+
+priv fn Walk.byte(mut w: Walk) -> u8 fails { Unread } {
+    if w.at >= w.from.len() { fail Unread { at: w.at } }
+    w.at += 1
+    w.from[w.at - 1]
+}
+
+/// A number of seven bits per byte.
+priv fn Walk.number(mut w: Walk) -> u64 fails { Unread } {
+    let (value, shift) = (0u64, 0u64)
+    loop {
+        let b = w.byte()?.to_u64()
+        value = value | (b & 127) << shift
+        shift += 7
+        if b < 128 { return value }
+        if shift > 63 { fail Unread { at: w.at } }
+    }
+}
+
+priv fn put_number(mut to: Vec<u8>, value: u64) {
+    let left = value
+    while left > 127 {
+        to.push((left & 127 | 128).to_u8())
+        left = left >> 7
+    }
+    to.push(left.to_u8())
+}
+
+/// Copies `n` numbers as they are, also those with a sign.
+priv fn Walk.same(mut w: Walk, n: u64) fails { Unread } {
+    for _ in 0..n {
+        loop {
+            let b = w.byte()?
+            w.out.push(b)
+            if b < 128 { break }
+        }
+    }
+}
+
+priv fn Walk.bytes(mut w: Walk, n: u64) fails { Unread } { for _ in 0..n { let b = w.byte()?; w.out.push(b) } }
+
+/// Copies a number and says what it is.
+priv fn Walk.count(mut w: Walk) -> u64 fails { Unread } {
+    let n = w.number()?
+    put_number(mut w.out, n)
+    n
+}
+
+/// Writes the new number of a function.
+priv fn Walk.function(mut w: Walk, place: Vec<u64>) fails { Unread } {
+    let old = w.number()?
+    if old >= place.len() { fail Unread { at: w.at } }
+    put_number(mut w.out, place[old])
+}
+
+/// Copies one instruction with what belongs to it.
+priv fn Walk.instruction(mut w: Walk, place: Vec<u64>) -> u8 fails { Unread } {
+    let op = w.byte()?
+    w.out.push(op)
+    match op {
+        0x10 | 0x12 | 0xd2 => w.function(place)?,
+        0x02 | 0x03 | 0x04 | 0x0c | 0x0d | 0x20 | 0x21 | 0x22 | 0x23 | 0x24 | 0x25 | 0x26 | 0x3f | 0x40 | 0x41 | 0x42 | 0xd0 => w.same(1)?,
+        0x11 | 0x13 => w.same(2)?,
+        0x0e => { let n = w.count()?; w.same(n + 1)? }
+        0x1c => { let n = w.count()?; w.same(n)? }
+        0x43 => w.bytes(4)?,
+        0x44 => w.bytes(8)?,
+        0xfc => {
+            let sub = w.count()?
+            if sub > 17 { fail Unread { at: w.at } }
+            if sub == 8 || sub == 10 || sub == 12 || sub == 14 { w.same(2)? } else if sub > 7 { w.same(1)? }
+        }
+        0xfd => {
+            let sub = w.count()?
+            if sub < 12 || sub == 92 || sub == 93 { w.same(2)? }
+            else if sub == 12 || sub == 13 { w.bytes(16)? }
+            else if sub > 20 && sub < 35 { w.bytes(1)? }
+            else if sub > 83 && sub < 92 { w.same(2)?; w.bytes(1)? }
+            else if sub > 275 { fail Unread { at: w.at } }
+        }
+        _ => {
+            let plain = op < 0x02 || op == 0x05 || op == 0x0b || op == 0x0f || op == 0x1a || op == 0x1b || (op > 0x44 && op < 0xc5) || op == 0xd1
+            if !plain && (op < 0x28 || op > 0x3e) { fail Unread { at: w.at } }
+            // Where in the memory, for a load or a store.
+            if !plain { w.same(2)? }
+        }
+    }
+    op
+}
+
+/// The body of a function: its variables and its instructions.
+priv fn body(from: Vec<u8>, place: Vec<u64>) -> Vec<u8> fails { Unread } {
+    let w = Walk { from: from.clone(), at: 0 }
+    let n = w.count()?
+    w.same(n * 2)?
+    while w.at < w.from.len() { let _ = w.instruction(place)? }
+    w.out
+}
+
+/// The parts of the list in a section, each with its length before it.
+priv fn bodies(section: Vec<u8>) -> Vec<Vec<u8>> fails { Unread } {
+    let w = Walk { from: section.clone(), at: 0 }
+    let out: Vec<Vec<u8>> = []
+    for _ in 0..w.number()? {
+        let n = w.number()?
+        if w.at + n > section.len() { fail Unread { at: w.at } }
+        out.push(section[w.at..w.at + n].to_vec())
+        w.at += n
+    }
+    out
+}
+
+/// The numbers of the types of the functions, in their new order.
+priv fn types(section: Vec<u8>, order: Vec<u64>) -> Vec<u8> fails { Unread } {
+    let w = Walk { from: section.clone(), at: 0 }
+    let of: Vec<u64> = []
+    for _ in 0..w.count()? { of.push(w.number()?) }
+    if of.len() != order.len() { fail Unread { at: w.at } }
+    for i in order { put_number(mut w.out, of[i]) }
+    w.out
+}
+
+/// Which functions the page can call.
+priv fn exports(section: Vec<u8>, place: Vec<u64>) -> Vec<u8> fails { Unread } {
+    let w = Walk { from: section.clone(), at: 0 }
+    for _ in 0..w.count()? {
+        let name = w.count()?
+        w.bytes(name)?
+        let kind = w.byte()?
+        w.out.push(kind)
+        if kind == 0 { w.function(place)? } else { w.same(1)? }
+    }
+    w.out
+}
+
+/// The functions that are called through a table. Only the form that linkers write: a place in the table, then the functions.
+priv fn tables(section: Vec<u8>, place: Vec<u64>) -> Vec<u8> fails { Unread } {
+    let w = Walk { from: section.clone(), at: 0 }
+    for _ in 0..w.count()? {
+        if w.count()? != 0 { fail Unread { at: w.at } }
+        while w.instruction(place)? != 0x0b { }
+        for _ in 0..w.count()? { w.function(place)? }
+    }
+    w.out
+}
+
+/// The whole module anew.
+fn reordered(module: Vec<u8>) -> Vec<u8> fails { Unread } {
+    let w = Walk { from: module.clone(), at: 0 }
+    w.bytes(8)?
+    let sections: Vec<(u8, Vec<u8>)> = []
+    let functions: Vec<Vec<u8>> = []
+    while w.at < module.len() {
+        let kind = w.byte()?
+        let n = w.number()?
+        if w.at + n > module.len() { fail Unread { at: w.at } }
+        let section = module[w.at..w.at + n].to_vec()
+        w.at += n
+        // A module that takes functions from the page has other numbers, a start names one, and notes can name any.
+        if kind == 0 || kind == 2 || kind == 8 { fail Unread { at: w.at } }
+        if kind == 10 { functions = bodies(section)? }
+        sections.push((kind, section))
+    }
+    let order = alike(functions)
+    let place = Vec.filled(order.len(), 0u64)
+    for i in 0..order.len() { place[order[i]] = i }
+    for (kind, old) in sections {
+        let new = match kind {
+            3 => types(old, order)?,
+            7 => exports(old, place)?,
+            9 => tables(old, place)?,
+            10 => {
+                let all: Vec<u8> = []
+                put_number(mut all, order.len())
+                for i in order {
+                    let one = body(functions[i], place)?
+                    put_number(mut all, one.len())
+                    for b in one { all.push(b) }
+                }
+                all
+            }
+            _ => old.clone(),
+        }
+        w.out.push(kind)
+        put_number(mut w.out, new.len())
+        for b in new { w.out.push(b) }
+    }
+    w.out
+}

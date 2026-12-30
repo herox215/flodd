@@ -20,10 +20,12 @@ case " ${DEVICE:-} " in *" space "*) opt=s ;; *) opt=z ;; esac
 from=.; case " ${DEVICE:-} " in *" matter "*) from=$small/$app-far; sh tools/flodd overlay "$app" "$from" platform/matter/embed_far.blood ;; esac
 case $out in /*) to=$out ;; *) to=$PWD/$out ;; esac
 (cd "$from" && blood build "$app" --opt $opt --lto full --strip-blame --target wasm32-unknown-unknown --emit cdylib -o "$to")
-# The functions stay in Blood's order, in which those alike are near each other, and no instruction says how its address is aligned,
-# which no browser asks for: the file repeats itself more often then.
+# No instruction says how its address is aligned, which no browser asks for: the file repeats itself more often then.
 # Only what every browser with SIMD has. No app reads the first 1,024 bytes, which lie below the stack.
 if command -v wasm-opt >/dev/null; then
   wasm-opt --enable-simd --enable-bulk-memory --enable-mutable-globals --enable-sign-ext --enable-nontrapping-float-to-int --strip-target-features \
-    --low-memory-unused --flatten --rereloop -Oz -Oz --converge --coalesce-locals --dealign "$out" -o "$out"
+    --low-memory-unused --always-inline-max-function-size=5 --one-caller-inline-max-function-size=20 --flatten --rereloop --merge-similar-functions \
+    -Oz -Oz --converge --coalesce-locals --reorder-locals --dealign "$out" -o "$out"
 fi
+# Functions that are alike get next to each other: packages/command/small/order.blood.
+sh tools/flodd order "$out"

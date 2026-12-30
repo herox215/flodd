@@ -88,6 +88,10 @@ const tests = {
     const page = await open("?from=home#pictures")
     assert.equal(await page.title(), "Pictures")
     assert.equal(await page.evaluate(async name => (await fetch(name)).status, "drop.v1.png"), 200)
+    // The letters that did not come at first are there too.
+    const fonts = names.filter(name => name.endsWith(".fonts"))
+    assert.equal(fonts.length, 2)
+    for (const name of fonts) assert.equal(await page.evaluate(async name => (await fetch(name)).status, name), 200)
     await end()
   },
   async "a new version shows at the next start, and only what changed is loaded and kept"() {

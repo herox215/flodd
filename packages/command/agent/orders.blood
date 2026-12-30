@@ -206,11 +206,11 @@ priv fn App.fetch(mut a: App, id: u32, ms: u32, url: str, head: str, body: Vec<u
         a.says("$method $url: offline, use --net or --reply")
         return a.answer(id, OFFLINE)?
     }
-    // Beside the libraries, and gone afterwards.
+    // Beside the libraries, and gone afterwards. Some servers turn away curl by its own name.
     let place = "$OUT/net-${std.sys.Process.pid()}"
     std.sys.Fs.make_dir_all(place)?
     let words: Vec<str> = ["curl", "-sS", "-L", "--proto", "=http,https", "--max-time", std.text.fmt_f64_fixed_ties_even(std.num.max(ms, 1).to_f64() / 1000.0, 3), "-D", "$place/head", "-o", "$place/body",
-        "-w", "%{http_code}"]
+        "-w", "%{http_code}", "-A", "flodd"]
     match method {
         "GET" => {}
         "HEAD" => words.push("-I")

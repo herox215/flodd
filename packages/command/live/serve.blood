@@ -23,7 +23,7 @@ fn serve(folder: str, wish: u64) -> u8 needs { Outside, std.sys.Env } fails { co
 priv fn send_file(mut http: Http, folder: str, r: Request) needs { std.sys.Fs, std.sys.Net } {
     let more = "Cache-Control: no-cache\r\n"
     let name = decoded(r.path)
-    if r.method != "GET" || !name.starts_with("/") || name.split("/").contains("..") { http.missing(r.from); return }
+    if (r.method != "GET" && r.method != "HEAD") || !name.starts_with("/") || name.split("/").contains("..") { http.missing(r.from); return }
     let path = "$folder$name"
     if is_folder(path) {
         if !name.ends_with("/") { http.answer(r.from, "301 Moved Permanently", "text/plain", b"", "Location: ${r.path}/\r\n"); return }

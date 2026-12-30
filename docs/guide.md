@@ -31,6 +31,7 @@ platform/gpu/tests/run.sh                            # compares the OpenGL with 
 platform/android/tests/run.sh                        # tests what TalkBack is told and how Android draws words, on a desktop JVM
 platform/dev/program_test.sh                         # hot reload in a terminal; needs tmux
 platform/android/dev/tests/run.sh                    # changes the code of a running app, as hot reload on Android and in windows does
+node platform/dev/build_test.mjs                      # builds a new app in a folder with a space, and opens it with `flodd serve`
 NODE_PATH=$(npm root -g) node platform/dev/dev_test.mjs            # changes the code of a new app in the browser, with `flodd dev`
 NODE_PATH=$(npm root -g) node examples/tasks/web/decoder_test.mjs  # decodes pictures in a browser
 NODE_PATH=$(npm root -g) node examples/tasks/web/reader_test.mjs   # uses the web example with the keyboard and like a UI test
@@ -47,6 +48,7 @@ examples/tasks/web/build.sh fox && NODE_PATH=$(npm root -g) node examples/tasks/
 platform/gpu/tests/glass.sh && out/glass/examples/tasks/web/build.sh fox && NODE_PATH=$(npm root -g) node examples/tasks/web/glass_test.mjs   # the same with glass and a mixed layer over them
 examples/tasks/web/build.sh effects && NODE_PATH=$(npm root -g) node examples/tasks/web/effect_test.mjs  # compares an effect from the graphics chip with that of the core
 examples/tasks/web/build.sh design && NODE_PATH=$(npm root -g) node examples/tasks/web/look_test.mjs  # compares looks, glass and mixed layers of the graphics chip with those of the core
+examples/tasks/web/build.sh notes && NODE_PATH=$(npm root -g) node examples/tasks/web/letters_test.mjs   # sees that a word waits for its letters, when the fonts come in two parts
 examples/tasks/web/build.sh notes && NODE_PATH=$(npm root -g) node examples/tasks/web/database_test.mjs  # keeps notes, in several tabs and on a full disk
 platform/database/tests/run.sh                       # tests the SQLite of the native hosts
 node platform/first/picture_test.mjs                  # tests the ready-made first picture
@@ -1297,11 +1299,11 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 
 | | Before | Now |
 |---|---|---|
-| Android APK of `tasks`, without its two pictures | 1,555 KB | 198 KB |
+| Android APK of `tasks`, without its two pictures | 1,555 KB | 197 KB |
 | Android APK of `hello` | | 106 KB |
 | Linux package of `hello` | | 109 KB |
 | Both fonts | 39 KB | 20 KB |
-| Web: `tasks`, compressed, without fonts and pictures | 200 KB, and 287 KB for the first picture | 127 KB, and 29 KB for the script and the ready-made first picture |
+| Web: `tasks`, compressed, without fonts and pictures | 200 KB, and 287 KB for the first picture | 125 KB, and 29 KB for the script and the ready-made first picture |
 | Web: `hello`, compressed, without them | | 51 KB, and 18 KB for the script and the ready-made first picture |
 
 - Say in `embed.blood` what the app has, and it does not carry the rest: `const PARTS: flodd.Parts = flodd.Parts { icons: true,
@@ -1320,6 +1322,9 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 - What nobody calls on the other side is left out as well. The Android library exports the native methods that R8 left in the dex, and the web's
   module the `fl_*` that the scripts of the page name (`tools/flodd calls APP`), so all that only the others reach goes too. A native method needs
   no list, and the build stops when its C code is missing.
+- Functions that are alike stand next to each other in the web's module and in the library of Android and Linux, because what compresses a file finds
+  a repetition only where it is near: 1.5 %. `packages/command/small/order.blood` finds the order from the finished machine code, and the library is
+  linked a second time with it. Nothing else about the functions changes. An app with a `ui.space` keeps the order of the calls on Android.
 - Emoji and all scripts are 12 KB of each web app and 35 KB of each APK, because any text can contain them.
 - `tools/size.sh` compares the working tree with `main`. Run it before a merge. A new widget must not change `hello`.
 - `tools/speed.sh` does the same for the work that frames take, with the cases in `examples/bench`. Run it before a merge that changes how things are built, laid out or drawn. It fails when a case takes over 2 % more. `tools/speed.sh origin/main solids swarm soft-3d` runs only the spaces. It counts what the processor does, not the graphics chip.
@@ -1353,6 +1358,9 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
   file is of another kind, and when the code asks for a family that no file has.
 - `"letters": ["de", "en"]` in an app's `flodd.json` leaves the fonts only the letters of these languages: 12 KB for those two instead of 20. A word
   with another letter, such as a Polish name, then comes from the fonts of the system. `packages/command/fonts/letters.blood` knows the languages.
+- A website loads only 11 KB of the 20 at first: ASCII, the common signs and each letter that stands in the code of the app. The browser gets the file with all of them
+  when it has nothing else to do. Should a word need one of the others before, the next frame waits for them, up to a second, so no text is ever shown in one font and then in
+  another. Without a network the system draws the word. `first_of` in `packages/command/fonts/letters.blood` chooses, and an app whose `letters` are few already gets one file.
 - `tools/flodd font` takes fonts as their makers give them. It leaves out hinting and glyphs that no
   character reaches, because Flodd reads neither. With `european` behind the file's name it keeps the letters of the European languages
   that write in Latin ones, as `assets/WorkSans.fonts` has them, so a word with any other

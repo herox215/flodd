@@ -76,3 +76,17 @@ test "an app has the families and weights of its files" {
 test "the families that a text names are found in the code" {
     assert named_in("a.family(\"Lora\") b.family(\"EB Garamond\").italic() c.family(name) d.family(\"Lora\")") == ["Lora", "EB Garamond"]
 }
+
+test "a website loads the letters of the app's code first, and names the others" {
+    provide { std.sys.Host } {
+        let (first, others) = first_of("hello", ALL)?
+        assert first != ALL
+        let some = from_file(std.sys.Fs.read(first)?)?.0
+        let all = from_file(std.sys.Fs.read(ALL)?)?.0
+        assert some[0].letters.any({ l => l.char == 65 }) && !some[0].letters.any({ l => l.char == 0x142 })
+        assert others.starts_with("\\u00a1-") && some[0].letters.len() < all[0].letters.len()
+        assert ranges([5, 3, 4, 0x142]) == "\\u0003-\\u0005\\u0142"
+        // Too little to save.
+        assert first_of("hello", first)? == (first, "")
+    }
+}

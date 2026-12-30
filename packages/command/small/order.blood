@@ -1,0 +1,61 @@
+/// Puts functions that are alike next to each other. What compresses a file finds a repetition only if it is near, and names it shorter the
+/// nearer it is: 1.5 % of a compressed app, for nothing but another order.
+namespace command.small
+
+/// So many bytes in a row are what two functions can have in common.
+priv const RUN: u64 = 5
+/// A run that more functions have than this says nothing about which belong together.
+priv const COMMON: u64 = 200
+/// What the last functions count for the choice of the next one, the newest first.
+priv const NEAR: [f64; 8] = [1.0, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2]
+
+/// The order for `pieces`: the first stays the first, and each next one is that which shares most with the ones just before it, for its length.
+fn alike(pieces: Vec<Vec<u8>>) -> Vec<u64> {
+    let known: Map<u64, u64> = Map.new()
+    let having: Vec<Vec<u64>> = []
+    let runs: Vec<Vec<u64>> = []
+    for i in 0..pieces.len() {
+        let mine: Vec<u64> = []
+        let key: u64 = 0
+        for at in 0..pieces[i].len() {
+            key = (key << 8 | pieces[i][at].to_u64()) & 0xffffffffff
+            if at + 1 < RUN { continue }
+            let run = known.lookup(key) ?? having.len()
+            if run == having.len() {
+                known.insert(key, run)
+                having.push([])
+            }
+            if having[run].len() > 0 { if having[run][having[run].len() - 1] == i { continue } }
+            having[run].push(i)
+            mine.push(run)
+        }
+        runs.push(mine)
+    }
+    let order: Vec<u64> = []
+    let placed = Vec.filled(pieces.len(), false)
+    let shared: Vec<f64> = Vec.filled(pieces.len(), 0.0)
+    let next: u64 = 0
+    while order.len() < pieces.len() {
+        order.push(next)
+        placed[next] = true
+        for i in 0..shared.len() { shared[i] = 0.0 }
+        for back in 0..std.num.min(order.len(), NEAR.len()) {
+            for run in runs[order[order.len() - 1 - back]] {
+                let all = having[run].len()
+                if all < 2 || all > COMMON { continue }
+                let worth = NEAR[back] / all.to_f64().sqrt()
+                for other in having[run] { shared[other] += worth }
+            }
+        }
+        let best = -1.0
+        for i in 0..shared.len() {
+            if placed[i] { continue }
+            let score = shared[i] / (runs[i].len() + 20).to_f64().sqrt()
+            if score > best { 
+                best = score
+                next = i
+            }
+        }
+    }
+    order
+}

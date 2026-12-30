@@ -129,12 +129,31 @@ fn reached(text: str) -> Set<str> {
 fn objects_in(args: Vec<str>) -> (str, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
     for a in args {
         if !a.starts_with("@") { continue }
-        let words = command.read_text(command.tools.rest(a, 1))?.lines().map { line => line.replace("\"", "").trim() }
-        let all: Vec<str> = []
-        for line in words { for word in line.split(" ") { if word.ends_with(".o") { all.push(word.clone()) } } }
-        return (a.clone(), all)
+        return (a.clone(), words_in(command.read_text(command.tools.rest(a, 1))?).filter { word => word.ends_with(".o") })
     }
     ("", [])
+}
+
+/// The words of such a list. One with a space, such as a path in "My Apps", stands in quotes, and `\` keeps the sign after it as it is.
+fn words_in(list: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = std.bytes.Bytes.new()
+    let (inside, quoted, i) = (false, false, 0u64)
+    while i < list.len() {
+        let b = list.byte(i)
+        i += 1
+        if b == '"' { quoted = !quoted; inside = true; continue }
+        if !quoted && (b == ' ' || b == '\t' || b == '\r' || b == '\n') {
+            if inside { out.push(std.text.from_utf8_lossy(word.view_of())) }
+            word = std.bytes.Bytes.new()
+            inside = false
+            continue
+        }
+        inside = true
+        if b == '\\' && i < list.len() { word.push_byte(list.byte(i)); i += 1 } else { word.push_byte(b) }
+    }
+    if inside { out.push(std.text.from_utf8_lossy(word.view_of())) }
+    out
 }
 
 /// Whether a file holds LLVM's bitcode, and not machine code.
