@@ -1,4 +1,4 @@
-// Where the Mac is, for the order PLACE. The system asks the person once.
+// Where the Mac, iPhone or iPad is, for the order PLACE. The system asks the person once.
 #import "../desktop/desk.h"
 #import "window.h"
 #import <CoreLocation/CoreLocation.h>

@@ -77,7 +77,7 @@ priv fn device_sound(move s: Sound) -> Order {
 }
 
 /// Asks for shortcuts of a keyboard, such as `["Mod+K", "Mod+Shift+N", "?"]`: `then` comes with the first one that is pressed, which is the text of
-/// [[Work.reply]]. Ask again after each, with those that count from then on. `Mod` is Command on a Mac and Control elsewhere, and there are
+/// [[Work.reply]]. Ask again after each, with those that count from then on. `Mod` is Command on a Mac, iPhone and iPad and Control elsewhere, and there are
 /// `Shift` and `Alt`. The key is a letter, a digit, a sign, `Enter`, `Delete`, `Space`, `F1` or an arrow such as `Up`. One without `Mod` or `Alt` stays
 /// quiet while a field has the cursor. A browser keeps some for itself, such as `Mod+T`, `Mod+N` and `Mod+W`.
 pub fn Work.shortcuts<Msg>(mut w: Work<Msg>, keys: [str], move then: Msg) -> u32 { w.ask(device_keys(keys), move then) }

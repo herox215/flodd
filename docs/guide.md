@@ -17,7 +17,7 @@ platform/terminal/build.sh                           # one file for a terminal, 
 platform/linux/build.sh                              # a window on Linux, in out/linux/tasks
 platform/macos/build.sh                              # a double-clickable app for the Mac, in out/macos/tasks
 flodd run tasks 'tap Rows'                           # uses an app without a window and prints its screen as text
-flodd test tasks                                     # plays the tests in examples/tasks/tests, which `flodd run --save` makes
+flodd test showcase                                  # plays the tests in examples/showcase/tests, which `flodd run --save` makes
 flodd check                                          # compiler, lint, tests, layout, names and size, with a place and a fix for each finding
 blood test -k "random steps" --seeds 0:3000 --release    # tries many random changes against a fresh start, `-k damaged` the same with broken files; `blood test` does eight of each
 node --test platform/agent/tests/run_test.mjs         # tests these three and `flodd api`
@@ -52,6 +52,9 @@ platform/web/build.sh effects && NODE_PATH=$(npm root -g) node platform/web/test
 platform/web/build.sh design && NODE_PATH=$(npm root -g) node platform/web/tests/look_test.mjs  # compares looks, glass and mixed layers of the graphics chip with those of the core
 platform/web/build.sh notes && NODE_PATH=$(npm root -g) node platform/web/tests/letters_test.mjs   # sees that a word waits for its letters, when the fonts come in two parts
 platform/web/build.sh notes && NODE_PATH=$(npm root -g) node platform/web/tests/database_test.mjs  # keeps notes, in several tabs and on a full disk
+platform/web/build.sh lake && NODE_PATH=$(npm root -g) node platform/web/tests/lake_test.mjs    # compares sky, mirrors, lamps, the glow and dust of the graphics chip with those of the core
+platform/web/build.sh && NODE_PATH=$(npm root -g) node platform/web/tests/pictures_test.mjs      # compares a picture that a release made smaller with its file
+NODE_PATH=$(npm root -g) node platform/web/tests/resize_test.mjs   # changes the size of the window and sees no empty picture
 platform/database/tests/run.sh                       # tests the SQLite of the native hosts
 node platform/first/picture_test.mjs                  # tests the ready-made first picture
 NODE_PATH=$(npm root -g) node platform/web/tests/site_test.mjs     # uses the website: addresses, Back, zoom, wheel, links
@@ -319,7 +322,7 @@ Only an app with a `Database` gets any of this, compressed:
 | Platform | SQLite | Adds |
 |---|---|---|
 | Android | of the system | 3 KB |
-| Terminal, Linux, macOS | of the system | 6 KB, not compressed |
+| Terminal, Linux, macOS, iPhone and iPad | of the system | 6 KB, not compressed |
 | Web | in a worker, loaded with the first order | 243 KB once (214 KB with Brotli), and 0.5 KB in the page |
 
 `platform/database/web/build.sh` makes the module for browsers from the source of SQLite. It is in the repository, so a build of an app
@@ -367,11 +370,11 @@ permission, only for those. `examples/device` shows them all. What each adds, co
 - Safari on iPhones notifies only from websites that were added to the home screen. Without a share sheet, as in some browsers on
   computers, text is copied and a file is saved; `r.text()` is then `copied` or `saved`.
 - Browsers allow sharing and choosing a photo only in answer to a tap. On a computer `.Camera` opens a choice of files.
-- macOS has a share sheet, and the system keeps reminders while the app is closed. On Linux a text is copied and a file is saved, as
+- macOS, iPhones and iPads have a share sheet, and the system keeps reminders while the app is closed. On Linux a text is copied and a file is saved, as
   in those browsers, and a reminder comes only while the program runs. `.Camera` takes a photo on a Mac with a camera, and opens a choice of files on Linux.
 - In a terminal all of these but `w.now` answer `.Err(.Refused)`.
 - Linux asks GeoClue for the place, the service of its desktops, and reads codes from the camera through GStreamer. A system without them answers
-  `.Err(.Refused)`. macOS asks the person for both, and reads the codes itself.
+  `.Err(.Refused)`. macOS and iOS ask the person for both, and read the codes themselves.
 - `packages/flodd/scan.blood` reads the codes, because Android and most browsers bring nothing for it. Where a browser does, as
   Chrome on Android, that is used and the 19 KB stay on the server. It reads QR codes, also light on dark, tilted or partly
   damaged, and EAN-13, EAN-8 and UPC-A; other bar codes, and QR codes in the Japanese short form, are not read.
@@ -390,7 +393,7 @@ permission, only for those. `examples/device` shows them all. What each adds, co
 .Film => w.full_screen(.Sideways)                                            // no bars, and a phone on its side; or .On, .Off; in a browser only for a tap
 .Cook(on) => w.stay_awake(on)                                               // the screen does not go dark
 .Ring => s.ring = w.play(flodd.Sound { url: "https://example.org/a.mp3" }, .Over)     // or `bytes`; w.cancel(s.ring) stops it
-.Start => { let _ = w.shortcuts(["Mod+K", "Mod+S", "?"], .Pressed) }        // Mod is Command on a Mac and Control elsewhere
+.Start => { let _ = w.shortcuts(["Mod+K", "Mod+S", "?"], .Pressed) }        // Mod is Command on a Mac, iPhone and iPad and Control elsewhere
 .Pressed => if w.reply() is .Ok(r) { act(mut s, r.text()); let _ = w.shortcuts(["Mod+K", "Mod+S", "?"], .Pressed) }
 .Left => { let _ = w.when_back(.Again) }                                    // once, when the person returns to the app
 .Failed => { let _ = w.when_online(.Again) }                                // once, when there is a network
@@ -407,7 +410,7 @@ permission, only for those. `examples/device` shows them all. What each adds, co
 `examples/gear` shows them all. As above, each is only in an app that calls it: the clipboard, a tremble and the screen take about 0.1 KB
 each, a shortcut 0.5 KB, a sound 0.7 KB and a line 3.6 KB of WebAssembly, and at most 1.1 KB of script for all of them but sounds and lines, which take 0.4 KB each.
 
-- Web, Android, Linux and macOS have all of them. A computer does not tremble, and a terminal answers `.Err(.Refused)`, but `w.shortcuts` and `w.when_back` work there, and `w.when_online` answers after five seconds.
+- Web, Android, iOS, Linux and macOS have all of them. A computer does not tremble, and a terminal answers `.Err(.Refused)`, but `w.shortcuts` and `w.when_back` work there, and `w.when_online` answers after five seconds.
 - Sounds play on Linux only where the parts of GStreamer are installed, and in a browser only after the first tap.
 - Android allows `ws:` as little as `http:`, so a line needs `wss:`.
 - `flodd run` plays them: `'key Mod+K'` presses a shortcut, and `'hear TEXT'` lets the server speak. What the app copied, said and played stands in the output.
@@ -441,7 +444,7 @@ back. The server has to know where a page may lead back to:
 | | `{back}` |
 |---|---|
 | Web | the address of the app's page, without what stands after `#` |
-| Android, macOS | the id of the app as the start of an address, such as `com.example.app:/signed-in`, in small letters and with `-` for `_` |
+| Android, macOS, iPhone and iPad | the id of the app as the start of an address, such as `com.example.app:/signed-in`, in small letters and with `-` for `_` |
 | Linux | `http://127.0.0.1:PORT/signed-in` with a port that is new each time, as RFC 8252 wants it |
 
 | | `keep_secret` | `confirm_person` |
@@ -449,11 +452,12 @@ back. The server has to know where a page may lead back to:
 | Web | encrypted with a key that no script can read out, only on `https` | `.Err(.Refused)` |
 | Android | encrypted with a key of the keystore | the finger, the face or the code; on Android 9 only the finger |
 | macOS | the keychain | Touch ID, the watch or the password |
+| iPhone and iPad | the keychain | Face ID, Touch ID or the code |
 | Linux | the keyring, through libsecret | `.Err(.Refused)` |
 
 - `examples/vault` shows them all. Each is only in an app that calls it: 0.1 to 0.2 KB of WebAssembly, `Reply.param` 0.5 KB, and 0.5 KB of script each for secrets, signing in and the microphone.
 - A secret on the web is safe from someone who copies the disk, but not from a foreign script on the same site. For what must not get out, let a server keep it in a cookie with `HttpOnly`.
-- After a move to a new phone the secrets are gone, because the key stays on the old one. The app then asks to sign in again.
+- After a move to a new Android phone the secrets are gone, because the key stays on the old one. The app then asks to sign in again.
 - `.Err(.Dismissed)` after `sign_in` means that the person closed the page. If Android ends the app while the browser is open, there is no answer, and the person signs in again.
 - `flodd run` plays them: it keeps secrets, the person always proves who they are, the page answers with the code `code`, and the microphone hears silence.
 - For tests on Linux, `FLODD_MICROPHONE="audiotestsrc is-live=true"` stands in for a microphone.
@@ -484,7 +488,7 @@ await push.sendNotification(JSON.parse(subscription), JSON.stringify({ title: "B
 - Android needs the services of Google on the phone, which bring the messages; elsewhere the answer is `.Err(.Refused)`. Flodd speaks to them without a library, in about 5 KB. Google
   describes that for its own library and not for apps, so try it on a phone before a release.
 - Browsers give pushes only to pages with https and to `localhost`, and ask only in answer to a tap. Safari on iPhones wants the website on the home screen.
-- Linux, macOS and terminals answer `.Err(.Refused)`.
+- Apps on iPhones, iPads, Linux, macOS and in terminals answer `.Err(.Refused)`.
 - `examples/remote` shows this and the next section. `node platform/web/tests/call_test.mjs` plays the server in a browser.
 
 ## Things to buy
@@ -522,7 +526,7 @@ await push.sendNotification(JSON.parse(subscription), JSON.stringify({ title: "B
 - The person picks the device in a dialog of the system, so the app needs no permission to scan. Android asks once whether the app may connect.
 - Nobody opens or closes connections: the first order opens one, and it closes ten seconds after the last, or when nothing is followed any more. Orders wait for each other, as Bluetooth takes one at a time.
 - Android remembers a picked device for good. Browsers forget it with the page, except some, and then the answer is `.Err(.Missing)`: let the person pick again.
-- Bluetooth Low Energy only, and not in Safari, Firefox, Linux, macOS and terminals, which answer `.Err(.Refused)`.
+- Bluetooth Low Energy only, and not in Safari, Firefox, iPhones, iPads, Linux, macOS and terminals, which answer `.Err(.Refused)`.
 - `examples/nearby` shows it, in 10 KB more of an APK than `examples/hello`, with its screen, and 1.7 KB of script.
 
 ## Code of your own for a platform
@@ -681,7 +685,7 @@ the same as in a browser. An app that is open already goes there, when it asked 
 
 - Android takes both kinds. For `https` it first asks the website whether it knows the app, in the file `/.well-known/assetlinks.json` with the app's id and
   the fingerprint of its key. Until then a person can allow it in the settings of the app.
-- macOS and Linux take the links with a word of the app, once it is installed. `https` stays with the browser there.
+- iPhones, iPads, macOS and Linux take the links with a word of the app, once it is installed. `https` stays with the browser there.
 - Anybody can write such a link, and another app can take the same word. So a link may lead somewhere, but must not change or send anything by itself,
   and no secret belongs in it. Signing in is `w.sign_in`.
 
@@ -762,7 +766,7 @@ ui.tappable(flodd.Style { h: .Least(flodd.TOUCH), cross: .Center }, .Open(id)) {
 - All ready-made controls do so, for any `text_size` of the theme. Buttons and menu items go on in a second line; tabs, segments,
   chips and bars end with an ellipsis. A word longer than its line breaks.
 - `.Px(44.0)` stays exact, and what is too large for it lies over its neighbours. While you develop with `flodd dev`, a
-  dithered red edge marks such a place with the number of pixels, and the bar above the page, or the log on Android, names it:
+  dithered red edge marks such a place with the number of pixels, and the console of the browser, or the log on Android, names it:
   `"Buy milk" is 14 px too tall for its box`. A released app has neither the marks nor their code.
 - `app.overflows()` finds the same in a test. Try the largest text on a narrow window, as `examples/tasks/app_tests.blood` does.
 - Rows of `ui.list` are all as high as you say, so work their height out from the size of the text.
@@ -954,7 +958,7 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   A terminal shows spaces too: there the core draws them with all processor cores, up to 60 pictures a second.
 - A space is drawn at full size, always. An app that wants pictures in time on weak chips as well sets `Camera { coarse_if_slow: true }`: a chip that needs
   longer than a sixtieth of a second then draws the space at 3/4 or half of its size while it moves, and in full once it rests. Texts and controls stay sharp.
-  It works on Android, on Linux and in browsers that tell the chip's time, see `platform/gpu/share.h`. The Mac always draws in full.
+  It works on Android, on Linux and in browsers that tell the chip's time, see `platform/gpu/share.h`. Macs, iPhones and iPads always draw in full.
 - On a Nothing A024 the chip needs 2.6 ms for a picture of `examples/space` with its 36 solids over the whole screen, and the APK has 131 KB.
 - Thousands of solids that all move are a swarm. The app says once how each of them moves, and the graphics chip works out where it is in each picture:
 
@@ -984,7 +988,7 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   `.Blast`. `flodd.Rules` has the gravity, the friction, how far the ground reaches, and a pause. `stir` says how many solids there are, how many move, and with `pace` whether the
   device keeps up: below 1.0 it did not, and showed everything slower. A tower that stands in the first picture stands until something hits it, and what lies still costs nothing.
 - The same throws at the same times end the same way, on any number of cores, so a test can say what is left standing. All solids are opaque blocks and balls, none can be tapped, and nothing holds two of them together.
-- Released apps for Android, Linux and macOS work the steps out beside the page, on up to four processor cores. The page never waits for them.
+- Released apps for Android, iOS, Linux and macOS work the steps out beside the page, on up to four processor cores. The page never waits for them.
   In a browser a worker does them on one core. It has a copy of the app's memory, and where a website's rules allow no `blob:` worker each picture does its part instead.
   `examples/tumble` is a tower of up to 40,960 stones that balls bring down. On a Nothing A024 at 120 pictures a second, 5,760 stones fall at the real speed, 10,240 at 99 % of it
   and 23,040 at 76 % in the slowest second. For that, the Android build of an app with `g.matter` is compiled for speed, which makes it about 30 KB larger.
@@ -1019,7 +1023,7 @@ ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // 
 
 - Keys have the names of their places on an American keyboard, so `W A S D` lie together on every one. Until `w.cancel(s.held.id)` they do nothing else, such as scroll, except for `Tab`, `Enter`, `Escape`,
   `F1` to `F12` and those with Command, Control or Alt. An app with other pages asks when the game opens and cancels when it closes. A field with the cursor keeps its keys.
-  All keys are up when the window is no longer in front. On a Mac they also are while Command is down, because the system does not say then when a key goes up.
+  All keys are up when the window is no longer in front. On a Mac, iPhone and iPad they also are while Command is down, because the system does not say then when a key goes up.
 - `held.way()` is `W A S D`, the arrows, the left stick and the cross in one, and `held.look()` the right stick. Every button is there as `Pad A`, and `held.pads` has each gamepad by itself.
   The middle 15 % of a stick count as rest. A browser shows a gamepad only after a button was pressed on it. On Linux they come from `/dev/input/js*`.
 - A figure is an upright pillar with round ends, `tall` and `wide`. It slides along walls, goes up steps of `step` and ramps of up to 50 degrees, stands on edges, and falls. Each step of stairs must be at least half as deep as
@@ -1031,7 +1035,7 @@ ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // 
 - What is missing: a wall is a block or a ball and never the shape of a model; the stones of `g.matter` are no walls; a lift does not carry who stands on it; two figures walk through each other;
   gamepads do not tremble; a mouse is not caught.
 - A terminal knows no gamepads. Ghostty and kitty say when a key goes up. Others only repeat the last key that is down, so there a figure cannot walk and turn at once.
-- Tried with made-up keys, gamepads and fingers in Chrome and on a Mac. Not tried: a real gamepad, two fingers on a phone, and Linux.
+- Tried with made-up keys, gamepads and fingers in Chrome and on a Mac. Not tried: a real gamepad, two fingers on a phone, iPhones and Linux.
 
 ## Animations and effects from files
 
@@ -1115,16 +1119,16 @@ turns the first one on, and `false` brings the usual title bar of a Mac back:
 "window": { "under_title_bar": true, "glass": true }
 ```
 
-| | macOS | Linux | Web | Android |
-|---|---|---|---|---|
-| `bounce` | touchpad | touchpad | finger, touchpad | finger |
-| `swipe_back` | touchpad | touchpad | finger from the edge | the Back gesture of the system, from Android 14 |
-| `system_font` | yes | yes | yes | yes |
-| `system_accent` | yes, unless it is "Multicolour" | no | where the browser tells it | Android 12 or newer |
-| `is_dark`, `is_still`, `language` | yes | yes | yes, also in the first picture | yes |
-| `text_scale` | no, macOS has no such setting | yes | the text size of the browser | yes |
-| `has_mouse` | yes | yes | with a mouse or touchpad | no |
-| `under_title_bar`, `glass` | yes | no | no | no |
+| | macOS | Linux | Web | Android | iPhone and iPad |
+|---|---|---|---|---|---|
+| `bounce` | touchpad | touchpad | finger, touchpad | finger | finger, touchpad |
+| `swipe_back` | touchpad | touchpad | finger from the edge | the Back gesture of the system, from Android 14 | finger from the edge |
+| `system_font` | yes | yes | yes | yes | yes |
+| `system_accent` | yes, unless it is "Multicolour" | no | where the browser tells it | Android 12 or newer | no |
+| `is_dark`, `is_still`, `language` | yes | yes | yes, also in the first picture | yes | yes |
+| `text_scale` | no, macOS has no such setting | yes | the text size of the browser | yes | yes |
+| `has_mouse` | yes | yes | with a mouse or touchpad | no | no |
+| `under_title_bar`, `glass` | yes | no | no | no | no |
 
 - On Android a finger that starts on a `ui.slider` near the side of the screen moves the slider and does not go back. The app does nothing for it.
 - Where a system lacks something the app looks and works as without the wish. `view` needs no question for the platform.
@@ -1160,7 +1164,7 @@ ui.icon_button(flodd.icons.DELETE, th.muted, .Remove(id))
   WebP, often half as large, and a picture of one colour, such as a red one of 1000 x 1000 pixels, only that colour and its size, 34 bytes that stand in the
   page of a website. The build opens each again and compares all pixels; if one differs, or nothing is saved, the file stays. The app calls a picture by its
   old name and has no more code. Other JPEGs stay as they are, and so do files with a colour profile or 16 bits. On Android pictures with half see-through
-  pixels stay too, because it rounds those of a WebP otherwise. Development builds, Linux and macOS keep all files. The code is in
+  pixels stay too, because it rounds those of a WebP otherwise. Development builds, iOS, Linux and macOS keep all files. The code is in
   `packages/command/tools/pictures.blood` and `packages/command/webp`.
 - The app keeps encoded files by name. A renderer asks for the pixels when a picture is first visible, halved as
   often as its size on screen allows, and forgets the longest unseen ones above 96 MB.
@@ -1263,7 +1267,7 @@ keys. Caret, selection and Backspace treat an emoji or a letter with its marks a
 `script.blood` splits a text into parts for either font and finds their directions, `words.blood` keeps what the system
 measured and drew, and `runs.blood` lays out and paints such lines. Text in the app's font never gets past a check of its
 bytes. A frame with new words answers `AGAIN`; the host measures and draws them and asks for the frame again, so nobody
-sees gaps. `embed_words.blood` documents the bytes; `web/words.js` and `Words.java` do the work. A host that never sends
+sees gaps. `embed_words.blood` documents the bytes; `platform/web/words.js` and `Words.java` do the work. A host that never sends
 `SYSTEM_TEXT` shows empty boxes instead.
 
 The Unicode rules for brackets around text of the other direction and for invisible marks come with `ui.right_to_left`. An app that keeps its layout
@@ -1523,7 +1527,7 @@ of its cells, so the core measures and breaks texts as the terminal shows them.
 - An address as the first argument opens the app there, like a link on the web.
 - Spaces and shaders are drawn with all processor cores, and the screen changes up to 60 times a second. `packages/flodd/space_crew.blood` shares the work out.
 - An app follows the terminal: it is dark where the background is, and has the language of the shell (`LANG`). `w.shortcuts`, `w.when_back` and `w.hold` work.
-- What a terminal cannot do answers `.Err(.Refused)`: sound, photos, files, sharing, notifications, web sockets, the place, codes, secrets, sign-in and the microphone. A video stays black.
+- What a terminal cannot do answers `.Err(.Refused)`: sound, photos, files, sharing, notifications, web sockets, the place, codes, secrets, sign-in, the microphone, `w.compute` and `w.call`. A video stays black.
 - Terminals with octants (Ghostty, kitty, WezTerm) show finer shapes; others get quarters of a cell. `BLOOD_TERM_GLYPHS=octant` forces them.
 - Letters of several sizes, small shadows, and film grain are lost. Text in a turned part stays upright.
 
@@ -1534,12 +1538,12 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 
 | | Before | Now |
 |---|---|---|
-| Android APK of `tasks`, without its two pictures | 1,555 KB | 197 KB |
-| Android APK of `hello` | | 106 KB |
-| Linux package of `hello` | | 109 KB |
+| Android APK of `tasks`, without its two pictures | 1,555 KB | 209 KB |
+| Android APK of `hello` | | 110 KB |
+| Linux package of `hello` | | 114 KB |
 | Both fonts | 39 KB | 20 KB |
-| Web: `tasks`, compressed, without fonts and pictures | 200 KB, and 287 KB for the first picture | 125 KB, and 29 KB for the script and the ready-made first picture |
-| Web: `hello`, compressed, without them | | 51 KB, and 18 KB for the script and the ready-made first picture |
+| Web: `tasks`, compressed, without fonts and pictures | 200 KB, and 287 KB for the first picture | 130 KB, and 29 KB for the script and the ready-made first picture |
+| Web: `hello`, compressed, without them | | 53 KB, and 19 KB for the script and the ready-made first picture |
 
 - Say in `embed.blood` what the app has, and it does not carry the rest: `const PARTS: flodd.Parts = flodd.Parts { icons: true,
   ..flodd.Parts.none() }`. Writing and selecting text is 13 KB of a compressed web app, icons 3 KB, `ui.draw` 3 KB more, pictures 7 KB, `ui.web_image` 3 KB more, `ui.turn` 7 KB,
@@ -1573,7 +1577,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 - Released builds use `--opt z --lto full --strip-blame`. Such a build does not unroll, vectorise or inline by itself, so
   the few loops over pixels in `raster.blood` are written for that. The GPU's frame takes 1 to 3 µs longer than with `--release`,
   a build of 1,000 rows about 15 µs; the CPU renderer is as fast as it was before.
-  An app with a `ui.space` is built for speed: `--opt s` on the web, Linux and macOS, and on Android with small functions put into those that call them. That costs about 13 KB of the app there.
+  An app with a `ui.space` is built for speed: `--opt s` on the web, iOS, Linux and macOS, and on Android with small functions put into those that call them. That costs about 13 KB of the app there.
   On macOS it is `--lto off` with a clang that gives bitcode, and the last link optimises the app and the host's code together: `hello` has 313 KB, 170 KB zipped.
 - `platform/small/web.sh` builds the module for the web. `packages/command/small/wasm.blood` stands before `wasm-ld` there and takes out what a released app
   cannot use: the notes about traps, the variables of threads, and what Blood repeats at every change of a `Vec`. It needs `llvm-link`,
@@ -1643,5 +1647,5 @@ Both scroll smoothly. Flutter has far more widgets, packages, tools and years of
 
 ## Not there yet
 
-Microsoft Windows, iPhone and iPad. [docs/flutter.md](flutter.md) lists the widgets that are missing.
-Of phones, only one Android phone was tried. Safari was not.
+Microsoft Windows, and hot reload on iPhone and iPad. [docs/flutter.md](flutter.md#missing) lists the widgets that are missing.
+Of phones, only one Android phone was tried. iPhone and iPad ran in the simulator only, and Safari was not tried.

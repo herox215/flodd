@@ -1,7 +1,7 @@
 # Flodd and Flutter
 
-What Flutter 3.50 offers in its [widget catalog](https://docs.flutter.dev/ui/widgets) and what Flodd has for it.
-The order inside "Missing" is the order in which typical apps need it.
+What Flutter 3.50 offers in its [widget catalog](https://docs.flutter.dev/ui/widgets) and what Flodd has for it. `flodd api NAME` finds
+the line of a name in these tables, such as `flodd api GridView.builder`.
 
 ## There
 
@@ -25,12 +25,13 @@ The order inside "Missing" is the order in which typical apps need it.
 | `http.MultipartRequest` | `flodd.Upload` |
 | Tooltip | `ui.tip`; for a button in a browser `ui.label` is enough |
 | MouseRegion | `ui.hoverable` |
-| OverlayPortal, CompositedTransformFollower, MenuAnchor | `ui.float` |
+| OverlayPortal, CompositedTransformFollower | `ui.float` |
 | Transform, RotatedBox | `ui.turn` with a `Pose`: angle, scale, slant, distance |
 | The packages flutter_scene, model_viewer_plus and three_js | `ui.space` with blocks, balls, models and figures that move from .glb files, shadows, pictures on surfaces, a sky, metal, lamps, a mirror, a glow, dust and sparks; without bumps |
 | The package lottie | `ui.lottie`, from `flodd lottie FILE` |
 | FragmentProgram, FragmentShader, the package flutter_shaders | `ui.effect`, from `flodd effect FILE.frag`; with a `sampler2D` (`setImageSampler`) `ui.picture_effect` |
 | InteractiveViewer | `ui.zoom` with a `Zoom` that the app keeps |
+| KeyboardListener, HardwareKeyboard, Ticker, gamepads, the package flame | `w.hold` for held keys and gamepads, `ui.every_frame`, `ui.touches`, `ui.stick`, `ui.trigger`, `Walls`, see "Games" in the guide |
 | CustomPaint | `ui.draw`: lines, areas, circles, SVG paths and texts |
 | LinearGradient, RadialGradient | `Fade.line`, `Fade.round` for the shapes of `ui.draw`, between two colours |
 | `BorderRadius.only`, `Border` with four sides, SweepGradient, `BoxShadow` with colour and spread | `ui.look` with `Corners`, `Edges`, `Gradient` and `Shadow`; dashed borders and shadows inside as well |
@@ -55,15 +56,17 @@ The order inside "Missing" is the order in which typical apps need it.
 | `FontStyle.italic`, `TextDecoration.underline`, `TextDecoration.lineThrough` | `font.italic()`, `font.underlined()`, `font.crossed()` |
 | RichText, `Text.rich`, links | `ui.rich` with `Rich` |
 | Image, Icon | `ui.image`, `ui.icon` |
-| FilledButton, FilledButton.tonal, OutlinedButton, TextButton, disabled | `ui.button`, `ui.tonal_button`, `ui.outlined_button`, `ui.text_button`, `ui.disabled_button` |
+| `Image.network`, the package cached_network_image | `ui.web_image` |
+| FilledButton, ElevatedButton, FilledButton.tonal, OutlinedButton, TextButton, disabled | `ui.button`, `ui.tonal_button`, `ui.outlined_button`, `ui.text_button`, `ui.disabled_button` |
 | IconButton, FloatingActionButton | `ui.icon_button`, `ui.fab` |
 | Checkbox, Switch, Slider, Radio, RadioListTile, SegmentedButton, FilterChip | `ui.checkbox`, `ui.switch`, `ui.slider`, `ui.radio`, `ui.tile` with `ui.radio_mark`, `ui.segment`, `ui.chip` |
 | LinearProgressIndicator, CircularProgressIndicator | `ui.progress`, `ui.spinner` |
 | Card, Divider, ListTile, ExpansionTile, Badge | `ui.card`, `ui.divider`, `ui.tile`, `ui.expander`, `ui.badge` |
-| AppBar, SliverAppBar.large, NavigationBar, NavigationRail, TabBar | `ui.app_bar`, `ui.tall_bar`, `ui.nav_bar`, `ui.nav_rail`, `ui.tabs` |
-| NavigationDrawer | `ui.drawer` with `ui.stops` |
+| AppBar, SliverAppBar.large, NavigationBar, BottomNavigationBar, NavigationRail, TabBar | `ui.app_bar`, `ui.tall_bar`, `ui.nav_bar`, `ui.nav_rail`, `ui.tabs` |
+| NavigationDrawer, Drawer | `ui.drawer` with `ui.stops` |
 | ReorderableListView | `ui.reorder` with `move_item` |
-| AlertDialog, BottomSheet, SnackBar, MenuAnchor, PopupMenuButton | `ui.dialog`, `ui.sheet`, `ui.snackbar`, `ui.menu` |
+| AlertDialog, SimpleDialog, BottomSheet, SnackBar | `ui.dialog`, `ui.sheet`, `ui.snackbar` |
+| MenuAnchor, PopupMenuButton, DropdownButton, DropdownMenu | `ui.menu` with `ui.menu_item`, and `ui.menu_choice` for one of several choices |
 | GestureDetector's `onLongPress`, Dismissible, RefreshIndicator, PageView | `ui.holdable`, `ui.swipe_row`, `ui.refresh`, `ui.pager` with `ui.dots` |
 | DatePicker, TimePicker | `ui.date_picker`, `ui.time_picker`, `ui.time_picker_12` |
 | Navigator, PopScope | `Routes`, `ui.screens`, `ui.on_back` |
@@ -74,11 +77,12 @@ The order inside "Missing" is the order in which typical apps need it.
 | `ThemeMode.system`, `MediaQuery.platformBrightnessOf`, `textScalerOf`, `disableAnimationsOf`, `Localizations.localeOf` | `ui.is_dark`, `ui.text_scale`, `ui.is_still`, `ui.language`, `ui.region` |
 | The package intl's DateFormat and NumberFormat, `DateTime.add` and `difference`, `Uri.encodeComponent` | `Day.written`, `Time.written`, `number_text`, `Day.plus`, `Day.plus_months`, `Day.since`, `url_part` |
 | ThemeData, Semantics | `Theme`, `ui.label`, `ui.meaning` |
-| FutureBuilder, Timer, http, shared_preferences | `Work` |
+| FutureBuilder, StreamBuilder, Timer, http, shared_preferences | `Work` |
+| The package url_launcher | `w.open` |
 | `compute`, `Isolate.run` | `w.compute`, on the web too: a worker of the browser runs it |
 | sqflite, drift, sqlite3 | `w.query` and `w.change` with a `flodd.Database`, see [Databases](guide.md#databases) |
 | The packages share_plus, image_picker, flutter_local_notifications, geolocator, mobile_scanner | `w.share`, `w.share_file`, `w.photo`, `w.notify`, `w.remind`, `w.locate`, `w.locate_exactly`, `w.scan` |
-| Cupertino widgets, CupertinoButton, CupertinoSwitch, CupertinoSlider, CupertinoTabBar, CupertinoNavigationBar, CupertinoAlertDialog, Material 3, `ColorScheme.fromSeed` | `flodd.Kit.apple` and `flodd.Kit.material` have the same calls, such as `look.switch`; `flodd.Kit.material_from` and `flodd.Kit.apple_from` take a colour |
+| Cupertino widgets, CupertinoButton, CupertinoSwitch, CupertinoSlider, CupertinoTabBar, CupertinoNavigationBar, CupertinoAlertDialog, Material 3 | `flodd.Kit.apple` and `flodd.Kit.material` have the same calls, such as `look.switch`; `flodd.Kit.material_from` and `flodd.Kit.apple_from` take a colour |
 | The packages flutter_map and google_maps_flutter | `ui.map` with `ui.pin`, from any server of tiles; `ui.map3d` turns and tilts and has buildings, and `w.keep_pictures` keeps a map for offline |
 | Material elevation | `ui.raised(height, style)`; any other BoxShadow is `ui.look` |
 | `BoxDecoration.gradient` | `ui.shaded(flodd.Shade { to: color }, style)`, downwards or across; any other is `ui.look` |
@@ -87,10 +91,10 @@ The order inside "Missing" is the order in which typical apps need it.
 | The packages flutter_markdown and fl_chart, Stepper | `ui.markdown`; `ui.chart`, `ui.chart_key`, `ui.ring_chart`; `ui.steps` |
 | `http.Client.send` with a StreamedResponse, server-sent events | `w.stream` with `Stream.hear`, `flodd.Events` |
 | Deep links, the package app_links | `"links"` in `flodd.json`, with `w.visit` |
-| ColorScheme.fromSeed | `Theme.from(color, ui.is_dark())` |
+| ColorScheme.fromSeed | `Theme.from(color, ui.is_dark())`, or `flodd.Kit.material_from` for the look of Material |
 | Clipboard, HapticFeedback, Shortcuts and CallbackShortcuts, AppLifecycleListener | `w.copy_text`, `w.buzz`, `w.shortcuts`, `w.when_back` |
-| AndroidView, PlatformViewLink, HtmlElementView | `ui.native_view`, see "Code of your own for a platform" in the guide |
-| Platform channels, plugins and their libraries from Maven | `w.call`, with Java in `android/`, JavaScript in `web/` and Objective-C in `ios/`, see "Code of your own for a platform" in the guide |
+| AndroidView, PlatformViewLink, HtmlElementView | `ui.native_view` on Android and the web, see "Code of your own for a platform" in the guide |
+| Platform channels, plugins and their libraries from Maven | `w.call`, with Java or Kotlin in `android/`, JavaScript in `web/` and Objective-C in `ios/`, see "Code of your own for a platform" in the guide |
 | The packages sensors_plus (`gyroscopeEventStream`, `accelerometerEventStream`) and flutter_compass (`FlutterCompass`) | `sensors.gyroscope` in degrees a second instead of radians, `sensors.accelerometer`, `sensors.compass`, with Flodd's package `sensors` |
 | pub.dev, `flutter pub add` | A line in `package.blood` for a package of Flodd, a folder in `packages/` for any other, see "Packages" in the guide; there is no place yet that lists them |
 | The package flutter_blue_plus | `w.find_bluetooth`, `w.read_bluetooth`, `w.write_bluetooth`, `w.follow_bluetooth`, on Android and in Chrome |
@@ -98,21 +102,39 @@ The order inside "Missing" is the order in which typical apps need it.
 | The packages file_picker, audioplayers, web_socket_channel, wakelock_plus, connectivity_plus | `w.pick_file`, `w.play`, `w.connect` with `w.hear` and `w.say`, `w.stay_awake`, `w.when_online` |
 | The packages flutter_secure_storage, local_auth, flutter_web_auth_2, record | `w.keep_secret` with `w.secret` and `w.forget_secret`, `w.confirm_person`, `w.sign_in`, `w.record` with `w.finish_recording` |
 
-## Missing, in the order of work
+## Tools
 
-Microsoft Windows, and iPhone and iPad.
-
-## Topics of their own
-
-| Topic | Recommendation |
+| Flutter | Flodd |
 |---|---|
-| Hot reload | Being worked on. |
-| Keeping the whole state when Android ends the app | With hot reload, since both need the state in bytes. |
+| Hot reload, `flutter run` | `flodd dev`, in the browser, on Android, macOS, Linux and in a terminal; not on iPhone and iPad yet |
+| flutter_test, integration_test, `flutter test` | `flodd run` tries steps out and keeps them as a test, `flodd test` plays them, also in the running app, see "Tests" in [AGENTS.md](../AGENTS.md) |
+| RestorationMixin, `restorationId` | The whole state comes back after Android ended the app, when it is built with `STATE=1`, see [Hot reload](guide.md#hot-reload) |
+
+## Missing
+
+Of the platforms, Microsoft Windows. iPhone and iPad are there, but only the simulator was tried. What Flodd has elsewhere and not yet on them is
+hot reload, `ui.native_view`, messages from a server, purchases and Bluetooth; [the guide](guide.md#iphone-and-ipad) has the details.
+
+Of the widgets and packages, about in the order in which apps need them:
+
+| Flutter | What there is so far |
+|---|---|
+| Opacity, AnimatedOpacity, FadeTransition | No opacity for a whole part. Each colour has its own, and `ui.cross_fade` and `ui.animated_list` fade what comes and goes |
+| `TextInputAction.next`, `onEditingComplete`, `FocusNode.addListener` | The key of the keyboard says Done or Search. `ui.on_enter` hears it, and `ui.focus` leads to the next field. An app does not hear that a field lost the cursor |
+| DraggableScrollableSheet, `showDragHandle` | `ui.sheet` is open or shut, and a finger does not pull it |
+| gen_l10n, `Intl.plural`, files with translations | `ui.language()` says which language the system has, and the app chooses its texts itself |
+| WidgetSpan | `Rich` has texts and links, no blocks between the words |
+| `Curves`, CurvedAnimation, AnimationController | `ui.animate` slows down towards its goal, always in the same way. `ui.seconds` gives the time for a movement of one's own |
+| FilePicker's `allowMultiple`, the package desktop_drop | `w.pick_file` brings one file, and none can be dropped into the window |
+| `onSendProgress` of the package dio | `w.fetch` says when an upload is done, not how far it is |
+| CupertinoPicker, ListWheelScrollView | `ui.date_picker`, `ui.time_picker` and `ui.menu` choose without a wheel |
+| The package flutter_quill | Fields hold plain text. `ui.markdown` shows formatted text |
+| FontVariation | One file for each weight; a variable font is refused by the build |
 
 ## Left out on purpose
 
 | Flutter | Why |
 |---|---|
 | InheritedWidget, Provider, StatefulWidget, GlobalKey | One state and one `on` function replace them. |
-| Opacity, ClipRRect, Offstage, IndexedStack and other single-purpose widgets | `Style`, `Routes` and an `if` in the view do the same. |
+| Offstage, Visibility, IndexedStack and other single-purpose widgets | `Style`, `Routes` and an `if` in the view do the same. |
 | CarouselView | An app builds it from `ui.pager`. |

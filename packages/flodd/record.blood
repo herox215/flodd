@@ -3,7 +3,7 @@ namespace flodd
 
 /// Records what the microphone hears, for at most `longest` milliseconds. The device asks the person once. `then` comes after
 /// [[Work.finish_recording]] or when the time is over, and the reply has the bytes of a sound file, for [[Work.play]] or to send away. Its header
-/// `Type` says of which kind: `audio/mp4` on Android and a Mac, there or `audio/webm` in a browser, and `audio/ogg` on Linux. `.Err(.Dismissed)` when the person
+/// `Type` says of which kind: `audio/mp4` on Android, a Mac, iPhone and iPad, there or `audio/webm` in a browser, and `audio/ogg` on Linux. `.Err(.Dismissed)` when the person
 /// does not allow it or it is finished before they did, `.Err(.Refused)` without a microphone. [[Work.cancel]] stops it and throws it away.
 pub fn Work.record<Msg>(mut w: Work<Msg>, longest: f64, move then: Msg) -> u32 { w.ask(device_record(whole_ms(longest)), move then) }
 

@@ -51,7 +51,7 @@ flodd build           # makes the app for its platforms
 
 ## Read on
 
-- [Showcase](examples/showcase): everything that Flodd has, in one app
+- [Showcase](examples/showcase): most of what Flodd has, in one app. 3D, games, effects and more are in [other examples](examples)
 - [Guide](docs/guide.md): how each part works, and all measurements
 - [Flodd and Flutter](docs/flutter.md): what is called what, and what is missing
 - [AGENTS.md](AGENTS.md): how to write an app, for agents and people

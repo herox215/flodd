@@ -1,4 +1,4 @@
-// The secrets of packages/flodd/safe.blood in the keychain of the Mac.
+// The secrets of packages/flodd/safe.blood in the keychain of a Mac, iPhone and iPad.
 #import "../desktop/desk.h"
 #import "window.h"
 #import <Security/Security.h>

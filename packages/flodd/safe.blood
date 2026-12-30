@@ -2,12 +2,12 @@
 /// browser. They are orders of [[Work]], and an app holds only what it calls.
 namespace flodd
 
-/// Keeps a short secret, such as a token, where the system keeps passwords: in the keystore of Android, the keychain of a Mac, and the keyring of a
+/// Keeps a short secret, such as a token, where the system keeps passwords: in the keystore of Android, the keychain of a Mac, iPhone and iPad, and the keyring of a
 /// Linux desktop. A browser has no such place, so there it is encrypted with a key that never leaves the browser, which guards the files on the
 /// disk but not against another script on the same site. `then` comes with `.Err(.Refused)` where there is nothing to keep it in, and then it is not kept.
 pub fn Work.keep_secret<Msg>(mut w: Work<Msg>, key: str, secret: str, move then: Msg) -> u32 { w.ask(device_secret(1, key, secret), move then) }
 
-/// Reads what [[Work.keep_secret]] kept, as the text of the reply. `.Err(.Missing)` when there is none, which is also so after a move to a new phone.
+/// Reads what [[Work.keep_secret]] kept, as the text of the reply. `.Err(.Missing)` when there is none, which is also so after a move to a new Android phone.
 pub fn Work.secret<Msg>(mut w: Work<Msg>, key: str, move then: Msg) -> u32 { w.ask(device_secret(0, key, ""), move then) }
 
 /// Deletes a secret. It is no failure when there is none.
@@ -38,7 +38,7 @@ pub struct SignIn {
 /// Opens a page to sign in, in the browser that knows the person's passwords, and never inside the app. The text of the reply is the address
 /// that the page led back to, and [[Reply.param]] finds the `code` in it. The headers `Back` and `Verifier` are what the server wants to
 /// know when the app changes the code for a token. `.Err(.Dismissed)` when the person closed it, `.Err(.Refused)` when a wrong
-/// `state` came back. The server has to know the addresses for `{back}`: on the web the address of the app itself, on Android and a Mac the id of the
+/// `state` came back. The server has to know the addresses for `{back}`: on the web the address of the app itself, on Android, a Mac, iPhone and iPad the id of the
 /// app such as `com.example.app:/signed-in`, and on Linux `http://127.0.0.1/signed-in` with any port. Browsers allow it only in answer to a tap or key.
 pub fn Work.sign_in<Msg>(mut w: Work<Msg>, move page: SignIn, move then: Msg) -> u32 { w.ask(device_enter(move page), move then) }
 

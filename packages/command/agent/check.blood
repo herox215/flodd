@@ -208,12 +208,12 @@ priv fn compiled(words: Vec<str>, root: str) -> Result needs { command.tools.Sys
     }
 }
 
-/// Calls that AGENTS.md or the guide name and that no longer exist.
+/// Calls that AGENTS.md, the guide or the comparison with Flutter name and that no longer exist.
 priv fn guide_calls() -> Result needs { std.sys.Fs } fails { std.sys.IoError } {
     let known: Vec<str> = ["insets", "labels", "hover", "web", "tokens"]
     for path in command.tools.listed("packages/flodd", ".blood")? { for f in pattern("pub fn Ui\\.(\\w+)").all(read(path)?) { known.push(f.groups[0].clone()) } }
     let (out, calls) = (Result { }, pattern("\\bui\\.([a-z]\\w*)"))
-    for name in ["AGENTS.md", "docs/guide.md"] {
+    for name in ["AGENTS.md", "docs/guide.md", "docs/flutter.md"] {
         let lines = read(name)?.split("\n")
         for n in 0..lines.len() {
             for f in calls.all(lines[n]) { if !known.contains(f.groups[0]) { out.lines.push("$name:${n + 1}: there is no `ui.${f.groups[0]}` | fix: `flodd api ${f.groups[0]}`") } }

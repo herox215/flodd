@@ -1,6 +1,6 @@
-// What an app needs on every computer beside its core: orders, timers, storage, the keyboard's way from control to
+// What an app needs on every computer, iPhone and iPad beside its core: orders, timers, storage, the keyboard's way from control to
 // control, and smooth scrolling. desk.c has it once. A system adds its window with the face_* functions below:
-// platform/linux for GTK, platform/macos for AppKit. There is one app and one window, and everything runs on the main thread.
+// platform/linux for GTK, platform/macos for AppKit, platform/ios for UIKit. There is one app and one window, and everything runs on the main thread.
 #pragma once
 #include "../flodd_core.h"
 #include "../orders.h"
