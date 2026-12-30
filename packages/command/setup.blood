@@ -12,9 +12,9 @@ fn setup(words: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, 
     if wanted.is_empty() { wanted = chosen(DEFAULTS)? }
     report(wanted)?
     if person { offer(wanted, true, mut typed, true)?; offer_path(mut typed)? }
-    let left = needed_for(wanted, true)?
+    let left = needed_for(wanted, true, this_system())?
     if left.is_empty() {
-        for n in helpful(wanted)? { say(n.line())? }
+        for n in helpful(wanted, this_system())? { say(n.line())? }
         say("Everything is there. In a new folder, `flodd create` makes an app.")?
         return 0
     }
@@ -50,8 +50,8 @@ fn offer(wanted: Vec<str>, release: bool, mut typed: Typed, extras: bool = false
 }
 
 priv fn lacking(wanted: Vec<str>, release: bool, extras: bool) -> Vec<Need> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    let out = needed_for(wanted, release)?
-    if extras { out.append_cloned(helpful(wanted)?) }
+    let out = needed_for(wanted, release, this_system())?
+    if extras { out.append_cloned(helpful(wanted, this_system())?) }
     out
 }
 
@@ -66,7 +66,7 @@ priv fn Need.get(n: Need, mut typed: Typed) -> bool needs { std.sys.Env, std.sys
         return true
     }
     let (how, link): (str, str) = if n.command.starts_with("brew ") { ("It comes with Homebrew, which is not here either.", "https://brew.sh") }
-        else if !n.command.is_empty() { ("There is no apt here. The package manager of this system has the same: ${n.command.replace("sudo apt install ", "")}", "") }
+        else if !n.command.is_empty() { ("`${n.command}` gets it, but that program is not here.", "") }
         else { (n.how.clone(), n.link.clone()) }
     say(how)?
     if !link.is_empty() && typed.yes("Open $link now?")? { command.live.show_address(link)? }

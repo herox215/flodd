@@ -18,13 +18,13 @@ fn build(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pro
     let failed: Vec<str> = []
     let ready: Vec<str> = []
     for platform in wanted {
-        let lines = missing(platform, release)?
+        let lines = missing(platform, release, this_system())?
         if lines.is_empty() { ready.push(platform.clone()); continue }
         failed.push(platform.clone())
         std.sys.Stdio.eprintln("$platform: not built, something is missing\n  ${std.text.join(lines, "\n  ")}")
     }
     if ready.is_empty() { fail Refused { why: "not built: ${std.text.join(failed, ", ")}" } }
-    if release { for n in helpful(ready)? { std.sys.Stdio.eprintln(n.line()) } }
+    if release { for n in helpful(ready, this_system())? { std.sys.Stdio.eprintln(n.line()) } }
     let name = if release { "release" } else { "debug" }
     let to = std.path.join(dir, "build/$name")
     std.sys.Fs.make_dir_all(to)?
@@ -106,7 +106,7 @@ fn look(tool: str, args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
             let typed = Typed { }
             offer(["web"], true, mut typed)?
         }
-        let lines = missing("web", true)?
+        let lines = missing("web", true, this_system())?
         if !lines.is_empty() { fail Refused { why: std.text.join(lines, "\n") } }
     }
     // A running app is brought up to date by `flodd dev`.

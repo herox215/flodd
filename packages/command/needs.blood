@@ -9,18 +9,18 @@ pub struct Need { says: str, command: str = "", how: str = "", link: str = "" }
 fn Need.line(n: Need) -> str { if !n.command.is_empty() { "${n.says} Install it with: ${n.command}" } else if n.how.is_empty() { n.says.clone() } else { "${n.says} ${n.how}" } }
 
 /// What to install before `platform` can be built, a line each.
-fn missing(platform: str, release: bool, system: System = this_system()) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+fn missing(platform: str, release: bool, system: System) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     needed(platform, release, system)?.map { n => n.line() }
 }
 
 /// The same for several platforms, each thing once.
-fn needed_for(wanted: Vec<str>, release: bool, system: System = this_system()) -> Vec<Need> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+fn needed_for(wanted: Vec<str>, release: bool, system: System) -> Vec<Need> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let out: Vec<Need> = []
     for platform in wanted { for n in needed(platform, release, system)? { if !out.contains(n) { out.push(n.clone()) } } }
     out
 }
 
-fn missing_for(wanted: Vec<str>, release: bool) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } { needed_for(wanted, release)?.map { n => n.line() } }
+fn missing_for(wanted: Vec<str>, release: bool) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } { needed_for(wanted, release, this_system())?.map { n => n.line() } }
 
 /// A release looks for the parts an app uses in WebAssembly.
 fn needed(platform: str, release: bool, system: System) -> Vec<Need> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
@@ -30,8 +30,8 @@ fn needed(platform: str, release: bool, system: System) -> Vec<Need> needs { std
     let out: Vec<Need> = []
     // Blood links with it. A new Mac has a `clang` that only offers to install the real one.
     if mac && !answers("xcode-select", "-p") { out.push(Need { says: "The compiler for C is missing.", command: "xcode-select --install" }) }
-    if !mac && !answers("clang", "--version") { out.push(Need { says: "clang is missing.", command: "sudo apt install clang" }) }
-    if (platform == "web" || release) && !has_wasm_ld()? { out.push(Need { says: "wasm-ld is missing.", command: if mac { "brew install lld" } else { "sudo apt install lld" } }) }
+    if !mac && !answers("clang", "--version") { out.push(Need { says: "clang is missing.", command: system.get("", "clang", "clang") }) }
+    if (platform == "web" || release) && !has_wasm_ld()? { out.push(Need { says: "wasm-ld is missing.", command: system.get("lld", "lld", "lld") }) }
     if platform == "android" {
         let sdk = android_home()?
         if sdk.is_empty() {
@@ -43,28 +43,52 @@ fn needed(platform: str, release: bool, system: System) -> Vec<Need> needs { std
                 }
             }
         }
-        if java_bin()? is .None { out.push(Need { says: "A Java JDK is missing.", command: if mac { "brew install openjdk" } else { "sudo apt install default-jdk" } }) }
+        if java_bin()? is .None { out.push(Need { says: "A Java JDK is missing.", command: system.get("openjdk", "default-jdk", "java-25-openjdk-devel") }) }
     }
     if platform == "linux" && !answers("pkg-config", "--exists gtk4 libsoup-3.0 egl glesv2") {
-        out.push(Need { says: "The development package of GTK is missing.", command: "sudo apt install clang lld pkg-config libgtk-4-dev libsoup-3.0-dev libgles-dev libegl-dev" })
+        let apt = "clang lld pkg-config libgtk-4-dev libsoup-3.0-dev libgles-dev libegl-dev"
+        let dnf = "clang lld pkgconf-pkg-config gtk4-devel libsoup3-devel libglvnd-devel"
+        out.push(Need { says: "pkg-config or the development files of GTK 4, libsoup 3, EGL or OpenGL ES are missing.", command: system.get("", apt, dnf) })
     }
     out
 }
 
 /// What a release can be built without, but is better with. A build goes on and names it, and `flodd setup` offers it.
-fn helpful(wanted: Vec<str>, system: System = this_system()) -> Vec<Need> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+fn helpful(wanted: Vec<str>, system: System) -> Vec<Need> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     if system is .Mac || !wanted.contains("linux") { return [] }
     // Fedora has it in another package than clang. Without a clang, `needed` speaks first.
     let .Some(clang) = command.tools.which("clang") else { return [] }
     if std.sys.Fs.exists("${command.tools.folder_of(std.sys.Fs.resolve(clang)?)}/llvm-dis")? { return [] }
-    [Need { says: "llvm-dis is missing, so a released app for Linux is up to three times as large.", command: "sudo apt install llvm" }]
+    [Need { says: "llvm-dis is missing, so a released app for Linux is up to three times as large.", command: system.get("", "llvm", "llvm") }]
 }
 
 priv const STUDIO: str = "https://developer.android.com/studio"
 
-@derive(Copy) enum System { Mac, Linux }
+/// Debian and Fedora with all that are made from them. On `Other` a need only says what is missing, because a wrong command helps nobody.
+@derive(Copy, Eq, Show) enum System { Mac, Debian, Fedora, Other }
 
-fn this_system() -> System { if std.os.target() is .MacOs { .Mac } else { .Linux } }
+fn this_system() -> System needs { std.sys.Fs } {
+    if std.os.target() is .MacOs { return .Mac }
+    system_of(std.sys.Fs.read_text("/etc/os-release") ?? "")
+}
+
+/// What `/etc/os-release` says: ID is the system itself, ID_LIKE those it is made from.
+fn system_of(release: str) -> System {
+    for key in ["ID=", "ID_LIKE="] {
+        for line in release.lines() {
+            if !line.starts_with(key) { continue }
+            for word in line.replace(key, "").replace("\"", "").replace("'", "").trim().split(" ") {
+                match word { "debian" | "ubuntu" => return .Debian, "fedora" => return .Fedora, _ => { } }
+            }
+        }
+    }
+    .Other
+}
+
+/// The command that gets something here, by the names of its packages in Homebrew, apt and dnf.
+priv fn System.get(s: System, brew: str, apt: str, dnf: str) -> str {
+    match s { .Mac => "brew install $brew", .Debian => "sudo apt install $apt", .Fedora => "sudo dnf install $dnf", .Other => "" }
+}
 
 /// Where Android Studio puts the SDK, unless the person says otherwise.
 fn android_home() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {

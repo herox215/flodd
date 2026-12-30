@@ -19,7 +19,7 @@ fn dev(o: Options) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.s
         let typed = Typed { }
         offer([where.clone()], false, mut typed)?
     }
-    let lines = missing(where, false)?
+    let lines = missing(where, false, this_system())?
     if android && !answers("adb", "version") && !std.sys.Fs.exists("${android_home()?}/platform-tools/adb")? {
         lines.push("adb is missing. Add Android SDK Platform-Tools in Android Studio: Settings, Languages & Frameworks, Android SDK.")
     }

@@ -97,7 +97,10 @@ fn sqlite() -> Library needs { Agent } fails { Problem, std.sys.IoError } {
         let words: Vec<str> = ["clang", "-shared", "-fPIC", "-O1", "-I", "platform/database/system", "-o", "$file-${std.sys.Process.pid()}", from]
         words.push(if command.this_system() is .Mac { "-lsqlite3" } else { "-l:libsqlite3.so.0" })
         let said = command.tools.ask(words)?
-        if !said.ok { fail problem("the app uses a database, and SQLite is missing here. On Ubuntu it is in `sudo apt install libsqlite3-0`\n${said.err.trim()}") }
+        if !said.ok {
+            let how = match command.this_system() { .Debian => " Install it with: sudo apt install libsqlite3-0", .Fedora => " Install it with: sudo dnf install sqlite-libs", _ => "" }
+            fail problem("the app uses a database, and SQLite is missing here.$how\n${said.err.trim()}")
+        }
         std.sys.Fs.rename("$file-${std.sys.Process.pid()}", file)?
     }
     load([file])?
