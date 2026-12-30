@@ -59,8 +59,8 @@ final class Jobs {
     private static final int FETCH = 1, TIMER = 2, LOAD = 3, SAVE = 4, REMOVE = 5, FORGET = 6, DECODE = 7, WORDS = 8, PIECES = 9, OPEN = 10, ADDRESS = 11, VISIT = 12,
             SHARE = 14, FILE = 15, PHOTO = 16, NOTE = 17, QUERY = 18, CHANGE = 19, PLACE = 20, SCAN = 21, NOW = 22,
             PICK = 23, CLIP = 24, BUZZ = 25, AWAKE = 26, SOUND = 27, SOCKET = 28, TELL = 29, SHORTCUTS = 30, RETURNED = 31, ONLINE = 32, VIEWS = 33,
-            SECRET = 34, PROVE = 35, ENTER = 36, RECORD = 37, RECORDED = 38, STREAM = 39, TALK = 40, FULL = 41;
-    private static final int DONE = 0, OFFLINE = 1, TIMEOUT = 2, MISSING = 3, STORAGE = 4, REFUSED = 5, DISMISSED = 6, CONFLICT = 7, PIECE = 100;
+            SECRET = 34, PROVE = 35, ENTER = 36, RECORD = 37, RECORDED = 38, STREAM = 39, TALK = 40, FULL = 41, CALL = 42;
+    static final int DONE = 0, OFFLINE = 1, TIMEOUT = 2, MISSING = 3, STORAGE = 4, REFUSED = 5, DISMISSED = 6, CONFLICT = 7, PIECE = 100;
     private static final List<String> OPENED = List.of("https", "http", "mailto", "tel");
     private static final byte[] NONE = new byte[0];
     /**
@@ -103,6 +103,7 @@ final class Jobs {
     /** The page to sign in that is open, and the running recordings. */
     private Entry entry;
     private final Map<Integer, Recording> recordings = new HashMap<>();
+    private Calls calls;
 
     /** Keeps the app's data in folder. ask requests a frame. */
     Jobs(Activity context, long host, File folder, Words words, Runnable ask) {
@@ -269,6 +270,13 @@ final class Jobs {
                 break;
             case RECORD: if (Has.RECORD) record(id, ms); break;
             case RECORDED: if (Has.RECORD) recorded((int) ms); break;
+            case CALL:
+                if (!Has.CALL) break;
+                if (calls == null) calls = new Calls(context, (call, result, last) -> {
+                    if (last) finish(call, result); else if (running.containsKey(call)) answer(call, result);
+                });
+                running.put(id, calls.begin(id, name, body));
+                break;
             case FORGET:
                 Runnable stop = running.remove(id);
                 if (stop != null) stop.run();
@@ -407,6 +415,9 @@ final class Jobs {
         finish(id, new Result(DONE, "", pressed.getBytes(StandardCharsets.UTF_8)));
         return true;
     }
+
+    /** What an activity brought that the app's own code opened. */
+    boolean brought(int id, boolean ok, Intent data) { return calls != null && calls.brought(id, ok, data); }
 
     /** What another app that `Photo.ask` or `Gear.pick` opened brought back. */
     void result(int id, boolean taken, Intent data) {

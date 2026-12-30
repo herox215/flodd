@@ -1,0 +1,522 @@
+/// Ready-made controls in the look of Material 3, as on Android, or of iPhones since iOS 26. Flodd's own look stays in `widgets.blood` and
+/// `controls.blood`, and an app that does not name this one holds nothing of it. The glass of iPhones is a covering surface with a shadow.
+///
+/// Both looks are the same boxes with other numbers and colours, so an app with both is hardly larger than with one.
+namespace flodd
+
+/// A look and its colours. Change one with `flodd.Kit { tonal: .., ..flodd.Kit.material(dark) }`.
+///
+/// ```blood
+/// let look = if s.phone { flodd.Kit.apple(ui.is_dark()) } else { flodd.Kit.material(ui.is_dark()) }
+/// look.page(mut ui, "Settings", .None) { mut ui => look.group(mut ui) { mut ui => look.switch_row(mut ui, "Sounds", s.sounds, .Sounds) } }
+/// ui.date_picker(s.dates, words, look.th) { x => .Day(x) }     // every other block takes the theme inside
+/// ```
+@derive(Copy, Eq)
+pub struct Kit {
+    /// The look of iPhones, and not of Material.
+    apple: bool
+    /// Colours, sizes and corners for all blocks of [[Ui]] that a kit has no version of.
+    th: Theme
+    /// A filled button and what is on, and what stands on it.
+    filled: Color
+    on_filled: Color
+    /// The calmer button and what is chosen, and what stands on it.
+    tonal: Color
+    on_tonal: Color
+    /// The large button for the main action, and what stands on it.
+    main: Color
+    on_main: Color
+    /// Fields, grey buttons and choices that are off.
+    grey: Color
+    /// Bars, dialogs and sheets.
+    high: Color
+    /// The edge and the knob of a switch that is off.
+    edge: Color
+    /// The box of a switch that is on.
+    lit: Color
+}
+
+/// The purple scheme that Material starts with, light or dark.
+pub fn Kit.material(dark: bool) -> Kit {
+    if dark {
+        material_kit([0x141218, 0x211f26, 0xe6e0e9, 0xcac4d0, 0x49454f, 0xd0bcff, 0x381e72, 0x4a4458, 0xe8def8, 0x4f378b, 0xeaddff, 0x36343b, 0x2b2930, 0x938f99])
+    } else {
+        material_kit([0xfef7ff, 0xf3edf7, 0x1d1b20, 0x49454f, 0xcac4d0, 0x6750a4, 0xffffff, 0xe8def8, 0x4a4458, 0xeaddff, 0x4f378b, 0xe6e0e9, 0xece6f0, 0x79747e])
+    }
+}
+
+@inline(never)
+priv fn material_kit(c: [u32; 14]) -> Kit {
+    Kit {
+        apple: false, th: kit_theme(Color.hex(c[0]), Color.hex(c[1]), Color.hex(c[2]), Color.hex(c[3]), Color.hex(c[4]), Color.hex(c[5]), Color.hex(c[6]), 48.0, 16.0, 16.0), filled: Color.hex(c[5]), on_filled: Color.hex(c[6]), tonal: Color.hex(c[7]), on_tonal: Color.hex(c[8])
+        main: Color.hex(c[9]), on_main: Color.hex(c[10]), grey: Color.hex(c[11]), high: Color.hex(c[12]), edge: Color.hex(c[13]), lit: Color.hex(c[5])
+    }
+}
+
+/// Material from one colour, as Android makes it from the wallpaper: `flodd.Kit.material_from(color, ui.is_dark())`. All texts stay
+/// readable, see [[Theme.from]].
+pub fn Kit.material_from(color: Color, dark: bool) -> Kit {
+    let c = as_seen(color)
+    let t = Theme.from(color, dark)
+    // The words on a dialog have the colour of the accent too, and it is darker than the page.
+    let high = c.turned(dark, 0.93, 0.016)
+    let accent = t.accent.read_on(high, dark)
+    Kit {
+        apple: false, th: kit_theme(c.turned(dark, 0.985, 0.008), c.turned(dark, 0.95, 0.014), t.text, t.muted, c.turned(dark, 0.83, 0.02), accent, t.on_accent, 48.0, 16.0, 16.0)
+        filled: accent, on_filled: t.on_accent, lit: accent
+        main: if dark { c.tone(0.4, 0.11) } else { c.tone(0.91, 0.055) }, on_main: if dark { c.tone(0.92, 0.05) } else { c.tone(0.38, 0.11) }
+        tonal: if dark { c.tone(0.4, 0.035) } else { c.tone(0.915, 0.03) }, on_tonal: if dark { c.tone(0.92, 0.03) } else { c.tone(0.4, 0.035) }
+        high, grey: c.turned(dark, 0.91, 0.018), edge: c.tone(if dark { 0.65 } else { 0.57 }, 0.02)
+    }
+}
+
+/// The colours of an iPhone, light or dark. The blue is the one of "Increase Contrast", because white can be read on it.
+pub fn Kit.apple(dark: bool) -> Kit { apple_kit(Color.hex(if dark { 0x5cb8ff } else { 0x145cd2 }), Color.hex(0x1a66e8), dark) }
+
+/// The same greys with another tint, or the nearest one that can be read: `flodd.Kit.apple_from(Color.hex(0x0b6e4f), ui.is_dark())`.
+pub fn Kit.apple_from(color: Color, dark: bool) -> Kit {
+    // What is chosen in a bar stands on a grey one.
+    apple_kit(Theme.from(color, dark).accent.read_on(by_day(dark, 0xe6e6ec, 0x38383a), dark), Theme.from(color, false).accent, dark)
+}
+
+/// The nearest darker or lighter colour that can be read on `paper`.
+priv fn Color.read_on(color: Color, paper: Color, dark: bool) -> Color {
+    let c = as_seen(color)
+    let (at, out) = (c.l, color)
+    while contrast(out, paper) < 4.65 && at > 0.0 && at < 1.0 {
+        at += if dark { 0.01 } else { -0.01 }
+        out = c.tone(at, 1.0)
+    }
+    out
+}
+
+/// `filled` is another one than `accent`, because on a light accent, which a dark page needs, white cannot be read.
+@inline(never)
+priv fn apple_kit(accent: Color, filled: Color, dark: bool) -> Kit {
+    let text = by_day(dark, 0x000000, 0xffffff)
+    let muted = by_day(dark, 0x65656b, 0xa1a1a8)
+    let white = Color.hex(0xffffff)
+    Kit {
+        apple: true, th: kit_theme(by_day(dark, 0xf2f2f7, 0x000000), by_day(dark, 0xffffff, 0x1c1c1e), text, muted, by_day(dark, 0xd9d9de, 0x38383a), accent, by_day(dark, 0xffffff, 0x000000), 44.0, 26.0, 17.0)
+        filled, on_filled: white, tonal: accent.dim(0.12), on_tonal: accent, main: filled, on_main: white
+        grey: by_day(dark, 0xe9e9ee, 0x2c2c2e), high: by_day(dark, 0xffffff, 0x2c2c2e), edge: muted, lit: by_day(dark, 0x34c759, 0x30d158)
+    }
+}
+
+/// [[Tint.tone]], as far from black in a dark scheme as from white in a light one.
+priv fn Tint.turned(c: Tint, dark: bool, light: f32, strong: f32) -> Color { c.tone(if dark { 1.0 - light } else { light }, strong) }
+
+priv fn by_day(dark: bool, light: u32, night: u32) -> Color { Color.hex(if dark { night } else { light }) }
+
+priv fn kit_theme(page: Color, surface: Color, text: Color, muted: Color, line: Color, accent: Color, on_accent: Color, touch: f32, panel_radius: f32, text_size: f32) -> Theme {
+    Theme { page, surface, text, muted, line, accent, on_accent, grain: CLEAR, height: 48.0, touch, panel_radius, text_size }
+}
+
+/// Texts as large as the system wants them: `look.with_text(ui.text_scale())`.
+pub fn Kit.with_text(k: Kit, scale: f32) -> Kit { Kit { th: k.th.with_text(scale), ..k } }
+
+/// The number of Material or that of an iPhone.
+priv fn Kit.of(k: Kit, material: f32, apple: f32) -> f32 { if k.apple { apple } else { material } }
+
+/// A text in the size of either look, larger or smaller with the text of the theme.
+@inline(never)
+priv fn Kit.font(k: Kit, material: f32, apple: f32, color: Color, weight: u16 = 0) -> TextStyle {
+    TextStyle { size: k.of(material / 16.0, apple / 17.0) * k.th.text_size, color, weight, mark: k.th.accent }
+}
+
+/// A text in a box: every button of a kit. It is `high` or more, and round at its ends.
+@inline(never)
+priv fn Kit.word<Msg>(k: Kit, mut ui: Ui<Msg>, label: str, font: TextStyle, side: f32, bg: Color, move msg: Option<Msg>) {
+    let high = k.of(40.0, 48.0)
+    let look = Style {
+        h: .Least(high), pad: Insets.xy(side, 0.0), main: .Center, cross: .Center, radius: high * 0.5, bg
+        border: if bg == CLEAR && side > 20.0 { 1.0 } else { 0.0 }, border_color: k.th.line
+    }
+    let text = TextStyle { align: .Center, ..font }
+    if move msg is .Some(m) { ui.tappable(look, move m) { mut ui => ui.text(label, text) }; return }
+    ui.meaning(Meaning { role: .Button })
+    ui.label(label)
+    ui.row(look) { mut ui => ui.text(label, text) }
+}
+
+priv fn Kit.strong(k: Kit, color: Color) -> TextStyle { k.font(14.0, 17.0, color, 600) }
+
+pub fn Kit.button<Msg>(k: Kit, mut ui: Ui<Msg>, label: str, move msg: Msg) { k.word(mut ui, label, k.strong(k.on_filled), k.of(24.0, 20.0), k.filled, .Some(msg)) }
+
+/// A button for the second most important action.
+pub fn Kit.tonal_button<Msg>(k: Kit, mut ui: Ui<Msg>, label: str, move msg: Msg) { k.word(mut ui, label, k.strong(k.on_tonal), k.of(24.0, 20.0), k.tonal, .Some(msg)) }
+
+/// A button with an edge. iPhones have none, and show their grey one.
+pub fn Kit.outlined_button<Msg>(k: Kit, mut ui: Ui<Msg>, label: str, move msg: Msg) {
+    k.word(mut ui, label, k.strong(if k.apple { k.th.text } else { k.th.accent }), k.of(24.0, 20.0), if k.apple { k.grey } else { CLEAR }, .Some(msg))
+}
+
+pub fn Kit.text_button<Msg>(k: Kit, mut ui: Ui<Msg>, label: str, move msg: Msg) { k.word(mut ui, label, k.font(14.0, 17.0, k.th.accent, if k.apple { 400 } else { 600 }), 12.0, CLEAR, .Some(msg)) }
+
+/// A button that cannot be pressed now. Show it in place of the one that can.
+pub fn Kit.disabled_button<Msg>(k: Kit, mut ui: Ui<Msg>, label: str) { k.word(mut ui, label, k.strong(k.th.text.dim(0.38)), k.of(24.0, 20.0), k.th.text.dim(0.1), .None) }
+
+/// The large button for the main action of a screen, for [[Ui.corner]]. `label` is its name for screen readers.
+pub fn Kit.fab<Msg>(k: Kit, mut ui: Ui<Msg>, icon: Icon, label: str, move msg: Msg) {
+    let radius = k.of(16.0, 28.0)
+    ui.raised(4.0, Style { w: .Px(56.0), h: .Px(56.0), radius, bg: k.main }) { mut ui =>
+        ui.label(label)
+        ui.tappable(Style { w: .Fill, h: .Fill, main: .Center, cross: .Center, radius }, move msg) { mut ui => ui.icon(icon, 26.0, k.on_main) }
+    }
+}
+
+/// An on/off switch.
+@inline(never)
+pub fn Kit.switch<Msg>(k: Kit, mut ui: Ui<Msg>, on: bool, move msg: Msg) {
+    ui.meaning(Meaning { role: .Switch, on })
+    let (w, h) = (k.of(52.0, 64.0), k.of(32.0, 28.0))
+    ui.tappable(Style { w: .Px(w), h: .Px(k.th.touch), cross: .Center, radius: h * 0.5 }, move msg) { mut ui =>
+        let t = ui.animate("knob", if on { 1.0 } else { 0.0 }, 180.0)
+        // The knob of Material grows on its way, that of an iPhone is wide.
+        let high = k.of(16.0 + 8.0 * t, 24.0)
+        let wide = k.of(high, 39.0)
+        let off = if k.apple { k.edge.dim(0.35) } else { k.grey }
+        let track = Style {
+            w: .Px(w), h: .Px(h), radius: h * 0.5, bg: off.lerp(k.lit, t), border: k.of(2.0, 0.0), border_color: k.edge.lerp(k.lit, t)
+            pad: Insets { l: k.of(8.0 + 16.0 * t, 2.0 + 21.0 * t), t: (h - high) * 0.5 }
+        }
+        let knob = if k.apple { k.on_filled } else { k.edge.lerp(k.on_filled, t) }
+        ui.stack(track) { mut ui => ui.box(Style { w: .Px(wide), h: .Px(high), radius: high * 0.5, bg: knob }) }
+    }
+}
+
+/// A box for a check mark, which is round on an iPhone.
+@inline(never)
+pub fn Kit.checkbox<Msg>(k: Kit, mut ui: Ui<Msg>, on: bool, move msg: Msg) {
+    ui.meaning(Meaning { role: .Checkbox, on })
+    ui.tappable(Style { w: .Px(k.th.touch), h: .Px(k.th.touch), main: .Center, cross: .Center, radius: 22.0 }, move msg) { mut ui =>
+        k.mark(mut ui, on, k.of(18.0, 24.0), k.of(2.0, 12.0), k.filled) { mut ui, t => if t > 0.0 { ui.icon(flodd.icons.CHECK, 16.0, k.on_filled.dim(t)) } }
+    }
+}
+
+/// A small box that fills with `bg` when it is on.
+@inline
+priv fn Kit.mark<Msg>(k: Kit, mut ui: Ui<Msg>, on: bool, side: f32, radius: f32, bg: Color, body: (mut Ui<Msg>, f32) -> ()) {
+    let t = ui.animate("on", if on { 1.0 } else { 0.0 }, 140.0)
+    ui.stack(Style { w: .Px(side), h: .Px(side), radius, main: .Center, cross: .Center, border: 2.0, border_color: k.th.muted.lerp(k.filled, t), bg: bg.dim(t) }) { mut ui => body(mut ui, t) }
+}
+
+/// What all rows have in common.
+@inline(never)
+priv fn Kit.line(k: Kit) -> Style { Style { w: .Fill, h: .Least(k.of(56.0, 52.0)), pad: Insets.xy(16.0, 4.0), gap: 16.0, cross: .Center, radius: k.th.panel_radius } }
+
+priv fn Kit.says<Msg>(k: Kit, mut ui: Ui<Msg>, label: str) { ui.text_box(label, k.font(16.0, 17.0, k.th.text), Style { grow: 1.0 }) }
+
+/// A row that is one of several choices of which exactly one is on: with a ring at its start, or a check mark at its end on an iPhone.
+@inline(never)
+pub fn Kit.choice<Msg>(k: Kit, mut ui: Ui<Msg>, label: str, on: bool, move msg: Msg) {
+    ui.meaning(Meaning { role: .Choice, on })
+    ui.tappable(k.line(), move msg) { mut ui =>
+        if !k.apple { k.mark(mut ui, on, 20.0, 10.0, CLEAR) { mut ui, t => ui.box(Style { w: .Px(10.0 * t), h: .Px(10.0 * t), radius: 5.0 * t, bg: k.filled }) } }
+        k.says(mut ui, label)
+        if k.apple && on { ui.icon(flodd.icons.CHECK, 22.0, k.th.accent) }
+    }
+}
+
+/// A row that says what the switch at its end does.
+pub fn Kit.switch_row<Msg>(k: Kit, mut ui: Ui<Msg>, label: str, on: bool, move msg: Msg) {
+    ui.row(k.line()) { mut ui =>
+        ui.meaning(Meaning { role: .Hidden })
+        k.says(mut ui, label)
+        ui.label(label)
+        k.switch(mut ui, on, move msg)
+    }
+}
+
+/// A row with an icon, a title and a second line that sends `msg` when tapped. `body` adds what stands at its end.
+@inline
+pub fn Kit.tile<Msg>(k: Kit, mut ui: Ui<Msg>, tile: Tile, move msg: Msg, body: (mut Ui<Msg>) -> ()) {
+    ui.tappable(k.line(), move msg) { mut ui =>
+        k.words(mut ui, tile)
+        body(mut ui)
+    }
+}
+
+priv fn Kit.words<Msg>(k: Kit, mut ui: Ui<Msg>, tile: Tile) {
+    if tile.icon is .Some(icon) { ui.icon(icon, 24.0, if k.apple { k.th.accent } else { k.th.muted }) }
+    ui.column(Style { grow: 1.0, gap: 2.0, pad: Insets.xy(0.0, 4.0) }) { mut ui =>
+        ui.text(tile.title, k.font(16.0, 17.0, k.th.text))
+        if !tile.detail.is_empty() { ui.text(tile.detail, k.font(14.0, 15.0, k.th.muted)) }
+    }
+}
+
+/// A small choice such as a filter; several can be on.
+@inline(never)
+pub fn Kit.chip<Msg>(k: Kit, mut ui: Ui<Msg>, label: str, on: bool, move msg: Msg) {
+    ui.meaning(Meaning { role: .Checkbox, on })
+    let check = on && !k.apple
+    let (bg, ink) = if !on { (if k.apple { k.grey } else { CLEAR }, k.th.text) } else if k.apple { (k.filled, k.on_filled) } else { (k.tonal, k.on_tonal) }
+    let look = Style {
+        h: .Least(34.0), pad: Insets { l: if check { 8.0 } else { 15.0 }, r: 15.0 }, gap: 7.0, cross: .Center, radius: k.of(8.0, 17.0), bg
+        border: if bg == CLEAR { 1.0 } else { 0.0 }, border_color: k.th.line
+    }
+    ui.tappable(look, move msg) { mut ui =>
+        if check { ui.icon(flodd.icons.CHECK, 18.0, ink) }
+        ui.text(label, TextStyle { lines: 1, ..k.font(14.0, 15.0, ink, 600) })
+    }
+}
+
+/// Two to five choices side by side of which one is on. `send` gets the index of the tapped one.
+@inline
+pub fn Kit.segments<Msg>(k: Kit, mut ui: Ui<Msg>, labels: [str], at: u64, send: (u64) -> Msg) {
+    ui.row(Style { w: .Fill, gap: k.of(2.0, 0.0), pad: Insets.all(k.of(0.0, 3.0)), radius: 20.0, bg: if k.apple { k.grey } else { CLEAR } }) { mut ui =>
+        for i in 0..labels.len() { k.segment(mut ui, labels[i], i == at, send(i)) }
+    }
+}
+
+@inline(never)
+priv fn Kit.segment<Msg>(k: Kit, mut ui: Ui<Msg>, label: str, on: bool, move msg: Msg) {
+    ui.meaning(Meaning { role: .Choice, on })
+    let high = k.of(40.0, 34.0)
+    ui.tappable(Style { grow: 1.0, radius: high * 0.5 }, move msg) { mut ui =>
+        let t = ui.animate("on", if on { 1.0 } else { 0.0 }, 180.0)
+        let (off, lit, ink) = if k.apple { (CLEAR, if k.th.page.g < 128 { Color.hex(0x636366) } else { k.th.surface }, k.th.text) } else { (k.grey, k.filled, k.on_filled) }
+        let radius = k.of(8.0 + 12.0 * t, 17.0)
+        ui.stack(Style { w: .Fill, h: .Least(high), pad: Insets.xy(6.0, 0.0), main: .Center, cross: .Center, radius, bg: off.lerp(lit, t) }) { mut ui =>
+            ui.text(label, TextStyle { lines: 1, ..k.font(14.0, 14.0, if k.apple { ink } else { k.th.muted.lerp(ink, t) }, if on || !k.apple { 600 } else { 400 }) })
+        }
+    }
+}
+
+/// The parts of a page, with a line under the current one. iPhones show them as [[Kit.segments]].
+@inline
+pub fn Kit.tabs<Msg>(k: Kit, mut ui: Ui<Msg>, labels: [str], at: u64, send: (u64) -> Msg) {
+    ui.column(Style { w: .Fill }) { mut ui =>
+        let bg = if k.apple { k.grey } else { CLEAR }
+        ui.row(Style { w: .Fill, pad: Insets.all(k.of(0.0, 3.0)), radius: 20.0, bg }) { mut ui => for i in 0..labels.len() { k.tab(mut ui, labels[i], i == at, send(i)) } }
+        if !k.apple { ui.divider(k.th) }
+    }
+}
+
+priv fn Kit.tab<Msg>(k: Kit, mut ui: Ui<Msg>, label: str, on: bool, move msg: Msg) {
+    if k.apple { k.segment(mut ui, label, on, move msg); return }
+    ui.meaning(Meaning { role: .Choice, on })
+    ui.tappable(Style { h: .Least(48.0), grow: 1.0, main: .Center, cross: .End }, move msg) { mut ui =>
+        ui.column(Style { cross: .Stretch, gap: 11.0 }) { mut ui =>
+            ui.text(label, TextStyle { lines: 1, ..k.strong(if on { k.th.accent } else { k.th.muted }) })
+            ui.box(Style { h: .Px(3.0), radius: 1.5, bg: if on { k.th.accent } else { CLEAR } })
+        }
+    }
+}
+
+/// A slider for a value from 0 to 1.
+@inline
+pub fn Kit.slider<Msg: std.Storable>(k: Kit, mut ui: Ui<Msg>, value: f32, send: (f32) -> Msg) {
+    let v = clampf(value, 0.0, 1.0)
+    ui.meaning(Meaning { role: .Slider, value: v })
+    ui.drag_area(Style { w: .Fill, h: .Px(k.th.touch), cross: .Center }, { x => send(x) }) { mut ui => k.bar(mut ui, v, k.of(16.0, 6.0), k.of(6.0, 0.0), true) }
+}
+
+/// A bar filled from 0 to 1 that moves smoothly to a new value.
+pub fn Kit.progress<Msg>(k: Kit, mut ui: Ui<Msg>, value: f32) {
+    let goal = clampf(value, 0.0, 1.0)
+    ui.meaning(Meaning { role: .Progress, value: goal })
+    ui.stack(Style { w: .Fill }) { mut ui =>
+        let v = ui.animate("value", goal, 260.0)
+        k.bar(mut ui, v, k.of(4.0, 6.0), k.of(4.0, 0.0), false)
+    }
+}
+
+/// The two parts of a bar with a `gap` between them, and the handle of a slider.
+@inline(never)
+priv fn Kit.bar<Msg>(k: Kit, mut ui: Ui<Msg>, v: f32, high: f32, gap: f32, handle: bool) {
+    ui.row(Style { w: .Fill, gap, cross: .Center }) { mut ui =>
+        let part = Style { h: .Px(high), radius: high * 0.5 }
+        if v > 0.0 { ui.box(Style { grow: v, bg: k.filled, ..part }) }
+        if handle { ui.raised(k.of(0.0, 2.0), Style { w: .Px(k.of(4.0, 38.0)), h: .Px(k.of(44.0, 24.0)), radius: k.of(2.0, 12.0), bg: if k.apple { k.on_filled } else { k.filled } }) { mut _ui => } }
+        if v < 1.0 { ui.box(Style { grow: 1.0 - v, bg: if k.apple { k.edge.dim(0.3) } else { k.tonal }, ..part }) }
+    }
+}
+
+/// A ring that runs around while something loads, made of spokes on an iPhone. It keeps the frames coming, so show it only while
+/// waiting. Say what loads with `ui.label` before it.
+pub fn Kit.spinner<Msg>(k: Kit, mut ui: Ui<Msg>) {
+    ui.animating = true
+    let turn = (ui.now / 1000.0 - std.f64.floor(ui.now / 1000.0)).to_f32() * 8.0
+    let side = k.of(40.0, 32.0)
+    ui.stack(Style { w: .Px(side), h: .Px(side) }) { mut ui =>
+        for i in 0..8u64 {
+            // How far the brightest part is ahead. Only the shade changes from frame to frame, so each shape is drawn once.
+            let ahead = i.to_f32() - turn
+            if ahead < 0.0 { ahead += 8.0 }
+            ui.icon(Icon { path: if k.apple { SPOKES[i] } else { RING[i] }, unit: 40.0 }, side, if k.apple { k.edge.dim(0.2 + ahead * 0.1) } else { k.filled.dim(ahead * 0.125) })
+        }
+    }
+}
+
+/// The eighths of a ring in a square of 40, from the top on.
+priv const RING: [str; 8] = [
+    "M20 1A19 19 0 0 1 33.7 6.8L30.8 9.6A15 15 0 0 0 20 5z", "M33.4 6.6A19 19 0 0 1 39 20.4L35 20.3A15 15 0 0 0 30.6 9.4z", "M39 20A19 19 0 0 1 33.2 33.7L30.4 30.8A15 15 0 0 0 35 20z", "M33.4 33.4A19 19 0 0 1 19.6 39L19.7 35A15 15 0 0 0 30.6 30.6z"
+    "M20 39A19 19 0 0 1 6.3 33.2L9.2 30.4A15 15 0 0 0 20 35z", "M6.6 33.4A19 19 0 0 1 1 19.6L5 19.7A15 15 0 0 0 9.4 30.6z", "M1 20A19 19 0 0 1 6.8 6.3L9.6 9.2A15 15 0 0 0 5 20z", "M6.6 6.6A19 19 0 0 1 20.4 1L20.3 5A15 15 0 0 0 9.4 9.4z"
+]
+
+priv const SPOKES: [str; 8] = [
+    "M22 11L22 3A2 2 0 0 0 18 3L18 11A2 2 0 0 0 22 11z", "M27.8 15.1L33.4 9.4A2 2 0 0 0 30.6 6.6L24.9 12.2A2 2 0 0 0 27.8 15.1z", "M29 22L37 22A2 2 0 0 0 37 18L29 18A2 2 0 0 0 29 22z", "M24.9 27.8L30.6 33.4A2 2 0 0 0 33.4 30.6L27.8 24.9A2 2 0 0 0 24.9 27.8z"
+    "M18 29L18 37A2 2 0 0 0 22 37L22 29A2 2 0 0 0 18 29z", "M12.2 24.9L6.6 30.6A2 2 0 0 0 9.4 33.4L15.1 27.8A2 2 0 0 0 12.2 24.9z", "M11 18L3 18A2 2 0 0 0 3 22L11 22A2 2 0 0 0 11 18z", "M15.1 12.2L9.4 6.6A2 2 0 0 0 6.6 9.4L12.2 15.1A2 2 0 0 0 15.1 12.2z"
+]
+
+/// A field for one line. `label` stands in it, and with Material above the text once there is some.
+@inline
+pub fn Kit.text_field<Msg>(k: Kit, mut ui: Ui<Msg>, value: str, label: str, send: (str) -> Msg) {
+    let said = ui.hold_said()
+    let place = open(mut ui, .Stack, Style { w: .Fill })
+    ui.say_held(move said)
+    ui.label(label)
+    let up = !k.apple && !value.is_empty()
+    ui.field(value, label, k.font(16.0, 17.0, k.th.text), k.field_box(up)) { x => send(x) }
+    if up {
+        ui.meaning(Meaning { role: .Hidden })
+        ui.text_box(label, TextStyle { lines: 1, ..k.font(12.0, 12.0, k.th.muted) }, Style { w: .Fill, pad: Insets { l: 16.0, t: 8.0, r: 16.0 } })
+    }
+    close(mut ui, place)
+}
+
+priv fn Kit.field_box(k: Kit, up: bool) -> Style {
+    let pad = Insets.xy(16.0, k.of(17.0, 12.0))
+    if up { pad.t = 9.0 + k.th.text_size; pad.b = 9.0 }
+    Style { w: .Fill, h: .Least(k.of(56.0, 48.0)), pad, radius: k.of(8.0, 24.0), bg: k.grey, ring: !k.apple }
+}
+
+/// The bar at the top of a screen, with its title in the middle on an iPhone. With `back` it starts with a button that sends it; `body`
+/// adds buttons at the end. It keeps clear of the status bar.
+@inline
+pub fn Kit.app_bar<Msg>(k: Kit, mut ui: Ui<Msg>, title: str, move back: Option<Msg>, body: (mut Ui<Msg>) -> ()) {
+    let bar = k.open_bar(mut ui, title, move back)
+    body(mut ui)
+    close(mut ui, bar)
+}
+
+@inline(never)
+priv fn Kit.open_bar<Msg>(k: Kit, mut ui: Ui<Msg>, title: str, move back: Option<Msg>) -> Place {
+    let safe = ui.insets
+    let side = k.of(4.0, 16.0)
+    let bar = open(mut ui, .Row, Style { w: .Fill, h: .Least(k.of(64.0, 56.0) + safe.t), pad: Insets { l: side + safe.l, t: safe.t, r: side + safe.r }, cross: .Center })
+    let left: f32 = 12.0
+    if move back is .Some(msg) {
+        left = 4.0
+        ui.raised(k.of(0.0, 3.0), Style { radius: 24.0, bg: if k.apple { k.high } else { CLEAR } }) { mut ui =>
+            let name = ui.labels.back.clone()
+            ui.label(name)
+            ui.icon_button(if k.apple { flodd.icons.CHEVRON_LEFT } else { flodd.icons.ARROW_BACK }, k.th.text, move msg, k.th.touch)
+        }
+    }
+    ui.meaning(Meaning { role: .Heading })
+    // As much room at the end as the button at the start takes.
+    let look = if k.apple { Style { grow: 1.0, pad: Insets { r: if left == 4.0 { 44.0 } else { 0.0 } } } } else { Style { grow: 1.0, pad: Insets { l: left } } }
+    ui.text_box(title, TextStyle { lines: 1, align: if k.apple { .Center } else { .Start }, ..k.font(22.0, 17.0, k.th.text, if k.apple { 600 } else { 400 }) }, look)
+    bar
+}
+
+/// The main destinations of an app along the bottom edge, three to five of them; on an iPhone in a capsule that floats. An open
+/// keyboard covers it.
+@inline
+pub fn Kit.nav_bar<Msg>(k: Kit, mut ui: Ui<Msg>, stops: [Stop], at: u64, send: (u64) -> Msg) {
+    let safe = ui.insets
+    if safe.b >= KEYBOARD { ui.box(Style { w: .Fill, h: .Px(safe.b) }); return }
+    let side = k.of(0.0, 20.0)
+    let place = Style {
+        w: .Fill, pad: Insets { l: side + safe.l, t: k.of(0.0, 8.0), r: side + safe.r, b: if k.apple { std.f32.max(safe.b, 16.0) } else { safe.b } }
+        bg: if k.apple { k.th.page } else { k.th.surface }
+    }
+    ui.stack(place) { mut ui =>
+        ui.raised(k.of(0.0, 4.0), Style { w: .Fill, pad: Insets.all(k.of(0.0, 4.0)), radius: k.of(0.0, 31.0), bg: if k.apple { k.high } else { k.th.surface } }) { mut ui =>
+            ui.row(Style { w: .Fill }) { mut ui => for i in 0..stops.len() { k.stop(mut ui, stops[i], i == at, send(i)) } }
+        }
+    }
+}
+
+@inline(never)
+priv fn Kit.stop<Msg>(k: Kit, mut ui: Ui<Msg>, s: Stop, on: bool, move msg: Msg) {
+    if s.count > 0 { ui.label("${s.label}, ${s.count}") }
+    ui.meaning(Meaning { role: .Choice, on })
+    let high = k.of(80.0, 54.0)
+    ui.tappable(Style { h: .Least(high), grow: 1.0, main: .Center, cross: .Center, radius: k.of(16.0, 27.0), bg: if k.apple && on { k.edge.dim(0.08) } else { CLEAR } }, move msg) { mut ui =>
+        ui.column(Style { gap: k.of(4.0, 0.0), cross: .Center }) { mut ui =>
+            let t = ui.animate("on", if on { 1.0 } else { 0.0 }, 180.0)
+            let ink = if k.apple { k.th.text.lerp(k.th.accent, t) } else { k.th.muted.lerp(k.on_tonal, t) }
+            ui.stack(Style { w: .Px(k.of(64.0, 48.0)), h: .Px(k.of(32.0, 28.0)), main: .Center, cross: .Center }) { mut ui =>
+                if !k.apple { ui.box(Style { w: .Px(32.0 + 32.0 * t), h: .Px(32.0), radius: 16.0, bg: k.tonal.dim(t) }) }
+                ui.icon(s.icon, 25.0, ink)
+                if s.count > 0 { ui.stack(Style { w: .Fill, h: .Fill, main: .End }) { mut ui => count_pill(mut ui, s.count, 0.0, k.th) } }
+            }
+            ui.text(s.label, TextStyle { lines: 1, ..k.font(12.0, 11.0, ink, 600) })
+        }
+    }
+}
+
+priv fn Kit.box(k: Kit, pad: f32) -> Style { Style { w: .Fill, pad: Insets.all(pad), gap: pad * 0.75, radius: k.th.panel_radius, bg: k.th.surface } }
+
+/// A box for things that belong together, with 16 px of padding.
+@inline
+pub fn Kit.card<Msg>(k: Kit, mut ui: Ui<Msg>, body: (mut Ui<Msg>) -> ()) { ui.column(k.box(16.0)) { mut ui => body(mut ui) } }
+
+/// A box for rows: [[Kit.tile]], [[Kit.choice]], [[Kit.switch_row]] and [[Kit.divider]].
+@inline
+pub fn Kit.group<Msg>(k: Kit, mut ui: Ui<Msg>, body: (mut Ui<Msg>) -> ()) { ui.column(k.box(0.0)) { mut ui => body(mut ui) } }
+
+/// A thin line between two rows. On an iPhone it starts where their words do.
+pub fn Kit.divider<Msg>(k: Kit, mut ui: Ui<Msg>) { ui.row(Style { w: .Fill, pad: Insets.xy(k.of(0.0, 16.0), 0.0) }) { mut ui => ui.divider(k.th) } }
+
+/// The small heading above a [[Kit.group]].
+pub fn Kit.heading<Msg>(k: Kit, mut ui: Ui<Msg>, text: str) { ui.heading(text, k.strong(if k.apple { k.th.muted } else { k.th.accent })) }
+
+/// A question over the screen while `shown` is true. Call it on every build, after everything it covers, in a `ui.stack` that
+/// fills the window. `body` holds the answers, each a [[Kit.answer]]. `close` is sent for Back, Escape and a tap beside it.
+@inline
+pub fn Kit.dialog<Msg: std.Clone>(k: Kit, mut ui: Ui<Msg>, shown: bool, title: str, text: str, move close: Msg, body: (mut Ui<Msg>) -> ()) {
+    let most = ui.window.w - ui.insets.l - ui.insets.r - 48.0
+    let look = Style { w: .Px(std.f32.min(k.of(312.0, 300.0), most)), pad: Insets.all(k.of(24.0, 14.0)), gap: k.of(20.0, 18.0), radius: k.of(28.0, 34.0), bg: k.high }
+    over(mut ui, shown, .Center, look, Layer { dy: k.of(0.06, 0.0) }, move close) { mut ui =>
+        k.question(mut ui, title, text)
+        ui.row(Style { w: .Fill, gap: 8.0, main: .End }) { mut ui => body(mut ui) }
+    }
+}
+
+priv fn Kit.question<Msg>(k: Kit, mut ui: Ui<Msg>, title: str, text: str) {
+    let side = k.of(0.0, 10.0)
+    ui.column(Style { w: .Fill, pad: Insets { l: side, t: side, r: side }, gap: k.of(14.0, 6.0) }) { mut ui =>
+        ui.heading(title, k.font(24.0, 17.0, k.th.text, if k.apple { 600 } else { 400 }))
+        ui.text(text, TextStyle { lead: 4.0, ..k.font(14.0, 15.0, if k.apple { k.th.text } else { k.th.muted }) })
+    }
+}
+
+/// An answer in a [[Kit.dialog]]. `main` marks the one that most people want.
+pub fn Kit.answer<Msg>(k: Kit, mut ui: Ui<Msg>, label: str, main: bool, move msg: Msg) {
+    if !k.apple { k.text_button(mut ui, label, move msg); return }
+    ui.stack(Style { grow: 1.0 }) { mut ui =>
+        ui.column(Style { w: .Fill, cross: .Stretch }) { mut ui => k.word(mut ui, label, k.strong(if main { k.on_filled } else { k.th.text }), 8.0, if main { k.filled } else { k.edge.dim(0.18) }, .Some(msg)) }
+    }
+}
+
+/// A sheet that comes up from the bottom edge. Otherwise like [[Ui.dialog]].
+@inline
+pub fn Kit.sheet<Msg: std.Clone>(k: Kit, mut ui: Ui<Msg>, shown: bool, move close: Msg, body: (mut Ui<Msg>) -> ()) {
+    over(mut ui, shown, .End, Style { w: .Fill, pad: Insets { l: 20.0, t: 12.0, r: 20.0, b: 20.0 }, gap: 16.0, radius: k.of(28.0, 34.0), bg: if k.apple { k.th.surface } else { k.high } }, Layer { dy: 1.0 }, move close) { mut ui =>
+        ui.stack(Style { w: .Fill, main: .Center }) { mut ui => ui.box(Style { w: .Px(34.0), h: .Px(4.0), radius: 2.0, bg: k.th.muted.dim(0.6) }) }
+        body(mut ui)
+    }
+}
+
+/// A whole screen that scrolls, up to 720 px wide. Its title is in a [[Kit.app_bar]], but large above the content on an iPhone when there
+/// is no way back. It keeps clear of the system bars, and puts room between the children.
+@inline
+pub fn Kit.page<Msg>(k: Kit, mut ui: Ui<Msg>, title: str, move back: Option<Msg>, body: (mut Ui<Msg>) -> ()) {
+    let bar = !k.apple || back is .Some(_)
+    let safe = ui.insets
+    let all = open(mut ui, .Column, Style { w: .Fill, h: .Fill, pad: Insets { t: if bar { 0.0 } else { safe.t + 12.0 } }, bg: k.th.page })
+    if bar { let top = k.open_bar(mut ui, title, move back); close(mut ui, top) }
+    ui.scroll(Style { w: .Fill, grow: 1.0, cross: .Center, pad: Insets { l: 16.0 + safe.l, t: 8.0, r: 16.0 + safe.r, b: 24.0 + safe.b } }) { mut ui =>
+        ui.at_most(720.0) { mut ui =>
+            ui.column(Style { w: .Fill, gap: k.of(16.0, 20.0) }) { mut ui =>
+                if !bar { ui.heading(title, k.font(34.0, 34.0, k.th.text, 700)) }
+                body(mut ui)
+            }
+        }
+    }
+    close(mut ui, all)
+}

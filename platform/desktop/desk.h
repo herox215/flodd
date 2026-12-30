@@ -14,7 +14,7 @@ enum { KEY_BACKSPACE, KEY_DELETE, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END, KEY_EN
 enum { DONE = 0, OFFLINE = 1, TIMEOUT = 2, MISSING = 3, STORAGE = 4, REFUSED = 5, DISMISSED = 6, PIECE = 100 };
 
 // The orders of packages/flodd/gear.blood, for gear.c and gear.m.
-enum { PICK = 23, CLIP, BUZZ, AWAKE, SOUND, SOCKET, TELL, SHORTCUTS, RETURNED, ONLINE, VIEWS, FULL = 41 };
+enum { PICK = 23, CLIP, BUZZ, AWAKE, SOUND, SOCKET, TELL, SHORTCUTS, RETURNED, ONLINE, VIEWS, FULL = 41, CALL };
 
 // A file inside the program. The build writes the list: both fonts, then the pictures, then one without a name.
 typedef struct { const char *name; const uint8_t *from, *to; } DeskFile;

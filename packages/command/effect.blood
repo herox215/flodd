@@ -46,6 +46,8 @@ struct Shader {
     priv wide: Vec<u32> = [2, 2]
     priv free: Vec<u64> = []
     priv fixed: Vec<f32> = []
+    /// The names of the pictures that it reads.
+    pictures: Vec<str> = []
     /// The names of the inputs, one for each number, and what else to tell.
     inputs: Vec<str> = []
     hints: Vec<str> = []
@@ -250,7 +252,7 @@ priv fn Shader.is_type(s: Shader) -> bool { type_of(s.see()) is .Some(_) || s.se
 
 priv fn Shader.kind(mut s: Shader) -> Type fails { command.Refused } {
     while s.sees("highp") || s.sees("mediump") || s.sees("lowp") || s.sees("const") || s.sees("in") { s.i += 1 }
-    let .Some(ty) = type_of(s.see()) else { fail s.wrong(if s.sees("sampler2D") { "an effect cannot read pictures" } else { "`${s.see()}` is no type that is known here" }) }
+    let .Some(ty) = type_of(s.see()) else { fail s.wrong(if s.sees("sampler2D") { "a picture is a `uniform` outside of all functions, which name it themselves" } else { "`${s.see()}` is no type that is known here" }) }
     s.i += 1
     s.list_of(ty)?
 }
@@ -690,6 +692,7 @@ priv fn Shader.first(mut s: Shader) -> Got fails { command.Refused } {
     if s.sees("(") {
         let from = s.i
         if type_of(name) is .Some(ty) { let args = s.arguments()?; if args.is_empty() { fail s.wrong("`$name()` needs something in its brackets") }; return s.made(ty, move args)? }
+        if (name == "texture" || name == "texture2D") && !s.functions.any({ f => f.name == name }) { return s.sample()? }
         let args = s.arguments()?
         // Several functions may have one name, and the sizes say which is meant.
         let meant: Option<u64> = .None
@@ -715,6 +718,21 @@ priv fn Shader.first(mut s: Shader) -> Got fails { command.Refused } {
     fail s.wrong("nothing is named `$name`")
 }
 
+/// `texture(uPhoto, place)`, from its bracket on.
+priv fn Shader.sample(mut s: Shader) -> Got fails { command.Refused } {
+    s.want("(")?
+    let .Some(which) = s.pictures.find_index { p => p == s.see() } else { fail s.wrong("no `uniform sampler2D` is named `${s.see()}`") }
+    s.i += 1
+    s.want(",")?
+    let at = s.all()?
+    s.want(")")?
+    if at.ty.cols != 1 || at.ty.wide != 2 { fail s.wrong("a place in a picture has 2 numbers, 0 to 1 from its left and from its upper edge") }
+    let own = at.own.clone()
+    s.let_go(own)
+    let to = s.step(flodd.effect.SAMPLE, 4, [at.at[0]], which.to_u32())
+    Got { ty: Type { wide: 4 }, at: [Ref { at: to }], own: [to] }
+}
+
 priv fn Function.takes_these(f: Function, args: [Got]) -> bool {
     if f.takes.len() != args.len() { return false }
     for k in 0..args.len() { if f.takes[k].1.cols != args[k].ty.cols || f.takes[k].1.wide != args[k].ty.wide { return false } }
@@ -738,7 +756,7 @@ priv fn Shader.built_in(mut s: Shader, name: str, move args: Vec<Got>, from: u64
     if needs == 99 {
         s.i = from - 1
         fail s.wrong(match name {
-            "texture" | "texture2D" => "an effect cannot read pictures"
+            "textureSize" | "texelFetch" | "textureLod" => "of a picture only `texture(name, place)` is known here; give its size as an input"
             "dFdx" | "dFdy" | "fwidth" => "`$name` asks for the pixel beside this one, which is not known here; work with the size of a pixel instead"
             _ => "no function is named `$name`"
         })
@@ -1292,7 +1310,7 @@ fn read_shader(file: str, text: str) -> (Shader, flodd.effect.Code) fails { comm
     for one in s.steps {
         code.steps.push(one.op | (if one.op < flodd.effect.LOOP || one.op > flodd.effect.END { one.wide << 8 } else { 0 }))
         if one.op == flodd.effect.LOOP { code.steps.push(one.count) } else if one.op == flodd.effect.SET || one.op == flodd.effect.BUILD || one.op > flodd.effect.END { code.steps.push(one.to.to_u32()) }
-        if one.op == flodd.effect.DOT { code.steps.push(one.count) }
+        if one.op == flodd.effect.DOT || one.op == flodd.effect.SAMPLE { code.steps.push(one.count) }
         for r in one.reads {
             let first = match r.from { .Register => 0, .Fixed => s.wide.len(), .Input => s.wide.len() + s.fixed.len() }
             code.steps.push((first + r.at).to_u32() << 2 | r.part)
@@ -1322,6 +1340,18 @@ priv fn Shader.drop_unread(mut s: Shader) {
 
 /// `uniform vec2 uSize;` An input for each number, but for the size, which Flodd knows.
 priv fn Shader.uniform(mut s: Shader) fails { command.Refused } {
+    while s.sees("highp") || s.sees("mediump") || s.sees("lowp") { s.i += 1 }
+    if s.take("sampler2D") {
+        while true {
+            if s.pictures.len() == flodd.effect.MOST_PICTURES { fail s.wrong("an effect reads up to ${flodd.effect.MOST_PICTURES} pictures") }
+            let name = s.next()
+            if s.sees("[") { fail s.wrong("give each picture a name of its own") }
+            s.pictures.push(name)
+            if !s.take(",") { break }
+        }
+        s.want(";")?
+        return
+    }
     let one = s.kind()?
     while true {
         let name = s.next()
@@ -1351,9 +1381,12 @@ fn write(o: command.Options) needs { std.sys.Fs, std.sys.Stdio } fails { command
     let (s, code) = read_shader(file, command.read_text(file)?)?
     let data = code.pack()
     let list = if s.inputs.is_empty() { "It has no inputs." } else { "Its inputs: ${std.text.join(s.inputs, ", ")}." }
+    if !s.pictures.is_empty() { list = "$list Its pictures: ${std.text.join(s.pictures, ", ")}." }
+    let call = if s.pictures.is_empty() { "effect" } else { "picture_effect" }
+    let files = if s.pictures.is_empty() { "" } else { "[${std.text.join(s.pictures.map { p => "\"$p.jpg\"" }, ", ")}], " }
     let to = command.write_code(stem, file, "effect", "/// Made by `flodd effect $name`. $list", "Effect { id: ${flodd.fingerprint(data)}, code: \"$data\" }")?
     let given = s.inputs.map { n => if n == "uTime" || n == "time" || n == "iTime" { "ui.seconds(true)" } else { "0.5" } }
     let hints = ""
     for one in s.hints { hints = "$hints\n$one" }
-    std.sys.Stdio.write_out("$to: ${data.len() / 1000 + 1} KB. $list Show it with `ui.effect(${stem.upper()}, [${std.text.join(given, ", ")}], flodd.Style { w: .Fill, h: .Px(200.0) })`.$hints\n")?
+    std.sys.Stdio.write_out("$to: ${data.len() / 1000 + 1} KB. $list Show it with `ui.$call(${stem.upper()}, [${std.text.join(given, ", ")}], ${files}flodd.Style { w: .Fill, h: .Px(200.0) })`.$hints\n")?
 }

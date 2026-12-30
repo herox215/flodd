@@ -1,0 +1,76 @@
+/// Things to buy in the app, through the store that it came from. On Android that is Google Play: its library for payments comes into the app with the first of these calls,
+/// and the things and their prices are set up in the Play Console. Elsewhere all of them answer `.Err(.Refused)`, so an app sells there in another way, such as on its website.
+///
+/// ```blood
+/// .Start => { let _ = w.products(["coffee", "pro"], .Shelf); let _ = w.purchases(.Owned) }
+/// .Shelf => if w.reply() is .Ok(r) { s.shelf = r.products() }
+/// .Buy(id) => { let _ = w.buy(id, .Owned) }
+/// .Owned => if w.reply() is .Ok(r) { for p in r.purchases() { if p.paid { s.give(p.id); if !p.finished { let _ = w.finish_purchase(p.token, p.id == "coffee", .Finished) } } } }
+/// ```
+///
+/// What is worth money is given out by a server that asks Google whether the `token` is real, because a phone can be made to lie.
+namespace flodd
+
+/// Something to buy. `price` is written as the person reads it, with the currency.
+@derive(Eq, Show, Keep)
+pub struct Product {
+    /// As in the Play Console. That of a subscription has its plan behind a colon, `pro:monthly`, and each plan is a product here.
+    id: str
+    title: str
+    text: str = ""
+    price: str
+    /// How often a subscription is paid, such as `P1M` for each month, and empty for what is bought once.
+    every: str = ""
+}
+
+@derive(Eq, Show, Keep)
+pub struct Purchase {
+    /// Of a subscription without its plan.
+    id: str
+    /// Proves the purchase to a server, and names it for [[Work.finish_purchase]].
+    token: str
+    /// False while the person still has to pay, for example in a shop. Give nothing out before.
+    paid: bool
+    finished: bool
+}
+
+/// Asks the store about these. Those that it does not know are left out of [[Reply.products]].
+pub fn Work.products<Msg>(mut w: Work<Msg>, ids: [str], move then: Msg) -> u32 {
+    let all = ""
+    for id in ids { all.push(id); all.push("\n") }
+    w.ask(device_purchases("Purchases.products", all), move then)
+}
+
+/// Opens the store's own page to pay. `.Ok` has the purchase in [[Reply.purchases]], `.Err(.Dismissed)` means that the person changed their mind.
+pub fn Work.buy<Msg>(mut w: Work<Msg>, id: str, move then: Msg) -> u32 { w.ask(device_purchases("Purchases.buy", id), move then) }
+
+/// Everything that the person has bought and not used up, also on another phone. Ask at every start, because a purchase can be paid while the app is closed.
+pub fn Work.purchases<Msg>(mut w: Work<Msg>, move then: Msg) -> u32 { w.ask(device_purchases("Purchases.owned", ""), move then) }
+
+/// Says that the person has got what they paid for. Google gives the money back after three days without this. With `used_up` they can buy it again, as with coins in a game.
+pub fn Work.finish_purchase<Msg>(mut w: Work<Msg>, token: str, used_up: bool, move then: Msg) -> u32 {
+    w.ask(device_purchases(if used_up { "Purchases.use" } else { "Purchases.keep" }, token), move then)
+}
+
+@inline(never)
+priv fn device_purchases(what: str, about: str) -> Order { calling(what, std.bytes.of_str(about)) }
+
+/// What [[Work.products]] brought.
+pub fn Reply.products(r: Reply) -> Vec<Product> {
+    let out: Vec<Product> = []
+    for line in r.text().split("\n") {
+        let c = line.split("\t")
+        if c.len() == 5 { out.push(Product { id: c[0].clone(), title: c[1].clone(), text: c[2].clone(), price: c[3].clone(), every: c[4].clone() }) }
+    }
+    out
+}
+
+/// What [[Work.buy]] and [[Work.purchases]] brought.
+pub fn Reply.purchases(r: Reply) -> Vec<Purchase> {
+    let out: Vec<Purchase> = []
+    for line in r.text().split("\n") {
+        let c = line.split("\t")
+        if c.len() == 4 { out.push(Purchase { id: c[0].clone(), token: c[1].clone(), paid: c[2] == "paid", finished: c[3] == "finished" }) }
+    }
+    out
+}

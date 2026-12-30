@@ -15,6 +15,8 @@ pub enum WebImage {
 priv enum Loads {
     /// The number of the request.
     Under(u32)
+    /// The number of the order for the storage, see `offline.blood`.
+    Sought(u32)
     /// The number of the timer after which it is tried again.
     Rests(u32)
     Here
@@ -87,7 +89,7 @@ fn Tree.reached(t: Tree, n: u32, window: Size, inside: u64) -> bool {
 }
 
 /// Orders the pictures on the screen that are not here, as many as may load at the same time.
-fn App.load_pictures<S, Msg>(mut app: App<S, Msg>) {
+fn App.load_pictures<S, Msg>(mut app: App<S, Msg>, parts: Parts) {
     let shown: Vec<u64> = []
     let next: Vec<u32> = []
     for i in 0..app.ui.tree.nodes.len() {
@@ -98,9 +100,9 @@ fn App.load_pictures<S, Msg>(mut app: App<S, Msg>) {
         shown.push(key)
         if app.ui.tree.sizes.get(key) is .None && app.ui.tree.reached(i.to_u32(), app.ui.window, 0) { next.push(i.to_u32()) }
     }
-    app.ui.tree.web.all.retain { f => f.state is .Under(_) | .Here || shown.contains(f.key) }
+    app.ui.tree.web.all.retain { f => f.state is .Under(_) | .Sought(_) | .Here || shown.contains(f.key) }
     let running: u64 = 0
-    for f in app.ui.tree.web.all { if f.state is .Under(_) { running += 1 } }
+    for f in app.ui.tree.web.all { if f.state is .Under(_) | .Sought(_) { running += 1 } }
     for n in next {
         if running >= AT_ONCE { return }
         let key = app.ui.tree.nodes[n.to_u64()].media.key
@@ -109,7 +111,7 @@ fn App.load_pictures<S, Msg>(mut app: App<S, Msg>) {
         // `Here` without a size: the app removed it, which asks for a new one.
         if at == app.ui.tree.web.all.len() { app.ui.tree.web.all.push(WebFile { key, url: app.ui.tree.nodes[n.to_u64()].text.clone(), state: .Here }) }
         else if !(app.ui.tree.web.all[at].state is .Here) { continue }
-        app.load_picture(at)
+        if parts.kept { app.find_picture(at) } else { app.load_picture(at) }
         running += 1
     }
 }
@@ -119,7 +121,13 @@ priv fn App.load_picture<S, Msg>(mut app: App<S, Msg>, at: u64) {
     app.ui.tree.web.all[at].state = .Under(id)
 }
 
-priv fn WebFile.waits(f: WebFile, id: u32) -> bool { match f.state { .Under(order) | .Rests(order) => order == id, _ => false } }
+/// Looks on the device first.
+priv fn App.find_picture<S, Msg>(mut app: App<S, Msg>, at: u64) {
+    let id = app.work.look_for(app.ui.tree.web.all[at].url)
+    app.ui.tree.web.all[at].state = .Sought(id)
+}
+
+priv fn WebFile.waits(f: WebFile, id: u32) -> bool { match f.state { .Under(order) | .Sought(order) | .Rests(order) => order == id, _ => false } }
 
 /// Whether an order of this file has the number `id`.
 fn Web.waits(w: Web, id: u32) -> bool {
@@ -128,11 +136,13 @@ fn Web.waits(w: Web, id: u32) -> bool {
 }
 
 /// Takes the answer to such an order.
-fn App.took_picture<S, Msg>(mut app: App<S, Msg>, id: u32, move got: Result<Reply, Trouble>) {
+fn App.took_picture<S, Msg>(mut app: App<S, Msg>, id: u32, move got: Result<Reply, Trouble>, parts: Parts) {
     let at: u64 = 0
     while !app.ui.tree.web.all[at].waits(id) { at += 1 }
-    if app.ui.tree.web.all[at].state is .Rests(_) { app.load_picture(at) } else { app.keep_picture(at, move got) }
-    app.load_pictures()
+    // What is not on the device comes from the web.
+    let missing = app.ui.tree.web.all[at].state is .Sought(_) && got is .Err(_)
+    if missing || app.ui.tree.web.all[at].state is .Rests(_) { app.load_picture(at) } else { app.keep_picture(at, move got) }
+    app.load_pictures(parts)
 }
 
 priv fn App.keep_picture<S, Msg>(mut app: App<S, Msg>, at: u64, move got: Result<Reply, Trouble>) {

@@ -1,0 +1,99 @@
+namespace flodd
+
+@derive(Copy)
+priv enum Poke { It, At(u64), To(f32) }
+
+/// Each call of a look.
+priv fn all_of(k: Kit, mut ui: Ui<Poke>) {
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+            k.app_bar(mut ui, "bar", .Some(.It)) { mut _ui => }
+            k.button(mut ui, "a", .It)
+            k.tonal_button(mut ui, "b", .It)
+            k.outlined_button(mut ui, "c", .It)
+            k.text_button(mut ui, "d", .It)
+            k.disabled_button(mut ui, "e")
+            k.fab(mut ui, flodd.icons.ADD, "f", .It)
+            k.checkbox(mut ui, true, .It)
+            k.chip(mut ui, "g", true, .It)
+            k.segments(mut ui, ["h", "i"], 1) { i => Poke.At(i) }
+            k.tabs(mut ui, ["j", "k"], 0) { i => Poke.At(i) }
+            k.slider(mut ui, 0.5) { v => Poke.To(v) }
+            k.progress(mut ui, 0.5)
+            k.spinner(mut ui)
+            k.text_field(mut ui, "typed", "Field") { _ => Poke.It }
+            k.group(mut ui) { mut ui =>
+                k.heading(mut ui, "head")
+                k.tile(mut ui, Tile { title: "l", detail: "m" }, .It) { mut _ui => }
+                k.divider(mut ui)
+                k.choice(mut ui, "n", true, .It)
+                k.switch_row(mut ui, "o", true, .It)
+            }
+            k.card(mut ui) { mut ui => ui.text("p", TextStyle { color: k.th.text }) }
+            k.nav_bar(mut ui, [Stop { icon: flodd.icons.ADD, label: "q" }], 0) { i => Poke.At(i) }
+        }
+        // What covers the rest hides it from a screen reader.
+        if k.th.border == 2.0 {
+            k.sheet(mut ui, true, .It) { mut _ui => }
+            k.dialog(mut ui, true, "title", "text", .It) { mut ui => k.answer(mut ui, "yes", true, .It) }
+        }
+    }
+}
+
+priv fn overlaid(k: Kit) -> Kit { Kit { th: Theme { border: 2.0, ..k.th }, ..k } }
+
+priv fn no_poke(mut _s: Kit, move _m: Poke, mut _w: Work<Poke>) { }
+
+priv fn kit_shown(k: Kit) -> App<Kit, Poke> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Kit, Poke>(k, test_fonts()?, 400.0, 1600.0)
+    let _ = app.frame(0.0, all_of, no_poke)
+    let _ = app.frame(2000.0, all_of, no_poke)
+    app
+}
+
+test "every look says the same about its controls" {
+    provide { std.sys.Host } {
+        let ours: Vec<(Role, bool)> = []
+        for k in [Kit.material(false), Kit.apple(false)] {
+            let app = kit_shown(k)?
+            let roles: Vec<(Role, bool)> = []
+            let said = Semantics { }
+            app.semantics(mut said)
+            for e in said.items { if e.role is .Button | .Switch | .Checkbox | .Choice | .Slider | .Progress | .Heading | .Field { roles.push((e.role, e.on)) } }
+            assert roles.len() >= 18
+            if ours.is_empty() { ours = roles } else { assert roles == ours }
+        }
+    }
+}
+
+test "the texts of every look can be read, light, dark and from any colour" {
+    for dark in [false, true] {
+        let materials = [Kit.material(dark), Kit.material_from(Color.hex(0x0b6e4f), dark), Kit.material_from(Color.hex(0xffd000), dark), Kit.material_from(Color.hex(0x808080), dark), Kit.material_from(Color.hex(0x2040ff), dark)]
+        for m in materials {
+            for (ink, paper) in [(m.th.text, m.th.page), (m.th.text, m.grey), (m.th.muted, m.grey), (m.th.accent, m.th.surface), (m.th.accent, m.high), (m.th.on_accent, m.th.accent), (m.on_main, m.main), (m.on_tonal, m.tonal)] {
+                assert contrast(ink, paper) >= 4.4
+            }
+        }
+        for a in [Kit.apple(dark), Kit.apple_from(Color.hex(0x0b6e4f), dark), Kit.apple_from(Color.hex(0xffd000), dark), Kit.apple_from(Color.hex(0x808080), dark), Kit.apple_from(Color.hex(0x2040ff), dark)] {
+            for (ink, paper) in [(a.th.text, a.th.page), (a.th.muted, a.th.page), (a.th.muted, a.th.surface), (a.th.accent, a.th.surface), (a.on_filled, a.filled), (a.th.text, a.grey), (a.th.on_accent, a.th.accent)] {
+                assert contrast(ink, paper) >= 4.4
+            }
+        }
+    }
+}
+
+test "all texts of a look grow with the text of the system" {
+    provide { std.sys.Host } {
+        for k in [Kit.material(true), Kit.apple(true)] {
+            let (small, large) = (kit_shown(overlaid(k))?, kit_shown(overlaid(k).with_text(2.0))?)
+            let texts: u64 = 0
+            for i in 0..small.ui.tree.nodes.len() {
+                let a = small.ui.tree.nodes[i]
+                if !(a.kind is .Text | .Field) || a.text == "p" { continue }
+                texts += 1
+                assert (large.ui.tree.nodes[i].font.size - a.font.size * 2.0).abs() < 0.01
+            }
+            assert texts > 20
+        }
+    }
+}

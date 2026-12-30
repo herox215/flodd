@@ -34,6 +34,17 @@ try {
   }))
   assert.equal(await drawn(), 0)
 
+  // An effect that reads a photo, which has to be decoded first.
+  for (const page of [core, chip]) {
+    await press(page, "Water")
+    await page.waitForTimeout(700)
+    await go(page, 8000)
+  }
+  const [c, d] = [await core.screenshot(), await chip.screenshot(process.argv[3] ? { path: process.argv[3] } : {})]
+  assert.ok(await apart(chip, b, d) > 700 * 560 / 2, "the photo is not there")
+  const wet = await apart(core, c, d, 4)
+  assert.ok(wet < 700 * 560 / 200, `${wet} pixels of the photo differ between the chip and the core`)
+
   // A chip that the system took away and gave back draws the same again.
   const before = await chip.screenshot()
   await chip.evaluate(async () => {
@@ -43,8 +54,11 @@ try {
     all.restoreContext()
     await new Promise(done => setTimeout(done, 300))
   })
-  assert.equal(await apart(chip, before, await chip.screenshot()), 0)
-  console.log(`ok, ${off} of ${700 * 560} pixels differ between the chip and the core`)
+  // The photo is decoded anew.
+  let left
+  for (let i = 0; i < 20 && (left = await apart(chip, before, await chip.screenshot())); i++) await chip.waitForTimeout(100)
+  assert.equal(left, 0)
+  console.log(`ok, ${off} and with a photo ${wet} of ${700 * 560} pixels differ between the chip and the core`)
 } finally {
   await close()
 }

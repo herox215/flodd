@@ -1,7 +1,7 @@
 #!/bin/sh
 # Uses each app in two forms in the same random way, as Blood links it and as platform/small does, and compares every frame,
 # answer and text for screen readers. Needs Linux, blood, and clang with lld and LLVM's tools beside it.
-#   platform/small/tests/run.sh [APP...]    default hello tasks gallery notes, and space without the web
+#   platform/small/tests/run.sh [APP...]    default hello tasks gallery notes space
 set -eu
 cd "$(dirname "$0")/../../.."
 out=$PWD/out/small-tests; bin=$(dirname "$(readlink -f "$(command -v clang)")")
@@ -25,11 +25,13 @@ for app in ${@:-hello tasks gallery notes space}; do
   checks="$checks $!"
 done
 # The same for the web, with wasm-ld and node. It also tells how long the frames took.
-for app in ${@:-hello tasks gallery notes}; do
+for app in ${@:-hello tasks gallery notes space}; do
   command -v node wasm-ld >/dev/null || break
   FLODD_SMALL=0 sh platform/small/web.sh "$app" "$out/$app-blood.wasm"
   sh platform/small/web.sh "$app" "$out/$app-small.wasm"
-  node platform/small/tests/compare.mjs "$out/$app-blood.wasm" "$out/$app-small.wasm" &
+  # A space takes the processor long, and is made with other options for speed.
+  case $app in space) steps=60; export DEVICE=space ;; *) steps=1500; unset DEVICE ;; esac
+  node platform/small/tests/compare.mjs "$out/$app-blood.wasm" "$out/$app-small.wasm" $steps &
   checks="$checks $!"
 done
 for check in $checks; do wait "$check"; done

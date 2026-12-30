@@ -1,0 +1,108 @@
+/// Pictures from the web that stay on the device, for a map without a connection. An app with this looks there first for each [[Ui.web_image]].
+namespace flodd
+
+/// Pictures on their way to the storage, a few at a time.
+struct Keeping<Msg> {
+    urls: Vec<str>
+    next: u64 = 0
+    lanes: Vec<Lane> = []
+    trouble: Option<Trouble> = .None
+    then: Msg
+}
+
+@derive(Copy)
+struct Lane { id: u32 = 0, at: u64, step: LaneStep = .Look }
+
+@derive(Copy)
+enum LaneStep { Look, Fetch, Save }
+
+priv const LANES: u64 = 4
+
+/// The name in the storage. It is short, as an address may be longer than the name of a file.
+priv fn kept_name(url: str) -> str { "picture ${key_of(url)}" }
+
+/// Loads the pictures at these addresses and keeps them on the device, where [[Ui.web_image]], [[Ui.map]] and [[Ui.map3d]] find them without a
+/// connection, also after a restart. Those that are there already are not loaded again. `then` comes when all are kept, with an error in
+/// [[Work.reply]] when one could not be: it stops there, and the same call later goes on. For a map see [[MapTiles.around]].
+pub fn Work.keep_pictures<Msg>(mut w: Work<Msg>, move urls: Vec<str>, move then: Msg) { needs_kept(mut w, move urls, move then) }
+
+@inline(never)
+priv fn needs_kept<Msg>(mut w: Work<Msg>, move urls: Vec<str>, move then: Msg) {
+    let k = Keeping<Msg> { urls: move urls, then: move then }
+    // One lane at least, or the message would never come.
+    for at in 0..std.num.clamp(k.urls.len(), 1, LANES) { k.lanes.push(Lane { at }) }
+    k.next = k.lanes.len()
+    for l in mut k.lanes { l.id = w.look_for(if l.at < k.urls.len() { k.urls[l.at] } else { "" }) }
+    w.keeping.push(move k)
+}
+
+/// Deletes such pictures from the device.
+pub fn Work.drop_pictures<Msg>(mut w: Work<Msg>, urls: [str]) { for url in urls { let _ = w.remove(kept_name(url)) } }
+
+/// Orders a picture from the storage.
+fn Work.look_for<Msg>(mut w: Work<Msg>, url: str) -> u32 { w.order(device_keep(.Load, kept_name(url), [])) }
+
+/// The place in `Work.keeping` for an order, or its length.
+fn Work.kept_by<Msg>(w: Work<Msg>, id: u32) -> u64 {
+    for i in 0..w.keeping.len() { for l in w.keeping[i].lanes { if l.id == id { return i } } }
+    w.keeping.len()
+}
+
+/// Takes the answer to such an order. Once all is done it hands over the message, and what it is about.
+fn Work.goes_on<Msg>(mut w: Work<Msg>, i: u64, id: u32, move got: Result<Reply, Trouble>) -> Option<(Msg, Result<Reply, Trouble>)> {
+    let k: u64 = 0
+    while w.keeping[i].lanes[k].id != id { k += 1 }
+    let lane = w.keeping[i].lanes[k]
+    let some = lane.at < w.keeping[i].urls.len()
+    let next: Option<Lane> = .None
+    match move got {
+        .Ok(r) => if lane.step is .Fetch {
+            if r.is_ok() {
+                next = .Some(Lane { id: w.save(kept_name(w.keeping[i].urls[lane.at]), r.body), step: .Save, ..lane })
+            } else { w.keeping[i].trouble = .Some(.Refused) }
+        }
+        .Err(why) => if some {
+            if lane.step is .Look {
+                let url = w.keeping[i].urls[lane.at].clone()
+                next = .Some(Lane { id: w.order(device_fetch(30000, move url, "GET", [])), step: .Fetch, ..lane })
+            } else { w.keeping[i].trouble = .Some(why) }
+        }
+    }
+    if next is .None && w.keeping[i].trouble is .None && w.keeping[i].next < w.keeping[i].urls.len() {
+        let at = w.keeping[i].next
+        w.keeping[i].next += 1
+        let url = w.keeping[i].urls[at].clone()
+        next = .Some(Lane { id: w.look_for(url), at })
+    }
+    if next is .Some(l) { w.keeping[i].lanes[k] = l; return .None }
+    let _ = w.keeping[i].lanes.try_remove(k)
+    if !w.keeping[i].lanes.is_empty() { return .None }
+    let .Some(done) = w.keeping.try_remove(i) else { return .None }
+    let result: Result<Reply, Trouble> = if done.trouble is .Some(why) { .Err(why) } else { .Ok(Reply { }) }
+    .Some((done.then, move result))
+}
+
+/// The addresses of all pictures that a map needs within `wide` pixels around the middle of `m`: from three steps further away than `m` shows, as
+/// a tilted map needs, to `deeper` steps closer. A step further away also reaches twice as far, for the ground at the horizon. A step closer has four times as many. The server has to allow that; the public one of OpenStreetMap does not.
+pub fn MapTiles.around(t: MapTiles, m: MapView, wide: f32, deeper: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    let near = std.num.min(std.f32.round(m.close).to_u32(), t.most)
+    for level in (if near > 3 { near - 3 } else { 0 })..std.num.min(near + deeper, t.most) + 1 {
+        let further = if near > level { (1u32 << (near - level)).to_f64() } else { 1.0 }
+        let half = wide.to_f64() * 0.5 * further / world_of(m, t.side)
+        let count = (1i64 << level.to_i64()).to_f64()
+        let row = std.f64.floor(std.f64.max(m.y - half, 0.0) * count)
+        while row < count && row <= (m.y + half) * count {
+            // Around the world once is enough.
+            let x = std.f64.max(m.x - half, m.x - 0.5)
+            let column = std.f64.floor(x * count)
+            let first = column
+            while column <= (m.x + half) * count && column < first + count {
+                out.push(tile_url(t.url, level, (column - std.f64.floor(column / count) * count).to_u64(), row.to_u64()))
+                column += 1.0
+            }
+            row += 1.0
+        }
+    }
+    out
+}

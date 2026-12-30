@@ -5,7 +5,7 @@ namespace command
 priv const TOOLS: str = """
 flodd tool NAME ..., in the folder of the workspace:
   overlay APP FOLDER FILE...    a copy of the workspace with more files in the app
-  about APP MANIFEST|links      what flodd.json says of an app
+  about APP MANIFEST|links|letters      what flodd.json says of an app
   parts APP [TARGET]            checks the PARTS of an app, and prints what its host needs
   fill APP                      gives an app just the parts that it shows
   letters APP                   the file with the fonts of an app
@@ -15,6 +15,7 @@ flodd tool NAME ..., in the folder of the workspace:
   desktop APP FOLDER            what a desktop build is made with
   terminal APP FOLDER           the workspace of a terminal build
   page APP MODULE.wasm PAGE.html|FOLDER/ [PAGES.json]
+  calls APP                     the functions of the core that its page calls
   dev [APP] [--port N|--android|--window|--terminal]    shows an app and every change of it
   make APP KIND SOURCE [send]   its next version, for `dev`
   link|wasm platform/small ...  stands in for clang or wasm-ld in a small build
@@ -30,6 +31,7 @@ fn tool(args: Vec<str>) -> u8 needs { command.live.Outside } fails { Refused, st
     match (name, given.len()) {
         ("overlay", n) if n > 2 => command.tools.overlay(given[0], given[1], given.slice(2, n))?
         ("about", 2) if given[1] == "links" => print(std.text.join((command.tools.about(given[0])? ?? command.tools.About { }).links, " "))?
+        ("about", 2) if given[1] == "letters" => print(std.text.join((command.tools.about(given[0])? ?? command.tools.About { }).letters, ","))?
         ("about", 2) => { let id = command.tools.fill_manifest(given[0], given[1])?; if !id.is_empty() { print(id)? } }
         ("parts", 1 | 2) => print(std.text.join(command.tools.check_parts(given[0], given.get_cloned(1) ?? "")?, " "))?
         ("fill", 1) => command.tools.fill(given[0])?
@@ -46,6 +48,7 @@ fn tool(args: Vec<str>) -> u8 needs { command.live.Outside } fails { Refused, st
         ("terminal", 2) => command.tools.terminal(given[0], given[1], false)?
         ("page", 3 | 4) if given[2].ends_with("/") => command.tools.site(given[0], given[1], given[2], given.get_cloned(3) ?? "")?
         ("page", 3) => put(given[2], std.bytes.of_str(command.tools.page(given[0], given[1])?))?
+        ("calls", 1) => print(std.text.join(command.tools.calls(given[0])?, " "))?
         ("dev", _) => return command.live.dev(given)?
         ("make", 3) => command.live.make(given[0], given[1], given[2], false)?
         ("make", 4) => command.live.make(given[0], given[1], given[2], true)?
@@ -53,7 +56,7 @@ fn tool(args: Vec<str>) -> u8 needs { command.live.Outside } fails { Refused, st
         ("wasm", n) if n > 1 => return command.small.wasm(given[0], given.slice(1, n))?
         ("costs", _) => command.tools.costs(given)?
         ("self", 0) => print(std.sys.Process.self_path()?)?
-        ("known", 1) => print(command.small.fingerprint(read_text(given[0])?, command.small.heap_functions(read_text("platform/small/heap.c")?)))?
+        ("known", 1) => { let text = read_text(given[0])?; print("${command.small.fingerprint(text, command.small.heap_functions(read_text("platform/small/heap.c")?))}, boxes ${command.small.boxes_of(text)}")? }
         _ => fail Refused { why: TOOLS.trim(), usage: true }
     }
     0

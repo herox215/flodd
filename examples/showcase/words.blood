@@ -2,7 +2,7 @@
 namespace showcase
 
 priv const SITE: str = "https://blood-lang.org"
-priv const SAID: [str; 11] = [
+priv const SAID: [str; 13] = [
     "Emoji 😀 👍🏽 👩‍👩‍👧‍👦 🇩🇪 ❤️ 1️⃣"
     "مرحبا! كيف حالك اليوم؟ أراك الساعة 10:30 في المقهى."
     "שלום, המחיר הוא 12.50€ (כולל מע״מ) ב-Flodd."
@@ -13,6 +13,8 @@ priv const SAID: [str; 11] = [
     "안녕하세요 세계, 한국어 문장입니다."
     "Γειά σου Κόσμε, Привет, мир!"
     "Übergänge, naïve, Łódź, Xin chào Nguyễn!"
+    "Brackets hold together: שלום (Flodd [2026]) עולם."
+    "A name keeps its place: \u{2068}שלום\u{2069} - 3 stars"
     "English with عربي inside, and עברית too."
 ]
 
@@ -29,6 +31,9 @@ fn words(th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             ui.text("This text is longer than the room that it gets, and so it ends after two lines with three dots instead of in the middle of a sentence. Nobody sees the rest of it, however long it goes on.", flodd.TextStyle { lines: 2, ..body })
             ui.text_box("In the middle", flodd.TextStyle { align: .Center, ..body }, flodd.Style { w: .Fill })
             ui.text_box("At the end", flodd.TextStyle { align: .End, ..body }, flodd.Style { w: .Fill })
+        }
+        part("Straight edges", "Each line but the last is as wide as the page.", th, mut ui) { mut ui =>
+            ui.text("A justified paragraph spreads its spaces, so that the lines begin and end at the same edges, as they do in a book or a newspaper. Links, the cursor and a selection find their way in it as in any other text.", flodd.TextStyle { lead: th.text_size * 0.4, ..body }.justified())
         }
         part("Links in a paragraph", "One leads to a page of the app, one to the browser.", th, mut ui) { mut ui =>
             let link = flodd.TextStyle { color: th.accent, bold: true, ..body }

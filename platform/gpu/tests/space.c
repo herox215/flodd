@@ -18,6 +18,9 @@ enum { FEW = 1000 }; // one pixel in so many
 static bool still(File fonts, float scale, float high, bool catch, bool fine, float share, const char *picture) {
     Run r = {.app = fl_open(W, high, scale, fonts.data, fonts.len), .twin = fl_open(W, high, scale, fonts.data, fonts.len), .gl = flodd_gl_open()};
     need(r.app && r.twin && r.gl, "open");
+#ifdef SAMPLES
+    for (int i = 0; i < 2; i++) add(i ? r.app : r.twin, "valley.jpg", load("assets/valley.jpg"));
+#endif
 #ifdef SURFACES
     for (int i = 0; i < 2; i++) { add(i ? r.app : r.twin, "meadow.jpg", load("assets/meadow.jpg")); add(i ? r.app : r.twin, "fox.png", load("assets/fox.png")); }
 #endif
@@ -58,7 +61,10 @@ static bool still(File fonts, float scale, float high, bool catch, bool fine, fl
     }
     for (int i = 0; i < 200; i++, r.now += 16) {
         if (i == 30) { event(&r, DOWN, 0, W / 2 + PAUSE, high - 45, 0); event(&r, UP, 0, W / 2 + PAUSE, high - 45, 0); }
-#ifdef SURFACES
+#ifdef SAMPLES // the button that shows an effect over a photo
+        if (i == 60) { event(&r, DOWN, 0, W / 2 + SAMPLES, high - 102, 0); event(&r, UP, 0, W / 2 + SAMPLES, high - 102, 0); }
+#endif
+#if defined(SURFACES) || defined(SAMPLES)
         need(pictures(r.app, NULL) == pictures(r.twin, r.gl), "the same pictures for both");
 #endif
         const uint32_t bits = fl_frame(r.app, r.now, r.soft, count, damage, 4);
@@ -100,7 +106,12 @@ int main(int argc, char **argv) {
     File fonts = load(argv[1]);
     open_context();
     bool ok = still(fonts, 1, H, false, false, 1, NULL);
-    ok &= still(fonts, 2.77f, H, false, false, 1, argc > 2 ? argv[2] : NULL);
+#ifdef SAMPLES
+    const float fine = 1.2f; // where the software renderer still has a pixel for each one of the screen
+#else
+    const float fine = 2.77f;
+#endif
+    ok &= still(fonts, fine, H, false, false, 1, argc > 2 ? argv[2] : NULL);
 #if defined(SPACE) && !defined(BEHIND) // glass copies the window, which works with samples only in one of the system's
     ok &= still(fonts, 2.77f, H, false, true, 1, argc > 4 ? argv[4] : NULL);
 #endif

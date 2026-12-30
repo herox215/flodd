@@ -14,6 +14,7 @@ frosted [looks behind]: ui.box(STYLE); ui.look(flodd.Look { }.frosted(16.0))
 clip [turn looks groups]: ui.clip(.Oval, STYLE) WORDS
 blend [turn looks groups behind]: ui.blend(.Multiply, STYLE) WORDS
 map [zoom web pictures icons]: ui.map(flodd.MapView { }, flodd.MapTiles { }, th, STYLE, { _ => .Start }) { mut ui => ui.pin(flodd.MapView { }, 48.0, 11.0) WORDS }
+map3d [land space surfaces zoom web pictures icons]: ui.map3d(flodd.MapView { }, flodd.MapTiles { }, th, STYLE, { _ => .Start }, { _g => () }) { mut ui => ui.pin3d(flodd.MapView { }, 48.0, 11.0) WORDS }
 moving_image: ui.moving_image("https://a.b/c.gif", STYLE)
 video [views]: ui.video("https://a.b/c.mp4", STYLE)
 markdown: ui.markdown("# Text", th) { _ => .Start }
@@ -24,8 +25,11 @@ animated_list: ui.animated_list([1, 2], STYLE) CELL
 cross_fade: ui.cross_fade(s.count, STYLE) WORDS
 lottie [lottie]: ui.lottie(flodd.Lottie { id: 1, w: 9.0, h: 9.0, seconds: 1.0, rate: 30.0, data: s.text.clone() }, flodd.Play { }, STYLE)
 effect [effects]: ui.effect(flodd.Effect { id: 1, code: s.text.clone() }, [1.0], STYLE) WORDS
+effect_picture [effects samples pictures]: ui.picture_effect(flodd.Effect { id: 1, code: s.text.clone() }, [1.0], ["a.jpg"], STYLE) WORDS
 hero: ui.hero(1, STYLE) WORDS; ui.flight { mut ui, _i => ui.text("Text", flodd.TextStyle { }) }
 italic: ui.text("Text", FONT.italic())
+justified: ui.text("Text", FONT.justified())
+directions: ui.right_to_left(false)
 underlined: ui.text("Text", FONT.underlined())
 on_show: ui.on_show(.Start)
 show: ui.show(1)
@@ -131,6 +135,7 @@ play: w.play(flodd.Sound { url: "a.mp3" }, .Start)
 shortcuts: w.shortcuts(["Mod+K"], .Start)
 when_back: w.when_back(.Start)
 when_online: w.when_online(.Start)
+keep_pictures [kept web pictures]: w.keep_pictures(["https://a.b/c.png"], .Start)
 keep_secret: w.keep_secret("a", s.text, .Start)
 secret: w.secret("a", .Start)
 confirm_person: w.confirm_person("Text", .Start)

@@ -166,7 +166,8 @@ fn SpaceView.covers(s: SpaceView, mut c: flodd.raster.Canvas, pictures: Pictures
         let .Some(at) = c.shelf.cover(pictures, m.picture) else { continue }
         let i = c.pyramid(at)
         out[out.len() - 1] = i + 1
-        sum = sum * 31 + c.covers[i].stamp * 8 + c.covers[i].level.to_u64() + 1
+        // Many pictures go beyond what the number holds, which does no harm.
+        sum = (sum ^ (c.covers[i].stamp * 8 + c.covers[i].level.to_u64() + 1)).wrapping_mul(0x100000001b3)
     }
     (out, sum)
 }

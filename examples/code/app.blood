@@ -1,0 +1,40 @@
+/// Code of the app's own behind `w.call`: `android/Battery.java` and `android/Text.java`, and the same for browsers in `web/`.
+namespace code
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Level, Follow, Stop, Told, Turn, Turned, Nobody }
+
+@derive(flodd.Keep) struct State { level: str = "Not asked yet", follows: u32 = 0, word: str = "Flodd" }
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { }
+        .Level => { let _ = w.call("Battery.level", "", .Told) }
+        // An answer comes now and whenever the level changes.
+        .Follow => if s.follows == 0 { s.follows = w.call("Battery.follow", "", .Told) }
+        .Stop => { w.cancel(s.follows); s.follows = 0 }
+        .Told => match move w.called(s.follows, .Told) {
+            .More(r) | .Last(r) => s.level = "${r.text()} percent"
+            .Failed(_) => { s.level = "Not known here"; s.follows = 0 }
+        }
+        .Turn => { let _ = w.call("Text.backwards", s.word, .Turned) }
+        .Turned => if w.reply() is .Ok(r) { s.word = r.text() }
+        .Nobody => { let _ = w.call("Nobody.home", "", .Told) }
+    }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    ui.page("Own code", .None, th) { mut ui =>
+        ui.text("The battery", th.heading())
+        ui.meaning(flodd.Meaning { role: .Status })
+        ui.text(s.level, th.body())
+        ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+            ui.button("Ask", th, .Level)
+            if s.follows == 0 { ui.button("Follow", th, .Follow) } else { ui.button("Stop", th, .Stop) }
+            ui.button("Ask nobody", th, .Nobody)
+        }
+        ui.text("A word", th.heading())
+        ui.text(s.word, th.body())
+        ui.button("Turn it around", th, .Turn)
+    }
+}

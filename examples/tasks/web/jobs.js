@@ -62,7 +62,7 @@ export function jobs({ e, app, canvas, lend, ask, decode, words, places, service
     else if (kind === JOB.texts) texts(body)
     // Not from inside run(), which is still taking orders.
     else if (DEVICE[kind]) {
-      const stop = DEVICE[kind]({ id, ms, name, head, body }, (code, bytes, head, more) => queueMicrotask(() => answer(id, code, head, bytes, more)))
+      const stop = DEVICE[kind]({ id, ms, name, head, body, until: end => running.set(id, end) }, (code, bytes, head, more) => queueMicrotask(() => answer(id, code, head, bytes, more)))
       if (typeof stop === "function") running.set(id, stop) // others answer with a promise
     }
     else if (kind === JOB.forget) { running.get(id)?.(); running.delete(id) }

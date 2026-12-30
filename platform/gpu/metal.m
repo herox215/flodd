@@ -576,6 +576,10 @@ struct FloddGpu {
     id known = self.effects[name];
     if (!known && words[8]) {
         NSString *text = [[NSString alloc] initWithBytes:words + 9 + words[7] length:words[8] encoding:NSUTF8StringEncoding];
+#ifdef SAMPLES
+        // Metal gives the pictures to the function instead.
+        text = [text stringByReplacingOccurrencesOfString:@"uniform sampler2D u_p[4];\n" withString:@""];
+#endif
         NSError *error = nil;
         id<MTLLibrary> library = [self.device newLibraryWithSource:[@(EFFECT_METAL) stringByAppendingString:text] options:nil error:&error];
         MTLRenderPipelineDescriptor *want = [MTLRenderPipelineDescriptor new];
@@ -619,6 +623,11 @@ struct FloddGpu {
             rows.length = MAX((NSUInteger)(inputs + 3) / 4, 1u) * 16;
             memcpy(rows.mutableBytes, words + 9, (size_t)inputs * 4);
             [encoder setFragmentBuffer:[self.device newBufferWithBytes:rows.bytes length:rows.length options:MTLResourceStorageModeShared] offset:0 atIndex:1];
+#ifdef SAMPLES
+            // The places of its pictures come last.
+            const uint32_t from = 9 + inputs + (words[8] + 3) / 4;
+            for (uint32_t i = from; i < self.waiting[place].length / 4; i++) [encoder setFragmentTexture:self.pictures[@(words[i])] atIndex:i - from];
+#endif
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         }
         [encoder endEncoding];

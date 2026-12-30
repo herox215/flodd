@@ -295,3 +295,68 @@ test "words of the system take the look of their part, in a text of several styl
         assert app.state.hits == [5]
     }
 }
+
+/// The characters of one line as they stand from left to right, with `>` for each that is seen from behind.
+priv fn laid_down(text: str, back: bool = false) -> str needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let fonts = test_fonts()?
+    let runs = itemize(fonts.faces[0], text, Manner { back }, true)
+    let (out, deepest) = ("", 0u8)
+    let line: Vec<(u32, u8)> = []
+    for r in runs {
+        let at = r.from
+        deepest = std.num.max(deepest, r.level)
+        while at < r.to {
+            let d = std.text.decode_char(text, at)
+            if r.word != UNSEEN { line.push((if r.level % 2 == 1 { mirrored(d.c) } else { d.c }, r.level)) }
+            at += d.len
+        }
+    }
+    while deepest > 0 {
+        let i: u64 = 0
+        while i < line.len() {
+            let end = i
+            while end < line.len() && line[end].1 >= deepest { end += 1 }
+            for k in 0..(end - i) / 2 { let p = line[i + k]; line[i + k] = line[end - 1 - k]; line[end - 1 - k] = p }
+            i = end + 1
+        }
+        deepest -= 1
+    }
+    for (c, _) in line { out.push_scalar(c) }
+    out
+}
+
+test "brackets stay together around words of the other direction" {
+    provide { std.sys.Host } {
+        // The pictures of the Unicode standard, with Hebrew letters for its capitals.
+        assert laid_down("smith (fabrikam אב) גד")? == "smith (fabrikam בא) דג"
+        assert laid_down("אב(גד[&הו]!)gh")? == "gh(![וה&]דג)בא"
+        assert laid_down("אב book(s)")? == "book(s) בא"
+        assert laid_down("אב (gh) גד")? == "דג (gh) בא"
+        // One that never closes, one inside another and one that only looks like a bracket.
+        assert laid_down("a (אב")? == "a (בא" && laid_down("a [(אב)]")? == "a [(בא)]" && laid_down("אב <c")? == "c> בא"
+    }
+}
+
+test "invisible marks keep a name of the other direction to itself" {
+    provide { std.sys.Host } {
+        // Without the marks the number goes with the Hebrew name.
+        assert laid_down("to אב - 3 stars")? == "to 3 - בא stars"
+        assert laid_down("to \u{2067}אב\u{2069} - 3 stars")? == "to בא - 3 stars" && laid_down("to \u{2068}אב\u{2069} - 3 stars")? == "to בא - 3 stars"
+        // A paragraph takes no direction from what stands in an isolate, and one in another turns again.
+        assert laid_down("\u{2068}אב\u{2069} is b")? == "בא is b"
+        assert laid_down("\u{2067}אב \u{2066}c (ד)\u{2069} ה\u{2069}!")? == "ה c (ד) בא!"
+        // Marks without an end, or with nothing to end.
+        assert laid_down("a \u{2067}אב c")? == "a c בא" && laid_down("a\u{2069} b")? == "a b" && laid_down("\u{2067}")? == ""
+    }
+}
+
+test "a text with too many marks inside each other is shown" {
+    provide { std.sys.Host } {
+        for (mark, n) in [("\u{2067}", 200u64), ("\u{2068}", 200), ("\u{202e}", 20000)] {
+            let text = ""
+            for _ in 0..n { text.push(mark) }
+            text.push("a (אב) c")
+            assert laid_down(text)?.len() == "a (אב) c".len()
+        }
+    }
+}

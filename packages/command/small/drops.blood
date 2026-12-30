@@ -1,0 +1,132 @@
+/// Puts what Blood repeats for the end of each kind of list into one function. For every type of item it writes the same loop, which
+/// ends each item and then frees the block: some thirty of them in the smallest app.
+namespace command.small
+
+/// Lines of LLVM as in patterns.blood, for Android and Linux. %size is the size of an item, @each the function that ends one, @free the one that frees the block.
+priv const DROP: str = """
+entry:
+  %data = load ptr, ptr %p, align 8
+  %capp = getelementptr inbounds nuw i8, ptr %p, i64 16
+  %cap = load i64, ptr %capp, align 8
+  %stat = icmp eq i64 %cap, 0
+  br i1 %stat, label %done, label %free_blk
+
+free_blk:...
+  %lenp = getelementptr inbounds nuw i8, ptr %p, i64 8
+  %len = load i64, ptr %lenp, align 8
+  br label %dloop
+
+dloop:...
+  %di = phi i64 [ 0, %free_blk ], [ %dn, %dbody ]
+  %end = icmp eq i64 %di, %len
+  br i1 %end, label %dfree, label %dbody
+
+dbody:...
+  %dep = getelementptr ...
+  call void @each(ptr nonnull %dep)...
+  %dn = add i64 %di, 1
+  br label %dloop
+
+dfree:...
+  %fpi = ptrtoint ptr %data to i64
+  %r = call fastcc i8 @free(i64 %fpi, i64 %cap, i64 %size)...
+  br label %done
+
+done:...
+  ret void
+}
+"""
+/// The same for the web.
+priv const DROP_WASM: str = """
+entry:
+  %hv = load { ptr, i64, i64 }, ptr %p, align 8
+  %data = extractvalue { ptr, i64, i64 } %hv, 0
+  %cap = extractvalue { ptr, i64, i64 } %hv, 2
+  %stat = icmp eq i64 %cap, 0
+  br i1 %stat, label %done, label %free_blk
+
+free_blk:...
+  %len = extractvalue { ptr, i64, i64 } %hv, 1
+  br label %dloop
+
+dloop:...
+  %di = phi i64 [ 0, %free_blk ], [ %dn, %dbody ]
+  %end = icmp eq i64 %di, %len
+  br i1 %end, label %dfree, label %dbody
+
+dbody:...
+  %di32 = trunc i64 %di to i32
+  %dep = getelementptr ...
+  call void @each(ptr nonnull %dep)...
+  %dn = add i64 %di, 1
+  br label %dloop
+
+dfree:...
+  %short = ptrtoint ptr %data to i32
+  %fpi = zext i32 %short to i64
+  %r = call fastcc i8 @free(i64 %fpi, i64 %cap, i64 %size)...
+  br label %done
+
+done:...
+  ret void
+}
+"""
+priv const DROPPED: str = """
+  tail call fastcc void @small.drop(ptr %p, i64 <size>, ptr @<each>)
+  ret void
+}
+"""
+priv const DROPS: str = """
+
+define internal fastcc void @small.drop(ptr %p, i64 %size, ptr %each) noinline minsize optsize nounwind {
+entry:
+  %data = load ptr, ptr %p, align 8
+  %capp = getelementptr inbounds i8, ptr %p, i32 16
+  %cap = load i64, ptr %capp, align 8
+  %none = icmp eq i64 %cap, 0
+  br i1 %none, label %done, label %some
+some:
+  %lenp = getelementptr inbounds i8, ptr %p, i32 8
+  %len = load i64, ptr %lenp, align 8
+  br label %loop
+loop:
+  %left = phi i64 [ %len, %some ], [ %less, %body ]
+  %at = phi ptr [ %data, %some ], [ %next, %body ]
+  %end = icmp eq i64 %left, 0
+  br i1 %end, label %free, label %body
+body:
+  tail call void %each(ptr %at)
+  %next = getelementptr i8, ptr %at, i64 %size
+  %less = add i64 %left, -1
+  br label %loop
+free:
+  %block = ptrtoint ptr %data to i64
+  %r = tail call fastcc i8 @NAME(i64 %block, i64 %cap, i64 %size)
+  br label %done
+done:
+  ret void
+}
+"""
+
+fn shorter_drops(text: str) -> str {
+    let shapes = [block(DROP).lines(), block(DROP_WASM).lines()]
+    let lines = std.text.split_views(text, "\n")
+    let out = std.text.with_capacity(text.len())
+    let free = ""
+    let at: u64 = 0
+    while at < lines.len() {
+        out.push(lines[at])
+        at += 1
+        if at < lines.len() { out.push("\n") }
+        if !lines[at - 1].starts_with("define ") || !lines[at - 1].contains(" @__blood_drop_t_Buf_") { continue }
+        for shape in shapes {
+            let .Some((end, found)) = matched(shape, lines.view_of(), at) else { continue }
+            out.push(filled(block(DROPPED), found))
+            free = found.get_cloned("free") ?? ""
+            at = end
+            break
+        }
+    }
+    if !free.is_empty() { out.push(DROPS.replace("NAME", free)) }
+    out
+}

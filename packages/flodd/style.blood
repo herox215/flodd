@@ -71,7 +71,7 @@ pub struct TextStyle {
     look: u32 = 0
     wrap: bool = true
     /// Places the lines in a box that is wider than they are. The start is on the right for a paragraph that reads from
-    /// right to left, and for all in such a layout.
+    /// right to left, and for all in such a layout. For straight edges on both sides see [[TextStyle.justified]].
     align: Align = .Start
     /// Space added to each line, half above and half below its letters. Long texts read easier with about
     /// a third of `size`.
@@ -100,5 +100,5 @@ fn TextStyle.heavy(font: TextStyle) -> bool { font.strength() >= 600 }
 /// True when a text needs the same room in both.
 fn TextStyle.same_room(a: TextStyle, b: TextStyle) -> bool {
     a.size == b.size && a.bold == b.bold && a.weight == b.weight && a.spacing == b.spacing && (a.look ^ b.look) & ~(UNDER | THROUGH) == 0
-        && a.wrap == b.wrap && a.lines == b.lines && a.lead == b.lead
+        && a.wrap == b.wrap && a.lines == b.lines && a.lead == b.lead && (a.align is .Stretch) == (b.align is .Stretch)
 }

@@ -1,0 +1,61 @@
+namespace flodd
+
+priv fn badge_at(mut b: Badge, now: f64, top: f32 = 0.0, still: bool = false) -> DisplayList {
+    let list = DisplayList { }
+    b.paint(mut list, Size { w: 400.0, h: 800.0 }, top, now, still)
+    list
+}
+
+/// The lowest place of a shape, and whether the word is there.
+priv fn lowest(l: DisplayList) -> (f32, bool) {
+    let (low, word): (f32, bool) = (-1000.0, false)
+    for c in l.cmds { if c is .Icon { y, at, len, .. } { low = std.f32.max(low, y); if l.text[at..at + len] == DEV_WORD { word = true } } }
+    (low, word)
+}
+
+test "the badge runs down once and then rests" {
+    let b = Badge { }
+    assert b.moves(5000.0)
+    let first = badge_at(mut b, 5000.0)
+    assert !lowest(first).1 && b.moves(5100.0)
+    let last = badge_at(mut b, 5000.0 + POUR.to_f64())
+    assert lowest(last).1 && lowest(last).0 > lowest(first).0 && !b.moves(5000.0 + POUR.to_f64())
+    assert badge_at(mut b, 90000.0).cmds == last.cmds
+}
+
+test "after a reload it is there at once, and a drop falls" {
+    let b = Badge.reloaded()
+    let first = badge_at(mut b, 100.0)
+    let later = badge_at(mut b, 800.0)
+    assert lowest(first).1 && lowest(later).0 > lowest(first).0
+    let rest = badge_at(mut b, 2000.0)
+    assert !b.moves(2000.0) && rest.cmds.len() + 1 == later.cmds.len()
+    // The last piece of the drop goes away with one more picture, and then nothing is drawn.
+    let again = Badge.reloaded()
+    let _ = badge_at(mut again, 0.0)
+    assert again.paints(900.0) && again.paints(1000.0) && !again.paints(1016.0)
+}
+
+test "the word stays below the system bar, and nothing moves for a person who wants that" {
+    let b = Badge { }
+    let l = badge_at(mut b, 0.0, 44.0, true)
+    let place: Option<f32> = .None
+    for c in l.cmds { if c is .Icon { y, at, len, .. } { if l.text[at..at + len] == DEV_WORD { place = .Some(y) } } }
+    assert place == .Some(38.0)
+}
+
+test "a timer brings the next drop, and an agent is not disturbed" {
+    let b = Badge.reloaded()
+    let _ = badge_at(mut b, 0.0)
+    assert b.next_timer(500.0, false) is .None && b.next_timer(1000.0, true) is .None
+    let .Some(first) = b.next_timer(1000.0, false) else { assert false; return }
+    assert first.job == .Timer && first.ms >= DRIP_GAP && first.ms < DRIP_GAP + DRIP_MORE
+    assert b.next_timer(1016.0, false) is .None
+    assert !b.rings(1, 9000.0) && b.rings(first.id, 9000.0) && b.moves(9000.0)
+    b.keep_calm(9000.0)
+    assert !b.moves(9000.0)
+    let .Some(second) = b.next_timer(9000.0, false) else { assert false; return }
+    assert b.rings(second.id, 20000.0) && !b.moves(20000.0)
+    let .Some(third) = b.next_timer(20000.0, false) else { assert false; return }
+    assert b.rings(third.id, 40000.0) && b.moves(40000.0)
+}

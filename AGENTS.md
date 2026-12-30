@@ -141,20 +141,24 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - To feel more like the system, an app asks at the top of `view`: `ui.bounce(true)`, `ui.swipe_back(true)`, `th.with_accent(ui.system_accent())`,
   `if ui.has_mouse() { th = th.compact() }`. Only when the person wants it; the guide, "Native feel", has all of them.
 - An app in its own colour takes `flodd.Theme.from(flodd.Color.hex(0x0b6e4f), ui.is_dark())` in place of `Theme.light()` and `Theme.dark()`: all the colours follow and stay readable.
+- An app that should look like Material or like an iPhone takes `let look = flodd.Kit.material(ui.is_dark())`, or `apple`, and calls `look.button(mut ui, "Save", .Save)`: the guide,
+  "The looks of Material and of iPhones", and `examples/looks`. Only when the person wants it; other blocks take `look.th`.
 - A design from Figma: gradients, corners that differ, coloured shadows, dashed or uneven borders and glass are `ui.look` right after the block, other shapes `ui.clip`, modes to mix `ui.blend`, and its fonts go into `"fonts"` of `flodd.json`: the guide, "Looks from a design tool", and `examples/design`.
-- A map is `ui.map` with `ui.pin`, a soft shadow `ui.raised`: the guide, "Shadows and maps", and `examples/tour`.
+- A map is `ui.map` with `ui.pin`, one that turns and tilts `ui.map3d` with `ui.pin3d`, a map for offline `w.keep_pictures(tiles.around(..), .Kept)`, a soft shadow `ui.raised`: the guide, "Shadows and maps", and `examples/tour`.
 - Things in three dimensions, moving or to tap, are `ui.space` with `g.block`, `g.ball` and `g.model`, and `flodd model FILE.glb` brings a shape. Shadows are `g.shadows(0.8)`,
   a picture on solids `g.picture("grass.jpg", 4.0) { mut g => .. }`, a figure that walks `g.figure(FOX, [FOX_WALK.at(t)], solid)`, water and floors that mirror `g.mirror`, metal `gloss: flodd.METAL` with
   `g.sky`, lamps `g.lamp`, light around what glows `g.bloom`, and dust, smoke or sparks `g.spray`. Thousands that move are a `g.swarm`, or a `g.crowd` when a simulation moves them.
   Stones that fall, hit each other and pile up are `g.matter(s.round, s.throws) { mut m => m.block(solid) }`, and a push to `s.throws` throws a ball: `examples/tumble`. All of it:
   the guide, "Things in three dimensions", `examples/space`, `examples/fox`, `examples/lake` and `examples/storm`. `Camera { coarse_if_slow: true }` lets weak
   chips draw a moving space coarser; without it the look never changes.
-- An animation from a designer is `ui.lottie` after `flodd lottie FILE.json`, a shader `ui.effect` after `flodd effect FILE.frag`: the guide, "Animations and effects from files", and `examples/effects`.
+- An animation from a designer is `ui.lottie` after `flodd lottie FILE.json`, a shader `ui.effect` after `flodd effect FILE.frag`, or `ui.picture_effect` when it reads photos: the guide, "Animations and effects from files", and `examples/effects`.
 - A video is `ui.video`, a web page inside the app `ui.web_page`, a GIF `ui.moving_image`: the guide, "Videos, moving pictures and web pages". An answer in Markdown is `ui.markdown`, numbers are `ui.chart`.
 - An answer that arrives in pieces, as from an AI, is `w.stream` with `s.stream.hear`: the guide, "Network, timers and storage", and `examples/chat`. No key of a provider goes into an app.
 - Links from outside open the app with `"links": ["greenhouse://"]` in `flodd.json`, and `w.visit` answers their address: the guide, "Links that open the app".
 - Files, the clipboard, sounds, shortcuts of a keyboard, a web socket: the guide, "Files, sounds, shortcuts and lines to a server".
 - A token or password never goes into `w.save`: `w.keep_secret` and `w.secret`. Signing in with OAuth is `w.sign_in`, Touch ID or a fingerprint `w.confirm_person`, the microphone `w.record`: the guide, "Secrets, signing in and the microphone".
+- Messages from a server while the app is closed are `w.push_on`, purchases `w.buy`, a device with Bluetooth `w.find_bluetooth`. What Flodd has no block for is Java in `android/` and JavaScript in `web/` behind `w.call`,
+  and what several apps share is a folder in `packages/`: the guide, "Code in Java and JavaScript" and "Packages".
 - A text field shows what the state holds. Its closure makes the message, and `on` stores the text.
 
 ## Blood in short

@@ -1,0 +1,57 @@
+/// Pushes, and things to buy. The line at the top says what came of the last button.
+namespace remote
+
+/// The public key of the server that may send pushes. `npx web-push generate-vapid-keys` makes a pair.
+const KEY: str = "BHNcG_luRWfsMIh1z2YxTNWlWHSMMciR8C3R1fwCdahG2zrnc3DRUltqtohzsiSRyUWsP7euJMxZ6Agb8lxBcHk"
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Went, On, Subscribed, Off, Quiet, Pushed, Shelf, Shown, Buy(u64), Owned, Done }
+
+@derive(flodd.Keep) struct State { said: str = "Nothing yet", key: str = KEY, place: str = "", ear: u32 = 0, last: str = "", shelf: Vec<flodd.Product> = [], owned: Vec<flodd.Purchase> = [] }
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { w.visit(.Went); s.ear = w.hear_pushes(.Pushed) }
+        // A tap on a notification leads here with its address.
+        .Went => { if w.reply() is .Ok(r) { s.place = r.text() }; w.visit(.Went) }
+        .On => { s.said = "Asking"; let _ = w.push_on(s.key, .Subscribed) }
+        .Subscribed => s.said = match move w.reply() { .Ok(r) => "Subscribed: ${r.text()}", .Err(why) => told(why) }
+        .Off => { let _ = w.push_off(.Quiet) }
+        .Quiet => s.said = match move w.reply() { .Ok(_) => "No more pushes", .Err(why) => told(why) }
+        .Pushed => if move w.called(s.ear, .Pushed) is .More(r) { s.last = r.text() }
+        .Shelf => { let _ = w.products(["coffee", "pro"], .Shown); let _ = w.purchases(.Owned) }
+        .Shown => match move w.reply() { .Ok(r) => { s.shelf = r.products(); s.said = "${s.shelf.len()} things to buy" }, .Err(why) => s.said = told(why) }
+        .Buy(i) => { let _ = w.buy(s.shelf[i].id, .Owned) }
+        .Owned => match move w.reply() {
+            .Ok(r) => {
+                s.owned = r.purchases()
+                // A coffee is drunk and can be bought again. A real app lets its server look at the token first.
+                for p in s.owned { if p.paid && !p.finished { let _ = w.finish_purchase(p.token, p.id == "coffee", .Done) } }
+            }
+            .Err(why) => s.said = told(why)
+        }
+        .Done => s.said = match move w.reply() { .Ok(_) => "Thank you", .Err(why) => told(why) }
+    }
+}
+
+priv fn told(why: flodd.Trouble) -> str {
+    match why { .Dismissed => "Refused or closed", .Offline => "No connection", .Missing => "There is none", _ => "Not possible here" }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    ui.page("From afar", .None, th) { mut ui =>
+        ui.meaning(flodd.Meaning { role: .Status })
+        ui.text(s.said, th.body())
+        ui.text("Pushes", th.heading())
+        ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+            ui.button("Turn on", th, .On)
+            ui.button("Turn off", th, .Off)
+        }
+        ui.text("To buy", th.heading())
+        ui.button("What is there?", th, .Shelf)
+        for i in 0..s.shelf.len() { ui.button("${s.shelf[i].title}, ${s.shelf[i].price}", th, .Buy(i)) }
+        for p in s.owned { ui.text("Bought: ${p.id}", th.body()) }
+        if !s.last.is_empty() { ui.text("A push came: ${s.last}", th.body()) }
+        if !s.place.is_empty() { ui.text("Opened at ${s.place}", th.body()) }
+    }
+}

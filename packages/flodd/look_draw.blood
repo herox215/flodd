@@ -70,11 +70,21 @@ fn lay_look(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: Display
                 } else { 0 }
             }
         }
-        if !whole { for i in 0..wide { if shares[i] < 255 { inks[i] = weaken(inks[i], shares[i]) } } }
+        if !whole { weaken_all(mut inks, shares) }
         let row = c.index(v.x0, y)
         if parts.behind && l.mix != .Normal { mingle_row(l.mix, px[row..row + wide], mut inks) }
         lay_inks(inks, mut px[row..row + wide])
     }
+}
+
+/// [[weaken]] for each colour of a row.
+fn weaken_all(mut inks: [u32], shares: [u32]) {
+    let i: u64 = 0
+    while i + 4 <= inks.len() {
+        std.simd.u32x4.store_slice(weaken_four(std.simd.u32x4.load_slice(inks, i), std.simd.u32x4.load_slice(shares, i)), mut inks, i)
+        i += 4
+    }
+    while i < inks.len() { inks[i] = weaken(inks[i], shares[i]); i += 1 }
 }
 
 /// Lays premultiplied colours over a row.
@@ -251,6 +261,17 @@ priv fn Shape4.cover(b: Shape4, x: f32, y: f32) -> f32 {
     )
 }
 
+/// The same for the pixels from `x0` on in the row around `y`. Only the corners need a look at each pixel.
+priv fn Shape4.row(b: Shape4, y: f32, x0: i32, mut out: Vec<f32>) {
+    let left = b.x0 + std.f32.max(b.rx[0], b.rx[3])
+    let right = b.x1 - std.f32.max(b.rx[1], b.rx[2])
+    let across = y > b.y0 && y < b.y1
+    for i in 0..out.len() {
+        let x = x0.to_f32() + i.to_f32() + 0.5
+        out[i] = if !across || x <= b.x0 || x >= b.x1 { 0.0 } else if x >= left && x <= right { 1.0 } else { b.cover(x, y) }
+    }
+}
+
 /// The same for one corner, an ellipse with the radii `rx` and `ry`, at `x`, `y` from its middle outwards.
 priv fn rounded(x: f32, y: f32, rx: f32, ry: f32) -> f32 {
     if x <= 0.0 || y <= 0.0 { return 1.0 }
@@ -280,21 +301,14 @@ fn Cut.row(s: Cut, y: i32, x0: i32, mut out: Vec<f32>) {
     let py = y.to_f32() + 0.5
     let box = s.outside()
     match s.what {
-        .Fill => {
-            // Only the corners need a look at each pixel.
-            let left = s.box.x0 + std.f32.ceil(std.f32.max(s.round[0], s.round[3])).to_i32()
-            let right = s.box.x1 - std.f32.ceil(std.f32.max(s.round[1], s.round[2])).to_i32()
-            for i in 0..out.len() {
-                let x = x0 + i.to_i32()
-                out[i] = if x >= left && x < right { 1.0 } else { box.cover(x.to_f32() + 0.5, py) }
-            }
-        }
+        .Fill => box.row(py, x0, mut out)
         .Edge => {
-            let hole = s.hole()
+            let open: Vec<f32> = Vec.filled(out.len(), 0.0)
+            box.row(py, x0, mut out)
+            s.hole().row(py, x0, mut open)
             for i in 0..out.len() {
-                let x = x0.to_f32() + i.to_f32() + 0.5
-                out[i] = std.f32.max(0.0, box.cover(x, py) - hole.cover(x, py))
-                if out[i] > 0.0 && s.dash[0] > 0.0 { out[i] *= s.dashed(x, py) }
+                out[i] = std.f32.max(0.0, out[i] - open[i])
+                if out[i] > 0.0 && s.dash[0] > 0.0 { out[i] *= s.dashed(x0.to_f32() + i.to_f32() + 0.5, py) }
             }
         }
         .Shadow | .Inside => {
@@ -303,19 +317,26 @@ fn Cut.row(s: Cut, y: i32, x0: i32, mut out: Vec<f32>) {
             let slices = thrown.slices(py, s.wide[2])
             // Between two places that are close for so soft a shadow it runs straight.
             let apart = std.f32.max(1.0, std.f32.floor(s.wide[2] * 0.25)).to_u64()
-            let (dark, next) = (0.0f32, 0.0f32)
-            for i in 0..out.len() {
+            let step = 1.0 / apart.to_f32()
+            // From `flat` to `ends` no side is near enough to count.
+            let (flat, ends) = (-1.0e9f32, 1.0e9f32)
+            for (share, from, to) in slices { if share > 0.0 { flat = std.f32.max(flat, from + 3.5 * s.wide[2]); ends = std.f32.min(ends, to - 3.5 * s.wide[2]) } }
+            let full = soft(slices, (flat + ends) * 0.5, s.wide[2])
+            let i: u64 = 0
+            let next = 0.0f32
+            while i < out.len() {
                 let x = x0.to_f32() + i.to_f32() + 0.5
-                if s.wide[2] > 0.0 && i % apart == 0 {
-                    dark = if i == 0 { soft(slices, x, s.wide[2]) } else { next }
-                    next = soft(slices, x + apart.to_f32(), s.wide[2])
-                }
-                let own = box.cover(x, py)
-                let open = if s.what is .Inside { own } else { 1.0 - own }
-                if open <= 0.0 { out[i] = 0.0; continue }
-                let here = if s.wide[2] > 0.0 { dark + (next - dark) * (i % apart).to_f32() / apart.to_f32() } else { thrown.cover(x, py) }
-                out[i] = open * if s.what is .Inside { 1.0 - here } else { here }
+                if s.wide[2] <= 0.0 { out[i] = thrown.cover(x, py); i += 1; continue }
+                let dark = if i == 0 { soft(slices, x, s.wide[2]) } else { next }
+                let far = x + apart.to_f32()
+                next = if far >= flat && far <= ends { full } else { soft(slices, far, s.wide[2]) }
+                for k in 0..std.num.min(apart, out.len() - i) { out[i + k] = dark + (next - dark) * (k.to_f32() * step) }
+                i += apart
             }
+            // The box itself, which the shadow stays out of or, inside, keeps to.
+            let own: Vec<f32> = Vec.filled(out.len(), 0.0)
+            box.row(py, x0, mut own)
+            for i in 0..out.len() { out[i] = if s.what is .Inside { own[i] * (1.0 - out[i]) } else { (1.0 - own[i]) * out[i] } }
         }
     }
 }
@@ -344,19 +365,27 @@ fn Shape4.slices(b: Shape4, y: f32, sigma: f32) -> [(f32, f32, f32); 8] {
 priv fn back_from(r: f32, d: f32) -> f32 { if d >= r { 0.0 } else { r - std.f32.max(0.0, r * r - (r - d) * (r - d)).sqrt() } }
 
 fn soft(slices: [(f32, f32, f32); 8], x: f32, sigma: f32) -> f32 {
-    let sum: f32 = 0.0
-    let k = 0.70710678 / sigma
-    for (share, from, to) in slices { if share > 0.0 { sum += share * 0.5 * (bell((x - from) * k) - bell((x - to) * k)) } }
-    clampf(sum, 0.0, 1.0)
+    let at = std.simd.f32x4.splat(x)
+    let k = std.simd.f32x4.splat(0.70710678 / sigma)
+    let sum = std.simd.f32x4.splat(0.0)
+    for half in 0..2u64 {
+        let (a, b, c, d) = (slices[half * 4], slices[half * 4 + 1], slices[half * 4 + 2], slices[half * 4 + 3])
+        let from = bell((at - std.simd.f32x4.from_array([a.1, b.1, c.1, d.1])) * k)
+        let to = bell((at - std.simd.f32x4.from_array([a.2, b.2, c.2, d.2])) * k)
+        sum = sum + std.simd.f32x4.from_array([a.0, b.0, c.0, d.0]) * (from - to)
+    }
+    clampf(std.simd.f32x4.reduce_add(sum) * 0.5, 0.0, 1.0)
 }
 
-/// The error function, right to three digits.
-priv fn bell(v: f32) -> f32 {
-    let a = v.abs()
-    let d = 1.0 + (0.278393 + (0.230389 + 0.078108 * a * a) * a) * a
+/// The error function of four numbers, right to three digits.
+@inline(always)
+priv fn bell(v: simd<f32, 4>) -> simd<f32, 4> {
+    let one = std.simd.f32x4.splat(1.0)
+    let a = std.simd.f32x4.abs(v)
+    let d = one + (std.simd.f32x4.splat(0.278393) + (std.simd.f32x4.splat(0.230389) + std.simd.f32x4.splat(0.078108) * a * a) * a) * a
     let q = d * d
-    let r = 1.0 - 1.0 / (q * q)
-    if v < 0.0 { -r } else { r }
+    let r = one - one / (q * q)
+    std.simd.f32x4.select(v < std.simd.f32x4.splat(0.0), std.simd.f32x4.splat(0.0) - r, r)
 }
 
 /// How much of a pixel of the edge lies on a dash.

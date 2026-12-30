@@ -12,6 +12,9 @@ DEVICE.effect = (gl, core, link, done, redraw) => {
       one.ok = gl.getProgramParameter(one.program, gl.LINK_STATUS)
       one.ins = gl.getUniformLocation(one.program, "u_in")
       one.size = gl.getUniformLocation(one.program, "u_size")
+//#ifdef SAMPLES
+      one.pictures = gl.getUniformLocation(one.program, "u_p")
+//#endif
     }
     return one?.ok
   }
@@ -48,11 +51,35 @@ DEVICE.effect = (gl, core, link, done, redraw) => {
     gl.useProgram(one.program)
     gl.uniform4f(one.size, wide / w, tall / h, wide, tall)
     gl.uniform4fv(one.ins, ins)
+//#ifdef SAMPLES
+    // The places of its pictures come last. Their units belong to nobody else.
+    const places = words.subarray(9 + inputs + (length + 3 >> 2))
+    places.forEach((place, i) => {
+      gl.activeTexture(gl.TEXTURE8 + i)
+      gl.bindTexture(gl.TEXTURE_2D, pictures[place])
+    })
+    gl.activeTexture(gl.TEXTURE1)
+    if (places.length) gl.uniform1iv(one.pictures, [8, 9, 10, 11])
+//#endif
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
   // Draws what changed before the page is drawn, and leaves the state of WebGL as it was.
-  const run = (steps, pictures) => {
+  const run = (steps, pictures, load) => {
     const { e, app } = core
+//#ifdef SAMPLES
+    // Effects can read pictures, so they are there before those are drawn.
+    gl.activeTexture(gl.TEXTURE1)
+    for (let i = 0; i < steps.length && steps[i] < 2; i += 4) {
+      const [op, slot, w, h] = steps.subarray(i, i + 4)
+      if (op && h) {
+        load(slot, w, h)
+        steps[i] = 3
+        sizes[slot] = 0
+        late.delete(slot)
+      }
+    }
+    gl.activeTexture(gl.TEXTURE0)
+//#endif
     const todo = new Map(late)
     late.clear()
     for (let i = 0; i < steps.length; i += 4) {

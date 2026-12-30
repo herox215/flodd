@@ -375,6 +375,10 @@ DEVICE.space = (gl, core, link) => {
     }
 //#endif
     if (when !== LATER) drawPass(now, words, WHOLE, more)
+    // What is on the page before the space comes first, and it is flat.
+    gl.enable(gl.BLEND)
+    gl.disable(gl.DEPTH_TEST)
+    gl.disable(gl.CULL_FACE)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     return now
   }

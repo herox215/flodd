@@ -22,7 +22,7 @@ fn text_top(n: Node, face: Font) -> f32 {
 fn Node.look(n: Node, r: Run) -> TextStyle { if r.span == 0 { n.font } else { n.spans[r.span.to_u64() - 1].font } }
 
 /// The width of the bytes `a..b` of run `r`.
-priv fn Run.span(r: Run, n: Node, fonts: Fonts, a: u64, b: u64) -> f32 {
+fn Run.span(r: Run, n: Node, fonts: Fonts, a: u64, b: u64) -> f32 {
     if r.word == DOTS { return dots(n, a, b) }
     if r.word == 0 { let font = n.look(r); fonts.pick(font).width(n.shown()[a..b], font.size, font.spacing) } else { r.reach(fonts, b) - r.reach(fonts, a) }
 }
@@ -46,7 +46,7 @@ priv fn Run.next(r: Run, n: Node, fonts: Fonts, at: u64) -> u64 {
     r.to
 }
 
-priv fn run_at(n: Node, at: u64) -> u64 {
+fn run_at(n: Node, at: u64) -> u64 {
     let lo: u64 = 0
     let hi = n.runs.len()
     while lo < hi {
@@ -371,7 +371,7 @@ priv fn reversed(text: str) -> str {
 /// A text that belongs to no widget, laid out in one line.
 fn loose_text(fonts: Fonts, text: str, font: TextStyle, mut wanted: Vec<WordOrder>) -> Node {
     let n = Node { id: 0, kind: .Text, text: text.clone(), font }
-    find_runs(mut n, fonts, mut wanted)
+    find_runs(mut n, fonts, false, mut wanted)
     let w: f32 = 0.0
     if n.runs.is_empty() { w = fonts.pick(font).width(text, font.size, font.spacing) }
     for r in n.runs { w += r.w }

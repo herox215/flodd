@@ -41,7 +41,9 @@ test "vectors, matrices, lists and macros mean what they mean in GLSL" {
 
 test "what no effect can do is said with its line" {
     assert why("out vec4 c;\nvoid main() {\n  c = texture(a, b);\n}").starts_with("a.frag:3:")
-    assert why("uniform sampler2D a;\nout vec4 c;\nvoid main() { }") == "a.frag:1: an effect cannot read pictures"
+    assert why("uniform sampler2D a;\nout vec4 c;\nvoid main() { c = texture(b, vec2(0.5)); }") == "a.frag:3: no `uniform sampler2D` is named `b`"
+    assert why("uniform sampler2D a;\nout vec4 c;\nvoid main() { c = texture(a, 0.5); }").contains("a place in a picture has 2 numbers")
+    assert why("uniform sampler2D a, b, c, d, e;").contains("up to 4 pictures")
     assert why("out vec4 c;\nvoid main() { c = vec4(1.0, 2.0); }") == "a.frag:2: this takes 4 numbers and gets 2"
     assert why("out vec4 c;\nvoid main() { c = b; }") == "a.frag:2: nothing is named `b`"
     assert why("void main() { }").contains("out vec4 fragColor;")

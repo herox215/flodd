@@ -72,13 +72,95 @@ test "the steps become the text of a shader" {
     assert flodd.effect.unpack(HALF.code).text() == "EFFECT{vec2 r0=at,r1=size;\nvec4 r2;\nvec2 r3;\nfloat r4;\nvec4 r5;\nr2=vec4(0e0);\nfor(int i=0;i<1;i++){\nr3=r0/r1;\nr4=float(5e-1<r3.y);\nif(r4>0.0){\nbreak;\n}\nr5=vec4(u_in[0].x,r3.x,0e0,1e0);\nr2=r5;\n}\nreturn r2;}\n"
 }
 
+/// In the left half the first picture, and in the right one what the upper edge of the second one has, however far above it that is:
+///
+/// ```
+/// vec2 p = gl_FragCoord.xy / uSize;
+/// c = p.x < 0.5 ? texture(uFirst, p) : texture(uSecond, vec2(p.x * 2.0 - 1.0, -3.0));
+/// ```
+priv const COPIED: Effect = Effect { id: 1825431857584368748, code: "B448428248<00:24020605004_2PP24X2kP1608XA8Ha2_Q2:0Hi@<Hi2g@<a1P3RP1>a1a3_Q2@2i1XS2:P1X1P2PP24X1" }
+
+priv fn copied_page(_s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui => ui.picture_effect(COPIED, [], ["red", "ramp"], Style { w: .Fill, h: .Px(40.0) }) { mut _ui => () } }
+}
+
+/// Grey from the left to the right, and in its lower row blue.
+priv fn ramp() -> Vec<u8> fails { image.Error } {
+    let pixels: Vec<u8> = []
+    for v in [0u8, 60, 120, 180] { for one in [v, v, v, 255] { pixels.push(one) } }
+    for _ in 0..4 { for one in [0u8, 0, 255, 255] { pixels.push(one) } }
+    image.png_encode(image.Image { w: 4, h: 2, pixels: move pixels })?
+}
+
+test "an effect that reads pictures shows once all of them are here, and again when one changes" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        app.add_picture("red", plain(8, 8, RED)?)?
+        let c = flodd.raster.Canvas.new(100.0, 100.0, 1.0)
+        let px: Vec<u32> = Vec.filled(10000, 0)
+        let draw: u32 = 0
+        while draw < 4 {
+            if draw == 2 { app.add_picture("ramp", ramp()?)?; app.repaint_picture(key_of("ramp")) }
+            let _ = app.frame(draw.to_f64(), copied_page, demo_on)
+            let _ = c.draw(app.list, app.fonts, mut px)
+            // The second one is not known before the third round, and has no pixels before the fourth.
+            assert (px[2 * 100 + 20] == 0xff0000c8) == (draw == 3)
+            for key in decode_waiting(mut c.shelf, app.list.pictures) { app.repaint_picture(key) }
+            draw += 1
+        }
+        // Between two of its pixels, and at the right end the last one alone.
+        assert px[2 * 100 + 50] == 0xff000000 && px[2 * 100 + 75] == 0xff5c5c5c && px[38 * 100 + 99] == 0xffb4b4b4
+        app.add_picture("red", plain(8, 8, Color { r: 0, g: 9, b: 0 })?)?
+        app.repaint_picture(key_of("red"))
+        for t in [5.0f64, 6.0] {
+            let _ = app.frame(t, copied_page, demo_on)
+            let _ = c.draw(app.list, app.fonts, mut px)
+            for key in decode_waiting(mut c.shelf, app.list.pictures) { app.repaint_picture(key) }
+        }
+        assert px[2 * 100 + 20] == 0xff000900
+    }
+}
+
+test "the graphics chip gets the places of the pictures behind the text" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        app.add_picture("red", plain(8, 8, RED)?)?
+        app.add_picture("ramp", ramp()?)?
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(1024, 0)
+        let atlas: Vec<u8> = Vec.filled(65536, 0)
+        let steps: Vec<u32> = Vec.filled(64, 0)
+        let view = Box2 { x0: 0, y0: 0, x1: 100, y1: 100 }
+        let _ = app.frame(0.0, copied_page, demo_on)
+        let _ = b.build(app.list, app.fonts, view, 1.0, mut boxes, mut atlas, 256, true)
+        // Nothing to draw yet, only to decode.
+        assert b.steps(mut steps) == 0
+        for key in decode_waiting(mut b.pictures, app.list.pictures) { app.repaint_picture(key) }
+        let _ = app.frame(1.0, copied_page, demo_on)
+        let _ = b.build(app.list, app.fonts, view, 1.0, mut boxes, mut atlas, 256, false)
+        let count = b.steps(mut steps)
+        assert count >= 4
+        let at: u64 = 0
+        while steps[at + 2] & EFFECT_WORDS == 0 || steps[at + 3] != 0 { at += 4 }
+        let words: Vec<u32> = Vec.filled((steps[at + 2] & ~EFFECT_WORDS).to_u64(), 0)
+        assert b.load(steps[at + 1].to_u64(), mut words)
+        let end = 9 + (words[8].to_u64() + 3) / 4
+        assert words.len() == end + 2 && words[end] != words[end + 1] && b.pictures.places[words[end].to_u64()].key == key_of("red")
+        assert flodd.effect.unpack(COPIED.code).text().starts_with("uniform sampler2D u_p[4];\nEFFECT{") && flodd.effect.unpack(COPIED.code).text().contains("=texture(u_p[1],")
+    }
+}
+
 test "a damaged code is refused, or stays within what it has" {
     let work: u64 = 0
-    for n in 0..HALF.code.len() {
-        for put in ["", "z", "0", "9", "P", "<", "~"] {
-            let _ = flodd.effect.unpack("${HALF.code[0..n]}$put${HALF.code[n + 1..]}").text()
+    for one in [HALF, COPIED] {
+        for n in 0..one.code.len() {
+            for put in ["", "z", "0", "9", "P", "<", "~"] {
+                let code = flodd.effect.unpack("${one.code[0..n]}$put${one.code[n + 1..]}")
+                let _ = code.text()
+                if one == COPIED { let _ = flodd.effect.pixels(code, [], 4, 1, Size { w: 8.0, h: 8.0 }, mut work) }
+            }
+            assert flodd.effect.pixels(flodd.effect.unpack("${one.code[0..n]}"), [], 8, 8, Size { w: 8.0, h: 8.0 }, mut work).len() == 64
         }
-        assert flodd.effect.pixels(flodd.effect.unpack("${HALF.code[0..n]}"), [], 8, 8, Size { w: 8.0, h: 8.0 }, mut work).len() == 64
     }
 }
 

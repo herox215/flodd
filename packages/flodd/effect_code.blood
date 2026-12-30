@@ -34,6 +34,10 @@ pub const LESS: u32 = 20
 pub const SAME: u32 = 21
 /// The product of two of as many numbers as its first word says.
 pub const DOT: u32 = 22
+/// The four numbers that a picture has at a place, 0 to 1 from its left and from its upper edge. Its first word says which picture.
+pub const SAMPLE: u32 = 23
+/// So many pictures can an effect read.
+pub const MOST_PICTURES: u64 = 4
 
 // Of one.
 pub const ABS: u32 = 30
@@ -112,7 +116,7 @@ priv fn ten(e: i32) -> f64 { let out: f64 = 1.0; for _ in 0..e { out *= 10.0 }; 
 priv fn moved(m: f64, e: i32) -> f32 { (if e < 0 { m * ten(-e) } else { m / ten(e) }).to_f32() }
 
 /// A damaged text gives an effect that shows nothing.
-pub fn unpack(text: str) -> Code {
+pub fn unpack(text: str, samples: bool = true) -> Code {
     let t = flodd.tape_of(text)
     let c = Code { }
     for _ in 0..t.count() { c.wide.push(std.num.clamp(t.take(), 1, 4).to_u32()) }
@@ -123,11 +127,11 @@ pub fn unpack(text: str) -> Code {
     c.inputs = std.num.clamp(t.take(), 0, 800).to_u32()
     c.out = t.take().to_u32()
     for _ in 0..t.count() { c.steps.push(t.take().to_u32()) }
-    if c.fits() { c } else { Code { } }
+    if c.fits(samples) { c } else { Code { } }
 }
 
 /// Whether each step has its words, reads what there is and ends where it should, so that nobody who runs it has to look again.
-priv fn Code.fits(c: Code) -> bool {
+priv fn Code.fits(c: Code, samples: bool) -> bool {
     if c.wide.len() < 2 || c.wide[0] != 2 || c.wide[1] != 2 || c.out.to_u64() >= c.wide.len() || c.wide[c.out.to_u64()] != 4 { return false }
     let all = c.wide.len() + c.fixed.len() + c.inputs.to_u64()
     let at: u64 = 0
@@ -150,7 +154,8 @@ priv fn Code.fits(c: Code) -> bool {
             }
         }
         // How many numbers each of the others has.
-        let own = if op == DOT { let v = c.steps[at + 2]; first = 3; v } else if op == IF || op == BUILD || op == LESS || op == SAME { 1 } else { w }
+        if samples && op == SAMPLE && (w != 4 || c.steps[at + 2].to_u64() >= MOST_PICTURES) { return false }
+        let own = if samples && op == SAMPLE { first = 3; 2 } else if op == DOT { let v = c.steps[at + 2]; first = 3; v } else if op == IF || op == BUILD || op == LESS || op == SAME { 1 } else { w }
         for i in first..n + 1 {
             let v = c.steps[at + i]
             let r = (v >> 2).to_u64()
@@ -165,10 +170,21 @@ priv fn Code.fits(c: Code) -> bool {
 /// How a shader says each step from [[ADD]] on: A, B and C are what it reads. Kinds that there are none of stay empty.
 priv const SAID: str = "A+B|A-B|A*B|A/B|mod(A,B)|min(A,B)|max(A,B)|pow(A,B)|atan(A,B)|step(A,B)|float(A<B)|float(A==B)|dot(A,B)||||||||abs(A)|sign(A)|floor(A)|ceil(A)|fract(A)|trunc(A)|sqrt(A)|sin(A)|cos(A)|tan(A)|asin(A)|acos(A)|atan(A)|exp(A)|log(A)||||||mix(A,B,C)|smoothstep(A,B,C)|A>0.0?B:C"
 
-/// The steps as the text of a shader. It is the same for OpenGL ES 3.0 and for Metal, whose host says what `EFFECT` and `vec3` are there.
+/// Whether any step reads a picture.
+priv fn Code.samples(c: Code) -> bool {
+    let at: u64 = 0
+    while at < c.steps.len() {
+        if c.steps[at] & 255 == SAMPLE { return true }
+        at += words_of(c.steps[at]) + 1
+    }
+    false
+}
+
+/// The steps as the text of a shader, after a line for the pictures if it reads any. It is the same for OpenGL ES 3.0 and for Metal, whose host says what `EFFECT` and `vec3` are there.
 /// `at` is the place and `size` the size of the box, both in logical pixels, and `u_in` has four inputs in each of its members.
-fn Code.text(c: Code) -> str {
-    let out = "EFFECT{vec2 r0=at,r1=size;\n"
+fn Code.text(c: Code, samples: bool = true) -> str {
+    let out = if samples && c.samples() { "uniform sampler2D u_p[4];\n" } else { "" }
+    out.push("EFFECT{vec2 r0=at,r1=size;\n")
     for i in 2..c.wide.len() { kind(mut out, c.wide[i]); register(mut out, " r", i); out.push(";\n") }
     let at: u64 = 0
     while at < c.steps.len() {
@@ -187,6 +203,11 @@ fn Code.text(c: Code) -> str {
                 if op == SET { c.word(mut out, v[1], w) } else if op == BUILD {
                     if w > 1 { kind(mut out, w) }
                     for i in 1..v.len() { out.push(if i == 1 { "(" } else { "," }); c.word(mut out, v[i], 1) }
+                    out.push(")")
+                } else if samples && op == SAMPLE {
+                    register(mut out, "texture(u_p[", v[1].to_u64())
+                    out.push("],")
+                    c.word(mut out, v[2], 2)
                     out.push(")")
                 } else {
                     // Which piece of the text it is.

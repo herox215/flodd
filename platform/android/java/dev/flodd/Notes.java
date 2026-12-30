@@ -47,7 +47,7 @@ public final class Notes extends BroadcastReceiver {
         }
     }
 
-    private static void show(Context context, String tag, String address, String title, String text) {
+    static void show(Context context, String tag, String address, String title, String text) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         CharSequence app = context.getApplicationInfo().loadLabel(context.getPackageManager());
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, app, NotificationManager.IMPORTANCE_DEFAULT));

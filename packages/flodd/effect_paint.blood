@@ -13,8 +13,8 @@ priv const ONE_FOR_ALL: u32 = 1 << 31
 @derive(Copy)
 priv struct Fork { from: u64, turns: u32, loops: bool }
 
-/// The effect as `w` by `h` premultiplied pixels, for a box whose size in logical pixels is `size`. `work` grows by how many steps that took, each for 64 pixels.
-pub fn pixels(c: Code, inputs: [f32], w: u32, h: u32, size: flodd.Size, mut work: u64) -> Vec<u32> {
+/// `places` are those of its pictures among `shown`. The effect as `w` by `h` premultiplied pixels, for a box whose size in logical pixels is `size`. `work` grows by how many steps that took, each for 64 pixels.
+pub fn pixels(c: Code, inputs: [f32], w: u32, h: u32, size: flodd.Size, mut work: u64, shown: [flodd.shelf.Shown] = [], places: [u64] = [], samples: bool = true) -> Vec<u32> {
     let out: Vec<u32> = Vec.filled(w.to_u64() * h.to_u64(), 0)
     if c.steps.is_empty() { return out }
     let rows: Vec<u32> = []
@@ -41,7 +41,7 @@ pub fn pixels(c: Code, inputs: [f32], w: u32, h: u32, size: flodd.Size, mut work
         let x: u64 = 0
         while x < w.to_u64() {
             for k in 0..LANES { m[k] = ((x + k).to_f32() + 0.5) * dx; m[LANES + k] = (y.to_f32() + 0.5) * dy }
-            work += run(p, mut m, mut held)
+            work += run(p, mut m, mut held, shown, places, samples)
             let row = y * w.to_u64()
             for k in 0..std.num.min(LANES, w.to_u64() - x) {
                 out[row + x + k] = byte(m[colour + k]) | byte(m[colour + LANES + k]) << 8 | byte(m[colour + 2 * LANES + k]) << 16 | byte(m[colour + 3 * LANES + k]) << 24
@@ -68,7 +68,7 @@ priv fn Code.plan(c: Code, rows: [u32]) -> Vec<u32> {
         if op == END || op == ELSE { if open.try_pop() is .Some(k) { p[k] = p.len().to_u32() - 1 } }
         let first: u64 = 1
         if op == LOOP { p.push(c.steps[at + 1]); first = 2 }
-        if op == DOT { p.push(rows[c.steps[at + 1].to_u64()]); p.push(c.steps[at + 2]); first = 3 } else if n > 1 { p.push(rows[c.steps[at + 1].to_u64()]); first = 2 }
+        if op == DOT || op == SAMPLE { p.push(rows[c.steps[at + 1].to_u64()]); p.push(c.steps[at + 2]); first = 3 } else if n > 1 { p.push(rows[c.steps[at + 1].to_u64()]); first = 2 }
         for i in first..n + 1 { let v = c.steps[at + i]; let row = rows[(v >> 2).to_u64()]; p.push(if row & ONE_FOR_ALL == 0 { row + (v & 3) } else { row }) }
         if op == IF || op == ELSE || op == LOOP { open.push(p.len()); p.push(0) }
         at += n + 1
@@ -84,7 +84,7 @@ priv fn row(word: u32, k: u32) -> u64 { if word & ONE_FOR_ALL == 0 { (word + k).
 priv fn get(m: [f32], at: u64) -> simd<f32, 4> { std.simd.f32x4.load_slice(m, at) }
 
 /// `held` begins with 1 for each pixel that takes the step. Answers how many steps it were.
-priv fn run(p: [u32], mut m: [f32], mut held: Vec<f32>) -> u64 {
+priv fn run(p: [u32], mut m: [f32], mut held: Vec<f32>, shown: [flodd.shelf.Shown], places: [u64], samples: bool) -> u64 {
     let count: u64 = 0
     let nothing = std.simd.f32x4.splat(0.0)
     let unit = std.simd.f32x4.splat(1.0)
@@ -162,6 +162,11 @@ priv fn run(p: [u32], mut m: [f32], mut held: Vec<f32>) -> u64 {
                 i += 4
             }
             at += 5
+            continue
+        }
+        if samples && op == SAMPLE {
+            if p[at + 2].to_u64() < places.len() { look_up(shown[places[p[at + 2].to_u64()]], mut m, row(p[at + 3], 0), row(p[at + 3], 1), to) } else { for i in to..to + 4 * LANES { m[i] = 0.0 } }
+            at += 4
             continue
         }
         if op == BUILD {
@@ -256,6 +261,36 @@ priv fn run(p: [u32], mut m: [f32], mut held: Vec<f32>) -> u64 {
         at += 1 + words_of(p[at])
     }
     count
+}
+
+/// Between the four pixels around each place, as a graphics chip does it. Its corners are at 0 and 1, and its edge goes on beyond them.
+@inline(never)
+priv fn look_up(p: flodd.shelf.Shown, mut m: [f32], x: u64, y: u64, to: u64) {
+    let (w, h) = (p.w.to_f32(), p.h.to_f32())
+    if p.px.len() < p.w.to_u64() * p.h.to_u64() || p.px.is_empty() { for i in to..to + 4 * LANES { m[i] = 0.0 }; return }
+    let part = 1.0f32 / 255.0
+    for i in 0..LANES {
+        let (x0, x1, fx) = beside(m[x + i], w)
+        let (y0, y1, fy) = beside(m[y + i], h)
+        let (up, low) = (y0 * p.w.to_u64(), y1 * p.w.to_u64())
+        let (a, b, c, d) = (p.px[up + x0], p.px[up + x1], p.px[low + x0], p.px[low + x1])
+        for k in 0..4u32 {
+            let s = k * 8
+            let over = (a >> s & 255).to_f32() * (1.0 - fx) + (b >> s & 255).to_f32() * fx
+            let under = (c >> s & 255).to_f32() * (1.0 - fx) + (d >> s & 255).to_f32() * fx
+            m[to + k.to_u64() * LANES + i] = (over * (1.0 - fy) + under * fy) * part
+        }
+    }
+}
+
+/// The two pixels of `n` around a share of them, and how much the second one counts.
+@inline(always)
+priv fn beside(v: f32, n: f32) -> (u64, u64, f32) {
+    // What is no number is at the start.
+    let at = if v > 0.0 { std.f32.min(v, 1.0) * n } else { 0.0 }
+    let at = std.f32.min(std.f32.max(at - 0.5, 0.0), n - 1.0)
+    let whole = std.f32.floor(at)
+    (whole.to_u64(), std.f32.min(whole + 1.0, n - 1.0).to_u64(), at - whole)
 }
 
 /// How many pixels take part in the row that begins at `from`.

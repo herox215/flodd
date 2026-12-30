@@ -229,7 +229,7 @@ fn job(name: str, apps: Vec<str>) -> Result needs { Agent } fails { std.sys.IoEr
         match name {
             "compile" => { given = ["check", "--all-errors"].to_vec(); given.append_cloned(apps); let _ = blood(given, root_of(apps))?; Result { } }
             "lint" => { given.append_cloned(apps); compiled(given, root_of(apps))? }
-            "test" => { given.append_cloned(apps.map { a => "examples/$a" }); compiled(given, root_of(apps))? }
+            "test" => { given.append_cloned(tested(apps)?); compiled(given, root_of(apps))? }
             "guide" => guide_calls()?
             "explore" => exploring(apps[0])?
             _ => parts(apps[0], root_of(apps.slice(1, apps.len())))?

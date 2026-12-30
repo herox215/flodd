@@ -1,0 +1,57 @@
+namespace flodd.raster
+
+priv fn some_rect(mut t: std.Tape) -> flodd.Rect { flodd.Rect { x: t.pick(200).to_f32() * 0.9 - 40.0, y: t.pick(300).to_f32() * 0.7 - 40.0, w: t.pick(300).to_f32() * 1.1, h: t.pick(300).to_f32() } }
+
+/// Random boxes, clips and see-through colours: what is not painted because something hides it must not be missed. A leaf that
+/// is not there draws nothing, and nothing behind it counts as hidden, so the second list paints every box in full.
+test "what is hidden may stay unpainted" (seed: u64, mut t: std.Tape) {
+    let list = flodd.DisplayList { }
+    let plain = flodd.DisplayList { }
+    for _ in 0..2 + t.pick(9) {
+        let cmd = if t.pick(5) == 0 { flodd.Cmd.Clip { rect: some_rect(mut t) } } else {
+            flodd.Cmd.Fill {
+                rect: some_rect(mut t), color: flodd.Color.hex((t.pick(4096) * 4099).to_u32()).alpha(if t.pick(4) == 0 { 90 } else { 255 })
+                radius: (t.pick(3) * t.pick(30)).to_f32(), border: t.pick(2).to_f32(), border_color: flodd.Color { r: 9, g: 200, b: 9 }
+            }
+        }
+        plain.cmds.push(.Leaf { id: 0, m: flodd.Affine { }, alpha: 0 })
+        plain.cmds.push(cmd)
+        list.cmds.push(cmd)
+    }
+    plain.cmds.push(.Leaf { id: 0, m: flodd.Affine { }, alpha: 0 })
+    list.damage = if t.pick(2) == 0 { flodd.Rect { w: 200.0, h: 180.0 } } else { some_rect(mut t) }
+    plain.damage = list.damage
+    let parts = flodd.Parts.none()
+    let c = Canvas.new(200.0, 180.0, 1.5)
+    let fast: Vec<u32> = Vec.filled(c.pixels(), 7)
+    let slow: Vec<u32> = Vec.filled(c.pixels(), 7)
+    let fonts = flodd.Fonts { faces: [] }
+    let _ = c.draw(list, fonts, mut fast, parts)
+    let _ = c.draw(plain, fonts, mut slow, parts)
+    assert fast == slow
+    assert fast.any { v => v != 7 } || list.damage.is_empty() || list.damage.x >= 200.0 || list.damage.y >= 180.0 || list.damage.x + list.damage.w <= 0.0 || list.damage.y + list.damage.h <= 0.0
+}
+
+test "a picture looks the same when its size is kept" (seed: u64) {
+    provide { std.sys.Host } {
+        let r = std.rand.seeded(seed)
+        let (w, h) = (20 + r.below(60).to_u32(), 20 + r.below(60).to_u32())
+        let look = flodd.ImageStyle { fit: if r.below(2) == 0 { .Cover } else { .Stretch }, opacity: if r.below(2) == 0 { 1.0 } else { 0.6 } }
+        let style = flodd.Style { w: .Px(w.to_f32()), h: .Px(h.to_f32()), radius: r.below(12).to_f32() }
+        let host = flodd.embed.Host.open<u32, u32>(0, 90.0, 90.0, 1.0, std.sys.Fs.read("assets/WorkSans.fonts")?)?
+        host.app.add_picture("meadow", std.sys.Fs.read("assets/meadow.jpg")?)?
+        let _ = host.app.frame(0.0, { _s: u32, mut ui: flodd.Ui<u32> => ui.column(flodd.Style { pad: flodd.Insets.xy(3.0, 5.0) }) { mut ui => ui.image("meadow", look, style) } }, { mut _s: u32, move _m: u32, mut _w: flodd.Work<u32> => () })
+        let c = Canvas.new(90.0, 90.0, 1.0)
+        let nothing: Vec<u32> = Vec.filled(c.pixels(), 0)
+        let _ = c.draw(host.app.list, host.app.fonts, mut nothing)
+        assert !flodd.decode_waiting(mut c.shelf, host.app.list.pictures).is_empty()
+        let first: Vec<u32> = Vec.filled(c.pixels(), 0)
+        let _ = c.draw(host.app.list, host.app.fonts, mut first)
+        assert first != nothing && c.stills[0].px.is_empty()
+        for _ in 0..2u64 {
+            let next: Vec<u32> = Vec.filled(c.pixels(), 0)
+            let _ = c.draw(host.app.list, host.app.fonts, mut next)
+            assert next == first && !c.stills[0].px.is_empty()
+        }
+    }
+}

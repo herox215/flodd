@@ -102,6 +102,7 @@ fn App.take_pictures<S, Msg>(mut app: App<S, Msg>, parts: Parts = Parts { }) {
     if app.work.pictures.is_empty() { return }
     for p in move std.mem.take(mut app.work.pictures) {
         if parts.surfaces { app.ui.tree.repaint_covered(p.key) }
+        if parts.samples { app.ui.tree.repaint_sampled(p.key) }
         app.set_picture(p.key, move p.file)
     }
 }
@@ -128,6 +129,7 @@ fn App.repaint_picture<S, Msg>(mut app: App<S, Msg>, key: u64, parts: Parts = Pa
         if app.ui.tree.nodes[i].kind is .Image && app.ui.tree.nodes[i].media.key == key { app.ui.tree.nodes[i].repaint = true }
     }
     if parts.surfaces { app.ui.tree.repaint_covered(key) }
+    if parts.samples { app.ui.tree.repaint_sampled(key) }
     app.repaint = true
 }
 

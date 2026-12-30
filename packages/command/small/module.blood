@@ -31,8 +31,11 @@ fn name_end(line: str, from: u64) -> u64 {
 fn bare(name: str) -> str { if name.starts_with("\"") { name[1..name.len() - 1].clone() } else { name.clone() } }
 
 /// The name of a function in std.rt without the hash of its code, or nothing.
-fn runtime(name: str) -> str {
-    let start = "blood$$std.rt."
+fn runtime(name: str) -> str { let short = in_std(name); if short.starts_with("rt.") { short[3..short.len()].clone() } else { "" } }
+
+/// The same for all of std.
+fn in_std(name: str) -> str {
+    let start = "blood$$std."
     if !name.starts_with(start) { return "" }
     let end = name.len()
     if end > 33 && name.byte(end - 33) == '$' && name.skip_bytes(end - 32, { b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }) == end { end -= 33 }
@@ -64,8 +67,10 @@ fn fingerprint(text: str, heap: Set<str>) -> str {
     let names: Vec<str> = []
     for line in std.text.split_views(text, "\n") { if line.starts_with("define") { if define_of(line.clone().to_owned()) is .Some(d) { if heap.contains(runtime(d.name)) { names.push(d.name) } } } }
     names.sort()
-    command.tools.cut(command.tools.sha256(std.bytes.of_str(std.text.join(names, "\n"))), 0, 16)
+    hash_of(names)
 }
+
+fn hash_of(names: Vec<str>) -> str { command.tools.cut(command.tools.sha256(std.bytes.of_str(std.text.join(names, "\n"))), 0, 16) }
 
 /// A line in which the variables of a thread are plain ones.
 fn plain_variables(line: str) -> str {

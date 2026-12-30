@@ -15,7 +15,7 @@ import java.nio.charset.StandardCharsets;
  * Keeps a copy of the focused field for the keyboard. The keyboard changes the copy, {@link #sync} sends the
  * difference to the core, and {@link #mirror} takes over what the core made of it. Positions are UTF-16 units.
  */
-final class FloddText {
+final class FloddText implements Reader.Typing {
     // What a field is for, as the core numbers it. SHOWN is a password that the person has made readable.
     private static final int ADDRESS = 1, MAIL = 2, NUMBER = 3, PHONE = 4, PASSWORD = 5, SHOWN = 6, USER = 7, NEW_PASSWORD = 8, SEARCH = 9;
 
@@ -68,6 +68,27 @@ final class FloddText {
         int from = Math.min(anchor, caret);
         copy.replace(from, Math.max(anchor, caret), s);
         Selection.setSelection(copy, from + s.length());
+        sync();
+    }
+
+    // For screen readers
+
+    @Override public int anchor() { return anchor; }
+    @Override public int caret() { return caret; }
+    @Override public boolean key(int key) { return view.key(key, false); }
+
+    @Override
+    public void select(int anchor, int caret) {
+        BaseInputConnection.removeComposingSpans(copy);
+        Selection.setSelection(copy, Math.min(anchor, copy.length()), Math.min(caret, copy.length()));
+        sync();
+    }
+
+    @Override
+    public void write(CharSequence all) {
+        BaseInputConnection.removeComposingSpans(copy);
+        copy.replace(0, copy.length(), all);
+        Selection.setSelection(copy, copy.length());
         sync();
     }
 

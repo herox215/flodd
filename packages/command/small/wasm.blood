@@ -2,13 +2,16 @@
 /// calls `flodd tool wasm platform/small ...`.
 ///
 ///     FLODD_WASM_LD    the wasm-ld to use, with llvm-link, llvm-dis and llvm-as beside it
+///     FLODD_CALLS      the functions that the page calls, as `flodd tool calls APP` prints them; without it all stay
 ///     FLODD_SMALL      0 changes nothing, to find out whether an error comes from here
 ///
 /// Blood hands over all of the app as LLVM bitcode, and here goes out of it what a released app cannot use:
 ///
 /// - A trap stops the module at once, without a note about where it was. A build with DEV=1 has that.
 /// - The memory around each call of the page for arenas and traps, and what makes variables the ones of a thread.
-/// - What Blood repeats at each change of a Vec becomes a function, see patterns.blood.
+/// - What Blood repeats at each change of a Vec and at its end becomes a function, see patterns.blood and drops.blood.
+/// - The table of handles gives way to boxes.blood.
+/// - What the page never calls.
 ///
 /// Several results of a function still go through memory. Giving them as such would save 3 % more, but LLVM 18 then compiles some
 /// functions wrongly: compare.mjs in platform/small/tests found it in `tasks`.
@@ -23,7 +26,8 @@ priv const WASM_FLAGS: [str; 6] = ["-memssa-check-limit=2000", "-inline-threshol
 /// What LLVM 23 and later call the last one.
 priv const NEW_NAME: str = "-enable-scalar-pre=0"
 
-fn shrink_wasm(text: str) -> str {
+/// `free` is what boxes.blood needs, or empty to leave Blood's handles. `calls` are the functions that the page calls, or empty for all.
+fn shrink_wasm(text: str, free: str, calls: Vec<str>) -> str {
     let out = std.text.with_capacity(text.len())
     let (skipping, first) = (false, true)
     for line in std.text.split_views(text, "\n") {
@@ -34,6 +38,13 @@ fn shrink_wasm(text: str) -> str {
         let new = line.clone().to_owned()
         if line.starts_with("define") {
             if define_of(line.clone().to_owned()) is .Some(d) {
+                if !calls.is_empty() && d.name.starts_with("fl_") && !calls.contains(d.name) { new = "define internal ${line[7..line.len()]}" }
+                if !free.is_empty() { if new_box(d.name, free) is .Some(body) {
+                    out.push(new)
+                    out.push("\n${body.trim_end()}")
+                    skipping = true
+                    continue
+                } }
                 if is_trap(d.name) || is_empty(d.name) {
                     out.push(line)
                     out.push(if is_trap(d.name) { "\n  call void @llvm.trap()\n  unreachable" } else { "\n  ret void" })
@@ -42,12 +53,25 @@ fn shrink_wasm(text: str) -> str {
                 }
             }
         }
+        if !calls.is_empty() && line.starts_with("@llvm.used = ") { new = used(line.clone().to_owned(), calls) }
         if line.contains("thread_local") || line.contains("@llvm.threadlocal") { new = plain_variables(new) }
         // Blood keeps a number of the call before in a way that lasts through a trap.
         if line.contains(" volatile ") { new = new.replace("store volatile i64 %css_cur", "store i64 %css_cur").replace("load volatile i64, ptr %cs_save", "load i64, ptr %cs_save") }
         out.push(new)
     }
-    outline(out)
+    if !free.is_empty() { out.push(BOXES) }
+    outline(shorter_drops(out))
+}
+
+/// The list of what stays in the module, without the functions that the page does not call.
+priv fn used(line: str, calls: Vec<str>) -> str {
+    let .Some((from, to)) = command.tools.between(line, "x ptr] [", "]") else { return line.clone() }
+    let kept: Set<str> = Set.new()
+    let list = command.tools.cut(line, from, to)
+    for one in list.split(", ") { if !one.starts_with("ptr @fl_") || calls.contains(one[5..one.len()].clone()) { let _ = kept.insert(one.clone()) } }
+    let names = kept.items_view().to_vec()
+    names.sort()
+    "@llvm.used = appending global [${names.len()} x ptr] [${std.text.join(names, ", ")}]${line[to + 1..line.len()]}"
 }
 
 /// The folder with LLVM's programs for bitcode: beside the linker, or where Homebrew keeps them.
@@ -73,7 +97,11 @@ priv fn smaller(here: str, linker: str, args: Vec<str>) -> str needs { command.t
         if !went_well(["$bin/llvm-dis", whole, "-o", text.clone()])? { return "llvm-dis failed" }
         let source = command.read_text(text)?
         if fingerprint(source, heap_functions(command.read_text("$here/heap.c")?)) != KNOWN_WASM { return "this Blood has another runtime than $KNOWN_WASM" }
-        std.sys.Fs.write(text, std.bytes.of_str(shrink_wasm(source)))?
+        let calls = command.tools.var("FLODD_CALLS").split(" ").filter { c => !c.is_empty() }
+        let free = boxes_for(source)?
+        let new = shrink_wasm(source, free, calls)
+        if !free.is_empty() && reached(new).items_view().to_vec().any({ n => is_old_table(n) }) { new = shrink_wasm(source, "", calls) }
+        std.sys.Fs.write(text, std.bytes.of_str(new))?
         if !went_well(["$bin/llvm-as", text, "-o", small.clone()])? { return "llvm-as failed" }
         let words: Vec<str> = [linker.clone(), small].to_vec()
         for a in args { if a != listed && !a.starts_with("--rsp-quoting") { words.push(a.clone()) } }

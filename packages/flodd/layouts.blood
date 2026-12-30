@@ -73,7 +73,7 @@ priv fn with_arg<Msg>(mut ui: Ui<Msg>, kind: Kind, style: Style, arg: f32) -> Pl
     place
 }
 
-priv fn wrap_lines(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
+priv fn wrap_lines(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints) -> Size {
     let i = n.to_u64()
     let s = t.nodes[i].style
     let gap = gap_of(s, true)
@@ -83,7 +83,7 @@ priv fn wrap_lines(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
     let widest: f32 = 0.0
     let w: f32 = 0.0
     while child != NIL {
-        let z = measure(mut t, fonts, child, loose)
+        let z = measure(mut t, fonts, parts, child, loose)
         let own = slot(z.w, true)
         w = if w > 0.0 && w + gap + own <= c.max_w { w + gap + own } else { own }
         widest = std.f32.max(widest, w)
@@ -127,12 +127,12 @@ priv fn line_from(t: Tree, first: u32, width: f32, gap: f32) -> (u32, Size, f32)
 }
 
 /// Lays every child out with `inner` in the upper left corner and answers the largest size.
-priv fn all_in(mut t: Tree, fonts: Fonts, n: u32, inner: Constraints) -> Size {
+priv fn all_in(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, inner: Constraints) -> Size {
     let pad = t.nodes[n.to_u64()].style.pad
     let most = Size { }
     let child = t.nodes[n.to_u64()].first
     while child != NIL {
-        let z = measure(mut t, fonts, child, inner)
+        let z = measure(mut t, fonts, parts, child, inner)
         place(mut t, child, pad.l, pad.t)
         most = Size { w: std.f32.max(most.w, z.w), h: std.f32.max(most.h, z.h) }
         child = t.nodes[child.to_u64()].next
@@ -140,16 +140,16 @@ priv fn all_in(mut t: Tree, fonts: Fonts, n: u32, inner: Constraints) -> Size {
     most
 }
 
-priv fn keep_ratio(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
+priv fn keep_ratio(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints) -> Size {
     let ratio = std.f32.max(t.nodes[n.to_u64()].arg, 0.001)
     let w = std.f32.min(c.max_w, c.max_h * ratio)
     // Without a limit on either side there is nothing to fill.
     let size = if w < UNBOUNDED { c.clamp(Size { w, h: w / ratio }) } else { Size { w: c.min_w, h: c.min_w / ratio } }
-    let _ = all_in(mut t, fonts, n, Constraints.tight(size.w, size.h))
+    let _ = all_in(mut t, fonts, parts, n, Constraints.tight(size.w, size.h))
     size
 }
 
-priv fn keep_narrow(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
+priv fn keep_narrow(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints) -> Size {
     let w = std.f32.min(c.max_w, t.nodes[n.to_u64()].arg)
-    all_in(mut t, fonts, n, Constraints { min_w: w, max_w: w, ..c })
+    all_in(mut t, fonts, parts, n, Constraints { min_w: w, max_w: w, ..c })
 }

@@ -182,15 +182,17 @@ static bool load_picture(FloddGl *gl, uint64_t app, const FloddStep *step) {
     return keep(gl, step->texture, texture);
 }
 
-#ifdef SURFACES
-// Pictures can lie on the solids of a space, so they are there before it is drawn.
+#if defined(SURFACES) || defined(SAMPLES)
+// Pictures can lie on the solids of a space and in effects, so they are there before those are drawn.
 static bool load_surfaces(FloddGl *gl, uint64_t app) {
     bool ok = true;
     glActiveTexture(GL_TEXTURE1);
     for (uint32_t i = 0; ok && i < gl->batch.step_count && gl->batch.steps[i].op < FLODD_BIND; i++) {
         FloddStep *step = &gl->batch.steps[i];
         if (step->op == FLODD_LOAD && !step->b) continue;
+#ifdef SPACE
         if (gl->spaces && step->texture < gl->spaces->room) drop_solid(gl->spaces, &gl->spaces->all[step->texture]);
+#endif
         ok = step->op == FLODD_DROP ? keep(gl, step->texture, 0) : load_picture(gl, app, step);
         step->op = FLODD_DONE;
     }
@@ -341,7 +343,7 @@ static bool draw_steps(FloddGl *gl, uint64_t app, int32_t width, int32_t height,
 
 bool flodd_gl_draw(FloddGl *gl, uint64_t app, int32_t width, int32_t height, const int32_t part[4]) {
     if (!flodd_batch_fetch(&gl->batch, app)) return false;
-#ifdef SURFACES
+#if defined(SURFACES) || defined(SAMPLES)
     if (!load_surfaces(gl, app)) return false;
 #endif
 #ifdef SPACE

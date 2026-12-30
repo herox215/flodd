@@ -1,11 +1,11 @@
-// Uses an app from two modules in the same random way: node compare.mjs MODULE.wasm MODULE.wasm. Everything they answer has to be equal.
+// Uses an app from two modules in the same random way: node compare.mjs MODULE.wasm MODULE.wasm [STEPS]. Everything they answer has to be equal.
 import fs from "node:fs"
 import crypto from "node:crypto"
 import path from "node:path"
 
 const FONTS = fs.readFileSync(new URL("../../../assets/WorkSans.fonts", import.meta.url))
-const WORDS = ["a", "Milk", "ß€", "\n", "hello world ", "שלום", "😀", "x".repeat(300)], STEPS = 1500, ROOM = 1 << 20, PIXELS = 1700 * 1700
-const files = process.argv.slice(2)
+const WORDS = ["a", "Milk", "ß€", "\n", "hello world ", "שלום", "😀", "x".repeat(300)], STEPS = Number(process.argv[4] ?? 1500), ROOM = 1 << 20, PIXELS = 1700 * 1700
+const files = process.argv.slice(2, 4)
 
 // Always the same numbers, so that a difference can be found again.
 let seed = 1

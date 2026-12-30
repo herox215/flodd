@@ -110,3 +110,26 @@ fn DisplayList.shadow(mut l: DisplayList, r: Rect, height: f32, radius: f32, alp
         l.fill(grow(low, out), Color { }.dim(own * alpha), std.f32.max(0.0, std.f32.min(radius, std.f32.min(r.w, r.h) * 0.5) + out))
     }
 }
+
+const NOTHING: Box2 = Box2 { x0: 0, y0: 0, x1: 0, y1: 0 }
+
+/// What the box that throws a shadow hides for certain of `v`, a part of the shadow. `next` is what follows it: the other parts and then that
+/// box. To paint the middle of a card twelve times for nothing is most of the work of its shadow, on a graphics chip as well. A little is
+/// not worth it. It looks no further than a shadow has parts, or a chart of thin boxes would look at all of them for each.
+fn hidden_part(next: [Cmd], v: Box2, clip: Box2, scale: f32) -> Box2 {
+    for cmd in next[0..std.num.min(next.len(), SHADES.to_u64())] {
+        let .Fill { rect, color, radius } = cmd else { return NOTHING }
+        if color.a < 255 { continue }
+        let b = rect.snap(scale)
+        // A square in a round corner touches it at 0.3 of the radius from either side.
+        let k = std.f32.ceil(b.fit_radius(radius * scale) * 0.3).to_i32() + 1
+        let sure = Box2 { x0: b.x0 + k, y0: b.y0 + k, x1: b.x1 - k, y1: b.y1 - k }.cut(clip).cut(v)
+        return if sure.is_empty() || (sure.x1 - sure.x0) * (sure.y1 - sure.y0) < 4096 { NOTHING } else { sure }
+    }
+    NOTHING
+}
+
+/// The four parts of it around `hole`, which lies in it. They can be empty.
+fn Box2.around(b: Box2, hole: Box2) -> [Box2; 4] {
+    [Box2 { y1: hole.y0, ..b }, Box2 { y0: hole.y1, ..b }, Box2 { x1: hole.x0, y0: hole.y0, y1: hole.y1, ..b }, Box2 { x0: hole.x1, y0: hole.y0, y1: hole.y1, ..b }]
+}

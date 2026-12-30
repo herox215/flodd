@@ -47,7 +47,7 @@ priv fn blood(work: str, words: Vec<str>) needs { std.sys.Process } fails { comm
 
 /// Builds the app with the calls for hot reload.
 priv fn compile(app: str, out: str, target: str, options: Vec<str>) needs { command.tools.System } fails { command.Refused, std.sys.IoError } {
-    let extra = [EMBED].to_vec()
+    let extra = [EMBED, command.tools.BADGE].to_vec()
     let how = ["--dev"].to_vec()
     if falls(app)? {
         // Thousands of solids are too much for code that is not optimised: ten times as slow. To build it takes about half a second longer after a change.

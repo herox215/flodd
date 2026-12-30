@@ -8,7 +8,7 @@ namespace flodd
 pub struct Effect { id: u64, code: str }
 
 /// An effect on the page. `stamp` is another number for another picture, and `moves` says that the next one comes soon.
-struct EffectView { id: u64, effect: Effect, inputs: Vec<f32> = [], moves: bool = false, stamp: u64 = 0 }
+struct EffectView { id: u64, effect: Effect, inputs: Vec<f32> = [], moves: bool = false, stamp: u64 = 0, pictures: Vec<u64> = [] }
 
 /// A box filled by a shader, with `body` in front of it. `inputs` are its uniforms in the order in which the file has them, a number for each `float` and
 /// two for a `vec2`; what is missing is 0. Flodd knows the size of the box itself. The constant has a list of them above it.
@@ -24,6 +24,68 @@ pub fn Ui.effect<Msg>(mut ui: Ui<Msg>, e: Effect, inputs: [f32], style: Style, b
     body(mut ui)
     close(mut ui, place)
 }
+
+/// [[Ui.effect]] with a shader that reads pictures: its `sampler2D`s, up to four, in the order in which the file has them. `pictures` names them as for
+/// [[Ui.image]]: files from `assets/`, or what [[Work.add_picture]] stored. `texture(uPhoto, FlutterFragCoord() / uSize)` is the picture over the whole
+/// box, and beyond 0 and 1 its edge goes on. The `bg` shows until all of them are there.
+///
+/// `ui.picture_effect(RIPPLE, [ui.seconds(true)], ["lake.jpg"], flodd.Style { w: .Fill, h: .Px(200.0) }) { }`
+@inline
+pub fn Ui.picture_effect<Msg>(mut ui: Ui<Msg>, e: Effect, inputs: [f32], pictures: [str], style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Stack, style)
+    needs_effects(mut ui.tree, place.node, e, inputs, ui.animating)
+    needs_samples(mut ui.tree, place.node, pictures)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// Its name tells the build that the app has pictures in effects.
+@inline(never)
+priv fn needs_samples(mut t: Tree, n: u32, names: [str]) {
+    let id = t.nodes[n.to_u64()].id
+    let keys: Vec<u64> = []
+    for name in names { if keys.len() < flodd.effect.MOST_PICTURES { keys.push(key_of(name)) } }
+    for k in 0..t.effects.len() {
+        if t.effects[k].id != id || t.effects[k].pictures == keys { continue }
+        t.effects[k].pictures = keys.clone()
+        t.nodes[n.to_u64()].repaint = true
+    }
+}
+
+/// The effects that read this picture are drawn again.
+fn Tree.repaint_sampled(mut t: Tree, key: u64) {
+    for k in 0..t.effects.len() {
+        if !t.effects[k].pictures.contains(key) { continue }
+        let n = t.find(t.effects[k].id)
+        if n != NIL { t.nodes[n.to_u64()].repaint = true }
+    }
+}
+
+/// The places on a shelf of all pictures that the effect reads, or none while one of them is not here. A picture far larger than its box is halved, but a
+/// small one never, as it can be a table or a pattern.
+priv fn EffectView.samples(e: EffectView, mut s: flodd.shelf.Shelf, pictures: Pictures, box: Box2) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    let (w, h) = ((box.x1 - box.x0).to_u32() * 2, (box.y1 - box.y0).to_u32() * 2)
+    let all = true
+    for key in e.pictures {
+        let .Some(p) = pictures.all.get(key) else { all = false; continue }
+        let n: u32 = 0
+        while halved(std.num.max(p.w, p.h), n) > 2048 || halved(std.num.max(p.w, p.h), n) > 512 && halved(p.w, n + 1) >= w && halved(p.h, n + 1) >= h { n += 1 }
+        if s.place(p, key, Box2 { x0: 0, y0: 0, x1: halved(p.w, n).to_i32(), y1: halved(p.h, n).to_i32() }, true) is .Some(at) { out.push(at) } else { all = false }
+    }
+    if all { .Some(out) } else { .None }
+}
+
+/// Another number when one of the pictures is another one, or has come in another size.
+priv fn sample_sum(s: flodd.shelf.Shelf, places: [u64]) -> u64 {
+    let sum: u64 = 0
+    for at in places { sum = (sum ^ (s.places[at].stamp * 64 + s.places[at].level.to_u64() * 4 + 1 + at << 32)).wrapping_mul(0x9e3779b97f4a7c15) }
+    sum
+}
+
+/// Its name tells the build that the host needs code for this.
+@inline(never)
+priv fn device_samples(places: [u64], mut out: Vec<u32>) { for at in places { out.push(at.to_u32()) } }
 
 @inline(never)
 priv fn needs_effects(mut t: Tree, n: u32, e: Effect, inputs: [f32], moves: bool) {
@@ -60,9 +122,9 @@ fn paint_effect(t: Tree, i: u64, rect: Rect, alpha: f32, mut out: DisplayList) {
         if at >= t.effects.len() { out.effects.clear(); at = 0 }
         out.effects.push(EffectView { id: e.id, effect: e.effect.clone() })
     }
-    if out.effects[at].stamp == 0 || out.effects[at].effect.id != e.effect.id || out.effects[at].moves != e.moves || out.effects[at].inputs != e.inputs {
+    if out.effects[at].stamp == 0 || out.effects[at].effect.id != e.effect.id || out.effects[at].moves != e.moves || out.effects[at].inputs != e.inputs || out.effects[at].pictures != e.pictures {
         out.pictures.stamps += 1
-        out.effects[at] = EffectView { id: e.id, effect: e.effect.clone(), inputs: e.inputs.clone(), moves: e.moves, stamp: out.pictures.stamps }
+        out.effects[at] = EffectView { id: e.id, effect: e.effect.clone(), inputs: e.inputs.clone(), moves: e.moves, stamp: out.pictures.stamps, pictures: e.pictures.clone() }
     }
     out.cmds.push(.Film { rect, id: e.id, radius: t.nodes[i].style.radius, alpha: (clampf(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() })
 }
@@ -73,12 +135,19 @@ priv const MOVING_STEPS: f32 = 150000.0
 priv const STILL_STEPS: f32 = 3000000.0
 
 /// The software renderer's way.
-fn lay_effect(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8) {
+fn lay_effect(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8, parts: Parts) {
     for e in list.effects {
         if e.id != id { continue }
         let box = rect.snap(c.scale)
         let v = box.cut(clip)
         if v.is_empty() { return }
+        let places: Vec<u64> = []
+        let stamp = e.stamp
+        if parts.samples && !e.pictures.is_empty() {
+            let .Some(all) = e.samples(mut c.shelf, list.pictures, box) else { return }
+            stamp ^= sample_sum(c.shelf, all)
+            places = move all
+        }
         // How many steps 64 pixels took the last time.
         let cost: u32 = 0
         for s in c.stills { if s.key == id { cost = s.level } }
@@ -86,8 +155,8 @@ fn lay_effect(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: Displ
         let size = Size { w: rect.w, h: rect.h }
         let code: Option<flodd.effect.Code> = .None
         if cost == 0 {
-            let all = flodd.effect.unpack(e.effect.code)
-            let _ = flodd.effect.pixels(all, e.inputs, 32, 4, size, mut work)
+            let all = flodd.effect.unpack(e.effect.code, parts.samples)
+            let _ = flodd.effect.pixels(all, e.inputs, 32, 4, size, mut work, c.shelf.places, places, parts.samples)
             cost = (work / 4).to_u32() + 1
             code = .Some(all)
         }
@@ -95,10 +164,10 @@ fn lay_effect(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: Displ
         let most = (if e.moves { MOVING_STEPS } else { STILL_STEPS }) / cost.to_f32() * 64.0
         let k = std.f32.min(1.0, (most / std.f32.max(w * h, 1.0)).sqrt())
         let (w, h) = (std.f32.max(std.f32.round(w * k), 4.0).to_u32(), std.f32.max(std.f32.round(h * k), 4.0).to_u32())
-        let (at, due) = c.still(id, e.stamp, w, h)
+        let (at, due) = c.still(id, stamp, w, h)
         if due {
             work = 0
-            let shown = flodd.effect.pixels(code ?? flodd.effect.unpack(e.effect.code), e.inputs, w, h, size, mut work)
+            let shown = flodd.effect.pixels(code ?? flodd.effect.unpack(e.effect.code, parts.samples), e.inputs, w, h, size, mut work, c.shelf.places, places, parts.samples)
             c.stills[at].px = move shown
             c.stills[at].level = (work / (h.to_u64() * ((w.to_u64() + 63) / 64))).to_u32() + 1
         }
@@ -111,15 +180,22 @@ const EFFECT_WORDS: u32 = 1 << 31
 
 /// The graphics chip's way: the host draws the effect into the texture of this place before it draws the page. Like a space it gets words for that, see
 /// `space_gpu.blood`, and the highest bit of their number is set in the step. They are 2, the two halves of the number of the shader, width
-/// and height of the texture, those of the box in logical pixels as `f32`, how many inputs there are and how many bytes of text; then the inputs, and the text of [[flodd.effect.Code.text]].
+/// and height of the texture, those of the box in logical pixels as `f32`, how many inputs there are and how many bytes of text; then the inputs, the text of [[flodd.effect.Code.text]], and the places of the pictures that it reads.
 /// The text comes only for a place that has not shown this shader, so the host keeps what it made of it.
-fn place_effect(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8, scale: f32) {
+fn place_effect(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8, scale: f32, parts: Parts) {
     for e in list.effects {
         if e.id != id { continue }
         let box = rect.snap(scale)
         let seen = box.cut(clip)
         if seen.is_empty() { return }
-        let (at, old) = b.pictures.keep_words(id, e.stamp | NO_PICTURE)
+        let places: Vec<u64> = []
+        let stamp = e.stamp
+        if parts.samples && !e.pictures.is_empty() {
+            let .Some(all) = e.samples(mut b.pictures, list.pictures, box) else { return }
+            stamp ^= sample_sum(b.pictures, all)
+            places = move all
+        }
+        let (at, old) = b.pictures.keep_words(id, stamp | NO_PICTURE)
         let (w, h) = ((box.x1 - box.x0).to_f32(), (box.y1 - box.y0).to_f32())
         let k = std.f32.min(1.0, LONGEST_SPACE / std.f32.max(w, h))
         let (w, h) = (std.f32.max(1.0, w * k).to_u32(), std.f32.max(1.0, h * k).to_u32())
@@ -128,7 +204,7 @@ fn place_effect(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: Disp
         if !old || b.pictures.places[at].level != same {
             let known = b.pictures.places[at].level == same && b.pictures.places[at].state is .Loaded
             b.pictures.places[at].level = same
-            b.pictures.places[at].set_words(e.words(w, h, rect, !known))
+            b.pictures.places[at].set_words(e.words(w, h, rect, !known, places, parts))
             b.pictures.places[at].w |= EFFECT_WORDS
         }
         b.bind(at)
@@ -138,11 +214,11 @@ fn place_effect(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: Disp
 
 /// Its name tells the build that the host needs code for this.
 @inline(never)
-priv fn device_effect(code: str) -> flodd.effect.Code { flodd.effect.unpack(code) }
+priv fn device_effect(code: str, parts: Parts) -> flodd.effect.Code { flodd.effect.unpack(code, parts.samples) }
 
-priv fn EffectView.words(e: EffectView, w: u32, h: u32, rect: Rect, whole: bool) -> Vec<u32> {
-    let code = if whole { device_effect(e.effect.code) } else { flodd.effect.Code { inputs: e.inputs.len().to_u32() } }
-    let text = if whole { code.text() } else { "" }
+priv fn EffectView.words(e: EffectView, w: u32, h: u32, rect: Rect, whole: bool, places: [u64], parts: Parts) -> Vec<u32> {
+    let code = if whole { device_effect(e.effect.code, parts) } else { flodd.effect.Code { inputs: e.inputs.len().to_u32() } }
+    let text = if whole { code.text(parts.samples) } else { "" }
     let out: Vec<u32> = [2, (e.effect.id & 0xffffffff).to_u32(), (e.effect.id >> 32).to_u32(), w, h, rect.w.to_bits(), rect.h.to_bits(), code.inputs, text.len().to_u32()]
     for i in 0..code.inputs.to_u64() { out.push(if i < e.inputs.len() { e.inputs[i].to_bits() } else { 0 }) }
     let four: u32 = 0
@@ -153,5 +229,6 @@ priv fn EffectView.words(e: EffectView, w: u32, h: u32, rect: Rect, whole: bool)
         if n == 32 { out.push(four); four = 0; n = 0 }
     }
     if n > 0 { out.push(four) }
+    if parts.samples && !places.is_empty() { device_samples(places, mut out) }
     out
 }

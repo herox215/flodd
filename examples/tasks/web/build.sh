@@ -32,6 +32,9 @@ if [ "${FIRST:-1}${TEXT:-1}$paths$about" != 00 ] && command -v node >/dev/null; 
 fi
 DEVICE=$(sh tools/flodd parts "$app" wasm32-unknown-unknown)
 export DEVICE
+# What the scripts of the page never call need not be in the module.
+FLODD_CALLS=$(sh tools/flodd calls "$app")
+export FLODD_CALLS
 sh platform/small/web.sh "$app" "out/$app.wasm"
 sh tools/flodd page "$app" "out/$app.wasm" "out/$app.html"
 if [ -n "$pages" ]; then

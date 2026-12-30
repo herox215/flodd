@@ -1,0 +1,73 @@
+namespace flodd
+
+@derive(Copy)
+priv enum Leave { Kept }
+
+priv struct Traveller { url: str = "https://a.b/0", said: str = "" }
+
+priv fn leave_on(mut s: Traveller, move m: Leave, mut w: Work<Leave>) {
+    match m { .Kept => s.said = match move w.reply() { .Ok(_) => "all", .Err(why) => if why is .Offline { "offline" } else { "refused" } } }
+}
+
+priv fn leave_view(s: Traveller, mut ui: Ui<Leave>) { ui.web_image(s.url, Style { w: .Px(40.0), h: .Px(40.0) }) }
+
+/// Plays a host with a storage: answers all orders, those to the web with `net`, and says what was asked.
+priv fn host_with(mut app: App<Traveller, Leave>, mut disk: Vec<(str, Vec<u8>)>, net: Option<Vec<u8>>) -> str {
+    let log = ""
+    while app.next_order() is .Some(o) {
+        let answer: Result<Reply, Trouble> = .Ok(Reply { })
+        match o.job {
+            .Load => {
+                log.push("l")
+                answer = .Err(.Missing)
+                for d in disk { if d.0 == o.name { answer = .Ok(Reply { body: d.1.clone() }) } }
+            }
+            .Save => { log.push("s"); disk.push((o.name.clone(), o.body.clone())) }
+            .Remove => disk.retain { d => d.0 != o.name }
+            _ => { log.push("f"); answer = if net is .Some(b) { .Ok(Reply { body: b.clone() }) } else { .Err(.Offline) } }
+        }
+        let _ = app.answer(o.id, move answer, leave_on)
+    }
+    log
+}
+
+test "a picture that was kept is shown without a connection" {
+    provide { std.sys.Host } {
+        let file = image.png_encode(image.Image { w: 1, h: 1, pixels: [9, 99, 200, 255] })?
+        let disk: Vec<(str, Vec<u8>)> = []
+        let app = App.new<Traveller, Leave>(Traveller { }, test_fonts()?, 100.0, 100.0)
+        app.work.keep_pictures(urls(6), .Kept)
+        // Six looks, loads and saves, and one more look for each lane that ended.
+        assert host_with(mut app, mut disk, .Some(file.clone())).len() == 18
+        let _ = app.frame(0.0, leave_view, leave_on)
+        assert app.state.said == "all" && disk.len() == 6
+        // Now nothing answers but the storage.
+        assert host_with(mut app, mut disk, .None) == "l"
+        let _ = app.frame(0.0, leave_view, leave_on)
+        assert state_of(app.ui.tree, key_of("https://a.b/0")) == .Here
+        // What is there is not loaded again, and an empty list is done at once.
+        app.work.keep_pictures(["https://a.b/0", "https://a.b/1"], .Kept)
+        app.state.said = ""
+        assert host_with(mut app, mut disk, .None) == "ll" && app.state.said == "all"
+        app.work.keep_pictures([], .Kept)
+        app.state.said = ""
+        assert host_with(mut app, mut disk, .None) == "l" && app.state.said == "all"
+        // Without a connection it says so, and deletes nothing.
+        app.work.keep_pictures(["https://a.b/7", "https://a.b/1"], .Kept)
+        assert host_with(mut app, mut disk, .None).len() == 3 && app.state.said == "offline" && disk.len() == 6
+        app.work.drop_pictures(["https://a.b/1"])
+        let _ = host_with(mut app, mut disk, .None)
+        assert disk.len() == 5
+    }
+}
+
+test "the pictures around a place are all that a map there shows" {
+    let tiles = MapTiles { url: "{z}/{x}/{y}" }
+    let m = MapView.at(48.137, 11.575, 12.0)
+    let all = tiles.around(m, 1600.0, 1)
+    assert all.len() > 100 && all.len() < 400
+    for t in Land.new(MapView { tilt: 40.0, ..m }, Size { w: 300.0, h: 400.0 }).tiles(tiles) { assert t.level > 13 || all.contains(t.url(tiles)) }
+    // The whole world, and no picture twice.
+    let world = tiles.around(MapView { close: 1.0 }, 5000.0, 0)
+    assert world.len() == 5
+}

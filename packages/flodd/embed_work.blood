@@ -104,6 +104,9 @@ pub const STREAM: u32 = 39
 pub const TALK: u32 = 40
 /// Take the whole screen, without the bars of the system (the number has 1), and turn a phone on its side (2), or go back (0). No answer.
 pub const FULL: u32 = 41
+/// Run the code that the name stands for, `CLASS.what`, with the body. It answers with a body and headers, or first with the status 100 as often as it likes.
+/// Cancelling it tells the code to stop.
+pub const CALL: u32 = 42
 /// The status of a piece. No server ends with it.
 pub const PIECE: u32 = 100
 
@@ -119,7 +122,7 @@ pub const CONFLICT: u32 = 7
 
 /// A plain count instead of a table, which every app would carry. `DECODE` and the two orders for words are no jobs of the app.
 priv fn code(j: flodd.Job) -> u32 {
-    let n: u32 = match j { .Fetch => 0, .Timer => 1, .Load => 2, .Save => 3, .Remove => 4, .Cancel => 5, .Open => 6, .Address => 7, .Visit => 8, .Texts => 9, .Share => 10, .File => 11, .Photo => 12, .Note => 13, .Query => 14, .Change => 15, .Place => 16, .Scan => 17, .Now => 18, .Pick => 19, .Clip => 20, .Buzz => 21, .Awake => 22, .Sound => 23, .Socket => 24, .Tell => 25, .Keys => 26, .Returned => 27, .Online => 28, .Views => 29, .Secret => 30, .Prove => 31, .Enter => 32, .Record => 33, .Recorded => 34, .Stream => 35, .Talk => 36, .Full => 37 }
+    let n: u32 = match j { .Fetch => 0, .Timer => 1, .Load => 2, .Save => 3, .Remove => 4, .Cancel => 5, .Open => 6, .Address => 7, .Visit => 8, .Texts => 9, .Share => 10, .File => 11, .Photo => 12, .Note => 13, .Query => 14, .Change => 15, .Place => 16, .Scan => 17, .Now => 18, .Pick => 19, .Clip => 20, .Buzz => 21, .Awake => 22, .Sound => 23, .Socket => 24, .Tell => 25, .Keys => 26, .Returned => 27, .Online => 28, .Views => 29, .Secret => 30, .Prove => 31, .Enter => 32, .Record => 33, .Recorded => 34, .Stream => 35, .Talk => 36, .Full => 37, .Call => 38 }
     if n < FORGET { n + FETCH } else { n + OPEN - FORGET }
 }
 

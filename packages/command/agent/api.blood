@@ -17,12 +17,13 @@ priv const INNER: [str; 28] = ["app", "inspect", "parts", "picture", "icon", "ce
     "kern", "overflow", "paint", "pixels", "runs", "said", "script", "selection", "snapshot", "table", "tree", "words"]
 
 /// The files of packages/flodd by what somebody looks for. The rest comes at the end.
-priv const TOPICS: [(str, str); 6] = [
+priv const TOPICS: [(str, str); 7] = [
     ("Layout", "page build layouts columns style geometry"),
     ("Controls", "widgets controls popups forms entry semantics"),
     ("Bars, cards and rows", "bars reorder"),
     ("Screens and dialogs", "layers swipe"),
     ("Pictures, links and drawing", "media web rich mark draw fade warp zoom"),
+    ("The looks of Material and of iPhones", "kit"),
     ("Storage, network, time and device", "work database device dates"),
 ]
 
@@ -74,7 +75,7 @@ fn translated(word: str) -> (str, Vec<str>) needs { std.sys.Fs } fails { std.sys
 }
 
 /// What an app calls the first parameter, by its type.
-priv fn given(owner: str) -> str { match owner { "Ui" => "ui", "Work" => "w", "Drawing" => "d", _ => "" } }
+priv fn given(owner: str) -> str { match owner { "Ui" => "ui", "Work" => "w", "Drawing" => "d", "Kit" => "look", _ => "" } }
 
 /// How one of the examples uses a call, in a few lines, with its place first.
 priv fn example(name: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -109,8 +110,10 @@ priv fn example(name: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoEr
 /// Each public item of the framework that an app can use. What only hosts and renderers use lies in namespaces of its own.
 fn documented() -> Vec<Entry> needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Vec<Entry> = []
-    for path in command.tools.listed("packages/flodd", ".blood")? {
-        if path.ends_with("_tests.blood") { continue }
+    // A kit has the names of many blocks again, and those of Flodd's own look come first.
+    let paths = command.tools.listed("packages/flodd", ".blood")?.filter { p => !p.ends_with("_tests.blood") && command.tools.stem_of(p) != "kit" }
+    paths.push("packages/flodd/kit.blood")
+    for path in paths {
         let lines = read(path)?.split("\n")
         if !lines.contains("namespace flodd") { continue }
         let about: Vec<str> = []
@@ -175,7 +178,7 @@ fn Entry.call(e: Entry) -> str {
     if !owner.is_empty() {
         if pattern("^(mut )?\\w+: ${literally(owner)}(<[^>]*>)?(, |$$)").find(inside) is .Some(first) {
             let name = given(owner)
-            return "${if name.is_empty() { owner.lower() } else { name }}.${method_of(e.name)}(${inside[first.to..inside.len()]})$answer"
+            return "${if name.is_empty() { owner.lower() } else { name }}.${method_of(e.name)}(${inside[first.to..inside.len()].clone().replace("mut ui: Ui<Msg>", "mut ui")})$answer"
         }
     }
     "flodd.${e.name}($inside)$answer"

@@ -13,6 +13,8 @@
 ///
 /// - The heap of Blood's runtime, with its caches for many threads, its guards and its profiler, gives way to platform/small/heap.c.
 /// - A trap ends the app at once, as any crash does. The words for it and the way back to the caller go.
+/// - The table of handles gives way to boxes.blood, and the loops that end lists to one, see drops.blood.
+/// - What a call from the host saves for the way back out of a trap.
 /// - Variables of a thread become plain ones, because the core runs on one.
 ///
 /// Only the runtime this was written for is changed, which its names tell: each ends in a hash of its code. With another one the app gets
@@ -120,8 +122,22 @@ priv fn new_body(d: Define, heap: Set<str>, mut declared: Vec<str>) -> Option<st
     }
 }
 
-fn shrink(text: str, heap: Set<str>, one_thread: bool, fast: bool, faster: bool) -> str fails { command.Refused } {
+/// What a call from the host saves of the call before, for a trap that comes back to it. No call lies in another, so there is nothing to save.
+priv const SAVED: [str; 7] = ["css_cur", "uws_cur", "csr_cur_n", "csr_cur_t", "uwr_cur_t", "jp_in", "jp_c"]
+
+priv fn without_saved(line: str) -> str {
+    for name in SAVED {
+        if line.starts_with("  %$name = load ptr, ") { return "  %$name = getelementptr i8, ptr null, i64 0" }
+        if line.starts_with("  %$name = load i64, ") { return "  %$name = add i64 0, 0" }
+    }
+    if line.starts_with("  store ptr %jmp, ptr %jp_ptr") { return "" }
+    line.replace("store volatile ", "store ").replace("load volatile ", "load ")
+}
+
+/// `free` is what boxes.blood needs, or empty to leave Blood's handles.
+fn shrink(text: str, heap: Set<str>, free: str, one_thread: bool, fast: bool, faster: bool) -> str fails { command.Refused } {
     let out = std.text.with_capacity(text.len())
+    let from_host = false
     let declared: Vec<str> = []
     let skipping = false
     for line in std.text.split_views(text, "\n") {
@@ -130,10 +146,15 @@ fn shrink(text: str, heap: Set<str>, one_thread: bool, fast: bool, faster: bool)
         if line.starts_with("define") {
             out.push(line)
             out.push("\n")
-            if define_of(line.clone().to_owned()) is .Some(d) { if new_body(d, heap, mut declared)? is .Some(body) { out.push(body); skipping = true } }
+            from_host = line.contains(" @fl_")
+            if define_of(line.clone().to_owned()) is .Some(d) {
+                let body = new_body(d, heap, mut declared)?
+                if body is .None && !free.is_empty() { body = new_box(d.name, free) }
+                if body is .Some(b) { out.push(b); skipping = true }
+            }
             continue
         }
-        let new = line.clone().to_owned()
+        let new = if from_host { without_saved(line.clone().to_owned()) } else { line.clone().to_owned() }
         // The first answer of setjmp. The second comes after a trap, which ends the app now.
         if line.contains("call i32 @_setjmp(") { new = "${line[0..line.find(" = ") ?? 0]} = add i32 0, 0" }
         if one_thread && (line.contains("thread_local") || line.contains("@llvm.threadlocal")) { new = plain_variables(new) }
@@ -145,7 +166,8 @@ fn shrink(text: str, heap: Set<str>, one_thread: bool, fast: bool, faster: bool)
     }
     declared.sort()
     out.push(std.text.join(declared, "\n"))
-    out
+    if !free.is_empty() { out.push(BOXES) }
+    shorter_drops(out)
 }
 
 /// Whether a part of the runtime knows how the old heap keeps its blocks, so that nothing may reach it any more. `buf_class` and
@@ -190,8 +212,14 @@ fn link(here: str, args: Vec<str>) -> u8 needs { command.tools.System } fails { 
             let source = command.read_text(text)?
             let heap = heap_functions(command.read_text("$here/heap.c")?)
             if fingerprint(source, heap) == KNOWN {
-                let new = shrink(source, heap, one_thread, fast, faster)?
-                let left = reached(new).items_view().to_vec().filter { n => is_old_heap(n) }
+                let free = if one_thread { boxes_for(source)? } else { "" }
+                let new = shrink(source, heap, free, one_thread, fast, faster)?
+                let all = reached(new)
+                if !free.is_empty() && all.items_view().to_vec().any({ n => is_old_table(n) }) {
+                    new = shrink(source, heap, "", one_thread, fast, faster)?
+                    all = reached(new)
+                }
+                let left = all.items_view().to_vec().filter { n => is_old_heap(n) }
                 left.sort()
                 if !left.is_empty() { fail command.Refused { why: "platform/small: the app still reaches the old heap through ${left[0]}. FLODD_SMALL=0 builds it with Blood's own." } }
                 std.sys.Fs.write(text, std.bytes.of_str(new))?

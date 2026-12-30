@@ -1,17 +1,18 @@
-/// A page with moving parts that a designer made: a shader that glows behind it, and a heart from a Lottie file.
+/// A page with moving parts that a designer made: a shader that glows behind it, another one that puts a photo into water, and a heart from a Lottie file.
 ///
-/// glow.blood and heart.blood come from the files beside them: `flodd effect glow.frag` and `flodd lottie heart.json`.
+/// glow.blood, water.blood and heart.blood come from the files beside them: `flodd effect glow.frag` and `flodd lottie heart.json`.
 namespace effects
 
-@derive(Copy, Eq, flodd.Keep) enum Msg { Like, Warm, Pause }
+@derive(Copy, Eq, flodd.Keep) enum Msg { Like, Warm, Pause, Water }
 
-@derive(flodd.Keep) struct State { likes: u64 = 0, warm: bool = false, paused: bool = false }
+@derive(flodd.Keep) struct State { likes: u64 = 0, warm: bool = false, paused: bool = false, water: bool = false }
 
 fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
     match m {
         .Like => s.likes += 1
         .Warm => s.warm = !s.warm
         .Pause => s.paused = !s.paused
+        .Water => s.water = !s.water
     }
 }
 
@@ -28,6 +29,13 @@ priv fn page(s: State, mut ui: flodd.Ui<Msg>) {
     let tall = ui.window().h
     let warmth = ui.animate("warmth", if s.warm { 1.0 } else { 0.0 }, 900.0)
     let t = ui.seconds(!s.paused)
+    if s.water {
+        // The photo is 1600 by 1067.
+        ui.picture_effect(WATER, [t, 1.5], ["valley.jpg"], flodd.Style { w: .Fill, h: .Fill, bg: NIGHT }) { mut ui =>
+            ui.corner(edge.b + 24.0) { mut ui => ui.button("Back", th, .Water) }
+        }
+        return
+    }
     ui.effect(GLOW, [t, warmth, 0.5, 0.42], flodd.Style { w: .Fill, h: .Fill, bg: NIGHT }) { mut ui =>
         // A phone on its side is low: the heart is smaller there, and large text makes the page scroll.
         ui.scroll(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
@@ -43,6 +51,7 @@ priv fn page(s: State, mut ui: flodd.Ui<Msg>) {
                 ui.wrap(flodd.Style { gap: 12.0, main: .Center }) { mut ui =>
                     ui.button("Like", th, .Like)
                     ui.button(if s.warm { "Cold" } else { "Warm" }, th, .Warm)
+                    ui.button("Water", th, .Water)
                     ui.button(if s.paused { "Go on" } else { "Pause" }, th, .Pause)
                 }
             }

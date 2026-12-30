@@ -468,8 +468,9 @@ static bool take_order(void) {
 #ifdef PROVES
     case PROVE: face_prove(id, name); break;
 #else
-    case PROVE: fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0); break;
+    case PROVE:
 #endif
+    case CALL: fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0); break;
 #ifdef ENTERS
     case ENTER: face_enter(id, name, head); break;
 #endif

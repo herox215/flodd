@@ -499,7 +499,7 @@ priv fn Ui.end_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera, move g: Space<Msg>
     // The layout has not been there yet, so where they are is known in another round.
     if !g.named.is_empty() && size.w <= 0.0 { ui.tree.short_list = true }
     let turned = ui.turned
-    ui.right_to_left(false)
+    ui.turn_to(false)
     let i: u64 = 0
     for one in move g.named {
         let r = ui.tree.spaces[k].around(one.from, one.to, size)
@@ -515,7 +515,7 @@ priv fn Ui.end_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera, move g: Space<Msg>
         close(mut ui, node)
         close(mut ui, spot)
     }
-    ui.right_to_left(turned)
+    ui.turn_to(turned)
 }
 
 @inline(never)
@@ -564,6 +564,8 @@ fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList, p
         }
         if parts.has_effects() { out.spaces[at].fx = t.spaces[k].fx.clone() }
         if parts.shade && t.spaces[k].eye.dark > 0.0 { out.spaces[at].cast = t.spaces[k].light_sees() }
+        // Those of a map start again when there are too many.
+        if out.spaces[at].meshes.len() > t.spaces[k].meshes.len() { out.spaces[at].meshes.clear() }
         for m in out.spaces[at].meshes.len()..t.spaces[k].meshes.len() { out.spaces[at].meshes.push(t.spaces[k].meshes[m].clone()) }
     }
     out.cmds.push(.Space { rect: r, id: t.spaces[k].id, radius: t.nodes[i].style.radius, alpha: (clampf(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() })

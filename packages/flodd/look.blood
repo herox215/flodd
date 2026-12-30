@@ -354,6 +354,22 @@ fn Coat.cut(l: Coat, rect: Rect, k: f32, scale: f32) -> Cut {
     out
 }
 
+/// The parts of `clip` in which this layer shows, some of them empty. A shadow and an edge leave the middle of their box open, which is
+/// most of it, and a graphics chip would work out the shadow of each pixel there for nothing. What reads the page behind it stays in one.
+fn Coat.shown(l: Coat, rect: Rect, k: f32, scale: f32, clip: Box2) -> [Box2; 4] {
+    let whole = [clip, NOTHING, NOTHING, NOTHING]
+    if !(l.what is .Shadow | .Edge) || l.frost > 0.0 || l.leaf != 0 || l.mix != .Normal { return whole }
+    let c = l.cut(rect, k, scale)
+    let w = if l.what is .Edge { c.wide } else { [1.0f32; 4] }
+    let (b, far) = (c.box, most_round(c.round) * 0.3 + 1.0)
+    let hole = Box2 { x0: b.x0 + inset(w[0] + far), y0: b.y0 + inset(w[1] + far), x1: b.x1 - inset(w[2] + far), y1: b.y1 - inset(w[3] + far) }.cut(clip)
+    if hole.is_empty() || (hole.x1 - hole.x0) * (hole.y1 - hole.y0) < 4096 { whole } else { clip.around(hole) }
+}
+
+priv fn inset(v: f32) -> i32 { std.f32.ceil(v).to_i32() }
+
+priv fn most_round(r: [f32; 4]) -> f32 { std.f32.max(std.f32.max(r[0], r[1]), std.f32.max(r[2], r[3])) }
+
 priv fn thick(v: f32, by: f32) -> f32 { if v > 0.0 { border_px(v, by) } else { 0.0 } }
 
 /// Fits dashes to the outline, see `Cut.dash`.

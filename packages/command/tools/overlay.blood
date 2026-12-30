@@ -5,6 +5,9 @@ namespace command.tools
 
 priv const PARTS: [str; 2] = ["packages", "examples"]
 
+/// Among the files to add, it stands for the badge that shows that an app is in development.
+pub const BADGE: str = "packages/flodd/badge.blood"
+
 /// The files of a workspace by their paths, before they are written.
 pub struct Copy { files: Map<str, str> = Map.new() }
 
@@ -35,6 +38,7 @@ fn gather(app: str, extra: Vec<str>) -> Copy needs { std.sys.Fs } fails { comman
     let (c, own) = (without_apps()?, package(app)?)
     for path in walk(own, ".blood")? { c.files.insert(path.clone(), command.read_text(path)?) }
     for path in extra {
+        if path == BADGE { mark_badge(mut c)?; continue }
         c.files.insert("$own/${name_of(path)}", command.read_text(path)?.replace("namespace APP", "namespace $app"))
         if name_of(path) == "embed_dev.blood" { mark_overflows(mut c, "$own/embed.blood")? }
     }
@@ -47,6 +51,19 @@ priv fn mark_overflows(mut c: Copy, embed: str) fails { command.Refused } {
     let text = c.text(embed)?
     if text.count(start) != 1 { fail refuse("embed.blood: write PARTS as `const PARTS: flodd.Parts = flodd.Parts { .. }`") }
     c.files.insert(embed.clone(), text.replace(start, "${start}checks: true, ").replace("checks: true, }", "checks: true }"))
+}
+
+/// Has the framework draw its badge. What the badge remembers would make each released app larger, so only this copy has the field.
+priv fn mark_badge(mut c: Copy) fails { command.Refused } {
+    let app = "packages/flodd/app.blood"
+    c.swap(app, "    priv texts_told: u64 = 0\n", "    priv texts_told: u64 = 0\n    badge: Badge = Badge { }\n")?
+    c.swap(app, "    let work = app.stale ||", "    if app.badge.paints(now) { app.repaint = true }\n    let work = app.stale ||")?
+    c.swap(app, "app.paint_overflows() }", "app.paint_overflows(); app.badge.paint(mut app.list, app.ui.window, app.ui.insets.t, now, app.ui.around.still) }\n        if app.badge.next_timer(now, app.ui.around.still) is .Some(o) { app.work.orders.push(o) }")?
+    // Not in `App.moves`, so that an agent does not wait for it.
+    c.swap(app, "animating: app.moves(parts)\n", "animating: app.moves(parts) || app.badge.moves(now)\n")?
+    c.swap("packages/flodd/work.blood", "    let .Some(waiting) = app.work.take(id) else { return false }\n", "    if app.badge.rings(id, app.ui.now) { return true }\n    let .Some(waiting) = app.work.take(id) else { return false }\n")?
+    c.swap("packages/flodd/drive.blood", "    if ask.len() < 24 { return 0 }\n", "    if ask.len() < 24 { return 0 }\n    host.app.badge.keep_calm(now)\n")?
+    c.swap("packages/flodd/snapshot.blood", "    app.work = move work\n", "    app.work = move work\n    app.badge = Badge.reloaded()\n")?
 }
 
 /// Writes the files that differ and removes the Blood files that are not among them.

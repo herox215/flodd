@@ -27,7 +27,7 @@ clang $strict -DSPACE -DLOOKS -DBEHIND -DSURFACES -DSHADE -DFIGURES -DCROWDS -DP
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/glass-over
 clang $strict -DSPACE -DSHADE -DSKY -DMIRRORS -DLAMPS -DBLOOM -DSPRAYS -DCOARSE=true -DPAUSE=66 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/liblake.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/lake
-clang $strict -DEFFECT -DPAUSE=85 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libeffects.a $out/libdecoder.a \
+clang $strict -DEFFECT -DSAMPLES=92 -DPAUSE=0 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libeffects.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/effects
 clang $strict -DLOOKS -DBEHIND -Wno-unused-function -I$out platform/gpu/tests/look.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libdesign.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/look

@@ -3,13 +3,13 @@
 namespace showcase
 
 @derive(Copy, Eq, flodd.Keep)
-enum Route { Home, Controls, Fields, Words, Lists, Rows, Popups, Layout, Motion, Card(u64), Touch, Report, Assistant, Map, Cinema, Phone, Safe, Net, Notes, Look }
+enum Route { Home, Controls, Fields, Words, Lists, Rows, Popups, Layout, Motion, Card(u64), Touch, Report, Assistant, Map, Cinema, Phone, Safe, Far, Net, Notes, Look }
 
 @derive(Eq, flodd.Keep)
 enum Msg {
     Start, Went, Open(Route), Back, Web(str), Nothing, Looked
     Controls(ControlMsg), Fields(FieldMsg), Lists(ListMsg), Rows(RowMsg), Popups(PopupMsg), Layout(LayoutMsg), Motion(MotionMsg)
-    Touch(TouchMsg), Report(ReportMsg), Assistant(AssistantMsg), Map(MapMsg), Cinema(CinemaMsg), Phone(PhoneMsg), Safe(SafeMsg), Net(NetMsg)
+    Touch(TouchMsg), Report(ReportMsg), Assistant(AssistantMsg), Map(MapMsg), Cinema(CinemaMsg), Phone(PhoneMsg), Safe(SafeMsg), Far(FarMsg), Net(NetMsg)
     Notes(NoteMsg), Look(LookMsg)
 }
 
@@ -33,6 +33,7 @@ struct State {
     cinema: Cinema = Cinema { }
     phone: Phone = Phone { }
     safe: Safe = Safe { }
+    far: Far = Far { }
     net: Net = Net { }
     notes: Notes = Notes { }
 }
@@ -80,6 +81,7 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
         .Cinema(c) => s.cinema.on(c, mut w)
         .Phone(c) => on_phone(mut s, c, mut w)
         .Safe(c) => on_safe(mut s, c, mut w)
+        .Far(c) => on_far(mut s, c, mut w)
         .Net(c) => on_net(mut s, c, mut w)
         .Notes(c) => s.notes.on(move c, mut w)
         .Look(c) => s.look.on(c, mut w)
@@ -117,6 +119,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
                 .Cinema => cinema(s.cinema, th, mut ui)
                 .Phone => phone(s, th, mut ui)
                 .Safe => safe(s, th, mut ui)
+                .Far => far(s, th, mut ui)
                 .Net => net(s, th, mut ui)
                 .Notes => notes(s.notes, th, mut ui)
                 .Look => look(s.look, th, mut ui)
@@ -163,6 +166,7 @@ priv fn home(th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                 group("The phone and the network", [
                     Place { route: .Phone, name: "Phone", detail: "Share, camera, notes, place, codes, sound", icon: flodd.icons.NOTIFICATIONS }
                     Place { route: .Safe, name: "Secrets and signing in", detail: "Fingerprint, keystore, OAuth, microphone", icon: flodd.icons.LOCK }
+                    Place { route: .Far, name: "From afar and nearby", detail: "Push messages, purchases, Bluetooth, own code", icon: flodd.icons.SHARE }
                     Place { route: .Net, name: "Network", detail: "Requests, live data, web socket, upload", icon: flodd.icons.DOWNLOAD }
                     Place { route: .Notes, name: "Database", detail: "SQLite with 10,000 notes and a search", icon: flodd.icons.SEARCH }
                 ], th, mut ui)

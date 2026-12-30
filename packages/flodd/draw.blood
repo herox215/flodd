@@ -35,7 +35,7 @@ fn Ui.show_drawing<Msg>(mut ui: Ui<Msg>, w: f32, h: f32, d: Drawing) {
     let place = open(mut ui, .Stack, Style { w: .Px(w), h: .Px(h) })
     // Its places count from the left in every layout.
     let turned = ui.turned
-    ui.right_to_left(false)
+    ui.turn_to(false)
     let side = std.f32.max(w, h)
     let from: u64 = 0
     for p in d.parts {
@@ -51,7 +51,7 @@ fn Ui.show_drawing<Msg>(mut ui: Ui<Msg>, w: f32, h: f32, d: Drawing) {
             .Words { font, x, y } => ui.words_at(own, font, x, y)
         }
     }
-    ui.right_to_left(turned)
+    ui.turn_to(turned)
     close(mut ui, place)
 }
 
@@ -68,10 +68,10 @@ priv fn Ui.words_at<Msg>(mut ui: Ui<Msg>, text: str, font: TextStyle, x: f32, y:
 }
 
 /// Lays out what hangs at a point. It may reach out of the drawing on all sides.
-priv fn hang(mut t: Tree, fonts: Fonts, n: u32) {
+priv fn hang(mut t: Tree, fonts: Fonts, parts: Parts, n: u32) {
     let child = t.nodes[n.to_u64()].first
     if child == NIL { return }
-    let z = measure(mut t, fonts, child, Constraints { })
+    let z = measure(mut t, fonts, parts, child, Constraints { })
     let at = t.nodes[n.to_u64()].style.pad
     place(mut t, child, at.l - z.w * t.nodes[n.to_u64()].arg, at.t - z.h * (0.5 + t.nodes[n.to_u64()].up))
 }

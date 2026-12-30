@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the module of a released app for the web, as small as possible: web.sh APP OUT.wasm
 #   FLODD_SMALL=0    lets Blood link it alone, to find out whether an error comes from here
+#   FLODD_CALLS=..   the functions that the page calls, see build.sh in examples/tasks/web; without it all stay
 # With LLVM's tools beside wasm-ld it goes through packages/command/small/wasm.blood, which saves 5 % compressed. With wasm-opt, from the npm package binaryen,
 # it gets another 9 % smaller. Without them it only gets larger.
 set -eu
@@ -10,7 +11,7 @@ FLODD_WASM_LD=$(command -v "${BLOOD_WASM_LD:-wasm-ld}" || true)
 if [ -n "$FLODD_WASM_LD" ]; then
   # The folder that has llvm-link too. The name of the linker tells it what to do, so it stays.
   FLODD_WASM_LD=$(dirname "$(readlink -f "$FLODD_WASM_LD")")/wasm-ld
-  echo "$FLODD_WASM_LD ${FLODD_SMALL:-}" | sh platform/small/stand_in.sh wasm "$small/wasm-ld"
+  echo "$FLODD_WASM_LD ${FLODD_SMALL:-} ${FLODD_CALLS:-}" | sh platform/small/stand_in.sh wasm "$small/wasm-ld"
   export FLODD_WASM_LD BLOOD_WASM_LD="$small/wasm-ld"
 fi
 # A space with thousands of solids is a lot to compute, see "Size" in docs/guide.md.

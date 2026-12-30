@@ -3,12 +3,12 @@
 namespace flodd
 
 /// Lays out the whole tree for a window of this size.
-priv fn layout(mut t: Tree, fonts: Fonts, w: f32, h: f32) {
+priv fn layout(mut t: Tree, fonts: Fonts, parts: Parts, w: f32, h: f32) {
     if t.root == NIL { return }
-    let _ = measure(mut t, fonts, t.root, Constraints.tight(w, h))
+    let _ = measure(mut t, fonts, parts, t.root, Constraints.tight(w, h))
 }
 
-priv fn measure(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
+priv fn measure(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints) -> Size {
     let i = n.to_u64()
     if !t.nodes[i].dirty && t.nodes[i].constraints == c { return t.nodes[i].size }
     t.stats.laid_out += 1
@@ -23,22 +23,23 @@ priv fn measure(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
         min_h: std.f32.max(0.0, own.min_h - py), max_h: shrink(own.max_h, py)
     }
     let content = match t.nodes[i].kind {
-        .Row => flex(mut t, fonts, n, inner, true)
-        .Column => flex(mut t, fonts, n, inner, false)
-        .Stack | .Layer => stack(mut t, fonts, n, inner)
-        .Scroll => scroll(mut t, fonts, n, inner)
-        .Side => sideways(mut t, fonts, n, inner)
-        .Wrap => wrap_lines(mut t, fonts, n, inner)
-        .Ratio => keep_ratio(mut t, fonts, n, inner)
-        .Narrow => keep_narrow(mut t, fonts, n, inner)
-        .Spot => { hang(mut t, fonts, n); Size { } }
-        .List => list(mut t, fonts, n, inner)
-        .Text | .Field | .Area => paragraph(mut t, fonts, n, inner)
+        .Row => flex(mut t, fonts, parts, n, inner, true)
+        .Column => flex(mut t, fonts, parts, n, inner, false)
+        .Stack | .Layer => stack(mut t, fonts, parts, n, inner)
+        .Scroll => scroll(mut t, fonts, parts, n, inner)
+        .Side => sideways(mut t, fonts, parts, n, inner)
+        .Wrap => wrap_lines(mut t, fonts, parts, n, inner)
+        .Ratio => keep_ratio(mut t, fonts, parts, n, inner)
+        .Narrow => keep_narrow(mut t, fonts, parts, n, inner)
+        .Spot => { hang(mut t, fonts, parts, n); Size { } }
+        .List => list(mut t, fonts, parts, n, inner)
+        .Text | .Field | .Area => paragraph(mut t, fonts, parts, n, inner)
         .Icon => Size { w: t.nodes[i].font.size, h: t.nodes[i].font.size }
         .Image => image_size(t.sizes.get(t.nodes[i].media.key) ?? Size { }, inner)
     }
     let size = own.clamp(Size { w: content.w + px, h: content.h + py })
     t.nodes[i].size = size
+    if parts.justified && t.nodes[i].font.align is .Stretch { justify(mut t, i, fonts) }
     if t.nodes[i].back { turn_around(mut t, n) }
     t.nodes[i].constraints = c
     t.nodes[i].dirty = false
@@ -95,7 +96,7 @@ priv fn along(horizontal: bool, main_min: f32, main_max: f32, cross_min: f32, cr
     }
 }
 
-priv fn flex(mut t: Tree, fonts: Fonts, n: u32, c: Constraints, horizontal: bool) -> Size {
+priv fn flex(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints, horizontal: bool) -> Size {
     let i = n.to_u64()
     let s = t.nodes[i].style
     let side = t.nodes[i].kind is .Side
@@ -121,7 +122,7 @@ priv fn flex(mut t: Tree, fonts: Fonts, n: u32, c: Constraints, horizontal: bool
         } else {
             let whole = side && share > 0.0 && c.max_w < UNBOUNDED
             let left = if whole { c.max_w } else { shrink(avail, used) }
-            let z = measure(mut t, fonts, child, along(horizontal, if whole { left } else { 0.0 }, left, cross_min, cross_max))
+            let z = measure(mut t, fonts, parts, child, along(horizontal, if whole { left } else { 0.0 }, left, cross_min, cross_max))
             used += slot(if horizontal { z.w } else { z.h }, horizontal)
             across = std.f32.max(across, if horizontal { z.h } else { z.w })
         }
@@ -135,7 +136,7 @@ priv fn flex(mut t: Tree, fonts: Fonts, n: u32, c: Constraints, horizontal: bool
             let share = weight(t.nodes[k].style, horizontal)
             if share > 0.0 {
                 let part = if CELL_W == 0.0 { free * share / shares } else { share_out(mut free, mut shares, share, horizontal) }
-                let z = measure(mut t, fonts, child, along(horizontal, part, part, cross_min, cross_max))
+                let z = measure(mut t, fonts, parts, child, along(horizontal, part, part, cross_min, cross_max))
                 across = std.f32.max(across, if horizontal { z.h } else { z.w })
             }
             child = t.nodes[k].next
@@ -160,7 +161,7 @@ priv fn flex(mut t: Tree, fonts: Fonts, n: u32, c: Constraints, horizontal: bool
         let main = if horizontal { z.w } else { z.h }
         let short = wide - (if horizontal { z.h } else { z.w })
         // How large the largest child is, the others only learn now.
-        if stretches && short > 0.0 { let _ = measure(mut t, fonts, child, along(horizontal, main, main, wide, wide)) }
+        if stretches && short > 0.0 { let _ = measure(mut t, fonts, parts, child, along(horizontal, main, main, wide, wide)) }
         let side = align(s.cross, short)
         place(mut t, child, s.pad.l + (if horizontal { at } else { side }), s.pad.t + (if horizontal { side } else { at }))
         at += slot(main, horizontal) + space
@@ -179,7 +180,7 @@ priv fn place(mut t: Tree, n: u32, x: f32, y: f32) {
     t.nodes[n.to_u64()].y = spot(y, size.h, CELL_H)
 }
 
-priv fn stack(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
+priv fn stack(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints) -> Size {
     let i = n.to_u64()
     let s = t.nodes[i].style
     let loose = Constraints { max_w: c.max_w, max_h: c.max_h }
@@ -187,7 +188,7 @@ priv fn stack(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
     let child = t.nodes[i].first
     while child != NIL {
         if t.nodes[child.to_u64()].layer.hidden { child = t.nodes[child.to_u64()].next; continue }
-        let z = measure(mut t, fonts, child, loose)
+        let z = measure(mut t, fonts, parts, child, loose)
         most.w = std.f32.max(most.w, z.w)
         most.h = std.f32.max(most.h, z.h)
         child = t.nodes[child.to_u64()].next
@@ -203,17 +204,17 @@ priv fn stack(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
     size
 }
 
-priv fn scroll(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
-    let all = flex(mut t, fonts, n, Constraints { min_h: 0.0, max_h: UNBOUNDED, ..c }, false)
+priv fn scroll(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints) -> Size {
+    let all = flex(mut t, fonts, parts, n, Constraints { min_h: 0.0, max_h: UNBOUNDED, ..c }, false)
     t.nodes[n.to_u64()].content = all.h
     let size = c.clamp(all)
     clamp_scroll(mut t, n, size.h)
     size
 }
 
-priv fn sideways(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
+priv fn sideways(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints) -> Size {
     let old = view_length(t.nodes[n.to_u64()])
-    let size = flex(mut t, fonts, n, c, true)
+    let size = flex(mut t, fonts, parts, n, c, true)
     // A page stays in place when the window turns.
     t.nodes[n.to_u64()].size = Size { w: size.w + t.nodes[n.to_u64()].style.pad.l + t.nodes[n.to_u64()].style.pad.r, h: size.h }
     if t.nodes[n.to_u64()].snaps && old != size.w { t.nodes[n.to_u64()].scroll = rest_place(t.nodes[n.to_u64()]) }
@@ -221,7 +222,7 @@ priv fn sideways(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
     size
 }
 
-priv fn list(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
+priv fn list(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints) -> Size {
     let i = n.to_u64()
     let row_h = t.nodes[i].row_h
     let pad = t.nodes[i].style.pad
@@ -232,7 +233,7 @@ priv fn list(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
     let row = t.nodes[i].row_at
     let child = t.nodes[i].first
     while child != NIL {
-        let _ = measure(mut t, fonts, child, Constraints.tight(size.w, row_h))
+        let _ = measure(mut t, fonts, parts, child, Constraints.tight(size.w, row_h))
         place(mut t, child, pad.l, pad.t + row.to_f32() * row_h)
         row += 1
         child = t.nodes[child.to_u64()].next
@@ -272,7 +273,7 @@ priv fn clamp_scroll(mut t: Tree, n: u32, length: f32) {
 const CARET: f32 = 2.0
 
 /// Breaks text at spaces and `\n`, and inside a word only when it is longer than the line.
-priv fn paragraph(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
+priv fn paragraph(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints) -> Size {
     let i = n.to_u64()
     let style = t.nodes[i].font
     let face = fonts.pick(style)
@@ -281,7 +282,7 @@ priv fn paragraph(mut t: Tree, fonts: Fonts, n: u32, c: Constraints) -> Size {
     let limit = match kind { .Field => UNBOUNDED, .Area => shrink(c.max_w, CARET), _ => if style.wrap { c.max_w } else { UNBOUNDED } }
     let lines = std.mem.take(mut t.nodes[i].lines)
     lines.clear()
-    find_runs(mut t.nodes[i], fonts, mut t.wanted)
+    find_runs(mut t.nodes[i], fonts, parts.directions, mut t.wanted)
     let plain = t.nodes[i].runs.is_empty()
     let most = if kind is .Text { style.lines.to_u64() } else { 0 }
     let widest = if plain {

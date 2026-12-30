@@ -126,6 +126,17 @@ int main(int count, char **words) {
     else orders();
     for (int frames = (int)PICK(1, 1, 3); frames; frames--) { show(); now += 16; }
   }
+  // Two apps at once, of which one closes: it answers nothing any more, not even to a second close, and the other one goes on.
+  uint64_t closed[APPS];
+  for (int i = 0; i < APPS; i++) {
+    App *a = &apps[i];
+    closed[i] = a->app;
+    a->app = a->open(390, 844, 2, fonts, length);
+    a->close(closed[i]);
+    a->close(closed[i]);
+    same(!a->size(closed[i]) && !a->event(closed[i], 1, 1, 100, 100, 0, now) && a->app != closed[i], "a closed app");
+  }
+  for (int i = 0; i < 3; i++) { now += 16; show(); press(200, 400); read_screen(); orders(); }
   for (int i = 0; i < APPS; i++) apps[i].close(apps[i].app);
   printf("ok: %s and %s are the same in %d steps\n", files[0], files[1], STEPS);
 }

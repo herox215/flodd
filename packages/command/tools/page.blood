@@ -15,12 +15,13 @@ namespace command.tools
 priv const FROM: str = "examples/tasks/web"
 priv const SCRIPTS: [str; 10] = ["screen.js", "typing.js", "history.js", "jobs.js", "decoder.js", "words.js", "reader.js", "translation.js", "print.js", "host.js"]
 /// Without a word from build.sh in DEVICE, see parts.blood, a page can do everything.
-priv const EVERYTHING: str = "share file photo note reminder place exact scan now database pick clip buzz awake keys back online sound socket view secret prove enter record stream talk full fetch keep space surfaces shade figures crowds sky mirrors lamps bloom sprays effect looks behind matter"
+priv const EVERYTHING: str = "share file photo note reminder place exact scan now database pick clip buzz awake keys back online sound socket view secret prove enter record stream talk full call push bluetooth fetch keep space surfaces shade figures crowds sky mirrors lamps bloom sprays effect samples looks behind matter"
 /// The script for each of them.
-priv const FOR_DEVICE: [(str, str); 24] = [
-    ("fetch.js", "fetch"), ("keep.js", "keep secret"), ("share.js", "share file"), ("photo.js", "photo"), ("note.js", "note"), ("place.js", "place exact"), ("scan.js", "scan"),
+priv const FOR_DEVICE: [(str, str); 27] = [
+    ("fetch.js", "fetch"), ("keep.js", "keep secret"), ("share.js", "share file"), ("photo.js", "photo"), ("note.js", "note push"), ("place.js", "place exact"), ("scan.js", "scan"),
     ("now.js", "now"), ("database.js", "database"), ("gear.js", "pick clip buzz awake full keys back online"), ("sound.js", "sound"), ("socket.js", "socket"), ("views.js", "view"),
     ("secret.js", "secret"), ("prove.js", "prove"), ("enter.js", "enter"), ("record.js", "record"), ("stream.js", "stream"), ("talk.js", "talk"), ("space.js", "space"), ("effect.js", "effect"), ("look.js", "looks"), ("behind.js", "behind"), ("matter.js", "matter"),
+    ("call.js", "call push purchases bluetooth"), ("push.js", "push"), ("bluetooth.js", "bluetooth"),
 ]
 priv const SQLITE: str = "platform/database/web/sqlite.wasm"
 
@@ -122,12 +123,49 @@ priv fn template(app: str, name: str, extra: str, uses: Vec<str>) -> str needs {
         }
         for line in without_parts(script, uses).lines() { if !line.starts_with("import ") { lines.push(if line.starts_with("export ") { cut(line, 7, line.len()) } else { line.clone() }) } }
     }
+    if uses.contains("call") { lines.push(own_code(app)?) }
     lines.push(extra.clone())
     text = text.replace("/*HOST*/", std.text.join(lines, "\n"))
     for (mark, file) in [("VERT", "box.vert"), ("FRAG", "box.frag"), ("SOLID_VERT", "solid.vert"), ("SPACE_VERT", "space.vert"), ("SWARM_VERT", "swarm.vert"), ("CROWD_VERT", "crowd.vert"), ("SPACE_FRAG", "space.frag"), ("BLUR_VERT", "blur.vert"), ("BLUR_FRAG", "blur.frag"), ("SHOW_VERT", "show.vert"), ("SHOW_FRAG", "show.frag"), ("SPRAY_VERT", "spray.vert"), ("SPRAY_FRAG", "spray.frag"), ("EFFECT_VERT", "effect.vert"), ("EFFECT_FRAG", "effect.frag"), ("LOOK_VERT", "look.vert"), ("LOOK_FRAG", "look.frag"), ("BEHIND_VERT", "behind.vert"), ("BEHIND_FRAG", "behind.frag")] {
         text = text.replace("/*$mark*/", without_notes(without_parts(command.read_text("platform/gpu/$file")?, uses)))
     }
     text
+}
+
+/// What the app and its packages bring for `w.call`: each script in a folder web/ that exports something, as an entry of CODE under the name of its file.
+priv fn own_code(app: str) -> str needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let out = ""
+    let names: Vec<str> = []
+    let folders = ["examples/$app/web"].to_vec()
+    for e in std.sys.Fs.list("packages")? { folders.push("packages/${e.name}/web") }
+    for folder in folders {
+        if !std.sys.Fs.exists(folder)? { continue }
+        for path in listed(folder, ".js")? {
+            let text = command.read_text(path)?
+            let start = "\nexport default "
+            let .Some(at) = find("\n$text", start, 0) else { continue }
+            let name = stem_of(path)
+            if text.starts_with("import ") || text.contains("\nimport ") { fail refuse("$path has an `import`, but the page is one script. Put the code into the file, or load it when it is needed: `await import(\"https://..\")`.") }
+            if names.contains(name) { fail refuse("Two scripts for w.call have the same name: $name.js") }
+            names.push(name.clone())
+            // A function of its own keeps its names apart from those of the page.
+            out.push("CODE[${quoted(name)}] = (() => {\n${text[0..at]}return ${rest(text, at + start.len() - 1)}\n})()\n")
+        }
+    }
+    out
+}
+
+/// The functions of the core that the page of an app calls, for `flodd tool calls APP`: every other one need not be in its module.
+fn calls(app: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let found: Set<str> = Set.new()
+    for name in ["page.html", "site.html"] {
+        let text = template(app, name, "", device())?
+        let from: u64 = 0
+        while find(text, "fl_", from) is .Some(at) { from = word_end(text, at); let _ = found.insert(cut(text, at, from)) }
+    }
+    let names = found.items_view().to_vec()
+    names.sort()
+    names
 }
 
 /// The reader of codes, for browsers that have none.
@@ -142,7 +180,7 @@ priv fn scanner() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fail
     if std.sys.Fs.exists(file)? && std.sys.Fs.exists(key)? { if command.read_text(key)? == now { return file } }
     std.sys.Fs.remove_tree(key)?
     // The scanner has none of what the app has.
-    let _ = must(["env", "DEVICE=", "sh", "platform/small/web.sh", "scanner", file.clone()])?
+    let _ = must(["env", "DEVICE=", "FLODD_CALLS=", "sh", "platform/small/web.sh", "scanner", file.clone()])?
     command.put(key, std.bytes.of_str(now))?
     file
 }
@@ -226,12 +264,14 @@ fn site(app: str, module: str, to: str, pages_file: str) needs { std.sys.Env, st
     // The parts of the service worker sw.js. An app without any has none.
     let worker: Vec<str> = []
     if about_app is .Some(_) { worker.push("worker_offline.js") }
-    if uses.contains("note") { worker.push("worker_notify.js") }
+    let notes = uses.contains("note") || uses.contains("push")
+    if notes { worker.push("worker_notify.js") }
+    if uses.contains("push") { worker.push("worker_push.js") }
     let before: Vec<str> = []
     if !worker.is_empty() { before.push(SERVICE.clone()) }
     if ready { before.push(BEFORE.clone()) }
     text = text.replace("/*MANIFEST*/", if about_app is .Some(_) { "<link rel=\"manifest\" href=\"manifest.json\">\n" } else { "" })
-    text = text.replace("/*SERVICE*/", if uses.contains("note") { "service: SERVICE," } else { "" }).replace("/*BEFORE*/", std.text.join(before, "\n"))
+    text = text.replace("/*SERVICE*/", if notes { "service: SERVICE," } else { "" }).replace("/*BEFORE*/", std.text.join(before, "\n"))
     text = text.replace("/*AFTER*/", "${if ready { AFTER } else { "" }}${if worker.is_empty() { "" } else { SERVE }}").replace("/*PATHS*/", paths.replace("<", "\\u003c"))
     let files: Vec<str> = [put_file(folder, module, app)?]
     text = text.replace("/*WASM*/", files[0])

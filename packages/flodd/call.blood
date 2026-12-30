@@ -1,0 +1,47 @@
+/// Code of the app's own in the language of the platform, for what Flodd has no block for: Java in the folder `android/`, JavaScript in `web/`.
+/// `w.call("Battery.level", "", .Level)` runs `level` of the class `Battery`, with any library of Android or of the web behind it. The guide,
+/// "Code in Java and JavaScript", shows both sides.
+namespace flodd
+
+/// Calls `NAME.what` with a text, such as JSON from `std.json.encode`. `then` comes with the answer, whose text is in [[Work.reply]]. `.Err(.Refused)` when this platform
+/// has no such code, or the code failed. [[Work.cancel]] tells the code to stop.
+pub fn Work.call<Msg>(mut w: Work<Msg>, to: str, text: str, move then: Msg) -> u32 { w.call_bytes(to, std.bytes.of_str(text), move then) }
+
+/// The same with bytes, such as a picture.
+pub fn Work.call_bytes<Msg>(mut w: Work<Msg>, to: str, bytes: [u8], move then: Msg) -> u32 { w.ask(device_call(to, bytes), move then) }
+
+@inline(never)
+priv fn device_call(to: str, bytes: [u8]) -> Order { calling(to, bytes) }
+
+/// For the blocks of Flodd that are made in the same way, such as `push.blood`. Each has a `device_NAME` of its own, so that the hosts know which.
+fn calling(to: str, bytes: [u8]) -> Order { Order { job: .Call, name: to.clone(), body: bytes.to_vec() } }
+
+/// What came of a call that answers more than once, such as one that follows a sensor.
+@derive(Eq)
+pub enum Called {
+    /// `call.more(..)`: this, and later more.
+    More(Reply)
+    /// `call.answer(..)`: this was all.
+    Last(Reply)
+    Failed(Trouble)
+}
+
+/// What the message `then` of a [[Work.call]] brings that answers several times. It also asks for the next answer, so call it once each time that message comes:
+///
+/// ```blood
+/// .Follow => s.steps = w.call("Steps.follow", "", .Step)
+/// .Step => match move w.called(s.steps, .Step) {
+///     .More(r) => s.count = r.text()
+///     .Last(_) | .Failed(_) => s.steps = 0
+/// }
+/// ```
+pub fn Work.called<Msg>(mut w: Work<Msg>, call: u32, move then: Msg) -> Called {
+    match move w.reply() {
+        .Err(e) => .Failed(e)
+        .Ok(r) => {
+            if r.status != PIECE { return .Last(move r) }
+            w.waiting.push(Waiting { id: call, msg: move then, job: .Call })
+            .More(move r)
+        }
+    }
+}

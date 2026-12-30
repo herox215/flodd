@@ -12,6 +12,9 @@ pub struct MapView {
     y: f64 = 0.5
     /// 0 for the whole world, 3 for a continent, 10 for a town, 16 for a street. Each step is twice as close.
     close: f32 = 1.0
+    /// For [[Ui.map3d]]: the direction at the upper edge in degrees, 90 for the east, and how far the ground leans back, up to 60.
+    turn: f32 = 0.0
+    tilt: f32 = 0.0
 }
 
 /// Where the pictures of a map come from. Most servers want an account or have rules for apps with many users, and all want their
@@ -28,6 +31,9 @@ pub struct MapTiles {
     /// What a screen reader calls the two buttons.
     closer: str = "Closer"
     further: str = "Further away"
+    /// And the two more of [[Ui.map3d]].
+    turn: str = "Turn"
+    tilt: str = "Tilt"
 }
 
 /// How close the zoom inside a map always is, so that the fingers can go both ways from there.
@@ -154,19 +160,24 @@ priv fn Ui.map_spot<Msg>(mut ui: Ui<Msg>, m: MapView, latitude: f64, longitude: 
 priv fn world_of(m: MapView, side: f32) -> f64 { side.to_f64() * power(m.close).to_f64() }
 
 /// What comes into it hangs with its middle at `x`, and `y` is so far down in it as `down` says: 0.5 for the middle, 1 for the end.
-priv fn Ui.hang_at<Msg>(mut ui: Ui<Msg>, x: f32, y: f32, down: f32) -> Place {
+fn Ui.hang_at<Msg>(mut ui: Ui<Msg>, x: f32, y: f32, down: f32) -> Place {
     let place = with_arg(mut ui, .Spot, Style { w: .Fill, h: .Fill, pad: Insets { l: x, t: y } }, 0.5)
     ui.tree.nodes[place.node.to_u64()].up = down - 0.5
     place
 }
 
+/// The size of the ground. Which pictures it needs shows only when it has one, and again when the window has another one.
+fn Ui.sized<Msg>(mut ui: Ui<Msg>, n: u32) -> Size {
+    let i = n.to_u64()
+    let window = (ui.window.w * 4.0).to_u64() * 65536 + (ui.window.h * 4.0).to_u64()
+    if ui.tree.nodes[i].rows != window { ui.tree.nodes[i].rows = window; ui.tree.short_list = true }
+    ui.tree.nodes[i].size
+}
+
 priv fn Ui.map_ground<Msg>(mut ui: Ui<Msg>, m: MapView, tiles: MapTiles) -> MapShown {
     let place = open(mut ui, .Stack, Style { w: .Fill, h: .Fill })
     let i = place.node.to_u64()
-    let size = ui.tree.nodes[i].size
-    // Which pictures it needs shows only when it has a size, and again when the window has another one.
-    let window = (ui.window.w * 4.0).to_u64() * 65536 + (ui.window.h * 4.0).to_u64()
-    if ui.tree.nodes[i].rows != window { ui.tree.nodes[i].rows = window; ui.tree.short_list = true }
+    let size = ui.sized(place.node)
     let shown = MapShown { m, next: m, size, world: world_of(m, tiles.side) }
     ui.tree.nodes[i].arg = tiles.side
     if ui.nudged(place.node) is .Some(_) {
@@ -175,7 +186,7 @@ priv fn Ui.map_ground<Msg>(mut ui: Ui<Msg>, m: MapView, tiles: MapTiles) -> MapS
         shown.next = MapView {
             x: x - std.f64.floor(x)
             y: std.f64.min(std.f64.max(m.y + ((now.y - 0.5) * size.h * MIDDLE).to_f64() / shown.world, 0.0), 1.0)
-            close: std.f32.max(m.close + steps_of(now.a / MIDDLE), 0.0)
+            close: std.f32.max(m.close + steps_of(now.a / MIDDLE), 0.0), ..m
         }
     }
     needs_zoom(mut ui.tree, place.node, Zoom { scale: MIDDLE }, WIDEST)
@@ -238,12 +249,12 @@ priv fn tile_url(url: str, level: u32, x: u64, y: u64) -> str {
 
 priv const FURTHER: Icon = Icon { path: "M19 13H5v-2h14v2z" }
 
-priv fn Ui.map_button<Msg>(mut ui: Ui<Msg>, closer: bool, tiles: MapTiles, th: Theme, move msg: Msg) {
+fn Ui.map_button<Msg>(mut ui: Ui<Msg>, closer: bool, tiles: MapTiles, th: Theme, move msg: Msg) {
     ui.label(if closer { tiles.closer } else { tiles.further })
     ui.icon_button(if closer { flodd.icons.ADD } else { FURTHER }, th.text, move msg, th.touch)
 }
 
-priv fn Ui.map_credit<Msg>(mut ui: Ui<Msg>, credit: str, th: Theme) {
+fn Ui.map_credit<Msg>(mut ui: Ui<Msg>, credit: str, th: Theme) {
     if credit.is_empty() { return }
     let corner = open(mut ui, .Stack, Style { w: .Fill, h: .Fill, cross: .End })
     ui.text_box(credit, TextStyle { size: th.text_size * 0.7, color: th.text }, Style { bg: th.surface.dim(0.8), pad: Insets.xy(6.0, 2.0) })

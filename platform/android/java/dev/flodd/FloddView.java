@@ -149,7 +149,7 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
         jobs.run();
         sendInsets();
         tellAround(getResources().getConfiguration());
-        reader = new Reader(this, host, scale, () -> { ask(); mirror(); }, this::mark);
+        reader = new Reader(this, host, scale, () -> { ask(); mirror(); }, this::mark, text);
         if (opened != null) opened.run();
         return true;
     }

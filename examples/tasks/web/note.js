@@ -10,7 +10,7 @@ const open = address => {
   history.pushState(null, "", DEVICE.places.link(address))
   dispatchEvent(new PopStateEvent("popstate"))
 }
-navigator.serviceWorker?.addEventListener("message", ev => open(ev.data))
+navigator.serviceWorker?.addEventListener("message", ev => { if (typeof ev.data === "string") open(ev.data) })
 
 async function show(tag, title, body, address) {
   const worker = await DEVICE.service && await navigator.serviceWorker.ready
@@ -33,10 +33,15 @@ DEVICE[17] = async ({ name, head }, done) => {
   clearTimeout(planned.get(tag))
   planned.delete(tag)
   if (!title) return withdraw(tag)
+  // It can be taken back while the browser asks the person.
+  const mark = {}
+  planned.set(tag, mark)
   const post = () => show(tag, title, text.join("\n"), name)
   try {
     if (!window.Notification) return done(RESULT.refused)
     if (await Notification.requestPermission() !== "granted") return done(RESULT.dismissed)
+    if (planned.get(tag) !== mark) return done(RESULT.done)
+    planned.delete(tag)
     if (when) {
       const [n, month, ...rest] = when.split(" ")
       const at = month ? +new Date(n, month - 1, ...rest) : from + +n

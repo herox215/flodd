@@ -1,0 +1,154 @@
+/// What a released app needs of Blood's handles, for link.blood and wasm.blood. `std.hot` keeps the app behind a number that the host
+/// passes with each call. It is made for programs that load new code while they run and for many threads: a table with generations, owners
+/// and the BLAKE3 hash of the type, worked out anew at each call. A released app has one thread and code that stays, so a list of the open
+/// boxes does here: 4 KB less in every app, and less work for each call.
+///
+/// A box keeps its safety. Its number is never used again, so one that was closed answers nothing, nor does one that is taken out at the
+/// moment or holds something of another size. Blood compares the hash of the type there.
+namespace command.small
+
+/// The hashes of the functions below together, in Blood 0.0.27. `flodd tool known FILE.ll` prints it too.
+priv const KNOWN_BOXES: str = "96ba5f22fd68dfed"
+
+/// The first words of a box: the box opened before it, its number, and its size together with its state, 1 when it is there and 2 when it is taken out.
+priv const RESERVE: str = """
+  %n = load i64, ptr @small.last, align 8
+  %id = add i64 %n, 1
+  store i64 %id, ptr @small.last, align 8
+  %a = insertvalue { i64, i64 } poison, i64 %id, 0
+  %b = insertvalue { i64, i64 } %a, i64 %id, 1
+  ret { i64, i64 } %b
+"""
+priv const PUBLISH: str = """
+  %p = inttoptr i64 %arg_2 to ptr
+  %next = load ptr, ptr @small.boxes, align 8
+  store ptr %next, ptr %p, align 8
+  %id = getelementptr i8, ptr %p, i32 8
+  store i64 %arg_1, ptr %id, align 8
+  %size = shl i64 %arg_3, 2
+  %all = or i64 %size, 1
+  %state = getelementptr i8, ptr %p, i32 16
+  store i64 %all, ptr %state, align 8
+  store ptr %p, ptr @small.boxes, align 8
+  ret i64 %arg_1
+"""
+priv const CLAIM: str = """
+  %r = tail call fastcc i64 @small.claim(i64 %arg_0, i64 %arg_3, i64 %arg_1)
+  ret i64 %r
+"""
+priv const LEASE: str = """
+  %r = tail call fastcc i64 @small.claim(i64 %arg_0, i64 %arg_2, i64 1)
+  %a = insertvalue { i64, i64, i64 } poison, i64 %r, 0
+  %b = insertvalue { i64, i64, i64 } %a, i64 %r, 1
+  %c = insertvalue { i64, i64, i64 } %b, i64 -1, 2
+  ret { i64, i64, i64 } %c
+"""
+priv const UNCLAIM: str = """
+  %p = inttoptr i64 %arg_0 to ptr
+  %state = getelementptr i8, ptr %p, i32 16
+  %old = load i64, ptr %state, align 8
+  %new = xor i64 %old, 3
+  store i64 %new, ptr %state, align 8
+  ret i8 0
+"""
+/// Takes the box out of the list and frees it.
+priv const FREE: str = """
+entry:
+  %p = inttoptr i64 %arg_1 to ptr
+  br label %look
+look:
+  %at = phi ptr [ @small.boxes, %entry ], [ %one, %look ]
+  %one = load ptr, ptr %at, align 8
+  %is = icmp eq ptr %one, %p
+  br i1 %is, label %out, label %look
+out:
+  %next = load ptr, ptr %p, align 8
+  store ptr %next, ptr %at, align 8
+  %r = tail call fastcc i8 @FREE(i64 %arg_1, i64 %arg_2)
+  ret i8 0
+"""
+/// Finds the box with this number, size and state, and turns its state around: who takes it out has it alone until it is back.
+priv const BOXES: str = """
+
+@small.boxes = internal unnamed_addr global ptr null, align 8
+@small.last = internal unnamed_addr global i64 0, align 8
+
+define internal fastcc i64 @small.claim(i64 %id, i64 %size, i64 %from) noinline minsize optsize nounwind {
+entry:
+  br label %look
+look:
+  %at = phi ptr [ @small.boxes, %entry ], [ %one, %other ]
+  %one = load ptr, ptr %at, align 8
+  %end = icmp eq ptr %one, null
+  br i1 %end, label %none, label %there
+there:
+  %idp = getelementptr i8, ptr %one, i32 8
+  %has = load i64, ptr %idp, align 8
+  %is = icmp eq i64 %has, %id
+  br i1 %is, label %found, label %other
+other:
+  br label %look
+found:
+  %state = getelementptr i8, ptr %one, i32 16
+  %old = load i64, ptr %state, align 8
+  %four = shl i64 %size, 2
+  %want = or i64 %four, %from
+  %good = icmp eq i64 %old, %want
+  br i1 %good, label %take, label %none
+take:
+  %new = xor i64 %old, 3
+  store i64 %new, ptr %state, align 8
+  %r = ptrtoint ptr %one to i64
+  ret i64 %r
+none:
+  ret i64 0
+}
+"""
+
+/// The new body of a function by its name in `std`. `claim` and `unclaim` have turned the state already where two of them say nothing more.
+priv fn box_body(short: str) -> str {
+    match short {
+        "rt.hot_slot_reserve" => RESERVE
+        "rt.hot_slot_publish" => PUBLISH
+        "rt.hot_slot_claim" => CLAIM
+        "rt.hot_slot_lease_idle_scoped" => LEASE
+        "rt.hot_slot_unclaim_leased" => UNCLAIM
+        "rt.hot_slot_mark_taken" | "rt.hot_slot_finish_put" | "rt.hot_slot_unclaim_and_unlink" => "  ret i8 0\n"
+        "rt.hot_slot_leased_ok" => "  ret i1 true\n"
+        "hot.hot_lease_unwind_depth" => "  ret i64 0\n"
+        "hot.box_free_empty" => FREE
+        _ => ""
+    }
+}
+
+/// `free` is the function that frees a block, as `cell_free` finds it.
+fn new_box(name: str, free: str) -> Option<str> {
+    let short = in_std(name)
+    // Nobody asks for the hash of the type any more. The size does in its place: the compiler may have put the hash elsewhere already.
+    if short.starts_with("hot.hot_box_tag_") { return .Some("  ret { i64, i64 } zeroinitializer\n") }
+    let body = box_body(short)
+    if body.is_empty() { .None } else { .Some(block(body).replace("@FREE", free)) }
+}
+
+/// The part of the runtime with this name, with its @ and quotes.
+fn cell_free(text: str) -> str {
+    let at = text.find("@\"blood$$std.rt.cell_free_aligned$") ?? return ""
+    text[at..name_end(text, at + 1)].clone()
+}
+
+fn boxes_of(text: str) -> str {
+    let names: Vec<str> = []
+    for line in std.text.split_views(text, "\n") { if line.starts_with("define") { if define_of(line.clone().to_owned()) is .Some(d) { if !box_body(in_std(d.name)).is_empty() { names.push(d.name) } } } }
+    names.sort()
+    hash_of(names)
+}
+
+/// Whether an app still uses the old table, as one does that calls more of `std.hot` than Flodd.
+fn is_old_table(name: str) -> bool { in_std(name).starts_with("rt.hot_") && box_body(in_std(name)).is_empty() }
+
+/// The function that frees a block, if the handles of this app can be replaced.
+fn boxes_for(text: str) -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if boxes_of(text) == KNOWN_BOXES { return cell_free(text) }
+    std.sys.Stdio.eprintln("platform/small: this Blood has other handles than $KNOWN_BOXES in boxes.blood, so the app keeps them and is larger.")
+    ""
+}

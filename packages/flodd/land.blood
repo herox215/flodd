@@ -1,0 +1,291 @@
+/// A map that turns and tilts, with things in three dimensions on it. It shows the same pictures as [[Ui.map]], laid on the ground of a [[Ui.space]].
+///
+/// One unit of that space is a pixel in the middle of the view, so without a tilt it looks like the flat map. Near the viewer lie finer pictures than
+/// far away. Only an app with [[Ui.map3d]] holds this.
+namespace flodd
+
+/// Side of a picture as long as `close` is a whole number.
+priv const TILE: f64 = 256.0
+priv const STEEPEST: f32 = 60.0
+priv const LAND_LENS: f32 = 45.0
+/// More pictures than this at once are not worth it.
+priv const MOST_TILES: u64 = 160
+/// So many meshes may gather before the unused ones go.
+priv const MOST_COVERS: u64 = 400
+
+/// How the ground lies before the viewer.
+@derive(Copy)
+struct Land {
+    priv m: MapView
+    priv size: Size
+    /// Side of the whole world.
+    priv world: f64
+    /// The sine and the cosine of the turn, then of the tilt.
+    priv sin: f32
+    priv cos: f32
+    priv lies: f32
+    priv stands: f32
+    /// From the viewer to the middle.
+    priv far: f32
+}
+
+fn Land.new(m: MapView, size: Size) -> Land {
+    let tilt = clampf(m.tilt, 0.0, STEEPEST)
+    Land {
+        m, size, world: TILE * power(m.close).to_f64()
+        sin: sine(m.turn), cos: sine(m.turn + 90.0), lies: sine(tilt), stands: sine(tilt + 90.0)
+        far: size.h * 0.5 * Camera { lens: LAND_LENS }.focus()
+    }
+}
+
+priv fn Land.camera(l: Land) -> Camera { Camera { at: V3 { y: l.far * l.stands, z: l.far * l.lies }, lens: LAND_LENS, sky: 0.45 } }
+
+/// From the middle to a place, to the right and towards the viewer.
+priv fn Land.way(l: Land, x: f64, y: f64) -> (f32, f32) {
+    let (east, south) = (((x - l.m.x) * l.world).to_f32(), ((y - l.m.y) * l.world).to_f32())
+    (east * l.cos + south * l.sin, south * l.cos - east * l.sin)
+}
+
+/// Where a place of the world is seen in the box, unless it lies behind the viewer.
+fn Land.see(l: Land, x: f64, y: f64) -> Option<(f32, f32)> {
+    // The world goes on where it ends.
+    let (right, near) = l.way(x - std.f64.floor(x - l.m.x + 0.5), y)
+    let depth = l.far - near * l.lies
+    if depth < l.far * 0.05 { return .None }
+    let k = l.far / depth
+    .Some((l.size.w * 0.5 + right * k, l.size.h * 0.5 + near * l.stands * k))
+}
+
+/// From the middle to the ground under a point of the box, as shares of the world.
+fn Land.under(l: Land, x: f32, y: f32) -> (f64, f64) {
+    let (right, down) = (x - l.size.w * 0.5, y - l.size.h * 0.5)
+    let near = down * l.far / (l.far * l.stands + down * l.lies)
+    let across = right * (l.far - near * l.lies) / l.far
+    ((across * l.cos - near * l.sin).to_f64() / l.world, (across * l.sin + near * l.cos).to_f64() / l.world)
+}
+
+/// What the map shows once fingers brought the ground under `from` to `to`, closer by the factor `by`, and turned it by `turn` and tilted it by `tilt` degrees.
+fn Land.moved(l: Land, from: (f32, f32), to: (f32, f32), by: f32, turn: f32, tilt: f32, most: f32) -> MapView {
+    let next = MapView { close: clampf(l.m.close + steps_of(clampf(by, 0.25, 4.0)), 0.0, most), turn: l.m.turn + turn, tilt: clampf(l.m.tilt + tilt, 0.0, STEEPEST), ..l.m }
+    next.turn -= std.f32.floor(next.turn / 360.0) * 360.0
+    let a = l.under(from.0, from.1)
+    let b = Land.new(next, l.size).under(to.0, to.1)
+    let x = l.m.x + a.0 - b.0
+    next.x = x - std.f64.floor(x)
+    next.y = std.f64.min(std.f64.max(l.m.y + a.1 - b.1, 0.0), 1.0)
+    next
+}
+
+/// A picture on the ground. The columns go on beyond the edges of the world.
+@derive(Copy)
+struct LandTile { level: u32, column: i64, row: i64 }
+
+/// Adds the pictures of this part of the world that are in sight, fine ones where it is near. That of the level `base` is there as well, below them.
+priv fn Land.split(l: Land, t: LandTile, base: u32, tiles: MapTiles, mut out: Vec<LandTile>) {
+    let count = (1i64 << t.level.to_i64()).to_f64()
+    if t.row < 0 || t.row.to_f64() >= count || out.len() >= MOST_TILES { return }
+    let side = (l.world / count).to_f32()
+    let (right, near) = l.way((t.column.to_f64() + 0.5) / count, (t.row.to_f64() + 0.5) / count)
+    let depth = l.far - near * l.lies
+    // A ball around it, against the edges of the view.
+    let r = side * 0.75
+    let k = std.f32.max(depth + r, 0.0) * 0.5 / l.far
+    if right.abs() - r > k * l.size.w || (near * l.stands).abs() - r > k * l.size.h { return }
+    let fine = t.level >= tiles.most || side * l.far <= std.f32.max(depth, side * 0.5) * tiles.side * 1.42
+    if fine || t.level == base { out.push(t) }
+    if fine { return }
+    for i in 0..4i64 { l.split(LandTile { level: t.level + 1, column: t.column * 2 + (i & 1), row: t.row * 2 + (i >> 1) }, base, tiles, mut out) }
+}
+
+fn Land.tiles(l: Land, tiles: MapTiles) -> Vec<LandTile> {
+    let out: Vec<LandTile> = []
+    let level = std.num.min(std.f32.round(std.f32.max(l.m.close - 3.0, 0.0)).to_u32(), tiles.most)
+    let count = (1i64 << level.to_i64()).to_f64()
+    let (column, row) = (std.f64.floor(l.m.x * count).to_i64(), std.f64.floor(l.m.y * count).to_i64())
+    // From the middle on, so that the nearest are loaded first.
+    for ring in 0..4i64 {
+        for y in 0 - ring..ring + 1 { for x in 0 - ring..ring + 1 {
+            if std.num.max(x.abs(), y.abs()) == ring { l.split(LandTile { level, column: column + x, row: row + y }, level, tiles, mut out) }
+        } }
+    }
+    out
+}
+
+fn LandTile.url(t: LandTile, tiles: MapTiles) -> str {
+    let count = 1i64 << t.level.to_i64()
+    let column = t.column - std.f64.floor(t.column.to_f64() / count.to_f64()).to_i64() * count
+    tile_url(tiles.url, t.level, column.to_u64(), t.row.to_u64())
+}
+
+/// A map that also turns and tilts: `MapView.turn` and `MapView.tilt` say how, and two fingers change them. One finger moves it, and the corner has
+/// buttons for people who cannot use two. `solids` puts things on the ground with [[Space.on_map]], and `body` puts flat ones over it with [[Ui.pin3d]]:
+///
+/// `ui.map3d(s.map, tiles, th, style, { m => .Moved(m) }, { mut g => g.on_map(s.map, 48.137, 11.575) { mut g => g.block(flodd.Solid { at: flodd.V3.of(0.0, 20.0, 0.0),`
+/// `size: flodd.V3.of(30.0, 40.0, 30.0) }) } }) { mut ui => ui.pin3d(s.map, 48.137, 11.575) { mut ui => .. } }`
+///
+/// `flodd tool costs map map3d` says how much more it takes than [[Ui.map]].
+@inline
+pub fn Ui.map3d<Msg>(
+    mut ui: Ui<Msg>, m: MapView, tiles: MapTiles, th: Theme, style: Style, send: (MapView) -> Msg, solids: (mut Space<Msg>) -> (), body: (mut Ui<Msg>) -> ()
+) {
+    let place = open(mut ui, .Layer, style)
+    let (l, next) = ui.land_fingers(m, tiles)
+    let shown = ui.land_pictures(l, tiles)
+    ui.space(l.camera(), Style { w: .Fill, h: .Fill }) { mut g =>
+        g.group(Solid { turn: V3 { y: l.m.turn } }) { mut g =>
+            g.lay(l, tiles, shown)
+            solids(mut g)
+        }
+    }
+    body(mut ui)
+    let corner = open(mut ui, .Stack, Style { w: .Fill, h: .Fill, main: .End, cross: .End, pad: Insets.all(10.0) })
+    let pair = open(mut ui, .Column, Style { bg: th.surface, radius: th.round(th.touch), border: th.border, border_color: th.line })
+    for k in 0..5u64 {
+        let to = if k == 4 { next } else { m }
+        if k < 2 { to = m.step(if k == 0 { 1.0 } else { -1.0 }); to.close = std.f32.min(to.close, tiles.most.to_f32()) }
+        // To the next eighth of a circle, and so back to the north in the end.
+        if k == 2 { to.turn = (std.f32.floor(m.turn / 45.0 + 0.01) + 1.0) * 45.0; if to.turn >= 360.0 { to.turn = 0.0 } }
+        if k == 3 { to.tilt = if m.tilt > 1.0 { 0.0 } else { 50.0 } }
+        let msg = send(to)
+        if k < 4 { ui.land_button(k, tiles, th, msg) } else if next != m { ui.out.push(msg) }
+    }
+    close(mut ui, pair)
+    close(mut ui, corner)
+    ui.map_credit(tiles.credit, th)
+    close(mut ui, place)
+}
+
+priv const TURN: Icon = Icon { path: "M15.55 5.55L11 1v3.07C7.06 4.56 4 7.92 4 12s3.05 7.44 7 7.93v-2.02c-2.84-.48-5-2.94-5-5.91s2.16-5.43 5-5.91V10l4.55-4.45zM13 17.9v2.02c1.39-.17 2.74-.71 3.9-1.61l-1.44-1.44c-.75.54-1.59.89-2.46 1.03z" }
+priv const TILT: Icon = Icon { path: "M14 6l-3.75 5 2.85 3.8-1.6 1.2C9.81 13.75 7 10 7 10l-6 8h22L14 6z" }
+
+priv fn Ui.land_button<Msg>(mut ui: Ui<Msg>, k: u64, tiles: MapTiles, th: Theme, move msg: Msg) {
+    if k < 2 { ui.map_button(k == 0, tiles, th, move msg); return }
+    ui.label(if k == 2 { tiles.turn } else { tiles.tilt })
+    ui.icon_button(if k == 2 { TURN } else { TILT }, th.text, move msg, th.touch)
+}
+
+/// The box that hears the fingers, and what they made of the map since the last build.
+priv fn Ui.land_fingers<Msg>(mut ui: Ui<Msg>, m: MapView, tiles: MapTiles) -> (Land, MapView) {
+    let place = open(mut ui, .Stack, Style { w: .Fill, h: .Fill })
+    let size = ui.sized(place.node)
+    let next = if ui.nudged(place.node) is .Some(_) { ui.tree.warps[ui.tree.warp_of(place.node)].land ?? m } else { m }
+    needs_land(mut ui.tree, place.node, m, tiles.most.to_f32())
+    close(mut ui, place)
+    (Land.new(m, size), next)
+}
+
+@inline(never)
+priv fn needs_land(mut t: Tree, n: u32, m: MapView, most: f32) {
+    // Twice as close as all, so that one finger moves it as well.
+    needs_zoom(mut t, n, Zoom { scale: MIDDLE, x: most }, WIDEST)
+    let k = t.warp_of(n)
+    t.warps[k].wheel = true
+    t.warps[k].land = .Some(m)
+}
+
+fn App.is_land<S, Msg>(app: App<S, Msg>, id: u64) -> bool {
+    let k = app.ui.tree.warp(id)
+    k < app.ui.tree.warps.len() && app.ui.tree.warps[k].land is .Some(_)
+}
+
+/// Moves the map with this id.
+fn App.move_land<S, Msg>(mut app: App<S, Msg>, id: u64, from: (f32, f32), to: (f32, f32), by: f32, turn: f32, tilt: f32) {
+    let k = app.ui.tree.warp(id)
+    let n = app.ui.tree.find(id)
+    if n == NIL || k == app.ui.tree.warps.len() { return }
+    let (left, top) = app.ui.tree.origin(n)
+    let (x, y) = app.ui.tree.local(n, from.0, from.1, Parts { })
+    let (to_x, to_y) = app.ui.tree.local(n, to.0, to.1, Parts { })
+    let .Some(m) = app.ui.tree.warps[k].land else { return }
+    let l = Land.new(m, app.ui.tree.nodes[n.to_u64()].size)
+    app.ui.tree.warps[k].land = .Some(l.moved((x - left, y - top), (to_x - left, to_y - top), by, turn, tilt, app.ui.tree.warps[k].m.x))
+    app.ui.nudge = .Some(Nudge { id })
+    app.stale = true
+}
+
+/// Loads what is in sight. Nobody sees the images themselves, which are next to nothing in size; the ground shows their files. Answers which are there.
+priv fn Ui.land_pictures<Msg>(mut ui: Ui<Msg>, l: Land, tiles: MapTiles) -> Vec<LandTile> {
+    let place = open(mut ui, .Stack, Style { w: .Px(1.0), h: .Px(1.0) })
+    let shown: Vec<LandTile> = []
+    if l.size.h > 0.0 {
+        for t in l.tiles(tiles) {
+            let url = t.url(tiles)
+            ui.key((t.column + (1i64 << 22)).to_u64() * 0x20000000 + t.row.to_u64() * 32 + t.level.to_u64())
+            ui.meaning(Meaning { role: .Hidden })
+            ui.web_image(url, Style { w: .Px(0.01), h: .Px(0.01) })
+            if ui.web_state(url) is .Here { shown.push(t) }
+        }
+    }
+    close(mut ui, place)
+    shown
+}
+
+/// The pictures on the ground, those of far away a little below the others.
+priv fn Space.lay<Msg>(mut g: Space<Msg>, l: Land, tiles: MapTiles, shown: [LandTile]) {
+    if g.meshes.len() > MOST_COVERS { g.meshes.truncate(GREAT_BALL.to_u64() + 1) }
+    let least = 99u32
+    for t in shown { least = std.num.min(least, t.level) }
+    for t in shown {
+        let count = (1i64 << t.level.to_i64()).to_f64()
+        let side = (l.world / count).to_f32()
+        let (x, z) = ((t.column.to_f64() + 0.5) / count - l.m.x, (t.row.to_f64() + 0.5) / count - l.m.y)
+        g.add(ground_mesh(mut g.meshes, key_of(t.url(tiles))), Solid {
+            at: V3 { x: (x * l.world).to_f32(), y: if t.level == least { -1.0 } else { 0.0 }, z: (z * l.world).to_f32() }
+            size: V3 { x: side, y: 1.0, z: side }, gloss: 0.0, glow: 1.0
+        })
+    }
+}
+
+/// A flat square with this picture on it.
+priv fn ground_mesh(mut meshes: Vec<Mesh>, key: u64) -> u32 {
+    for i in 0..meshes.len() { if meshes[i].picture == key { return i.to_u32() } }
+    // Grey until it is here.
+    let m = Mesh { id: key ^ 0x6c616e64, tint: 0xdfe3e5 }
+    needs_surfaces(mut m, key)
+    for i in 0..4u32 {
+        let (x, z) = ((i & 1).to_f32(), (i >> 1).to_f32())
+        m.corners.push(Corner { p: V3 { x: x - 0.5, z: z - 0.5 }, n: V3 { y: 1.0 } })
+        // Half a pixel inside, or the opposite edge of the picture would show at the seams.
+        m.spots.push(Spot2 { x: 0.002 + x * 0.996, y: 0.002 + z * 0.996 })
+    }
+    for i in [0u32, 2, 1, 1, 2, 3] { m.faces.push(i) }
+    meshes.push(move m)
+    (meshes.len() - 1).to_u32()
+}
+
+/// Puts solids on the ground of a [[Ui.map3d]] that shows `m`, around a place in degrees. One unit is a metre there, `x` leads to the east, `y` up and `z`
+/// to the south.
+@inline
+pub fn Space.on_map<Msg>(mut g: Space<Msg>, m: MapView, latitude: f64, longitude: f64, body: (mut Space<Msg>) -> ()) {
+    let spot = ground_at(m, latitude, longitude)
+    g.group(spot) { mut g => body(mut g) }
+}
+
+priv fn ground_at(m: MapView, latitude: f64, longitude: f64) -> Solid {
+    let world = TILE * power(m.close).to_f64()
+    let x = longitude / 360.0 + 0.5 - m.x
+    x -= std.f64.floor(x + 0.5)
+    // The way around the earth in metres, which gets shorter towards the poles.
+    let metre = (world / 40075017.0).to_f32() / std.f32.max(sine(90.0 - latitude.to_f32().abs()), 0.05)
+    Solid { at: V3 { x: (x * world).to_f32(), z: ((south(latitude) - m.y) * world).to_f32() }, size: V3.all(metre) }
+}
+
+/// Puts something flat over a [[Ui.map3d]] that shows `m`, with its lower end at a place in degrees. It always faces the viewer and keeps its size.
+@inline
+pub fn Ui.pin3d<Msg>(mut ui: Ui<Msg>, m: MapView, latitude: f64, longitude: f64, body: (mut Ui<Msg>) -> ()) {
+    let .Some(place) = ui.land_spot(m, latitude, longitude) else { return }
+    body(mut ui)
+    close(mut ui, place)
+}
+
+priv fn Ui.land_spot<Msg>(mut ui: Ui<Msg>, m: MapView, latitude: f64, longitude: f64) -> Option<Place> {
+    // What hears the fingers is the first thing in the map.
+    let ground = if ui.parent == NIL { NIL } else { ui.tree.nodes[ui.parent.to_u64()].first }
+    if ground == NIL { return .None }
+    let size = ui.tree.nodes[ground.to_u64()].size
+    if size.h <= 0.0 { return .None }
+    let .Some((x, y)) = Land.new(m, size).see(longitude / 360.0 + 0.5, south(latitude)) else { return .None }
+    if (x - size.w * 0.5).abs() > size.w * 0.5 + 200.0 || (y - size.h * 0.5).abs() > size.h * 0.5 + 200.0 { return .None }
+    if ui.next_key is .None { ui.key(latitude.to_bits() ^ (longitude.to_bits() >> 1)) }
+    .Some(ui.hang_at(x, y, 1.0))
+}

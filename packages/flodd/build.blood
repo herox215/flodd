@@ -96,7 +96,16 @@ pub fn Ui.window<Msg>(ui: Ui<Msg>) -> Size { ui.window }
 /// right, `Insets.l` is the right side, screens come from the left, and arrows point the other way. Call it
 /// first in `view`, before reading `ui.insets`. Around a part that keeps its order in every language, such
 /// as a keypad, switch it off and on again. A screen that turns while it is open starts at its top. Pictures, `Ui.draw` and `Ui.turn` stay as they are.
+///
+/// An app that is never turned but shows texts of both directions calls it with `false`: that brings the rules for brackets and invisible marks.
 pub fn Ui.right_to_left<Msg>(mut ui: Ui<Msg>, on: bool) {
+    needs_directions(mut ui, on)
+}
+
+@inline(never)
+priv fn needs_directions<Msg>(mut ui: Ui<Msg>, on: bool) { ui.turn_to(on) }
+
+fn Ui.turn_to<Msg>(mut ui: Ui<Msg>, on: bool) {
     if ui.turned == on { return }
     ui.turned = on
     ui.insets = ui.insets.turned()

@@ -5,7 +5,7 @@ namespace tour
 @derive(Copy, Eq, flodd.Keep) enum Msg {
     Start, Page(u64), Paint(u64), Write, Older
     Card(u64), Lift(flodd.Drag), Drop(u64, u64), Draw(flodd.Finger), Clear
-    Moved(flodd.MapView), Town(u64), Went
+    Moved(flodd.MapView), Town(u64), Went, Keep, Kept
 }
 
 @derive(flodd.Keep) struct State {
@@ -22,6 +22,8 @@ namespace tour
     starts: Vec<u64> = []
     map: flodd.MapView = flodd.MapView.at(48.137, 11.575, 13.0)
     tiles: str = ""
+    /// What became of the map that should stay on the device.
+    kept: str = ""
 }
 
 priv const PAINTS: [u32; 5] = [0x0b6e4f, 0x2f5bd0, 0xc31432, 0x8a4fc7, 0xd98400]
@@ -33,7 +35,12 @@ priv const WORDS: [str; 4] = [
     "Fine!"
     "Good. I am at the entrance on the left, next to the bicycles. The others are inside and keep two seats free for us."
 ]
+/// Towers near the first one: where, how wide and how high in metres.
+priv const TOWERS: [(f64, f64, f32, f32); 4] = [(48.13863, 11.57330, 14.0, 98.0), (48.13843, 11.57335, 14.0, 98.0), (48.13765, 11.57605, 12.0, 85.0), (48.13635, 11.57560, 13.0, 91.0)]
 priv const TOWNS: [(str, f64, f64); 3] = [("Marienplatz", 48.1374, 11.5755), ("Museum", 48.1299, 11.5835), ("Park", 48.1527, 11.5920)]
+
+/// The public server of OpenStreetMap forbids to keep its maps in advance, so an app names one that allows it. The address of the page can, too.
+priv fn State.source(s: State) -> flodd.MapTiles { if s.tiles == "" { flodd.MapTiles { } } else { flodd.MapTiles { url: s.tiles.clone(), ..flodd.MapTiles { } } } }
 
 fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
     match m {
@@ -53,7 +60,9 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
         }
         .Clear => { s.points.clear(); s.starts.clear() }
         .Moved(to) => s.map = to
-        .Town(i) => s.map = flodd.MapView.at(TOWNS[i].1, TOWNS[i].2, 15.5)
+        .Keep => { s.kept = "Loading"; w.keep_pictures(s.source().around(s.map, 1600.0, 1), .Kept) }
+        .Kept => s.kept = match move w.reply() { .Ok(_) => "Kept for offline", .Err(_) => "Not all of it could be loaded" }
+        .Town(i) => s.map = flodd.MapView { turn: s.map.turn, tilt: s.map.tilt, ..flodd.MapView.at(TOWNS[i].1, TOWNS[i].2, 15.5) }
     }
 }
 
@@ -155,10 +164,13 @@ priv fn sheet(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 }
 
 priv fn town(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
-    let tiles = if s.tiles == "" { flodd.MapTiles { } } else { flodd.MapTiles { url: s.tiles.clone(), ..flodd.MapTiles { } } }
-    ui.map(s.map, tiles, th, flodd.Style { w: .Fill, h: .Fill, bg: th.line }, { m => Msg.Moved(m) }) { mut ui =>
+    ui.map3d(s.map, s.source(), th, flodd.Style { w: .Fill, h: .Fill, bg: th.line }, { m => Msg.Moved(m) }, { mut g =>
+        for (latitude, longitude, wide, high) in TOWERS {
+            g.on_map(s.map, latitude, longitude) { mut g => g.block(flodd.Solid { at: flodd.V3.of(0.0, high * 0.5, 0.0), size: flodd.V3.of(wide, high, wide), color: th.accent.alpha(220) }) }
+        }
+    }) { mut ui =>
         for i in 0..TOWNS.len() {
-            ui.pin(s.map, TOWNS[i].1, TOWNS[i].2) { mut ui =>
+            ui.pin3d(s.map, TOWNS[i].1, TOWNS[i].2) { mut ui =>
                 ui.column(flodd.Style { cross: .Center }) { mut ui =>
                     ui.raised(4.0, flodd.Style { bg: th.accent, radius: 12.0 }) { mut ui =>
                         ui.tappable(flodd.Style { h: .Px(36.0), cross: .Center, pad: flodd.Insets.xy(12.0, 0.0) }, .Town(i)) { mut ui =>
@@ -167,6 +179,13 @@ priv fn town(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                     }
                     ui.box(flodd.Style { w: .Px(3.0), h: .Px(12.0), bg: th.accent })
                 }
+            }
+        }
+        if s.tiles != "" {
+            ui.row(flodd.Style { w: .Fill, gap: 10.0, cross: .Center, pad: flodd.Insets.all(12.0) }) { mut ui =>
+                ui.tonal_button("Keep this map", th, .Keep)
+                ui.meaning(flodd.Meaning { role: .Status })
+                ui.text_box(s.kept, flodd.TextStyle { size: th.text_size * 0.9, color: th.text }, flodd.Style { bg: th.surface, radius: 8.0 })
             }
         }
     }

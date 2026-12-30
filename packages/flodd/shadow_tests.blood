@@ -17,6 +17,29 @@ test "a raised box throws a shadow that gets darker towards it, and takes it alo
     assert t.live() == 0
 }
 
+/// Without `Parts.shadows` a renderer paints all of a shadow.
+test "what a box hides of its shadow is not painted, and nothing else is missing" (seed: u64, mut t: std.Tape) {
+    let l = DisplayList { damage: Rect { w: 200.0, h: 180.0 } }
+    let r = Rect { x: t.pick(200).to_f32() * 0.9 - 40.0, y: t.pick(200).to_f32() * 0.7 - 40.0, w: 40.0 + t.pick(200).to_f32() * 0.7, h: 40.0 + t.pick(200).to_f32() * 0.7 }
+    let radius = (t.pick(2) * t.pick(60)).to_f32()
+    if t.pick(2) == 0 { l.cmds.push(.Clip { rect: Rect { x: 11.3, y: t.pick(90).to_f32(), w: 150.0, h: 95.7 } }) }
+    l.shadow(r, 1.0 + t.pick(9).to_f32(), radius, 1.0)
+    l.cmds.push(.Fill { rect: r, color: Color.hex(0x3366ff), radius, border: t.pick(2).to_f32(), border_color: Color { a: 40 } })
+    let c = flodd.raster.Canvas.new(200.0, 180.0, 1.5)
+    let fonts = Fonts { faces: [] }
+    let fast: Vec<u32> = Vec.filled(c.pixels(), 7)
+    let slow: Vec<u32> = Vec.filled(c.pixels(), 7)
+    let _ = c.draw(l, fonts, mut fast, Parts { shadows: true, ..Parts.none() })
+    let _ = c.draw(l, fonts, mut slow, Parts.none())
+    assert fast == slow
+    // The same for a graphics chip: the parts of a box never overlap, and what is missing lies under the box.
+    let v = Box2 { x0: 0, y0: 0, x1: 300, y1: 270 }
+    let hidden = hidden_part(l.cmds[l.cmds.len() - 1..], v, v, 1.5)
+    let left = 0
+    for part in v.around(hidden) { if !part.is_empty() { left += (part.x1 - part.x0) * (part.y1 - part.y0) } }
+    assert hidden.is_empty() || left + (hidden.x1 - hidden.x0) * (hidden.y1 - hidden.y0) == 300 * 270
+}
+
 @derive(Copy)
 priv enum Bulb { Off }
 

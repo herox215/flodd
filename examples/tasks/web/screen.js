@@ -303,7 +303,9 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
     const todo = fetchSteps()
     const boxAt = i => new Uint32Array(e.memory.buffer, boxes + i * BOX, 8)
     gpu.space?.(todo, pictures, loadPicture, boxAt)
-    gpu.effect?.(todo, pictures)
+//#ifdef EFFECT
+    gpu.effect(todo, pictures, loadPicture)
+//#endif
     gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(e.memory.buffer, boxes, count * BOX), gl.STREAM_DRAW)
     gl.activeTexture(gl.TEXTURE1)
     let more, drawn

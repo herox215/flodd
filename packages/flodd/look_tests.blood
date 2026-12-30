@@ -45,6 +45,25 @@ test "a look that says what the style says is the same picture" {
     }
 }
 
+/// In pieces or as a whole it is the same picture, but for the last bit of a soft shadow, which is worked out from another pixel on.
+test "a layer of a look leaves out only what it does not cover" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let list = DisplayList { }
+    let corners = Corners { tl: t.pick(60).to_f32(), tr: t.pick(60).to_f32(), br: t.pick(9).to_f32(), bl: 0.0 }
+    let l = Coat { what: if t.pick(2) == 0 { .Edge } else { .Shadow }, corners, color: Color { a: 200 }, width: Insets { l: 1.0, t: t.pick(9).to_f32(), r: 2.5, b: 4.0 }
+        shadow: Shadow { x: t.pick(20).to_f32() - 10.0, y: t.pick(20).to_f32() - 10.0, blur: t.pick(20).to_f32(), spread: t.pick(9).to_f32() - 4.0 } }
+    let rect = Rect { x: t.pick(40).to_f32() - 20.0, y: t.pick(40).to_f32() - 20.0, w: 120.0 + t.pick(90).to_f32(), h: 120.0 + t.pick(90).to_f32() }
+    list.coats.push(l)
+    let (c, fonts) = (flodd.raster.Canvas.new(150.0, 150.0, 1.0), Fonts { faces: [] })
+    let page = Box2 { x0: 0, y0: 0, x1: 150, y1: 150 }
+    let (whole, split): (Vec<u32>, Vec<u32>) = (Vec.filled(c.pixels(), 0xffffffff), Vec.filled(c.pixels(), 0xffffffff))
+    lay_look(mut c, mut whole, page, list, fonts, 0, rect, 1.0, 1.0, Parts { })
+    let parts = list.coats[0].shown(rect, 1.0, 1.0, page)
+    for part in parts { lay_look(mut c, mut split, part, list, fonts, 0, rect, 1.0, 1.0, Parts { }) }
+    assert far(whole, split) <= 1
+    assert parts[1] != NOTHING || rect.x < 0.0 || rect.y < 0.0
+}
+
 priv fn once_dressed(s: u32, mut ui: Ui<u32>) {
     ui.stack(Style { pad: Insets.all(30.0), ..PAGE_LOOK }) { mut ui =>
         ui.box(SMALL_LOOK)

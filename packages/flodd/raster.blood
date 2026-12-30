@@ -60,16 +60,19 @@ pub fn Canvas.rows(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, m
 
 /// Draws what `area` shows, up to the layer `until` of a look.
 fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, mut px: [u32], area: flodd.Box2, parts: flodd.Parts, until: u64) {
-    if !(parts.turn && c.paper == flodd.KEEP) && !c.opaque_first(list, area) { fill_solid(c, mut px, area, c.paper) }
+    if !(parts.turn && c.paper == flodd.KEEP) { fill_seen(c, mut px, area, c.paper, list.cmds, area, area) }
     let clip = area
-    for cmd in list.cmds {
-        match cmd {
+    for i in 0..list.cmds.len() {
+        match list.cmds[i] {
             .Clip { rect } => clip = c.outer(rect).cut(area)
             .Fill { rect, color, radius, border, border_color } => {
                 let b = rect.snap(c.scale)
                 let v = b.cut(clip)
                 if v.is_empty() { continue }
-                if color.a > 0 { fill_round(c, mut px, b, v, radius * c.scale, color) }
+                if color.a == 255 && radius == 0.0 && (v.y1 - v.y0) * (v.x1 - v.x0) > LARGE { fill_seen(c, mut px, v, color.packed(), list.cmds[i + 1..], clip, area) } else if color.a > 0 {
+                    let hidden = if parts.shadows && color.a < 255 { flodd.hidden_part(list.cmds[i + 1..], v, clip, c.scale) } else { flodd.NOTHING }
+                    if hidden.is_empty() { fill_round(c, mut px, b, v, radius * c.scale, color) } else { for part in v.around(hidden) { fill_round(c, mut px, b, part, radius * c.scale, color) } }
+                }
                 if border > 0.0 && border_color.a > 0 {
                     ring(c, mut px, b, v, radius * c.scale, flodd.border_px(border, c.scale), border_color)
                 }
@@ -81,7 +84,7 @@ fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, mut p
             .Text { x, y, size, color, face, gap, at, len } =>
                 text(mut c, mut px, clip, list.text[at..at + len], fonts.faces[face.to_u64()], face, x, y, size, gap, color, parts)
             .Icon { x, y, size, color, unit, key, at, len, fade } => {
-                assert parts.icons
+                assert parts.icons || parts.checks
                 let m = c.icon_mask(list.text[at..at + len], unit, key, size * c.scale)
                 let x = flodd.to_pixel(x * c.scale)
                 let y = flodd.to_pixel(y * c.scale)
@@ -93,7 +96,7 @@ fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, mut p
             }
             .Look { rect, at, k, alpha } => {
                 if parts.behind && at == until { return }
-                if parts.looks { flodd.lay_look(mut c, mut px, clip, list, fonts, at, rect, k, alpha, parts) }
+                if parts.looks { for part in list.coats[at].shown(rect, k, c.scale, clip) { flodd.lay_look(mut c, mut px, part, list, fonts, at, rect, k, alpha, parts) } }
             }
             .Leaf { id, m, alpha } => {
                 if parts.turn { flodd.lay_leaf(c, mut px, clip, list, id, m, alpha) }
@@ -103,7 +106,7 @@ fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, mut p
             }
             .Film { rect, id, radius, alpha } => {
                 if parts.lottie { flodd.lay_lottie(mut c, mut px, clip, list, id, rect, radius, alpha) }
-                if parts.effects { flodd.lay_effect(mut c, mut px, clip, list, id, rect, radius, alpha) }
+                if parts.effects { flodd.lay_effect(mut c, mut px, clip, list, id, rect, radius, alpha, parts) }
             }
             .Word { x, y, color, key } => {
                 if fonts.system.piece(key) is .Some(p) { word(c, mut px, clip, p, flodd.to_pixel(x * c.scale) + p.dx, flodd.to_pixel(y * c.scale) + p.dy, color) }
@@ -115,28 +118,50 @@ fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, mut p
                 if v.is_empty() { continue }
                 let .Some(p) = list.pictures.all.get(key) else { continue }
                 let .Some(place) = c.shelf.place(p, key, b, stretch) else { continue }
-                if parts.turn && c.paper == flodd.KEEP {
-                    let i = c.scaled(place, b, stretch)
-                    flodd.sample.draw(c, mut px, c.stills[i], b, v, b.fit_radius(radius * c.scale), alpha, true)
-                    continue
-                }
-                flodd.sample.draw(c, mut px, c.shelf.places[place], b, v, b.fit_radius(radius * c.scale), alpha, stretch)
+                let r = b.fit_radius(radius * c.scale)
+                if c.scaled(place, b, stretch, parts.turn && c.paper == flodd.KEEP) is .Some(i) { flodd.sample.draw(c, mut px, c.stills[i], b, v, r, alpha, true); continue }
+                flodd.sample.draw(c, mut px, c.shelf.places[place], b, v, r, alpha, stretch)
             }
         }
     }
 }
 
-/// True when the first thing `list` draws hides all of `area`, as the page of most apps does.
-priv fn Canvas.opaque_first(c: Canvas, list: flodd.DisplayList, area: flodd.Box2) -> bool {
-    for cmd in list.cmds {
-        match cmd {
-            .Clip { rect } => if c.outer(rect).cut(area) != area { return false }
-            .Fill { rect, color, radius } =>
-                return color.a == 255 && radius == 0.0 && rect.snap(c.scale).cut(area) == area
-            .Text { } | .Word { } | .Icon { } | .Picture { } | .Grain { } | .Leaf { } | .Space { } | .Film { } | .Look { } => return false
+/// From so many pixels on it is worth a look which of them stay.
+const LARGE: i32 = 16384
+
+/// Fills `v` but for what `next`, all that is drawn later, hides for certain: in each row what the widest box in one colour covers, unless
+/// a round corner is there. Memory is what takes the time here, and a page is mostly under something.
+priv fn fill_seen(c: Canvas, mut px: [u32], v: flodd.Box2, ink: u32, next: [flodd.Cmd], first: flodd.Box2, area: flodd.Box2) {
+    let least = (v.x1 - v.x0) * (v.y1 - v.y0) / 64
+    let y = v.y0
+    while y < v.y1 {
+        let end = v.y1
+        let (from, to) = (v.x1, v.x1)
+        let clip = first
+        for cmd in next {
+            match cmd {
+                .Clip { rect } => clip = c.outer(rect).cut(area)
+                .Fill { rect, color, radius } => {
+                    let b = rect.snap(c.scale)
+                    let k = std.f32.ceil(b.fit_radius(radius * c.scale)).to_i32()
+                    let sure = flodd.Box2 { x0: b.x0, y0: b.y0 + k, x1: b.x1, y1: b.y1 - k }.cut(clip).cut(v)
+                    let wide = sure.x1 - sure.x0
+                    // Smaller ones cost more than they save.
+                    if color.a < 255 || sure.is_empty() || sure.y1 <= y || wide * (sure.y1 - sure.y0) < least { continue }
+                    end = std.num.min(end, if sure.y0 > y { sure.y0 } else { sure.y1 })
+                    if sure.y0 <= y && wide > to - from { from = sure.x0; to = sure.x1 }
+                }
+                // These read what is under them, also beside their box.
+                .Look { } | .Leaf { } | .Space { } | .Film { } => break
+                _ => ()
+            }
         }
+        for row in y..end {
+            span(c, mut px, v.x0, from, row, ink, 255)
+            span(c, mut px, to, v.x1, row, ink, 255)
+        }
+        y = end
     }
-    false
 }
 
 /// Where the finished picture with this key belongs, and whether it is due because another one is there. Only a few are kept.
@@ -154,20 +179,28 @@ fn Canvas.still(mut c: Canvas, key: u64, stamp: u64, w: u32, h: u32) -> (u64, bo
     (at, true)
 }
 
-/// A picture of the shelf in the size of `b`, for a leaf, which is drawn anew when anything on it changes. Answers its place in `stills`.
-priv fn Canvas.scaled(mut c: Canvas, place: u64, b: flodd.Box2, stretch: bool) -> u64 {
+/// A picture of the shelf in the size of `b`, whose pixels then only have to be laid down: that takes a tenth of the time of drawing it in
+/// another size than its own. Answers its place in `stills`, or nothing the first time, because a picture that grows has another size in
+/// each frame. With `now` it is there at once, for a leaf, which is drawn anew when anything on it changes.
+priv fn Canvas.scaled(mut c: Canvas, place: u64, b: flodd.Box2, stretch: bool, now: bool) -> Option<u64> {
     let (w, h) = ((b.x1 - b.x0).to_u32(), (b.y1 - b.y0).to_u32())
     let shown = c.shelf.places[place]
-    let key = flodd.coverage.icon_key(shown.key ^ (w.to_u64() << 32 | h.to_u64()), if stretch { 1.0 } else { 0.0 }) >> 2
-    let (i, due) = c.still(key, shown.stamp << 5 | shown.level.to_u64(), w, h)
-    if due {
+    // One that is much larger than the window, as in a zoom, would take too much memory.
+    if !now && (shown.w == w && shown.h == h || w.to_u64() * h.to_u64() > c.pixels()) { return .None }
+    let key = flodd.coverage.icon_key(shown.key ^ (w.to_u64() << 32 | h.to_u64()), if stretch { 1.0 } else { 0.0 }) >> 3 | 1 << 61
+    // Those that have scrolled away make room for new ones.
+    let frame = c.shelf.frame
+    if !c.stills.any({ s => s.key == key }) { c.stills.retain { s => s.key >> 61 != 1 || s.used + 60 > frame } }
+    let (i, new) = c.still(key, shown.stamp << 5 | shown.level.to_u64(), w, h)
+    if new && !now { return .None }
+    if c.stills[i].px.is_empty() {
         let to = Canvas { w, h, scale: 1.0 }
         let own: Vec<u32> = Vec.filled(to.pixels(), 0)
         let all = flodd.Box2 { x0: 0, y0: 0, x1: w.to_i32(), y1: h.to_i32() }
         flodd.sample.draw(to, mut own, c.shelf.places[place], all, all, 0.0, 255, stretch)
         c.stills[i].px = move own
     }
-    i
+    .Some(i)
 }
 
 /// How many pixels the buffer needs.
@@ -179,10 +212,13 @@ priv fn Canvas.outer(c: Canvas, r: flodd.Rect) -> flodd.Box2 {
 }
 
 @inline(always)
+@overflow(wrap)
 fn Canvas.index(c: Canvas, x: i32, y: i32) -> u64 { (y - c.top).to_u64() * c.w.to_u64() + x.to_u64() }
 
-/// Mixes `color` into an opaque pixel; `a` is 0 to 255.
+/// Mixes `color` into an opaque pixel; `a` is 0 to 255. Nothing here gets too large for a `u32`, and to look for that in every step took longer
+/// than the steps. The other `@overflow(wrap)` below are for the same reason.
 @inline(always)
+@overflow(wrap)
 priv fn blend(dst: u32, color: u32, a: u32) -> u32 {
     let keep = 255 - a
     // Two channels at a time: red and blue, then green.
@@ -193,16 +229,38 @@ priv fn blend(dst: u32, color: u32, a: u32) -> u32 {
     0xff000000 | rb8 | (g8 << 8)
 }
 
+/// The same for four pixels. By hand, because a build for size does not do that to a plain loop.
+@inline(always)
+@overflow(wrap)
+priv fn blend_four(dst: simd<u32, 4>, color: u32, a: u32) -> simd<u32, 4> {
+    let two = std.simd.u32x4.splat(0xff00ff)
+    let keep = std.simd.u32x4.splat(255 - a)
+    let rb = (dst & two) * keep + std.simd.u32x4.splat((color & 0xff00ff) * a + 0x800080)
+    // Green stays in the upper half here, beside the opacity, which comes out as anything.
+    let g = ((dst >> 8) & two) * keep + std.simd.u32x4.splat(((color >> 8) & 0xff) * a + 0x800080)
+    let rb8 = ((rb + ((rb >> 8) & two)) >> 8) & two
+    let g8 = (g + ((g >> 8) & two)) & std.simd.u32x4.splat(0xff00)
+    std.simd.u32x4.splat(0xff000000) | rb8 | g8
+}
+
+test "four pixels at a time are the same as one by one" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let color = r.below(4294967296).to_u32()
+    let a = r.below(256).to_u32()
+    let dst = [0u32; 4]
+    for i in 0..4u64 { dst[i] = r.below(4294967296).to_u32() | 0xff000000 }
+    let out = std.simd.u32x4.to_array(blend_four(std.simd.u32x4.from_array(dst), color, a))
+    for i in 0..4u64 { assert out[i] == blend(dst[i], color, a) }
+}
+
 /// `v` / 255, rounded, for products of two bytes. A build for size would really divide.
 @inline(always)
+@overflow(wrap)
 priv fn part(v: u32) -> u32 { (v + 128 + ((v + 128) >> 8)) >> 8 }
 
 test "a part is the rounded quotient" { for v in 0..65026u32 { assert part(v) == (v + 127) / 255 } }
 
-priv fn fill_solid(c: Canvas, mut px: [u32], b: flodd.Box2, color: u32) {
-    for y in b.y0..b.y1 { span(c, mut px, b.x0, b.x1, y, color, 255) }
-}
-
+@overflow(wrap)
 priv fn span(c: Canvas, mut px: [u32], x0: i32, x1: i32, y: i32, color: u32, a: u32) {
     if x1 <= x0 { return }
     let from = c.index(x0, y)
@@ -210,7 +268,12 @@ priv fn span(c: Canvas, mut px: [u32], x0: i32, x1: i32, y: i32, color: u32, a: 
     if a == 255 {
         paint_solid(mut px[from..to], color)
     } else {
-        for i in from..to { px[i] = blend(px[i], color, a) }
+        let i = from
+        while i + 4 <= to {
+            std.simd.u32x4.store_slice(blend_four(std.simd.u32x4.load_slice(px, i), color, a), mut px, i)
+            i += 4
+        }
+        while i < to { px[i] = blend(px[i], color, a); i += 1 }
     }
 }
 
@@ -249,6 +312,7 @@ pub fn Row.cover(w: Row, x: i32) -> f32 {
 }
 
 @inline(always)
+@overflow(wrap)
 priv fn dot(c: Canvas, mut px: [u32], x: i32, y: i32, color: u32, a: f32) {
     let i = c.index(x, y)
     let v = (a + 0.5).to_u32()
@@ -270,9 +334,8 @@ priv fn fill_row(c: Canvas, mut px: [u32], b: flodd.Box2, v: flodd.Box2, r: f32,
     let left = std.num.min(v.x1, b.x0 + rim)
     let right = std.num.max(std.num.max(v.x0, left), b.x1 - rim)
     let row = Row.of(b, r, y)
-    for x in v.x0..left { dot(c, mut px, x, y, ink, row.cover(x) * a.to_f32()) }
+    rims(c, mut px, b, v, y, rim, row, row, std.i32.MAX, ink, a)
     span(c, mut px, std.num.max(v.x0, left), std.num.min(v.x1, right), y, ink, a)
-    for x in right..v.x1 { dot(c, mut px, x, y, ink, row.cover(x) * a.to_f32()) }
 }
 
 /// Darkens the grains of `b` that are lit, where `v` shows them.
@@ -312,12 +375,7 @@ priv fn ring(c: Canvas, mut px: [u32], b: flodd.Box2, v: flodd.Box2, radius: f32
         }
         if y < hole.y0 || y >= hole.y1 { fill_row(c, mut px, b, v, r, y, ink, a); continue }
         let rim = solid_from(hole, hole_r, y)
-        let left = std.num.min(v.x1, hole.x0 + rim)
-        let right = std.num.max(std.num.max(v.x0, left), hole.x1 - rim)
-        let row = Row.of(b, r, y)
-        let open = Row.of(hole, hole_r, y)
-        for x in v.x0..left { dot(c, mut px, x, y, ink, ring_cover(row, open, hole, x) * a.to_f32()) }
-        for x in right..v.x1 { dot(c, mut px, x, y, ink, ring_cover(row, open, hole, x) * a.to_f32()) }
+        rims(c, mut px, b, v, y, t + rim, Row.of(b, r, y), Row.of(hole, hole_r, y), t, ink, a)
     }
 }
 
@@ -330,16 +388,28 @@ priv fn solid_from(b: flodd.Box2, r: f32, y: i32) -> i32 {
     std.f32.ceil(r - reach).to_i32()
 }
 
-/// How much of the pixel in column `x` the border covers, 0 to 1. The row must cross the hole.
-@inline(always)
-priv fn ring_cover(row: Row, open: Row, hole: flodd.Box2, x: i32) -> f32 {
-    std.f32.max(0.0, row.cover(x) - if x >= hole.x0 && x < hole.x1 { open.cover(x) } else { 0.0 })
+/// The first `n` pixels from either side of `b` in one row, but for what lies `t` pixels further in and in `open`. Both sides are alike,
+/// and the root in `cover` is what takes the time.
+priv fn rims(c: Canvas, mut px: [u32], b: flodd.Box2, v: flodd.Box2, y: i32, n: i32, row: Row, open: Row, t: i32, ink: u32, a: u32) {
+    let w = b.x1 - b.x0
+    for i in 0..std.num.min(n, (w + 1) / 2) {
+        let x = b.x0 + i
+        let cover = row.cover(x)
+        if cover == 0.0 { continue }
+        if i >= t { cover = std.f32.max(0.0, cover - open.cover(x)) }
+        let other = b.x1 - 1 - i
+        if x >= v.x0 && x < v.x1 { dot(c, mut px, x, y, ink, cover * a.to_f32()) }
+        if other > x && other >= v.x0 && other < v.x1 { dot(c, mut px, other, y, ink, cover * a.to_f32()) }
+    }
 }
 
 priv fn text(mut c: Canvas, mut px: [u32], clip: flodd.Box2, run: str, face: flodd.Font, number: u32, x: f32, y: f32, size: f32, gap: f32, color: flodd.Color, parts: flodd.Parts) {
     let px_size = size * c.scale
     let pen = x * c.scale
     let base = flodd.to_pixel(y * c.scale)
+    // Far from what is drawn, which is often a strip of the window. No letter reaches further than twice its size.
+    let far = (2.0 * px_size).to_i32() + 2
+    if base + far < clip.y0 || base - far > clip.y1 { return }
     let before: std.text.Char = 0
     for ch in run.chars() {
         let g = face.glyph(ch)
@@ -353,6 +423,7 @@ priv fn text(mut c: Canvas, mut px: [u32], clip: flodd.Box2, run: str, face: flo
 }
 
 /// Draws a mask in one colour with its top left pixel at `left`, `top`.
+@overflow(wrap)
 priv fn stamp(c: Canvas, mut px: [u32], clip: flodd.Box2, masks: [u8], m: Mask, left: i32, top: i32, color: flodd.Color) {
     let ink = color.alpha(255).packed()
     let w = m.shape.w.to_i32()
@@ -362,8 +433,10 @@ priv fn stamp(c: Canvas, mut px: [u32], clip: flodd.Box2, masks: [u8], m: Mask, 
         let from = m.at + ((py - top) * w + v.x0 - left).to_u64()
         let to = c.index(v.x0, py)
         for i in 0..(v.x1 - v.x0).to_u64() {
-            let cover = masks[from + i].to_u32()
-            if cover > 0 { px[to + i] = blend(px[to + i], ink, part(cover * color.a.to_u32())) }
+            let seen = masks[from + i].to_u32()
+            if seen == 0 { continue }
+            let cover = part(seen * color.a.to_u32())
+            px[to + i] = if cover == 255 { ink } else { blend(px[to + i], ink, cover) }
         }
     }
 }

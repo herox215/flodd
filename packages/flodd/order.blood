@@ -1,0 +1,104 @@
+/// The rest of the Unicode Bidirectional Algorithm: brackets around text of the other direction, and invisible marks that keep a part to itself. The
+/// marks that begin an embedding or an override count as those of an isolate, which is what new text should use. Only an app that calls
+/// [[Ui.right_to_left]] holds this; one without a layout from right to left gets it with `ui.right_to_left(false)`.
+namespace flodd
+
+fn full_order(text: str, mut units: Vec<Unit>, back: bool) -> u8 {
+    let base = first_way(text, units, if back { 1 } else { 0 })
+    find_levels(text, mut units, base)
+    base
+}
+
+/// 1 and more for an invisible mark after which text may turn, -1 for one that ends that, else 0.
+priv fn turn_mark(text: str, u: Unit) -> i32 {
+    if !u.unseen { return 0 }
+    match std.text.decode_char(text, u.from).c {
+        0x2066 | 0x202a | 0x202d => 1
+        0x2067 | 0x202b | 0x202e => 2
+        0x2068 => 3
+        0x2069 | 0x202c => -1
+        _ => 0
+    }
+}
+
+/// How many of the units after `at` stand between the mark there and its end.
+priv fn isolated(text: str, units: Vec<Unit>, at: u64) -> u64 {
+    let depth: u64 = 1
+    let end = at + 1
+    while end < units.len() {
+        let t = turn_mark(text, units[end])
+        if t > 0 { depth += 1 }
+        if t < 0 { depth -= 1 }
+        if depth == 0 { break }
+        end += 1
+    }
+    end - at - 1
+}
+
+/// The direction of the first letter that stands in no isolate: 1 for right to left, and `other` without one.
+priv fn first_way(text: str, units: Vec<Unit>, other: u8) -> u8 {
+    let i: u64 = 0
+    while i < units.len() {
+        if units[i].class is .L { return 0 }
+        if units[i].class is .R | .AL { return 1 }
+        i += if turn_mark(text, units[i]) > 0 { isolated(text, units, i) + 1 } else { 1 }
+    }
+    other
+}
+
+/// The marks in a text from outside can go as deep as they like. From here on they turn nothing any more, as in the algorithm.
+priv const DEEPEST: u8 = 124
+
+/// Finds the levels of one paragraph, or of what stands in an isolate, which counts as one sign outside.
+priv fn find_levels(text: str, mut units: Vec<Unit>, base: u8) {
+    let line: Vec<Unit> = Vec.with_capacity(units.len())
+    let i: u64 = 0
+    while i < units.len() {
+        line.push(units[i])
+        let turn = turn_mark(text, units[i])
+        i += 1
+        if turn <= 0 || base >= DEEPEST { continue }
+        let n = isolated(text, units, i - 1)
+        let inner = units[i..i + n].to_vec()
+        let back = if turn == 3 { first_way(text, inner, 0) } else { (turn - 1).to_u8() }
+        find_levels(text, mut inner, base + 2 - (base + back) % 2)
+        for k in 0..n { units[i + k] = inner[k] }
+        i += n
+    }
+    weigh(mut line, base)
+    join_brackets(text, mut line, way_of(base))
+    settle_signs(mut line, base)
+    i = 0
+    for u in line {
+        while units[i].from != u.from { i += 1 }
+        units[i] = u
+    }
+}
+
+/// Rule N0: brackets take the direction of the paragraph if anything in them has it, else that of the text in and before them.
+priv fn join_brackets(text: str, mut units: Vec<Unit>, outer: Class) {
+    let n = units.len()
+    let strong = outer
+    for i in 0..n {
+        if !(units[i].class is .ON) { strong = side(units[i].class); continue }
+        let c = std.text.decode_char(text, units[i].from).c
+        let mate = mirrored(c)
+        if mate <= c || c == '<' || c == 0xab { continue }
+        let depth: u64 = 1
+        let end = i + 1
+        let (same, other) = (false, false)
+        while end < n {
+            let u = units[end]
+            let d = std.text.decode_char(text, u.from).c
+            if !(u.class is .ON) { if side(u.class) == outer { same = true } else { other = true } }
+            if d == c { depth += 1 }
+            if d == mate { depth -= 1 }
+            if depth == 0 { break }
+            end += 1
+        }
+        if end == n || (!same && !other) { continue }
+        if same { strong = outer }
+        units[i].class = strong
+        units[end].class = strong
+    }
+}

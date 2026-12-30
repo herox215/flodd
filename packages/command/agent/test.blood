@@ -144,9 +144,20 @@ priv fn relative(file: str, folder: str) -> str {
 /// Plays the tests that are written in Blood. Answers what went wrong, or nothing, and how many passed.
 priv fn units(apps: Vec<str>) -> (str, u64) needs { command.tools.System } fails { std.sys.IoError } {
     let words = ["test"].to_vec()
-    for app in apps { words.push("examples/$app") }
+    words.append_cloned(tested(apps)?)
     let said = try { set_apart(apps)?; blood(words, root_of(apps))? } catch { Problem { why, .. } => return (if why.contains("no matching tests") { "" } else { why }, 0), _ => ? }
     ("", passed_in(said))
+}
+
+/// Where the tests of apps lie: in their folders and in the packages that a project brings. The copies of Flodd's own packages in it have none.
+fn tested(apps: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = apps.map { a => "examples/$a" }
+    if apps.is_empty() || std.sys.Fs.exists("packages/flodd/work_tests.blood")? { return out }
+    for path in command.tools.walk("packages", "_tests.blood")? {
+        let folder = "packages/${path.split("/")[1]}"
+        if !out.contains(folder) { out.push(folder) }
+    }
+    out
 }
 
 /// How many tests passed, as the compiler says it.

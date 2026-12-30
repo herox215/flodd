@@ -1,0 +1,175 @@
+/// One screen in the look of Material and of iPhones. All of it is written once, with `flodd.Kit`.
+namespace looks
+
+@derive(Eq, flodd.Keep) enum Msg { Start, Look(u64), Dark, Own, Page(u64), Open, Back, Sounds, News, Size(u64), Level(f32), Name(str), Tag(u64), Done, Ask(bool), Leave, Sheet(bool), Tab(u64) }
+
+@derive(Copy, Eq, flodd.Keep) enum Route { Home, Detail }
+
+@derive(flodd.Keep)
+struct State {
+    routes: flodd.Routes<Route> = flodd.Routes.new<Route>(.Home)
+    look: u64 = 0
+    dark: bool = false
+    /// The colours come from one green and not from the look.
+    own: bool = false
+    page: u64 = 0
+    sounds: bool = true
+    news: bool = false
+    size: u64 = 1
+    level: f32 = 0.4
+    name: str = ""
+    tags: [bool; 3] = [true, false, false]
+    done: bool = true
+    asks: bool = false
+    sheet: bool = false
+    left: bool = false
+    tab: u64 = 0
+}
+
+const LOOKS: [str; 2] = ["Material", "Apple"]
+const SIZES: [str; 3] = ["Small", "Medium", "Large"]
+const TAGS: [str; 3] = ["New", "Shared", "Archive"]
+const GREEN: flodd.Color = flodd.Color { r: 11, g: 110, b: 79, a: 255 }
+
+fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
+    match move m {
+        .Start => ()
+        .Look(i) => s.look = i
+        .Dark => s.dark = !s.dark
+        .Own => s.own = !s.own
+        .Page(i) => s.page = i
+        .Open => s.routes.push(.Detail)
+        .Back => { let _ = s.routes.pop() }
+        .Sounds => s.sounds = !s.sounds
+        .News => s.news = !s.news
+        .Size(i) => s.size = i
+        .Level(v) => s.level = v
+        .Name(t) => s.name = t
+        .Tag(i) => s.tags[i] = !s.tags[i]
+        .Done => s.done = !s.done
+        .Ask(shown) => s.asks = shown
+        .Leave => { s.asks = false; s.left = true }
+        .Sheet(shown) => s.sheet = shown
+        .Tab(i) => s.tab = i
+    }
+}
+
+/// The only place that knows which look it is.
+priv fn chosen(s: State) -> flodd.Kit {
+    match (s.look, s.own) {
+        (0, false) => flodd.Kit.material(s.dark)
+        (0, true) => flodd.Kit.material_from(GREEN, s.dark)
+        (_, false) => flodd.Kit.apple(s.dark)
+        _ => flodd.Kit.apple_from(GREEN, s.dark)
+    }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let look = chosen(s).with_text(ui.text_scale())
+    let th = look.th
+    ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
+        ui.screens(s.routes, th.page, .Back) { mut ui, route =>
+            match route {
+                .Home => home(s, look, mut ui)
+                .Detail => look.page(mut ui, "Details", .Some(.Back)) { mut ui => detail(s, look, mut ui) }
+            }
+        }
+        look.dialog(mut ui, s.asks, "Leave the group?", "You no longer get its messages. The others see that you left.", .Ask(false)) { mut ui =>
+            look.answer(mut ui, "Cancel", false, .Ask(false))
+            look.answer(mut ui, "Leave", true, .Leave)
+        }
+        look.sheet(mut ui, s.sheet, .Sheet(false)) { mut ui =>
+            look.heading(mut ui, "Text size")
+            for i in 0..SIZES.len() { ui.key(i); look.choice(mut ui, SIZES[i], s.size == i, .Size(i)) }
+        }
+    }
+}
+
+priv fn home(s: State, look: flodd.Kit, mut ui: flodd.Ui<Msg>) {
+    let stops = [
+        flodd.Stop { icon: flodd.icons.HOME, label: "Settings" }
+        flodd.Stop { icon: flodd.icons.STAR, label: "Controls", count: 3 }
+        flodd.Stop { icon: flodd.icons.CHECK, label: "Buttons" }
+    ]
+    ui.column(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.stack(flodd.Style { w: .Fill, grow: 1.0 }) { mut ui =>
+            // Another page starts at its top.
+            ui.key(s.page)
+            look.page(mut ui, stops[s.page].label, .None) { mut ui =>
+                match s.page { 0 => settings(s, look, mut ui), 1 => controls(s, look, mut ui), _ => buttons(s, look, mut ui) }
+            }
+            if s.page == 2 { ui.corner(16.0) { mut ui => look.fab(mut ui, flodd.icons.ADD, "New", .Open) } }
+        }
+        look.nav_bar(mut ui, stops, s.page) { i => Msg.Page(i) }
+    }
+}
+
+priv fn settings(s: State, look: flodd.Kit, mut ui: flodd.Ui<Msg>) {
+    look.segments(mut ui, LOOKS, s.look) { i => Msg.Look(i) }
+    look.group(mut ui) { mut ui =>
+        look.switch_row(mut ui, "Dark", s.dark, .Dark)
+        look.divider(mut ui)
+        look.switch_row(mut ui, "Colours from one green", s.own, .Own)
+    }
+    look.heading(mut ui, "Messages")
+    look.group(mut ui) { mut ui =>
+        look.tile(mut ui, flodd.Tile { title: "Account", detail: "Name and picture", icon: .Some(flodd.icons.EDIT) }, .Open) { mut ui =>
+            ui.icon(flodd.icons.CHEVRON_RIGHT, 22.0, look.th.muted)
+        }
+        look.divider(mut ui)
+        look.switch_row(mut ui, "Sounds", s.sounds, .Sounds)
+        look.divider(mut ui)
+        look.switch_row(mut ui, "News by mail", s.news, .News)
+    }
+    look.heading(mut ui, "Volume")
+    look.card(mut ui) { mut ui =>
+        ui.label("Volume")
+        look.slider(mut ui, s.level) { v => Msg.Level(v) }
+    }
+}
+
+priv fn controls(s: State, look: flodd.Kit, mut ui: flodd.Ui<Msg>) {
+    let th = look.th
+    look.tabs(mut ui, ["Files", "People", "More"], s.tab) { i => Msg.Tab(i) }
+    look.card(mut ui) { mut ui =>
+        look.text_field(mut ui, s.name, "Your name") { t => Msg.Name(t.clone()) }
+        ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+            for i in 0..TAGS.len() { ui.key(i); look.chip(mut ui, TAGS[i], s.tags[i], .Tag(i)) }
+        }
+        ui.row(flodd.Style { w: .Fill, cross: .Center }) { mut ui =>
+            ui.label("Bread is bought")
+            look.checkbox(mut ui, s.done, .Done)
+            ui.text_box("Bread", th.body(), flodd.Style { grow: 1.0 })
+            ui.label("Loading")
+            look.spinner(mut ui)
+        }
+        ui.label("Uploaded")
+        look.progress(mut ui, s.level)
+    }
+    look.group(mut ui) { mut ui =>
+        for i in 0..SIZES.len() {
+            if i > 0 { look.divider(mut ui) }
+            ui.key(i + 10)
+            look.choice(mut ui, SIZES[i], s.size == i, .Size(i))
+        }
+    }
+}
+
+priv fn buttons(s: State, look: flodd.Kit, mut ui: flodd.Ui<Msg>) {
+    look.card(mut ui) { mut ui =>
+        look.button(mut ui, "Continue", .Open)
+        look.tonal_button(mut ui, "Text size", .Sheet(true))
+        look.outlined_button(mut ui, "Leave the group", .Ask(true))
+        look.text_button(mut ui, "Not now", .Page(0))
+        look.disabled_button(mut ui, "Send")
+    }
+    if s.left {
+        ui.meaning(flodd.Meaning { role: .Status })
+        ui.text("You left the group.", look.th.body())
+    }
+}
+
+priv fn detail(s: State, look: flodd.Kit, mut ui: flodd.Ui<Msg>) {
+    look.card(mut ui) { mut ui => ui.text(if s.name.is_empty() { "Nobody has a name yet." } else { "This is ${s.name}." }, look.th.body()) }
+    look.button(mut ui, "Done", .Back)
+}

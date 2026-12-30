@@ -39,6 +39,7 @@ priv const RECORDED: u32 = 38
 priv const STREAM: u32 = 39
 priv const TALK: u32 = 40
 priv const FULL: u32 = 41
+priv const CALL: u32 = 42
 
 // How an order ends.
 priv const DONE: u32 = 0
@@ -145,6 +146,13 @@ fn App.carry_out(mut a: App, raw: [u8]) needs { Agent } fails { Problem, std.sys
             a.host.takes.retain { t => t != ms }
             a.says("recorded nothing but silence")
             a.answer(ms, DONE, "Type: audio/wav", silence())?
+        }
+        CALL => {
+            for (part, reply) in a.host.replies.clone() {
+                if name.contains(part) { a.says("called $name with \"${lossy(body)}\": answered by --reply"); return a.answer(id, DONE, "", reply)? }
+            }
+            a.says("called $name with \"${lossy(body)}\": refused, --reply $name=FILE answers it")
+            a.answer(id, REFUSED)?
         }
         SHARE | FILE | PHOTO | NOTE | PLACE | SCAN | PICK => {
             let what = match kind {

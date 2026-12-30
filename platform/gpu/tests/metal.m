@@ -1,5 +1,5 @@
 // Compares a space of the Metal renderer with that of the software renderer, as space.c does for OpenGL. For an effect say `effects`,
-// -DEFFECT and -DPAUSE=85 in place of `space` and -DSPACE. On a Mac:
+// -DEFFECT, -DSAMPLES=92 and -DPAUSE=0 in place of `space` and -DSPACE, and -framework ImageIO -framework CoreGraphics. On a Mac:
 //   out=out/gpu; mkdir -p $out; blood build space --release --emit staticlib -o $out/libspace.a; sh platform/gpu/shaders.sh $out
 //   clang -fobjc-arc -O2 -Wall -Wextra -Werror -DSPACE -DRELOAD -I$out -Iplatform/gpu platform/gpu/tests/metal.m platform/gpu/metal.m \
 //     platform/gpu/batch.c $out/libspace.a -framework Foundation -framework Metal -framework QuartzCore -o $out/metal
@@ -12,7 +12,7 @@
 #import <Foundation/Foundation.h>
 #import <QuartzCore/CAMetalLayer.h>
 #include <stdlib.h>
-#ifdef SURFACES
+#if defined(SURFACES) || defined(SAMPLES)
 #import <ImageIO/ImageIO.h>
 #endif
 
@@ -34,7 +34,7 @@ enum { NEAR = 4 }; // see run.sh
 enum { NEAR = 1 };
 #endif
 
-#ifdef SURFACES
+#if defined(SURFACES) || defined(SAMPLES)
 uint32_t fl_picture(uint64_t, const uint8_t *name, size_t, const uint8_t *, size_t);
 uint64_t fl_work(uint64_t, uint8_t *, size_t);
 uint64_t fl_file(uint64_t, uint32_t id, uint8_t *, size_t);
@@ -80,6 +80,9 @@ static bool still(NSData *fonts, float scale, const char *picture) {
     uint32_t *soft = calloc(count, 4);
     uint8_t *hard = NULL;
     if (!app || !twin || !gpu || !soft) { puts("it does not open"); return false; }
+#ifdef SAMPLES
+    for (int i = 0; i < 2; i++) if (!add(i ? app : twin, @"valley.jpg")) { puts("no pictures"); return false; }
+#endif
 #ifdef SURFACES
     for (int i = 0; i < 2; i++) if (!add(i ? app : twin, @"meadow.jpg") || !add(i ? app : twin, @"fox.png")) { puts("no pictures"); return false; }
 #endif
@@ -91,11 +94,17 @@ static bool still(NSData *fonts, float scale, const char *picture) {
             fl_event(k ? twin : app, DOWN, 0, W / 2 + PAUSE, H - 45, 0, now);
             fl_event(k ? twin : app, UP, 0, W / 2 + PAUSE, H - 45, 0, now);
         }
+#ifdef SAMPLES // the button that shows an effect over a photo
+        if (i == 60) for (int k = 0; k < 2; k++) {
+            fl_event(k ? twin : app, DOWN, 0, W / 2 + SAMPLES, H - 102, 0, now);
+            fl_event(k ? twin : app, UP, 0, W / 2 + SAMPLES, H - 102, 0, now);
+        }
+#endif
 #ifdef LOOKS
         // The glass and the mixed layers are at the end of the page.
         if (i == 100) for (int k = 0; k < 2; k++) fl_event(k ? twin : app, WHEEL, 0, 200, 400, 600, now);
 #endif
-#ifdef SURFACES
+#if defined(SURFACES) || defined(SAMPLES)
         if (!pictures(app) || !pictures(twin)) { puts("a picture is broken"); return false; }
 #endif
         const uint32_t bits = fl_frame(app, now, soft, count, damage, 4);
@@ -133,7 +142,12 @@ int main(int argc, char **argv) {
         NSData *fonts = argc > 1 ? [NSData dataWithContentsOfFile:@(argv[1])] : nil;
         if (!fonts) return 2;
         bool ok = still(fonts, 1, NULL);
-        ok &= still(fonts, 2, argc > 2 ? argv[2] : NULL);
+#ifdef SAMPLES
+        const float fine = 1.2f; // where the software renderer still has a pixel for each one of the screen
+#else
+        const float fine = 2;
+#endif
+        ok &= still(fonts, fine, argc > 2 ? argv[2] : NULL);
         puts(ok ? "ok" : "FAILED");
         return !ok;
     }

@@ -1,0 +1,33 @@
+/// Messages from a server that arrive also while the app is closed, as notifications. Android and browsers get them in the same way, by the standard Web Push
+/// (RFC 8030, 8291 and 8292), so one server with any of the many libraries for it reaches both, and nobody needs an account at Firebase.
+///
+/// The server has a pair of keys, which `npx web-push generate-vapid-keys` makes once. The app knows the public one:
+///
+/// ```blood
+/// .Bell => { let _ = w.push_on(KEY, .Pushes) }
+/// .Pushes => if w.reply() is .Ok(r) { send_home(r.text(), mut w) }     // your server keeps this text, and sends to it
+/// ```
+///
+/// A message is JSON: `{"title": "Buy milk", "text": "Until six", "address": "notes/7", "tag": "milk"}`. All but `title` can be left out, and they mean what they
+/// mean in a [[Note]]: a tap opens the app at `address`, see [[Work.visit]].
+namespace flodd
+
+/// Turns pushes on, and answers with the subscription as JSON, which a browser would give too: `endpoint`, where the server sends to, and `keys`, which it encrypts with.
+/// It can change, so an app that has pushes calls this at every start and passes it on. The first time the person is asked for permission, so do it when they see
+/// why, and in a browser in answer to a tap. `.Err(.Dismissed)` when they said no, `.Refused` where there are no pushes, such as on a phone without the services of Google.
+pub fn Work.push_on<Msg>(mut w: Work<Msg>, key: str, move then: Msg) -> u32 { w.ask(device_push("Push.on", key), move then) }
+
+/// Turns them off again.
+pub fn Work.push_off<Msg>(mut w: Work<Msg>, move then: Msg) -> u32 { w.ask(device_push("Push.off", ""), move then) }
+
+/// Gives the app the messages that arrive while the person looks at it, instead of showing them as notifications, for example in a chat. Each comes with `then`
+/// and is the text of what [[Work.called]] answers. [[Work.cancel]] ends it.
+///
+/// ```blood
+/// .Start => s.pushes = w.hear_pushes(.Pushed)
+/// .Pushed => if move w.called(s.pushes, .Pushed) is .More(r) { s.show(r.text()) }
+/// ```
+pub fn Work.hear_pushes<Msg>(mut w: Work<Msg>, move then: Msg) -> u32 { w.ask(device_push("Push.hear", ""), move then) }
+
+@inline(never)
+priv fn device_push(what: str, key: str) -> Order { calling(what, std.bytes.of_str(key)) }

@@ -1,0 +1,50 @@
+/// Devices near the person that speak Bluetooth Low Energy, such as a heart rate belt, a lamp or a scale, on Android and in Chrome and Edge. The person picks one in a dialog of the system,
+/// so the app never sees what else is around, and needs no permission to scan.
+///
+/// ```blood
+/// .Find => { let _ = w.find_bluetooth(["180d"], .Found) }                       // the service "heart rate"
+/// .Found => if w.reply() is .Ok(r) { s.belt = r.text(); s.beats = w.follow_bluetooth(s.belt, "180d/2a37", .Beat) }
+/// .Beat => match move w.called(s.beats, .Beat) {
+///     .More(r) => s.rate = r.body[1].to_u32()
+///     .Last(_) | .Failed(_) => s.beats = 0                                       // out of reach, so offer to try again
+/// }
+/// ```
+///
+/// A value of a device is named by its service and its characteristic, `180d/2a37`, each with four digits as in the lists of the Bluetooth SIG or as a whole UUID. The connection
+/// opens by itself with the first of these calls, and closes some seconds after the last. `.Err(.Offline)` when the device is off or too far away, `.Missing` when it has no such value,
+/// or the person has to pick it again, and `.Refused` where there is no Bluetooth.
+namespace flodd
+
+/// Lets the person pick a device, and answers with its id, which the app may keep, and with its name in the header `Name`. The first service is one that the device tells everybody about, and
+/// browsers want to hear of all others that the app uses too. Without any, all devices are shown. `.Err(.Dismissed)` when the person closed the dialog. Browsers open it only in answer to a tap.
+pub fn Work.find_bluetooth<Msg>(mut w: Work<Msg>, services: [str], move then: Msg) -> u32 {
+    w.ask(device_bluetooth("Bluetooth.find", in_a_line(services), "", []), move then)
+}
+
+/// Reads a value once. Its bytes are the `body` of the reply.
+pub fn Work.read_bluetooth<Msg>(mut w: Work<Msg>, device: str, value: str, move then: Msg) -> u32 {
+    w.ask(device_bluetooth("Bluetooth.read", device, value, []), move then)
+}
+
+/// Writes one, and answers when the device has it.
+pub fn Work.write_bluetooth<Msg>(mut w: Work<Msg>, device: str, value: str, bytes: [u8], move then: Msg) -> u32 {
+    w.ask(device_bluetooth("Bluetooth.write", device, value, bytes), move then)
+}
+
+/// Brings a value whenever the device says that it changed, see [[Work.called]], until [[Work.cancel]].
+pub fn Work.follow_bluetooth<Msg>(mut w: Work<Msg>, device: str, value: str, move then: Msg) -> u32 {
+    w.ask(device_bluetooth("Bluetooth.follow", device, value, []), move then)
+}
+
+priv fn in_a_line(all: [str]) -> str {
+    let out = ""
+    for one in all { if !out.is_empty() { out.push(" ") }; out.push(one) }
+    out
+}
+
+@inline(never)
+priv fn device_bluetooth(what: str, device: str, value: str, bytes: [u8]) -> Order {
+    let order = calling(what, std.bytes.of_str("$device\n$value\n"))
+    for b in bytes { order.body.push(b) }
+    order
+}

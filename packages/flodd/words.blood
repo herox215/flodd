@@ -98,7 +98,7 @@ priv fn word_key(text: str, size: f32, look: u32) -> u64 {
 priv fn piece_key(word: u64, x0: i32, x1: i32) -> u64 { mix(mix(word, x0.to_i64().to_u64()), x1.to_i64().to_u64()) }
 
 /// Splits the text of `n` into runs when it needs the system, and orders what is not measured yet.
-fn find_runs(mut n: Node, fonts: Fonts, mut wanted: Vec<WordOrder>) {
+fn find_runs(mut n: Node, fonts: Fonts, full: bool, mut wanted: Vec<WordOrder>) {
     n.runs.clear()
     n.up = std.f32.floor(n.font.lead * 0.5)
     n.down = n.font.lead - n.up
@@ -123,7 +123,7 @@ fn find_runs(mut n: Node, fonts: Fonts, mut wanted: Vec<WordOrder>) {
     if plain && n.spans.is_empty() { return }
     let text = "${n.shown()}"
     let runs: Vec<Run> = []
-    if plain { runs.push(Run { from: 0, to: text.len() }) } else { runs = itemize(fonts.pick(poorest), text, Manner { back: n.back, all: fonts.system.all }) }
+    if plain { runs.push(Run { from: 0, to: text.len() }) } else { runs = itemize(fonts.pick(poorest), text, Manner { back: n.back, all: fonts.system.all }, full) }
     if !n.spans.is_empty() { runs = split_runs(runs, n.spans) }
     let size = n.font.size
     let above = std.f32.round(face.ascent * size)

@@ -73,12 +73,13 @@ public final class FloddActivity extends Activity {
 
     @Override
     protected void onActivityResult(int id, int result, Intent data) {
+        if (Has.CALL && view.jobs() != null && view.jobs().brought(id, result == RESULT_OK, data)) return;
         if ((Has.PHOTO || Has.PICK) && view.jobs() != null) view.jobs().result(id, result == RESULT_OK, data);
     }
 
     @Override
     public void onRequestPermissionsResult(int id, String[] permissions, int[] granted) {
-        if (Has.NOTE || Has.PLACE || Has.EXACT || Has.SCAN || Has.RECORD) Allow.answered(this);
+        if (Has.NOTE || Has.PLACE || Has.EXACT || Has.SCAN || Has.RECORD || Has.CALL) Allow.answered(this);
     }
 
     @Override
@@ -98,11 +99,13 @@ public final class FloddActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (Has.PUSH) Push.front = true;
         if (Has.ENTER && view.jobs() != null) view.jobs().here();
     }
 
     @Override
     protected void onPause() {
+        if (Has.PUSH) Push.front = false;
         if (Has.ENTER && view.jobs() != null) view.jobs().left();
         view.pause();
         super.onPause();

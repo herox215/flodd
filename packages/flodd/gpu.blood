@@ -253,8 +253,8 @@ priv fn Batch.whole(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, v
 
 fn Batch.pass(mut b: Batch, list: flodd.DisplayList, cmds: [flodd.Cmd], fonts: flodd.Fonts, view: flodd.Box2, scale: f32, mut boxes: [u32], mut atlas: [u8], parts: flodd.Parts) {
     let clip = view
-    for cmd in cmds {
-        match cmd {
+    for i in 0..cmds.len() {
+        match cmds[i] {
             .Clip { rect } => clip = rect.outer(scale).cut(view)
             .Fill { rect, color, radius, border, border_color } => {
                 let edged = border > 0.0 && border_color.a > 0
@@ -264,7 +264,15 @@ fn Batch.pass(mut b: Batch, list: flodd.DisplayList, cmds: [flodd.Cmd], fonts: f
                 if seen.is_empty() { continue }
                 let width = if edged { flodd.border_px(border, scale).to_u32() } else { 0 }
                 let r = box.fit_radius(radius * scale)
-                b.push(mut boxes, seen, pair(near(box.x0), near(box.y0)), pair(near(box.x1), near(box.y1)), color, border_color, r, width)
+                let (first, last) = (pair(near(box.x0), near(box.y0)), pair(near(box.x1), near(box.y1)))
+                if parts.shadows && !edged && color.a < 255 {
+                    let hidden = flodd.hidden_part(cmds[i + 1..], seen, clip, scale)
+                    if !hidden.is_empty() {
+                        for part in seen.around(hidden) { if !part.is_empty() { b.push(mut boxes, part, first, last, color, border_color, r, 0) } }
+                        continue
+                    }
+                }
+                b.push(mut boxes, seen, first, last, color, border_color, r, width)
             }
             .Grain { rect, color, radius, flooded } => {
                 let box = rect.snap(scale)
@@ -275,7 +283,7 @@ fn Batch.pass(mut b: Batch, list: flodd.DisplayList, cmds: [flodd.Cmd], fonts: f
                 b.push(mut boxes, seen, pair(near(box.x0), near(box.y0)), pair(near(box.x1), near(box.y1)), color, flodd.CLEAR, r, kind)
             }
             .Icon { x, y, size, color, unit, key, at, len, fade } => {
-                assert parts.icons
+                assert parts.icons || parts.checks
                 if color.a == 0 && fade.to.a == 0 { continue }
                 let left = flodd.to_pixel(x * scale)
                 let top = flodd.to_pixel(y * scale)
@@ -321,7 +329,7 @@ fn Batch.pass(mut b: Batch, list: flodd.DisplayList, cmds: [flodd.Cmd], fonts: f
                 b.push(mut boxes, seen, pair(near(box.x0), near(box.y0)), pair(near(box.x1), near(box.y1)), flodd.CLEAR.alpha(alpha), flodd.CLEAR, r, kind)
             }
             .Look { rect, at, k, alpha } => {
-                if parts.looks { flodd.place_look(mut b, mut boxes, mut atlas, clip, list, at, rect, k, alpha, scale, view, parts); if b.full { return } }
+                if parts.looks { for part in list.coats[at].shown(rect, k, scale, clip) { flodd.place_look(mut b, mut boxes, mut atlas, part, list, at, rect, k, alpha, scale, view, parts); if b.full { return } } }
             }
             .Leaf { id, m, alpha } => {
                 if parts.turn { flodd.place_leaf(mut b, mut boxes, clip, list, id, m, alpha, scale, parts) }
@@ -331,7 +339,7 @@ fn Batch.pass(mut b: Batch, list: flodd.DisplayList, cmds: [flodd.Cmd], fonts: f
             }
             .Film { rect, id, radius, alpha } => {
                 if parts.lottie { flodd.place_lottie(mut b, mut boxes, clip, list, id, rect, radius, alpha, scale) }
-                if parts.effects { flodd.place_effect(mut b, mut boxes, clip, list, id, rect, radius, alpha, scale) }
+                if parts.effects { flodd.place_effect(mut b, mut boxes, clip, list, id, rect, radius, alpha, scale, parts) }
             }
             .Text { x, y, size, color, face, gap, at, len } => {
                 if color.a == 0 { continue }

@@ -182,7 +182,7 @@ pub fn App.frame<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, now: f6
         app.waiting = !app.list.wanted.is_empty() || !app.ui.tree.wanted.is_empty()
         app.repaint = app.waiting
         if app.waiting { app.ui.tree.damage = damage; return Frame { waits: true } }
-        if parts.web { app.load_pictures() }
+        if parts.web { app.load_pictures(parts) }
         if parts.views { app.place_views() }
     }
     let n = if parts.texts { app.typing() } else { NIL }
@@ -248,13 +248,13 @@ fn App.settle<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, view: (S, 
         app.ui.tree.short_list = false
         view(app.state, mut app.ui)
         app.choose_font()
-        app.ui.right_to_left(false)
+        app.ui.turn_to(false)
         // The field or slider that input was meant for is gone.
         app.ui.typed = .None
         app.ui.drag = .None
         app.ui.nudge = .None
         app.drop_input(parts)
-        layout(mut app.ui.tree, app.fonts, app.ui.window.w, app.ui.window.h)
+        layout(mut app.ui.tree, app.fonts, parts, app.ui.window.w, app.ui.window.h)
         if app.ui.tree.short_list { app.stale = true }
     }
 }

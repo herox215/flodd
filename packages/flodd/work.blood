@@ -92,6 +92,8 @@ pub enum Job {
     Talk
     /// Take the whole screen, see `gear.blood`.
     Full
+    /// Code for one platform, see `call.blood`.
+    Call
 }
 
 /// One piece of work for the host. What `name`, `head` and `ms` mean depends on the job.
@@ -124,6 +126,8 @@ pub struct Work<Msg> {
     priv address: Option<str> = .None
     /// Pictures that the app takes over after `on`.
     priv pictures: Vec<NewPicture> = []
+    /// See `offline.blood`.
+    priv keeping: Vec<Keeping<Msg>> = []
 }
 
 /// For a test that calls `on` by itself.
@@ -200,7 +204,7 @@ pub fn Work.save_then<Msg>(mut w: Work<Msg>, key: str, bytes: [u8], move then: M
 pub fn Work.remove<Msg>(mut w: Work<Msg>, key: str) -> u32 { w.order(device_keep(.Remove, key, [])) }
 
 @inline(never)
-priv fn device_keep(job: Job, key: str, bytes: [u8]) -> Order { Order { job, name: key.clone(), body: bytes.to_vec() } }
+fn device_keep(job: Job, key: str, bytes: [u8]) -> Order { Order { job, name: key.clone(), body: bytes.to_vec() } }
 
 /// Opens a page in a new tab, or on a phone in the browser. `url` starts with `https:`, `http:`, `mailto:` or
 /// `tel:`. Browsers allow it only in answer to a tap or key.
@@ -241,7 +245,16 @@ pub fn App.next_order<S, Msg>(mut app: App<S, Msg>) -> Option<Order> { app.work.
 /// Hands in the result of an order: an empty [[Reply]] when it has none. Answers false when
 /// nobody waits for it.
 pub fn App.answer<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, id: u32, move got: Result<Reply, Trouble>, on: (mut S, move Msg, mut Work<Msg>) -> (), parts: Parts = Parts { }) -> bool {
-    if parts.web && app.ui.tree.web.waits(id) { app.took_picture(id, move got); return true }
+    if parts.web && app.ui.tree.web.waits(id) { app.took_picture(id, move got, parts); return true }
+    if parts.kept && app.work.kept_by(id) < app.work.keeping.len() {
+        let i = app.work.kept_by(id)
+        let .Some((msg, result)) = app.work.goes_on(i, id, move got) else { return true }
+        app.deliver(on, parts)
+        app.work.got = move result
+        app.send(msg, on, parts)
+        app.work.got = .Err(.Missing)
+        return true
+    }
     let .Some(waiting) = app.work.take(id) else { return false }
     app.deliver(on, parts)
     app.work.got = move got

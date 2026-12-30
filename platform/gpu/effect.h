@@ -11,6 +11,9 @@ typedef struct {
     uint32_t id[2];
     GLuint program; // 0 when the driver does not take it; then the box stays empty
     GLint in, size;
+#ifdef SAMPLES
+    GLint pictures;
+#endif
 } FloddEffect;
 
 struct FloddEffects {
@@ -41,6 +44,9 @@ static FloddEffect *find_effect(struct FloddEffects *s, const uint32_t *words) {
     free(whole);
     one->in = glGetUniformLocation(one->program, "u_in");
     one->size = glGetUniformLocation(one->program, "u_size");
+#ifdef SAMPLES
+    one->pictures = glGetUniformLocation(one->program, "u_p");
+#endif
     return one;
 }
 
@@ -55,7 +61,7 @@ static GLuint effect_texture(uint32_t w, uint32_t h) {
     return texture;
 }
 
-static bool draw_effect(FloddGl *gl, struct FloddEffects *s, uint32_t place, const uint32_t *words) {
+static bool draw_effect(FloddGl *gl, struct FloddEffects *s, uint32_t place, const uint32_t *words, uint32_t count) {
     const uint32_t w = words[3], h = words[4], inputs = words[7];
     if (!s->sizes[place][0] || s->sizes[place][0] != w || s->sizes[place][1] != h) {
         if (!keep(gl, place, effect_texture(w, h))) return false;
@@ -84,6 +90,17 @@ static bool draw_effect(FloddGl *gl, struct FloddEffects *s, uint32_t place, con
         // The places of the elements follow each other.
         glUniform4fv(one->in < 0 ? -1 : one->in + (GLint)(inputs / 4), 1, in);
     }
+#ifdef SAMPLES
+    // The places of its pictures come last. Their units belong to nobody else.
+    const uint32_t from = EFFECT_HEAD + inputs + (words[8] + 3) / 4;
+    for (uint32_t i = from; i < count; i++) {
+        glActiveTexture(GL_TEXTURE8 + i - from);
+        glBindTexture(GL_TEXTURE_2D, words[i] < gl->picture_room ? gl->pictures[words[i]] : 0);
+    }
+    glActiveTexture(GL_TEXTURE0);
+    if (count > from) glUniform1iv(one->pictures, 4, (const GLint[]){8, 9, 10, 11});
+#endif
+    (void)count;
     glDrawArrays(GL_TRIANGLES, 0, 3);
     return true;
 }
@@ -106,8 +123,7 @@ static bool do_effects(FloddGl *gl, uint64_t app) {
     bool ok = true, any = false;
     for (uint32_t i = 0; ok && i < gl->batch.step_count; i++) {
         const FloddStep *step = &gl->batch.steps[i];
-        if (step->op == FLODD_DONE) continue;
-        if (step->op >= FLODD_BIND) break;
+        if (step->op >= FLODD_BIND && step->op != FLODD_DONE) break;
         if (!is_effect(step)) {
             if (s && step->texture < s->room) s->sizes[step->texture][0] = 0;
             continue;
@@ -125,7 +141,7 @@ static bool do_effects(FloddGl *gl, uint64_t app) {
         }
         any = true;
         uint32_t *words = effect_room(s, step->texture) ? flodd_batch_pixels(app, step) : NULL;
-        ok = words && draw_effect(gl, s, step->texture, words);
+        ok = words && draw_effect(gl, s, step->texture, words, step->a & 0x7fffffff);
         free(words);
     }
     if (any) {

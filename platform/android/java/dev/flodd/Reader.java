@@ -1,6 +1,8 @@
 package dev.flodd;
 
+import android.content.ClipboardManager;
 import android.graphics.Rect;
+import android.icu.text.BreakIterator;
 import android.os.Bundle;
 import android.util.SparseArray;
 import android.view.MotionEvent;
@@ -44,6 +46,21 @@ final class Reader extends AccessibilityNodeProvider {
     private static final float STEP = 0.05f;
     private static final int NOBODY = Integer.MIN_VALUE;
 
+    /** The units that a service moves by. Lines are missing, because only the core knows where they break. */
+    private static final int STEPS = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER | AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD
+            | AccessibilityNodeInfo.MOVEMENT_GRANULARITY_PARAGRAPH;
+
+    /** The field that has the focus. Places are UTF-16 units. */
+    interface Typing {
+        int anchor();
+        int caret();
+        void select(int anchor, int caret);
+        /** Puts this in the place of the whole text. */
+        void write(CharSequence text);
+        /** Sends one of the keys of Core. */
+        boolean key(int key);
+    }
+
     /** One entry of the list. */
     private static final class Entry {
         long id;
@@ -58,6 +75,9 @@ final class Reader extends AccessibilityNodeProvider {
         String label = "", content = "", testId = "";
 
         boolean is(int flag) { return (flags & flag) != 0; }
+        boolean secret() { return role == FIELD && (value == PASSWORD || value == NEW_PASSWORD); }
+        /** What a service reads letter by letter. */
+        String words() { return role == FIELD ? content : role == TEXT || role == HEADING || role == STATUS ? label : ""; }
         boolean scrolls() { return role == REGION || role == LIST; }
         /** Has nothing to say itself. */
         boolean silent() { return label.isEmpty() && (scrolls() || role == ROW || role == GROUP || role == IMAGE); }
@@ -68,6 +88,7 @@ final class Reader extends AccessibilityNodeProvider {
     private final float scale;
     private final Runnable acted;
     private final Consumer<Rect> mark;
+    private final Typing typing;
     private final AccessibilityManager manager;
     private final AccessibilityManager.AccessibilityStateChangeListener listener;
     private final int[] info = new int[2];
@@ -81,18 +102,21 @@ final class Reader extends AccessibilityNodeProvider {
     };
     private int next = 1, reading = NOBODY, hovered = NOBODY;
     private Rect marked = new Rect();
+    /** What the services know of the selection, and how far they have read in a text without a caret. */
+    private int selected = NOBODY, anchor, caret, spotIn = NOBODY, spot;
     private boolean dirty = true, waiting, closed;
     private long last;
     private final Runnable later = () -> { waiting = false; refresh(); };
 
     /** scale is physical pixels per logical pixel. acted runs after a request changed the app and asks for a frame.
-     * mark shows where the service reads; the box is empty while it reads nothing. */
-    Reader(View view, long host, float scale, Runnable acted, Consumer<Rect> mark) {
+     * mark shows where the service reads; the box is empty while it reads nothing. typing may be null in an app without fields. */
+    Reader(View view, long host, float scale, Runnable acted, Consumer<Rect> mark, Typing typing) {
         this.view = view;
         this.host = host;
         this.scale = scale;
         this.acted = acted;
         this.mark = mark;
+        this.typing = typing;
         manager = view.getContext().getSystemService(AccessibilityManager.class);
         listener = on -> { if (on) { dirty = true; refresh(); } };
         manager.addAccessibilityStateChangeListener(listener);
@@ -205,7 +229,11 @@ final class Reader extends AccessibilityNodeProvider {
         if (closed || !manager.isEnabled()) return;
         last = android.os.SystemClock.uptimeMillis();
         Map<Long, Entry> before = byId;
-        if (!read()) return;
+        if (read()) compare(before);
+        selection();
+    }
+
+    private void compare(Map<Long, Entry> before) {
         if (reading != NOBODY && byNumber.get(reading) == null) reading = NOBODY;
         mark();
         if (hovered != NOBODY && byNumber.get(hovered) == null) hovered = NOBODY;
@@ -224,6 +252,29 @@ final class Reader extends AccessibilityNodeProvider {
             if (e.is(FOCUSED) && !old.is(FOCUSED)) send(e.number, AccessibilityEvent.TYPE_VIEW_FOCUSED);
             if (e.role == FIELD && e.is(FOCUSED) && !e.content.equals(old.content)) typed(e, old.content);
         }
+    }
+
+    /** Says where the caret is now. */
+    private void selection() {
+        Entry e = typing == null ? null : focused();
+        int now = e == null ? NOBODY : e.number;
+        if (e == null || now == selected && anchor == typing.anchor() && caret == typing.caret()) { selected = now; return; }
+        selected = now;
+        anchor = typing.anchor();
+        caret = typing.caret();
+        // The places would say how long a password is.
+        if (e.secret()) return;
+        AccessibilityEvent event = event(now, AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED);
+        event.getText().add(e.content);
+        event.setFromIndex(anchor);
+        event.setToIndex(caret);
+        event.setItemCount(e.content.length());
+        send(event);
+    }
+
+    private Entry focused() {
+        for (Entry e : entries) if (e.role == FIELD && e.is(FOCUSED)) return e;
+        return null;
     }
 
     private void announce(Entry e, int type, int change) {
@@ -346,6 +397,11 @@ final class Reader extends AccessibilityNodeProvider {
         boolean words = e.role == TEXT || e.role == HEADING || e.role == STATUS;
         if (words) info.setText(e.label);
         else if (e.role != FIELD && !e.label.isEmpty()) info.setContentDescription(e.label);
+        if (!e.words().isEmpty()) {
+            info.setMovementGranularities(STEPS);
+            info.addAction(AccessibilityAction.ACTION_NEXT_AT_MOVEMENT_GRANULARITY);
+            info.addAction(AccessibilityAction.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY);
+        }
         if (e.is(TAPS)) {
             info.setClickable(true);
             info.setFocusable(true);
@@ -375,13 +431,14 @@ final class Reader extends AccessibilityNodeProvider {
                 info.setHintText(e.label);
                 info.setShowingHintText(e.content.isEmpty());
                 info.setEditable(true);
-                info.setPassword(e.value == PASSWORD || e.value == NEW_PASSWORD);
+                info.setPassword(e.secret());
                 info.setMultiLine(e.is(LINES));
                 info.setFocusable(true);
                 info.setFocused(e.is(FOCUSED));
                 info.setClickable(true);
                 info.addAction(AccessibilityAction.ACTION_CLICK);
                 info.addAction(AccessibilityAction.ACTION_FOCUS);
+                if (typing != null) editable(e, info);
                 break;
             case REGION: case LIST:
                 info.setScrollable(e.reach > 0);
@@ -395,6 +452,19 @@ final class Reader extends AccessibilityNodeProvider {
         info.setAccessibilityFocused(reading == number);
         info.addAction(reading == number ? AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS : AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS);
         return info;
+    }
+
+    /** What the menu of a service offers for a field. */
+    private void editable(Entry e, AccessibilityNodeInfo info) {
+        info.addAction(AccessibilityAction.ACTION_SET_TEXT);
+        if (!e.content.isEmpty()) info.addAction(AccessibilityAction.ACTION_SET_SELECTION);
+        if (!e.is(FOCUSED)) return;
+        info.setTextSelection(typing.anchor(), typing.caret());
+        if (typing.anchor() != typing.caret() && !e.secret()) {
+            info.addAction(AccessibilityAction.ACTION_COPY);
+            info.addAction(AccessibilityAction.ACTION_CUT);
+        }
+        if (view.getContext().getSystemService(ClipboardManager.class).hasPrimaryClip()) info.addAction(AccessibilityAction.ACTION_PASTE);
     }
 
     @SuppressWarnings("deprecation") // the constructor needs API 30
@@ -455,6 +525,25 @@ final class Reader extends AccessibilityNodeProvider {
             if (e.role != SLIDER || arguments == null || !arguments.containsKey(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE)) return false;
             return act(e, SET, arguments.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE) / 100);
         }
+        boolean next = action == AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY;
+        if (next || action == AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY) {
+            return arguments != null && step(e, action, next, arguments.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT),
+                    arguments.getBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN));
+        }
+        if (e.role == FIELD && typing != null) {
+            switch (action) {
+                case AccessibilityNodeInfo.ACTION_COPY: return !e.secret() && key(e, Core.COPY_KEY);
+                case AccessibilityNodeInfo.ACTION_CUT: return !e.secret() && key(e, Core.CUT_KEY);
+                case AccessibilityNodeInfo.ACTION_PASTE: return key(e, Core.PASTE_KEY);
+                case AccessibilityNodeInfo.ACTION_SET_SELECTION: return select(e, arguments);
+                case AccessibilityNodeInfo.ACTION_SET_TEXT:
+                    if (!enter(e)) return false;
+                    CharSequence text = arguments == null ? null : arguments.getCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE);
+                    typing.write(text == null ? "" : text);
+                    return changed();
+                default: break;
+            }
+        }
         boolean on = action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || action == AccessibilityAction.ACTION_SCROLL_DOWN.getId();
         boolean back = action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD || action == AccessibilityAction.ACTION_SCROLL_UP.getId();
         if (!on && !back) return false;
@@ -463,6 +552,75 @@ final class Reader extends AccessibilityNodeProvider {
         float way = on ? 1 : -1;
         if (e.role == SLIDER) return act(e, SET, e.value + way * STEP);
         return e.scrolls() && act(e, SCROLL, Math.max(0, Math.min(e.reach, e.value + way * e.height)));
+    }
+
+    // Text
+
+    /** Gives a field the focus that these requests need. */
+    private boolean enter(Entry e) { return e.is(FOCUSED) || act(e, FOCUS, 0); }
+
+    private boolean changed() {
+        dirty = true;
+        acted.run();
+        return true;
+    }
+
+    private boolean key(Entry e, int key) { return e.is(FOCUSED) && typing.key(key) && changed(); }
+
+    /** Without places the selection ends where the caret is. */
+    private boolean select(Entry e, Bundle arguments) {
+        int from = arguments == null ? -1 : arguments.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, -1);
+        int to = arguments == null ? -1 : arguments.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, -1);
+        if (Math.max(from, to) > e.content.length() || (from < 0) != (to < 0) || !enter(e)) return false;
+        typing.select(from < 0 ? typing.caret() : from, to < 0 ? typing.caret() : to);
+        return changed();
+    }
+
+    /** Reads the next piece of a text. In the field with the focus the caret goes along. */
+    private boolean step(Entry e, int action, boolean next, int unit, boolean extend) {
+        String text = e.words();
+        boolean live = typing != null && e.role == FIELD && e.is(FOCUSED);
+        int at = live ? typing.caret() : spotIn == e.number ? Math.min(spot, text.length()) : next ? 0 : text.length();
+        int[] piece = piece(text, at, next, unit);
+        if (piece == null) return false;
+        int to = next ? piece[1] : piece[0];
+        if (live) {
+            typing.select(extend ? typing.anchor() : to, to);
+            changed();
+        } else {
+            spotIn = e.number;
+            spot = to;
+        }
+        AccessibilityEvent event = event(e.number, AccessibilityEvent.TYPE_VIEW_TEXT_TRAVERSED_AT_MOVEMENT_GRANULARITY);
+        event.getText().add(text);
+        event.setFromIndex(piece[0]);
+        event.setToIndex(piece[1]);
+        event.setAction(action);
+        event.setMovementGranularity(unit);
+        send(event);
+        return true;
+    }
+
+    /** Start and end of the piece behind or before `at`, null at the end of the text. Words are without the spaces and marks between them. */
+    private static int[] piece(String text, int at, boolean next, int unit) {
+        if (unit == AccessibilityNodeInfo.MOVEMENT_GRANULARITY_PARAGRAPH) {
+            int way = next ? 1 : -1, near = next ? at : at - 1;
+            while (near >= 0 && near < text.length() && text.charAt(near) == '\n') near += way;
+            if (near < 0 || near >= text.length()) return null;
+            int end = text.indexOf('\n', near);
+            return new int[] {next ? near : text.lastIndexOf('\n', near) + 1, next ? end < 0 ? text.length() : end : near + 1};
+        }
+        boolean word = unit == AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD;
+        if (!word && unit != AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER) return null;
+        BreakIterator all = word ? BreakIterator.getWordInstance() : BreakIterator.getCharacterInstance();
+        all.setText(text);
+        while (true) {
+            int to = next ? at < text.length() ? all.following(at) : BreakIterator.DONE : at > 0 ? all.preceding(at) : BreakIterator.DONE;
+            if (to == BreakIterator.DONE) return null;
+            int from = Math.min(at, to), until = Math.max(at, to);
+            if (!word || text.codePoints().skip(text.codePointCount(0, from)).limit(text.codePointCount(from, until)).anyMatch(Character::isLetterOrDigit)) return new int[] {from, until};
+            at = to;
+        }
     }
 
     private boolean act(Entry e, int kind, float value) {

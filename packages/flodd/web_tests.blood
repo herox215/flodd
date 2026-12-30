@@ -1,5 +1,8 @@
 namespace flodd
 
+/// Without a look into the storage first, which `offline_tests.blood` has.
+priv const SEEN: Parts = Parts { kept: false }
+
 /// Addresses to show, one below the other in a page that scrolls.
 priv fn wall(s: Vec<str>, mut ui: Ui<u64>) {
     ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
@@ -13,7 +16,7 @@ priv fn wall(s: Vec<str>, mut ui: Ui<u64>) {
 
 priv fn wall_on(mut s: Vec<str>, move m: u64, mut w: Work<u64>) { if m == 0 { s.clear() } else { w.remove_picture(s[0]) } }
 
-priv fn see(mut app: App<Vec<str>, u64>) { let _ = app.frame(0.0, wall, wall_on) }
+priv fn see(mut app: App<Vec<str>, u64>) { let _ = app.frame(0.0, wall, wall_on, SEEN) }
 
 priv fn takes(mut app: App<Vec<str>, u64>) -> Vec<Order> {
     let out: Vec<Order> = []
@@ -40,20 +43,20 @@ test "a picture from the web is loaded once it is on the screen, and only once" 
         app.refresh()
         see(mut app)
         assert takes(mut app).is_empty() && state_of(app.ui.tree, key_of("https://a.b/0")) == .Loading
-        assert app.answer(asked[0].id, .Ok(Reply { body: red_file(4)? }), wall_on)
+        assert app.answer(asked[0].id, .Ok(Reply { body: red_file(4)? }), wall_on, SEEN)
         see(mut app)
         assert state_of(app.ui.tree, key_of("https://a.b/0")) == .Here && takes(mut app).is_empty()
         let shown: u64 = 0
         for c in app.list.cmds { if c is .Picture { .. } { shown += 1 } }
         assert shown == 1
         // A late answer to the same order is for nobody.
-        assert !app.answer(asked[0].id, .Err(.Offline), wall_on)
-        let _ = app.event(.Wheel { x: 50.0, y: 50.0, dy: 100.0 }, wall, wall_on)
+        assert !app.answer(asked[0].id, .Err(.Offline), wall_on, SEEN)
+        let _ = app.event(.Wheel { x: 50.0, y: 50.0, dy: 100.0 }, wall, wall_on, SEEN)
         see(mut app)
         assert takes(mut app).map { o => o.name.clone() } == ["https://a.b/3", "https://a.b/4"]
         // Removing it asks for a new one.
-        let _ = app.event(.Wheel { x: 50.0, y: 50.0, dy: -100.0 }, wall, wall_on)
-        app.send(1, wall_on)
+        let _ = app.event(.Wheel { x: 50.0, y: 50.0, dy: -100.0 }, wall, wall_on, SEEN)
+        app.send(1, wall_on, SEEN)
         see(mut app)
         assert takes(mut app).map { o => o.name.clone() } == ["https://a.b/0"]
     }
@@ -65,7 +68,7 @@ test "only a few pictures load at a time" {
         see(mut app)
         let asked = takes(mut app)
         assert asked.len() == AT_ONCE
-        assert app.answer(asked[2].id, .Err(.Refused), wall_on)
+        assert app.answer(asked[2].id, .Err(.Refused), wall_on, SEEN)
         assert takes(mut app).map { o => o.name.clone() } == ["https://a.b/6"]
     }
 }
@@ -77,18 +80,18 @@ test "without a connection the app tries again after longer and longer waits, an
         for wait in [2000u32, 4000, 8000, 16000, 32000, 60000, 60000] {
             let asked = takes(mut app)
             assert asked.len() == 1 && asked[0].job is .Fetch
-            assert app.answer(asked[0].id, if wait == 4000 { .Ok(Reply { status: 503 }) } else { .Err(.Offline) }, wall_on)
+            assert app.answer(asked[0].id, if wait == 4000 { .Ok(Reply { status: 503 }) } else { .Err(.Offline) }, wall_on, SEEN)
             see(mut app)
             assert state_of(app.ui.tree, key_of("https://a.b/0")) == .Failed && node_with(app.ui.tree, "no") != NIL
             let rest = takes(mut app)
             assert rest.len() == 1 && rest[0].job is .Timer && rest[0].ms == wait
-            assert app.answer(rest[0].id, .Ok(Reply { }), wall_on)
+            assert app.answer(rest[0].id, .Ok(Reply { }), wall_on, SEEN)
         }
         let asked = takes(mut app)
-        assert app.answer(asked[0].id, .Ok(Reply { status: 404 }), wall_on)
+        assert app.answer(asked[0].id, .Ok(Reply { status: 404 }), wall_on, SEEN)
         see(mut app)
         assert takes(mut app).is_empty() && state_of(app.ui.tree, key_of("https://a.b/0")) == .Failed
-        app.send(0, wall_on)
+        app.send(0, wall_on, SEEN)
         see(mut app)
         app.state = urls(1)
         app.refresh()
@@ -102,12 +105,12 @@ test "files that nothing shows make room" {
         let app = App.new<Vec<str>, u64>(urls(2), test_fonts()?, 100.0, 100.0)
         app.ui.tree.web.most = red_file(4)?.len() * 2
         see(mut app)
-        for o in takes(mut app) { assert app.answer(o.id, .Ok(Reply { body: red_file(4)? }), wall_on) }
+        for o in takes(mut app) { assert app.answer(o.id, .Ok(Reply { body: red_file(4)? }), wall_on, SEEN) }
         see(mut app)
         app.state = ["https://a.b/1", "https://a.b/new"]
         app.refresh()
         see(mut app)
-        for o in takes(mut app) { assert app.answer(o.id, .Ok(Reply { body: red_file(4)? }), wall_on) }
+        for o in takes(mut app) { assert app.answer(o.id, .Ok(Reply { body: red_file(4)? }), wall_on, SEEN) }
         assert app.ui.tree.sizes.get(key_of("https://a.b/0")) is .None && !app.ui.tree.web.has(key_of("https://a.b/0"))
         assert app.ui.tree.sizes.get(key_of("https://a.b/1")) is .Some(_) && app.ui.tree.sizes.get(key_of("https://a.b/new")) is .Some(_)
     }
@@ -125,18 +128,18 @@ priv fn free_on(mut _s: str, move _m: u64, mut _w: Work<u64>) { }
 test "a picture without a size is loaded too, and one of the app in its place is not" {
     provide { std.sys.Host } {
         let app = App.new<str, u64>("", test_fonts()?, 100.0, 100.0)
-        let _ = app.frame(0.0, free_size, free_on)
+        let _ = app.frame(0.0, free_size, free_on, SEEN)
         let .Some(a) = app.next_order() else { assert false; return }
         assert a.name == "/a.png"
         let .Some(b) = app.next_order() else { assert false; return }
         assert b.name == "/b.png"
-        assert app.answer(b.id, .Err(.Refused), free_on)
+        assert app.answer(b.id, .Err(.Refused), free_on, SEEN)
         app.state = "own"
         app.refresh()
-        let _ = app.frame(1.0, free_size, free_on)
+        let _ = app.frame(1.0, free_size, free_on, SEEN)
         assert app.next_order() is .None
-        assert app.answer(a.id, .Ok(Reply { body: red_file(4)? }), free_on)
-        let _ = app.frame(2.0, free_size, free_on)
+        assert app.answer(a.id, .Ok(Reply { body: red_file(4)? }), free_on, SEEN)
+        let _ = app.frame(2.0, free_size, free_on, SEEN)
         assert app.list.cmds.len() == 2
     }
 }

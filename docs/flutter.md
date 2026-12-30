@@ -26,7 +26,7 @@ The order inside "Missing" is the order in which typical apps need it.
 | Transform, RotatedBox | `ui.turn` with a `Pose`: angle, scale, slant, distance |
 | The packages flutter_scene, model_viewer_plus and three_js | `ui.space` with blocks, balls, models and figures that move from .glb files, shadows, pictures on surfaces, a sky, metal, lamps, a mirror, a glow, dust and sparks; without bumps |
 | The package lottie | `ui.lottie`, from `flodd lottie FILE` |
-| FragmentProgram, FragmentShader, the package flutter_shaders | `ui.effect`, from `flodd effect FILE.frag`; without `sampler2D` |
+| FragmentProgram, FragmentShader, the package flutter_shaders | `ui.effect`, from `flodd effect FILE.frag`; with a `sampler2D` (`setImageSampler`) `ui.picture_effect` |
 | InteractiveViewer | `ui.zoom` with a `Zoom` that the app keeps |
 | CustomPaint | `ui.draw`: lines, areas, circles, SVG paths and texts |
 | LinearGradient, RadialGradient | `Fade.line`, `Fade.round` for the shapes of `ui.draw`, between two colours |
@@ -39,7 +39,7 @@ The order inside "Missing" is the order in which typical apps need it.
 | Scaffold, CustomScrollView | `ui.page` |
 | TextTheme | `th.title()`, `th.heading()`, `th.body()`, `th.note()` |
 | SafeArea, MediaQuery | `ui.insets`, `ui.window()` |
-| `textAlign`, `maxLines`, `TextOverflow.ellipsis` | `TextStyle.align`, `TextStyle.lines` |
+| `textAlign`, `TextAlign.justify`, `maxLines`, `TextOverflow.ellipsis` | `TextStyle.align`, `font.justified()`, `TextStyle.lines` |
 | Text, SelectableText, SelectionArea, TextField | `ui.text`, `ui.selectable`, `ui.selection`, `ui.text_field`, `ui.text_area`; `ui.entry` for the keyboard and passwords |
 | Emoji and all scripts | Automatic: the system draws what the font of the app lacks, and each paragraph takes its direction from its first letter |
 | `Directionality`, EdgeInsetsDirectional, AlignmentDirectional | `ui.right_to_left` turns the whole layout, or a part of it. `Insets.l` and `.Start` are always the side where it starts |
@@ -71,7 +71,8 @@ The order inside "Missing" is the order in which typical apps need it.
 | FutureBuilder, Timer, http, shared_preferences | `Work` |
 | sqflite, drift, sqlite3 | `w.query` and `w.change` with a `flodd.Database`, see [Databases](guide.md#databases) |
 | The packages share_plus, image_picker, flutter_local_notifications, geolocator, mobile_scanner | `w.share`, `w.share_file`, `w.photo`, `w.notify`, `w.remind`, `w.locate`, `w.locate_exactly`, `w.scan` |
-| The packages flutter_map and google_maps_flutter | `ui.map` with `ui.pin`, from any server of tiles; without turning, 3D and offline maps |
+| Cupertino widgets, CupertinoButton, CupertinoSwitch, CupertinoSlider, CupertinoTabBar, CupertinoNavigationBar, CupertinoAlertDialog, Material 3, `ColorScheme.fromSeed` | `flodd.Kit.apple` and `flodd.Kit.material` have the same calls, such as `look.switch`; `flodd.Kit.material_from` and `flodd.Kit.apple_from` take a colour |
+| The packages flutter_map and google_maps_flutter | `ui.map` with `ui.pin`, from any server of tiles; `ui.map3d` turns and tilts and has buildings, and `w.keep_pictures` keeps a map for offline |
 | Material elevation | `ui.raised(height, style)`; any other BoxShadow is `ui.look` |
 | `BoxDecoration.gradient` | `ui.shaded(flodd.Shade { to: color }, style)`, downwards or across; any other is `ui.look` |
 | `Image.network` with a GIF | `ui.moving_image` |
@@ -81,6 +82,10 @@ The order inside "Missing" is the order in which typical apps need it.
 | Deep links, the package app_links | `"links"` in `flodd.json`, with `w.visit` |
 | ColorScheme.fromSeed | `Theme.from(color, ui.is_dark())` |
 | Clipboard, HapticFeedback, Shortcuts and CallbackShortcuts, AppLifecycleListener | `w.copy_text`, `w.buzz`, `w.shortcuts`, `w.when_back` |
+| Platform channels, plugins and their libraries from Maven | `w.call`, with Java in `android/` and JavaScript in `web/`, see "Code in Java and JavaScript" in the guide |
+| pub.dev, `flutter pub add` | Folders in `packages/`, see "Packages" in the guide; there is no place yet that lists them |
+| The package flutter_blue_plus | `w.find_bluetooth`, `w.read_bluetooth`, `w.write_bluetooth`, `w.follow_bluetooth`, on Android and in Chrome |
+| The packages firebase_messaging and in_app_purchase | `w.push_on`, `w.hear_pushes`, without Firebase; `w.products`, `w.buy`, `w.purchases`, `w.finish_purchase`, on Android |
 | The packages file_picker, audioplayers, web_socket_channel, wakelock_plus, connectivity_plus | `w.pick_file`, `w.play`, `w.connect` with `w.hear` and `w.say`, `w.stay_awake`, `w.when_online` |
 | The packages flutter_secure_storage, local_auth, flutter_web_auth_2, record | `w.keep_secret` with `w.secret` and `w.forget_secret`, `w.confirm_person`, `w.sign_in`, `w.record` with `w.finish_recording` |
 
@@ -99,7 +104,6 @@ Microsoft Windows, and iPhone and iPad.
 
 | Flutter | Why |
 |---|---|
-| Cupertino widgets, Material's looks | There is one set of controls. An app changes colours, shapes and sizes in its `Theme`, or writes controls from the same primitives. |
 | InheritedWidget, Provider, StatefulWidget, GlobalKey | One state and one `on` function replace them. |
 | Opacity, ClipRRect, Offstage, IndexedStack and other single-purpose widgets | `Style`, `Routes` and an `if` in the view do the same. |
 | CarouselView | An app builds it from `ui.pager`. |

@@ -11,7 +11,13 @@ struct Pinch {
     count: u64 = 0
     /// The view that they move, or 0 while the app gets their events.
     view: u64 = 0
+    /// For a map that tilts: where the fingers are while nobody knows yet what they want, and what that is.
+    now: [Finger; 2] = [Finger { }, Finger { }]
+    wish: Wish = .Unknown
 }
+
+@derive(Copy)
+enum Wish { Unknown, Turn, Tilt }
 
 /// Finger travel that turns a tap into a move, as for a scroll.
 const SLIP: f32 = 8.0
@@ -22,7 +28,7 @@ fn Host.pinch<S, Msg: std.Clone>(mut host: Host<S, Msg>, kind: u32, id: u32, x: 
         let view = host.app.zoom_at(x, y, 0.0)
         if view == 0 || (id != ZOOM_WHEEL && !host.app.ui.tree.warps[host.app.ui.tree.warp(view)].wheel) { return false }
         // Without Ctrl it comes in the steps of a page.
-        host.app.zoom_by(view, (x, y), (x, y), 1.0 - flodd.clampf(c * (if id == ZOOM_WHEEL { 0.01 } else { 0.003 }), -0.5, 0.5))
+        host.bring(view, (x, y), (x, y), 1.0 - flodd.clampf(c * (if id == ZOOM_WHEEL { 0.01 } else { 0.003 }), -0.5, 0.5), 0.0, parts)
         return true
     }
     let count = host.pinch.count
@@ -30,6 +36,7 @@ fn Host.pinch<S, Msg: std.Clone>(mut host: Host<S, Msg>, kind: u32, id: u32, x: 
     if kind == DOWN {
         if count == 2 { return taken }
         host.pinch.fingers[count] = Finger { id, x, y }
+        if parts.land { host.pinch.now = host.pinch.fingers; host.pinch.wish = .Unknown }
         host.pinch.count += 1
         if count == 0 { return false }
         let first = host.pinch.fingers[0]
@@ -52,13 +59,47 @@ fn Host.pinch<S, Msg: std.Clone>(mut host: Host<S, Msg>, kind: u32, id: u32, x: 
         if count == 2 || !host.app.can_pan() || std.f32.max((x - old.x).abs(), (y - old.y).abs()) <= SLIP { return false }
         if !host.take(old.x, old.y, 1.0, parts) { return false }
     }
+    if parts.land && count == 2 && host.tilts(at, x, y) { return true }
     // One finger alone counts as two in the same place.
     let still = if count == 2 { host.pinch.fingers[1 - at] } else { old }
     let far = if count == 2 { still } else { Finger { x, y } }
     let by = if count == 2 { apart(still, x, y) / std.f32.max(apart(still, old.x, old.y), 1.0) } else { 1.0 }
     let from = ((old.x + still.x) * 0.5, (old.y + still.y) * 0.5)
-    host.app.zoom_by(host.pinch.view, from, ((x + far.x) * 0.5, (y + far.y) * 0.5), by)
+    let turn = if parts.land && count == 2 { ((old.x - still.x) * (y - still.y) - (old.y - still.y) * (x - still.x)) / std.f32.max(apart(still, x, y) * apart(still, old.x, old.y), 1.0) } else { 0.0 }
+    host.bring(host.pinch.view, from, ((x + far.x) * 0.5, (y + far.y) * 0.5), by, turn, parts)
     host.pinch.fingers[at] = Finger { id, x, y }
+    true
+}
+
+/// Moves a view and brings it closer. `turn` is the sine of the angle by which two fingers turned.
+priv fn Host.bring<S, Msg: std.Clone>(mut host: Host<S, Msg>, view: u64, from: (f32, f32), to: (f32, f32), by: f32, turn: f32, parts: flodd.Parts) {
+    if parts.land && host.app.is_land(view) { host.app.move_land(view, from, to, by, turn * -57.29578, 0.0) } else { host.app.zoom_by(view, from, to, by) }
+}
+
+/// Two fingers that move up or down side by side tilt a map. Answers true while they do, and before it is clear what they want.
+priv fn Host.tilts<S, Msg: std.Clone>(mut host: Host<S, Msg>, at: u64, x: f32, y: f32) -> bool {
+    if !host.app.is_land(host.pinch.view) { return false }
+    if host.pinch.wish is .Unknown {
+        host.pinch.now[at].x = x
+        host.pinch.now[at].y = y
+        // The first and the last step of each finger tell.
+        let (a, b, c, d) = (host.pinch.fingers[0], host.pinch.now[0], host.pinch.fingers[1], host.pinch.now[1])
+        let (ax, ay, cx, cy) = (b.x - a.x, b.y - a.y, d.x - c.x, d.y - c.y)
+        let most = std.f32.max(ax.abs() + ay.abs(), cx.abs() + cy.abs())
+        if ay * cy > 0.0 && ay.abs() > ax.abs() * 2.0 && cy.abs() > cx.abs() * 2.0 && std.f32.min(ay.abs(), cy.abs()) > SLIP * 0.5 {
+            host.pinch.wish = .Tilt
+            host.pinch.fingers = host.pinch.now
+            return true
+        }
+        // One finger alone may just be the first of two that tilt.
+        if most < SLIP * 2.0 { return true }
+        host.pinch.wish = .Turn
+    }
+    if host.pinch.wish is .Turn { return false }
+    let middle = (x, y)
+    host.app.move_land(host.pinch.view, middle, middle, 1.0, 0.0, (host.pinch.fingers[at].y - y) * 0.15)
+    host.pinch.fingers[at].x = x
+    host.pinch.fingers[at].y = y
     true
 }
 

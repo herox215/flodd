@@ -20,6 +20,8 @@ struct Warp {
     most: f32 = 0.0
     /// The wheel brings it closer without Ctrl too.
     wheel: bool = false
+    /// What a [[Ui.map3d]] shows. `m.x` is then how close it goes.
+    land: Option<MapView> = .None
     /// From the inside to the space around the node, as it was painted last.
     out: Affine = Affine { }
 }

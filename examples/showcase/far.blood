@@ -1,0 +1,59 @@
+/// What comes from afar and from nearby: messages of a server, the store, a device with Bluetooth, and code in Java and JavaScript. The line at the top says what came of the last button.
+namespace showcase
+
+@derive(Copy, Eq, flodd.Keep) enum FarMsg { On, Subscribed, Off, Quiet, Hear, Pushed, Shelf, Shown, Buy(u64), Owned, Done, Find, Found, Follow, Beat, Level, Told }
+
+@derive(flodd.Keep) struct Far { ear: u32 = 0, shelf: Vec<flodd.Product> = [], belt: str = "", beats: u32 = 0 }
+
+/// The public key of the server that may send pushes. Your own comes from `npx web-push generate-vapid-keys`.
+priv const SERVER: str = "BGjygFj3-VihnW9RPvtOAaXdkMqkyVE4_fJhOP66zPECq5G-0iYjGw3sjwsIS24wUZLk5Y8P4OQtDIJJPy4jQak"
+
+fn on_far(mut s: State, m: FarMsg, mut w: flodd.Work<Msg>) {
+    match m {
+        .On => { s.said = "Asking"; let _ = w.push_on(SERVER, .Far(.Subscribed)) }
+        .Subscribed => match move w.reply() {
+            .Ok(r) => { w.copy_text(r.text()); s.said = "On. What the server needs is in the clipboard" }
+            .Err(why) => s.said = told(why)
+        }
+        .Off => { let _ = w.push_off(.Far(.Quiet)) }
+        .Quiet => s.said = match move w.reply() { .Ok(_) => "No more messages", .Err(why) => told(why) }
+        .Hear => if s.far.ear == 0 { s.far.ear = w.hear_pushes(.Far(.Pushed)); s.said = "They come here while the app is open" } else { w.cancel(s.far.ear); s.far.ear = 0; s.said = "They come as notifications" }
+        .Pushed => match move w.called(s.far.ear, .Far(.Pushed)) { .More(r) => s.said = "Came: ${r.text()}", .Last(_) | .Failed(_) => s.far.ear = 0 }
+        .Shelf => { let _ = w.products(["coffee", "pro"], .Far(.Shown)); let _ = w.purchases(.Far(.Owned)) }
+        .Shown => match move w.reply() { .Ok(r) => { s.far.shelf = r.products(); s.said = "${s.far.shelf.len()} things to buy" }, .Err(why) => s.said = told(why) }
+        .Buy(i) => { let _ = w.buy(s.far.shelf[i].id, .Far(.Owned)) }
+        .Owned => match move w.reply() {
+            // A real app lets its server look at the token first. A coffee is drunk and can be bought again.
+            .Ok(r) => for p in r.purchases() { if p.paid && !p.finished { let _ = w.finish_purchase(p.token, p.id == "coffee", .Far(.Done)) } }
+            .Err(why) => s.said = told(why)
+        }
+        .Done => s.said = match move w.reply() { .Ok(_) => "Thank you", .Err(why) => told(why) }
+        .Find => { let _ = w.find_bluetooth(["180d"], .Far(.Found)) }
+        .Found => match move w.reply() { .Ok(r) => { s.far.belt = r.text(); s.said = "Found ${r.header("Name") ?? "one"}" }, .Err(why) => s.said = told(why) }
+        .Follow => if s.far.beats == 0 { s.said = "Connecting"; s.far.beats = w.follow_bluetooth(s.far.belt, "180d/2a37", .Far(.Beat)) } else { w.cancel(s.far.beats); s.far.beats = 0; s.said = "Stopped" }
+        .Beat => match move w.called(s.far.beats, .Far(.Beat)) {
+            .More(r) => if r.body.len() > 1 { s.said = "${r.body[1]} beats per minute" }
+            .Last(_) => s.far.beats = 0
+            .Failed(why) => { s.far.beats = 0; s.said = told(why) }
+        }
+        .Level => { let _ = w.call("Battery.level", "", .Far(.Told)) }
+        .Told => s.said = match move w.reply() { .Ok(r) => "The battery has ${r.text()} percent", .Err(why) => told(why) }
+    }
+}
+
+fn far(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    answers("From afar and nearby", s.said, th, mut ui) { mut ui =>
+        part("Messages from a server", "They come while the app is closed, too. After turning them on, give the clipboard to the server.", th, mut ui) { mut ui =>
+            buttons([("Turn on", .Far(.On)), ("Turn off", .Far(.Off)), (if s.far.ear == 0 { "Show in the app" } else { "Show as notifications" }, .Far(.Hear))], th, mut ui)
+        }
+        part("Things to buy", "From Google Play, once the app is in the Play Console.", th, mut ui) { mut ui =>
+            buttons([("What is there?", .Far(.Shelf))], th, mut ui)
+            for i in 0..s.far.shelf.len() { ui.button("${s.far.shelf[i].title}, ${s.far.shelf[i].price}", th, .Far(.Buy(i))) }
+        }
+        part("Bluetooth", "Any belt or watch that tells the heart rate.", th, mut ui) { mut ui =>
+            buttons([("Find one", .Far(.Find))], th, mut ui)
+            if s.far.belt != "" { buttons([(if s.far.beats == 0 { "Follow the heart" } else { "Stop" }, .Far(.Follow))], th, mut ui) }
+        }
+        part("Own code", "Java on Android, JavaScript in browsers.", th, mut ui) { mut ui => buttons([("How full is the battery?", .Far(.Level))], th, mut ui) }
+    }
+}

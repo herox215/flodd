@@ -44,6 +44,17 @@ public class ReaderTest {
     private long app;
     private double now;
     private Rect marked = new Rect();
+    /** Does what FloddText does, without a keyboard. */
+    private final Reader.Typing typing = new Reader.Typing() {
+        private int at(int i) { int[] at = new int[10]; field(app, at); return at[i]; }
+        @Override public int anchor() { return at(0); }
+        @Override public int caret() { return at(1); }
+        @Override public void select(int anchor, int caret) { edit(app, new byte[0], new int[] {0, 0, anchor, caret, 0, 0, at(7)}); }
+        @Override public void write(CharSequence s) {
+            edit(app, s.toString().getBytes(StandardCharsets.UTF_8), new int[] {0, 1 << 20, s.length(), s.length(), 0, 0, at(7)});
+        }
+        @Override public boolean key(int key) { return (ReaderTest.key(app, key) & Core.USED) != 0; }
+    };
 
     @Before
     public void start() throws Exception {
@@ -61,7 +72,7 @@ public class ReaderTest {
         view.layout(0, 0, 800, 1600);
         app = open(400, 800, SCALE, Files.readAllBytes(Path.of(System.getProperty("fonts"), "WorkSans.fonts")));
         assertTrue(app != 0);
-        reader = new Reader(view, app, SCALE, () -> { }, box -> marked = box);
+        reader = new Reader(view, app, SCALE, () -> { }, box -> marked = box, typing);
         frame();
         // The app starts empty until storage answers.
         assertTrue(act(find("New task"), CLICK));
@@ -203,6 +214,101 @@ public class ReaderTest {
         assertTrue(events.stream().anyMatch(e -> e.getEventType() == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && e.getAddedCount() == 3 && e.getRemovedCount() == 0));
     }
 
+    private static boolean offers(AccessibilityNodeInfo info, AccessibilityAction action) { return info.getActionList().contains(action); }
+
+    private boolean step(int number, boolean next, int unit, boolean extend) {
+        Bundle how = new Bundle();
+        how.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, unit);
+        how.putBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN, extend);
+        events.clear();
+        return act(number, next ? AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY : AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY, how);
+    }
+
+    /** What the last step went over, as the event for it says. */
+    private String went() {
+        for (AccessibilityEvent e : events) {
+            if (e.getEventType() == AccessibilityEvent.TYPE_VIEW_TEXT_TRAVERSED_AT_MOVEMENT_GRANULARITY) return e.getText().get(0).toString().substring(e.getFromIndex(), e.getToIndex());
+        }
+        return null;
+    }
+
+    private boolean select(int number, int from, int to) {
+        Bundle ends = new Bundle();
+        ends.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, from);
+        ends.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, to);
+        return act(number, AccessibilityNodeInfo.ACTION_SET_SELECTION, ends);
+    }
+
+    @Test
+    public void theCaretMovesByLettersAndWords() {
+        int letter = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER, word = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD;
+        int field = find("New task");
+        assertTrue(act(field, CLICK));
+        type(app, "Tea, m\u00fcsli \ud83d\ude00".getBytes(StandardCharsets.UTF_8));
+        frame();
+        assertTrue(step(field, false, letter, false));
+        assertEquals("\ud83d\ude00", went());
+        assertEquals(11, typing.caret());
+        assertTrue(events.stream().anyMatch(e -> e.getEventType() == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED && e.getFromIndex() == 11 && e.getToIndex() == 11));
+        assertTrue(step(field, false, word, false));
+        assertEquals("m\u00fcsli", went());
+        assertTrue(step(field, false, word, true));
+        assertEquals("Tea", went());
+        assertEquals(0, typing.caret());
+        assertEquals(5, typing.anchor());
+        assertFalse(step(field, false, letter, false));
+        assertTrue(step(field, true, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_PARAGRAPH, false));
+        assertEquals(13, typing.caret());
+        assertFalse(step(field, true, word, false));
+    }
+
+    @Test
+    public void aPlainTextIsReadInPieces() {
+        int title = find("Flodd");
+        assertTrue(step(title, true, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER, false));
+        assertEquals("F", went());
+        assertTrue(step(title, true, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER, false));
+        assertEquals("l", went());
+        assertTrue(step(title, false, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER, false));
+        assertEquals("l", went());
+        assertFalse(select(title, 0, 1));
+    }
+
+    @Test
+    public void theMenuOffersWhatAFieldCanDo() {
+        int field = find("New task");
+        assertFalse(offers(info("New task"), AccessibilityAction.ACTION_COPY));
+        assertTrue(act(field, CLICK));
+        type(app, "Tea and milk".getBytes(StandardCharsets.UTF_8));
+        frame();
+        assertFalse(offers(info("New task"), AccessibilityAction.ACTION_COPY));
+        assertTrue(select(field, 4, 8));
+        assertEquals(4, info("New task").getTextSelectionStart());
+        assertEquals(8, info("New task").getTextSelectionEnd());
+        assertTrue(offers(info("New task"), AccessibilityAction.ACTION_COPY));
+        assertTrue(offers(info("New task"), AccessibilityAction.ACTION_CUT));
+        assertTrue(act(field, AccessibilityNodeInfo.ACTION_CUT));
+        assertEquals("and ", copied(app));
+        assertEquals("Tea milk", info("New task").getText().toString());
+        assertFalse(select(field, 0, 99));
+        assertFalse(offers(info("New task"), AccessibilityAction.ACTION_PASTE));
+        RuntimeEnvironment.getApplication().getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("", "x"));
+        assertTrue(offers(info("New task"), AccessibilityAction.ACTION_PASTE));
+        assertTrue(act(field, AccessibilityNodeInfo.ACTION_PASTE));
+    }
+
+    @Test
+    public void aServiceWritesIntoAFieldWithoutTheFocus() {
+        int field = find("New task");
+        Bundle text = new Bundle();
+        text.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Bread");
+        assertTrue(act(field, AccessibilityNodeInfo.ACTION_SET_TEXT, text));
+        assertTrue(info("New task").isFocused());
+        assertEquals("Bread", reader.createAccessibilityNodeInfo(field).getText().toString());
+        assertTrue(act(field, AccessibilityNodeInfo.ACTION_SET_TEXT));
+        assertTrue(reader.createAccessibilityNodeInfo(field).isShowingHintText());
+    }
+
     @Test
     public void fieldsHaveANameWhetherFilledOrEmpty() {
         assertTrue(act(find("Bread"), CLICK));
@@ -264,5 +370,9 @@ public class ReaderTest {
 
     private static native long open(float w, float h, float scale, byte[] fonts);
     private static native int draw(long app, double now);
+    private static native void field(long app, int[] at);
+    private static native void edit(long app, byte[] utf8, int[] at);
+    private static native int key(long app, int key);
+    private static native String copied(long app);
     private static native void type(long app, byte[] utf8);
 }

@@ -15,6 +15,9 @@
       <exclusions><exclusion><groupId>androidx.test</groupId><artifactId>*</artifactId></exclusion><exclusion><groupId>androidx.test.espresso</groupId><artifactId>*</artifactId></exclusion></exclusions>
     </dependency>
     <dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency>
+    <dependency><groupId>org.mockito</groupId><artifactId>mockito-core</artifactId><version>5.14.2</version><scope>test</scope></dependency>
+    <!-- That of the store, with all that it needs itself, see run.sh. -->
+    <dependency><groupId>com.android.billingclient</groupId><artifactId>billing</artifactId><version>9</version><scope>system</scope><systemPath>${out}/store/billing.jar</systemPath></dependency>
     <!-- The API to compile against; at run time Robolectric brings the real classes. -->
     <dependency><groupId>org.robolectric</groupId><artifactId>android-all</artifactId><version>14-robolectric-10818077</version><scope>provided</scope></dependency>
   </dependencies>

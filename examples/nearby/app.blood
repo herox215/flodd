@@ -1,0 +1,57 @@
+/// A belt that counts the beats of a heart, as an example for Bluetooth: any device with the service "heart rate" does.
+namespace nearby
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Find, Found, Follow, Beat, Battery, Charged, Reset, Zero, Stop }
+
+@derive(flodd.Keep) struct State { said: str = "No belt yet", belt: str = "", beats: u32 = 0, rate: u32 = 0, name: str = "" }
+
+const BEATS: str = "180d/2a37"
+const CONTROL: str = "180d/2a39"
+const CHARGE: str = "180f/2a19"
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { }
+        .Find => { let _ = w.find_bluetooth(["180d", "180f"], .Found) }
+        .Found => match move w.reply() {
+            .Ok(r) => { s.belt = r.text(); s.name = r.header("Name") ?? "A belt"; s.said = "Found ${s.name}" }
+            .Err(why) => s.said = told(why)
+        }
+        .Follow => if s.beats == 0 { s.said = "Connecting"; s.beats = w.follow_bluetooth(s.belt, BEATS, .Beat) }
+        .Stop => { w.cancel(s.beats); s.beats = 0; s.said = "Stopped" }
+        .Beat => match move w.called(s.beats, .Beat) {
+            .More(r) => { s.rate = rate(r.body); s.said = "${s.rate} beats per minute" }
+            .Last(_) => s.beats = 0
+            .Failed(why) => { s.beats = 0; s.said = told(why) }
+        }
+        .Battery => { let _ = w.read_bluetooth(s.belt, CHARGE, .Charged) }
+        .Charged => s.said = match move w.reply() { .Ok(r) => "Battery: ${if r.body.is_empty() { 0 } else { r.body[0] }} percent", .Err(why) => told(why) }
+        .Reset => { let _ = w.write_bluetooth(s.belt, CONTROL, [1], .Zero) }
+        .Zero => s.said = match move w.reply() { .Ok(_) => "The belt counts from zero", .Err(why) => told(why) }
+    }
+}
+
+/// The first bit says whether the rate has one byte or two.
+priv fn rate(b: Vec<u8>) -> u32 {
+    if b.len() >= 3 && b[0] & 1 == 1 { b[1].to_u32() | b[2].to_u32() << 8 } else if b.len() >= 2 { b[1].to_u32() } else { 0 }
+}
+
+priv fn told(why: flodd.Trouble) -> str {
+    match why { .Dismissed => "Refused or closed", .Offline => "Out of reach", .Missing => "It has no such value", _ => "Not possible here" }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    ui.page("Nearby", .None, th) { mut ui =>
+        ui.meaning(flodd.Meaning { role: .Status })
+        ui.text(s.said, th.heading())
+        ui.button("Find a belt", th, .Find)
+        if !s.belt.is_empty() {
+            ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+                if s.beats == 0 { ui.button("Follow", th, .Follow) } else { ui.button("Stop", th, .Stop) }
+                ui.button("Battery", th, .Battery)
+                ui.button("Count from zero", th, .Reset)
+            }
+        }
+    }
+}
