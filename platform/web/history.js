@@ -1,5 +1,5 @@
 // Ties the browser's Back and Forward buttons, its address line and its tabs to the app. The history holds one entry for
-// each Back press the app can use, so Back on the first screen leaves the page as usual. The app's address is the
+// each Back press the app can use, so Back on the first screen, or the one whose address was opened, leaves the page as usual. The app's address is the
 // part of the URL after "#", which works on any server. An address that has a page of its own is a real path instead.
 const PART = "flodd"
 
@@ -40,6 +40,9 @@ export function pages(back, paths) {
   // Entries of this page behind the current one. A reload keeps those of the last visit.
   let entries = at() ?? 0, moving = false, wanted = 0
   let shown = null, visitor = null, fresh = true
+  // The screens that the app has below the one that a person opened. Its own button leads to them, but Back leads to where the person came from:
+  // search engines punish a page that puts others behind itself which nobody has seen.
+  let below = null
   // The app has not yet heard which address it was started with, so the history stays as it is.
   let greeting = false
 
@@ -92,7 +95,11 @@ export function pages(back, paths) {
   })
   return {
     link,
-    sync(count) { wanted = count; settle() },
+    sync(count) {
+      if (!fresh) below = Math.min(below ?? Math.max(0, count - entries), count)
+      wanted = count - (below ?? 0)
+      settle()
+    },
     // The next `sync` writes the address, because only then is it known whether it belongs to a new entry.
     show(address, title) {
 //#ifdef LANGUAGES

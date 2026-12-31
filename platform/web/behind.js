@@ -57,38 +57,5 @@ DEVICE.behind = (gl, link) => {
       gl.uniform4fv(gl.getUniformLocation(looks, "u_spot"), spot)
     }
   }
-  // Parts of the page with a texture of their own, see packages/flodd/leaf_gpu.blood: what follows goes into that of `slot`, or without one into
-  // the window again. `start` clears that. Answers the first box that is still to draw.
-  let frame
-  behind.into = (slot, first, size, pictures, view, start) => {
-    if (slot === 0xffffffff) {
-      gl.into = gl.canvas
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-      return start(first)
-    }
-    const width = size & 65535, height = size >>> 16 & 32767
-    if (size >>> 31) {
-      gl.deleteTexture(pictures[slot] ?? null)
-      pictures[slot] = gl.createTexture()
-      gl.bindTexture(gl.TEXTURE_2D, pictures[slot])
-      smooth()
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
-    }
-    gl.into = { width, height, frame: frame ??= gl.createFramebuffer() }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, frame)
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, pictures[slot], 0)
-    gl.bindTexture(gl.TEXTURE_2D, null) // nothing may read it while it is drawn
-    gl.viewport(0, 0, width, height)
-    gl.uniform2f(view, width, height)
-    gl.clearColor(0, 0, 0, 0)
-    gl.clear(gl.COLOR_BUFFER_BIT)
-    return first
-  }
-  // Takes away what `draw` covers.
-  behind.cut = draw => {
-    gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA)
-    draw()
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-  }
   return behind
 }

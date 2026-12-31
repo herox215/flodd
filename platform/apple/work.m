@@ -126,6 +126,12 @@ static CGContextRef sheet(size_t w, size_t h, void *pixels) {
 }
 
 static uint32_t *read_picture(NSData *file, uint32_t w, uint32_t h) {
+    if (file.length && *(const uint8_t *)file.bytes == '<') {
+        uint32_t *pixels = calloc((size_t)w * h, 4);
+        if (pixels && fl_svg(file.bytes, file.length, w, pixels, (size_t)w * h)) return pixels;
+        free(pixels);
+        return NULL;
+    }
     CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)file, NULL);
     if (!source) return NULL;
     // The system averages all pixels when it makes one smaller, and turns a photo upright.

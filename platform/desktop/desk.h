@@ -102,6 +102,9 @@ const Sense *desk_column(const Sense *list, uint32_t count, const Sense *cell);
 // comes with another screen or by scrolling is no news. For a reader, after each change of the list.
 void desk_heard(void (*say)(const char *text, size_t len, bool urgent));
 uint64_t desk_ring(void); // the id of the control that the keys are on, 0 for none
+void desk_go(uint64_t id); // takes the keys along when a screen reader goes on, if they are in use
+// If they are not, notes what a screen reader is on, without a ring. Tab goes on from there, until a click.
+void desk_note(uint64_t id);
 #ifdef GEAR
 // A key by its name in packages/flodd/gear.blood, such as `K`, `?` or `Up`. Answers whether it is a shortcut of the app. `mod` is the
 // key of the system for shortcuts.

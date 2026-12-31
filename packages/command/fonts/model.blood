@@ -63,20 +63,21 @@ fn Family.make_kerning(mut f: Family) {
 
 fn Family.kern_at(f: Family, a: u64, b: u64) -> u64 { a * (highest(f.right) + 1) + b }
 
-fn pack(fonts: Vec<Family>) -> Vec<u8> {
+/// `known` are the same fonts with fewer letters, see [[fewer]]. What they have is not written again, and a reader needs them too.
+fn pack(fonts: Vec<Family>, known: Vec<Family> = []) -> Vec<u8> {
     let c = Coder.writer()
     let _ = c.count(0, fonts.len())
     let copy = fonts.clone()
-    for f in mut copy { code(mut c, mut f) }
+    for i in 0..copy.len() { code(mut c, mut copy[i], if i < known.len() { known[i].clone() } else { Family.new(0, []) }) }
     c.done()
 }
 
-fn unpack(bytes: [u8]) -> Vec<Family> {
+fn unpack(bytes: [u8], known: Vec<Family> = []) -> Vec<Family> {
     let c = Coder.reader(bytes)
     let out: Vec<Family> = []
-    for _ in 0..c.count(0, 0) {
+    for i in 0..c.count(0, 0) {
         let f = Family.new(0, [])
-        code(mut c, mut f)
+        code(mut c, mut f, if i < known.len() { known[i].clone() } else { Family.new(0, []) })
         out.push(f)
     }
     out
@@ -100,29 +101,58 @@ priv fn near(v: i64) -> u64 {
 }
 
 /// Goes through all that is in the file, in its order. A coder that reads fills in the values instead of writing them.
-priv fn code(mut c: Coder, mut f: Family) {
+priv fn code(mut c: Coder, mut f: Family, known: Family) {
     let name = c.count(0, f.name >> 10) << 10 | c.count(0, f.name & 0x3ff)
     let count = c.count(0, f.left.len())
     let faces = c.count(0, f.faces.len())
     if c.reads { f = Family { name, ..Family.new(count, Vec.filled<Weight>(faces, Weight { })) } }
     f.outlines = c.count(0, f.outlines)
     code_letters(mut c, mut f)
+    let same = code_known(mut c, f, known)
+    // The known class of each class, or 0.
+    let (left, right) = (Vec.filled<u64>(0, 0), Vec.filled<u64>(0, 0))
     for face in 0..faces {
         let w = f.weights[face]
         let fit = c.count(0, w.hundreds * 100 + one(w.slanted) * 1024)
         f.weights[face] = Weight { hundreds: fit % 1024 / 100, slanted: fit >= 1024 }
         for i in 0..3u64 { f.sizes[face][i] = c.count(0, f.sizes[face][i].to_u64()).to_i64() }
         let before: i64 = 0
-        for at in 0..count { before = code_glyph(mut c, mut f, face, at, before) }
+        for at in 0..count {
+            if at < f.outlines && same[at] > 0 {
+                let glyph = known.faces[face][same[at]].clone()
+                before = glyph.advance - if face > 0 { f.faces[face - 1][at].advance } else { 0 }
+                f.faces[face][at] = glyph
+            } else { before = code_glyph(mut c, mut f, face, at, before) }
+        }
         if face == 0 {
             let guides = f.faces[0].map { g => if g.parts.is_empty() { 0 } else { g.parts[0].glyph } }
             code_classes(mut c, mut f.left, guides, f.outlines)
             code_classes(mut c, mut f.right, guides, f.outlines)
             if c.reads { f.make_kerning() }
+            left = Vec.filled<u64>(highest(f.left) + 1, 0)
+            right = Vec.filled<u64>(highest(f.right) + 1, 0)
+            for at in 0..f.outlines { if same[at] > 0 {
+                left[f.left[at]] = known.left[same[at]]
+                right[f.right[at]] = known.right[same[at]]
+            } }
         }
         let (rows, columns) = (highest(f.left) + 1, highest(f.right) + 1)
-        for a in 1..rows { for b in 1..columns { code_pair(mut c, mut f.kerning, face, a, b, columns) } }
+        for a in 1..rows { for b in 1..columns {
+            if left[a] > 0 && right[b] > 0 { f.kerning[face][a * columns + b] = known.kerning[face][known.kern_at(left[a], right[b])] } else { code_pair(mut c, mut f.kerning, face, a, b, columns) }
+        } }
     }
+}
+
+/// For each outline the known glyph that is the same, or 0. They are in the same order. The one for a character that is missing is written again.
+priv fn code_known(mut c: Coder, f: Family, known: Family) -> Vec<u64> {
+    let out = Vec.filled<u64>(f.outlines, 0)
+    if known.letters.is_empty() { return out }
+    let chars: Set<u64> = Set.new()
+    for l in known.letters { let _ = chars.insert(l.char) }
+    let kept = if c.reads { [] } else { glyphs_of(f, chars) }
+    let next: u64 = 1
+    for at in 0..f.outlines { if next < known.outlines && c.bit(1, at > 0 && kept.contains(at)) { out[at] = next; next += 1 } }
+    out
 }
 
 /// The next character mostly has the next outline or the next glyph with parts.

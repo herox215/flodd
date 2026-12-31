@@ -69,7 +69,13 @@ priv fn Sorter.y(t: Sorter, text: str) -> f32 {
 priv fn Sorter.handle(mut t: Sorter, name: str) -> u64 {
     let list = Semantics { }
     t.app.semantics(mut list)
-    for s in list.items { if s.role is .Slider && list.label(s) == name { return s.id } }
+    for s in list.items {
+        if s.role is .Slider && list.label(s) == name {
+            // A reader says the place out of so many.
+            assert s.row == t.app.state.order.len()
+            return s.id
+        }
+    }
     0
 }
 

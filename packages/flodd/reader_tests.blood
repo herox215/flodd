@@ -29,7 +29,7 @@ test "the list crosses as numbers, once per change" {
         assert h.semantics(mut words, mut text, mut info) == NEW
         assert h.semantics(mut words, mut text, mut info) == SAME
         assert words[2] == 7 && words[3] == (TAPS | NAMED) && words[4] == flodd.NIL
-        assert std.f32.from_bits(words[7]) == 52.0
+        assert std.f32.from_bits(words[7]) == 56.0
         assert std.text.from_utf8_lossy(text[0..words[12].to_u64()]) == "Größe"
         assert std.text.from_utf8_lossy(text[words[16].to_u64()..(words[16] + words[17]).to_u64()]) == "size"
         let id = (words[1].to_u64() << 32) | words[0].to_u64()

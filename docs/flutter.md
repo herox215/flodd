@@ -59,9 +59,10 @@ the line of a name in these tables, such as `flodd api GridView.builder`.
 | RichText, `Text.rich`, links | `ui.rich` with `Rich` |
 | Image, Icon | `ui.image`, `ui.icon` |
 | `Image.network`, the package cached_network_image | `ui.web_image` |
+| The packages flutter_svg and vector_graphics | `ui.image("logo.svg", ..)`, `w.add_svg` |
 | FilledButton, ElevatedButton, FilledButton.tonal, OutlinedButton, TextButton, disabled | `ui.button`, `ui.tonal_button`, `ui.outlined_button`, `ui.text_button`, `ui.disabled_button` |
 | IconButton, FloatingActionButton | `ui.icon_button`, `ui.fab` |
-| Checkbox, Switch, Slider, Radio, RadioListTile, SegmentedButton, FilterChip | `ui.checkbox`, `ui.switch`, `ui.slider`, `ui.radio`, `ui.tile` with `ui.radio_mark`, `ui.segment`, `ui.chip` |
+| Checkbox, Switch, Slider, Radio, RadioListTile, SegmentedButton, FilterChip | `ui.checkbox`, `ui.switch`, `ui.slider`, `ui.radio`, `ui.tile` with `ui.radio_mark`, `ui.segments`, `ui.chip` |
 | LinearProgressIndicator, CircularProgressIndicator | `ui.progress`, `ui.spinner` |
 | Card, Divider, ListTile, ExpansionTile, Badge | `ui.card`, `ui.divider`, `ui.tile`, `ui.expander`, `ui.badge` |
 | AppBar, SliverAppBar.large, NavigationBar, BottomNavigationBar, NavigationRail, TabBar | `ui.app_bar`, `ui.tall_bar`, `ui.nav_bar`, `ui.nav_rail`, `ui.tabs` |
@@ -98,6 +99,7 @@ the line of a name in these tables, such as `flodd api GridView.builder`.
 | ColorScheme.fromSeed | `Theme.from(color, ui.is_dark())`, or `flodd.Kit.material_from` for the look of Material |
 | Clipboard, HapticFeedback, Shortcuts and CallbackShortcuts, AppLifecycleListener | `w.copy_text`, `w.buzz`, `w.shortcuts`, `w.when_back` |
 | `usePathUrlStrategy`, the packages meta_seo and seo | `web/paths` for real paths, and `"site"`, `"languages"` and `"unlisted"` in `flodd.json`, see "Found by search engines" in the guide |
+| `web/manifest.json`, `flutter_service_worker.js` and the package pwa_install | Made by the build; `"offline": true` in `flodd.json` for a start without a network, see "Install as an app" in the guide |
 | AndroidView, PlatformViewLink, HtmlElementView | `ui.native_view` on Android and the web, see "Code of your own for a platform" in the guide |
 | Platform channels, plugins and their libraries from Maven | `w.call`, with Java or Kotlin in `android/`, JavaScript in `web/` and Objective-C in `ios/`, see "Code of your own for a platform" in the guide |
 | The packages sensors_plus (`gyroscopeEventStream`, `accelerometerEventStream`) and flutter_compass (`FlutterCompass`) | `sensors.gyroscope` in degrees a second instead of radians, `sensors.accelerometer`, `sensors.compass`, with Flodd's package `sensors` |

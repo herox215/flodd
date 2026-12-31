@@ -57,7 +57,7 @@ struct Flurry { id: u64, what: Particles, colors: Vec<Color> = [], start: f64 = 
 /// after the other as long as their box is in sight. For someone who wants less movement they stand still, and those with `once` do not come.
 pub fn Ui.particles<Msg>(mut ui: Ui<Msg>, what: Particles, colors: [Color], style: Style = Style { w: .Fill, h: .Fill }) {
     let place = open(mut ui, .Stack, style)
-    needs_particles(mut ui.tree, place.node, what, colors, ui.around.still, if ui.in_frame { ui.now } else { NEXT_FRAME })
+    needs_particles(mut ui.tree, place.node, what, colors, ui.is_still(), if ui.in_frame { ui.now } else { NEXT_FRAME })
     close(mut ui, place)
 }
 

@@ -5,8 +5,13 @@ namespace flodd
 priv const CAPS: image.Caps = image.Caps { max_pixels: image.MAX_RASTER_PIXELS }
 
 /// Decodes a file as [[Picture.level]] asked for: upright pixels with premultiplied alpha after
-/// `level` halvings, packed like `Color.packed`. Answers width, height and pixels.
+/// `level` halvings, packed like `Color.packed`. Answers width, height and pixels. For an SVG `level` says which size it is.
 pub fn decode_picture(bytes: [u8], level: u32) -> (u32, u32, Vec<u32>) fails { image.Error } {
+    if is_svg(bytes) {
+        let (w, h) = svg_sides(level)
+        let .Some(px) = svg_pixels(bytes, w, h) else { fail image.Error.Malformed }
+        return (w, h, move px)
+    }
     // A JPEG can skip up to three halvings before it is decoded, which saves most of the work.
     let early = if level > 0 && image.inspect(bytes, CAPS)?.format is .Jpeg { std.num.min(level, 3) } else { 0 }
     let raw = if early > 0 {

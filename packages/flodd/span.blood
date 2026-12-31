@@ -2,20 +2,24 @@
 namespace flodd
 
 /// A slider with two thumbs, for all from `low` to `high`, both from 0 to 1. The thumb that is nearer follows the finger. `names` are what a
-/// screen reader calls them, such as `("Lowest price", "Highest price")`.
+/// screen reader calls them, such as `("Lowest price", "Highest price")`, and `from` and `to` what it says of their values, see [[Ui.amount]].
 ///
 /// Round in `on` to rest at steps: `(low * 10.0).round() / 10.0`.
 @inline
-pub fn Ui.range_slider<Msg: std.Storable>(mut ui: Ui<Msg>, low: f32, high: f32, names: (str, str), th: Theme, send: (f32, f32) -> Msg) {
+pub fn Ui.range_slider<Msg: std.Storable>(mut ui: Ui<Msg>, low: f32, high: f32, names: (str, str), th: Theme, send: (f32, f32) -> Msg, from: str = "", to: str = "") {
     let a = clampf(low, 0.0, 1.0)
     let b = clampf(high, a, 1.0)
     let area = Style { w: .Fill, h: .Px(th.touch), cross: .Center }
     let place = open(mut ui, .Stack, area)
-    // Two sliders for keys and screen readers. The third lies over them, looks like one, and takes the finger.
+    // Two sliders for keys and screen readers. Each is where its thumb is nearer, so that a finger that explores the screen finds both.
+    // The third lies over them, looks like one, and takes the finger.
+    let two = open(mut ui, .Row, area)
+    let mid = clampf((a + b) / 2.0, 0.2, 0.8)
     for end in 0..3u64 {
-        if end < 2 { ui.label(if end == 0 { names.0 } else { names.1 }) }
+        if end < 2 { ui.label(if end == 0 { names.0 } else { names.1 }); ui.amount(if end == 0 { from } else { to }) } else { close(mut ui, two) }
         ui.meaning(Meaning { role: if end < 2 { .Slider } else { .Hidden }, value: if end == 0 { a } else { b } })
-        ui.drag_area(area, { x => let (from, to) = moved(a, b, x, end == 0 || (end == 2 && nearer(a, b, x))); send(from, to) }) { mut ui => if end == 2 { span_looks(mut ui, a, b, th) } }
+        let part = if end == 2 { area } else { Style { h: .Fill, grow: if end == 0 { mid } else { 1.0 - mid } } }
+        ui.drag_area(part, { x => let (p, q) = moved(a, b, x, end == 0 || (end == 2 && nearer(a, b, x))); send(p, q) }) { mut ui => if end == 2 { span_looks(mut ui, a, b, th) } }
     }
     close(mut ui, place)
 }
@@ -31,9 +35,9 @@ priv fn span_looks<Msg>(mut ui: Ui<Msg>, a: f32, b: f32, th: Theme) {
     ui.box(Style { w: .Fill, h: .Px(6.0), radius: th.round(6.0), bg: th.line })
     ui.row(Style { w: .Fill, cross: .Center }) { mut ui =>
         if a > 0.0 { ui.box(Style { grow: a }) }
-        ui.box(Style { w: .Px(thumb), h: .Px(thumb), radius: th.round(thumb), bg: th.accent })
+        ui.box(Style { w: .Px(thumb), h: .Px(thumb), radius: th.whole(thumb), bg: th.accent })
         if b > a { ui.box(Style { h: .Px(6.0), grow: b - a, bg: th.accent }) }
-        ui.box(Style { w: .Px(thumb), h: .Px(thumb), radius: th.round(thumb), bg: th.accent })
+        ui.box(Style { w: .Px(thumb), h: .Px(thumb), radius: th.whole(thumb), bg: th.accent })
         if b < 1.0 { ui.box(Style { grow: 1.0 - b }) }
     }
 }
@@ -83,7 +87,7 @@ pub fn Sorted.tap(s: Sorted, col: u64) -> Sorted { Sorted { by: col, down: s.by 
 /// ```
 @inline
 pub fn Ui.sort_heads<Msg>(mut ui: Ui<Msg>, heads: [str], shares: [f32], sorted: Sorted, th: Theme, send: (Sorted) -> Msg) {
-    cells_as(mut ui, shares, .Head) { mut ui, col =>
+    cells_as(mut ui, shares, .Head, sorted) { mut ui, col =>
         let on = sorted.by == col
         sort_head(mut ui, heads[col], on, sorted.down, th, send(sorted.tap(col)))
     }
@@ -91,7 +95,7 @@ pub fn Ui.sort_heads<Msg>(mut ui: Ui<Msg>, heads: [str], shares: [f32], sorted: 
 
 priv fn sort_head<Msg>(mut ui: Ui<Msg>, head: str, on: bool, down: bool, th: Theme, move msg: Msg) {
     let font = TextStyle { size: th.text_size * 0.875, color: if on { th.text } else { th.muted }, bold: true, lines: 1 }
-    ui.label(if on { "$head ${if down { "↓" } else { "↑" }}" } else { head })
+    ui.label(head)
     ui.tappable(Style { h: .Least(th.touch), grow: 1.0, gap: 4.0, cross: .Center, radius: 8.0 }, move msg) { mut ui =>
         ui.text(head, font)
         // Lines on each other make an arrow. The font has none, and `ui.draw` would cost 5 KB. A terminal has one.

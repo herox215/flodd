@@ -95,13 +95,20 @@ static bool draw_effect(FloddGl *gl, struct FloddEffects *s, uint32_t place, con
     const uint32_t from = EFFECT_HEAD + inputs + (words[8] + 3) / 4;
     for (uint32_t i = from; i < count; i++) {
         glActiveTexture(GL_TEXTURE8 + i - from);
-        glBindTexture(GL_TEXTURE_2D, words[i] < gl->picture_room ? gl->pictures[words[i]] : 0);
+        GLuint shown = words[i] < gl->picture_room ? gl->pictures[words[i]] : 0;
+#ifdef SPACE
+        if (!shown && gl->spaces && words[i] < gl->spaces->room) shown = gl->spaces->all[words[i]].texture;
+#endif
+        glBindTexture(GL_TEXTURE_2D, shown);
     }
     glActiveTexture(GL_TEXTURE0);
     if (count > from) glUniform1iv(one->pictures, 4, (const GLint[]){8, 9, 10, 11});
 #endif
     (void)count;
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(0, (GLint)(words[0] & 0xffff), (GLsizei)w, (GLsizei)((words[0] >> 16) - (words[0] & 0xffff)));
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDisable(GL_SCISSOR_TEST);
     return true;
 }
 

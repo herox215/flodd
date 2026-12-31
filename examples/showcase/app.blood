@@ -163,7 +163,7 @@ priv fn home(th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                     Place { route: .Report, name: "Markdown and charts", detail: "A report, four charts, a ring, steps", icon: flodd.icons.STAR }
                     Place { route: .Assistant, name: "Answer word by word", detail: "How a chat with an AI looks", icon: flodd.icons.MAIL }
                     Place { route: .Map, name: "Map", detail: "OpenStreetMap, pins, your place", icon: flodd.icons.HOME }
-                    Place { route: .Cinema, name: "Video and web page", detail: "Film, moving picture, website, full screen", icon: flodd.icons.IMAGE }
+                    Place { route: .Cinema, name: "Pictures and video", detail: "Film, SVG, moving picture, website, full screen", icon: flodd.icons.IMAGE }
                 ], th, mut ui)
                 group("The phone and the network", [
                     Place { route: .Phone, name: "Phone", detail: "Share, camera, notes, place, codes, sound", icon: flodd.icons.NOTIFICATIONS }
@@ -179,7 +179,7 @@ priv fn home(th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 
 priv fn group(name: str, places: [Place], th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.heading(name, th.heading())
-    ui.column(flodd.Style { w: .Fill, radius: th.panel_radius, bg: th.surface, pad: flodd.Insets.xy(6.0, 6.0) }) { mut ui =>
+    ui.column(flodd.Style { w: .Fill, pad: flodd.Insets.xy(6.0, 6.0), ..th.panel() }) { mut ui =>
         for p in places {
             ui.tile(flodd.Tile { title: p.name.clone(), detail: p.detail.clone(), icon: .Some(p.icon.clone()) }, th, .Open(p.route)) { mut ui =>
                 ui.icon(flodd.icons.CHEVRON_RIGHT, 22.0, th.muted)

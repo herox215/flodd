@@ -13,6 +13,8 @@
 /// - The table of handles gives way to boxes.blood.
 /// - What the page never calls.
 ///
+/// A long function of the app stays one of its own, see [[apart]].
+///
 /// Several results of a function still go through memory. Giving them as such would save 3 % more, but LLVM 18 then compiles some
 /// functions wrongly: compare.mjs in platform/small/tests found it in `tasks`.
 ///
@@ -54,7 +56,7 @@ fn shrink_wasm(text: str, free: str, calls: Vec<str>) -> str {
             }
         }
         // Four numbers at once would go to a function and back through memory, which takes longer than what these do.
-        if new.starts_with("define") && new.contains(" sret([1 x <") && !new.contains(" noinline ") { new = always_inline(new) }
+        if new.starts_with("define") && new.contains(" sret([1 x <") && !new.contains(" noinline ") { new = with_attribute(new, "alwaysinline") }
         if !calls.is_empty() && line.starts_with("@llvm.used = ") { new = used(line.clone().to_owned(), calls) }
         if line.contains("thread_local") || line.contains("@llvm.threadlocal") { new = plain_variables(new) }
         // Blood keeps a number of the call before in a way that lasts through a trap.
@@ -62,13 +64,36 @@ fn shrink_wasm(text: str, free: str, calls: Vec<str>) -> str {
         out.push(new)
     }
     if !free.is_empty() { out.push(BOXES) }
-    outline(shorter_drops(out))
+    apart(outline(shorter_drops(out)))
 }
 
 /// The head of a function with one more attribute, beside the number of the others. LLVM reads none behind `comdat`, or behind the `!guid` that LLVM 23 adds.
-priv fn always_inline(head: str) -> str {
+priv fn with_attribute(head: str, name: str) -> str {
     let at = head.find(" #") ?? head.len()
-    if at == head.len() { head.clone() } else { "${head[0..at]} alwaysinline${head[at..head.len()]}" }
+    if at == head.len() { head.clone() } else { "${head[0..at]} $name${head[at..head.len()]}" }
+}
+
+/// So many lines make a function long.
+priv const LONG: u64 = 900
+
+/// LLVM would build a function that is called at one place only into that one, so the one that draws the app would hold all its pages, and the one
+/// that takes its messages all that reads JSON. A browser compiles a whole function at its first call, and the first frame needs a part of these.
+/// Flodd's own long functions are all part of the first frame.
+fn apart(text: str) -> str {
+    let lines = std.text.split_views(text, "\n")
+    let out = std.text.with_capacity(text.len())
+    let at: u64 = 0
+    while at < lines.len() {
+        let end = at
+        if lines[at].starts_with("define") { while end + 1 < lines.len() && lines[end] != "}" { end += 1 } }
+        let head = lines[at].clone().to_owned()
+        if end - at > LONG && head.contains("@\"blood$$") && !head.contains("@\"blood$$flodd_") && !head.contains("inline ") { head = with_attribute(head, "noinline") }
+        if at > 0 { out.push("\n") }
+        out.push(head)
+        for i in at + 1..end + 1 { out.push("\n"); out.push(lines[i]) }
+        at = end + 1
+    }
+    out
 }
 
 /// The list of what stays in the module, without the functions that the page does not call.

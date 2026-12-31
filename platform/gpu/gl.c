@@ -29,9 +29,12 @@ struct FloddGl {
 #ifdef LOOKS
     struct { GLuint program, layout; GLint view; } looks; // see look.h
 #endif
+#ifdef TURN
+    GLuint leaf; // the way into the textures of leaves, see leaf.h
+#endif
 #ifdef BEHIND
     // A copy, at most seven halves of it, and two blurs, see behind.h.
-    struct { GLuint program, layout, target, leaf; GLint how, sigma, spot; struct FloddCopy { GLuint texture; GLsizei w, h; } copies[FLODD_COPIES]; } behind;
+    struct { GLuint program, layout, target; GLint how, sigma, spot; struct FloddCopy { GLuint texture; GLsizei w, h; } copies[FLODD_COPIES]; } behind;
 #endif
 };
 
@@ -109,7 +112,7 @@ FloddGl *flodd_gl_open(void) {
         flodd_gl_close(gl);
         return NULL;
     }
-#ifdef BEHIND
+#ifdef TURN
     gl->batch.can = FLODD_LEAVES;
 #endif
 #ifdef GRAINS
@@ -204,7 +207,7 @@ static bool load_surfaces(FloddGl *gl, uint64_t app) {
 }
 #endif
 
-#ifdef BEHIND
+#ifdef TURN
 #include "leaf.h"
 #endif
 
@@ -275,7 +278,7 @@ static bool draw_steps(FloddGl *gl, uint64_t app, int32_t width, int32_t height,
     bool ok = true;
     uint32_t drawn = 0;
     int32_t w = width, h = height; // of what is drawn into
-#ifdef BEHIND
+#ifdef TURN
     GLint window = 0;
     if (starts_with_leaf(&gl->batch)) glGetIntegerv(GL_FRAMEBUFFER_BINDING, &window);
     else
@@ -299,6 +302,8 @@ static bool draw_steps(FloddGl *gl, uint64_t app, int32_t width, int32_t height,
             glBindVertexArray(gl->layout);
             glBindBuffer(GL_ARRAY_BUFFER, gl->boxes);
             glUseProgram(gl->program);
+#endif
+#ifdef TURN
         } else if (step->op == FLODD_INTO) {
             draw_boxes(drawn, step->a);
             if (step->texture == FLODD_NO_TEXTURE) {
@@ -422,6 +427,9 @@ void flodd_gl_close(FloddGl *gl) {
 #endif
 #ifdef BEHIND
     behind_close(gl);
+#endif
+#ifdef TURN
+    glDeleteFramebuffers(1, &gl->leaf);
 #endif
     glDeleteTextures(1, &gl->atlas);
     glDeleteTextures((GLsizei)gl->picture_room, gl->pictures);

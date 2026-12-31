@@ -61,7 +61,7 @@ NODE_PATH=$(npm root -g) node platform/web/tests/resize_test.mjs   # changes the
 platform/database/tests/run.sh                       # tests the SQLite of the native hosts
 node platform/first/picture_test.mjs                  # tests the ready-made first picture
 NODE_PATH=$(npm root -g) node platform/web/tests/site_test.mjs     # uses the website: addresses, Back, zoom, wheel, links
-NODE_PATH=$(npm root -g) node platform/web/tests/install_test.mjs  # installs the website, starts it without a network and brings new versions out
+NODE_PATH=$(npm root -g) node platform/web/tests/install_test.mjs  # after `platform/web/build.sh walks` too: installs both websites, starts them without a network and brings new versions out
 flodd serve out/tasks                                # opens the website here and on a phone at the USB cable
 platform/web/build.sh native && NODE_PATH=$(npm root -g) node platform/web/tests/system_test.mjs  # follows a dark, large and quiet system
 platform/web/build.sh scripts && NODE_PATH=$(npm root -g) node platform/web/tests/words_test.mjs  # writes in many scripts
@@ -713,18 +713,23 @@ w.address("notes/${s.open}", "Note ${s.open}")       // at the end of `on`: the 
   All names but `index.html`, `manifest.json` and `sw.js` contain a hash, so browsers may keep those files for good (`Cache-Control: max-age=31536000, immutable`).
 - The script, the shaders and the styles are in `index.html`. It starts the other downloads at once. The core draws the first frames itself. The GPU takes over as soon as the browser has prepared it, or never on a computer without one, where the core is faster than a browser that imitates a GPU.
   Pictures come after the first frame and fade in, as do shaders that the browser still had to prepare. Nothing fades for people who want less motion.
+  A page loads the pictures of its first window at once, those further down right after the first picture has gone, and those of other screens once the app shows them.
+  Give a picture both sides in its style, or what is around it moves when it comes.
   Fonts come for `words.js` only when a word needs the system.
-- With addresses, Back, Forward, reload, bookmarks and shared links lead to the right screen. `examples/tasks` has them.
+- With addresses, Back, Forward, reload, bookmarks and shared links lead to the right screen. `examples/tasks` has them. From a screen that was opened by its address,
+  Back leads to where the person came from, such as a search, and only the app's own button leads to the screens below it. Google counts anything else as spam.
 - Wheel, arrow keys, Space, Page Up and Down, Home and End scroll smoothly. Ctrl with the wheel or two fingers zoom the page.
 - With node, the build also runs the app and writes what it shows at first into the page. `platform/first` does this, and the app does
   not carry it:
   - The first frame for all usual windows, 0.5 to 5 KB compressed. Charts are in it, too. It shows before the app is there, and a tap on it reaches
-    the app. A font with just its letters comes along, 2 to 5 KB, so it looks right from the start. It is the app of a first visit, so it stays away once the app has saved something. Grain and turned parts come
+    the app. A font with just its letters comes along, 2 to 5 KB, so it looks right from the start. It is the app of a first visit, so it stays away once the app has saved something, and the first frame
+    then waits for that, at most 0.2 seconds: an app with a saved dark look begins in it. It also stays away from people whose system asks for less movement, more
+    contrast or a dark look if the app shows them something else than other colours. Grain and turned parts come
     with the app. `FIRST=0 build.sh APP` leaves it out.
   - Photos and shaders in it, so that nothing pops up. A photo is there as its own file and fades in when it has arrived. The app
     then has it from the cache, unless the server says `no-store`. For a shader, a Lottie animation or a space the build draws its first moment as a few blurred colours, 0.1 to 0.3 KB, or as none when it looks like what lies under it.
-    Those that begin more than 800 pixels down are left out. The first picture lies over the app and fades out within 0.2 seconds once the app shows the same, after at
-    most 2 seconds, or at once when someone taps, scrolls or types.
+    Those that begin more than 800 pixels down are left out. A first picture with some lies over the app and fades out within 0.2 seconds once the app shows the same, after at
+    most 2 seconds, or at once when someone taps, scrolls or types. One without them goes with the first frame of the app.
   - The texts with their headings and links, for search engines and people without JavaScript, 1 KB for an entry of the blog, and the title and
     a description. They come from what a screen reader is told, and only links with `ui.url` or `Rich.link_to` are links here.
     `TEXT=0` leaves them out.
@@ -736,7 +741,7 @@ w.address("notes/${s.open}", "Note ${s.open}")       // at the end of `on`: the 
   `"#notes/5"` and writes a folder with a page for each. The file names addresses that no link leads to, one per line, and may be
   empty. It needs no special server and works in any folder. Addresses without a page, such as those of new data, and
   the single file keep the `#`, and old links with `#` still work. So does the address of a section on the start, which shows the same texts under
-  the same title: `/#prices` stays one, unless the file names it. `examples/blog` has paths.
+  the same title: `/#prices` stays one, unless the file names it. `examples/blog` has paths, and `examples/walks` a section.
 - The browser fills in saved logins and offers to save new ones, if fields say what they are for with `ui.entry`. On Android the
   password manager of the phone does, and a code from a message is offered on every phone: `.Code`.
 - The keyboard of a phone makes the page smaller, so that nothing lies behind it, in Chrome and Firefox on Android and in Safari from
@@ -781,24 +786,34 @@ The build makes all of this out of the app. The app itself does not grow by it, 
 
 ### Install as an app
 
-A website with a file `web/manifest.json` can be installed from the browser's menu. It then has its own icon, opens without the
-browser's bars and starts without a network, also if it was only visited. `examples/tasks` has one:
+Every website can be installed from the browser's menu. It then has its own icon and opens without the browser's bars. The build makes `manifest.json`
+for that out of what `flodd.json` says already, and an app that should also start without a network, even if it was only visited, asks for it:
 
 ```json
-{ "name": "Tasks", "display": "standalone", "background_color": "#fbf6f5", "theme_color": "#fbf6f5" }
+"title": "Two walks",
+"launch": ["#ffffff", "#111113"],
+"offline": true
 ```
 
-- `web/icon.png` beside it is a square of 512 pixels without transparent parts. Launchers may cut away all but its middle 80 %.
-- The build adds the address and the icon to the manifest and writes `sw.js`, the service worker. That is 0.8 KB compressed, loaded after
-  the first frame, and 0.1 KB in the page. An app without the file gets nothing of it.
+- `"title"` is its name. `"launch"` is the colour of the window until the first picture and of the bar with the clock, by day and in a dark system. Without it that bar
+  has the colour that the app shows at its upper edge.
+- The icon is `web/icon.png`, a square of 512 pixels without transparent parts. Launchers may cut away all but its middle 80 %. Without that file the build
+  draws `web/icon.svg` in the middle of the first colour of `"launch"`, if it has no texts, filters or patterns. One that fills its square, such as a round or rounded plate, fills
+  the icon. Of any other SVG `flodd build` says that it needs the PNG. An app without an icon gets Flodd's, as on Android.
+- With several `"languages"` it starts in the one of the page that it was installed from, and `"site"` makes them one app instead of one for each.
+- `web/manifest.json` can say more, such as `"short_name"`, `"shortcuts"` or `"orientation"`, and what it says goes before what the build knows. `"display": "browser"` there makes
+  a website that no browser offers to install. `examples/tasks` has such a file.
+- `index.html` grows by about 20 bytes, and the browser loads the manifest and the icon after the page.
+- `"offline"` adds `sw.js`, the service worker. That is 0.8 KB compressed, loaded after the first frame, and 0.1 KB in the page. The browser then stores all files of the website
+  at the first visit, so think of how large they are. A website with a `web/manifest.json` has it unless `"offline"` is `false`.
 - It needs https. `localhost` works too, see `flodd serve`.
 - The network decides which version starts, so a new one shows at the next start. Only when the server does not answer within half
   a second the stored version shows, and the new one then loads meanwhile, for the start after. An open window keeps its version.
 - A new version loads only the files that changed. An interrupted or half-finished update leaves the stored version whole.
-- With real paths only the first page is stored, and it opens the others.
+- With real paths only the first page is stored, once for each language, and it opens the others.
 - Several apps can share a server in different folders. What the app loads with `w.fetch` is not stored; it keeps that itself.
 - `sw.js` consists of the parts that an app needs, see `worker` in `packages/command/tools/page.blood`. A website has only one service worker.
-- To take it away again, put a `sw.js` online that only calls `registration.unregister()`. Without the file, browsers keep the old
+- To take `"offline"` away again, put a `sw.js` online that only calls `registration.unregister()`. Without the file, browsers keep the old
   one, which does no harm, because the network goes first.
 
 ## Large text
@@ -819,13 +834,19 @@ ui.tappable(flodd.Style { h: .Least(flodd.TOUCH), cross: .Center }, .Open(id)) {
 
 ## Look
 
-The default theme is "Tropfen", and an app can override all of it: blood red, round, and with a dithered grain on buttons and switches that rises when they are pressed.
+Flodd looks like the `ui` library of Blood itself, with its greys and fine edges, but has a red of its own, sizes for a finger, and a dithered grain on
+filled buttons that rises when they are pressed. An app can override all of it.
 
 - `flodd.Theme.light()` and `dark()` return plain structs. Change a colour with `flodd.Theme { accent: .., ..flodd.Theme.light() }`.
-- Shapes and sizes are fields too: `height` and `radius` of controls, `panel_radius` of cards, menus and dialogs, `text_size`, `border`.
-  `Theme { radius: 6.0, panel_radius: 8.0, grain: flodd.CLEAR, ..Theme.light() }` is angular and plain.
+- `flodd.Theme.drops(dark)` is Flodd's first look: warm reds, all controls round, and what is on filled with the accent and grain. An app without it holds
+  nothing of its colours.
+- `accent` is for grounds that `on_accent` stands on. Words and icons in that colour take `th.accent_text()`, which is lighter at night, so that it can be read.
+- Shapes and sizes are fields too: `height` and `radius` of controls, `panel_radius` and `panel_border` of cards, dialogs and sheets, `text_size`, `border`.
+  `Theme { radius: 0.0, panel_radius: 0.0, grain: flodd.CLEAR, ..Theme.light() }` is angular and plain, and `radius: flodd.PILL` is round.
+- `filled: true` fills what is on with the accent. Otherwise chips and places in a bar are only tinted, and the current segment is grey.
+- A box of your own looks like a card with `flodd.Style { w: .Fill, pad: flodd.Insets.all(8.0), ..th.panel() }`.
 - `Style.ring` lets a border show that somebody types in the field, or in a field right inside the box. It takes the colour `mark` of the text.
-- A control of your own takes `radius: th.round(h)`, which is a pill for any height unless the theme says otherwise.
+- A control of your own takes `radius: th.round(h)`, which is that of the theme, and never more than a pill.
 - `style.grain` darkens a box towards its lower edge in an ordered pixel pattern. The colour's opacity is the
   strength. `Theme { grain: flodd.CLEAR, .. }` switches it off. Parts below about 30 pixels stay plain, where it would look like dirt.
 - Grain needs no texture. `grain.blood` holds the formula, and both renderers and the three shaders repeat it.
@@ -1127,12 +1148,16 @@ ui.effect(GLOW, [ui.seconds(true), warmth], flodd.Style { w: .Fill, h: .Fill, bg
 - The inputs are the uniforms in their order, a number for each `float` and two for a `vec2`. `ui.seconds` and `ui.animate` for them need a container around them; at the top of
   `view` they stand still. Flodd fills a `vec2` named `uSize`, `uResolution` or `iResolution` with
   the size of the box itself. The constant has the list above it.
-- A shader is drawn anew only when an input changes, so without the time in it a page rests. The software renderer, which a terminal has, takes fewer pixels while it moves, so
-  that it looks blurred there. Leave what stands still to a picture or a shader without the time, and lay the one that moves over it, clear where nothing moves.
+- A shader is drawn anew only when an input changes, so without the time in it a page rests. The software renderer, which a terminal has, takes fewer pixels while it moves
+  or its inputs change, so that it looks blurred there. Leave what stands still to a picture or a shader without the time, and lay the one that moves over it, clear where nothing moves.
 - Give an effect a `bg` that is about as dark as it is. The status bar of a phone takes its black or white from that.
 - A shader that reads pictures says `uniform sampler2D uPhoto;` for each, up to four, and `texture(uPhoto, place)`, where 0 and 1 are the edges of the picture:
   `ui.picture_effect(WATER, [t, 1.5], ["valley.jpg"], style) { _ => }` names them in the order of the file, from `assets/` or from `w.add_picture`. Until all are there, the box shows its `bg`.
   One that is far larger than its box is halved until it fits better, and one of up to 512 pixels never, as it can be a table or noise. It costs about 1 KB more than `ui.effect`.
+- `ui.space_effect(PEN, [], flodd.Camera { }, style) { mut g => g.ball(gloss: 0.0) }` shows a space through a shader, so that it looks like a drawing, a print or an old screen.
+  The file has one `sampler2D`, and `texture(uScene, FlutterFragCoord().xy / uSize)` is what the space shows there, without colour and alpha where no solid is. The app chooses
+  the colours of the solids for the shader, so they can also say what is what: with `glow: 1.0` a solid has just its colour, whatever the light. `examples/effects/pen.frag`
+  draws lines around things and strokes in their shadows. Taps, swarms and all else work as in `ui.space`, only `coarse_if_slow` does nothing.
 - `struct`, `dFdx`, `textureSize` and `texelFetch` are not known; give the size of a picture as an input. `fract(sin(x) * 43758.5)`, a usual way to make noise, looks different on each chip, and the command warns of it.
   `hash` in `examples/effects/glow.frag` is one that is the same everywhere.
 - A terminal draws both, a shader with all processor cores. An app without them has none of their code. There is no player for Rive files: it alone would be twice as large as a whole app.
@@ -1166,6 +1191,7 @@ of `view`. None of these is on by itself, each can change while the app runs, an
 ui.bounce(true)                                       // pages give way at their ends and spring back
 ui.swipe_back(true)                                   // the top screen follows two fingers, or one from the edge
 ui.system_font(true)                                  // the letters of the system in place of the app's
+ui.hold_still(s.calm)                                 // .Some(true) is no movement, for a switch in the app itself, and .None as the system says
 let th = flodd.Theme.light().with_accent(ui.system_accent())    // the colour chosen for the system, or the theme's own
 if ui.has_mouse() { th = th.compact() }               // smaller controls on a computer
 ui.scroll(flodd.Style { bg: ui.glass(th.surface) }) { .. }      // the desktop shines through, or the colour itself
@@ -1186,7 +1212,8 @@ with high contrast of older Androids, a contrast theme of Windows in the browser
 any theme into black and white with its own accent, whose texts reach a contrast of 7, and doubles the edges. `flodd.Kit` has it too.
 
 Without movement, a setting of every system, `ui.animate` jumps to its goal in every app. `ui.is_still()` tells an app that draws movement
-of its own. `flodd run APP 'system dark contrast text 1.5 de-AT'` shows an app under other settings.
+of its own. Few people know that setting, so an app that moves a lot should have a switch, too: WCAG asks for one where something moves for more than five
+seconds. `ui.hold_still(s.calm)` at the top of `view` is all it takes, with an `Option<bool>` that is `.None` until somebody touches the switch. `flodd run APP 'system dark contrast text 1.5 de-AT'` shows an app under other settings.
 
 Two wishes are for the window, which is there before the app, so they stand in `flodd.json`. Other systems ignore them. `flodd create`
 turns the first one on, and `false` brings the usual title bar of a Mac back:
@@ -1223,6 +1250,7 @@ turns the first one on, and `false` brings the usual title bar of a Mac back:
 let size = w.add_picture("cat.jpg", r.body)?      // in `on`, such as after w.fetch; PNG, JPEG, WebP, GIF, BMP
 ui.web_image(item.photo, flodd.Style { w: .Fill, h: .Px(190.0), bg: th.line })    // loads it from its address
 ui.image("cat.jpg", flodd.ImageStyle { fit: .Cover }, flodd.Style { w: .Fill, h: .Px(190.0), radius: 14.0 })
+ui.image("logo.svg", flodd.ImageStyle { fit: .Contain }, flodd.Style { w: .Px(96.0), h: .Px(96.0) })    // sharp in every size
 ui.icon(flodd.icons.FAVORITE, 24.0, th.text)
 ui.icon_button(flodd.icons.DELETE, th.muted, .Remove(id))
 ```
@@ -1234,19 +1262,29 @@ ui.icon_button(flodd.icons.DELETE, th.muted, .Remove(id))
 - The files stay while the app runs. Above 64 MB, the oldest that nothing shows go. On the web the other site has to allow the page (CORS), as for
   `w.fetch`. For a picture that needs a header, such as a login, use `w.fetch` and `w.add_picture`.
 - `fl_picture` adds files that the host brings, and `w.remove_picture` frees one.
-- Every build packs the PNG, JPEG, WebP and GIF files of `assets/` whose full name stands in the app's source, but none from a folder inside it.
+- Every build packs the PNG, JPEG, WebP, GIF and SVG files of `assets/` whose full name stands in the app's source, but none from a folder inside it.
   `flodd run`, `check` and `build` name each `ui.image("..")` that has no file. Linux shows a WebP
   only where GdkPixbuf has a loader for it. A name put together at run time, such as
   `"photo$n.jpg"`, packs nothing, so write the names out, for example in a list.
 - A release for the web, Android and terminals makes pictures smaller without changing a pixel, and says for each what it did. A PNG becomes a lossless
   WebP, often half as large, and a picture of one colour, such as a red one of 1000 x 1000 pixels, only that colour and its size, 34 bytes that stand in the
   page of a website. The build opens each again and compares all pixels; if one differs, or nothing is saved, the file stays. The app calls a picture by its
-  old name and has no more code. Other JPEGs stay as they are, and so do files with a colour profile or 16 bits. On Android pictures with half see-through
+  old name and has no more code. Other JPEGs and SVGs stay as they are, and so do files with a colour profile or 16 bits. On Android pictures with half see-through
   pixels stay too, because it rounds those of a WebP otherwise. Development builds, iOS, Linux and macOS keep all files. The code is in
   `packages/command/tools/pictures.blood` and `packages/command/webp`.
 - The app keeps encoded files by name. A renderer asks for the pixels when a picture is first visible, halved as
   often as its size on screen allows, and forgets the longest unseen ones above 96 MB.
 - No frame waits for a picture. `style.bg`, or another size of the same picture, shows until the host has decoded it.
+- An SVG file is a picture like any other, for `ui.image`, `ui.web_image`, `g.picture` and `ui.picture_effect`. It is drawn with just the pixels that it is shown with, and again
+  when its size changes, so it is always sharp. Until then its last size shows. Without `w` and `h` its box has the size that the file says.
+- In a box of other proportions an SVG lies as its `preserveAspectRatio` says, also with `fit: .Stretch`, which bends only one with `preserveAspectRatio="none"`.
+- In a browser the browser draws it, on its own thread, with all it knows but scripts and files from elsewhere. An app with an SVG is 3 KB larger there. On phones, desktops
+  and in terminals Flodd draws it, for 33 KB more: shapes, paths, groups, `<use>` and symbols, gradients, dashes, clip paths, masks, opacity, blend modes and style sheets.
+  Texts, filters, patterns, markers, animations and pictures inside are left out there. `flodd run`, `check` and `build` name what a file of yours has of that. Turn texts into paths
+  in the drawing program, as their font may be missing elsewhere too.
+- `w.add_svg("chart.svg", bytes)` adds one that the app got or made. An app has the code for SVGs when `.svg` stands in its source or it calls `w.add_svg`. For one that comes only from the
+  internet, under an address without `.svg`, write `.svg` in a comment.
+- An SVG with hundreds of kilobytes of paths takes longer to draw than a WebP of the same size takes to decode. For photos and paintings use WebP, and for logos and drawings SVG.
 - Photos are turned upright by their EXIF orientation. Of an animated GIF or WebP only the first frame shows.
 - The browser and Android decode the files, beside the app. A host without decoders links `packages/decoder`, which costs
   about 290 KB compressed; the GPU test does so.
@@ -1343,6 +1381,7 @@ ui.snackbar(s.gone, "Deleted", 0.0, th) { mut ui => ui.snackbar_action("Undo", t
   In a browser two fingers elsewhere still zoom the whole page.
 - `ui.date_picker` and `ui.time_picker` go into a dialog. `DateWords` holds the names of months and days. Where `flodd.twelve_hours(ui.region())` says so, take `ui.time_picker_12`.
 - `ui.range_slider(s.low, s.high, ("From", "To"), th) { a, b => Msg.Prices(a, b) }` chooses a stretch. Round in `on` to rest at steps.
+  `"$low €", "$high €"` after the message is what a screen reader says of the two in place of a percentage; before a `ui.slider` that is `ui.amount("$low €")`.
 - `ui.sort_heads(names, shares, s.sorted, th) { to => Msg.Sort(to) }` are the heads of a table; the rows below are a `ui.cells` each, which the app puts in order.
 - A menu opens beside the control that was tapped last. End a `snackbar` with `w.after(4000.0, ..)`.
 - A row, column or stack without a colour lets touch through beside its children, so it can place something over a list.
@@ -1409,8 +1448,10 @@ What a form, a menu or a warning has to say beyond its name goes before it in th
 ```blood
 ui.needed()                                             // this field must be filled in
 ui.checked_field(s.mail, "Email", wrong, th) { t => .Mail(t.clone()) }       // is told as wrong, and why
+ui.label("Choose a day")                                // the name of a `ui.dialog` or `ui.drawer` without a heading
 ui.opens(s.menu)                                        // this button opens something, which is open or not
 ui.icon_button(flodd.icons.MORE_VERT, th.text, .Menu(true))
+ui.amount("5 €")                                        // the next slider or progress bar stands for this, not for 50 %
 ui.meaning(flodd.Meaning { role: .Alert })            // said at once, in the middle of a sentence
 ui.snackbar(s.offline, "No connection", 0.0, th) { mut _ui => () }
 ```
@@ -1422,13 +1463,16 @@ A role before a box tells what it holds. The ready blocks say theirs, so this is
 | `.Tabs`, `.Choices` | exactly one of the `.Choice` controls in it is on | `ui.tabs`; any box that starts and ends with a choice is `.Choices`, and `ui.label` before it is what they choose |
 | `.Menu` | lies over the rest until something in it is picked | `ui.menu` |
 | `.Navigation`, `.Main` | parts of the screen that a reader jumps to | `ui.nav_bar`, `ui.nav_rail`, `ui.stops`; `ui.page` |
-| `.Table`, `.Row`, `.Cell`, `.Head` | a column of rows of cells, whose column a reader says | `ui.table`; `ui.cells` and `ui.sort_heads` in a column with `.Table` |
+| `.Table`, `.Row`, `.Cell`, `.Head` | a column of rows of cells, whose column a reader says | `ui.table`; `ui.cells` and `ui.sort_heads` in a column with `.Table`. A `.Head` with `on` is the one that the rows are sorted by, down with `value: 1.0` |
 | `.Status`, `.Alert` | a text that is read out when it comes or changes, after the current sentence or at once | `ui.snackbar`, the reason under `ui.checked_field` |
 | `.Actions` | buttons that belong to what is before them, such as those behind a swiped row: a reader also lists them as its actions | `ui.swipe_row` |
 
 - A tappable without a label takes the texts inside it as its name. Pictures and icons without a label are left out, and `flodd check`
   warns of such a picture.
 - `ui.wrong()` before a field of your own tells that what it holds is wrong. A `.Status` right after it says why.
+- Begin a page with `ui.heading`, or `ui.page`, which has one. A reader says it when the page opens, and goes back to where it was when the page or a dialog closes.
+  When what it is on goes away, such as a deleted row, it goes on with what came after it. The keyboard does the same.
+- `ui.labels = flodd.Labels { tab: "Reiter", back: "Zurück", .. }` are the words that Flodd says itself, for an app in another language.
 - Arrow keys go from choice to choice in tabs, choices and menus, where Tab stops once. In tabs and choices this also picks.
 - `App.semantics` makes the list of what is on the screen. `Semantics.unnamed` counts controls without a name; expect 0
   in a test, as `examples/tasks/app_tests.blood` does.
@@ -1611,7 +1655,7 @@ xcrun devicectl device install app --device NAME build/release/ios/*.app
   `FOR=phone|simulator|mac platform/ios/build.sh APP` builds an example of this workspace. `mac` runs the same code on a Mac without Xcode, with Mac Catalyst.
 - `flodd build` finds Xcode in `/Applications` also where only the command line tools are chosen (`xcode-select -p`), and prints commands that do. Your own calls
   of `xcrun simctl` find it after `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
-- The icon is `web/icon.png`, as everywhere. `"launch": ["#fbf6f5", "#1b0a0d"]` in `flodd.json` is the colour of the window until the first picture,
+- The icon is `web/icon.png`, as everywhere. `"launch": ["#ffffff", "#111113"]` in `flodd.json` is the colour of the window until the first picture,
   in the light and the dark look. One colour is for both, and without any it is that of Flodd's own theme.
 - Shaders are compiled by the build where Xcode has Apple's Metal toolchain, a download of 840 MB: `xcodebuild -downloadComponent MetalToolchain`.
   Without it the app does that when it runs for the first time after it was installed, and nothing else differs. The first picture in the simulator, and the `.ipa`:
@@ -1696,8 +1740,8 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
   An app with a `ui.space` is built for speed: `--opt s` on the web, iOS, Linux and macOS, and on Android with small functions put into those that call them. That costs about 13 KB of the app there.
   On macOS it is `--lto off` with a clang that gives bitcode, and the last link optimises the app and the host's code together: `hello` has 313 KB, 170 KB zipped.
 - `platform/small/web.sh` builds the module for the web. `packages/command/small/wasm.blood` stands before `wasm-ld` there and takes out what a released app
-  cannot use: the notes about traps, the variables of threads, and what Blood repeats at every change of a `Vec`. It needs `llvm-link`,
-  `llvm-dis` and `llvm-as`, which come with LLVM. `FLODD_SMALL=0` leaves it out.
+  cannot use: the notes about traps, the variables of threads, and what Blood repeats at every change of a `Vec`. Long functions of the app stay apart, so the
+  browser compiles for the first frame only what that shows: in a planner for meals with three pages 17 % less. It needs `llvm-link`, `llvm-dis` and `llvm-as`, which come with LLVM. `FLODD_SMALL=0` leaves it out.
 - With the npm packages `binaryen` and `esbuild` on the path, the web build also shrinks the module by an eighth and the
   script by a third. Both are optional.
 - The script of a page has only what the app's `PARTS` need: without `texts` no input for keyboards, 4 KB.
@@ -1713,8 +1757,8 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
   file is of another kind, and when the code asks for a family that no file has.
 - `"letters": ["de", "en"]` in an app's `flodd.json` leaves the fonts only the letters of these languages: 12 KB for those two instead of 20. A word
   with another letter, such as a Polish name, then comes from the fonts of the system. `packages/command/fonts/letters.blood` knows the languages.
-- A website loads only 11 KB of the 20 at first: ASCII, the common signs and each letter that stands in the code of the app. The browser gets the file with all of them
-  when it has nothing else to do. Should a word need one of the others before, the next frame waits for them, up to a second, so no text is ever shown in one font and then in
+- A website loads only 11 KB of the 20 at first: ASCII, the common signs and each letter that stands in the code of the app. The browser gets the rest, a file of 10 KB with
+  what the first one does not have, after the first frame when it has nothing else to do. Should a word need one of the others before, the next frame waits for them, up to a second, so no text is ever shown in one font and then in
   another. Without a network the system draws the word. `first_of` in `packages/command/fonts/letters.blood` chooses, and an app whose `letters` are few already gets one file.
 - `tools/flodd font` takes fonts as their makers give them. It leaves out hinting and glyphs that no
   character reaches, because Flodd reads neither. With `european` behind the file's name it keeps the letters of the European languages

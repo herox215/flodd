@@ -543,7 +543,7 @@ final class Jobs {
         pictures.execute(() -> {
             Bitmap pixels = null;
             try {
-                if (file.capacity() > 0) pixels = pixels(file, level, w, h);
+                if (file.capacity() > 0) pixels = Has.SVG && file.get(0) == '<' ? drawing(file, w, h) : pixels(file, level, w, h);
             } catch (IOException | RuntimeException | OutOfMemoryError e) {
                 Log.w("Flodd", "a picture could not be decoded: " + e);
             }
@@ -573,6 +573,14 @@ final class Jobs {
         // A file with 16 bits per channel can come out wider.
         if (bitmap.getConfig() != Bitmap.Config.ARGB_8888) bitmap = instead(bitmap, bitmap.copy(Bitmap.Config.ARGB_8888, false));
         return bitmap;
+    }
+
+    /** Android has no code for SVG files, so the core draws them. */
+    private static Bitmap drawing(ByteBuffer file, int w, int h) throws IOException {
+        Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        if (nativeDrawing(file, bitmap, w, h)) return bitmap;
+        bitmap.recycle();
+        throw new IOException("a damaged SVG");
     }
 
     private static Bitmap instead(Bitmap old, Bitmap now) {
@@ -770,6 +778,9 @@ final class Jobs {
     private static native boolean nativeAnswer(long host, int id, int code, byte[] head, byte[] body);
     /** Copies the file of a DECODE order into out when it fits, and answers its length. */
     private static native int nativeFile(long host, int id, ByteBuffer out);
+    /** Draws an SVG into a bitmap of this size, on any thread. */
+    private static native boolean nativeDrawing(ByteBuffer file, Bitmap to, int w, int h);
+
     /** Takes the pixels of a DECODE order, none when that failed, and recycles them once they are used. */
     private static native boolean nativePixels(long host, int id, Bitmap pixels, int w, int h, boolean own);
 }

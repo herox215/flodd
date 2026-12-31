@@ -123,19 +123,21 @@ fn fonts_of(app: str) -> str needs { std.sys.Fs } fails { command.Refused, std.s
 }
 
 /// What a website loads first of the fonts in the file `all`: those with ASCII, the common signs and every letter that stands in the code of the app. The
-/// other letters come as ranges for a regular expression. An app that saves too little by it gets all at once, and then there are none.
-fn first_of(app: str, all: str) -> (str, str) needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+/// second file has the rest, whose letters come as ranges for a regular expression. An app that saves too little by it gets all at once, and then there are none.
+fn first_of(app: str, all: str) -> (str, str, str) needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
     let chars = letters_of([])?
     for c in command.tools.source_of(app)?.chars() { let _ = chars.insert(c.to_u64()) }
     let whole = std.sys.Fs.read(all)?
     let (fonts, notice) = from_file(whole)?
     let others: Vec<u64> = []
     for f in fonts { for l in f.letters { if !chars.contains(l.char) { others.push(l.char) } } }
-    let some = to_file(fonts.map { f => fewer(f, chars) }, notice)?
-    if some.len() + WORTH > whole.len() { return (all.clone(), "") }
-    let out = "out/fonts/$app/first.fonts"
-    command.put_new(out, some)?
-    (out, ranges(others))
+    let known = fonts.map { f => fewer(f, chars) }
+    let some = to_file(known, notice)?
+    if some.len() + WORTH > whole.len() { return (all.clone(), "", "") }
+    let (first, rest) = ("out/fonts/$app/first.fonts", "out/fonts/$app/rest.fonts")
+    command.put_new(first, some)?
+    command.put_new(rest, to_file(fonts, notice, known)?)?
+    (first, rest, ranges(others))
 }
 
 /// So many bytes have to be saved for a second file.

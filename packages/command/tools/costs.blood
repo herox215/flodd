@@ -65,6 +65,8 @@ fn costs(names: Vec<str>) needs { System } fails { command.Refused, std.sys.IoEr
         copy.files.insert("examples/hello/hello.blood", APP.replace("BLOCK", block).replace("ORDER", order))
         let parts = c.parts.map { part => "$part: true, " }
         copy.swap("examples/hello/embed.blood", "flodd.Parts { ..", "flodd.Parts { ${std.text.join(parts, "")}..")?
+        // A browser draws an SVG by itself, so a release for the web has no code for that.
+        copy.swap("examples/hello/embed.blood", "@export(\"fl_svg\")\n", "")?
         let folder = "out/costs/${c.name}"
         copy.lay(folder)?
         let build = std.sys.command("sh")

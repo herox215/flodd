@@ -155,27 +155,3 @@ test "the numbers of the orders are those that the hosts know" {
         (.Socket, SOCKET), (.Tell, TELL), (.Keys, SHORTCUTS), (.Returned, RETURNED), (.Online, ONLINE), (.Views, VIEWS), (.Stream, STREAM), (.Talk, TALK), (.Full, FULL), (.Call, CALL)]
     for (job, number) in all { assert code(job) == number }
 }
-
-test "other fonts take the place of those with few letters before anything is shown" {
-    provide { std.sys.Host } {
-        let whole = std.sys.Fs.read("assets/WorkSans.fonts")?
-        let h = opened()?
-        let _ = h.event(SYSTEM_TEXT, 0, 2.0, 0.0, 0.0, 0.0, view, on)
-        let _ = frame(mut h)
-        tap(mut h, 5.0)
-        let _ = frame(mut h)
-        let _ = h.app.event(.Text("ab \u{4f60}"), view, on)
-        assert frame(mut h) == AGAIN
-        let out: [u8; 512] = [0; 512]
-        assert h.order(mut out) > 0
-        let id = out[4].to_u32() | out[5].to_u32() << 8 | 0x80000000
-        assert !h.answer(id, FONTS, "", [1, 2, 3], on)
-        assert !h.answer(id + 1, FONTS, "", whole, on)
-        assert h.answer(id, FONTS, "", whole, on)
-        // It asks for the word again, and is as before.
-        assert frame(mut h) == AGAIN
-        assert h.order(mut out) > 0
-        let again = out[4].to_u32() | out[5].to_u32() << 8 | 0x80000000
-        assert again != id && h.answer(again, DONE, "", [], on)
-    }
-}

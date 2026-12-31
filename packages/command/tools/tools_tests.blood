@@ -10,7 +10,7 @@ test "links become filters of Android" {
 }
 
 test "a launch screen has the colours of the app, or those of Flodd's own theme" {
-    assert launch_colors([]) == .Some("fbf6f5 1b0a0d")
+    assert launch_colors([]) == .Some("ffffff 111113")
     assert launch_colors(["#0B6E4F"]) == .Some("0B6E4F 0B6E4F")
     assert launch_colors(["#ffffff", "#000000"]) == .Some("ffffff 000000")
     for wrong in ["fbf6f5", "#fff", "#fbf6fg", "red"] { assert launch_colors([wrong.clone()]) == .None }
@@ -73,21 +73,33 @@ test "the hosts have the numbers of the source, orders apart from how they end" 
 priv fn put(source: str, script: str) -> str { try { with_numbers(script, source)? } catch { command.Refused { why, .. } => why } }
 
 test "a picture may be a WebP or a GIF as well" {
-    assert ["a.png", "a.jpg", "a.jpeg", "a.webp", "a.gif"].all { name => is_picture(name) }
-    assert !is_picture("webp") && !is_picture("a.svg")
+    assert ["a.png", "a.jpg", "a.jpeg", "a.webp", "a.gif", "a.svg"].all { name => is_picture(name) }
+    assert !is_picture("webp") && !is_picture("a.pdf")
 }
 
 test "a picture that no build finds is named with its line" {
     provide { std.sys.MemFs } {
         for dir in ["w/assets/icons", "w/examples/shop", "w/examples/own"] { std.sys.Fs.make_dir_all(dir)? }
         for file in ["w/assets/Pear.JPG", "w/assets/icons/plum.png"] { std.sys.Fs.write(file, [])? }
-        let text = "ui.image(\"Pear.JPG\", a) ui.image(\"pear.jpg\", a)\nui.image(\"https://a.example/b.png\", a)\nui.image(\"n$$i.png\", a)\nui.image(\"icons/plum.png\", a); ui.image(\"logo.svg\", a)"
+        let text = "ui.image(\"Pear.JPG\", a) ui.image(\"pear.jpg\", a)\nui.image(\"https://a.example/b.png\", a)\nui.image(\"n$$i.png\", a)\nui.image(\"icons/plum.png\", a); ui.image(\"logo.pdf\", a)"
         std.sys.Fs.write("w/examples/shop/app.blood", std.bytes.of_str(text))?
         let lost = lost_pictures("w", "shop")?
         assert lost.len() == 3 && lost[0].starts_with("examples/shop/app.blood:1: assets/ has no picture \"pear.jpg\" | fix: put it there")
-        assert lost[1].contains(":4: ") && lost[1].contains("icons/plum.png") && lost[2].contains("logo.svg") && lost[2].ends_with("PNG, JPEG, WebP or GIF")
+        assert lost[1].contains(":4: ") && lost[1].contains("icons/plum.png") && lost[2].contains("logo.pdf") && lost[2].ends_with("PNG, JPEG, WebP, GIF or SVG")
         std.sys.Fs.write("w/examples/own/app.blood", std.bytes.of_str("$text\nw.add_picture(\"pear.jpg\", b)"))?
         assert lost_pictures("w", "own")?.is_empty()
+    }
+}
+
+test "what only a browser draws in an SVG is named" {
+    provide { std.sys.MemFs } {
+        for dir in ["w/assets", "w/examples/shop"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.Fs.write("w/assets/plain.svg", std.bytes.of_str("<svg viewBox='0 0 1 1'><style>.a{fill:red}</style><path d='M0 0h1'/></svg>"))?
+        std.sys.Fs.write("w/assets/words.svg", std.bytes.of_str("<svg><style>g > b{x:y}</style><text>a</text><text>b</text><image/></svg>"))?
+        std.sys.Fs.write("w/assets/other.svg", std.bytes.of_str("<svg><text>a</text></svg>"))?
+        std.sys.Fs.write("w/examples/shop/app.blood", std.bytes.of_str("ui.image(\"plain.svg\", a) ui.image(\"words.svg\", a)"))?
+        let notes = svg_notes("w", "shop")?
+        assert notes.len() == 1 && notes[0].starts_with("assets/words.svg: ") && notes[0].contains("leave out <text>, <image>, the style of \"g > b\"")
     }
 }
 

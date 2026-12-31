@@ -111,7 +111,7 @@ pub fn Ui.screens<Msg, R>(mut ui: Ui<Msg>, routes: Routes<R>, page: Color, move 
 pub fn Ui.dialog<Msg: std.Clone>(mut ui: Ui<Msg>, shown: bool, th: Theme, move close: Msg, body: (mut Ui<Msg>) -> ()) {
     let look = Style {
         w: .Px(std.f32.min(360.0, ui.window.w - ui.insets.l - ui.insets.r - 48.0)), pad: Insets.all(22.0), gap: 14.0
-        radius: th.panel_radius * 1.2, bg: th.surface
+        radius: th.panel_radius * 1.2, ..th.panel()
     }
     over(mut ui, shown, .Center, look, Layer { dy: 0.06 }, move close) { mut ui => body(mut ui) }
 }
@@ -119,7 +119,7 @@ pub fn Ui.dialog<Msg: std.Clone>(mut ui: Ui<Msg>, shown: bool, th: Theme, move c
 /// A sheet that comes up from the bottom edge. Otherwise like [[Ui.dialog]].
 @inline
 pub fn Ui.sheet<Msg: std.Clone>(mut ui: Ui<Msg>, shown: bool, th: Theme, move close: Msg, body: (mut Ui<Msg>) -> ()) {
-    let look = Style { w: .Fill, pad: Insets.all(22.0), gap: 14.0, radius: th.panel_radius * 1.2, bg: th.surface }
+    let look = Style { w: .Fill, pad: Insets.all(22.0), gap: 14.0, radius: th.panel_radius * 1.2, ..th.panel() }
     over(mut ui, shown, .End, look, Layer { dy: 1.0 }, move close) { mut ui => body(mut ui) }
 }
 
@@ -127,7 +127,7 @@ pub fn Ui.sheet<Msg: std.Clone>(mut ui: Ui<Msg>, shown: bool, th: Theme, move cl
 /// `body` scrolls, for example [[Ui.stops]]. Otherwise like [[Ui.dialog]].
 @inline
 pub fn Ui.drawer<Msg: std.Clone>(mut ui: Ui<Msg>, shown: bool, th: Theme, move close: Msg, body: (mut Ui<Msg>) -> ()) {
-    let look = Style { w: .Px(std.f32.min(320.0, ui.window.w - ui.insets.l - ui.insets.r - 64.0)), h: .Fill, radius: th.panel_radius * 1.2, bg: th.surface }
+    let look = Style { w: .Px(std.f32.min(320.0, ui.window.w - ui.insets.l - ui.insets.r - 64.0)), h: .Fill, radius: th.panel_radius * 1.2, ..th.panel() }
     over(mut ui, shown, .Start, look, Layer { dx: -1.1 }, move close) { mut ui =>
         ui.scroll(Style { w: .Fill, h: .Fill, pad: Insets.all(14.0), gap: 4.0 }) { mut ui => body(mut ui) }
     }

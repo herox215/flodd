@@ -4,7 +4,7 @@ namespace tasks
 
 /// What this app shows. Name here what yours uses, see `flodd.Parts`; without
 /// `..flodd.Parts.none()` it has everything.
-const PARTS: flodd.Parts = flodd.Parts { spaced: false, fingers: false, carry: false, shadows: false, strokes: false, views: false, web: false, mouse: false, particles: false, bounce: false, swipe: false, space: false, surfaces: false, shade: false, figures: false, crowds: false, grains: false, sky: false, mirrors: false, lamps: false, bloom: false, sprays: false, lottie: false, effects: false, samples: false, land: false, kept: false, justified: false, room: false, passing: false, directions: false, looks: false, groups: false, behind: false, floats: false }
+const PARTS: flodd.Parts = flodd.Parts { spaced: false, fingers: false, carry: false, shadows: false, strokes: false, views: false, svg: false, web: false, mouse: false, particles: false, bounce: false, swipe: false, space: false, surfaces: false, shade: false, figures: false, crowds: false, grains: false, sky: false, mirrors: false, lamps: false, bloom: false, sprays: false, lottie: false, effects: false, samples: false, land: false, kept: false, justified: false, room: false, passing: false, directions: false, looks: false, groups: false, behind: false, floats: false }
 
 struct Handle { host: flodd.embed.Host<State, Msg> }
 
@@ -168,6 +168,11 @@ pub fn fl_loaded(raw: u64, id: u32) -> u32 {
     let place = std.hot.try_with_box_mut<Handle, Option<u64>>(raw) { h => h.host.picture_loaded(id, PARTS) }
     if (place ?? .None) is .Some(i) { i.to_u32() + 1 } else { 0 }
 }
+
+/// An SVG in the size of `px`, which is `w` wide, for a host whose system cannot draw one. It keeps nothing, so any thread may call it. Answers 0 for
+/// a damaged file.
+@export("fl_svg")
+pub fn fl_svg(file: [u8], w: u32, mut px: [u32]) -> u32 { if PARTS.svg && flodd.svg_into(file, w, mut px) { 1 } else { 0 } }
 
 /// The pixels for one texture; answers 0 when `out` has the wrong size.
 @export("fl_load")

@@ -48,7 +48,7 @@ priv fn take_off<Msg>(mut ui: Ui<Msg>) -> Option<Flight> {
     let from = NIL
     let to = NIL
     // A finger that moves the screen may still change its mind.
-    if ui.sliding && ui.swiped == 0.0 && !ui.around.still {
+    if ui.sliding && ui.swiped == 0.0 && !ui.is_still() {
         for n in 0..ui.tree.nodes.len() {
             if !ui.tree.nodes[n].is_hero() || !(sight(ui.tree, n.to_u32()) is .Moving) { continue }
             for k in 0..ui.tree.nodes.len() {

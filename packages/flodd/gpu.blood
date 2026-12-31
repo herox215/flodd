@@ -113,6 +113,8 @@ pub struct Batch {
     count: u64 = 0
     /// Its places are the numbers of the textures.
     pictures: flodd.shelf.Shelf = flodd.shelf.Shelf.new()
+    /// The effects whose shader the host has.
+    shaders: Vec<u64> = []
     runs: Vec<Run> = []
     /// Large icons lie in the atlas in tiles, and `drawn` says which of them belong to one.
     priv tiles: Vec<Slot> = []
@@ -124,6 +126,9 @@ pub fn Batch.new() -> Batch { Batch { } }
 /// The next frame draws every glyph anew.
 fn Batch.forget_glyphs(mut b: Batch) { b.side = 0 }
 
+/// The side of the atlas that each host begins with. It grows once for letters of earlier frames, when the window has more pixels than it.
+priv const FIRST_SIDE: u32 = 1024
+
 /// Writes the frame. The host owns `boxes` and `atlas` (`side` times `side` coverage bytes) and
 /// keeps the atlas between calls; `fresh` says that it is a new one and that there are no textures
 /// of pictures. On any other answer than `Need.Nothing` the host enlarges that buffer and calls
@@ -131,13 +136,15 @@ fn Batch.forget_glyphs(mut b: Batch) { b.side = 0 }
 pub fn Batch.build(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, view: flodd.Box2, scale: f32, mut boxes: [u32], mut atlas: [u8], side: u32, fresh: bool, parts: flodd.Parts = flodd.Parts { }) -> Built {
     if atlas.len() < side.to_u64() * side.to_u64() { return Built { need: .LargerAtlas } }
     if fresh || side != b.side { b.side = side; b.lose_tiles(parts); b.forget(mut atlas, parts) }
-    if fresh { b.pictures = flodd.shelf.Shelf.new() }
+    if fresh { b.pictures = flodd.shelf.Shelf.new(); b.shaders = [] }
     b.pictures.frame += 1
-    if parts.drawing || parts.behind { b.make_room() }
+    if parts.drawing || parts.groups { b.make_room() }
     // Whether nothing of earlier frames is in either half, besides the part that is always there.
     let (letters, tiles, end) = (b.glyphs.all.len() <= (if b.sketches.end > 0 { 1u64 } else { 0 }), b.tiles.is_empty(), b.sketches.end)
     b.whole(list, fonts, view, scale, mut boxes, mut atlas, parts)
     while b.full {
+        // More letters than fit come by while a page is scrolled, and each time all that show would be drawn anew.
+        if !b.spilled && end == b.sketches.end && side == FIRST_SIDE && (view.x1 * view.y1).to_u32() > side * side { letters = true }
         // To start over makes no room then, unless the first drawing just took its half.
         if if b.spilled { tiles } else { letters && end == b.sketches.end } { b.full = false; b.spilled = false; return Built { need: .LargerAtlas, count: b.count } }
         if b.spilled { tiles = true } else { letters = true }
@@ -168,13 +175,14 @@ priv fn Batch.start_over(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fon
 /// `out` is shorter, nothing is written and the host calls again.
 pub fn Batch.steps(mut b: Batch, mut out: [u32], parts: flodd.Parts = flodd.Parts { }) -> u64 {
     let count = b.runs.len()
-    for p in b.pictures.places { if p.state is .Gone | .Here { count += 1 } }
+    for p in b.pictures.places { if p.state is .Gone | .Blank | .Here { count += 1 } }
     if parts.behind { for r in b.runs { if r.behind is .Some(_) { count += 1 } } }
     if count * STEP_WORDS > out.len() { return count * STEP_WORDS }
     let at: u64 = 0
     for i in 0..b.pictures.places.len() {
-        if !(b.pictures.places[i].state is .Gone) { continue }
-        b.pictures.places[i].state = .Empty
+        // A leaf may take the place of something else, which the host has to forget first.
+        if !(b.pictures.places[i].state is .Gone | .Blank) { continue }
+        if b.pictures.places[i].state is .Gone { b.pictures.places[i].state = .Empty }
         step(mut out, mut at, DROP, i, 0, 0)
     }
     for i in 0..b.pictures.places.len() {
@@ -185,7 +193,7 @@ pub fn Batch.steps(mut b: Batch, mut out: [u32], parts: flodd.Parts = flodd.Part
         if parts.behind && r.behind is .Some(s) {
             step(mut out, mut at, BEHIND, pair(s.area.x0, s.area.y0).to_u64(), pair(s.area.x1, s.area.y1), s.halves | (s.sigma * 4096.0 + 0.5).to_u32() << 8)
         }
-        if parts.behind && r.op == INTO && r.place != NO_TEXTURE { b.pictures.places[r.place].state = if r.waits { .Due } else { .Loaded } }
+        if parts.turn && r.op == INTO && r.place != NO_TEXTURE { b.pictures.places[r.place].state = if r.waits { .Due } else { .Loaded } }
         step(mut out, mut at, r.op, r.place, r.first.to_u32(), r.count)
     }
     at
@@ -202,14 +210,16 @@ priv fn step(mut out: [u32], mut at: u64, op: u32, place: u64, a: u32, c: u32) {
 /// The pixels for a `LOAD` step, handed over once. Answers false when `out` has another size than
 /// the step said. For the solids of a space, [[flodd.load_space]] fills what this leaves.
 /// A step without a height tells its first words as often as one asks for fewer than all.
-pub fn Batch.load(mut b: Batch, texture: u64, mut out: [u32]) -> bool {
+pub fn Batch.load(mut b: Batch, texture: u64, mut out: [u32], parts: flodd.Parts = flodd.Parts { }) -> bool {
     if texture >= b.pictures.places.len() || !(b.pictures.places[texture].state is .Here) { return false }
     let p = b.pictures.places[texture]
     let all = if p.h == 0 { (p.w & 0x7fffffff).to_u64() } else { p.px.len() }
     if p.h == 0 && out.len() < all && out.len() <= p.px.len() { let _ = std.slice.copy_from(mut out, p.px); return true }
     if out.len() != all { return false }
+    let shader = parts.effects && p.h == 0 && p.w & flodd.EFFECT_WORDS != 0
     let px = std.mem.take(mut b.pictures.places[texture].px)
     b.pictures.places[texture].state = .Loaded
+    if shader { b.know_shader(px) }
     let _ = std.slice.copy_from(mut out, px)
     true
 }
@@ -222,7 +232,7 @@ priv fn Batch.forget(mut b: Batch, mut atlas: [u8], parts: flodd.Parts) {
     b.full = false
     b.spilled = false
     // Always the first, so that the tiles that share it find it where it was.
-    if (parts.drawing || parts.behind) && b.sketches.end > 0 { let _ = b.solid(mut atlas) }
+    if (parts.drawing || parts.groups) && b.sketches.end > 0 { let _ = b.solid(mut atlas) }
     b.full = false
 }
 
@@ -240,7 +250,7 @@ priv fn Batch.make_room(mut b: Batch) {
 /// A new atlas has a half for them when the last one had.
 @inline
 priv fn Batch.lose_tiles(mut b: Batch, parts: flodd.Parts) {
-    if (parts.drawing || parts.behind) && b.sketches.end > 0 { b.clear_tiles(); b.sketches.end = b.side / 2 }
+    if (parts.drawing || parts.groups) && b.sketches.end > 0 { b.clear_tiles(); b.sketches.end = b.side / 2 }
 }
 
 priv fn Batch.clear_tiles(mut b: Batch) {
@@ -255,7 +265,7 @@ priv fn Batch.clear_tiles(mut b: Batch) {
 priv fn Batch.whole(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, view: flodd.Box2, scale: f32, mut boxes: [u32], mut atlas: [u8], parts: flodd.Parts) {
     b.count = 0
     b.runs.clear()
-    if parts.behind { b.draw_leaves(list, fonts, scale, mut boxes, mut atlas, parts); if b.full { return } }
+    if parts.turn { b.draw_leaves(list, fonts, scale, mut boxes, mut atlas, parts); if b.full { return } }
     b.pass(list, list.cmds, fonts, view, scale, mut boxes, mut atlas, parts)
 }
 
@@ -333,7 +343,7 @@ fn Batch.pass(mut b: Batch, list: flodd.DisplayList, cmds: [flodd.Cmd], fonts: f
                 let seen = box.cut(clip)
                 if seen.is_empty() { continue }
                 let .Some(p) = list.pictures.all.get(key) else { continue }
-                let .Some(place) = b.pictures.place(p, key, box, stretch) else { continue }
+                let .Some(place) = b.pictures.place(p, key, box, stretch, parts) else { continue }
                 b.bind(place)
                 let r = box.fit_radius(radius * scale)
                 let kind = if stretch { STRETCHED } else { COVERING }

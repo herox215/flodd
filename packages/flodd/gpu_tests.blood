@@ -82,6 +82,20 @@ test "a full atlas starts over, and asks for more only when one frame does not f
     }
 }
 
+test "in a large window the first atlas grows, so that a page that is scrolled finds its letters again" {
+    provide { std.sys.Host } {
+        let f = fonts()?
+        let atlas: Vec<u8> = Vec.filled(1024 * 1024, 0)
+        let boxes: Vec<u32> = Vec.filled(1024, 0)
+        for (side, need) in [(1000i32, Need.Nothing), (1200, .LargerAtlas)] {
+            let b = Batch.new()
+            let view = flodd.Box2 { x0: 0, y0: 0, x1: side, y1: side }
+            assert b.build(write("ABCDEFGH", 520.0), f, view, 1.0, mut boxes, mut atlas, 1024, true).need == .Nothing
+            assert b.build(write("KLMNOPQR", 520.0), f, view, 1.0, mut boxes, mut atlas, 1024, false).need == need
+        }
+    }
+}
+
 test "glyphs look the same after the atlas started over" {
     provide { std.sys.Host } {
         let f = fonts()?

@@ -128,7 +128,8 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - A box with text in it takes `.Least(n)`, never `.Px(n)` as its height. Sizes of text come from `th.text_size`, colours from `th`: `page surface text muted line accent on_accent`.
 - `ui.page(title, back, th)` is a whole screen: it scrolls, keeps clear of the system bars and stays readable in a wide window. Texts are `th.title()`, `th.heading()`, `th.body()`
   and `th.note()`, and `flodd.TextStyle { align: .Center, ..th.note() }` changes one of them.
-- The dotted pattern at the lower edge of buttons and switches is the look of the default theme, not a flaw of the picture. `flodd.Theme { grain: flodd.CLEAR, ..th }` is plain.
+- The dotted pattern at the lower edge of filled buttons is the look of the default theme, not a flaw of the picture. `flodd.Theme { grain: flodd.CLEAR, ..th }` is plain.
+- Words and icons in the colour of the app take `th.accent_text()`. `th.accent` is for grounds, with `th.on_accent` on them. A box of your own that should look like a card takes `..th.panel()`.
 - A screen of another shape: `ui.insets` is the space of the system bars and the open keyboard. A page without a bar at its top keeps `insets.t` in a box around its `ui.scroll`. The scroll takes
   `pad: ui.safe(flodd.Insets { l: 16.0, t: 8.0, r: 16.0, b: 24.0 })`, which adds the bar at the bottom and the camera at the side of a phone that lies on its side; above a `ui.nav_bar` leave out the bottom.
 - `ui.show(s.turn)` right after a widget scrolls the page to it whenever that number changes, such as for a button that leads to a section. `ui.focus(s.turn)` right after a field puts the cursor there, also in a dialog that just opened.
@@ -163,13 +164,14 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
   `ui.every_frame`, a figure that walls stop `s.walls.walk(mut s.hero, way, seconds)`, and what a shot hits `s.walls.ray(from, way)`: the guide, "Games", and `examples/yard`.
   Its steps for `flodd run` are `'press W'`, `'release W'`, `'stick left 0 1'`, `'finger 1 Walk'` and `'lift 1'`.
 - Confetti, snow, sparks and other small things that fly over a page are `ui.particles`. They cost no build of the view.
-- An animation from a designer is `ui.lottie` after `flodd lottie FILE.json`, a shader `ui.effect` after `flodd effect FILE.frag`, or `ui.picture_effect` when it reads photos: the guide, "Animations and effects from files", and `examples/effects`.
+- An animation from a designer is `ui.lottie` after `flodd lottie FILE.json`, a shader `ui.effect` after `flodd effect FILE.frag`, or `ui.picture_effect` when it reads photos. `ui.space_effect` shows a space through one, such as a drawing with a pen: the guide, "Animations and effects from files", and `examples/effects`.
 - A video is `ui.video`, a web page inside the app `ui.web_page`, a GIF `ui.moving_image`: the guide, "Videos, moving pictures and web pages". An answer in Markdown is `ui.markdown`, numbers are `ui.chart`.
 - What takes longer than a few milliseconds is `w.compute(task, .Done)` with a function `compute` beside `on` and `view`: the guide, "Long calculations", and `examples/primes`.
 - An answer that arrives in pieces, as from an AI, is `w.stream` with `s.stream.hear`: the guide, "Network, timers and storage", and `examples/chat`. No key of a provider goes into an app.
 - Links from outside open the app with `"links": ["greenhouse://"]` in `flodd.json`, and `w.visit` answers their address: the guide, "Links that open the app".
 - A website that people should find has `"site": "https://example.com/"` in `flodd.json` and a file `web/paths`, `ui.label("What it shows")` before each picture that matters, and titles from `w.address`.
   The build makes the pages, the pictures of shared links and `sitemap.xml`. Several `"languages"`, `"unlisted"` pages and the address `404` are there too: the guide, "Found by search engines", and `examples/walks`.
+- People can install every website as an app. `"offline": true` in `flodd.json` lets it start without a network, and `web/icon.png` with 512 by 512 pixels, or a plain `web/icon.svg`, is its icon: the guide, "Install as an app".
 - Files, the clipboard, sounds, shortcuts of a keyboard, a web socket: the guide, "Files, sounds, shortcuts and lines to a server".
 - A token or password never goes into `w.save`: `w.keep_secret` and `w.secret`. Signing in with OAuth is `w.sign_in`, Touch ID or a fingerprint `w.confirm_person`, the microphone `w.record`: the guide, "Secrets, signing in and the microphone".
 - Messages from a server while the app is closed are `w.push_on`, purchases `w.buy`, a device with Bluetooth `w.find_bluetooth`. What Flodd has no block for is Java in `android/`, JavaScript in `web/` and Objective-C in `ios/` behind `w.call`, and `ui.native_view` for a view such as a live camera on Android and the web,

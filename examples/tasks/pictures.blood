@@ -33,7 +33,7 @@ priv fn pictures_page(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             ui.row(flodd.Style { w: .Fill, main: .Between, cross: .Center }) { mut ui =>
                 for i in 0..6u64 {
                     let n = line * 6 + i
-                    ui.icon(ICONS[n], 20.0 + 4.0 * i.to_f32(), if n % 3 == 0 { th.accent } else { th.text })
+                    ui.icon(ICONS[n], 20.0 + 4.0 * i.to_f32(), if n % 3 == 0 { th.accent_text() } else { th.text })
                 }
             }
         }

@@ -9,11 +9,11 @@ namespace flodd
 pub struct Icon { path: str, unit: f32 = 24.0, turned: str = "" }
 
 @derive(Copy)
-priv struct At { x: f32 = 0.0, y: f32 = 0.0 }
+struct At { x: f32 = 0.0, y: f32 = 0.0 }
 
 /// Reads numbers and commands. `ok` turns false at the first thing that is not path data.
 @derive(Copy)
-priv struct Pen {
+struct Pen {
     at: u64 = 0
     ok: bool = true
     pos: At = At { }
@@ -26,7 +26,8 @@ priv struct Pen {
 
 /// Adds the edges of `path` in units of the icon's side. `steps` is the number of straight pieces
 /// per curve. Data after a mistake is left out. A shape without `z` at its end is closed unless `open`.
-pub fn icon_outline(path: str, unit: f32, steps: u32, open: bool, mut out: Vec<Edge>) {
+/// With `fine`, the pixels that one unit takes, each curve gets as many pieces as it needs in place of `steps`.
+pub fn icon_outline(path: str, unit: f32, steps: u32, open: bool, mut out: Vec<Edge>, fine: f32 = 0.0) {
     if unit <= 0.0 || steps == 0 { return }
     let p = Pen { unit, steps, open }
     let op: u8 = 0
@@ -75,13 +76,13 @@ pub fn icon_outline(path: str, unit: f32, steps: u32, open: bool, mut out: Vec<E
             let a = if low == 'c' { p.point(path, base) } else if bent == 'c' { mirror(bend, from) } else { from }
             let b = p.point(path, base)
             let to = p.point(path, base)
-            if p.ok { p.cubic(a, b, to, mut out) }
+            if p.ok { p.cubic(a, b, to, mut out, fine) }
             bend = b
             kind = 'c'
         } else if low == 'q' || low == 't' {
             let a = if low == 'q' { p.point(path, base) } else if bent == 'q' { mirror(bend, from) } else { from }
             let to = p.point(path, base)
-            if p.ok { p.cubic(toward(from, a), toward(to, a), to, mut out) }
+            if p.ok { p.cubic(toward(from, a), toward(to, a), to, mut out, fine) }
             bend = a
             kind = 'q'
         } else if low == 'a' {
@@ -91,7 +92,7 @@ pub fn icon_outline(path: str, unit: f32, steps: u32, open: bool, mut out: Vec<E
             let large = p.flag(path)
             let sweep = p.flag(path)
             let to = p.point(path, base)
-            if p.ok { p.arc(rx.abs(), ry.abs(), turn, large, sweep, to, mut out) }
+            if p.ok { p.arc(rx.abs(), ry.abs(), turn, large, sweep, to, mut out, fine) }
         } else {
             return
         }
@@ -109,7 +110,7 @@ priv fn mirror(p: At, around: At) -> At { At { x: 2.0 * around.x - p.x, y: 2.0 *
 priv fn toward(end: At, q: At) -> At { At { x: end.x + (q.x - end.x) * 2.0 / 3.0, y: end.y + (q.y - end.y) * 2.0 / 3.0 } }
 
 /// Skips spaces and commas; false at the end.
-priv fn Pen.more(mut p: Pen, s: str) -> bool {
+fn Pen.more(mut p: Pen, s: str) -> bool {
     while p.at < s.len() && (s.byte(p.at) <= ' ' || s.byte(p.at) == ',') { p.at += 1 }
     p.at < s.len()
 }
@@ -127,7 +128,7 @@ priv fn Pen.flag(mut p: Pen, s: str) -> bool {
     s.byte(p.at - 1) == '1'
 }
 
-priv fn Pen.number(mut p: Pen, s: str) -> f32 {
+fn Pen.number(mut p: Pen, s: str) -> f32 {
     let _ = p.more(s)
     let minus = p.sign(s)
     let v: f64 = 0.0
@@ -184,10 +185,16 @@ priv fn Pen.close(mut p: Pen, mut out: Vec<Edge>) {
 
 priv fn Pen.finish(mut p: Pen, mut out: Vec<Edge>) { if !p.open { p.close(mut out) } }
 
-priv fn Pen.cubic(mut p: Pen, a: At, b: At, to: At, mut out: Vec<Edge>) {
+priv fn Pen.cubic(mut p: Pen, a: At, b: At, to: At, mut out: Vec<Edge>, fine: f32) {
     let from = p.pos
-    for i in 1..p.steps {
-        let t = i.to_f32() / p.steps.to_f32()
+    let steps = p.steps
+    if fine > 0.0 {
+        // So many that all stay within a tenth of a pixel.
+        let far = std.f32.max((from.x - 2.0 * a.x + b.x).abs() + (from.y - 2.0 * a.y + b.y).abs(), (a.x - 2.0 * b.x + to.x).abs() + (a.y - 2.0 * b.y + to.y).abs())
+        steps = pieces_for(far * 7.5 * fine)
+    }
+    for i in 1..steps {
+        let t = i.to_f32() / steps.to_f32()
         let u = 1.0 - t
         let k0 = u * u * u
         let k1 = 3.0 * u * u * t
@@ -198,9 +205,13 @@ priv fn Pen.cubic(mut p: Pen, a: At, b: At, to: At, mut out: Vec<Edge>) {
     p.line(to, mut out)
 }
 
+/// The root of `v`, which grows with the size of a curve and the pixels it takes.
+@inline
+priv fn pieces_for(v: f32) -> u32 { clampf(std.f32.ceil(v.sqrt()), 1.0, 80.0).to_u32() }
+
 /// An elliptical arc, from its two end points as in the SVG specification, appendix B.2.4. It needs no
 /// parts: the arc is halved until its pieces are short, and one piece is turned again and again.
-priv fn Pen.arc(mut p: Pen, rx0: f32, ry0: f32, degrees: f32, large: bool, sweep: bool, to: At, mut out: Vec<Edge>) {
+priv fn Pen.arc(mut p: Pen, rx0: f32, ry0: f32, degrees: f32, large: bool, sweep: bool, to: At, mut out: Vec<Edge>, fine: f32) {
     let from = p.pos
     if rx0 == 0.0 || ry0 == 0.0 || (from.x == to.x && from.y == to.y) { p.line(to, mut out); return }
     let tilt = tilted(degrees)
@@ -220,8 +231,9 @@ priv fn Pen.arc(mut p: Pen, rx0: f32, ry0: f32, degrees: f32, large: bool, sweep
     let mid = At { x: (from.x + to.x) * 0.5, y: (from.y + to.y) * 0.5 }
     // The turn of half the arc, as cosine and sine.
     let turn = At { x: (1.0 - near).sqrt() * (if large { -1.0 } else { 1.0 }), y: near.sqrt() * (if sweep { 1.0 } else { -1.0 }) }
+    let steps = if fine > 0.0 { pieces_for(std.f32.max(rx, ry) * 3.1 * fine) } else { p.steps }
     let pieces: u32 = 2
-    while pieces < p.steps * (if large { 4 } else { 2 }) {
+    while pieces < steps * (if large { 4 } else { 2 }) {
         // The larger of the two is exact, the other follows from it.
         let big = ((1.0 + turn.x.abs()) * 0.5).sqrt()
         let little = turn.y.abs() / (2.0 * big)

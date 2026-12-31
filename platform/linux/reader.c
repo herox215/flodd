@@ -1,6 +1,6 @@
 // Tells screen readers and test tools what the app shows, from the core's list. Each entry is an invisible widget over the view,
 // because GTK offers only widgets with their actions to AT-SPI. Drawing, mouse and keys do not meet them.
-#include "../desktop/desk.h"
+#include "../desktop/place.h"
 #include "window.h"
 #include <string.h>
 
@@ -30,12 +30,30 @@ G_DEFINE_TYPE_WITH_CODE(Part, part, GTK_TYPE_WIDGET, if (has_text()) G_IMPLEMENT
 G_DEFINE_TYPE(Part, part, GTK_TYPE_WIDGET)
 #endif
 
+// A part with a value. GTK tells one only of what has this interface.
+typedef Part Level;
+typedef PartClass LevelClass;
+static void level_init(Level *p) { (void)p; }
+static void level_class_init(LevelClass *type) { (void)type; }
+static gboolean set_level(GtkAccessibleRange *a, double to) {
+    Sense s = ((Part *)a)->sense;
+    if (s.role != ROLE_SLIDER) return FALSE;
+    desk_act(&s, ACT_SET, (float)(s.row > 1 ? 1 - (to - 1) / (s.row - 1) : to));
+    return TRUE;
+}
+static void range_init(GtkAccessibleRangeInterface *type) { type->set_current_value = set_level; }
+G_DEFINE_TYPE_WITH_CODE(Level, level, part_get_type(), G_IMPLEMENT_INTERFACE(GTK_TYPE_ACCESSIBLE_RANGE, range_init))
+
 static GHashTable *parts; // by id
+static uint64_t here; // what a reader is on that is no place for the keys
 static guint later;
 
 static void act(GtkWidget *widget, const char *name, GVariant *none) {
     (void)none;
     Sense s = ((Part *)widget)->sense;
+    // The keys go on from here.
+    desk_go(id_of(&s));
+    desk_note(id_of(&s));
     if (!strcmp(name, "part.press")) desk_act(&s, s.role == ROLE_FIELD ? ACT_FOCUS : ACT_TAP, 0);
     else desk_act(&s, ACT_SET, s.value + (!strcmp(name, "part.more") ? 0.05f : -0.05f));
 }
@@ -235,13 +253,20 @@ static GtkAccessibleRole role_of(const Sense *list, const Sense *s) {
     }
 }
 
+// The table is sorted by the column of this head.
+static bool sorts(const Sense *s) { return s->role == ROLE_HEAD && s->flags & IS_ON; }
+
 // `next` is the entry after it, or NULL.
-static void tell(Part *p, const Sense *s, const Sense *next, const char *text) {
+static void tell(Part *p, const Sense *list, const Sense *s, const Sense *next, const char *text) {
     GtkAccessible *a = GTK_ACCESSIBLE(p);
     p->sense = *s;
-    char *label = g_strndup(text + s->label, s->label_len), *content = g_strndup(text + s->text, s->text_len);
-    // The text right after a wrong field says why.
+    // GTK has no name for what is out of sight, and tells nobody that it has one again. So the name comes after the part itself.
+    const bool away = s->flags & IS_AWAY, amount = s->role == ROLE_SLIDER || s->role == ROLE_PROGRESS;
+    gtk_widget_set_child_visible(GTK_WIDGET(p), !away);
+    char *label = g_strndup(text + s->label, away ? 0 : s->label_len), *content = g_strndup(text + s->text, s->role == ROLE_TABS || amount ? 0 : s->text_len);
+    // The text right after a wrong field says why. The button in the head of a column says how that is sorted, because GTK passes on no order.
     char *why = s->flags & IS_WRONG && next && next->role == ROLE_STATUS ? g_strndup(text + next->label, next->label_len) : NULL;
+    if (s->parent != UINT32_MAX && sorts(&list[s->parent])) why = g_strdup(list[s->parent].value > 0 ? "↓" : "↑");
     gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_LABEL, label, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, why ? why : content, -1);
     g_free(why);
     g_free(label);
@@ -257,8 +282,15 @@ static void tell(Part *p, const Sense *s, const Sense *next, const char *text) {
         gtk_accessible_update_state(a, p->as == GTK_ACCESSIBLE_ROLE_TAB ? GTK_ACCESSIBLE_STATE_SELECTED : GTK_ACCESSIBLE_STATE_CHECKED, on ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
     if (s->flags & (IS_SHUT | IS_OPEN)) gtk_accessible_update_state(a, GTK_ACCESSIBLE_STATE_EXPANDED, (s->flags & IS_OPEN) != 0, -1);
     else gtk_accessible_reset_state(a, GTK_ACCESSIBLE_STATE_EXPANDED);
-    if (s->role == ROLE_SLIDER || s->role == ROLE_PROGRESS)
-        gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_VALUE_MIN, 0.0, GTK_ACCESSIBLE_PROPERTY_VALUE_MAX, 1.0, GTK_ACCESSIBLE_PROPERTY_VALUE_NOW, (double)s->value, -1);
+    // The handle of a row that can be moved says its place.
+    if (amount) {
+        const bool places = s->role == ROLE_SLIDER && s->row > 1;
+        const uint32_t now = places ? place_of(s) : (uint32_t)(s->value * 100 + 0.5f);
+        char *said = s->text_len ? g_strndup(text + s->text, s->text_len) : g_strdup_printf(places ? "%u" : "%u %%", now);
+        gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_VALUE_MIN, places ? 1.0 : 0.0, GTK_ACCESSIBLE_PROPERTY_VALUE_MAX, places ? s->row : 1.0,
+                                       GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT, said, GTK_ACCESSIBLE_PROPERTY_VALUE_NOW, places ? now : (double)s->value, -1);
+        g_free(said);
+    }
     if (s->role == ROLE_FIELD) {
         gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_MULTI_LINE, (s->flags & HAS_LINES) != 0, GTK_ACCESSIBLE_PROPERTY_REQUIRED, (s->flags & IS_NEEDED) != 0, -1);
         gtk_accessible_update_state(a, GTK_ACCESSIBLE_STATE_INVALID, s->flags & IS_WRONG ? GTK_ACCESSIBLE_INVALID_TRUE : GTK_ACCESSIBLE_INVALID_FALSE, -1);
@@ -267,7 +299,6 @@ static void tell(Part *p, const Sense *s, const Sense *next, const char *text) {
     gtk_widget_action_set_enabled(w, "part.press", s->flags & TAPS || s->role == ROLE_FIELD);
     gtk_widget_action_set_enabled(w, "part.more", s->role == ROLE_SLIDER);
     gtk_widget_action_set_enabled(w, "part.less", s->role == ROLE_SLIDER);
-    gtk_widget_set_child_visible(w, !(s->flags & IS_AWAY));
 }
 
 void reader_place(void) {
@@ -297,14 +328,19 @@ static void focus(void) {
     const uint64_t on = desk_ring();
     GHashTableIter all;
     gpointer raw;
+    GtkWidget *to = NULL;
     for (g_hash_table_iter_init(&all, parts); g_hash_table_iter_next(&all, NULL, &raw); ) {
         const Sense *s = &((Part *)raw)->sense;
-        if (on ? ((uint64_t)s->id[1] << 32 | s->id[0]) != on : s->role != ROLE_FIELD || !(s->flags & IS_FOCUSED)) continue;
-        gtk_widget_set_focusable(raw, TRUE);
-        gtk_widget_grab_focus(raw);
-        return;
+        const bool keys = on ? id_of(s) == on : s->role == ROLE_FIELD && s->flags & IS_FOCUSED;
+        if (keys) here = 0;
+        if (keys || (!to && id_of(s) == here)) to = raw;
+        if (keys) break;
     }
-    gtk_window_set_focus(GTK_WINDOW(gtk_widget_get_root(window_view())), NULL);
+    // Out of sight it has no name to say. The next list has it in view.
+    if (to && ((Part *)to)->sense.flags & IS_AWAY) return;
+    if (to) gtk_widget_set_focusable(to, TRUE);
+    if (to) gtk_widget_grab_focus(to);
+    else gtk_window_set_focus(GTK_WINDOW(gtk_widget_get_root(window_view())), NULL);
 }
 
 static void say(const char *text, size_t len, bool urgent) {
@@ -346,18 +382,26 @@ static bool update(void) {
             p = NULL;
         }
         if (!p) {
-            p = g_object_ref_sink(g_object_new(part_get_type(), "accessible-role", as, NULL));
+            p = g_object_ref_sink(g_object_new(as == GTK_ACCESSIBLE_ROLE_SLIDER || as == GTK_ACCESSIBLE_ROLE_PROGRESS_BAR ? level_get_type() : part_get_type(), "accessible-role", as, NULL));
             p->as = as;
             gtk_widget_insert_after(GTK_WIDGET(p), up, *before);
             g_hash_table_insert(parts, g_memdup2(&id, sizeof id), p);
         } else if (gtk_widget_get_prev_sibling(GTK_WIDGET(p)) != *before && *before) gtk_widget_insert_after(GTK_WIDGET(p), up, *before);
-        tell(p, s, i + 1 < count ? s + 1 : NULL, text);
+        tell(p, list, s, i + 1 < count ? s + 1 : NULL, text);
         p->kept = true;
         made[i] = *before = GTK_WIDGET(p);
     }
     g_free(made);
     g_hash_table_foreach_remove(parts, drop, NULL);
     reader_place();
+    // A reader begins at the title, before the first key. A mouse needs no place.
+    static bool begun;
+    const uint64_t on = here ? here : desk_ring();
+    Place next = next_place(on, list, count, text);
+    if (!begun && count) next.to = start_of((Seen){list, count, text}, false, &next.title);
+    if (next.to && (on || !begun)) desk_go(here = next.to);
+    begun = begun || count;
+    if (next.title) say(text + next.title->label, next.title->label_len, false);
     focus();
     tell_caret();
     desk_heard(say);

@@ -27,7 +27,7 @@ fn source_of(app: str) -> str needs { std.sys.Fs } fails { command.Refused, std.
 }
 
 /// Whether an app may call this file as a picture. The Android build has the same endings.
-fn is_picture(name: str) -> bool { let low = name.lower(); [".png", ".jpg", ".jpeg", ".webp", ".gif"].any({ end => low.ends_with(end) }) }
+fn is_picture(name: str) -> bool { let low = name.lower(); [".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"].any({ end => low.ends_with(end) }) }
 
 /// What `ui.image` asks for in an app and no build packs, each with its line and what to do. An app that adds pictures itself calls them as it likes.
 fn lost_pictures(root: str, app: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -42,10 +42,23 @@ fn lost_pictures(root: str, app: str) -> Vec<str> needs { std.sys.Fs } fails { s
                 at = find(lines[n], "\"", from + 10) ?? lines[n].len()
                 let name = cut(lines[n], from + 10, at)
                 if !name.contains(".") || name.contains("://") || name.contains("$$") || is_picture(name) && there.contains(name) { continue }
-                let fix = if is_picture(name) { "put it there, not into a folder inside, and name it without a path" } else { "make it a PNG, JPEG, WebP or GIF" }
+                let fix = if is_picture(name) { "put it there, not into a folder inside, and name it without a path" } else { "make it a PNG, JPEG, WebP, GIF or SVG" }
                 out.push("examples/$app/${name_of(path)}:${n + 1}: assets/ has no picture ${quoted(name)} | fix: $fix")
             }
         }
+    }
+    out
+}
+
+/// What the SVG files that an app names have in them that only a browser draws, a line for each file.
+fn svg_notes(root: str, app: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let source = ""
+    for path in listed("$root/examples/$app", ".blood")? { source.push(std.text.from_utf8_lossy(std.sys.Fs.read(path)?)) }
+    let out: Vec<str> = []
+    for path in listed("$root/assets", ".svg")? {
+        if !source.contains(name_of(path)) { continue }
+        let left = flodd.svg_gaps(std.sys.Fs.read(path)?)
+        if !left.is_empty() { out.push("assets/${name_of(path)}: phones and desktops leave out ${std.text.join(left, ", ")}, and only browsers draw it | fix: turn it into paths in the drawing program, or use a WebP") }
     }
     out
 }
@@ -59,13 +72,19 @@ fn pictures_of(app: str, quotes: bool = false) -> Vec<str> needs { std.sys.Fs } 
     }
 }
 
+/// What people call the app.
+fn title_of(app: str) -> str needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let title = (about(app)? ?? About { }).title
+    let own = "examples/$app/web/manifest.json"
+    if title.is_empty() && std.sys.Fs.exists(own)? { title = text_in(json_of(own)?, "name") }
+    if title.is_empty() { "${std.text.upper(cut(app, 0, 1))}${rest(app, 1)}" } else { title }
+}
+
 /// Answers the lines to print.
 fn desktop(app: str, folder: str) -> Vec<str> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
     let web = "examples/$app/web"
     let facts = about(app)? ?? About { }
-    let title = facts.title.clone()
-    if title.is_empty() && std.sys.Fs.exists("$web/manifest.json")? { title = text_in(json_of("$web/manifest.json")?, "name") }
-    if title.is_empty() { title = "${std.text.upper(cut(app, 0, 1))}${rest(app, 1)}" }
+    let title = title_of(app)?
     let id = if facts.id.is_empty() { "dev.flodd.$app" } else { facts.id.clone() }
     let head = "#define APP ${quoted(app)}\n#define TITLE ${quoted(title)}\n#define APP_ID ${quoted(id)}\n"
     if has_database(app)? { head.push("#define DATABASE\n") }

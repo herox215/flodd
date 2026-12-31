@@ -6,7 +6,7 @@ import { extname } from "node:path"
 import { createRequire } from "node:module"
 const { chromium } = createRequire(import.meta.url)("playwright")
 
-const KINDS = { ".html": "text/html", ".wasm": "application/wasm", ".fonts": "application/octet-stream", ".png": "image/png", ".jpg": "image/jpeg" }
+const KINDS = { ".html": "text/html", ".wasm": "application/wasm", ".fonts": "application/octet-stream", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp" }
 
 // `app` is the name of the example.
 export const pagesOf = async app => {

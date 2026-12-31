@@ -30,7 +30,7 @@ pub fn Ui.lottie<Msg>(mut ui: Ui<Msg>, l: Lottie, play: Play, style: Style) {
     let place = with_arg(mut ui, .Ratio, l.sized(style), l.w / std.f32.max(l.h, 1.0))
     let others = ui.animating
     let share = play.at ?? play.from
-    if play.at is .None && ui.around.still {
+    if play.at is .None && ui.is_still() {
         share = play.from + (play.to - play.from) * (if play.once { 1.0 } else { 0.5 })
     } else if play.at is .None {
         let whole = std.f32.max(l.seconds * (play.to - play.from).abs() / std.f32.max(play.speed, 0.001), 0.001)

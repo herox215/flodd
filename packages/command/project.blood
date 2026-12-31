@@ -30,9 +30,11 @@ pub struct Project {
     /// Files of the fonts that the app writes with, such as `assets/Inter-Regular.ttf`. The family of the first one is that of all texts
     /// that name no other. Without any it is Work Sans.
     fonts: Vec<str> = []
-    /// The colour of the window until the app shows its first picture, such as `#fbf6f5`, and a second one for the dark look. Without
-    /// any it is that of Flodd's own theme. Only iOS asks for it.
+    /// The colour of the window until the app shows its first picture, such as `#ffffff`, and a second one for the dark look. Without
+    /// any it is that of Flodd's own theme. iOS asks for it, and a website that somebody installs.
     launch: Vec<str> = []
+    /// Whether the website starts without a network, because the browser keeps its files. Without a word it does with a file web/manifest.json.
+    offline: Option<bool> = .None
     /// Where the website will be, such as `https://example.com/`. Search engines and messengers want full addresses, see tools/found.blood.
     site: str = ""
     /// All languages of the website, such as `en` and `de`, if each should have pages of its own. `language` is the main one.

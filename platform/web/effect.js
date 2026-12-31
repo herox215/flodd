@@ -6,8 +6,8 @@ const ARRIVES = 200 // ms
 
 DEVICE.effect = (gl, core, link, done, redraw) => {
   // `late` holds what waits for its shader, by slot. A box is empty until then, so that nothing on the page stops for the driver, and
-  // then it fades in: `since` says when its shader was there.
-  const all = new Map(), sizes = [], late = new Map(), since = []
+  // then it fades in: `since` says when its shader was there. `early` holds single pixels for shaders of boxes out of sight.
+  const all = new Map(), sizes = [], late = new Map(), early = new Map(), since = []
   let layout, frame
   // Answers undefined while the driver is at work, and null for a shader that it does not take: that box stays empty.
   const usable = one => {
@@ -30,7 +30,7 @@ DEVICE.effect = (gl, core, link, done, redraw) => {
     return made
   }
   const draw = (words, slot, pictures) => {
-    const [, low, high, w, h, , , inputs, length] = words, id = high + ":" + low
+    const [rows, low, high, w, h, , , inputs, length] = words, id = high + ":" + low
     if (sizes[slot] !== w + "x" + h) {
       gl.deleteTexture(pictures[slot] ?? null)
       pictures[slot] = texture(w, h)
@@ -44,7 +44,7 @@ DEVICE.effect = (gl, core, link, done, redraw) => {
     }
     const one = all.get(id), ok = usable(one)
     if (!ok) {
-      if (one && ok === undefined) { late.set(slot, words); since[slot] = Infinity }
+      if (one && ok === undefined) { (w > 1 ? late : early).set(slot, words); since[slot] = Infinity }
       gl.clearColor(0, 0, 0, 0)
       gl.clear(gl.COLOR_BUFFER_BIT)
       return
@@ -66,13 +66,16 @@ DEVICE.effect = (gl, core, link, done, redraw) => {
 //#endif
     const now = performance.now(), part = (now + 16 - (since[slot] = Math.min(since[slot] ?? 0, now))) / ARRIVES
     // Nobody sees it behind the ready-made first picture, which fades out itself.
-    if (part < 1 && !document.getElementById("first") && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (part < 1 && w > 1 && !document.getElementById("first") && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
       late.set(slot, words)
       gl.enable(gl.BLEND)
       gl.blendColor(0, 0, 0, part)
       gl.blendFunc(gl.CONSTANT_ALPHA, gl.ZERO)
     }
+    gl.enable(gl.SCISSOR_TEST)
+    gl.scissor(0, rows & 0xffff, w, (rows >> 16) - (rows & 0xffff))
     gl.drawArrays(gl.TRIANGLES, 0, 3)
+    gl.disable(gl.SCISSOR_TEST)
     gl.disable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
   }
@@ -80,11 +83,12 @@ DEVICE.effect = (gl, core, link, done, redraw) => {
   const run = (steps, pictures, load) => {
     const { e, app } = core
 //#ifdef SAMPLES
-    // Effects can read pictures, so they are there before those are drawn.
+    // Effects can read pictures, so they are there before those are drawn. What the spaces of the page have done already stands among them, as 3.
     gl.activeTexture(gl.TEXTURE1)
-    for (let i = 0; i < steps.length && steps[i] < 2; i += 4) {
+    for (let i = 0; i < steps.length; i += 4) {
       const [op, slot, w, h] = steps.subarray(i, i + 4)
-      if (op && h) {
+      if (op === 2 || op > 3) break
+      if (op === 1 && h) {
         load(slot, w, h)
         steps[i] = 3
         sizes[slot] = 0
@@ -93,8 +97,11 @@ DEVICE.effect = (gl, core, link, done, redraw) => {
     }
     gl.activeTexture(gl.TEXTURE0)
 //#endif
-    const todo = new Map(late)
+    const todo = new Map([...late, ...early])
+    // Once nothing is on its way, one more frame lets the core hand over the next shader.
+    run.more = todo.size
     late.clear()
+    early.clear()
     for (let i = 0; i < steps.length; i += 4) {
       const [op, slot, size, height] = steps.subarray(i, i + 4), count = size & 0x7fffffff
       if (op === 2 || op > 3) break
@@ -118,7 +125,8 @@ DEVICE.effect = (gl, core, link, done, redraw) => {
     gl.bindVertexArray(null)
     gl.useProgram(before)
     gl.activeTexture(gl.TEXTURE0)
-    if (late.size) setTimeout(redraw, 20)
+    run.more ||= late.size + early.size
+    if (run.more) setTimeout(redraw, 20)
   }
-  return Object.assign(run, { late })
+  return Object.assign(run, { late, early })
 }

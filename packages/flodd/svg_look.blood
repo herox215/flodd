@@ -1,0 +1,242 @@
+/// How the parts of an SVG look: attributes, the `style` of a part, and rules in a `<style>`, which drawing programs write as well.
+namespace flodd
+
+/// What a line or an area is drawn with.
+enum Hue {
+    Nothing
+    /// Red, green, blue and alpha, not multiplied.
+    Plain(u32)
+    /// The `color` around it.
+    Current
+    /// The gradient with this id, and the colour when there is none.
+    Run(str, u32)
+}
+
+/// What a part hands on to those in it.
+struct Brush {
+    fill: Hue = .Plain(BLACK)
+    line: Hue = .Nothing
+    fill_alpha: f32 = 1.0
+    line_alpha: f32 = 1.0
+    wide: f32 = 1.0
+    /// The numbers of [[Quill]].
+    ends: u32 = 1
+    corners: u32 = 1
+    pointed: f32 = 4.0
+    dashes: Vec<f32> = []
+    shift: f32 = 0.0
+    rule: u32 = WOUND
+    cut_rule: u32 = WOUND
+    color: u32 = BLACK
+    shown: bool = true
+}
+
+/// What it has for itself.
+struct Own {
+    m: Affine = Affine { }
+    alpha: f32 = 1.0
+    gone: bool = false
+    /// Ids of a clip path and a mask.
+    cut: str = ""
+    veil: str = ""
+    /// The number of [[Foil.lay]] for how it mixes with what is below.
+    mix: u32 = 0
+    stop: Hue = .Plain(BLACK)
+    stop_alpha: f32 = 1.0
+}
+
+const BLACK: u32 = 0xff000000
+
+/// One part of a selector list in a `<style>`: a tag, an id and classes, each empty when it does not matter, and what to set.
+struct StyleRule { tag: str = "", id: str = "", classes: Vec<str> = [], sets: str, weight: u64 = 0 }
+
+/// The rules of a style sheet. One that asks for more than the part itself is left out, and `left` gets its selector.
+fn rules_in(sheet: [u8], mut out: Vec<StyleRule>, mut left: Vec<str>) {
+    let plain: Vec<u8> = []
+    let at: u64 = 0
+    while at < sheet.len() {
+        if starts(sheet, at, b"/*") { at = word_from(sheet, at, b"*/") + 2 } else if starts(sheet, at, b"<![CDATA[") { at += 9 } else if starts(sheet, at, b"]]>") { at += 3 } else { plain.push(sheet[at]); at += 1 }
+    }
+    for block in pieces_of(text_from(plain), { c => c == '}' }) {
+        let parts = pieces_of(block, { c => c == '{' })
+        if parts.len() != 2 { if parts.len() > 2 { left.push(parts[0].trim()) }; continue }
+        for selector in pieces_of(parts[0], { c => c == ',' }) {
+            let one = selector.trim()
+            if one.is_empty() { continue }
+            if rule_for(one, parts[1]) is .Some(rule) { out.push(rule) } else { left.push(one) }
+        }
+    }
+}
+
+priv fn rule_for(selector: str, sets: str) -> Option<StyleRule> {
+    let rule = StyleRule { sets: sets.clone() }
+    let at: u64 = 0
+    while at < selector.len() {
+        let kind = selector.byte(at)
+        if kind == '*' { at += 1; continue }
+        let from = if kind == '.' || kind == '#' { at + 1 } else { at }
+        at = from
+        while at < selector.len() && is_name(selector.byte(at)) { at += 1 }
+        if at == from { return .None }
+        let word = selector[from..at].clone()
+        match kind {
+            '.' => { rule.classes.push(word); rule.weight += 10 }
+            '#' => { rule.id = word; rule.weight += 100 }
+            _ => { rule.tag = word; rule.weight += 1 }
+        }
+    }
+    .Some(rule)
+}
+
+priv fn is_name(c: u8) -> bool { is_letter(c) || c >= '0' && c <= '9' || c == '-' || c == '_' || c >= 0x80 }
+
+/// Sets one property. What no part of the drawing knows is left as it is.
+fn set_look(name: str, value: str, view: Size, mut b: Brush, mut o: Own) {
+    let v = value.trim()
+    if v.ends_with("!important") { v = v[0..v.len() - 10].trim() }
+    if v == "inherit" { return }
+    match name {
+        "fill" => if hue_in(v) is .Some(h) { b.fill = h }
+        "stroke" => if hue_in(v) is .Some(h) { b.line = h }
+        "color" => if color_in(v) is .Some(c) { b.color = c }
+        "fill-opacity" => b.fill_alpha = share_in(v)
+        "stroke-opacity" => b.line_alpha = share_in(v)
+        "stroke-width" => b.wide = length_in(v, .Some(across(view))) ?? 1.0
+        "stroke-linecap" => b.ends = match v { "round" => 2, "square" => 3, _ => 1 }
+        "stroke-linejoin" => b.corners = match v { "round" => 2, "bevel" => 3, _ => 1 }
+        "stroke-miterlimit" => b.pointed = length_in(v) ?? 4.0
+        "stroke-dasharray" => {
+            b.dashes.clear()
+            for one in pieces_of(v, is_apart) { if length_in(one, .Some(across(view))) is .Some(far) { b.dashes.push(std.f32.max(far, 0.0)) } }
+            // A dash and a gap after each other, so an odd number of them comes twice.
+            if b.dashes.len() % 2 == 1 { for far in b.dashes.clone() { b.dashes.push(far) } }
+        }
+        "stroke-dashoffset" => b.shift = length_in(v, .Some(across(view))) ?? 0.0
+        "fill-rule" => b.rule = if v == "evenodd" { ODD } else { WOUND }
+        "clip-rule" => b.cut_rule = if v == "evenodd" { ODD } else { WOUND }
+        "visibility" => b.shown = v == "visible"
+        "display" => o.gone = v == "none"
+        "opacity" => o.alpha = share_in(v)
+        "transform" => o.m = affine_in(v)
+        "clip-path" => o.cut = id_in(v)
+        "mask" => o.veil = id_in(v)
+        "mix-blend-mode" => for i in 0..MIXES.len() { if MIXES[i] == v { o.mix = i.to_u32() } }
+        "stop-color" => if hue_in(v) is .Some(h) { o.stop = h }
+        "stop-opacity" => o.stop_alpha = share_in(v)
+        _ => ()
+    }
+}
+
+/// In the order of the numbers of [[Foil.lay]].
+priv const MIXES: [str; 17] = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "plus-lighter"]
+
+/// What a share of a length that lies neither across nor down is a share of.
+fn across(view: Size) -> f32 { ((view.w * view.w + view.h * view.h) * 0.5).sqrt() }
+
+/// A number from 0 to 1, also as a percentage.
+priv fn share_in(v: str) -> f32 { clampf(length_in(v, .Some(1.0)) ?? 1.0, 0.0, 1.0) }
+
+/// The id in `url(#id)`, with or without quotes.
+priv fn id_in(v: str) -> str {
+    if !v.starts_with("url(") { return "" }
+    // The bracket, a quote or a gap, and the sign.
+    let parts = pieces_of(v, { c => c == '#' || c == ')' || c == '"' || c == '\'' })
+    for i in 1..parts.len() { if !parts[i].is_empty() { return parts[i].clone() } }
+    ""
+}
+
+priv fn hue_in(v: str) -> Option<Hue> {
+    if v == "none" || v == "transparent" { return .Some(.Nothing) }
+    if lowered(v) == "currentcolor" { return .Some(.Current) }
+    if !v.starts_with("url(") { return match color_in(v) { .Some(c) => .Some(.Plain(c)), .None => .None } }
+    let end: u64 = 0
+    while end < v.len() && v.byte(end) != ')' { end += 1 }
+    let other = v[std.num.min(end + 1, v.len())..].trim()
+    .Some(.Run(id_in(v), color_in(other) ?? 0))
+}
+
+/// `#rgb`, `#rrggbb`, both with alpha as well, `rgb()`, `rgba()` or a name.
+fn color_in(v: str) -> Option<u32> {
+    let low = lowered(v)
+    if low.starts_with("#") {
+        let c: u32 = 0
+        for i in 1..low.len() { c = c << 4 | color_digit(low.byte(i))? }
+        let n = low.len() - 1
+        if n == 3 || n == 4 {
+            // Each digit stands for two.
+            if n == 3 { c = c << 4 | 15 }
+            c = (c & 0xf000) << 12 | (c & 0xf00) << 8 | (c & 0xf0) << 4 | (c & 15)
+            c = c | c << 4
+        } else if n == 6 { c = c << 8 | 255 } else if n != 8 { return .None }
+        return .Some(turned_round(c))
+    }
+    if low.starts_with("rgb") {
+        let parts = pieces_of(low, { c => c == '(' || c == ')' })
+        if parts.len() < 2 { return .None }
+        let c: [f32; 4] = [0.0, 0.0, 0.0, 1.0]
+        let n: u64 = 0
+        for one in pieces_of(parts[1], is_apart) {
+            if one.is_empty() { continue }
+            if n < 4 { c[n] = length_in(one, .Some(if n < 3 { 255.0 } else { 1.0 }))? }
+            n += 1
+        }
+        if n < 3 { return .None }
+        return .Some(byte_at(c[0] / 255.0, 0) | byte_at(c[1] / 255.0, 8) | byte_at(c[2] / 255.0, 16) | byte_at(c[3], 24))
+    }
+    // A name and its colour stand side by side.
+    let at: u64 = 1
+    while at < COLOR_NAMES.len() {
+        let i: u64 = 0
+        // Those with `gray` are also written with an `e`.
+        while i < low.len() && (COLOR_NAMES.byte(at + i) == low.byte(i) || low.byte(i) == 'e' && COLOR_NAMES.byte(at + i) == 'a' && i > 1 && low.byte(i - 1) == 'r' && low.byte(i - 2) == 'g') { i += 1 }
+        let found = i == low.len() && COLOR_NAMES.byte(at + i) == '='
+        while COLOR_NAMES.byte(at) != '=' { at += 1 }
+        let c: u32 = 0
+        for k in 1..7u64 { c = c << 4 | color_digit(COLOR_NAMES.byte(at + k))? }
+        if found { return .Some(turned_round(c << 8 | 255)) }
+        // The digits and a gap.
+        at += 8
+    }
+    .None
+}
+
+/// What stands between numbers.
+priv fn is_apart(c: u8) -> bool { is_blank(c) || c == ',' || c == '/' }
+
+priv fn lowered(v: str) -> str {
+    let out: Vec<u8> = []
+    for i in 0..v.len() { let c = v.byte(i); out.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c }) }
+    text_from(out)
+}
+
+/// From red in the highest byte to red in the lowest.
+priv fn turned_round(c: u32) -> u32 { c >> 24 | (c >> 8 & 0xff00) | (c << 8 & 0xff0000) | c << 24 }
+
+priv fn color_digit(c: u8) -> Option<u32> { if c >= '0' && c <= '9' { .Some((c - '0').to_u32()) } else if c >= 'a' && c <= 'f' { .Some((c - 'a').to_u32() + 10) } else { .None } }
+
+/// `matrix`, `translate`, `scale`, `rotate`, `skewX` and `skewY`, the last one first.
+fn affine_in(v: str) -> Affine {
+    let m = Affine { }
+    for call in pieces_of(v, { c => c == ')' }) {
+        let parts = pieces_of(call, { c => c == '(' })
+        if parts.len() != 2 { continue }
+        let n = numbers_in(parts[1])
+        if n.is_empty() { continue }
+        let second = if n.len() > 1 { n[1] } else { 0.0 }
+        let own = match text_from(std.bytes.of_str(parts[0]).filter { c => !is_apart(c) }) {
+            "matrix" if n.len() == 6 => Affine { a: n[0], b: n[1], c: n[2], d: n[3], x: n[4], y: n[5] }
+            "translate" => Affine { x: n[0], y: second }
+            "scale" => Affine { a: n[0], d: if n.len() > 1 { second } else { n[0] } }
+            "rotate" if n.len() == 3 => Affine { x: n[1], y: n[2] }.after(spun(n[0])).after(Affine { x: -n[1], y: -n[2] })
+            "rotate" => spun(n[0])
+            "skewX" => Affine { c: slope(n[0]) }
+            "skewY" => Affine { b: slope(n[0]) }
+            _ => Affine { }
+        }
+        m = m.after(own)
+    }
+    m
+}
+
+/// The names that a browser knows for colours.
+priv const COLOR_NAMES: str = " aliceblue=f0f8ff antiquewhite=faebd7 aqua=00ffff aquamarine=7fffd4 azure=f0ffff beige=f5f5dc bisque=ffe4c4 black=000000 blanchedalmond=ffebcd blue=0000ff blueviolet=8a2be2 brown=a52a2a burlywood=deb887 cadetblue=5f9ea0 chartreuse=7fff00 chocolate=d2691e coral=ff7f50 cornflowerblue=6495ed cornsilk=fff8dc crimson=dc143c cyan=00ffff darkblue=00008b darkcyan=008b8b darkgoldenrod=b8860b darkgray=a9a9a9 darkgreen=006400 darkkhaki=bdb76b darkmagenta=8b008b darkolivegreen=556b2f darkorange=ff8c00 darkorchid=9932cc darkred=8b0000 darksalmon=e9967a darkseagreen=8fbc8f darkslateblue=483d8b darkslategray=2f4f4f darkturquoise=00ced1 darkviolet=9400d3 deeppink=ff1493 deepskyblue=00bfff dimgray=696969 dodgerblue=1e90ff firebrick=b22222 floralwhite=fffaf0 forestgreen=228b22 fuchsia=ff00ff gainsboro=dcdcdc ghostwhite=f8f8ff gold=ffd700 goldenrod=daa520 gray=808080 green=008000 greenyellow=adff2f honeydew=f0fff0 hotpink=ff69b4 indianred=cd5c5c indigo=4b0082 ivory=fffff0 khaki=f0e68c lavender=e6e6fa lavenderblush=fff0f5 lawngreen=7cfc00 lemonchiffon=fffacd lightblue=add8e6 lightcoral=f08080 lightcyan=e0ffff lightgoldenrodyellow=fafad2 lightgray=d3d3d3 lightgreen=90ee90 lightpink=ffb6c1 lightsalmon=ffa07a lightseagreen=20b2aa lightskyblue=87cefa lightslategray=778899 lightsteelblue=b0c4de lightyellow=ffffe0 lime=00ff00 limegreen=32cd32 linen=faf0e6 magenta=ff00ff maroon=800000 mediumaquamarine=66cdaa mediumblue=0000cd mediumorchid=ba55d3 mediumpurple=9370db mediumseagreen=3cb371 mediumslateblue=7b68ee mediumspringgreen=00fa9a mediumturquoise=48d1cc mediumvioletred=c71585 midnightblue=191970 mintcream=f5fffa mistyrose=ffe4e1 moccasin=ffe4b5 navajowhite=ffdead navy=000080 oldlace=fdf5e6 olive=808000 olivedrab=6b8e23 orange=ffa500 orangered=ff4500 orchid=da70d6 palegoldenrod=eee8aa palegreen=98fb98 paleturquoise=afeeee palevioletred=db7093 papayawhip=ffefd5 peachpuff=ffdab9 peru=cd853f pink=ffc0cb plum=dda0dd powderblue=b0e0e6 purple=800080 rebeccapurple=663399 red=ff0000 rosybrown=bc8f8f royalblue=4169e1 saddlebrown=8b4513 salmon=fa8072 sandybrown=f4a460 seagreen=2e8b57 seashell=fff5ee sienna=a0522d silver=c0c0c0 skyblue=87ceeb slateblue=6a5acd slategray=708090 snow=fffafa springgreen=00ff7f steelblue=4682b4 tan=d2b48c teal=008080 thistle=d8bfd8 tomato=ff6347 turquoise=40e0d0 violet=ee82ee wheat=f5deb3 white=ffffff whitesmoke=f5f5f5 yellow=ffff00 yellowgreen=9acd32 "

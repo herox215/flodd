@@ -53,13 +53,17 @@ test "the parts of a page, its tabs, and what opens" {
         assert heard(mut app, frame_view) == "Main \n  Scroll \n    Heading Home\n    Tabs \n      Choice New\n      Choice Old on\n    Button Details shut\nNavigation \n  Choice One\n  Choice Two, 3 on\n"
         app.state.more = true
         assert heard(mut app, frame_view).contains("Button Details open\n    Text More\n")
+        // Android has no name for a tab.
+        let list = Semantics { }
+        app.semantics(mut list)
+        for i in list.items { if i.role is .Tabs { assert list.content(i) == "Tab" } }
     }
 }
 
 priv fn choices_view(b: Board, mut ui: Ui<Press>) {
     let th = Theme.light()
     ui.column(Style { w: .Fill }) { mut ui =>
-        ui.row(Style { }) { mut ui => for i in 0..3u64 { ui.segment("$i", b.at == i, th, .At(i)) } }
+        ui.segments(["0", "1", "2"], b.at, th) { i => Press.At(i) }
         ui.label("Size")
         ui.column(Style { }) { mut ui =>
             for i in 0..2u64 { if i > 0 { ui.divider(th) }; ui.label("Size $i"); ui.radio(b.at == i, th, .At(i)) }
@@ -94,7 +98,7 @@ priv fn table_view(_b: Board, mut ui: Ui<Press>) {
 test "a table has rows with cells, which say their texts themselves unless a control is in them" {
     provide { std.sys.Host } {
         let app = board(Board { })?
-        assert heard(mut app, { b: Board, mut ui: Ui<Press> => ui.column(Style { w: .Fill, h: .Fill }) { mut ui => table_view(b, mut ui) } }) == "Table \n  Row \n    Head Town\n    Head Size\n  Row \n    Cell Ulm\n    Cell \n      Button Ask\nTable \n  Row \n    Head \n      Button Name ↑\n  List  row 2\n    Row \n      Cell Row, 0\n    Row  row 1\n      Cell Row, 1\n"
+        assert heard(mut app, { b: Board, mut ui: Ui<Press> => ui.column(Style { w: .Fill, h: .Fill }) { mut ui => table_view(b, mut ui) } }) == "Table \n  Row \n    Head Town\n    Head Size\n  Row \n    Cell Ulm\n    Cell \n      Button Ask\nTable \n  Row \n    Head  on\n      Button Name\n  List  row 2\n    Row \n      Cell Row, 0\n    Row  row 1\n      Cell Row, 1\n"
     }
 }
 

@@ -1,16 +1,20 @@
-// Installs the website of the task list, takes the network away and brings new versions out.
-//   platform/web/build.sh && NODE_PATH=$(npm root -g) node platform/web/tests/install_test.mjs
+// Installs the website of the task list and one in two languages, takes the network away and brings new versions out.
+//   platform/web/build.sh && platform/web/build.sh walks && NODE_PATH=$(npm root -g) node platform/web/tests/install_test.mjs
 import assert from "node:assert/strict"
 import { readFile, readdir } from "node:fs/promises"
 import { createServer } from "node:http"
-import { extname } from "node:path"
+import { extname, join, relative } from "node:path"
+import { fileURLToPath } from "node:url"
 import { createRequire } from "node:module"
 const { chromium } = createRequire(import.meta.url)("playwright")
 
 const KINDS = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".wasm": "application/wasm", ".fonts": "application/octet-stream", ".jpg": "image/jpeg", ".png": "image/png" }
-const OUT = new URL("../../../out/tasks/", import.meta.url)
-const names = await readdir(OUT)
-const built = Object.fromEntries(await Promise.all(names.map(async name => [name, await readFile(new URL(name, OUT))])))
+// The files of a website by their paths.
+async function website(app) {
+  const folder = new URL(`../../../out/${app}/`, import.meta.url), files = (await readdir(folder, { recursive: true, withFileTypes: true })).filter(one => one.isFile())
+  return Object.fromEntries(await Promise.all(files.map(async one => { const path = join(one.parentPath, one.name); return [relative(fileURLToPath(folder), path), await readFile(path)] })))
+}
+const built = await website("tasks"), names = Object.keys(built)
 const picture = names.find(name => name.startsWith("drop."))
 
 // The website as if it was built again after a change to its page and to one picture.
@@ -29,7 +33,7 @@ const browser = await chromium.launch({ channel: "chromium" })
 async function visit(files) {
   const net = { files, gone: false, wait: 0, asked: [] }
   const server = createServer(async (req, res) => {
-    const name = new URL(req.url, "http://x").pathname.slice(1) || "index.html"
+    const name = new URL(req.url, "http://x").pathname.slice(1).replace(/(^|\/)$/, "$1index.html")
     if (net.gone) return req.socket.destroy()
     net.asked.push(name)
     if (name === "index.html") await new Promise(done => setTimeout(done, net.wait))
@@ -77,6 +81,34 @@ const tests = {
     const { installabilityErrors } = await cdp.send("Page.getInstallabilityErrors")
     // Playwright's windows are private ones, which never install anything.
     assert.deepEqual(installabilityErrors.map(e => e.errorId).filter(id => id !== "in-incognito"), [])
+    await end()
+  },
+  async "a website in two languages is one app, which starts in the language it was installed in"() {
+    const { open, context, end } = await visit(await website("walks"))
+    const ids = []
+    for (const [path, start] of [["", ""], ["de/valley/", "de/"]]) {
+      const page = await open(path), cdp = await context.newCDPSession(page), site = new URL("/", page.url()).href
+      const { manifest } = await cdp.send("Page.getAppManifest"), { appId } = await cdp.send("Page.getAppId")
+      assert.deepEqual([manifest.startUrl, manifest.scope, manifest.name], [site + start, site, "Two walks"])
+      assert.deepEqual((await cdp.send("Page.getInstallabilityErrors")).installabilityErrors.map(e => e.errorId).filter(id => id !== "in-incognito"), [])
+      ids.push(appId)
+    }
+    assert.equal(ids[0], ids[1])
+    await end()
+  },
+  async "each language starts without a network, and leads to its pages"() {
+    const { net, open, ready, end } = await visit(await website("walks"))
+    const first = await open()
+    await ready(first)
+    await first.close()
+    net.gone = true
+    for (const [path, title, language] of [["", "Two walks", "en"], ["de/", "Zwei Wege", "de"], ["valley/", "Along the valley", "en"], ["de/valley/", "Durch das Tal", "de"]]) {
+      const page = await open(path)
+      await page.waitForFunction(title => document.title === title, title, { timeout: 5000 })
+      assert.equal(await page.evaluate(() => document.documentElement.lang), language)
+      assert.equal(new URL(page.url()).pathname, "/" + path)
+      await page.close()
+    }
     await end()
   },
   async "it starts without a network, at any address and with its pictures"() {

@@ -188,6 +188,7 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
     @Override
     public void onWindowFocusChanged(boolean front) {
         super.onWindowFocusChanged(front);
+        if (front && reader != null) reader.front();
         if (Has.CONTRAST && front && host != 0) tellAround(getResources().getConfiguration());
     }
 

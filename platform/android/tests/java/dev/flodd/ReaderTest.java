@@ -62,7 +62,7 @@ public class ReaderTest extends Reading {
     public void placesAreInPixels() {
         Rect box = new Rect();
         info("Dark mode").getBoundsInScreen(box);
-        assertEquals((int) (52 * SCALE), box.width());
+        assertEquals((int) (56 * SCALE), box.width());
         assertTrue(new Rect(0, 0, 800, 1600).contains(box));
     }
 
@@ -267,9 +267,89 @@ public class ReaderTest extends Reading {
         assertEquals(0, find("Dark mode"));
         assertNull(reader.createAccessibilityNodeInfo(below));
         assertFalse(act(below, CLICK));
-        assertTrue(events.stream().anyMatch(e -> e.getContentChangeTypes() == AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED));
+        assertEquals("Delete task?", title());
+        assertEquals("[Delete task?]", told(AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_TITLE).get(0).getText().toString());
         act(find("Cancel"), CLICK);
         assertEquals(below, find("Dark mode"));
+        assertEquals("Flodd", title());
+    }
+
+    @Test
+    public void aTapSaysWhatBecameOfTheElement() {
+        act(find("Dark mode"), READ);
+        events.clear();
+        act(find("Dark mode"), CLICK);
+        AccessibilityEvent change = told(8192).get(0);
+        assertEquals(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, change.getEventType());
+        assertEquals(AccessibilityEvent.TYPE_VIEW_CLICKED, events.get(0).getEventType());
+        // That a service asks before it is told takes nothing away.
+        events.clear();
+        reader.performAction(find("Dark mode"), CLICK, null);
+        draw(app, now += 10);
+        assertFalse(info("Dark mode").isChecked());
+        reader.frame(0);
+        assertEquals(1, told(8192).size());
+        // Nobody reads this one.
+        events.clear();
+        act(find("Done: Bread"), CLICK);
+        assertTrue(told(8192).isEmpty());
+    }
+
+    @Test
+    public void aSliderSaysItsNewValue() {
+        act(find("Text size"), READ);
+        events.clear();
+        act(find("Text size"), ON);
+        assertEquals("35%", info("Text size").getStateDescription().toString());
+        assertEquals(1, told(AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION).size());
+    }
+
+    @Test
+    public void aNewPageSaysItsTitle() {
+        assertEquals("Flodd", title());
+        events.clear();
+        act(find("Bread"), CLICK);
+        assertEquals("Task", title());
+        assertEquals(1, told(AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_TITLE).size());
+        // Typing changes the page and not its title.
+        events.clear();
+        act(find("Title"), CLICK);
+        type(app, "s".getBytes(StandardCharsets.UTF_8));
+        frame();
+        act(find("Done"), CLICK);
+        assertTrue(told(AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_TITLE).isEmpty());
+        act(find("Back"), CLICK);
+        assertEquals("Flodd", title());
+        // Another tab of the same page has the same title.
+        events.clear();
+        act(find("Rows"), CLICK);
+        assertTrue(told(AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_TITLE).isEmpty());
+    }
+
+    @Test
+    public void readingGoesOnBesideWhatWasDeleted() {
+        for (String name : List.of("Milk", "Tea")) {
+            act(find("New task"), CLICK);
+            type(app, name.getBytes(StandardCharsets.UTF_8));
+            frame();
+            act(find("Add"), CLICK);
+        }
+        act(find("Delete: Milk"), READ);
+        act(find("Delete: Milk"), CLICK);
+        assertEquals("Delete task?", title());
+        events.clear();
+        act(find("Delete"), CLICK);
+        assertEquals(0, find("Milk"));
+        assertEquals("Done: Tea", reader.createAccessibilityNodeInfo(reading()).getContentDescription().toString());
+        assertTrue(events.stream().anyMatch(e -> e.getEventType() == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED));
+    }
+
+    @Test
+    public void readingAFieldOpensNoKeyboard() {
+        act(find("Bread"), CLICK);
+        assertFalse(offers(info("Note"), AccessibilityAction.ACTION_FOCUS));
+        assertFalse(act(find("Note"), AccessibilityNodeInfo.ACTION_FOCUS));
+        assertFalse(info("Note").isFocused());
     }
 
     @Test

@@ -2,7 +2,7 @@
 namespace native
 
 @derive(Copy, Eq, flodd.Keep) enum Route { Inbox, Letter(u64) }
-@derive(Copy, Eq, flodd.Keep) enum Wish { Bounce, SwipeBack, SystemFont, Accent, Compact, Glass, Look, Size }
+@derive(Copy, Eq, flodd.Keep) enum Wish { Bounce, SwipeBack, SystemFont, Accent, Compact, Glass, Look, Size, Still }
 @derive(Copy, Eq, flodd.Keep) enum Msg { Start, Open(u64), Back, Turn(Wish) }
 
 @derive(flodd.Keep)
@@ -12,7 +12,7 @@ struct State {
     on: Vec<Wish> = [.Bounce, .SwipeBack, .Accent, .Compact, .Glass, .Look, .Size]
 }
 
-const OPTIONS: [(Wish, str, str); 8] = [
+const OPTIONS: [(Wish, str, str); 9] = [
     (.Bounce, "Bounce", "Lists give way at their ends")
     (.SwipeBack, "Swipe back", "Two fingers, or one from the edge")
     (.Accent, "System accent", "The colour chosen in the settings")
@@ -21,6 +21,7 @@ const OPTIONS: [(Wish, str, str); 8] = [
     (.SystemFont, "System font", "Differs from system to system")
     (.Look, "System look", "Dark while the system is dark")
     (.Size, "Text size", "As large as the system wants texts")
+    (.Still, "No movement", "Screens and switches change at once")
 ]
 const SENDERS: [str; 5] = ["Ada", "Grace", "Alan", "Hedy", "Linus"]
 const SUBJECTS: [str; 7] = ["Lunch on Friday?", "The new drafts", "Photos from the lake", "Your ticket", "Minutes of Monday", "A small question", "Welcome aboard"]
@@ -40,6 +41,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
     ui.bounce(s.has(.Bounce))
     ui.swipe_back(s.has(.SwipeBack))
     ui.system_font(s.has(.SystemFont))
+    ui.hold_still(if s.has(.Still) { .Some(true) } else { .None })
     let th = if s.has(.Look) { ui.theme() } else { flodd.Theme.light() }
     if s.has(.Accent) { th = th.with_accent(ui.system_accent()) }
     if s.has(.Compact) && ui.has_mouse() { th = th.compact() }

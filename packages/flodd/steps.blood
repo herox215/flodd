@@ -25,7 +25,7 @@ pub fn Ui.steps<Msg>(mut ui: Ui<Msg>, names: [str], at: u64, th: Theme, send: (u
 }
 
 priv fn step_look<Msg>(mut ui: Ui<Msg>, name: str, i: u64, at: u64, side: f32, named: bool, th: Theme) {
-    ui.row(Style { w: .Px(side), h: .Px(side), main: .Center, cross: .Center, radius: th.round(side), bg: if i <= at { th.accent } else { th.line } }) { mut ui =>
+    ui.row(Style { w: .Px(side), h: .Px(side), main: .Center, cross: .Center, radius: th.round(side), bg: if i <= at { th.accent } else { th.calm() } }) { mut ui =>
         if i < at { ui.icon(flodd.icons.CHECK, side * 0.65, th.on_accent) } else { ui.text("${i + 1}", TextStyle { size: th.text_size * 0.85, color: if i == at { th.on_accent } else { th.muted }, bold: true, wrap: false }) }
     }
     if named { ui.text(name, TextStyle { size: th.text_size * 0.9, color: if i == at { th.text } else { th.muted }, bold: i == at, wrap: false }) }

@@ -353,7 +353,7 @@ pub fn Ui.animate<Msg>(mut ui: Ui<Msg>, key: str, target: f32, ms: f64) -> f32 {
 
 /// [[Ui.animate]] for the node `n`. The first build starts at `first`.
 priv fn animate_on<Msg>(mut ui: Ui<Msg>, n: u32, k: u64, first: f32, target: f32, asked: f64) -> f32 {
-    let ms = if ui.around.still { 0.0 } else { asked }
+    let ms = if ui.is_still() { 0.0 } else { asked }
     let now = ui.now
     let start = if ui.in_frame { now } else { NEXT_FRAME }
     let moving = false
@@ -494,6 +494,7 @@ priv fn kind_tag(k: Kind) -> u64 {
     }
 }
 
+@inline
 priv fn set_style(mut t: Tree, n: u32, asked: Style) {
     let style = asked.in_cells()
     if t.nodes[n.to_u64()].back { style.pad = style.pad.turned() }

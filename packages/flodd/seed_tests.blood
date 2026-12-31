@@ -7,7 +7,7 @@ test "a theme from any colour can be read, light and dark" {
             for ground in [th.page, th.surface] {
                 assert contrast(th.text, ground) >= 10.0
                 assert contrast(th.muted, ground) >= 4.5
-                assert contrast(th.accent, ground) >= 4.65
+                assert contrast(th.accent_text(), ground) >= 4.5 && contrast(th.accent, ground) >= 3.0
             }
             assert contrast(th.on_accent, th.accent) >= 4.4
             assert light_of(th.page) > 0.8 != dark
@@ -17,6 +17,9 @@ test "a theme from any colour can be read, light and dark" {
 
 test "a colour that can be read stays the accent, and a grey one gives a theme without colour" {
     assert Theme.from(Color.hex(0x0b6e4f), false).accent == Color.hex(0x0b6e4f)
+    // At night white has to be read on it, and its words get lighter by themselves.
+    let night = Theme.from(Color.hex(0xd2203e), true)
+    assert night.accent == Color.hex(0xd2203e) && night.on_accent == Color.hex(0xffffff) && night.accent_text() != night.accent
     let c = Theme.from(Color.hex(0x606060), true)
     assert c.page.r - c.page.b <= 1 && c.text.g - c.text.r <= 1
 }

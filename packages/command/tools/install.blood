@@ -1,0 +1,150 @@
+/// What lets people install a website as an app: manifest.json, one for each language, and an icon for the home screen. The build makes them
+/// from flodd.json, web/icon.png or web/icon.svg, and what the app shows. What an app writes into a web/manifest.json of its own goes before that.
+namespace command.tools
+
+/// The side of the icon in pixels. Systems make smaller ones of it, and the picture of the start.
+priv const SIDE: u32 = 512
+/// Launchers cut an icon into their own shape and may take all but the middle 80 %. A picture as large as this part of it looks as it does on Android.
+priv const INNER: f32 = 0.6
+/// Chrome takes no icon that is smaller.
+priv const LEAST: u32 = 144
+
+/// Writes the manifests and the icon. Answers the line that a page has for a dark system, or nothing.
+fn installable(app: str, folder: str, facts: About, pages: Vec<Page>, listing: Listing) -> str needs { std.sys.Fs, std.sys.Stdio } fails { command.Refused, std.sys.IoError } {
+    let web = "examples/$app/web"
+    let own = if std.sys.Fs.exists("$web/manifest.json")? { json_of("$web/manifest.json")? } else { std.json.object().finish() }
+    // What the app says goes before what it shows at the upper edge of its start.
+    let (day, night) = if facts.launch.is_empty() && pages[0].edges.len() == 2 { (pages[0].edges[0].clone(), pages[0].edges[1].clone()) } else { let both = launch(app)?.split(" "); ("#${both[0]}", "#${both[1]}") }
+    let icon = icon_of(web, folder, day)?
+    let languages = if listing.languages.is_empty() { [""].to_vec() } else { listing.languages.clone() }
+    for language in languages {
+        let place = listing.folder(language)
+        std.sys.Fs.make_dir_all("$folder/$place")?
+        command.put("$folder/${place}manifest.json", std.bytes.of_str(written(joined(manifest(title_of(app)?, place, listing, day, icon), own), comma: ",", colon: ":")))?
+    }
+    // A manifest has only one colour for the bar with the clock.
+    if day == night || field(own, "theme_color") is .Some(_) { "" } else { "<meta name=\"theme-color\" media=\"(prefers-color-scheme:dark)\" content=\"$night\">\n" }
+}
+
+/// The manifest of the pages in the folder `place`, which is that of a language or empty.
+priv fn manifest(title: str, place: str, listing: Listing, color: str, icon: Icon) -> std.json.Value {
+    let m = std.json.object()
+    m.push("name", text_value(title))
+    // The start in this language. A link to another one stays in the app.
+    m.push("start_url", text_value("."))
+    if !place.is_empty() {
+        m.push("scope", text_value(".."))
+        // All languages are one app, which is known by the address of the first.
+        if !listing.site.is_empty() { m.push("id", text_value(listing.root())) }
+    }
+    m.push("display", text_value("standalone"))
+    m.push("background_color", text_value(color))
+    m.push("theme_color", text_value(color))
+    let plain = std.json.object()
+    plain.push("src", text_value("${if place.is_empty() { "" } else { "../" }}${icon.file}"))
+    plain.push("sizes", text_value(icon.sizes))
+    plain.push("type", text_value(icon.kind))
+    let first = plain.finish()
+    let masked = std.json.object()
+    masked.push("purpose", text_value("maskable"))
+    // Safari leaves out icons for masks, and launchers put others on a white plate.
+    m.push("icons", list_value(if icon.full { [first.clone(), joined(first, masked.finish())] } else { [first.clone()] }))
+    m.finish()
+}
+
+/// A file of the website. `full` is one without clear parts at its edges, which a launcher may cut.
+priv struct Icon { file: str, sizes: str = "512x512", kind: str = "image/png", full: bool = true }
+
+/// web/icon.png as it is, or else a PNG with what there is on the colour of the app: a smaller web/icon.png, web/icon.svg, or Flodd's own mark.
+priv fn icon_of(web: str, folder: str, color: str) -> Icon needs { std.sys.Fs, std.sys.Stdio } fails { command.Refused, std.sys.IoError } {
+    let (png, svg) = ("$web/icon.png", "$web/icon.svg")
+    let ground = color_of(color) ?? flodd.Color.hex(0xffffff)
+    if std.sys.Fs.exists(png)? {
+        let bytes = std.sys.Fs.read(png)?
+        let seen = image.decode(bytes, CAPS) ?? fail refuse("$png is no picture that can be read")
+        if seen.w == seen.h && seen.w >= LEAST { return Icon { file: put_named(folder, bytes, "icon", ".png")?, sizes: "${seen.w}x${seen.h}" } }
+        std.sys.Stdio.eprintln("${PICTURE}icon.png: ${seen.w} by ${seen.h} pixels are blurred on a home screen. Make web/icon.png a square of $SIDE pixels.")
+        return Icon { file: put_named(folder, on_plate(seen, ground), "app", ".png")? }
+    }
+    if !std.sys.Fs.exists(svg)? {
+        // The colours that Flodd's icon has on Android.
+        let mark = std.bytes.of_str("<svg viewBox=\"0 0 ${flodd.MARK.unit} ${flodd.MARK.unit}\"><path fill=\"#c31432\" d=\"${flodd.MARK.path}\"/></svg>")
+        let mark = plate(mark, flodd.Color.hex(0xfbf6f5)) ?? fail refuse("the mark of Flodd is not drawn")
+        return Icon { file: put_named(folder, mark, "app", ".png")? }
+    }
+    let file = std.sys.Fs.read(svg)?
+    if plate(file, ground) is .Some(icon) { return Icon { file: put_named(folder, icon, "app", ".png")? } }
+    let gaps = flodd.svg_gaps(file)
+    let why = if gaps.is_empty() { "it has nothing to see" } else { "it has ${std.text.join(gaps, ", ")}" }
+    std.sys.Stdio.eprintln("${PICTURE}icon.svg: $why, which Flodd cannot make an icon for iPhones of. Put web/icon.png beside it, a square of $SIDE pixels.")
+    Icon { file: put_file(folder, svg, "icon")?, sizes: "any", kind: "image/svg+xml", full: false }
+}
+
+/// An SVG on a ground of one colour, as a PNG. One that is a plate itself, because it reaches all four sides, fills the icon and gives its corners its own colour.
+/// None when it is empty or has something that Flodd does not draw, because an icon that lacks a part is worse than none.
+fn plate(svg: [u8], ground: flodd.Color) -> Option<Vec<u8>> {
+    if !flodd.svg_gaps(svg).is_empty() { return .None }
+    let whole = drawn(svg, SIDE)?
+    let (side, half, near) = (SIDE.to_u64(), SIDE.to_u64() / 2, SIDE.to_u64() / 64)
+    let left = (half * side + near) * 4
+    if [left, (half * side + side - 1 - near) * 4, (near * side + half) * 4, ((side - 1 - near) * side + half) * 4].all({ at => whole.pixels[at + 3] == 255 }) {
+        return .Some(grounded(whole, flodd.Color { r: whole.pixels[left], g: whole.pixels[left + 1], b: whole.pixels[left + 2] }))
+    }
+    .Some(on_plate(drawn(svg, (SIDE.to_f32() * INNER).to_u32())?, ground))
+}
+
+/// An SVG as a square picture, in whose middle it lies.
+fn drawn(svg: [u8], side: u32) -> Option<image.Image> {
+    let pixels: Vec<u8> = []
+    let any = false
+    for c in flodd.svg_pixels(svg, side, side)? {
+        let a = c >> 24
+        any = any || a > 0
+        // Its colours are multiplied with their alpha, and those of a file are not.
+        for by in [0u32, 8, 16] { pixels.push(if a == 0 { 0 } else { std.num.min(((c >> by & 255) * 255 + a / 2) / a, 255).to_u8() }) }
+        pixels.push(a.to_u8())
+    }
+    if any { .Some(image.Image { w: side, h: side, pixels }) } else { .None }
+}
+
+/// A picture on such a ground.
+fn on_plate(seen: image.Image, ground: flodd.Color) -> Vec<u8> {
+    let room = (SIDE.to_f32() * INNER).to_u32()
+    let long = std.num.max(seen.w, seen.h)
+    let out = clear()
+    let .Ok(fit) = try image.resize(seen, std.num.max(seen.w * room / long, 1), std.num.max(seen.h * room / long, 1)) else { return grounded(out, ground) }
+    let (left, top) = ((SIDE - fit.w) / 2, (SIDE - fit.h) / 2)
+    for y in 0..fit.h {
+        let from = (y * fit.w).to_u64() * 4
+        let _ = std.slice.copy_bytes(mut out.pixels[((top + y) * SIDE + left).to_u64() * 4..((top + y) * SIDE + left + fit.w).to_u64() * 4], fit.pixels[from..from + fit.w.to_u64() * 4])
+    }
+    grounded(out, ground)
+}
+
+priv fn clear() -> image.Image { image.Image { w: SIDE, h: SIDE, pixels: Vec.filled((SIDE * SIDE * 4).to_u64(), 0) } }
+
+/// A PNG of the picture with a colour behind it.
+priv fn grounded(seen: image.Image, ground: flodd.Color) -> Vec<u8> {
+    let out = clear()
+    for at in 0..(SIDE * SIDE).to_u64() {
+        let ink = seen.pixels[at * 4 + 3].to_u32()
+        for (k, below) in [(0u64, ground.r), (1, ground.g), (2, ground.b)] { out.pixels[at * 4 + k] = ((seen.pixels[at * 4 + k].to_u32() * ink + below.to_u32() * (255 - ink) + 127) / 255).to_u8() }
+        out.pixels[at * 4 + 3] = 255
+    }
+    image.png_encode(out) ?? []
+}
+
+priv fn color_of(fill: str) -> Option<flodd.Color> {
+    if fill == "black" { return .Some(flodd.Color.hex(0)) }
+    if fill == "white" { return .Some(flodd.Color.hex(0xffffff)) }
+    if !fill.starts_with("#") { return .None }
+    let digits = cut(fill, 1, fill.len())
+    if digits.len() == 3 { digits = "${digits[0..1]}${digits[0..1]}${digits[1..2]}${digits[1..2]}${digits[2..3]}${digits[2..3]}" }
+    if digits.len() != 6 { return .None }
+    let rgb: u32 = 0
+    for b in std.bytes.of_str(std.text.lower(digits)) {
+        let part = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else { return .None }
+        rgb = rgb << 4 | part.to_u32()
+    }
+    .Some(flodd.Color.hex(rgb))
+}

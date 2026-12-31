@@ -1,9 +1,9 @@
-/// A video, a moving picture and a web page between things that the app draws itself.
+/// A video, pictures and a web page between things that the app draws itself.
 namespace showcase
 
-@derive(Copy, Eq, flodd.Keep) enum CinemaMsg { Plays, Page, Asks, Full }
+@derive(Copy, Eq, flodd.Keep) enum CinemaMsg { Plays, Page, Asks, Full, Grow(f32) }
 
-@derive(Copy, flodd.Keep) struct Cinema { plays: bool = false, page: bool = false, asks: bool = false, full: bool = false }
+@derive(Copy, flodd.Keep) struct Cinema { plays: bool = false, page: bool = false, asks: bool = false, full: bool = false, wide: f32 = 0.3 }
 
 priv const FILM: str = "https://media.w3.org/2010/05/sintel/trailer.mp4"
 priv const EARTH: str = "https://upload.wikimedia.org/wikipedia/commons/2/2c/Rotating_earth_%28large%29.gif"
@@ -15,6 +15,7 @@ fn Cinema.on(mut c: Cinema, m: CinemaMsg, mut w: flodd.Work<Msg>) {
         .Plays => c.plays = !c.plays
         .Page => c.page = !c.page
         .Asks => c.asks = !c.asks
+        .Grow(by) => c.wide = by
         .Full => { c.full = !c.full; w.full_screen(if c.full { .Sideways } else { .Off }) }
     }
 }
@@ -24,7 +25,7 @@ fn cinema(c: Cinema, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     let body = th.body()
     ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
         ui.column(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
-            if !c.full { ui.key(1); ui.app_bar("Video and web page", .Some(.Back), th) { mut _ui => } }
+            if !c.full { ui.key(1); ui.app_bar("Pictures and video", .Some(.Back), th) { mut _ui => } }
             // The film stays the same one when it gets the whole screen, so it goes on where it was.
             ui.key(2)
             ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 14.0, pad: if c.full { flodd.Insets.all(0.0) } else { ui.safe(flodd.Insets { l: 16.0, t: 8.0, r: 16.0, b: 24.0 }) } }) { mut ui =>
@@ -52,6 +53,16 @@ fn cinema(c: Cinema, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                     if !ui.is_still() { ui.label("The earth turns"); ui.moving_image(EARTH, flodd.Style { w: .Fill, h: .Px(200.0) }) }
                 }
                 ui.key(8)
+                part("Drawing in any size", "An SVG file of 2 KB. It is drawn with each pixel that it gets, so it stays sharp while it grows.", th, mut ui) { mut ui =>
+                    ui.label("Size of the drawing")
+                    ui.slider(c.wide, th) { by => Msg.Cinema(.Grow(by)) }
+                    ui.row(flodd.Style { w: .Fill, h: .Px(300.0), main: .Center, cross: .Center }) { mut ui =>
+                        let side = 24.0 + c.wide * 256.0
+                        ui.label("The logo of Flodd")
+                        ui.image("logo.svg", flodd.ImageStyle { fit: .Contain }, flodd.Style { w: .Px(side), h: .Px(side) })
+                    }
+                }
+                ui.key(9)
                 part("Photo from the internet", "", th, mut ui) { mut ui =>
                     ui.label("Food")
                     ui.web_image(PHOTO_URL, flodd.Style { w: .Fill, h: .Px(220.0), radius: 16.0, bg: th.line })

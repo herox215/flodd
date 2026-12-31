@@ -103,7 +103,7 @@ priv fn App.take_over<S: std.Storable, Msg: Keep + std.Storable + std.Clone>(mut
     for _ in 0..count {
         let key = from.u64_le() ?? 0
         let .Some(file) = chunk(mut from) else { return false }
-        if (try Picture.read(file.to_vec())).ok() is .Some(p) { pictures.push(NewPicture { key, file: .Some(p) }) }
+        if (try Picture.read(file.to_vec(), true)).ok() is .Some(p) { pictures.push(NewPicture { key, file: .Some(p) }) }
     }
     // Everything is read, so nothing below can fail halfway.
     app.state = move state

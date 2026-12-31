@@ -4,9 +4,11 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
-import android.content.Context;
+import android.app.Activity;
 import android.graphics.Rect;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
@@ -17,7 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Robolectric;
 
 /** Opens the example of the library that the test loads, with Reader.java over it, and asks and acts as a screen reader does. */
 abstract class Reading {
@@ -27,6 +29,7 @@ abstract class Reading {
 
     final List<AccessibilityEvent> events = new ArrayList<>();
     AccessibilityManager manager;
+    Activity window;
     View view;
     Reader reader;
     long app;
@@ -49,17 +52,20 @@ abstract class Reading {
 
     /** Opens the app of the library and shows its first frame. */
     void open() throws Exception {
-        Context context = RuntimeEnvironment.getApplication();
-        manager = context.getSystemService(AccessibilityManager.class);
+        window = Robolectric.buildActivity(Activity.class).create().get();
+        manager = window.getSystemService(AccessibilityManager.class);
         shadowOf(manager).setEnabled(true);
         shadowOf(manager).setTouchExplorationEnabled(true);
-        FrameLayout window = new FrameLayout(context) {
+        FrameLayout around = new FrameLayout(window) {
             @Override public boolean requestSendAccessibilityEvent(View child, AccessibilityEvent event) { return events.add(event); }
         };
-        // Without a real window no view counts as shown.
-        view = new View(context) { @Override public boolean isShown() { return true; } };
-        window.addView(view);
-        window.layout(0, 0, 800, 1600);
+        // In no real window a view does not count as shown, and does nothing later.
+        view = new View(window) {
+            @Override public boolean isShown() { return true; }
+            @Override public boolean postDelayed(Runnable task, long wait) { return new Handler(Looper.getMainLooper()).postDelayed(task, wait); }
+        };
+        around.addView(view);
+        around.layout(0, 0, 800, 1600);
         view.layout(0, 0, 800, 1600);
         app = open(400, 800, SCALE, Files.readAllBytes(Path.of(System.getProperty("fonts"), "WorkSans.fonts")));
         assertTrue(app != 0);
@@ -115,6 +121,22 @@ abstract class Reading {
             if (name.contentEquals(info.getText() == null ? "" : info.getText())) return number;
         }
         return 0;
+    }
+
+    /** The events of this kind, by what they say changed. */
+    List<AccessibilityEvent> told(int change) {
+        List<AccessibilityEvent> out = new ArrayList<>();
+        for (AccessibilityEvent e : events) if (e.getContentChangeTypes() == change) out.add(e);
+        return out;
+    }
+
+    /** What the services know the open page or layer by. */
+    String title() { return String.valueOf(reader.createAccessibilityNodeInfo(View.NO_ID).getPaneTitle()); }
+
+    /** The element that the service is on, 0 for none. */
+    int reading() {
+        AccessibilityNodeInfo info = reader.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
+        return info == null ? 0 : numberOf(info);
     }
 
     AccessibilityNodeInfo info(String name) { return reader.createAccessibilityNodeInfo(find(name)); }

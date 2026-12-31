@@ -25,9 +25,19 @@ pub fn Ui.is_dark<Msg>(ui: Ui<Msg>) -> bool { ui.around.dark }
 /// How much larger the person wants texts in all apps, 1 for as they are. `th.with_text(ui.text_scale())` follows it.
 pub fn Ui.text_scale<Msg>(ui: Ui<Msg>) -> f32 { ui.around.text_scale }
 
-/// True when the person asked the system for less movement. [[Ui.animate]], screens and dialogs then change at once by themselves; this is
-/// for movements that an app makes in another way.
-pub fn Ui.is_still<Msg>(ui: Ui<Msg>) -> bool { ui.around.still }
+/// True when the person asked the system for less movement, or the app said so with [[Ui.hold_still]]. [[Ui.animate]], screens and dialogs then
+/// change at once by themselves; this is for movements that an app makes in another way.
+pub fn Ui.is_still<Msg>(ui: Ui<Msg>) -> bool { ui.tree.still ?? ui.around.still }
+
+/// For a switch in the app itself, which decides in place of the system: with `.Some(true)` nothing moves, with `.Some(false)` everything does, and
+/// `.None` leaves it to the system, for as long as nobody has touched the switch. Call it at the top of `view`: `ui.hold_still(s.calm)`.
+pub fn Ui.hold_still<Msg>(mut ui: Ui<Msg>, on: Option<bool>) { set_still(mut ui.tree, on) }
+
+@inline(never)
+priv fn set_still(mut t: Tree, on: Option<bool>) {
+    // What a memo has built may move.
+    if t.still != on { t.still = on; t.deep = true }
+}
 
 /// The language of the system as two small letters, such as `de`, and empty when it is not known.
 pub fn Ui.language<Msg>(ui: Ui<Msg>) -> str { device_language(ui.around.language >> 10, 96) }

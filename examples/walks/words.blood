@@ -1,18 +1,20 @@
 /// The texts in both languages.
 namespace walks
 
-struct Words { title: str, lead: str, account: str, account_text: str, other: str, missing: str, missing_text: str }
+struct Words { title: str, lead: str, account: str, account_text: str, other: str, missing: str, missing_text: str, way: str, way_text: str }
 
 fn words(german: bool) -> Words {
     if german {
         Words {
             title: "Zwei Wege", lead: "Zwei kurze Wege für einen Nachmittag im Grünen.", account: "Mein Konto", account_text: "Diese Seite geht nur dich etwas an, also steht sie in keiner Suche."
             other: "English", missing: "Hier ist nichts", missing_text: "Unter dieser Adresse gibt es keine Seite. Vielleicht ist sie umgezogen."
+            way: "So kommst du hin", way_text: "Der Zug hält jede Stunde am Dorfplatz. Dort fangen beide Wege an."
         }
     } else {
         Words {
             title: "Two walks", lead: "Two short walks for an afternoon.", account: "My account", account_text: "This page is nobody's business but yours, so no search shows it."
             other: "Deutsch", missing: "Nothing is here", missing_text: "There is no page at this address. Perhaps it has moved."
+            way: "How to get there", way_text: "The train stops at the village square every hour, and both walks start there."
         }
     }
 }

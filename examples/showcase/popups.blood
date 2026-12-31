@@ -103,6 +103,8 @@ fn overlays(p: Popups, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
         ui.text("It comes from the lower edge. Tap beside it to close it.", th.body())
         ui.button("Done", th, .Popups(.Sheet(false)))
     }
+    // What has no heading gets a name for screen readers.
+    ui.label("Places")
     ui.drawer(p.drawer, th, .Popups(.Drawer(false))) { mut ui =>
         let stops = [flodd.Stop { icon: flodd.icons.HOME, label: "Home" }, flodd.Stop { icon: flodd.icons.MAIL, label: "Mail", count: 12 }, flodd.Stop { icon: flodd.icons.SETTINGS, label: "Settings" }]
         ui.stops(stops, 0, th) { _ => Msg.Popups(.Drawer(false)) }
@@ -112,7 +114,9 @@ fn overlays(p: Popups, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
         ui.divider(th)
         ui.menu_item("Archive", .Some(flodd.icons.DOWNLOAD), th, .Popups(.Archive))
     }
+    ui.label("Choose a day")
     ui.dialog(p.asks_day, th, .Popups(.AskDay(false))) { mut ui => ui.date_picker(p.dates, flodd.DateWords.english(), th) { x => Msg.Popups(.Day(x)) } }
+    ui.label("Choose a time")
     ui.dialog(p.asks_time, th, .Popups(.AskTime(false))) { mut ui =>
         if flodd.twelve_hours(ui.region()) {
             ui.time_picker_12(p.time, 5, "Hour", "Minute", th) { x => Msg.Popups(.Time(x)) }

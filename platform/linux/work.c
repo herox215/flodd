@@ -186,6 +186,13 @@ static GdkPixbuf *read_picture(const Picture *p) {
 static void decode(GTask *task, gpointer source, gpointer raw, GCancellable *stop) {
     (void)source; (void)stop;
     Picture *p = raw;
+    if (p->len && p->file[0] == '<') {
+        size_t count = (size_t)p->w * p->h;
+        p->pixels = g_malloc_n(count, 4);
+        if (!fl_svg(p->file, p->len, p->w, p->pixels, count)) g_clear_pointer(&p->pixels, g_free);
+        g_task_return_boolean(task, TRUE);
+        return;
+    }
     GdkPixbuf *picture = read_picture(p);
     if (picture) {
         int channels = gdk_pixbuf_get_n_channels(picture), stride = gdk_pixbuf_get_rowstride(picture);

@@ -381,3 +381,74 @@ test "the quick sine is right to five digits" {
         assert (quick_sin(x) - std.f32.sin(x)).abs() < 0.0001 && (quick_cos(x) - std.f32.cos(x)).abs() < 0.0001
     }
 }
+
+/// Red where no solid is, and green as far as a solid is red:
+///
+/// ```
+/// vec4 one = texture(uScene, FlutterFragCoord().xy / uSize);
+/// color = vec4(1.0 - one.a, one.r, 0.0, 1.0);
+/// ```
+priv const SHOWN: Effect = Effect { id: 16757569746365132603, code: ">44848284002004a1PP24i1kP1608_Q280Hg@:P2V1RP2<X1P1i1P2PP24a1" }
+
+/// A red block that `level` moves, unless `on` takes it away.
+priv fn shown_page(s: Demo, mut ui: Ui<Say>) {
+    ui.space_effect(SHOWN, [], Camera { sun: V3.of(0.0, 0.0, 1.0), sky: 1.0, coarse_if_slow: true }, Style { w: .Fill, h: .Fill }) { mut g =>
+        if !s.on { g.block(Solid { at: V3.of(s.level, 0.0, 0.0), size: V3.all(2.0), color: Color.hex(0xff0000), gloss: 0.0 }) }
+    }
+}
+
+test "a shader that shows a space gets it as a picture, also when the space changes or is empty" {
+    provide { std.sys.Host , std.tasks.PoolTasks } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        let c = flodd.raster.Canvas.new(100.0, 100.0, 1.0)
+        let px: Vec<u32> = Vec.filled(10000, 0)
+        for (level, on, middle, side) in [(0.0f32, false, 0xff00ff00u32, 0xff0000ffu32), (2.0, false, 0xff0000ff, 0xff00ff00), (2.0, true, 0xff0000ff, 0xff0000ff)] {
+            app.state.level = level
+            app.state.on = on
+            for now in [0.0f64, 16.0] { app.refresh(); let _ = app.frame(now, shown_page, demo_on); let _ = c.draw(app.list, app.fonts, mut px) }
+            assert px[50 * 100 + 50] == middle && px[50 * 100 + 80] == side && px[205] == 0xff0000ff
+        }
+        // Drawn by several cores it is the same.
+        let other = flodd.raster.Canvas.new(100.0, 100.0, 1.0)
+        app.state.on = false
+        app.refresh()
+        let _ = app.frame(32.0, shown_page, demo_on)
+        other.draw_ahead(app.list, Parts { })
+        let _ = other.draw(app.list, app.fonts, mut px)
+        assert px[50 * 100 + 50] == 0xff0000ff && px[50 * 100 + 80] == 0xff00ff00
+    }
+}
+
+test "the chip draws a space that a shader shows into a texture, and the shader again when the space changes" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(800, 0)
+        let atlas: Vec<u8> = Vec.filled(4096, 0)
+        let steps: [u32; 32] = [0; 32]
+        let view = Box2 { x0: 0, y0: 0, x1: 100, y1: 100 }
+        // The mesh, the space and the shader, and the one picture to bind; then the space and the shader; then nothing new.
+        for (level, count) in [(0.0f32, 16u64), (1.0, 12), (1.0, 4)] {
+            app.state.level = level
+            for now in [0.0f64, 16.0] { app.refresh(); let _ = app.frame(now, shown_page, demo_on) }
+            let _ = b.build(app.list, app.fonts, view, 1.0, mut boxes, mut atlas, 64, level == 0.0)
+            drop_spaces(mut b)
+            assert b.steps(mut steps) == count
+            let last = count / 4 - 1
+            assert steps[last * 4] == flodd.gpu.BIND
+            if last == 0 { continue }
+            let film = steps[last * 4 - 3]
+            assert steps[last * 4 + 1] == film && steps[last * 4 - 2] & EFFECT_WORDS != 0
+            let words: Vec<u32> = Vec.filled((steps[last * 4 - 2] & ~EFFECT_WORDS).to_u64(), 0)
+            assert b.load(film.to_u64(), mut words)
+            // It reads the texture of the space, whose solids come as for any other. That is never a coarse one.
+            let scene = words[words.len() - 1]
+            for k in 0..last - 1 {
+                let words: Vec<u32> = Vec.filled(steps[k * 4 + 2].to_u64(), 9)
+                assert steps[k * 4] == flodd.gpu.LOAD && load_space(b, app.ui.tree, steps[k * 4 + 1].to_u64(), mut words) && b.load(steps[k * 4 + 1].to_u64(), mut words)
+                assert (words[0] == 1) == (steps[k * 4 + 1] == scene)
+                if words[0] == 1 { assert words[1] == 100 << 16 | 100 && std.f32.from_bits(words[2]) > 5.6 && words[words.len() - 1] != 9 }
+            }
+        }
+    }
+}

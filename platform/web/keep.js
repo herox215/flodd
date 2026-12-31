@@ -39,7 +39,7 @@ export function storage(name) {
 let stored
 const keeps = (mode, use, done) => {
   stored ??= storage(DEVICE.store)
-  stored(mode, use).then(
+  return stored(mode, use).then(
     found => mode === "readwrite" ? done(RESULT.done) : found ? done(RESULT.done, found) : done(RESULT.missing),
     err => {
       console.warn("storage failed:", err.message)
@@ -47,7 +47,11 @@ const keeps = (mode, use, done) => {
       done(err.name === "SecurityError" ? RESULT.refused : RESULT.storage)
     })
 }
-DEVICE[ORDER.load] = ({ name }, done) => keeps("readonly", s => s.get(name), done)
+DEVICE[ORDER.load] = ({ name }, done) => {
+  const told = keeps("readonly", s => s.get(name), done)
+  // The first frame of an app that has saved something waits for this, see host.js. The answer itself comes right after `told`.
+  try { if (localStorage.flodd) DEVICE.kept = told.then(() => new Promise(next => setTimeout(next))) } catch {}
+}
 DEVICE[ORDER.save] = ({ name, body }, done) => {
   // The ready-made first picture shows an app without saved data, so from now on it is left out.
   try { localStorage.flodd = 1 } catch {}

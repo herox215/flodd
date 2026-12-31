@@ -54,8 +54,7 @@ flodd build           # makes the app for its platforms
 
 ## How far it is
 
-Flodd is early. Its interface still changes, and Blood is a pre-alpha. Windows is missing. iPhone and iPad run in the simulator, but no real one
-was tried, only one Android phone was, and Safari was not.
+Flodd is early: its interface still changes, and Blood is a pre-alpha. Windows is missing, and iPhone and iPad were tried in the simulator only.
 
 ## License
 

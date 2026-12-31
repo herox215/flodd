@@ -1,4 +1,5 @@
 import { ORDER, RESULT } from "./orders.js"
+import { rested } from "./decoder.js"
 
 // Carries out what the app orders: timers and addresses of `flodd.Work`, pictures to decode, and all that other files add.
 // The other orders of packages/flodd/work.blood, device.blood, gear.blood, safe.blood, record.blood, stream.blood, talk.blood, views.blood and database.blood by their number. Their files, such as fetch.js, keep.js and share.js, add themselves here,
@@ -28,7 +29,11 @@ export function jobs({ e, app, canvas, lend, ask, decode, words, places, service
   // `DEVICE.decodes` counts those on their way to the screen.
   async function picture(id, w, h) {
     DEVICE.decodes = (DEVICE.decodes ?? 0) + 1
-    const size = Number(e.fl_file(app, id, 0, 0))
+    let size = Number(e.fl_file(app, id, 0, 0))
+//#ifdef SVG
+    // It may be shown in another size by now, and then this one has no file any more.
+    if (await rested(size)) size = Number(e.fl_file(app, id, 0, 0))
+//#endif
     const file = lend(new Uint8Array(size), (at, n) => { e.fl_file(app, id, at, n); return new Uint8Array(e.memory.buffer, at, n).slice() })
     const pixels = size ? await decode(file, w, h) : null
     // The order needs its answer even without pixels, because only a few are given at a time.

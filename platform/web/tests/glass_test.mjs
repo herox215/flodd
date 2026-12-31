@@ -1,4 +1,4 @@
-// Compares glass and a mixed layer over solids with pictures as the graphics chip draws them with those of the core.
+// Compares glass, a mixed layer and one with an effect in it over solids with pictures as the graphics chip draws them with those of the core.
 //   platform/gpu/tests/glass.sh && out/glass/platform/web/build.sh fox && NODE_PATH=$(npm root -g) node platform/web/tests/glass_test.mjs [PICTURE.png]
 import assert from "node:assert/strict"
 import { pagesOf } from "./chip_pages.mjs"

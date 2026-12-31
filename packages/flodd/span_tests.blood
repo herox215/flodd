@@ -5,16 +5,16 @@ namespace flodd
 priv enum Pick { Between(f32, f32), At(Time), Sort(Sorted) }
 
 @derive(Copy)
-priv struct Picked { low: f32 = 0.25, high: f32 = 0.75, time: Time = Time { hour: 0, minute: 5 }, sorted: Sorted = Sorted { }, page: u32 = 0 }
+priv struct Picked { low: f32 = 0.25, high: f32 = 0.75, time: Time = Time { hour: 0, minute: 5 }, sorted: Sorted = Sorted { }, page: u32 = 0, steps: f32 = 0.0 }
 
 priv fn pick(mut s: Picked, move m: Pick, mut _w: Work<Pick>) {
-    match m { .Between(a, b) => { s.low = a; s.high = b }, .At(t) => s.time = t, .Sort(by) => s.sorted = by }
+    match m { .Between(a, b) if s.steps > 0.0 => { s.low = (a * s.steps).round() / s.steps; s.high = (b * s.steps).round() / s.steps }, .Between(a, b) => { s.low = a; s.high = b }, .At(t) => s.time = t, .Sort(by) => s.sorted = by }
 }
 
 priv fn picks(s: Picked, mut ui: Ui<Pick>) {
     let th = Theme.light()
     ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
-        if s.page == 0 { ui.range_slider(s.low, s.high, ("From", "To"), th) { a, b => Pick.Between(a, b) } }
+        if s.page == 0 { ui.range_slider(s.low, s.high, ("From", "To"), th, { a, b => Pick.Between(a, b) }, "${(s.low * 100.0).to_u32()} €", "all") }
         if s.page == 1 { ui.time_picker_12(s.time, 5, "Hour", "Minute", th) { t => Pick.At(t) } }
         if s.page == 2 { ui.sort_heads(["Name", "Price"], [2.0, 1.0], s.sorted, th) { to => Pick.Sort(to) } }
     }
@@ -57,6 +57,34 @@ test "a screen reader meets two sliders" {
         assert does(mut app, "From", .Set(0.5)) && app.state.low == 0.5
         assert does(mut app, "To", .Set(0.1)) && app.state.high == 0.5
         assert does(mut app, "To", .Set(0.9)) && app.state.high == 0.9
+        let list = Semantics { }
+        app.semantics(mut list)
+        assert list.content(list.items[0]) == "50 €" && list.content(list.items[1]) == "all"
+        // A finger that explores the screen finds each of them.
+        let (low, high) = (list.items[0].rect, list.items[1].rect)
+        assert low.w > 40.0 && low.x + low.w <= high.x && high.w > 40.0
+    }
+}
+
+test "a key moves a slider that rests at steps, both ways" {
+    provide { std.sys.Host } {
+        for (steps, up) in [(10.0f32, 0.1f32), (4.0, 0.25)] {
+            let app = App.new<Picked, Pick>(Picked { low: 0.0, high: 1.0, steps }, test_fonts()?, 200.0, 600.0)
+            let _ = app.frame(0.0, picks, pick)
+            let list = Semantics { }
+            app.semantics(mut list)
+            assert list.items[0].role is .Slider && list.items[1].role is .Slider
+            assert app.slide(list.items[0].id, 0.01, picks, pick) && app.state.low == up
+            assert app.slide(list.items[1].id, 0.95, picks, pick) && app.state.high == 1.0 - up
+            // A finger or a tool that asks for a value gets the step next to that.
+            assert app.slide(list.items[0].id, 0.52, picks, pick) && app.state.low == 0.5
+            // The value that it has already moves nothing.
+            assert app.slide(list.items[0].id, 0.5, picks, pick) && app.state.low == 0.5
+            // One end cannot pass the other.
+            app.state.high = 0.5
+            app.refresh()
+            assert app.slide(list.items[0].id, 0.55, picks, pick) && app.state.low == 0.5
+        }
     }
 }
 
@@ -75,9 +103,9 @@ test "twelve hours are chosen twice a day" {
 test "a second tap on a head turns the order around" {
     provide { std.sys.Host } {
         let app = choosing(2)?
-        assert does(mut app, "Name ↑", .Tap) && app.state.sorted == Sorted { by: 0, down: true }
+        assert does(mut app, "Name", .Tap) && app.state.sorted == Sorted { by: 0, down: true }
         assert does(mut app, "Price", .Tap) && app.state.sorted == Sorted { by: 1 }
-        assert does(mut app, "Price ↑", .Tap) && does(mut app, "Price ↓", .Tap) && app.state.sorted == Sorted { by: 1 }
+        assert does(mut app, "Price", .Tap) && app.state.sorted.down && does(mut app, "Price", .Tap) && app.state.sorted == Sorted { by: 1 }
     }
 }
 

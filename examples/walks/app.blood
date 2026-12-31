@@ -3,9 +3,14 @@
 namespace walks
 
 @derive(Copy, Eq, flodd.Keep) enum Route { Home, Walk(u64), Account, Missing }
-@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Went, Open(u64), Account, Speak, Back }
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Went, Open(u64), Way, Account, Speak, Back }
 
-@derive(flodd.Keep) struct State { routes: flodd.Routes<Route> = flodd.Routes.new<Route>(.Home) }
+@derive(flodd.Keep) struct State {
+    routes: flodd.Routes<Route> = flodd.Routes.new<Route>(.Home)
+    /// Whether the address names the way there, which is a section of the start and no page, and a number that lets the start scroll to it.
+    way: bool = false
+    turn: u32 = 0
+}
 
 fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
     let german = w.language() == "de"
@@ -13,6 +18,7 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
         .Start => { w.visit(.Went); return }
         .Went => { if w.reply() is .Ok(r) { s.go(r.text()) }; w.visit(.Went) }
         .Open(i) => s.routes.push(.Walk(i))
+        .Way => s.go("way")
         .Account => s.routes.push(.Account)
         // The same page in the other language, which a browser opens like any other page.
         .Speak => { w.address("${if german { "en" } else { "de" }}/${s.address()}", ""); return }
@@ -25,7 +31,9 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
 /// Shows what `address` names, and says so when there is no such page.
 fn State.go(mut s: State, address: str) {
     s.routes.home()
-    if address.is_empty() { return }
+    s.way = address == "way"
+    if s.way { s.turn += 1 }
+    if s.way || address.is_empty() { return }
     let all = walks(false)
     for i in 0..all.len() { if all[i].slug == address { s.routes.push(.Walk(i)); return } }
     s.routes.push(if address == "account" { .Account } else { .Missing })
@@ -33,7 +41,7 @@ fn State.go(mut s: State, address: str) {
 
 /// 404 is the address of the screen for all that do not exist.
 fn State.address(s: State) -> str {
-    match s.routes.top() { .Home => "", .Walk(i) => walks(false)[i].slug.clone(), .Account => "account", .Missing => "404" }
+    match s.routes.top() { .Home => if s.way { "way" } else { "" }, .Walk(i) => walks(false)[i].slug.clone(), .Account => "account", .Missing => "404" }
 }
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
@@ -44,8 +52,15 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
         match route {
             .Home => ui.page(t.title, .None, th) { mut ui =>
                 ui.text(t.lead, th.body())
+                ui.url("#way")
+                link(t.way, .Way, th, mut ui)
                 let all = walks(german)
                 for i in 0..all.len() { ui.key(i); card(all[i], i, th, mut ui) }
+                ui.column(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
+                    ui.heading(t.way, th.heading())
+                    ui.text(t.way_text, th.body())
+                }
+                ui.show(s.turn)
                 ui.wrap(flodd.Style { w: .Fill, gap: 16.0 }) { mut ui =>
                     ui.url("#account")
                     link(t.account, .Account, th, mut ui)
@@ -77,5 +92,5 @@ priv fn card(walk: Walk, i: u64, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 }
 
 priv fn link(name: str, move msg: Msg, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
-    ui.tappable(flodd.Style { h: .Least(flodd.TOUCH), cross: .Center }, move msg) { mut ui => ui.text(name, flodd.TextStyle { color: th.accent, ..th.body() }) }
+    ui.tappable(flodd.Style { h: .Least(flodd.TOUCH), cross: .Center }, move msg) { mut ui => ui.text(name, flodd.TextStyle { color: th.accent_text(), ..th.body() }) }
 }

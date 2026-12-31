@@ -123,7 +123,7 @@ priv fn board(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             ui.key(c)
             ui.drop_zone(s.drag, flodd.Style { w: .Px(wide), h: .Fill, radius: 16.0, bg: th.line.dim(0.6), pad: flodd.Insets.all(8.0) }, { i => Msg.Drop(i, c) }) { mut ui, over =>
                 ui.column(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
-                    ui.text(COLUMNS[c], flodd.TextStyle { bold: true, color: if over { th.accent } else { th.muted }, ..small })
+                    ui.text(COLUMNS[c], flodd.TextStyle { bold: true, color: if over { th.accent_text() } else { th.muted }, ..small })
                     for i in 0..CARDS.len() {
                         if s.cards[i] != c { continue }
                         ui.key(100 + i)

@@ -191,7 +191,7 @@ priv fn Leaf.place(s: Leaf, mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2
     let v = s.reach(lies, scale, clip)
     if v.is_empty() { return }
     let r = s.reading(lies, scale)
-    let own = parts.behind && s.px.is_empty()
+    let own = s.px.is_empty()
     let place = if own { b.pictures.stage(s) } else { b.pictures.hold(s) }
     if own { r.vx = -r.vx; r.vy = -r.vy }
     b.bind(place)

@@ -158,12 +158,9 @@ priv fn home(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 
 priv fn pages(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.meaning(flodd.Meaning { role: .Tabs })
-    ui.row(flodd.Style { w: .Fill, pad: flodd.Insets.all(3.0), gap: 3.0, radius: th.round(th.height - 2.0), bg: th.line }) { mut ui =>
-        ui.segment("Tasks", s.page is .Tasks, th, .Show(.Tasks))
-        ui.segment("Rows", s.page is .Rows, th, .Show(.Rows))
-        ui.segment("Pictures", s.page is .Pictures, th, .Show(.Pictures))
-        ui.segment("Network", s.page is .Net, th, .Show(.Net))
-    }
+    let at = 0u64
+    for i in 0..PAGES.len() { if PAGES[i].0 == s.page { at = i } }
+    ui.segments(["Tasks", "Rows", "Pictures", "Network"], at, th) { i => .Show(PAGES[i].0) }
 }
 
 /// One task on its own screen.
@@ -204,7 +201,7 @@ priv fn delete_dialog(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 priv fn text_button(label: str, th: flodd.Theme, move msg: Msg, mut ui: flodd.Ui<Msg>) {
     let style = flodd.Style { h: .Least(th.height), pad: flodd.Insets.xy(10.0, 0.0), cross: .Center, radius: th.round(th.height) }
     ui.tappable(style, move msg) { mut ui =>
-        ui.text(label, flodd.TextStyle { color: th.accent, bold: true })
+        ui.text(label, flodd.TextStyle { color: th.accent_text(), bold: true })
     }
 }
 
@@ -255,13 +252,13 @@ priv fn progress(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
         ui.label("Tasks done")
         ui.progress(if s.tasks.is_empty() { 0.0 } else { done.to_f32() / s.tasks.len().to_f32() }, th)
         if s.disk is .Broken {
-            ui.text("The saved tasks cannot be read. Changes are lost when the app closes.", flodd.TextStyle { size: 14.0, color: th.accent })
+            ui.text("The saved tasks cannot be read. Changes are lost when the app closes.", flodd.TextStyle { size: 14.0, color: th.accent_text() })
         }
     }
 }
 
 priv fn task_card(t: Task, size: f32, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
-    let card = flodd.Style { w: .Fill, cross: .Center, gap: 4.0, pad: flodd.Insets.xy(6.0, 6.0), radius: th.panel_radius, bg: th.surface }
+    let card = flodd.Style { w: .Fill, cross: .Center, gap: 4.0, pad: flodd.Insets.xy(6.0, 6.0), ..th.panel() }
     ui.row(card) { mut ui =>
         ui.label("Done: ${t.title}")
         ui.test_id("done-${t.id}")
@@ -279,7 +276,7 @@ priv fn task_card(t: Task, size: f32, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 
 priv fn rows_page(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.test_id("rows")
-    ui.list(10000, 52.0, flodd.Style { w: .Fill, h: .Fill, radius: th.panel_radius, bg: th.surface }) { mut ui, row =>
+    ui.list(10000, 52.0, flodd.Style { w: .Fill, h: .Fill, ..th.panel() }) { mut ui, row =>
         let on = if s.picked is .Some(p) { p == row } else { false }
         let line = flodd.Style {
             w: .Fill, h: .Fill, cross: .Center, main: .Between, pad: flodd.Insets.xy(16.0, 0.0)

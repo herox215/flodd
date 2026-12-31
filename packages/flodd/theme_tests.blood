@@ -11,7 +11,7 @@ priv fn shapes(th: Theme, mut ui: Ui<Tap>) {
         ui.disabled_button("go", th)
         ui.fab(flodd.icons.ADD, "add", th, .It)
         ui.chip("a", true, th, .It)
-        ui.segment("a", true, th, .It)
+        ui.segments(["a", "b"], 0, th) { _ => Tap.It }
         ui.switch(true, th, .It)
         ui.checkbox(true, th, .It)
         ui.slider(0.5, th) { _ => Tap.It }
@@ -21,6 +21,7 @@ priv fn shapes(th: Theme, mut ui: Ui<Tap>) {
         ui.text_area("x", "x", th, 2, 3) { _ => Tap.It }
         ui.tabs(["a", "b"], 0, th) { _ => Tap.It }
         ui.nav_bar([Stop { icon: flodd.icons.ADD, label: "a" }], 0, th) { _ => Tap.It }
+        ui.stops([Stop { icon: flodd.icons.ADD, label: "a" }], 0, th) { _ => Tap.It }
         ui.card(th) { mut ui => ui.tile(Tile { title: "t", detail: "d" }, th, .It) { mut ui => ui.divider(th) } }
     }
     ui.menu(true, th, .It) { mut ui => ui.menu_item("one", .None, th, .It) }
@@ -43,7 +44,7 @@ priv fn shape_view(th: Theme, mut ui: Ui<Tap>) {
 
 test "a theme without corners, borders and grain leaves none in any control" {
     provide { std.sys.Host } {
-        let app = themed(Theme { radius: 0.0, panel_radius: 0.0, border: 0.0, grain: CLEAR, ..Theme.light() })?
+        let app = themed(Theme { radius: 0.0, panel_radius: 0.0, border: 0.0, panel_border: 0.0, grain: CLEAR, ..Theme.light() })?
         let boxes: u64 = 0
         for c in app.list.cmds {
             match c {
@@ -53,6 +54,17 @@ test "a theme without corners, borders and grain leaves none in any control" {
             }
         }
         assert boxes > 20
+    }
+}
+
+test "only the filled buttons have grain, unless a theme fills everything that is on" {
+    provide { std.sys.Host } {
+        for (th, most) in [(Theme.light(), 2u64), (Theme.dark(), 2), (Theme.drops(false), 7), (Theme.drops(true), 7)] {
+            let app = themed(th)?
+            let grains: u64 = 0
+            for c in app.list.cmds { if c is .Grain { .. } { grains += 1 } }
+            assert grains == most
+        }
     }
 }
 
@@ -70,8 +82,9 @@ test "the text size of a theme reaches every text of the controls" {
     }
 }
 
-test "a control is a pill by default and follows the radius and height of its theme" {
-    let th = Theme.light()
+test "a control follows the radius and height of its theme, up to a pill" {
+    let th = Theme.drops(false)
+    assert Theme.light().round(44.0) == 10.0 && Theme.light().round(12.0) == 6.0
     assert th.round(44.0) == 22.0 && th.round(36.0) == 18.0
     let own = Theme { radius: 8.0, height: 60.0, ..th }
     assert own.round(44.0) == 8.0 && own.round(10.0) == 5.0
@@ -156,7 +169,7 @@ test "the border of a field takes the accent while somebody types in it, and an 
 
 test "the edge of a field stands out from the card and from the field" {
     for dark in [false, true] {
-        let own = [Theme.from(Color.hex(0x0b6e4f), dark), Theme.from(Color.hex(0xd98400), dark), Theme.from(Color.hex(0x4a5560), dark), if dark { Theme.dark() } else { Theme.light() }]
+        let own = [Theme.from(Color.hex(0x0b6e4f), dark), Theme.from(Color.hex(0xd98400), dark), Theme.from(Color.hex(0x4a5560), dark), Theme.drops(dark), if dark { Theme.dark() } else { Theme.light() }]
         for th in own {
             let edge = field_look(th).border_color
             assert contrast(edge, th.surface) >= 3.0 && contrast(edge, th.page) >= 3.0
@@ -166,15 +179,14 @@ test "the edge of a field stands out from the card and from the field" {
 
 test "every control holds its text at any size of the theme" {
     provide { std.sys.Host } {
-        for size in [16.0f32, 24.0, 32.0] {
-            let app = themed(Theme { text_size: size, ..Theme.light() })?
+        for size in [16.0f32, 24.0, 32.0] { for look in [Theme.light(), Theme.drops(false)] {
+            let app = themed(Theme { text_size: size, ..look })?
             for o in app.overflows() { dbg("$size ${o.say()}") }
             assert app.overflows().is_empty()
-        }
+        } }
     }
 }
 
-@derive(Copy)
 priv struct Choice { th: Theme, ground: Color }
 
 priv fn choice(c: Choice, mut ui: Ui<Tap>) {
@@ -184,19 +196,42 @@ priv fn choice(c: Choice, mut ui: Ui<Tap>) {
     }
 }
 
-test "the segment that is on stands out from cards, pages and a strip below it, with any theme" {
-    provide { std.sys.Host } {
-        let themes = [Theme.light(), Theme.dark()].to_vec()
-        for color in [0xc31432u32, 0x0b6e4f, 0x2f5bd0, 0xd98400, 0xffe14d, 0x4a5560] {
-            for dark in [false, true] { themes.push(Theme.from(Color.hex(color), dark)) }
+/// The looks that come with Flodd, and some of any colour, all of them also with more contrast.
+priv fn themes_to_check() -> Vec<Theme> {
+    let themes = [Theme.light(), Theme.dark(), Theme.drops(false), Theme.drops(true)].to_vec()
+    for color in [0xc31432u32, 0x0b6e4f, 0x2f5bd0, 0xd98400, 0xffe14d, 0x4a5560] {
+        for dark in [false, true] { themes.push(Theme.from(Color.hex(color), dark)) }
+    }
+    for i in 0..themes.len() { themes.push(themes[i].with_contrast(true)) }
+    themes
+}
+
+/// A colour that lets something shine through, as it looks on `ground`.
+priv fn shown_on(c: Color, ground: Color) -> Color { ground.lerp(c.alpha(255), c.a.to_f32() / 255.0) }
+
+test "words and signs of every look can be read where they stand" {
+    for th in themes_to_check() {
+        for ground in [th.page, th.surface] {
+            assert contrast(th.text, ground) >= 7.0 && contrast(th.muted, ground) >= 4.5 && contrast(th.accent_text(), ground) >= 4.5
+            assert contrast(th.accent, ground) >= 3.0
+            // What is chosen: its sign, and the words on a chip or on a row of a drawer.
+            let (bg, sign, _) = th.chosen(1.0)
+            assert contrast(sign, shown_on(bg, ground)) >= 3.0 && contrast(if th.filled { sign } else { th.text }, shown_on(bg, ground)) >= 4.5
+            assert contrast(th.text, shown_on(th.calm(), ground)) >= 4.5
         }
-        for th in themes { for ground in [th.surface, th.page, th.line] {
+        assert contrast(th.on_accent, th.accent) >= 4.5
+    }
+}
+
+test "the segment that is on stands out from cards and pages, with any theme" {
+    provide { std.sys.Host } {
+        for th in themes_to_check() { for ground in [th.surface, th.page] {
             let app = App.new<Choice, Tap>(Choice { th, ground }, test_fonts()?, 400.0, 60.0)
             let _ = app.frame(0.0, choice, { mut _s, move _m, mut _w => })
             let parts: u64 = 0
-            for c in app.list.cmds { if c is .Fill { rect, color, .. } && rect.w < 300.0 { parts += 1; assert contrast(color, ground) >= 3.0 } }
-            // Only the one that is on has a ground of its own, and its name can be read there.
-            assert parts == 1 && contrast(th.on_accent, th.accent) >= 4.5
+            for c in app.list.cmds { if c is .Fill { rect, color, border_color, .. } && rect.w < 300.0 { parts += 1; assert contrast(if th.filled { color } else { border_color }, ground) >= 3.0 } }
+            // Only the one that is on has a ground of its own.
+            assert parts == 1
         } }
     }
 }

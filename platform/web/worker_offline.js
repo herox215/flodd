@@ -1,6 +1,6 @@
 // The part of a website's service worker that starts the app without a network, see "Install as an app" in docs/guide.md.
-// `flodd tool page` fills in the files of the build, whose names hold a hash, and the addresses that have a page of their own.
-const FILES = /*FILES*/, PAGES = /*PAGES*/
+// `flodd tool page` fills in the files of the build, whose names hold a hash, the addresses that have a page of their own, and the folder of each language.
+const FILES = /*FILES*/, PAGES = /*PAGES*/, STARTS = /*STARTS*/
 const HOME = registration.scope
 const WAIT = 500 // ms for the network to answer with the page, before the stored one shows
 
@@ -9,16 +9,19 @@ const WAIT = 500 // ms for the network to answer with the page, before the store
 addEventListener("install", ev => ev.waitUntil((async () => {
   const store = await caches.open(HOME)
   await Promise.all(FILES.map(async file => await store.match(file) || store.add(file)))
-  const page = await fetch(HOME, { cache: "no-cache" }), text = await page.text()
-  // While a server gets a new version, the page may be of another one. The browser tries again at the next visit.
-  if (!page.ok || !FILES.every(file => text.includes(file))) throw new Error("the page does not belong to these files")
-  await store.put(HOME, new Response(text, { headers: page.headers }))
+  const pages = await Promise.all(STARTS.map(async start => {
+    const page = await fetch(HOME + start, { cache: "no-cache" }), text = await page.text()
+    // While a server gets a new version, the page may be of another one. The browser tries again at the next visit.
+    if (!page.ok || !FILES.every(file => text.includes(file))) throw new Error("the page does not belong to these files")
+    return [HOME + start, new Response(text, { headers: page.headers })]
+  }))
+  for (const [url, page] of pages) await store.put(url, page)
 })()))
 
 // Runs when no window shows the version before any more.
 addEventListener("activate", ev => ev.waitUntil((async () => {
   await registration.navigationPreload?.enable()
-  const store = await caches.open(HOME), keep = new Set(["", ...FILES].map(file => HOME + file))
+  const store = await caches.open(HOME), keep = new Set([...STARTS, ...FILES].map(file => HOME + file))
   for (const { url } of await store.keys()) if (!keep.has(url)) await store.delete(url)
 })()))
 
@@ -29,9 +32,10 @@ async function page(ev, address) {
   const got = await Promise.race([live, new Promise(done => setTimeout(done, WAIT))]).catch(() => {})
   // Firefox answers a visit without a network with a response that is an error.
   if (got && got.type !== "error" && got.status < 500) return got
-  // Only the first page is stored. It knows the others by their old address.
-  if (address) return Response.redirect(HOME + "#" + address)
-  return await (await caches.open(HOME)).match(HOME) || live
+  // Only the start is stored, once for each language. It knows the other pages by their old address.
+  const start = STARTS.findLast(folder => (address + "/").startsWith(folder)), inside = address.slice(start.length)
+  if (inside) return Response.redirect(HOME + start + "#" + inside)
+  return await (await caches.open(HOME)).match(HOME + start) || live
 }
 
 addEventListener("fetch", ev => {

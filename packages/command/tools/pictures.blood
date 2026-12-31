@@ -37,6 +37,7 @@ fn pack_pictures(folder: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sy
 
 /// The smaller file, if there is one, and what it is or why there is none.
 priv fn smaller_file(file: [u8], how: Opening) -> (Option<Packed>, str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if file.len() > 0 && file[0] < 'A' { return (.None, "an SVG stays as it is") }
     if !is_plain(file) { return (.None, "it holds more than plain pixels of 8 bits in sRGB") }
     let .Ok(seen) = try image.decode(file, CAPS) else { return (.None, "it could not be read") }
     if seen.w > command.webp.WIDEST || seen.h > command.webp.WIDEST { return (.None, "a WebP cannot be that large") }

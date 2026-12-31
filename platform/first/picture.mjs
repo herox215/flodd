@@ -2,6 +2,7 @@
 // windows of many sizes and writes down how each position follows from the width and height. A size where that does not
 // work out gets no picture and waits for the app, as it would without all this.
 
+import { CONTRAST, DARK, STILL } from "./app.mjs"
 import { stills } from "./still.mjs"
 import { safe } from "./text.mjs"
 
@@ -44,17 +45,27 @@ function shapes(w) {
   return new Set(app.commands().filter(l => l[0] === "I").map(shape))
 }
 
+// The commands in a system that is as `look` says.
+function under(look) {
+  app.system(look)
+  const lines = app.commands()
+  app.system()
+  return lines
+}
+
+// Whether two frames differ in no more than their colours. For someone to whom the app shows something else the picture would be wrong.
+function alike(one, other) {
+  const bare = line => { const p = line.split(" "); if (p[0] === "L") return line.replace(COLOR, ""); if (!"CPS".includes(p[0])) p.fill("", p[0] === "F" ? 5 : 4, p[0] === "F" ? 9 : 8).fill("", p[0] === "F" ? 11 : 8, p[0] === "F" ? 15 : 8); return p.join(" ") }
+  return one.length === other.length && one.every((l, i) => bare(l) === bare(other[i]))
+}
+
 function draw(w, h) {
   const items = []
   let clip = [0, 0, w, h]
   app.resize(w, h)
   const lines = app.commands()
-  app.shade(true)
-  const night = app.commands()
-  app.shade(false)
-  // Only colours may differ in the dark. An app that shows something else there gets no picture for it.
-  const bare = line => { const p = line.split(" "); if (p[0] === "L") return line.replace(COLOR, ""); if (!"CPS".includes(p[0])) p.fill("", p[0] === "F" ? 5 : 4, p[0] === "F" ? 9 : 8).fill("", p[0] === "F" ? 11 : 8, p[0] === "F" ? 15 : 8); return p.join(" ") }
-  if (lines.length !== night.length || lines.some((l, i) => bare(l) !== bare(night[i]))) twofold = false
+  const night = under(DARK)
+  if (!alike(lines, night)) twofold = false
   for (const [i, line] of lines.entries()) {
     const [kind, ...p] = line.split(" "), n = p.map(Number)
     // The colour at that place of the line in the dark.
@@ -308,9 +319,14 @@ export function firstPicture(open, letters, address, words, names = []) {
   const shows = parts.map(({ a, b, until, low, high }, i) => `@container (width >= ${a}px) and (width ${until} ${b}px) and (height >= ${low}px) and (height < ${high}px) { #first > :nth-child(${i + 1}) { display: block } }`)
   console.error(`first picture of "${address}": ${parts.map(p => `${p.a} to ${p.b} wide, ${p.low} to ${p.high} high, ${p.laws.length} pieces`).join("; ") || "none, because this app fits no rule"}`)
   if (!parts.length) return ""
+  const serves = look => [400, 1000].every(w => { app.resize(w, TALL); return alike(app.commands(), under(look)) })
+  const wrong = [...twofold ? [] : ["(prefers-color-scheme: dark)"], ...serves(STILL) ? [] : ["(prefers-reduced-motion: reduce)"], ...serves(CONTRAST) ? [] : ["(prefers-contrast: more), (forced-colors: active)"]].join(", ")
   const made = stills((w, h, scale) => open(address, w, h, scale)), screens = parts.map(p => `<div>${screen(p, made)}</div>`).join(""), photos = screens.includes("<img")
-  // The page takes the picture away where it would be wrong: at another address, and for a person who has saved something,
-  // see jobs.js. The picture waits in a template, so that a search engine does not read every line once per width.
+  // Photos and shaders are not the same in the app at once, so they fade over.
+  const soft = parts.some(p => p.laws.some(x => "PS".includes(x.kind)))
+  // `flodd tool page` writes the fonts of its letters at FACES. They are there with the picture, so the browser lays it out once.
+  // The page takes the picture away where it would be wrong: at another address, for a person who has saved something, see keep.js, and in
+  // a system in which the app shows something else. The picture waits in a template, so that a search engine does not read every line once per width.
   return `<style>
 #first { position: absolute; inset: 0; z-index: 1; container-type: size; pointer-events: none }
 #first * { position: absolute; box-sizing: border-box; margin: 0; overflow: hidden }
@@ -318,15 +334,17 @@ export function firstPicture(open, letters, address, words, names = []) {
 #first p { font-family: system-ui, sans-serif; line-height: 1; white-space: pre; overflow: visible }
 ${[...photos ? [PHOTOS] : [], made.css(), ...shows].filter(Boolean).join("\n")}
 </style>
-<div id="first" aria-hidden="true"></div><template>${screens}</template>
+<div id="first"${soft ? " data-soft=1" : ""} aria-hidden="true"></div><template>${screens}</template>
 <script>{
   const first = document.getElementById("first"), parts = first.nextElementSibling
   let saved
   try { saved = localStorage.flodd } catch { /* nothing can be saved here */ }
-  if (location.hash.length > 1 || saved${twofold ? "" : ' || matchMedia("(prefers-color-scheme: dark)").matches'}${words ? ` || !navigator.language.startsWith(document.documentElement.lang)` : ""}) first.remove()
+  if (location.hash.length > 1 || saved${wrong && ` || matchMedia("${wrong}").matches`}${words ? ` || !navigator.language.startsWith(document.documentElement.lang)` : ""}) first.remove()
   else {${photos ? `
     first.addEventListener("load", ev => ev.target.classList.add("in"), true)` : ""}
-    first.append(parts.content)
+    /*FACES*/first.append(parts.content)${photos ? `
+    // Those for windows of another size.
+    for (const el of first.querySelectorAll("img")) if (!el.getClientRects().length) el.loading = "lazy"` : ""}
   }
   parts.remove()
 }</script>`

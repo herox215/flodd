@@ -101,7 +101,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
                 ui.heading("Tumble", th.title())
                 ui.text("${stir.solids} solids, ${stir.awake} moving, ${(stir.pace * 100.0).to_i32()} % speed", th.body())
             }
-            ui.column(flodd.Style { w: .Fill, cross: .Center, gap: 8.0 }) { mut ui =>
+            ui.column(flodd.Style { w: .Fill, cross: .Center, gap: 8.0, pad: flodd.Insets.all(12.0), ..th.panel() }) { mut ui =>
                 ui.wrap(flodd.Style { gap: 8.0, main: .Center }) { mut ui =>
                     for k in 0..RINGS.len() { ui.chip("${RINGS[k] * (RINGS[k] * 5 / 2)}", s.size == k, th, .Size(k)) }
                     ui.chip("Shadows", s.shadows, th, .Shadows)

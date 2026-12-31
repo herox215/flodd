@@ -19,8 +19,9 @@ pub struct Pictures {
 }
 
 /// Checks a PNG, JPEG, WebP, GIF (its first frame) or BMP file. Only its size is read, so a damaged
-/// file can pass; it then stays empty.
-fn Picture.read(move bytes: Vec<u8>) -> Picture fails { image.Error } {
+/// file can pass; it then stays empty. With `svg` it may be one, too, see `svg.blood`.
+fn Picture.read(move bytes: Vec<u8>, svg: bool = false) -> Picture fails { image.Error } {
+    if svg && !bytes.is_empty() && (bytes[0] <= '<' || bytes[0] == 0xef) { return read_svg(move bytes)? }
     let (across, down) = stored_size(bytes)?
     let (w, h) = if orientation(bytes) > 4 { (down, across) } else { (across, down) }
     if w == 0 || h == 0 { fail image.Error.Malformed }

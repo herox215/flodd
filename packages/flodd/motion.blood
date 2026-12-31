@@ -63,7 +63,7 @@ priv fn glide<Msg>(mut ui: Ui<Msg>, n: u32, now: f32, glides: bool) -> f32 {
     let i = n.to_u64()
     let off = animate_on(mut ui, n, 1, 0.0, 0.0, GLIDE_MS)
     let from = ui.tree.nodes[i].content + off - now
-    if glides && ui.tree.nodes[i].content != NOWHERE && from.abs() > 0.5 && !ui.around.still {
+    if glides && ui.tree.nodes[i].content != NOWHERE && from.abs() > 0.5 && !ui.is_still() {
         off = from
         for a in mut ui.tree.nodes[i].anims { if a.key == 1 { a.from = from; a.start = if ui.in_frame { ui.now } else { NEXT_FRAME }; a.ms = GLIDE_MS } }
         ui.animating = true
@@ -88,7 +88,7 @@ priv fn open_moving<Msg>(mut ui: Ui<Msg>, all: u32, id: u64, style: Style) -> Pl
     let i = row.node.to_u64()
     if ui.tree.nodes[i].rev is .None { ui.tree.nodes[i].content = NOWHERE }
     ui.tree.nodes[i].rev = .Some(id)
-    let alpha = animate_on(mut ui, row.node, 0, if ui.tree.nodes[all.to_u64()].rev is .None || ui.around.still { 1.0 } else { 0.0 }, 1.0, FADE_MS)
+    let alpha = animate_on(mut ui, row.node, 0, if ui.tree.nodes[all.to_u64()].rev is .None || ui.is_still() { 1.0 } else { 0.0 }, 1.0, FADE_MS)
     set_layer(mut ui.tree, row.node, Layer { alpha, dy: ui.tree.nodes[i].layer.dy })
     row
 }
@@ -111,7 +111,7 @@ priv fn pass_leaving<Msg>(mut ui: Ui<Msg>, ids: [u64], from: u64, all: u64) -> u
         if has(ids, id, from) { return sum }
         let gone = ui.cursor
         let alpha = animate_on(mut ui, gone, 0, 1.0, 0.0, FADE_MS)
-        if alpha <= 0.0 || ui.around.still {
+        if alpha <= 0.0 || ui.is_still() {
             ui.cursor = ui.tree.nodes[i].next
             mark(mut ui.tree, ui.parent)
             remove(mut ui.tree, gone)

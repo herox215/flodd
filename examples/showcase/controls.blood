@@ -52,10 +52,7 @@ fn controls(c: Controls, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                 ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui => for i in 0..5u64 { ui.chip(names[i], c.filters[i], th, .Controls(.Filter(i))) } }
             }
             part("One of three", "", th, mut ui) { mut ui =>
-                ui.row(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
-                    let views = ["Day", "Week", "Month"]
-                    for i in 0..3u64 { ui.segment(views[i], c.view == i, th, .Controls(.View(i))) }
-                }
+                ui.segments(["Day", "Week", "Month"], c.view, th) { i => .Controls(.View(i)) }
                 let names = ["Small", "Medium", "Large"]
                 ui.label("Size")
                 ui.column(flodd.Style { w: .Fill, gap: 10.0 }) { mut ui =>

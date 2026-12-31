@@ -41,11 +41,11 @@ start_with() { # CLASS: makes it the app's Application
   sed -i.bak "s/<application /&android:name=\"dev.flodd.$1\" /" "$manifest"
 }
 reads_codes() { case " $uses " in *" scan "*) host+=("$here/scan.c") ;; esac; case " $uses " in *" compute "*) host+=("$here/compute.c") ;; esac; draws_spaces; }
-draws_spaces() { case " $uses " in *" space "*) native_host+=(-DSPACE) ;; esac; for part in surfaces shade figures crowds grains matter sky mirrors lamps bloom sprays samples; do case " $uses " in *" $part "*) native_host+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done; case " $uses " in *" effect "*) native_host+=(-DEFFECT) ;; esac; case " $uses " in *" call "*) native_host+=(-DCALL) ;; esac; case " $uses " in *" looks "*) native_host+=(-DLOOKS) ;; esac; case " $uses " in *" behind "*) native_host+=(-DBEHIND) ;; esac; }
+draws_spaces() { case " $uses " in *" space "*) native_host+=(-DSPACE) ;; esac; for part in surfaces shade figures crowds grains matter sky mirrors lamps bloom sprays samples turn; do case " $uses " in *" $part "*) native_host+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done; case " $uses " in *" effect "*) native_host+=(-DEFFECT) ;; esac; case " $uses " in *" call "*) native_host+=(-DCALL) ;; esac; case " $uses " in *" looks "*) native_host+=(-DLOOKS) ;; esac; case " $uses " in *" behind "*) native_host+=(-DBEHIND) ;; esac; }
 # What an app that scans or computes, or in which solids fall, has more of. All use the core from another thread.
 more() { case " $uses " in *" scan "*) echo platform/scan/embed_scan.blood ;; esac; case " $uses " in *" compute "*) echo platform/compute/embed_compute.blood ;; esac; case " $uses " in *" matter "*) echo platform/matter/embed_matter.blood platform/matter/embed_crew.blood ;; esac; }
 # What the app uses of packages/flodd/device.blood and database.blood. A development build has all, because the next change may use it.
-uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online held compute view film own secret prove enter record stream talk full call push bluetooth fetch timer keep open texts pictures space surfaces shade figures crowds grains sky mirrors lamps bloom sprays effect samples looks behind matter fill sets tables states actions contrast"
+uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online held compute view film own secret prove enter record stream talk full call push bluetooth fetch timer keep open texts pictures svg space surfaces shade figures crowds grains sky mirrors lamps bloom sprays effect samples turn looks behind matter fill sets tables states actions contrast"
 
 cp "$here/AndroidManifest.xml" "$manifest"
 own=$(sh tools/flodd about "$name" "$manifest") # the app's own id, if it has one
@@ -84,6 +84,8 @@ else
 fi
 # The resources get the name of the app as well, which --rename-manifest-package would not do. Android then finds none of them by name.
 sed -i.bak "s/ package=\"[^\"]*\"/ package=\"$id\"/" "$manifest"
+# Another level of contrast brings other colours of the system, which would start the app from the beginning. Platforms before 36 lack the word.
+if grep -qF '"assetsPaths"' "${platform%/*}/data/res/values/attrs_manifest.xml"; then sed -i.bak 's/|layoutDirection"/|layoutDirection|assetsPaths"/' "$manifest"; fi
 # Only then the system tells the app of its Back gesture while it lasts.
 if [ -n "${DEV:-}" ] || grep -qF 'swipe_back(' examples/"$name"/*.blood; then
   uses="$uses swipe"
@@ -120,7 +122,7 @@ case " $uses " in *" reminder "*) rules+=(--pg-conf "$here/reminder.pro") ;; esa
 cp "$(sh tools/flodd letters "$name")" "$out/assets/fonts"
 mkdir "$out/assets/pictures"
 shopt -s nocaseglob
-for file in assets/*.png assets/*.jpg assets/*.jpeg assets/*.webp assets/*.gif; do # their names are what the app calls them
+for file in assets/*.png assets/*.jpg assets/*.jpeg assets/*.webp assets/*.gif assets/*.svg; do # their names are what the app calls them
   if grep -qF "${file#assets/}" examples/"$name"/*.blood; then cp "$file" "$out/assets/pictures/"; fi
 done
 shopt -u nocaseglob

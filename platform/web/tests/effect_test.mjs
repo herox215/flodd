@@ -1,6 +1,7 @@
 // Compares the effect of the built example as the graphics chip draws it with that of the core, and the animation in front of it.
 //   platform/web/build.sh effects && NODE_PATH=$(npm root -g) node platform/web/tests/effect_test.mjs [PICTURE.png]
 import assert from "node:assert/strict"
+import { readFile } from "node:fs/promises"
 import { pagesOf } from "./chip_pages.mjs"
 
 const { open, go, press, apart, close } = await pagesOf("effects")
@@ -87,7 +88,36 @@ try {
     await go(chip, 8100 + i * 100)
   }
   assert.equal(left, 0)
-  console.log(`ok, ${off} and with a photo ${wet} of ${700 * 560} pixels differ between the chip and the core`)
+
+  // An effect that shows a space, which the chip draws into a texture first. When the space turns, the effect does too.
+  for (const page of [core, chip]) {
+    for (const name of ["Back", "Pen"]) await press(page, name)
+    await page.mouse.move(1, 1)
+    await go(page, 16000)
+  }
+  const [k, l] = [await core.screenshot(), await chip.screenshot(process.argv[4] ? { path: process.argv[4] } : {})]
+  assert.ok(await apart(chip, d, l) > 700 * 560 / 2, "the drawing is not there")
+  const drawing = await apart(core, k, l)
+  assert.ok(drawing < 700 * 560 / 100, `${drawing} pixels of the drawing differ between the chip and the core`)
+  for (const name of ["Back", "Go on", "Pen"]) await press(chip, name)
+  await go(chip, 20000)
+  const still = await chip.screenshot()
+  await go(chip, 20500)
+  assert.ok(await apart(chip, still, await chip.screenshot()) > 700 * 560 / 200, "the drawing stands still")
+
+  // A space that moves comes before the effects and marks its step as done. A photo that arrives with the same picture of the page is still in its
+  // texture before the effect that reads it is drawn.
+  const code = (await readFile(new URL("../effect.js", import.meta.url), "utf8")).replace(/^import .*/m, "const DEVICE = {}") + "\nexport default DEVICE.effect"
+  const order = await core.evaluate(async code => {
+    const { default: effect } = await import(URL.createObjectURL(new Blob([code], { type: "text/javascript" })))
+    const seen = [], gl = new Proxy({}, { get: (_, name) => /^[A-Z]/.test(name) ? 1 : () => { if (name === "drawArrays") seen.push("effect"); return 1 } })
+    const e = { memory: new WebAssembly.Memory({ initial: 1 }), blood_alloc: () => 16, blood_free: () => {}, fl_load: (_app, _slot, at) => new Uint32Array(e.memory.buffer, at, 11).set([1 << 16, 7, 0, 1, 1, 0, 0, 0, 4, 32, 1]) }
+    const steps = new Uint32Array([[3, 0, 9, 0], [0, 3, 0, 0], [1, 1, 1, 1], [1, 2, 0x8000000b, 0], [2, 2, 0, 1]].flat())
+    effect(gl, { e, app: 0 }, () => ({}), () => true, () => {})(steps, [], slot => seen.push("photo " + slot))
+    return seen
+  }, code)
+  assert.deepEqual(order, ["photo 1", "effect"])
+  console.log(`ok, ${off} with a photo ${wet} and with a space ${drawing} of ${700 * 560} pixels differ between the chip and the core`)
 } finally {
   await close()
 }

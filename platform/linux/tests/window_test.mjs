@@ -14,9 +14,9 @@ const flodd = fileURLToPath(new URL("../../../flodd", import.meta.url)), keyring
 const LONG = "https://example.org/Ä/".repeat(20)
 const APP = `namespace windowed
 
-@derive(Eq, flodd.Keep) enum Msg { Start, Beat, Typed(str), Pressed, Hurry, Kept, Read, Second, Saved, Loaded }
+@derive(Eq, flodd.Keep) enum Msg { Start, Beat, Typed(str), Pressed, Hurry, Kept, Read, Second, Saved, Loaded, Menu(bool), Went(str), Gone(u64) }
 
-@derive(flodd.Keep) struct State { beats: u32 = 0, hurries: u32 = 0, text: str = "", pressed: str = "", secret: str = "", loaded: str = "" }
+@derive(flodd.Keep) struct State { beats: u32 = 0, hurries: u32 = 0, text: str = "", pressed: str = "", secret: str = "", loaded: str = "", menu: bool = false, way: str = "", rows: Vec<u64> = [1, 2, 3] }
 
 fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
     match m {
@@ -29,7 +29,7 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
         .Beat => {
             s.beats += 1
             let _ = w.after(50.0, .Beat)
-            let _ = w.save("said", std.bytes.of_str("{\\"beats\\":\${s.beats},\\"hurries\\":\${s.hurries},\\"text\\":\\"\${s.text}\\",\\"pressed\\":\\"\${s.pressed}\\",\\"secret\\":\\"\${s.secret}\\",\\"loaded\\":\\"\${s.loaded}\\"}"))
+            let _ = w.save("said", std.bytes.of_str("{\\"beats\\":\${s.beats},\\"hurries\\":\${s.hurries},\\"text\\":\\"\${s.text}\\",\\"pressed\\":\\"\${s.pressed}\\",\\"secret\\":\\"\${s.secret}\\",\\"loaded\\":\\"\${s.loaded}\\",\\"way\\":\\"\${s.way}\\"}"))
         }
         .Typed(t) => s.text = t
         .Pressed => s.pressed = if w.reply() is .Ok(r) { r.text() } else { "none" }
@@ -38,6 +38,9 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
         .Read => { let _ = w.keep_secret("second", if w.reply() is .Ok(r) { r.text() } else { "none" }, .Second) }
         .Second => s.secret = if w.reply().is_ok() { "kept" } else { "lost" }
         .Saved => { let _ = w.load("${LONG}", .Loaded) }
+        .Menu(open) => s.menu = open
+        .Went(to) => { s.menu = false; s.way = "\${s.way}\${to}" }
+        .Gone(row) => { s.way = "\${s.way}\${row}"; s.rows.retain { r => r != row } }
         .Loaded => s.loaded = if w.reply() is .Ok(r) { r.text() } else { "none" }
     }
 }
@@ -48,6 +51,12 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
         ui.text_field(s.text, "Type", th) { t => .Typed(t.clone()) }
         ui.button("Hurry", th, .Hurry)
         ui.text("\${s.hurries}", flodd.TextStyle { size: 40.0 })
+        ui.stack(flodd.Style { }) { mut ui =>
+            ui.button("More", th, .Menu(true))
+            ui.menu(s.menu, th, .Menu(false)) { mut ui => for i in 0..3u64 { ui.menu_choice("Choice $i", i == 1, th, .Went("c$i")) } }
+        }
+        ui.button("Next", th, .Went("n"))
+        for row in s.rows { ui.key(row); ui.button("Delete $row", th, .Gone(row)) }
     }
 }
 `
@@ -88,6 +97,20 @@ try {
   await seen("copying with a Russian keyboard", s => s.text === "ababф")
   run("xdotool", "keydown", "37", "key", "45", "keyup", "37")
   await seen("a shortcut with a Russian keyboard", s => s.pressed === "Mod+K")
+
+  // The keys begin in a menu at the choice that is on, go on from what opened it, and stay near a row that is gone.
+  run("setxkbmap", "us")
+  await sleep(300)
+  const press = async (...keys) => { for (const key of keys) { run("xdotool", "key", key); await sleep(150) } }
+  await press("Tab", "Tab", "Return")
+  await sleep(400)
+  await press("Down", "Return")
+  await seen("a choice in a menu", s => s.way === "c2")
+  await sleep(400)
+  await press("Tab", "Return")
+  await seen("the control after the menu", s => s.way === "c2n")
+  await press("Tab", "Tab", "Return", "Return", "Return")
+  await seen("the row after one that is gone", s => s.way === "c2n231")
 
   // An app that orders the next timer at once still draws.
   run("xdotool", "mousemove", "40", "70", "click", "1")

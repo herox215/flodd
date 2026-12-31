@@ -61,7 +61,7 @@ priv fn role_number(r: flodd.Role) -> u32 {
 
 /// Writes [[flodd.App.semantics]] for the last frame. An entry has 18 words: the id's lower and
 /// upper half, role, flags, number of the entry it lies in (or `NIL`), x, y, w, h in logical
-/// pixels, value, reach, start and length of the name, start and length of a field's content or a link's address, row,
+/// pixels, value, reach, start and length of the name, start and length of a field's content, a link's address or the word for a tab, row,
 /// start and length of the test id. Places, value and reach are `f32`; names, contents and test ids are byte ranges of `text`. `info`
 /// receives the number of entries and of text bytes.
 ///
@@ -119,8 +119,8 @@ priv fn push(mut out: Vec<u32>, s: flodd.Sense) {
 /// `USED` when the element is gone or cannot do this.
 pub fn Host.act<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, id: u64, kind: u32, value: f32, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts = flodd.Parts { }) -> u32 {
     let act: flodd.Act = .Tap
-    if kind == SET { act = .Set(value) }
-    else if kind == SCROLL { act = .Scroll(value) }
+    if kind == SET { return if host.app.slide(id, value, view, on, parts) { USED } else { 0 } }
+    if kind == SCROLL { act = .Scroll(value) }
     else if kind == SHOW { act = .Show }
     else if kind == FOCUS { act = .Focus }
     else if kind == HOLD { act = .Hold }

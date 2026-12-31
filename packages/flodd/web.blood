@@ -148,19 +148,19 @@ fn App.took_picture<S, Msg>(mut app: App<S, Msg>, id: u32, move got: Result<Repl
     while !app.ui.tree.web.all[at].waits(id) { at += 1 }
     // What is not on the device comes from the web.
     let missing = app.ui.tree.web.all[at].state is .Sought(_) && got is .Err(_)
-    if missing || app.ui.tree.web.all[at].state is .Rests(_) { app.load_picture(at) } else { app.keep_picture(at, move got) }
+    if missing || app.ui.tree.web.all[at].state is .Rests(_) { app.load_picture(at) } else { app.keep_picture(at, move got, parts.svg) }
     app.load_pictures(parts)
 }
 
-priv fn App.keep_picture<S, Msg>(mut app: App<S, Msg>, at: u64, move got: Result<Reply, Trouble>) {
+priv fn App.keep_picture<S, Msg>(mut app: App<S, Msg>, at: u64, move got: Result<Reply, Trouble>, svg: bool) {
     app.ui.anew()
     let again = match move got {
         .Ok(r) => {
             let status = r.status
-            if r.is_ok() && (try Picture.read(move r.body)).ok() is .Some(p) {
+            if r.is_ok() && (try Picture.read(move r.body, svg)).ok() is .Some(p) {
                 app.ui.tree.web.all[at].state = .Here
                 app.ui.tree.web.all[at].tries = 0
-                app.set_picture(app.ui.tree.web.all[at].key, .Some(move p))
+                app.set_picture(app.ui.tree.web.all[at].key, .Some(move p), svg)
                 app.forget_pictures()
                 return
             }

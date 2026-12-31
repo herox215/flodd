@@ -1,11 +1,12 @@
-/// A page with moving parts that a designer made: a shader that glows behind it, another one that puts a photo into water, and a heart from a Lottie file.
+/// A page with moving parts that a designer made: a shader that glows behind it, another one that puts a photo into water, a third one that
+/// draws a space with a pen, and a heart from a Lottie file.
 ///
-/// glow.blood, water.blood and heart.blood come from the files beside them: `flodd effect glow.frag` and `flodd lottie heart.json`.
+/// glow.blood, water.blood, pen.blood and heart.blood come from the files beside them: `flodd effect glow.frag` and `flodd lottie heart.json`.
 namespace effects
 
-@derive(Copy, Eq, flodd.Keep) enum Msg { Like, Warm, Pause, Water }
+@derive(Copy, Eq, flodd.Keep) enum Msg { Like, Warm, Pause, Water, Pen }
 
-@derive(flodd.Keep) struct State { likes: u64 = 0, warm: bool = false, paused: bool = false, water: bool = false }
+@derive(flodd.Keep) struct State { likes: u64 = 0, warm: bool = false, paused: bool = false, water: bool = false, pen: bool = false }
 
 fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
     match m {
@@ -13,12 +14,15 @@ fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
         .Warm => s.warm = !s.warm
         .Pause => s.paused = !s.paused
         .Water => s.water = !s.water
+        .Pen => s.pen = !s.pen
     }
 }
 
 const WHITE: flodd.Color = flodd.Color { r: 255, g: 255, b: 255 }
 /// As dark as the glow, for the status bar of a phone and for a terminal.
 const NIGHT: flodd.Color = flodd.Color { r: 20, g: 20, b: 32 }
+/// That of the drawing.
+const PAPER: flodd.Color = flodd.Color { r: 244, g: 239, b: 227 }
 
 // The box around it keeps the time and what `ui.animate` moves.
 fn view(s: State, mut ui: flodd.Ui<Msg>) { ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui => page(s, mut ui) } }
@@ -33,6 +37,15 @@ priv fn page(s: State, mut ui: flodd.Ui<Msg>) {
         // The photo is 1600 by 1067.
         ui.picture_effect(WATER, [t, 1.5], ["valley.jpg"], flodd.Style { w: .Fill, h: .Fill, bg: NIGHT }) { mut ui =>
             ui.corner(edge.b + 24.0) { mut ui => ui.button("Back", th, .Water) }
+        }
+        return
+    }
+    if s.pen {
+        ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: PAPER }) { mut ui =>
+            ui.label("A house and a tree, drawn with a pen")
+            let eye = flodd.V3.of(7.0 * flodd.quick_sin(t * 0.4), 3.4, 7.0 * flodd.quick_cos(t * 0.4))
+            ui.space_effect(PEN, [], flodd.Camera { at: eye, to: flodd.V3 { y: 0.7 }, sky: 0.15 }, flodd.Style { w: .Fill, h: .Fill }) { mut g => house(mut g) }
+            ui.corner(edge.b + 24.0) { mut ui => ui.button("Back", flodd.Theme.light(), .Pen) }
         }
         return
     }
@@ -52,9 +65,21 @@ priv fn page(s: State, mut ui: flodd.Ui<Msg>) {
                     ui.button("Like", th, .Like)
                     ui.button(if s.warm { "Cold" } else { "Warm" }, th, .Warm)
                     ui.button("Water", th, .Water)
+                    ui.button("Pen", th, .Pen)
                     ui.button(if s.paused { "Go on" } else { "Pause" }, th, .Pause)
                 }
             }
         }
     }
+}
+
+/// Any solids will do. The shader sees what they show, as if it were a photo.
+priv fn house(mut g: flodd.Space<Msg>) {
+    g.block(at: flodd.V3 { y: -0.05 }, size: flodd.V3.of(6.0, 0.1, 6.0), gloss: 0.0)
+    g.block(at: flodd.V3.of(-0.5, 0.7, 0.0), size: flodd.V3.of(2.2, 1.4, 1.8), gloss: 0.0)
+    g.block(at: flodd.V3.of(-0.5, 1.4, 0.0), size: flodd.V3.of(2.6, 1.2, 1.2), turn: flodd.V3 { x: 45.0 }, gloss: 0.0)
+    g.block(at: flodd.V3.of(-1.1, 2.1, 0.3), size: flodd.V3.of(0.3, 0.9, 0.3), gloss: 0.0)
+    g.block(at: flodd.V3.of(-0.5, 0.45, 0.92), size: flodd.V3.of(0.5, 0.9, 0.06), color: flodd.Color.hex(0x404040), gloss: 0.0)
+    g.block(at: flodd.V3.of(1.8, 0.5, 0.6), size: flodd.V3.of(0.2, 1.0, 0.2), gloss: 0.0)
+    g.ball(at: flodd.V3.of(1.8, 1.5, 0.6), size: flodd.V3.all(1.4), gloss: 0.0)
 }

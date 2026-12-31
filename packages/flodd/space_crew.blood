@@ -25,8 +25,8 @@ pub fn flodd.raster.Canvas.draw_ahead(mut c: flodd.raster.Canvas, list: DisplayL
                 let box = rect.snap(c.scale)
                 if e.id != id || box.cut(clip).is_empty() { continue }
                 let size = Size { w: rect.w, h: rect.h }
-                let .Some((at, due, cost, places)) = e.due(mut c, list, size, box, parts) else { continue }
-                if !due { continue }
+                let .Some((at, _, places)) = e.due(mut c, list, size, box, parts) else { continue }
+                if !c.stills[at].px.is_empty() { continue }
                 let (w, h) = (c.stills[at].w, c.stills[at].h)
                 let out: Vec<u32> = Vec.filled(w.to_u64() * h.to_u64(), 0)
                 let code = flodd.effect.unpack(e.effect.code, parts.samples)
@@ -35,14 +35,14 @@ pub fn flodd.raster.Canvas.draw_ahead(mut c: flodd.raster.Canvas, list: DisplayL
                     std.tasks.par_for_chunks_mut(mut out, w.to_u64() * ROWS) { i, mut rows => let _ = stage.fill(i * ROWS, mut rows, c.shelf.places, places, parts.samples) }
                 }
                 c.stills[at].px = move out
-                // The same as before, or the picture would get another size when it is asked for again.
-                c.stills[at].level = cost
+                c.stills[at].end = h.to_u64()
             } }
             .Space { rect, id, .. } => if parts.space { for s in list.spaces {
                 let box = rect.snap(c.scale)
                 if s.id != id || box.cut(clip).is_empty() { continue }
                 let (at, due, covers) = s.due(mut c, list, box, parts)
                 if due { let (w, h) = (c.stills[at].w, c.stills[at].h); c.stills[at].px = s.pixels_together(w, h, covers, c.covers, parts) }
+                let _ = c.lies_below(at, s.id)
             } }
             _ => {}
         }

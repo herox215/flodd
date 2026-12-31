@@ -73,7 +73,7 @@ fn Item.has(i: Item, flag: u32) -> bool { i.flags & flag != 0 }
 fn Item.is_control(i: Item) -> bool { one_of(CONTROLS, i.role) }
 
 /// Whether it says nothing by itself.
-fn Item.is_silent(i: Item) -> bool { i.name.is_empty() && one_of(HOLDERS, i.role) }
+fn Item.is_silent(i: Item) -> bool { i.name.is_empty() && one_of(HOLDERS, i.role) && !i.sorts() }
 
 /// Whether it lies over all the rest, which nobody reaches until it is closed.
 fn Item.covers(i: Item) -> bool { i.role == "dialog" || i.role == "menu" }

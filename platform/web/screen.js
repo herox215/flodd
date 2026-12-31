@@ -1,13 +1,16 @@
 // The two ways to show a frame: WebGL 2, or pixels that the core drew on the CPU.
-// Both offer size(width, height) for a new canvas size and frame(now), which answers the bits of fl_frame.
+// Both offer size(width, height) for a new canvas size and frame(now, all), which answers the bits of fl_frame. Without `all` it may leave a part of a
+// picture for the next call.
 import { DEVICE } from "./jobs.js"
 
 export const CHANGED = 1
 export const ANIMATING = 2
 // Nothing to draw yet: the frame waits for words of the system.
 export const AGAIN = 64
-// The core draws so many rows at a time, which need little memory and stay in the cache of the processor.
-const STRIPE = 64
+// The core draws so many rows at a time, which need little memory and stay in the cache of the processor. An effect can take long for each of them.
+const STRIPE = 16
+// After so many ms the rest of the picture waits for the next frame, so that the page answers in between.
+const TURN = 16
 
 // A canvas is empty once its size is set, so that waits until there is a frame to fill it. Until then the browser stretches the last one.
 const fit = (canvas, size) => { if (size) [canvas.width, canvas.height] = size }
@@ -22,34 +25,62 @@ export function lay(el, canvas) {
 function pixelScreen(e, app, canvas) {
   const paint = canvas.getContext("2d", { alpha: false })
   const damage = e.blood_alloc(16, 16) >>> 0
-  let px = 0, len = 0, next
+  let px = 0, len = 0, wide, next, x, y, w, end = 0
+  // The row to go on with, and the first `count` stripes of a picture that is not finished: nobody sees the half of one.
+  let top = 0, kept = [], count = 0
+  const lay = (image, at) => {
+    next = fit(canvas, next)
+    paint.putImageData(image, 0, at, x, 0, w, Math.min(STRIPE, end - at))
+  }
+  // Answers false when the time was over before the picture was finished, or would be with as long a stripe as the last one.
+  const draw = until => {
+    let now = performance.now(), took = 0
+    for (; top < end; top += STRIPE) {
+      if (now + took > until) return false
+      e.fl_rows(app, top, px, len)
+      took = performance.now() - now
+      now += took
+      // Memory may have grown, so views are made after the call.
+      const pixels = new Uint8ClampedArray(e.memory.buffer, px, len * 4)
+      if (until === Infinity) lay(new ImageData(pixels, wide, STRIPE), top)
+      else (kept[count++] ??= new ImageData(wide, STRIPE)).data.set(pixels)
+    }
+    for (let i = 0; i < count; i++) lay(kept[i], y + i * STRIPE)
+    count = 0
+    return true
+  }
   return {
     size(...size) {
       if (px) e.blood_free(px, len * 4)
       next = size
-      len = size[0] * STRIPE
+      wide = size[0]
+      len = wide * STRIPE
       px = e.blood_alloc(len * 4, 16) >>> 0
+      kept = []
+      count = end = 0
     },
-    frame(now) {
+    frame(now, all) {
+      const until = all ? Infinity : performance.now() + TURN
+      if (!draw(until)) return ANIMATING
       const bits = e.fl_frame(app, now, 0, 0, damage, 4)
       if (bits & CHANGED) {
-        next = fit(canvas, next)
-        const [x, y, w, h] = new Int32Array(e.memory.buffer, damage, 4)
-        for (let top = y; w && top < y + h; top += STRIPE) {
-          e.fl_rows(app, top, px, len)
-          // Memory may have grown, so views are made after the call.
-          const pixels = new Uint8ClampedArray(e.memory.buffer, px, len * 4)
-          paint.putImageData(new ImageData(pixels, canvas.width, STRIPE), 0, top, x, 0, w, Math.min(STRIPE, y + h - top))
-        }
+        let h
+        [x, y, w, h] = new Int32Array(e.memory.buffer, damage, 4)
+        top = y
+        end = w && y + h
+        // The first picture is waited for.
+        if (!draw(next ? Infinity : until)) return bits | ANIMATING
       }
       return bits
     },
+    late: () => top < end,
     close() { e.blood_free(px, len * 4) },
   }
 }
 
 const BOX = 32 // bytes per box, see packages/flodd/gpu.blood
 const DROP = 0, LOAD = 1, BIND = 2, LAYERS = 4, BEHIND = 5, INTO = 6, CUT = 7, STEP = 16 // bytes per step for the textures of pictures
+const LEAVES = 1, LATE = 4, EARLY = 8, WINDOW = 0xffffffff // what this host can do and what it lacked, see packages/flodd/leaf_gpu.blood, and the place that is none
 
 // Hands the shaders to the graphics driver, which compiles them beside the page. Answers null without a graphics chip: then
 // the browser has no WebGL 2, or plays one on the processor, which takes several times as long as the pixels of the core.
@@ -104,8 +135,8 @@ function openGpu(canvas, { vert, frag }, core, redraw) {
 }
 
 const idle = window.requestIdleCallback ?? setTimeout
-// Frames of the core that take longer than SLOW hold up the way to the GPU, so the picture rests until that is ready. If the driver
-// needs more than REST, it moves on all the same. Both in ms.
+// Frames of the core that take longer than SLOW hold up the way to the GPU, so what moves rests until that is ready. If the driver
+// needs more than REST after the first frame, it moves on all the same. Both in ms. A page that stands still draws each change at once, such as the answer to a tap.
 const SLOW = 12, REST = 500
 
 // Spaces, effects and glass take the core long to draw. An app with them hands its shaders over while its program still loads, and
@@ -132,38 +163,39 @@ function quickScreen(e, app, canvas, shaders, redraw, gpu) {
   const over = canvas.cloneNode()
   over.removeAttribute("id")
   over.ariaHidden = true
-  let screen = pixelScreen(e, app, over), size, shown, ready, last, rests = 0
+  let screen = pixelScreen(e, app, over), size, shown = 0, ready, last, rests = false
   const wait = () => {
     if (!gpu.ready()) return setTimeout(wait, 20)
     screen.close()
     screen = gpuScreen(e, app, canvas, gpu, redraw)
     screen.size(...size)
     ready = true
-    rests = 0
+    rests = false
     redraw()
   }
   return {
+    late: () => screen.late(),
     size(...now) {
       size = now
       screen.size(...size)
-      rests = 0 // the last picture has the wrong size
+      rests = false // the last picture has the wrong size
       over.style.cssText = `position:absolute;pointer-events:none;border-radius:${getComputedStyle(canvas).borderRadius}`
       lay(over, canvas)
     },
-    frame(now) {
+    frame(now, all) {
       const from = performance.now()
-      if (rests && from - rests < REST) return last
-      const bits = screen.frame(now)
+      if (rests && from - shown < REST) return last
+      const bits = screen.frame(now, all)
       if (bits & AGAIN) return bits
       if (!shown) {
-        shown = true
+        shown = performance.now()
         canvas.after(over)
         lay(over, canvas)
         // A page that moves from its first frame on may never be idle.
         idle(() => {
           if (gpu === undefined) gpu = openGpu(canvas, shaders, { e, app }, redraw)
           if (gpu) return wait()
-          rests = 0
+          rests = false
           redraw()
         }, { timeout: 100 })
       } else if (ready && over.width && !gpu.effect?.late.size) {
@@ -171,8 +203,8 @@ function quickScreen(e, app, canvas, shaders, redraw, gpu) {
         over.width = 0 // gives its memory back now
       }
       const at = performance.now()
-      if (!ready && gpu !== null && !rests && at - from > SLOW) {
-        rests = at
+      if (!ready && gpu !== null && !rests && bits & ANIMATING && !screen.late() && at - from > SLOW) {
+        rests = true
         last = bits & ~255 | ANIMATING
       }
       return bits
@@ -186,7 +218,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
   const info = e.blood_alloc(12, 16) >>> 0
   let boxes = 0, room = 0, atlas = 0, side = 0, fresh = 1, lost = false, stale = true
   let steps = 0, step_room = 0
-  let view, texture_side = 0, pictures = [], shown = 0, next
+  let view, texture_side = 0, pictures = [], shown = 0, next, leaf
 
   const boxRoom = count => {
     if (boxes) e.blood_free(boxes, room * BOX)
@@ -240,6 +272,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
     gl.activeTexture(gl.TEXTURE1)
     picture(1, 1, null)
     pictures = []
+    leaf = null
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
@@ -255,7 +288,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
   // Answers the number of boxes and the changed atlas rows.
   const fetch = () => {
     for (;;) {
-      new Uint32Array(e.memory.buffer, info, 1)[0] = +!!gpu.behind // whether it can draw leaves, see packages/flodd/leaf_gpu.blood
+      new Uint32Array(e.memory.buffer, info, 1)[0] = LEAVES | (gpu.effect?.late.size ? LATE : !gpu.effect?.early.size && EARLY)
       const need = e.fl_boxes(app, boxes, room * BOX / 4, atlas, side * side, side, fresh, info, 3)
       const [count, from, to] = new Uint32Array(e.memory.buffer, info, 3)
       if (need === 2) atlasRoom(side * 2)
@@ -304,6 +337,29 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
     return first + page
   }
 
+//#ifdef TURN
+  // Parts of the page with a texture of their own, see packages/flodd/leaf_gpu.blood: what follows goes into that of `slot`, or into the window again.
+  // Answers the first box that is still to draw.
+  const into = (slot, first, size) => {
+    if (slot === WINDOW) {
+      gl.into = canvas
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      return start(first)
+    }
+    const width = size & 65535, height = size >>> 16 & 32767
+    if (size >>> 31) pictures[slot] = picture(width, height, null)
+    gl.into = { width, height, frame: leaf ??= gl.createFramebuffer() }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, leaf)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, pictures[slot], 0)
+    gl.bindTexture(gl.TEXTURE_2D, null) // nothing may read it while it is drawn
+    gl.viewport(0, 0, width, height)
+    gl.uniform2f(view, width, height)
+    gl.clearColor(0, 0, 0, 0)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    return first
+  }
+//#endif
+
   const draw = () => {
     const [count, from, to] = fetch()
     shown = count
@@ -342,15 +398,19 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
         drawBoxes(drawn, drawn = todo[i + 6])
         more = gpu.behind(slot, a, b, gpu.program)
       }
+//#ifdef TURN
       if (op === INTO) {
         drawBoxes(drawn, a)
-        drawn = gpu.behind.into(slot, a, b, pictures, view, start)
+        drawn = into(slot, a, b)
       }
       if (op === CUT) {
         drawBoxes(drawn, a)
         drawn = a + b
-        gpu.behind.cut(() => drawBoxes(a, drawn))
+        gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA)
+        drawBoxes(a, drawn)
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       }
+//#endif
       if (op === LAYERS) {
         drawBoxes(drawn, a)
         gpu.looks(a, b, gpu.program, pictures[slot], more)
@@ -375,7 +435,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
     frame(now) {
       const bits = e.fl_frame(app, now, 0, 0, 0, 0)
       const coarse = !lost && gpu.space?.moves(bits & ANIMATING)
-      if (!lost && !(bits & AGAIN) && (stale || coarse || bits & CHANGED || gpu.effect?.late.size)) {
+      if (!lost && !(bits & AGAIN) && (stale || coarse || bits & CHANGED || gpu.effect?.more)) {
         stale = false
         next = fit(canvas, next)
         draw()

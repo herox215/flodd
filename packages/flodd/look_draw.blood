@@ -25,7 +25,7 @@ fn lay_look(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: Display
     }
     if parts.pictures && l.picture is .Some(key) {
         let .Some(p) = list.pictures.all.get(key) else { return }
-        let .Some(there) = c.shelf.place(p, key, s.box, l.stretch) else { return }
+        let .Some(there) = c.shelf.place(p, key, s.box, l.stretch, parts) else { return }
         place = there
         s.source = FROM_PICTURE
         s.map = picture_map(s.box, c.shelf.places[there].w, c.shelf.places[there].h, l.stretch)

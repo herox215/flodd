@@ -45,7 +45,7 @@ priv fn bubble(text: str, mine: bool, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 
 pub fn view(s: State, mut ui: flodd.Ui<Msg>) {
     // What the selection menu says, in as many scripts.
-    ui.labels = flodd.Labels { cut: "قص", copy: "कॉपी", paste: "Einfügen", all: "全选", back: "Zurück" }
+    ui.labels = flodd.Labels { cut: "قص", copy: "कॉपी", paste: "Einfügen", all: "全选", back: "Zurück", tab: "Reiter" }
     let th = if s.dark { flodd.Theme.dark() } else { flodd.Theme.light() }
     let safe = ui.insets
     ui.column(flodd.Style { w: .Fill, h: .Fill, bg: th.page, gap: 10.0, pad: flodd.Insets { l: 14.0 + safe.l, t: 14.0 + safe.t, r: 14.0 + safe.r, b: 14.0 + safe.b } }) { mut ui =>

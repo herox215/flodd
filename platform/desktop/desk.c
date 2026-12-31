@@ -25,6 +25,9 @@ typedef struct { uint32_t id; double at; } Timer;
 uint64_t desk_app;
 float desk_scale;
 
+// A control as the list had it: its number there, the list or region that it lies in, and a sum of its role and name.
+typedef struct { uint64_t id, in; uint32_t at, name; } Stop;
+
 static struct {
     float w, h, insets[4];
     const char *address; // for the next VISIT
@@ -48,7 +51,10 @@ static struct {
     bool stale, news;
     uint64_t ring; // the control that the keys are on, 0 for none
     bool ring_later; // it is shown with the next frame
+    Stop on, opener; // where the ring is or a reader without one, and where that was before a menu or dialog lay on the page
+    bool over;       // one does
     float ring_box[4];
+    uint64_t ringed; // whose box that is
 } desk;
 
 // Bytes
@@ -658,10 +664,17 @@ const Sense *desk_column(const Sense *list, uint32_t count, const Sense *cell) {
     return NULL;
 }
 
+// A menu or dialog that is open is all that the list tells of.
+static bool lies_over(const Bytes *list) { const Sense *first = (const Sense *)(const void *)list->at; return list->len && (first->role == ROLE_DIALOG || first->role == ROLE_MENU); }
+
 void desk_heard(void (*say)(const char *text, size_t len, bool urgent)) {
-    static Bytes list, names; // as they were the last time
-    const Sense *old = (const Sense *)(const void *)list.at, *now = senses();
-    const uint32_t before = (uint32_t)(list.len / sizeof(Sense)), n = desk.sense_count;
+    static Bytes last, last_names, page, page_names; // as they were the last time, and before a menu or dialog lay on the page
+    const Bytes now_list = {.at = desk.senses.at, .len = desk.sense_count * sizeof(Sense)};
+    const bool over = lies_over(&now_list), closed = !over && lies_over(&last);
+    // Behind a menu that closed is the same page as before, and what is new there came of the choice.
+    Bytes *list = closed ? &page : &last, *names = closed ? &page_names : &last_names;
+    const Sense *old = (const Sense *)(const void *)list->at, *now = senses();
+    const uint32_t before = (uint32_t)(list->len / sizeof(Sense)), n = desk.sense_count;
     bool moved = !before;
     // First whether this is another screen, then what is new.
     for (int round = 0; round < 2; round++) for (uint32_t i = 0; i < n; i++) {
@@ -672,11 +685,15 @@ void desk_heard(void (*say)(const char *text, size_t len, bool urgent)) {
         for (uint32_t k = 0; !o && k < before; k++) if (id_of(&old[(i + k) % before]) == id_of(s)) o = &old[(i + k) % before];
         const char *text = (const char *)desk.names.at + s->label;
         if (!round) moved |= o ? !page && s->value != o->value : page;
-        else if (o ? s->label_len != o->label_len || memcmp(text, names.at + o->label, s->label_len) : !moved && !(s->flags & IS_AWAY)) say(text, s->label_len, s->role == ROLE_ALERT);
+        else if (o ? s->label_len != o->label_len || memcmp(text, names->at + o->label, s->label_len) : !moved && !(s->flags & IS_AWAY)) say(text, s->label_len, s->role == ROLE_ALERT);
     }
-    list.len = names.len = 0;
-    add_bytes(&list, now, n * sizeof(Sense));
-    add_bytes(&names, desk.names.at, desk.names.len);
+    for (int k = 0; k < (over ? 1 : 2); k++) {
+        list = k ? &page : &last;
+        names = k ? &page_names : &last_names;
+        list->len = names->len = 0;
+        add_bytes(list, now, n * sizeof(Sense));
+        add_bytes(names, desk.names.at, desk.names.len);
+    }
 }
 
 void desk_act(const Sense *s, uint32_t kind, float value) { after(fl_action(desk_app, id_of(s), kind, value)); }
@@ -690,13 +707,49 @@ static const Sense *find(uint64_t id) {
     return NULL;
 }
 
+static Stop stop_at(uint32_t i) {
+    const Sense *s = &senses()[i];
+    Stop on = {.id = id_of(s), .at = i, .name = s->role};
+    for (uint32_t k = 0; k < s->label_len; k++) on.name = on.name * 31 + desk.names.at[s->label + k];
+    uint32_t up = s->parent;
+    while (up != NONE && senses()[up].role != ROLE_SCROLL && senses()[up].role != ROLE_LIST) up = senses()[up].parent;
+    if (up != NONE) on.in = id_of(&senses()[up]);
+    return on;
+}
+
+// Finds the place in a new list. In a menu it goes to the choice that is on, and after that back to what opened it.
+static void keep_place(void) {
+    const uint32_t n = desk.sense_count;
+    const bool menu = n && senses()->role == ROLE_MENU, over = menu || (n && senses()->role == ROLE_DIALOG);
+    const Sense *s = find(desk.on.id);
+    if (over && !desk.over) {
+        desk.opener = s ? (Stop){0} : desk.on;
+        uint32_t first = NONE;
+        for (uint32_t i = 0; menu && !s && i < n; i++) if (is_control(&senses()[i]) && (first == NONE || (senses()[i].flags & IS_ON && !(senses()[first].flags & IS_ON)))) first = i;
+        if (first != NONE) s = &senses()[first];
+    } else if (!over && desk.over && !s) s = find((desk.on = desk.opener).id);
+    desk.over = over;
+    // What comes before a control can give it another id. It must be the only one of its name, or it is not known which.
+    if (!s && !over && desk.on.id) for (uint32_t i = 0, many = 0; i < n; i++) {
+        const Stop one = is_control(&senses()[i]) ? stop_at(i) : (Stop){0};
+        if (one.name == desk.on.name && one.in == desk.on.in) s = many++ ? NULL : &senses()[i];
+    }
+    if (s) desk.on = stop_at((uint32_t)(s - senses()));
+    if (desk.ring) desk.ring = desk.on.id;
+}
+
 // Its control may have moved or be gone. Gone for a moment, its place still counts.
 static void show_ring(void) {
-    if (desk.ring) read_senses();
+    if (desk.on.id) {
+        read_senses();
+        keep_place();
+    }
     const Sense *s = find(desk.ring);
     float box[4] = {0};
     if (s && !(s->flags & IS_AWAY)) memcpy(box, &s->x, sizeof box);
-    if (!memcmp(box, desk.ring_box, sizeof box)) return;
+    // The two ends of a stretch lie in the same place.
+    if (desk.ringed == desk.ring && !memcmp(box, desk.ring_box, sizeof box)) return;
+    desk.ringed = desk.ring;
     memcpy(desk.ring_box, box, sizeof box);
     face_ring(box[0], box[1], box[2], box[3]);
 }
@@ -705,7 +758,18 @@ uint64_t desk_ring(void) { return desk.ring; }
 
 static void set_ring(uint64_t id) {
     desk.ring = id;
+    desk.on = (Stop){.id = id};
     show_ring();
+}
+
+void desk_go(uint64_t id) {
+    const Sense *s = find(id);
+    if (desk.ring && s && is_control(s)) set_ring(id);
+}
+
+void desk_note(uint64_t id) {
+    const Sense *s = find(id);
+    if (!desk.ring && s) desk.on = stop_at((uint32_t)(s - senses()));
 }
 
 // The place of the tabs, choices or menu that an entry is in, or NONE.
@@ -757,7 +821,8 @@ static bool step_in_set(uint32_t at, int key) {
     if (role != ROLE_MENU && next.role == ROLE_CHOICE && !(next.flags & IS_ON)) {
         // It must be on by the time a reader comes to it.
         desk_act(&next, ACT_TAP, 0);
-        desk.ring = id_of(&next);
+        desk.on = stop_at(to);
+        desk.ring = desk.on.id;
         desk.ring_later = true;
         face_ask();
     } else set_ring(id_of(&next));
@@ -768,9 +833,11 @@ static bool step_in_set(uint32_t at, int key) {
 static void step(bool back) {
     read_senses();
     uint32_t n = desk.sense_count, at = back ? 0 : n - 1, from = NONE;
+    // On the same page the keys go on beside what is gone.
+    if (desk.on.in && find(desk.on.in) && desk.on.at <= n) at = back ? desk.on.at : desk.on.at - 1;
     for (uint32_t i = 0; i < n; i++) {
         const Sense *s = &senses()[i];
-        if (desk.field.id ? s->role == ROLE_FIELD && s->flags & IS_FOCUSED : desk.ring && id_of(s) == desk.ring) at = from = i;
+        if (desk.field.id ? s->role == ROLE_FIELD && s->flags & IS_FOCUSED : desk.on.id && id_of(s) == desk.on.id) at = from = i;
     }
     for (uint32_t i = 0; i < n; i++) {
         at = (at + (back ? n - 1 : 1)) % n;
@@ -851,8 +918,11 @@ void desk_key(int key, bool shift) {
             else if (key == KEY_SPACE) scroll(shift ? -page : page);
             return;
         }
-        if (on && on->role == ROLE_SLIDER && (key == KEY_LEFT || key == KEY_RIGHT)) {
-            desk_act(&(Sense){.id = {on->id[0], on->id[1]}}, ACT_SET, on->value + (key == KEY_LEFT ? -0.05f : 0.05f));
+        // The handle of a row is a slider too, with the most at the top.
+        const bool turned = on && on->flags & IS_TURNED;
+        const bool more = key == KEY_UP || key == (turned ? KEY_LEFT : KEY_RIGHT), less = key == KEY_DOWN || key == (turned ? KEY_RIGHT : KEY_LEFT);
+        if (on && on->role == ROLE_SLIDER && (more || less)) {
+            desk_act(&(Sense){.id = {on->id[0], on->id[1]}}, ACT_SET, on->value + (more ? 0.05f : -0.05f));
             return;
         }
         if (on && !shift && step_in_set((uint32_t)(on - senses()), key)) return;

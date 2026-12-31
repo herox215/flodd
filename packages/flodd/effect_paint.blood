@@ -16,7 +16,7 @@ priv struct Fork { from: u64, turns: u32, loops: bool }
 /// An effect that is ready to be drawn as `w` by `h` pixels: its steps with rows in place of registers, and the rows with all that is the same for each pixel.
 struct Stage { plan: Vec<u32>, rows: Vec<f32>, colour: u64, w: u64, dx: f32, dy: f32 }
 
-/// `places` are those of its pictures among `shown`. The effect as `w` by `h` premultiplied pixels, for a box whose size in logical pixels is `size`. `work` grows by how many steps that took, each for 64 pixels.
+/// For tests. `places` are those of its pictures among `shown`. The effect as `w` by `h` premultiplied pixels, for a box whose size in logical pixels is `size`. `work` grows by how many steps that took, each for 64 pixels.
 pub fn pixels(c: Code, inputs: [f32], w: u32, h: u32, size: flodd.Size, mut work: u64, shown: [flodd.shelf.Shown] = [], places: [u64] = [], samples: bool = true) -> Vec<u32> {
     let out: Vec<u32> = Vec.filled(w.to_u64() * h.to_u64(), 0)
     if !c.steps.is_empty() { work += c.stage(inputs, w, h, size).fill(0, mut out, shown, places, samples) }

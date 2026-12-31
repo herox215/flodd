@@ -1,0 +1,385 @@
+/// Draws an SVG on the CPU with the pen of `lottie_ink.blood`, for hosts whose system has no code for it.
+///
+/// It knows shapes, paths, groups, `<use>` and symbols, colours, gradients, dashes, clip paths, masks, opacity, blend modes and style sheets. [[svg_gaps]] tells what
+/// a file has beyond that. Nothing in the app's own path calls this, so a website does not contain it.
+namespace flodd
+
+/// An element. Those in it follow, up to the one before `end`.
+struct Twig { name: str, tag: Tag, end: u64 }
+
+/// A file that was read.
+struct Sketch { file: Vec<u8>, twigs: Vec<Twig> = [], ids: Table<u64> = Table.new(), rules: Vec<StyleRule> = [], left: Vec<str> = [], view: Size = Size { } }
+
+/// Deeper than this nothing more is drawn. That ends parts that use themselves.
+priv const DEEPEST_TWIG: u32 = 48
+/// How many pixels may be painted, besides those that each element of the file can take once. A file of 200 bytes whose parts use each other often would
+/// else keep a processor busy for hours. An element without any counts for some as well.
+priv const MOST_PAINT: u64 = 400000000
+priv const LEAST_PAINT: u64 = 10000
+
+fn Sketch.read(d: [u8]) -> Sketch {
+    let s = Sketch { file: d.to_vec() }
+    let open: Vec<u64> = []
+    let at: u64 = 0
+    while next_tag(d, mut at) is .Some(t) {
+        if t.ends { if open.try_pop() is .Some(i) { s.twigs[i].end = s.twigs.len() }; continue }
+        let i = s.twigs.len()
+        let name = text_from(d[t.name.from..t.name.to])
+        let id = t.value(d, b"id")
+        if !id.is_empty() && s.ids.get(key_of(id)) is .None { s.ids.put(key_of(id), i) }
+        if name == "style" && t.opens {
+            let end = word_from(d, at, b"</style")
+            rules_in(d[at..end], mut s.rules, mut s.left)
+        }
+        s.twigs.push(Twig { name, tag: t, end: i + 1 })
+        if t.opens { open.push(i) }
+    }
+    for i in open { s.twigs[i].end = s.twigs.len() }
+    // The more a rule says about a part, the later it counts. Equal ones stay in their order.
+    for i in 1..s.rules.len() {
+        let k = i
+        while k > 0 && s.rules[k - 1].weight > s.rules[k].weight { s.rules.swap(k - 1, k); k -= 1 }
+    }
+    s
+}
+
+priv fn Sketch.value(s: Sketch, i: u64, name: [u8]) -> str { s.twigs[i].tag.value(s.file, name) }
+
+priv fn Sketch.number(s: Sketch, i: u64, name: [u8], whole: f32, other: f32 = 0.0) -> f32 { length_in(s.value(i, name), .Some(whole)) ?? other }
+
+/// Where an id is, or none.
+priv fn Sketch.with_id(s: Sketch, id: str) -> Option<u64> { match s.ids.get(key_of(id)) { .Some(i) => .Some(i), .None => .None } }
+
+/// What `<use>` and gradients refer to.
+priv fn Sketch.linked(s: Sketch, i: u64) -> Option<u64> {
+    let link = s.value(i, b"href")
+    if link.is_empty() { link = s.value(i, b"xlink:href") }
+    if link.starts_with("#") { s.with_id(link[1..]) } else { .None }
+}
+
+/// How an element looks inside of `outer`.
+priv fn Sketch.look(s: Sketch, i: u64, outer: Brush) -> (Brush, Own) {
+    let (b, o) = (outer.clone(), Own { })
+    let t = s.twigs[i].tag
+    let (at, own, id, classes) = (t.rest.from, "", "", "")
+    while next_attribute(s.file, mut at, t.rest.to) is .Some((name, value)) {
+        let text = text_from(s.file[value.from..value.to])
+        let word = text_from(s.file[name.from..name.to])
+        match word {
+            // They can be long, and say nothing about the look.
+            "d" | "points" => ()
+            "style" => own = text
+            "id" => id = text
+            "class" => classes = " $text "
+            _ => set_look(word, text, s.view, mut b, mut o)
+        }
+    }
+    for r in s.rules {
+        if !r.tag.is_empty() && r.tag != s.twigs[i].name || !r.id.is_empty() && r.id != id || !r.classes.all({ c => has_word(classes, " $c ") }) { continue }
+        s.set_all(r.sets, mut b, mut o)
+    }
+    if !own.is_empty() { s.set_all(own, mut b, mut o) }
+    (move b, move o)
+}
+
+priv fn Sketch.set_all(s: Sketch, sets: str, mut b: Brush, mut o: Own) {
+    for one in pieces_of(sets, { c => c == ';' }) {
+        let at: u64 = 0
+        while at < one.len() && one.byte(at) != ':' { at += 1 }
+        if at < one.len() { set_look(one[0..at].trim(), one[at + 1..], s.view, mut b, mut o) }
+    }
+}
+
+/// From the units of a view box to a place of this size.
+priv fn boxed(view: str, keep: str, w: f32, h: f32) -> Affine {
+    let v = numbers_in(view)
+    if v.len() != 4 || v[2] <= 0.0 || v[3] <= 0.0 { return Affine { } }
+    let (kx, ky) = (w / v[2], h / v[3])
+    if !keep.starts_with("none") { kx = if has_word(keep, "slice") { std.f32.max(kx, ky) } else { std.f32.min(kx, ky) }; ky = kx }
+    let x = (w - v[2] * kx) * (if has_word(keep, "xMin") { 0.0 } else if has_word(keep, "xMax") { 1.0 } else { 0.5 })
+    let y = (h - v[3] * ky) * (if has_word(keep, "YMin") { 0.0 } else if has_word(keep, "YMax") { 1.0 } else { 0.5 })
+    Affine { a: kx, d: ky, x: x - v[0] * kx, y: y - v[1] * ky }
+}
+
+/// The pixels of an SVG that fills `w` by `h` of them, premultiplied. None when it is no SVG.
+pub fn svg_pixels(file: [u8], w: u32, h: u32) -> Option<Vec<u32>> {
+    let size = svg_size(file)?
+    let s = Sketch.read(file)
+    let box = s.value(0, b"viewBox")
+    let view = numbers_in(box)
+    if view.len() == 4 && view[2] > 0.0 && view[3] > 0.0 { s.view = Size { w: view[2], h: view[3] } } else { s.view = size; box = "0 0 ${size.w} ${size.h}" }
+    let a = Artist.new(w.to_i32(), h.to_i32())
+    let to = a.sheet()
+    // Two sheets, a mask, an area and a line for each.
+    let more = MOST_PAINT + s.twigs.len() * (LEAST_PAINT + w.to_u64() * h.to_u64() * 6)
+    s.draw(mut a, 0, boxed(box, s.value(0, b"preserveAspectRatio"), w.to_f32(), h.to_f32()), Brush { }, 0, mut more, mut to)
+    .Some(move to.px)
+}
+
+/// The same into `out`, which has as many pixels as that. Answers false for a damaged file.
+pub fn svg_into(file: [u8], w: u32, mut out: [u32]) -> bool {
+    if w == 0 || out.is_empty() { return false }
+    let .Some(px) = svg_pixels(file, w, (out.len() / w.to_u64()).to_u32()) else { return false }
+    if px.len() != out.len() { return false }
+    let _ = std.slice.copy_from(mut out, px)
+    true
+}
+
+/// Draws an element and all in it. `m` leads from its units to pixels.
+priv fn Sketch.draw(s: Sketch, mut a: Artist, i: u64, outer: Affine, look: Brush, deep: u32, mut more: u64, mut to: Foil) {
+    if deep > DEEPEST_TWIG || more == 0 { return }
+    more = more.saturating_sub(LEAST_PAINT)
+    let (b, o) = s.look(i, look)
+    if o.gone || o.alpha <= 0.0 { return }
+    let m = outer.after(o.m)
+    let apart = o.alpha < 1.0 || o.mix > 0 || !o.cut.is_empty() || !o.veil.is_empty()
+    if !apart { s.inside(mut a, i, m, b, deep, mut more, mut to); return }
+    // Seen through as a whole, and not each part of it for itself.
+    let sheet = a.sheet()
+    more = more.saturating_sub((a.w * a.h).to_u64() * (if o.cut.is_empty() && o.veil.is_empty() { 1 } else { 3 }))
+    s.inside(mut a, i, m, b, deep, mut more, mut sheet)
+    if s.with_id(o.cut) is .Some(k) {
+        // One in shares of the box is left out, see [[svg_gaps]].
+        if s.value(k, b"clipPathUnits") != "objectBoundingBox" {
+            let mask: Vec<u8> = Vec.filled((a.w * a.h).to_u64(), 0)
+            s.cut(mut a, k, m, Brush { }, deep, mut more, mut mask)
+            sheet.cut(mask)
+        }
+    }
+    if s.with_id(o.veil) is .Some(k) {
+        let by = a.sheet()
+        let j = k + 1
+        while j < s.twigs[k].end { s.draw(mut a, j, m, Brush { }, deep + 1, mut more, mut by); j = s.twigs[j].end }
+        sheet.cut_by(by, if s.value(k, b"mask-type") == "alpha" || has_word(s.value(k, b"style"), "alpha") { 1 } else { 3 })
+        a.give(move by)
+    }
+    to.lay(sheet, o.alpha, o.mix)
+    a.give(move sheet)
+}
+
+priv fn Sketch.inside(s: Sketch, mut a: Artist, i: u64, m: Affine, b: Brush, deep: u32, mut more: u64, mut to: Foil) {
+    match s.twigs[i].name {
+        "g" | "a" | "switch" => s.all_in(mut a, i, m, b, deep, mut more, mut to)
+        // The outermost one is placed already.
+        "svg" => s.all_in(mut a, i, if deep == 0 { m } else { m.after(s.placed(i, i)) }, b, deep, mut more, mut to)
+        "use" => {
+            let .Some(k) = s.linked(i) else { return }
+            let at = m.after(Affine { x: s.across(i, b"x"), y: s.down(i, b"y") })
+            if s.twigs[k].name == "symbol" { s.all_in(mut a, k, at.after(s.placed(i, k)), s.look(k, b).0, deep, mut more, mut to) } else { s.draw(mut a, k, at, b, deep + 1, mut more, mut to) }
+        }
+        _ => s.paint(mut a, i, m, b, mut more, mut to)
+    }
+}
+
+priv fn Sketch.all_in(s: Sketch, mut a: Artist, i: u64, m: Affine, b: Brush, deep: u32, mut more: u64, mut to: Foil) {
+    let k = i + 1
+    while k < s.twigs[i].end { s.draw(mut a, k, m, b, deep + 1, mut more, mut to); k = s.twigs[k].end }
+}
+
+/// How the view box of the element `k` lies in the place that `i` gives it.
+priv fn Sketch.placed(s: Sketch, i: u64, k: u64) -> Affine {
+    let (w, h) = (s.across(i, b"width", s.view.w), s.down(i, b"height", s.view.h))
+    let at = if i == k { Affine { x: s.across(i, b"x"), y: s.down(i, b"y") } } else { Affine { } }
+    at.after(boxed(s.value(k, b"viewBox"), s.value(k, b"preserveAspectRatio"), w, h))
+}
+
+/// Adds all shapes in a clip path to a mask.
+priv fn Sketch.cut(s: Sketch, mut a: Artist, i: u64, outer: Affine, look: Brush, deep: u32, mut more: u64, mut mask: Vec<u8>) {
+    if deep > DEEPEST_TWIG || more == 0 { return }
+    more = more.saturating_sub(LEAST_PAINT)
+    let (b, o) = s.look(i, look)
+    if o.gone { return }
+    let m = outer.after(o.m)
+    let name = s.twigs[i].name.clone()
+    if name == "clipPath" {
+        let k = i + 1
+        while k < s.twigs[i].end { s.cut(mut a, k, m, b, deep + 1, mut more, mut mask); k = s.twigs[k].end }
+    } else if name == "use" {
+        if s.linked(i) is .Some(k) { s.cut(mut a, k, m.after(Affine { x: s.across(i, b"x"), y: s.down(i, b"y") }), b, deep + 1, mut more, mut mask) }
+    } else {
+        for one in s.outlines(i, m).0 { a.pen.outline(one) }
+        let _ = a.pen.mask(b.cut_rule, 1, 1.0, false, mut mask)
+    }
+}
+
+/// Fills a shape and draws its line.
+priv fn Sketch.paint(s: Sketch, mut a: Artist, i: u64, m: Affine, b: Brush, mut more: u64, mut to: Foil) {
+    let larger = (m.a * m.d - m.b * m.c).abs()
+    if !b.shown || larger < 1.0e-9 { return }
+    let (all, around) = s.outlines(i, m)
+    if all.is_empty() { return }
+    let (paint, whole) = (around.w * around.h * larger, (a.w * a.h).to_f32())
+    more = more.saturating_sub((if paint < whole { paint } else { whole }).to_u64())
+    if s.dye(b.fill, b.fill_alpha, b.color, m, around) is .Some(dye) {
+        for one in all { a.pen.outline(one) }
+        a.pen.fill(b.rule, dye, mut to)
+    }
+    if b.wide <= 0.0 { return }
+    if s.dye(b.line, b.line_alpha, b.color, m, around) is .Some(dye) {
+        let pen = Quill { r: b.wide * 0.5, ends: b.ends, corners: b.corners, pointed: std.f32.max(b.pointed, 1.0), dashes: b.dashes.clone(), shift: b.shift }
+        for one in all { a.pen.along(pen, one, m) }
+        a.pen.fill(WOUND, dye, mut to)
+    }
+}
+
+/// The outlines of a shape in pixels, and the box around it in its own units.
+priv fn Sketch.outlines(s: Sketch, i: u64, m: Affine) -> (Vec<Outline>, Rect) {
+    let out = s.shape(i, m.larger())
+    let (lo, hi) = (Pt { x: std.f32.INFINITY, y: std.f32.INFINITY }, Pt { x: -std.f32.INFINITY, y: -std.f32.INFINITY })
+    for one in mut out {
+        for p in mut one.pts {
+            lo = Pt { x: std.f32.min(lo.x, p.x), y: std.f32.min(lo.y, p.y) }
+            hi = Pt { x: std.f32.max(hi.x, p.x), y: std.f32.max(hi.y, p.y) }
+            p = m.point(p)
+        }
+    }
+    (move out, Rect { x: lo.x, y: lo.y, w: hi.x - lo.x, h: hi.y - lo.y })
+}
+
+priv fn Sketch.across(s: Sketch, i: u64, name: [u8], other: f32 = 0.0) -> f32 { s.number(i, name, s.view.w, other) }
+priv fn Sketch.down(s: Sketch, i: u64, name: [u8], other: f32 = 0.0) -> f32 { s.number(i, name, s.view.h, other) }
+
+/// The outlines of a shape in its own units, of which each takes `fine` pixels. What is no shape has none.
+priv fn Sketch.shape(s: Sketch, i: u64, fine: f32) -> Vec<Outline> {
+    match s.twigs[i].name {
+        "path" => flat_path(s.value(i, b"d"), fine)
+        "polyline" => flat_path("M${s.value(i, b"points")}", fine)
+        "polygon" => flat_path("M${s.value(i, b"points")}z", fine)
+        "line" => [Outline { pts: [Pt { x: s.across(i, b"x1"), y: s.down(i, b"y1") }, Pt { x: s.across(i, b"x2"), y: s.down(i, b"y2") }] }]
+        "rect" => {
+            let (w, h) = (s.across(i, b"width"), s.down(i, b"height"))
+            // One radius alone is that of both.
+            let (rx, ry) = (s.across(i, b"rx", -1.0), s.down(i, b"ry", -1.0))
+            if rx < 0.0 { rx = std.f32.max(ry, 0.0) }
+            if ry < 0.0 { ry = rx }
+            oval_or_box(Rect { x: s.across(i, b"x"), y: s.down(i, b"y"), w, h }, std.f32.min(rx, w * 0.5), std.f32.min(ry, h * 0.5), true, fine)
+        }
+        "circle" | "ellipse" => {
+            let r = s.number(i, b"r", across(s.view))
+            let (rx, ry) = if s.twigs[i].name == "circle" { (r, r) } else { (s.across(i, b"rx"), s.down(i, b"ry")) }
+            oval_or_box(Rect { x: s.across(i, b"cx") - rx, y: s.down(i, b"cy") - ry, w: rx * 2.0, h: ry * 2.0 }, rx, ry, false, fine)
+        }
+        _ => []
+    }
+}
+
+priv fn flat_path(d: str, fine: f32) -> Vec<Outline> {
+    let edges: Vec<Edge> = []
+    icon_outline(d, 1.0, 1, true, mut edges, fine)
+    let out: Vec<Outline> = []
+    let (start, last) = (Pt { }, Pt { })
+    for k in 0..edges.len() + 1 {
+        let on = k > 0 && k < edges.len() && edges[k].x0 == last.x && edges[k].y0 == last.y
+        if !on && k > 0 { out[out.len() - 1].closed = last.x == start.x && last.y == start.y }
+        if k == edges.len() { break }
+        if !on { start = Pt { x: edges[k].x0, y: edges[k].y0 }; out.push(Outline { pts: [start] }) }
+        last = Pt { x: edges[k].x1, y: edges[k].y1 }
+        out[out.len() - 1].pts.push(last)
+    }
+    out
+}
+
+/// An ellipse, or a box with round corners, which is one whose quarters lie apart. A box begins at the left end of its upper side and an ellipse at its
+/// right, which matters for dashes.
+priv fn oval_or_box(b: Rect, rx: f32, ry: f32, box: bool, fine: f32) -> Vec<Outline> {
+    if b.w <= 0.0 || b.h <= 0.0 { return [] }
+    let (round, high) = if rx > 0.0 && ry > 0.0 { (rx, ry) } else { (0.0f32, 0.0f32) }
+    let whole = flat_path(if box { "M0-1A1 1 0 0 1 0 1A1 1 0 0 1 0-1" } else { "M1 0A1 1 0 0 1-1 0A1 1 0 0 1 1 0" }, std.f32.max(fine * std.f32.max(round, high), 4.0))
+    let (x, y, apart, below) = (b.x + b.w * 0.5, b.y + b.h * 0.5, b.w * 0.5 - round, b.h * 0.5 - high)
+    let pts: Vec<Pt> = if box { [Pt { x: x - apart, y: b.y }] } else { [] }
+    for one in whole {
+        for i in 1..one.pts.len() {
+            // Both ends move with the quarter that their middle is in.
+            let (p, q) = (one.pts[i - 1], one.pts[i])
+            let (dx, dy) = (if p.x + q.x > 0.0 { apart } else { -apart }, if p.y + q.y > 0.0 { below } else { -below })
+            pts.push(Pt { x: x + p.x * round + dx, y: y + p.y * high + dy })
+            pts.push(Pt { x: x + q.x * round + dx, y: y + q.y * high + dy })
+        }
+    }
+    [Outline { pts, closed: true }]
+}
+
+/// None when it would not be seen.
+priv fn Sketch.dye(s: Sketch, hue: Hue, alpha: f32, color: u32, m: Affine, around: Rect) -> Option<Dye> {
+    let plain = match hue {
+        .Nothing => return .None
+        .Plain(c) => c
+        .Current => color
+        .Run(id, other) => { if s.with_id(id) is .Some(i) { if s.run(i, alpha, color, m, around) is .Some(dye) { return .Some(dye) } }; other }
+    }
+    let own = std.num.min(((plain >> 24).to_f32() * alpha + 0.5).to_u32(), 255)
+    if own == 0 { .None } else { .Some(.Plain(weaken(plain | BLACK, own))) }
+}
+
+/// The value that a gradient has, or one that it refers to.
+priv fn Sketch.own_or_linked(s: Sketch, i: u64, name: [u8]) -> str {
+    let at = i
+    for _ in 0..8 {
+        let v = s.value(at, name)
+        if !v.is_empty() { return v }
+        at = s.linked(at) ?? return ""
+    }
+    ""
+}
+
+priv fn Sketch.run(s: Sketch, i: u64, alpha: f32, color: u32, m: Affine, around: Rect) -> Option<Dye> {
+    let round = s.twigs[i].name == "radialGradient"
+    if !round && s.twigs[i].name != "linearGradient" { return .None }
+    // The stops may be those of another gradient.
+    let from = i
+    for _ in 0..8 { if s.twigs[from].end > from + 1 { break }; from = s.linked(from) ?? break }
+    // A place, red, green, blue and alpha each.
+    let stops: Vec<f32> = []
+    for k in from + 1..s.twigs[from].end {
+        if s.twigs[k].name != "stop" { continue }
+        let o = s.look(k, Brush { color }).1
+        let c = match o.stop { .Plain(c) => c, .Current => color, _ => 0 }
+        let before = if stops.is_empty() { 0.0 } else { stops[stops.len() - 5] }
+        stops.push(clampf(s.number(k, b"offset", 1.0), before, 1.0))
+        for by in [0u32, 8, 16] { stops.push((c >> by & 255).to_f32() / 255.0) }
+        stops.push((c >> 24).to_f32() / 255.0 * o.stop_alpha)
+    }
+    let count = stops.len() / 5
+    if count == 0 { return .None }
+    let shares = s.own_or_linked(i, b"gradientUnits") != "userSpaceOnUse"
+    let (w, h) = if shares { (1.0f32, 1.0f32) } else { (s.view.w, s.view.h) }
+    let (a, b) = if round {
+        let (x, y) = (s.way(i, b"cx", w, 0.5), s.way(i, b"cy", h, 0.5))
+        (Pt { x, y }, Pt { x: x + s.way(i, b"r", across(Size { w, h }), 0.5), y })
+    } else { (Pt { x: s.way(i, b"x1", w, 0.0), y: s.way(i, b"y1", h, 0.0) }, Pt { x: s.way(i, b"x2", w, 1.0), y: s.way(i, b"y2", h, 0.0) }) }
+    let lies = if shares { m.after(Affine { a: around.w, d: around.h, x: around.x, y: around.y }) } else { m }
+    lies = lies.after(affine_in(s.own_or_linked(i, b"gradientTransform")))
+    // Without a way there is only the last colour.
+    if count == 1 || a.from(b) <= 0.0 || lies.larger() < 1.0e-3 { return .Some(.Plain(stop_ink(stops, 1.0, alpha))) }
+    let inks: Vec<u32> = Vec.with_capacity(256)
+    for k in 0..256u32 { inks.push(stop_ink(stops, k.to_f32() / 255.0, alpha)) }
+    .Some(run_between(move inks, a, b, lies, round))
+}
+
+/// A number of a gradient, and without one the share `other` of the whole.
+priv fn Sketch.way(s: Sketch, i: u64, name: [u8], whole: f32, other: f32) -> f32 { length_in(s.own_or_linked(i, name), .Some(whole)) ?? whole * other }
+
+/// The colour at a place between stops of five numbers, premultiplied.
+priv fn stop_ink(stops: [f32], at: f32, alpha: f32) -> u32 {
+    let c: u32 = 0
+    for part in 1..5u64 { c |= byte_at(along_stops(stops, stops.len() / 5, 5, part, at) * (if part == 4 { alpha } else { 1.0 }), (part.to_u32() - 1) * 8) }
+    weaken(c | BLACK, c >> 24)
+}
+
+/// What an SVG has that [[svg_pixels]] leaves out, for whoever builds the app.
+pub fn svg_gaps(file: [u8]) -> Vec<str> {
+    let s = Sketch.read(file)
+    let out: Vec<str> = []
+    for i in 0..s.twigs.len() {
+        let name = s.twigs[i].name.clone()
+        let what = match name {
+            "text" | "image" | "pattern" | "filter" | "marker" | "foreignObject" | "animate" | "animateTransform" | "animateMotion" | "set" => "<$name>"
+            "clipPath" if s.value(i, b"clipPathUnits") == "objectBoundingBox" => "clipPathUnits"
+            "linearGradient" | "radialGradient" if s.value(i, b"spreadMethod").starts_with("re") => "spreadMethod"
+            _ => continue
+        }
+        if !out.contains(what) { out.push(what) }
+    }
+    for one in s.left { let what = "the style of ${std.json.encode(one)}"; if !out.contains(what) { out.push(what) } }
+    out
+}

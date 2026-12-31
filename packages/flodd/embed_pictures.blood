@@ -34,24 +34,26 @@ priv fn asked(s: flodd.shelf.Shelf, i: u64) -> (u32, u32, u32) { (s.places[i].le
 priv fn Host.wants_pixels<S, Msg>(host: Host<S, Msg>) -> bool { host.canvas.shelf.can_ask() || host.batch.pictures.can_ask() }
 
 /// Copies the file for a `DECODE` order and answers its length. A longer answer than `out` means
-/// nothing was copied; 0 means the picture is not needed any more.
+/// nothing was copied; 0 means the picture is not needed any more, or an SVG not in this size.
 pub fn Host.picture_file<S, Msg>(host: Host<S, Msg>, id: u32, mut out: [u8], parts: flodd.Parts = flodd.Parts { }) -> u64 {
     if !parts.pictures { return 0 }
-    let file = if host.canvas.shelf.waiting(id) is .Some(i) { host.file_at(host.canvas.shelf, i) }
-        else if host.batch.pictures.waiting(id) is .Some(i) { host.file_at(host.batch.pictures, i) }
+    let file = if host.canvas.shelf.waiting(id) is .Some(i) { host.file_at(host.canvas.shelf, i, parts.svg) }
+        else if host.batch.pictures.waiting(id) is .Some(i) { host.file_at(host.batch.pictures, i, parts.svg) }
         else { [] }
     if file.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, file) }
     file.len()
 }
 
-priv fn Host.file_at<S, Msg>(host: Host<S, Msg>, s: flodd.shelf.Shelf, i: u64) -> [u8] {
-    host.app.list.pictures.file(s.places[i].key, s.places[i].stamp)
+priv fn Host.file_at<S, Msg>(host: Host<S, Msg>, s: flodd.shelf.Shelf, i: u64, svg: bool) -> [u8] {
+    let file = host.app.list.pictures.file(s.places[i].key, s.places[i].stamp)
+    if svg && flodd.is_svg(file) && s.outdone(i) { [] } else { file }
 }
 
 /// Hands in the pixels for a `DECODE` order. An empty `px` says that the file cannot be decoded.
 /// Answers true when the next frame shows something new. A late answer does no harm.
 pub fn Host.picture_pixels<S, Msg>(mut host: Host<S, Msg>, id: u32, px: [u32], parts: flodd.Parts = flodd.Parts { }) -> bool {
     if !parts.pictures { return false }
+    if parts.svg && px.is_empty() { host.canvas.shelf.give_up(id); host.batch.pictures.give_up(id) }
     let key = if host.canvas.shelf.waiting(id) is .Some(_) { host.canvas.shelf.fill(id, px.to_vec()) }
         else if host.batch.pictures.waiting(id) is .Some(_) { host.batch.pictures.fill(id, px.to_vec()) }
         else { Option<u64>.None }

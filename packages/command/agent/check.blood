@@ -63,6 +63,7 @@ priv fn exploring(app: str) -> Result needs { Agent } fails { Problem, std.sys.I
     let played: Result = std.json.decode<Result>(o.stdout) ?? fail problem("the tests of $app answered nothing")
     out.lines.append_cloned(played.lines)
     out.note = "$app: used $screens different screens${if played.note.is_empty() { "" } else { "\n${played.note}" }}"
+    for line in command.tools.svg_notes(".", app)? { out.note.push("\n$line") }
     out
 }
 

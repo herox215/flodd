@@ -260,7 +260,7 @@ fn rich_of(m: Passage, text: str, th: Theme) -> Rich {
             let end = find_mark(text, "`", i + 1)
             if end < text.len() {
                 r.add(text[from..i], look)
-                r.add(text[i + 1..end], TextStyle { color: th.accent, ..look })
+                r.add(text[i + 1..end], TextStyle { color: th.accent_text(), ..look })
                 next = end + 1
                 from = next
             }
@@ -309,7 +309,7 @@ fn rich_of(m: Passage, text: str, th: Theme) -> Rich {
     r
 }
 
-priv fn Rich.address(mut r: Rich, text: str, url: str, font: TextStyle, th: Theme) { r.link_to(text, TextStyle { color: th.accent, ..font }, 0, url) }
+priv fn Rich.address(mut r: Rich, text: str, url: str, font: TextStyle, th: Theme) { r.link_to(text, TextStyle { color: th.accent_text(), ..font }, 0, url) }
 
 /// The font inside of the signs `on`.
 priv fn TextStyle.marked_up(font: TextStyle, on: u64) -> TextStyle {

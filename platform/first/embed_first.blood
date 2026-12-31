@@ -20,6 +20,14 @@ pub fn fl_shown(raw: u64, names: [u8], mut out: [u8]) -> u64 {
     text.len()
 }
 
+/// Answers 1 when the window has the picture with this name.
+@export("fl_seen")
+pub fn fl_seen(raw: u64, name: [u8]) -> u32 {
+    let key = flodd.key_of(flodd.text_from(name))
+    let seen = std.hot.try_with_box<Handle, bool>(raw) { h => h.host.app.ui.tree.shows(key, PARTS) && h.host.app.list.draws(key) }
+    if seen ?? false { 1 } else { 0 }
+}
+
 /// Decodes the pictures that wait for it, which a browser does by itself. Answers 1 when there is something new to draw.
 @export("fl_decode")
 pub fn fl_decode(raw: u64) -> u32 {
@@ -31,14 +39,14 @@ pub fn fl_decode(raw: u64) -> u32 {
 @export("fl_key")
 pub fn fl_key(name: [u8]) -> u64 { flodd.key_of(flodd.text_from(name)) }
 
-/// Draws only the commands `from` to `to` of the last frame, over a window in the colour `paper`.
+/// Draws only the commands `from` to `to` of the last frame, or up to its end, over a window in the colour `paper`.
 @export("fl_still")
 pub fn fl_still(raw: u64, from: u64, to: u64, paper: u32, mut px: [u32]) {
     let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return }
     let window = flodd.Rect { w: h.host.app.ui.window().w, h: h.host.app.ui.window().h }
     let (all, damage) = (std.mem.take(mut h.host.app.list.cmds), h.host.app.list.damage)
     h.host.app.list.cmds.push(.Clip { rect: window })
-    for c in all[from..to] { h.host.app.list.cmds.push(c) }
+    for c in all[from..std.num.min(to, all.len())] { h.host.app.list.cmds.push(c) }
     h.host.app.list.damage = window
     h.host.canvas.paper = paper
     let _ = h.host.canvas.draw(h.host.app.list, h.host.app.fonts, mut px, PARTS)

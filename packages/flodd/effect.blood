@@ -8,7 +8,14 @@ namespace flodd
 pub struct Effect { id: u64, code: str }
 
 /// An effect on the page. `stamp` is another number for another picture, and `moves` says that the next one comes soon.
-struct EffectView { id: u64, effect: Effect, inputs: Vec<f32> = [], moves: bool = false, stamp: u64 = 0, pictures: Vec<u64> = [] }
+struct EffectView { id: u64, effect: Effect, inputs: Vec<f32> = [], moves: bool = false, stamp: u64 = 0, pictures: Vec<u64> = [], since: f64 = STAYS }
+
+/// Since when an effect has these inputs, if they came in place of others: a page that scrolls or a mouse brings the next ones soon. The time is known
+/// with the next frame.
+priv const STAYS: f64 = -1.0
+priv const TURNED: f64 = -2.0
+/// After so many ms it is one that stays.
+priv const RESTS: f64 = 100.0
 
 /// A box filled by a shader, with `body` in front of it. `inputs` are its uniforms in the order in which the file has them, a number for each `float` and
 /// two for a `vec2`; what is missing is 0. Flodd knows the size of the box itself. The constant has a list of them above it.
@@ -34,22 +41,34 @@ pub fn Ui.effect<Msg>(mut ui: Ui<Msg>, e: Effect, inputs: [f32], style: Style, b
 pub fn Ui.picture_effect<Msg>(mut ui: Ui<Msg>, e: Effect, inputs: [f32], pictures: [str], style: Style, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Stack, style)
     needs_effects(mut ui.tree, place.node, e, inputs, ui.animating)
-    needs_samples(mut ui.tree, place.node, pictures)
+    let keys: Vec<u64> = []
+    for name in pictures { if keys.len() < flodd.effect.MOST_PICTURES { keys.push(key_of(name)) } }
+    needs_samples(mut ui.tree, place.node, keys)
     body(mut ui)
     close(mut ui, place)
 }
 
 /// Its name tells the build that the app has pictures in effects.
 @inline(never)
-priv fn needs_samples(mut t: Tree, n: u32, names: [str]) {
+priv fn needs_samples(mut t: Tree, n: u32, keys: [u64]) {
     let id = t.nodes[n.to_u64()].id
-    let keys: Vec<u64> = []
-    for name in names { if keys.len() < flodd.effect.MOST_PICTURES { keys.push(key_of(name)) } }
     for k in 0..t.effects.len() {
         if t.effects[k].id != id || t.effects[k].pictures == keys { continue }
-        t.effects[k].pictures = keys.clone()
+        t.effects[k].pictures = keys.to_vec()
         t.nodes[n.to_u64()].repaint = true
     }
+}
+
+/// Stands for the key of a picture where an effect reads the space of its own node, see [[Ui.space_effect]].
+const OWN_SPACE: u64 = 1
+const BELOW: u64 = 0x5eed0000 << 32
+
+fn EffectView.reads_scene(e: EffectView, id: u64) -> bool { e.id == id && e.pictures.contains(OWN_SPACE) }
+
+/// The number under which the renderers keep the picture of a space, and whether only the effect of its node shows that. The effect has the number
+/// of the node then.
+fn DisplayList.scene_key(l: DisplayList, id: u64, parts: Parts) -> (u64, bool) {
+    if parts.effects && parts.samples && l.effects.any({ e => e.reads_scene(id) }) { (id ^ BELOW, true) } else { (id, false) }
 }
 
 /// The effects that read this picture are drawn again.
@@ -63,12 +82,25 @@ fn Tree.repaint_sampled(mut t: Tree, key: u64) {
 
 /// The places on a shelf of all pictures that the effect reads, or none while one of them is not here. A picture far larger than its box is halved, but a
 /// small one never, as it can be a table or a pattern.
-priv fn EffectView.samples(e: EffectView, mut s: flodd.shelf.Shelf, pictures: Pictures, box: Box2) -> Option<Vec<u64>> {
+priv fn EffectView.samples(e: EffectView, mut s: flodd.shelf.Shelf, pictures: Pictures, box: Box2, svg: bool) -> Option<Vec<u64>> {
     let out: Vec<u64> = []
     let (w, h) = ((box.x1 - box.x0).to_u32() * 2, (box.y1 - box.y0).to_u32() * 2)
     let all = true
     for key in e.pictures {
+        if key == OWN_SPACE {
+            let at: u64 = 0
+            while at < s.places.len() && !(s.places[at].key == e.id ^ BELOW && s.places[at].state is .Here | .Loaded) { at += 1 }
+            if at < s.places.len() { out.push(at) } else { all = false }
+            continue
+        }
         let .Some(p) = pictures.all.get(key) else { all = false; continue }
+        if svg && is_svg(p.bytes) {
+            // It has a pixel for each one of the box, as far as it covers that.
+            let k = std.f32.min(1.0, 2048.0 / std.f32.max(w.to_f32() * 0.5, h.to_f32() * 0.5))
+            let size = Box2 { x0: 0, y0: 0, x1: (w.to_f32() * 0.5 * k).to_i32(), y1: (h.to_f32() * 0.5 * k).to_i32() }
+            if s.place(p, key, size, false, Parts { }) is .Some(at) { out.push(at) } else { all = false }
+            continue
+        }
         let n: u32 = 0
         while halved(std.num.max(p.w, p.h), n) > 2048 || halved(std.num.max(p.w, p.h), n) > 512 && halved(p.w, n + 1) >= w && halved(p.h, n + 1) >= h { n += 1 }
         if s.place(p, key, Box2 { x0: 0, y0: 0, x1: halved(p.w, n).to_i32(), y1: halved(p.h, n).to_i32() }, true) is .Some(at) { out.push(at) } else { all = false }
@@ -79,7 +111,7 @@ priv fn EffectView.samples(e: EffectView, mut s: flodd.shelf.Shelf, pictures: Pi
 /// Another number when one of the pictures is another one, or has come in another size.
 priv fn sample_sum(s: flodd.shelf.Shelf, places: [u64]) -> u64 {
     let sum: u64 = 0
-    for at in places { sum = (sum ^ (s.places[at].stamp * 64 + s.places[at].level.to_u64() * 4 + 1 + at << 32)).wrapping_mul(0x9e3779b97f4a7c15) }
+    for at in places { sum = (sum ^ (s.places[at].stamp << 6) ^ (s.places[at].level.to_u64() * 4 + 1) ^ (at << 32)).wrapping_mul(0x9e3779b97f4a7c15) }
     sum
 }
 
@@ -100,13 +132,32 @@ priv fn needs_effects(mut t: Tree, n: u32, e: Effect, inputs: [f32], moves: bool
         t.effects[k].id = id
         t.effects[k].stamp = 0
     }
-    if t.effects[k].stamp != 0 && t.effects[k].effect.id == e.id && t.effects[k].moves == moves && t.effects[k].inputs == inputs { return }
+    let known = t.effects[k].stamp != 0 && t.effects[k].effect.id == e.id
+    let same = known && t.effects[k].inputs == inputs
+    if same && (t.effects[k].moves == moves || t.effects[k].since != STAYS) { return }
+    let turns = known && !same && !moves
+    t.effects[k].since = if turns { TURNED } else { STAYS }
+    if turns { t.turned = true }
     t.effects[k].stamp = 1
     if t.effects[k].effect.id != e.id { t.effects[k].effect = e.clone() }
     t.effects[k].inputs.clear()
     for v in inputs { t.effects[k].inputs.push(v) }
-    t.effects[k].moves = moves
+    t.effects[k].moves = moves || turns
     t.nodes[n.to_u64()].repaint = true
+}
+
+/// Lets effects stay that nothing has turned for a while. A graphics chip draws both in the same way, unless the screen has very many pixels.
+fn App.rest_effects<S, Msg>(mut app: App<S, Msg>, now: f64) {
+    app.ui.tree.turned = false
+    for k in 0..app.ui.tree.effects.len() {
+        if app.ui.tree.effects[k].since == STAYS { continue }
+        if app.ui.tree.effects[k].since == TURNED { app.ui.tree.effects[k].since = now }
+        if (!app.list.chip || app.ui.tree.scale > ENOUGH) && now < app.ui.tree.effects[k].since + RESTS { app.ui.tree.turned = true; continue }
+        app.ui.tree.effects[k].since = STAYS
+        app.ui.tree.effects[k].moves = false
+        let n = app.ui.tree.find(app.ui.tree.effects[k].id)
+        if n != NIL { app.ui.tree.nodes[n.to_u64()].repaint = true }
+    }
 }
 
 /// Puts the effect of a node into the list, if it has one.
@@ -116,7 +167,7 @@ fn paint_effect(t: Tree, i: u64, rect: Rect, above: f32, mut out: DisplayList, p
     while k < t.effects.len() && t.effects[k].id != t.nodes[i].id { k += 1 }
     if k == t.effects.len() || rect.is_empty() { return }
     let e = t.effects[k]
-    if parts.samples { for key in e.pictures { alpha *= t.share(key) } }
+    if parts.samples { for key in e.pictures { if key != OWN_SPACE { alpha *= t.share(key) } } }
     let at: u64 = 0
     while at < out.effects.len() && out.effects[at].id != e.id { at += 1 }
     if at == out.effects.len() {
@@ -126,7 +177,7 @@ fn paint_effect(t: Tree, i: u64, rect: Rect, above: f32, mut out: DisplayList, p
     }
     if out.effects[at].stamp == 0 || out.effects[at].effect.id != e.effect.id || out.effects[at].moves != e.moves || out.effects[at].inputs != e.inputs || out.effects[at].pictures != e.pictures {
         out.pictures.stamps += 1
-        out.effects[at] = EffectView { id: e.id, effect: e.effect.clone(), inputs: e.inputs.clone(), moves: e.moves, stamp: out.pictures.stamps, pictures: e.pictures.clone() }
+        out.effects[at] = EffectView { id: e.id, effect: e.effect.clone(), inputs: e.inputs.clone(), moves: e.moves, stamp: out.pictures.stamps, pictures: e.pictures.clone(), since: e.since }
     }
     out.cmds.push(.Film { rect, id: e.id, radius: t.nodes[i].style.radius, alpha: (clampf(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() })
 }
@@ -135,33 +186,45 @@ fn paint_effect(t: Tree, i: u64, rect: Rect, above: f32, mut out: DisplayList, p
 /// would take more has fewer pixels.
 priv const MOVING_STEPS: f32 = 150000.0
 priv const STILL_STEPS: f32 = 3000000.0
+priv const PROBES: u64 = 8
 
-/// Where the software renderer keeps the picture of an effect, whether it has to be drawn, how many steps 64 pixels of it take, and the places of the
-/// pictures that it reads. Nothing while one of them is not here.
-fn EffectView.due(e: EffectView, mut c: flodd.raster.Canvas, list: DisplayList, size: Size, box: Box2, parts: Parts) -> Option<(u64, bool, u32, Vec<u64>)> {
+/// Where the software renderer keeps the picture of an effect, how many steps 64 pixels of it take, and the places of the pictures that it reads. Nothing
+/// while one of them is not here. A new one has no pixels yet.
+fn EffectView.due(e: EffectView, mut c: flodd.raster.Canvas, list: DisplayList, size: Size, box: Box2, parts: Parts) -> Option<(u64, u32, Vec<u64>)> {
+    let (w, h) = ((box.x1 - box.x0).to_u64(), (box.y1 - box.y0).to_u64())
     let places: Vec<u64> = []
-    let stamp = e.stamp
+    let stamp = (e.stamp ^ w << 48 ^ h << 32).wrapping_mul(0x9e3779b97f4a7c15)
     if parts.samples && !e.pictures.is_empty() {
-        let .Some(all) = e.samples(mut c.shelf, list.pictures, box) else { return .None }
+        let .Some(all) = e.samples(mut c.shelf, list.pictures, box, parts.svg) else { return .None }
         stamp ^= sample_sum(c.shelf, all)
         places = move all
     }
-    // As many as the last time, or as a few pixels take.
+    // As many as the last time, or as some rows take.
     let cost: u32 = 0
-    for s in c.stills { if s.key == e.id { cost = s.level } }
+    for i in 0..c.stills.len() {
+        if c.stills[i].key != e.id { continue }
+        cost = c.stills[i].level
+        if c.stills[i].stamp == stamp { c.stills[i].used = c.shelf.frame; return .Some((i, cost, move places)) }
+    }
     if cost == 0 {
         let work: u64 = 0
-        let _ = flodd.effect.pixels(flodd.effect.unpack(e.effect.code, parts.samples), e.inputs, 32, 4, size, mut work, c.shelf.places, places, parts.samples)
-        cost = (work / 4).to_u32() + 1
+        let code = flodd.effect.unpack(e.effect.code, parts.samples)
+        if !code.steps.is_empty() {
+            let stage = code.stage(e.inputs, w.to_u32(), h.to_u32(), size)
+            let row: Vec<u32> = Vec.filled(w, 0)
+            for i in 0..PROBES { work += stage.fill(h * (2 * i + 1) / (2 * PROBES), mut row, c.shelf.places, places, parts.samples) }
+        }
+        cost = (work / (PROBES * ((w + 63) / 64))).to_u32() + 1
     }
-    let (w, h) = ((box.x1 - box.x0).to_f32(), (box.y1 - box.y0).to_f32())
+    let (w, h) = (w.to_f32(), h.to_f32())
     let most = (if e.moves { MOVING_STEPS } else { STILL_STEPS }) * c.crew / cost.to_f32() * 64.0
     let k = std.f32.min(1.0, (most / std.f32.max(w * h, 1.0)).sqrt())
-    let (at, due) = c.still(e.id, stamp, std.f32.max(std.f32.round(w * k), 4.0).to_u32(), std.f32.max(std.f32.round(h * k), 4.0).to_u32())
-    .Some((at, due, cost, places))
+    let (at, _) = c.still(e.id, stamp, std.f32.max(std.f32.round(w * k), 4.0).to_u32(), std.f32.max(std.f32.round(h * k), 4.0).to_u32())
+    c.stills[at].level = cost
+    .Some((at, cost, places))
 }
 
-/// The software renderer's way.
+/// The software renderer's way. It paints only the rows that this call shows, so a host that asks for a few at a time can do something else in between.
 fn lay_effect(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8, parts: Parts) {
     for e in list.effects {
         if e.id != id { continue }
@@ -169,13 +232,26 @@ fn lay_effect(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: Displ
         let v = box.cut(clip)
         if v.is_empty() { return }
         let size = Size { w: rect.w, h: rect.h }
-        let .Some((at, due, _, places)) = e.due(mut c, list, size, box, parts) else { return }
-        if due {
-            let work: u64 = 0
-            let (w, h) = (c.stills[at].w, c.stills[at].h)
-            let shown = flodd.effect.pixels(flodd.effect.unpack(e.effect.code, parts.samples), e.inputs, w, h, size, mut work, c.shelf.places, places, parts.samples)
+        let .Some((at, cost, places)) = e.due(mut c, list, size, box, parts) else { return }
+        let (w, h, high) = (c.stills[at].w, c.stills[at].h.to_u64(), (box.y1 - box.y0).to_u64())
+        // One more on each side, as those next to each other are mixed.
+        let from = ((v.y0 - box.y0).to_u64() * h / high).saturating_sub(1)
+        let to = std.num.min(((v.y1 - box.y0).to_u64() * h + high - 1) / high + 1, h)
+        let (top, end) = (c.stills[at].top, c.stills[at].end)
+        if from < top || to > end {
+            let (first, last) = if from >= top && from <= end { (end, to) } else if to >= top && to <= end { (from, top) } else { (from, to) }
+            let shown = std.mem.take(mut c.stills[at].px)
+            if shown.is_empty() { shown = Vec.filled(w.to_u64() * h, 0) }
+            let code = flodd.effect.unpack(e.effect.code, parts.samples)
+            if !code.steps.is_empty() {
+                let work = code.stage(e.inputs, w, h.to_u32(), size).fill(first, mut shown[first * w.to_u64()..last * w.to_u64()], c.shelf.places, places, parts.samples)
+                // What they take on average is what the next picture is made for.
+                let old = if first == end || last == top { end - top } else { 0 }
+                c.stills[at].level = std.num.max((cost.to_u64() * old + work / ((w.to_u64() + 63) / 64)) / (old + last - first), 1).to_u32()
+            }
             c.stills[at].px = move shown
-            c.stills[at].level = (work / (h.to_u64() * ((w.to_u64() + 63) / 64))).to_u32() + 1
+            if first != end { c.stills[at].top = from }
+            if last != top { c.stills[at].end = to }
         }
         flodd.sample.draw(c, mut px, c.stills[at], box, v, box.fit_radius(radius * c.scale), alpha, true)
     }
@@ -184,10 +260,16 @@ fn lay_effect(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: Displ
 /// Marks a `LOAD` whose words are an effect.
 const EFFECT_WORDS: u32 = 1 << 31
 
+/// While an effect follows the page or a finger, it has as many pixels as this for each logical one, and nobody sees more of them. A phone has 3, and a
+/// chip that comes from its rest takes them longer than a frame.
+priv const ENOUGH: f32 = 2.0
+/// Tells the texture for that from the other one.
+priv const COARSE: u64 = 0xc0a25e
+
 /// The graphics chip's way: the host draws the effect into the texture of this place before it draws the page. Like a space it gets words for that, see
-/// `space_gpu.blood`, and the highest bit of their number is set in the step. They are 2, the two halves of the number of the shader, width
-/// and height of the texture, those of the box in logical pixels as `f32`, how many inputs there are and how many bytes of text; then the inputs, the text of [[flodd.effect.Code.text]], and the places of the pictures that it reads.
-/// The text comes only for a place that has not shown this shader, so the host keeps what it made of it.
+/// `space_gpu.blood`, and the highest bit of their number is set in the step. They are the rows to draw, the first one and in the upper half
+/// the one after the last, the two halves of the number of the shader, width and height of the texture, those of the box in logical pixels as `f32`, how many inputs there are and how many bytes of text; then the inputs, the text of [[flodd.effect.Code.text]], and the places of the pictures that it reads.
+/// The text comes until the host got it once for this shader, so it keeps what it made of it.
 fn place_effect(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8, scale: f32, parts: Parts) {
     for e in list.effects {
         if e.id != id { continue }
@@ -197,24 +279,61 @@ fn place_effect(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: Disp
         let places: Vec<u64> = []
         let stamp = e.stamp
         if parts.samples && !e.pictures.is_empty() {
-            let .Some(all) = e.samples(mut b.pictures, list.pictures, box) else { return }
+            let .Some(all) = e.samples(mut b.pictures, list.pictures, box, parts.svg) else { return }
             stamp ^= sample_sum(b.pictures, all)
             places = move all
         }
-        let (at, old) = b.pictures.keep_words(id, stamp | NO_PICTURE)
         let (w, h) = ((box.x1 - box.x0).to_f32(), (box.y1 - box.y0).to_f32())
-        let k = std.f32.min(1.0, LONGEST_SPACE / std.f32.max(w, h))
+        // One that follows the page or a finger has a second texture with fewer pixels, so the one for when it rests stays for its return.
+        let coarse = e.since != STAYS && scale > ENOUGH
+        let (at, old) = b.pictures.keep_words(if coarse { id ^ COARSE } else { id }, stamp | NO_PICTURE)
+        let k = std.f32.min(if coarse { ENOUGH / scale } else { 1.0 }, LONGEST_SPACE / std.f32.max(w, h))
         let (w, h) = (std.f32.max(1.0, w * k).to_u32(), std.f32.max(1.0, h * k).to_u32())
         // Its size and its shader.
         let same = (w << 16 | h) ^ (e.effect.id & 0xffffffff).to_u32() | 1
-        if !old || b.pictures.places[at].level != same {
-            let known = b.pictures.places[at].level == same && b.pictures.places[at].state is .Loaded
+        // One that changes while it is only partly in sight is drawn only there, and one that stays as it is gets all of it once more shows.
+        let top = ((seen.y0 - box.y0).to_f32() * k).to_u32().saturating_sub(1)
+        let end = std.num.min(((seen.y1 - box.y0).to_f32() * k).to_u32() + 2, h)
+        let stays = old && b.pictures.places[at].level == same
+        if !stays || top.to_u64() < b.pictures.places[at].top || end.to_u64() > b.pictures.places[at].end {
+            if stays { top = 0; end = h }
             b.pictures.places[at].level = same
-            b.pictures.places[at].set_words(e.words(w, h, rect, !known, places, parts))
-            b.pictures.places[at].w |= EFFECT_WORDS
+            b.pictures.places[at].top = top.to_u64()
+            b.pictures.places[at].end = end.to_u64()
+            b.put_effect(at, e, w, h, top | end << 16, rect, places, parts)
         }
         b.bind(at)
         b.push(mut boxes, seen, flodd.gpu.pair(flodd.gpu.near(box.x0), flodd.gpu.near(box.y0)), flodd.gpu.pair(flodd.gpu.near(box.x1), flodd.gpu.near(box.y1)), CLEAR.alpha(alpha), CLEAR, box.fit_radius(radius * scale), flodd.gpu.STRETCHED)
+    }
+}
+
+/// Hands the host the words for a texture of this size.
+priv fn flodd.gpu.Batch.put_effect(mut b: flodd.gpu.Batch, at: u64, e: EffectView, w: u32, h: u32, rows: u32, rect: Rect, places: [u64], parts: Parts) {
+    let known = b.shaders.contains(e.effect.id)
+    b.pictures.places[at].set_words(e.words(w, h, rows, rect, !known, places, parts))
+    b.pictures.places[at].w |= EFFECT_WORDS
+    b.pictures.count(at, w, h)
+}
+
+/// The host got these words of an effect. It has a shader only now: of two effects with the same new one, either can be the first that it asks for.
+@inline(never)
+fn flodd.gpu.Batch.know_shader(mut b: flodd.gpu.Batch, words: [u32]) {
+    let id = words[1].to_u64() | words[2].to_u64() << 32
+    if words[8] > 0 && !b.shaders.contains(id) { b.shaders.push(id) }
+}
+
+/// No shader is on its way, and this host turns them into programs beside the page.
+pub const EARLY: u32 = 8
+
+/// Hands such a host the shader of an effect that is out of sight, for a single pixel. The driver can take longer for one than a frame has time, so a
+/// page that is scrolled would stop for each that it meets. One at a time, and those in sight come first: their words wait for the host.
+fn flodd.gpu.Batch.prepare_effect(mut b: flodd.gpu.Batch, t: Tree, parts: Parts) {
+    for p in b.pictures.places { if p.state is .Here && p.w & EFFECT_WORDS != 0 { return } }
+    for e in t.effects {
+        if b.shaders.contains(e.effect.id) || t.find(e.id) == NIL { continue }
+        let (at, _) = b.pictures.keep_words(e.id, NO_PICTURE)
+        b.put_effect(at, e, 1, 1, 1 << 16, Rect { w: 1.0, h: 1.0 }, [], parts)
+        return
     }
 }
 
@@ -222,10 +341,10 @@ fn place_effect(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: Disp
 @inline(never)
 priv fn device_effect(code: str, parts: Parts) -> flodd.effect.Code { flodd.effect.unpack(code, parts.samples) }
 
-priv fn EffectView.words(e: EffectView, w: u32, h: u32, rect: Rect, whole: bool, places: [u64], parts: Parts) -> Vec<u32> {
+priv fn EffectView.words(e: EffectView, w: u32, h: u32, rows: u32, rect: Rect, whole: bool, places: [u64], parts: Parts) -> Vec<u32> {
     let code = if whole { device_effect(e.effect.code, parts) } else { flodd.effect.Code { inputs: e.inputs.len().to_u32() } }
     let text = if whole { code.text(parts.samples) } else { "" }
-    let out: Vec<u32> = [2, (e.effect.id & 0xffffffff).to_u32(), (e.effect.id >> 32).to_u32(), w, h, rect.w.to_bits(), rect.h.to_bits(), code.inputs, text.len().to_u32()]
+    let out: Vec<u32> = [rows, (e.effect.id & 0xffffffff).to_u32(), (e.effect.id >> 32).to_u32(), w, h, rect.w.to_bits(), rect.h.to_bits(), code.inputs, text.len().to_u32()]
     for i in 0..code.inputs.to_u64() { out.push(if i < e.inputs.len() { e.inputs[i].to_bits() } else { 0 }) }
     let four: u32 = 0
     let n: u32 = 0

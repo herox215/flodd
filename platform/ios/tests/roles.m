@@ -1,9 +1,20 @@
 // Asks `gallery` what VoiceOver asks, from inside of the app: actions, menus, forms, tables and what is said at once. See window.m.
 #import "../../desktop/desk.h"
 #import "../window.h"
+#include <dlfcn.h>
 
 static int failed;
 #define CHECK(is, ...) do { if (!(is)) { failed = 1; fprintf(stderr, "roles.m:%d: %s", __LINE__, #is); fprintf(stderr, " " __VA_ARGS__); fputc('\n', stderr); } } while (0)
+
+// This stands in the place of UIKit's, so the test hears what VoiceOver is told: what came, and the name of the part or the text, a line for each.
+static NSMutableString *told;
+void UIAccessibilityPostNotification(UIAccessibilityNotifications notice, id what) {
+    NSString *text = [what isKindOfClass:UIAccessibilityElement.class] ? [what accessibilityLabel] : [what isKindOfClass:NSAttributedString.class] ? [what string] : what;
+    [told appendFormat:@"%s %@\n", notice == UIAccessibilityScreenChangedNotification ? "screen" : notice == UIAccessibilityLayoutChangedNotification ? "layout" : "say", text ?: @""];
+    ((void (*)(UIAccessibilityNotifications, id))dlsym(RTLD_NEXT, "UIAccessibilityPostNotification"))(notice, what);
+}
+static bool heard(NSString *line) { return [told containsString:[line stringByAppendingString:@"\n"]]; }
+#define HEARD(line) CHECK(heard(line), "(%s)", told.UTF8String)
 
 // Lets the app draw, and so tell what it shows now.
 static void rest(double seconds) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]]; }
@@ -21,24 +32,87 @@ static void turn_to(NSString *page) {
     rest(0.6);
 }
 
+// From reader.m.
+@interface FloddPart : UIAccessibilityElement
+@property(nonatomic) Sense sense;
+@end
+
+static bool ring_on(NSString *name) {
+    const Sense s = ((FloddPart *)part(name)).sense;
+    return desk_ring() && desk_ring() == ((uint64_t)s.id[1] << 32 | s.id[0]);
+}
+
+// Before the first key of a keyboard, Tab goes on from what VoiceOver pressed or went to.
+static void places(void) {
+    CHECK([part(@"Filled") accessibilityActivate]);
+    CHECK(!desk_ring());
+    desk_key(KEY_TAB, false);
+    rest(0.1);
+    CHECK(ring_on(@"Tonal"));
+    desk_pointer(FL_DOWN, 1, 1, 1, false);
+    desk_pointer(FL_UP, 1, 1, 1, false);
+    rest(0.1);
+    [part(@"Tonal") accessibilityElementDidBecomeFocused];
+    CHECK(!desk_ring());
+    desk_key(KEY_TAB, false);
+    rest(0.1);
+    CHECK(ring_on(@"Outlined"));
+    desk_pointer(FL_DOWN, 1, 1, 1, false);
+    desk_pointer(FL_UP, 1, 1, 1, false);
+    rest(0.1);
+}
+
 static void rows(void) {
     turn_to(@"Gestures");
     UIAccessibilityElement *row = part(@"Invoice");
     CHECK(row.accessibilityCustomActions.count == 1 && [row.accessibilityCustomActions.firstObject.name isEqual:@"Delete"], "(%lu)", (unsigned long)row.accessibilityCustomActions.count);
     UIAccessibilityCustomAction *one = row.accessibilityCustomActions.firstObject;
+    told = [NSMutableString string];
     CHECK(one.actionHandler && one.actionHandler(one));
     rest(0.6);
+    // The next row takes its place.
+    HEARD(@"layout Holiday photos");
     CHECK(!part(@"Invoice") && part(@"Invitation").accessibilityCustomActions.count == 1);
+    // The keys of a keyboard go along when they are in use.
+    desk_key(KEY_TAB, false);
+    const uint64_t ring = desk_ring();
+    one = part(@"Invitation").accessibilityCustomActions.firstObject;
+    CHECK(ring && one.actionHandler(one));
+    rest(0.6);
+    CHECK(desk_ring() && desk_ring() != ring);
+}
+
+static void handles(void) {
+    const CGSize size = window_view().bounds.size;
+    for (int tries = 0; tries < 20 && !part(@"Move Apples"); tries++) { desk_wheel(false, 0, (float)size.width / 2, (float)size.height / 2, 100, 0); rest(0.1); }
+    UIAccessibilityElement *handle = part(@"Move Milk");
+    CHECK([handle.accessibilityValue isEqual:@"2"], "(%s)", handle.accessibilityValue.UTF8String);
+    [handle accessibilityDecrement];
+    rest(0.6);
+    CHECK(part(@"Move Milk") == handle && [handle.accessibilityValue isEqual:@"3"], "(%s)", handle.accessibilityValue.UTF8String);
+    // The actions of a row that is out of sight are not those of something else.
+    for (int tries = 0; tries < 40 && part(@"Holiday photos"); tries++) { desk_wheel(false, 0, (float)size.width / 2, (float)size.height / 2, 100, 0); rest(0.1); }
+    // A large window shows it to the end.
+    for (UIAccessibilityElement *one in reader_parts()) CHECK(one == part(@"Holiday photos") || !one.accessibilityCustomActions.count, "(%s)", one.accessibilityLabel.UTF8String);
 }
 
 static void tables(void) {
+    told = [NSMutableString string];
     turn_to(@"Grid");
+    // The way there stays on the screen, and so does VoiceOver.
+    HEARD(@"say Grid");
+    CHECK(![told containsString:@"screen"]);
     // Only what is in sight is told.
     const CGSize size = window_view().bounds.size;
     for (int tries = 0; tries < 20 && !part(@"Bread"); tries++) { desk_wheel(false, 0, (float)size.width / 2, (float)size.height / 2, 100, 0); rest(0.1); }
+    // The app says what the value of a slider stands for.
+    CHECK([part(@"Lowest price").accessibilityValue hasSuffix:@" €"], "(%s)", part(@"Lowest price").accessibilityValue.UTF8String);
     UIAccessibilityElement *name = part(@"Bread");
     CHECK([name.accessibilityValue isEqual:@"Item"], "(%s)", name.accessibilityValue.UTF8String);
     CHECK(name.accessibilityTraits & UIAccessibilityTraitStaticText && !part(@"Amount").accessibilityValue);
+    CHECK([part(@"Item").accessibilityValue isEqual:@"↑"] && [part(@"Item") accessibilityActivate], "(%s)", part(@"Item").accessibilityValue.UTF8String);
+    rest(0.4);
+    CHECK([part(@"Item").accessibilityValue isEqual:@"↓"], "(%s)", part(@"Item").accessibilityValue.UTF8String);
 }
 
 static void forms(void) {
@@ -56,15 +130,21 @@ static void menus(void) {
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 180000
     if (@available(iOS 18, *)) CHECK(part(@"Menu").accessibilityExpandedStatus == UIAccessibilityExpandedStatusCollapsed && part(@"Check").accessibilityExpandedStatus == UIAccessibilityExpandedStatusUnsupported);
 #endif
+    told = [NSMutableString string];
     CHECK([part(@"Menu") accessibilityActivate]);
     rest(0.4);
+    // The choice that is on is where to begin.
+    HEARD(@"screen By name");
     CHECK(part(@"By name").accessibilityTraits & UIAccessibilityTraitSelected && !(part(@"By date").accessibilityTraits & UIAccessibilityTraitSelected));
     CHECK(!part(@"Check"));
+    told = [NSMutableString string];
     CHECK([part(@"Archive") accessibilityActivate]);
     // VoiceOver may ask for the new list before it is told of it, and still hears the news.
     for (int tries = 0; tries < 100 && !part(@"Note archived"); tries++) rest(0.01);
     CHECK(part(@"Note archived").accessibilityTraits & UIAccessibilityTraitStaticText);
     rest(0.4);
+    // Back to what opened it, and then what came of it.
+    CHECK([told containsString:@"screen Menu\nsay Note archived\n"], "(%s)", told.UTF8String);
     desk_heard(unheard);
 }
 
@@ -75,7 +155,9 @@ __attribute__((constructor)) static void start(void) {
         if (!desk_app || !part(@"Gallery")) { if (++tries < 200) return; fputs("the app shows nothing\n", stderr); exit(1); }
         [timer invalidate];
         rest(0.5);
+        places();
         rows();
+        handles();
         tables();
         forms();
         menus();

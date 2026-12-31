@@ -13,7 +13,8 @@ fn Layout.on(mut l: Layout, m: LayoutMsg) {
     match m {
         .Turn(i) => l.turn = i
         .Sorted(to) => l.sorted = to
-        .Prices(a, b) => { l.low = a; l.high = b }
+        // They rest at whole euros.
+        .Prices(a, b) => { l.low = (a * 10.0).round() / 10.0; l.high = (b * 10.0).round() / 10.0 }
         .Width(v) => l.width = v
         .Star => l.starred = !l.starred
     }
@@ -22,7 +23,7 @@ fn Layout.on(mut l: Layout, m: LayoutMsg) {
 fn layouts(l: Layout, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.tall_bar("Layouts", .Some(.Back), th, { mut ui =>
         ui.label("Star")
-        ui.icon_button(flodd.icons.STAR, if l.starred { th.accent } else { th.muted }, .Layout(.Star))
+        ui.icon_button(flodd.icons.STAR, if l.starred { th.accent_text() } else { th.muted }, .Layout(.Star))
     }) { mut ui, top =>
         ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 14.0, pad: ui.safe(flodd.Insets { l: 16.0, t: top, r: 16.0, b: 24.0 }) }) { mut ui =>
             ui.text("The title gets small when this page scrolls. Turn the phone: the grid gets more columns.", th.note())
@@ -43,9 +44,9 @@ fn layouts(l: Layout, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             }
             ui.heading("Grid", th.heading())
             ui.grid(6, flodd.columns(ui.window().w, 180.0), 12.0) { mut ui, i =>
-                ui.ratio(1.6, flodd.Style { w: .Fill, radius: th.panel_radius, bg: th.surface }) { mut ui =>
+                ui.ratio(1.6, flodd.Style { w: .Fill, ..th.panel() }) { mut ui =>
                     ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center, gap: 6.0 }) { mut ui =>
-                        ui.icon(if i % 2 == 0 { flodd.icons.FAVORITE } else { flodd.icons.STAR }, 26.0, th.accent)
+                        ui.icon(if i % 2 == 0 { flodd.icons.FAVORITE } else { flodd.icons.STAR }, 26.0, th.accent_text())
                         ui.text("Field ${i + 1}", th.note())
                     }
                 }
@@ -58,8 +59,9 @@ fn layouts(l: Layout, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                 }
             }
             part("Table", "Tap a head to sort, again to turn it around.", th, mut ui) { mut ui =>
-                ui.text("From ${(l.low * 10.0).round().to_u32()} to ${(l.high * 10.0).round().to_u32()} €", th.note())
-                ui.range_slider(l.low, l.high, ("Lowest price", "Highest price"), th) { a, b => Msg.Layout(.Prices(a, b)) }
+                let (low, high) = ((l.low * 10.0).round().to_u32(), (l.high * 10.0).round().to_u32())
+                ui.text("From $low to $high €", th.note())
+                ui.range_slider(l.low, l.high, ("Lowest price", "Highest price"), th, { a, b => Msg.Layout(.Prices(a, b)) }, "$low €", "$high €")
                 let shares = [2.0f32, 1.0, 1.0]
                 ui.meaning(flodd.Meaning { role: .Table })
                 ui.column(flodd.Style { w: .Fill, gap: 10.0 }) { mut ui =>

@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 /*BASE*/<title>Flodd Demo</title>
-/*ABOUT*//*DATA*//*MANIFEST*/<link rel="icon" href="data:,">
+/*ABOUT*//*DATA*//*MANIFEST*//*BARS*/<link rel="icon" href="data:,">
 <link rel="preload" href="/*WASM*/" as="fetch" type="application/wasm" crossorigin>
 <link rel="preload" href="/*FONTS*/" as="fetch" crossorigin>
-/*LATER*/<style>
+<style>
   :root { color-scheme: light dark }
   html, body { margin: 0 }
   .js, .js body { height: 100%; overflow: hidden }
@@ -37,7 +37,7 @@ start({
 }).then(app => {
   window.flodd = app
   document.getElementById("text")?.remove()
-  /*AFTER*/
+  /*AFTER*//*LATER*/
 }, err => {
   // The texts can still be read.
   document.documentElement.className = ""

@@ -5,7 +5,7 @@ namespace showcase
 
 @derive(Copy, flodd.Keep, std.Json)
 struct Look {
-    /// 0 is the look of Flodd itself, the others are themes made from one colour.
+    /// 0 is the look of Flodd itself, 6 its first one, and the others are themes made from one colour.
     paint: u64 = 0
     /// 0 as the system, 1 light, 2 dark.
     dark: u64 = 0
@@ -15,8 +15,9 @@ struct Look {
     turned: bool = false
 }
 
-const PAINTS: [u32; 6] = [0xc31432, 0x0b6e4f, 0x2f5bd0, 0x8a4fc7, 0xd98400, 0x4a5560]
-priv const PAINT_NAMES: [str; 6] = ["Flodd", "Green", "Blue", "Violet", "Orange", "Grey"]
+const PAINTS: [u32; 7] = [0xc31432, 0x0b6e4f, 0x2f5bd0, 0x8a4fc7, 0xd98400, 0x4a5560, 0xc31432]
+priv const PAINT_NAMES: [str; 7] = ["Flodd", "Green", "Blue", "Violet", "Orange", "Grey", "Drops"]
+priv const DROPS: u64 = 6
 
 fn Look.on(mut l: Look, m: LookMsg, mut w: flodd.Work<Msg>) {
     match m {
@@ -37,7 +38,7 @@ fn Look.read(mut l: Look, text: str) {
 
 fn Look.theme(l: Look, ui: flodd.Ui<Msg>) -> flodd.Theme {
     let dark = if l.dark == 0 { ui.is_dark() } else { l.dark == 2 }
-    let th = if l.paint > 0 { flodd.Theme.from(flodd.Color.hex(PAINTS[l.paint]), dark) } else if dark { flodd.Theme.dark() } else { flodd.Theme.light() }
+    let th = if l.paint == DROPS { flodd.Theme.drops(dark) } else if l.paint > 0 { flodd.Theme.from(flodd.Color.hex(PAINTS[l.paint]), dark) } else if dark { flodd.Theme.dark() } else { flodd.Theme.light() }
     if l.accent { th = th.with_accent(ui.system_accent()) }
     if ui.has_mouse() { th = th.compact() }
     ui.fitted(th)
@@ -45,14 +46,11 @@ fn Look.theme(l: Look, ui: flodd.Ui<Msg>) -> flodd.Theme {
 
 fn look(l: Look, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.page("Look and system", .Some(.Back), th) { mut ui =>
-        part("Colour", "A whole theme comes from one colour.", th, mut ui) { mut ui =>
+        part("Colour", "A whole theme comes from one colour. Drops is Flodd's first look: round, warm and with grain.", th, mut ui) { mut ui =>
             ui.wrap(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui => for i in 0..PAINTS.len() { ui.chip(PAINT_NAMES[i], l.paint == i, th, .Look(.Paint(i))) } }
         }
         part("Light and dark", "With System, change the look of the phone and come back.", th, mut ui) { mut ui =>
-            ui.row(flodd.Style { w: .Fill, gap: 8.0 }) { mut ui =>
-                let names = ["System", "Light", "Dark"]
-                for i in 0..3u64 { ui.segment(names[i], l.dark == i, th, .Look(.Dark(i))) }
-            }
+            ui.segments(["System", "Light", "Dark"], l.dark, th) { i => .Look(.Dark(i)) }
         }
         part("Wishes for the system", "Text follows the size that is set for the phone.", th, mut ui) { mut ui =>
             option("Accent of the system", "The colour of your wallpaper, from Android 12", l.accent, th, mut ui, .Look(.Accent))

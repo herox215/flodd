@@ -74,9 +74,9 @@ pub fn Ui.icon_button<Msg>(mut ui: Ui<Msg>, icon: Icon, color: Color, move msg: 
 }
 
 /// Stores an encoded picture for [[Ui.image]] and draws it wherever it is already used. A picture
-/// of the same name is replaced. An app calls [[Work.add_picture]] instead.
-pub fn App.add_picture<S, Msg>(mut app: App<S, Msg>, name: str, move bytes: Vec<u8>) fails { image.Error } {
-    app.set_picture(key_of(name), .Some(Picture.read(move bytes)?))
+/// of the same name is replaced. An app calls [[Work.add_picture]] instead. `svg` is [[Parts.svg]].
+pub fn App.add_picture<S, Msg>(mut app: App<S, Msg>, name: str, move bytes: Vec<u8>, svg: bool = false) fails { image.Error } {
+    app.set_picture(key_of(name), .Some(Picture.read(move bytes, svg)?), svg)
 }
 
 /// Frees a picture. Images that still use it show their background.
@@ -86,7 +86,7 @@ pub fn App.remove_picture<S, Msg>(mut app: App<S, Msg>, name: str) { app.set_pic
 struct NewPicture { key: u64, file: Option<Picture> }
 
 /// Stores the bytes of a PNG, JPEG, WebP, GIF, BMP, QOI or PPM file, such as the body of a
-/// [[Reply]], for [[Ui.image]] under `name`, and answers its size. It replaces one of that name.
+/// [[Reply]], for [[Ui.image]] under `name`, and answers its size. It replaces one of that name. For an SVG there is [[Work.add_svg]].
 pub fn Work.add_picture<Msg>(mut w: Work<Msg>, name: str, move bytes: Vec<u8>) -> Size fails { image.Error } {
     let file = Picture.read(move bytes)?
     let size = file.size()
@@ -103,15 +103,15 @@ fn App.take_pictures<S, Msg>(mut app: App<S, Msg>, parts: Parts = Parts { }) {
     for p in move std.mem.take(mut app.work.pictures) {
         if parts.surfaces { app.ui.tree.repaint_covered(p.key) }
         if parts.samples { app.ui.tree.repaint_sampled(p.key) }
-        app.set_picture(p.key, move p.file)
+        app.set_picture(p.key, move p.file, parts.svg)
     }
 }
 
-fn App.set_picture<S, Msg>(mut app: App<S, Msg>, key: u64, move file: Option<Picture>) {
+fn App.set_picture<S, Msg>(mut app: App<S, Msg>, key: u64, move file: Option<Picture>, svg: bool = false) {
     match move file {
         .Some(p) => {
             let old = app.ui.tree.known.get(key) ?? Known { since: if app.ui.now > 0.0 { AWAY } else { 0.0 } }
-            app.ui.tree.known.put(key, Known { size: p.size(), ..old.to_owned() })
+            app.ui.tree.known.put(key, Known { size: p.shape(svg), ..old.to_owned() })
             app.list.pictures.put(key, move p)
         }
         .None => {
@@ -125,6 +125,30 @@ fn App.set_picture<S, Msg>(mut app: App<S, Msg>, key: u64, move file: Option<Pic
         mark(mut app.ui.tree, i.to_u32())
         app.ui.stale = true
     }
+}
+
+/// Whether a screen has the picture, also where nobody has scrolled to yet.
+fn Tree.shows(t: Tree, key: u64, parts: Parts) -> bool {
+    for n in t.nodes { if n.kind is .Image && n.media.key == key { return true } }
+    if parts.samples { for e in t.effects { if e.pictures.contains(key) { return true } } }
+    if parts.surfaces { for s in t.spaces { if s.meshes.any({ m => m.picture == key }) { return true } } }
+    false
+}
+
+/// Whether the last frame has a picture that the screen shows, see [[Tree.shows]], so that it is within the window.
+pub fn DisplayList.draws(l: DisplayList, key: u64) -> bool {
+    for c in l.cmds {
+        let found = match c {
+            .Picture { key: own, .. } => own == key
+            .Film { id, .. } => l.effects.any({ e => e.id == id && e.pictures.contains(key) })
+            .Space { id, .. } => l.spaces.any({ s => s.id == id && s.meshes.any({ m => m.picture == key }) })
+            // What it has is in a picture of its own.
+            .Leaf { .. } => true
+            _ => false
+        }
+        if found { return true }
+    }
+    false
 }
 
 /// Draws a picture again wherever it is shown, without a layout: its pixels arrived.

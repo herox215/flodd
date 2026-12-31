@@ -7,6 +7,7 @@ pub struct Box2 { x0: i32, y0: i32, x1: i32, y1: i32 }
 
 pub fn Box2.is_empty(b: Box2) -> bool { b.x1 <= b.x0 || b.y1 <= b.y0 }
 
+@inline
 pub fn Box2.cut(a: Box2, b: Box2) -> Box2 {
     Box2 {
         x0: std.num.max(a.x0, b.x0), y0: std.num.max(a.y0, b.y0)

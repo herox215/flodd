@@ -31,6 +31,7 @@ fn build(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pro
     std.sys.Fs.make_dir_all(to)?
     let work = stage(p, dir, release)?
     for line in command.tools.lost_pictures(work, p.name)? { std.sys.Stdio.eprintln(own_paths(line, p.name)) }
+    for line in command.tools.svg_notes(work, p.name)? { std.sys.Stdio.eprintln(own_paths(line, p.name)) }
     let open: Vec<str> = []
     let building = platforms().filter { one => ready.contains(one.name) }
     let tide = command.progress.Tide.open(building.map { one => one.name.clone() })

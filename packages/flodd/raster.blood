@@ -120,7 +120,7 @@ fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, mut p
                 let v = b.cut(clip)
                 if v.is_empty() { continue }
                 let .Some(p) = list.pictures.all.get(key) else { continue }
-                let .Some(place) = c.shelf.place(p, key, b, stretch) else { continue }
+                let .Some(place) = c.shelf.place(p, key, b, stretch, parts) else { continue }
                 let r = b.fit_radius(radius * c.scale)
                 if c.scaled(place, b, stretch, parts.turn && c.paper == flodd.KEEP) is .Some(i) { flodd.sample.draw(c, mut px, c.stills[i], b, v, r, alpha, true); continue }
                 flodd.sample.draw(c, mut px, c.shelf.places[place], b, v, r, alpha, stretch)

@@ -252,15 +252,16 @@ priv fn grids(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.grid(6, flodd.columns(ui.window().w, 180.0), 12.0) { mut ui, i =>
         ui.ratio(1.6, flodd.Style { radius: th.panel_radius, bg: th.surface, main: .Center, cross: .Center }) { mut ui =>
             ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center, gap: 6.0 }) { mut ui =>
-                ui.icon(if i % 2 == 0 { flodd.icons.FAVORITE } else { flodd.icons.STAR }, 26.0, th.accent)
+                ui.icon(if i % 2 == 0 { flodd.icons.FAVORITE } else { flodd.icons.STAR }, 26.0, th.accent_text())
                 ui.text("Cell ${i + 1}", flodd.TextStyle { size: 14.0, color: th.muted })
             }
         }
     }
     ui.card(th) { mut ui =>
         title("Table", th, mut ui)
-        ui.text("From ${(s.cheapest * 10.0).round().to_u32()} to ${(s.dearest * 10.0).round().to_u32()} €", flodd.TextStyle { size: 14.0, color: th.muted })
-        ui.range_slider(s.cheapest, s.dearest, ("Lowest price", "Highest price"), th) { from, to => Msg.Prices(from, to) }
+        let (low, high) = ((s.cheapest * 10.0).round().to_u32(), (s.dearest * 10.0).round().to_u32())
+        ui.text("From $low to $high €", flodd.TextStyle { size: 14.0, color: th.muted })
+        ui.range_slider(s.cheapest, s.dearest, ("Lowest price", "Highest price"), th, { from, to => Msg.Prices(from, to) }, "$low €", "$high €")
         let shares = [2.0f32, 1.0, 1.0]
         ui.meaning(flodd.Meaning { role: .Table })
         ui.column(flodd.Style { w: .Fill, gap: 10.0 }) { mut ui =>
@@ -281,13 +282,13 @@ priv fn grids(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
         words.add("A paragraph can be ", look)
         words.add("bold", flodd.TextStyle { bold: true, ..look })
         words.add(", ", look)
-        words.add("coloured", flodd.TextStyle { color: th.accent, ..look })
+        words.add("coloured", flodd.TextStyle { color: th.accent_text(), ..look })
         words.add(" and ", look)
         words.add("large", flodd.TextStyle { size: 24.0, ..look })
         words.add(" and hold links, such as ", look)
-        words.link("to the page of gestures", flodd.TextStyle { color: th.accent, bold: true, ..look }, 3)
+        words.link("to the page of gestures", flodd.TextStyle { color: th.accent_text(), bold: true, ..look }, 3)
         words.add(" or ", look)
-        words.link_to("to the web", flodd.TextStyle { color: th.accent, bold: true, ..look }, WEB, SITE)
+        words.link_to("to the web", flodd.TextStyle { color: th.accent_text(), bold: true, ..look }, WEB, SITE)
         words.add(".", look)
         ui.rich(words, look, flodd.Style { w: .Fill }) { p => if p == WEB { Msg.Web } else { .Page(p) } }
         let words = "This text is longer than the room that it gets, and so it ends after two lines with three dots instead of in the middle of a sentence."
@@ -348,7 +349,7 @@ priv fn gestures(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     title("Closer with two fingers", th, mut ui)
     ui.zoom(s.zoom, 6.0, flodd.Style { w: .Fill, h: .Px(180.0) }, { z => Msg.Zoom(z) }) { mut ui =>
         ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center, gap: 8.0, radius: 20.0, bg: th.surface }) { mut ui =>
-            ui.icon(flodd.icons.HOME, 40.0, th.accent)
+            ui.icon(flodd.icons.HOME, 40.0, th.accent_text())
             ui.text("Text and symbols stay sharp", flodd.TextStyle { size: 14.0, color: th.text })
         }
     }

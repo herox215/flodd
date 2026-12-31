@@ -2,14 +2,14 @@
 //   node platform/first/pages.mjs MODULE.wasm FONTS "UNITS ABOVE BELOW" WEBSITE.json [PATHS] > PAGES.json
 // The numbers are what `flodd tool piece` says of the fonts, and WEBSITE.json is what `flodd tool about APP website` says of the app.
 // A list of { address, language, title, about, data, text, first, preview }, where `data` is what about.blood says or null, `text` HTML with the
-// texts, `first` the ready-made picture and `preview` a PNG for shared links.
-// The first page is the start. With the file PATHS there is one for each address that the app links to, found by following
+// texts, `pictures` the names of those that it begins with on a phone and in a wide window, `first` the ready-made picture and `preview` a PNG for shared links.
+// The first page is the start, which also has `edges`, the colours of its upper edge. With the file PATHS there is one for each address that the app links to, found by following
 // the links, and for each line of the file, which may be empty: an address that no link leads to. An app with several languages has all of them once
 // for each. An address that shows the same texts and title as the start is a place on it, such as a section that the app scrolls to, and stays
 // behind the #. The page with the address 404 is for those that do not exist. FIRST=0 leaves out the pictures, TEXT=0 the texts.
 import fs from "node:fs"
 import path from "node:path"
-import { opener } from "./app.mjs"
+import { DARK, opener } from "./app.mjs"
 import { firstPicture } from "./picture.mjs"
 import { png } from "./png.mjs"
 import { pageText } from "./text.mjs"
@@ -51,7 +51,8 @@ function page(address, language) {
   // A website with several languages says with each page which one it has, whatever the browser prefers.
   const follows = !language && DEVICE.split(" ").includes("language")
   const first = FIRST === "0" ? "" : firstPicture(shown, sizes.split(" ").map(Number), address, follows, names)
-  pages.push({ address, language, title, about, data, text: TEXT === "0" ? "" : html, first, preview: address === NOWHERE ? "" : preview(address, how) })
+  const needed = names.length ? [[390, 1000], [1000, 1400]].map(([w, h]) => names.filter(shown(address, w, h).seen)) : []
+  pages.push({ address, language, title, about, data, pictures: needed, text: TEXT === "0" ? "" : html, first, preview: address === NOWHERE ? "" : preview(address, how) })
 }
 
 // What a link to the page shows in a messenger: the page itself, or nothing when the core cannot draw it or draws only one colour.
@@ -63,6 +64,17 @@ function preview(address, how) {
   const file = path.join(previews, `${pages.length}.png`)
   fs.writeFileSync(file, png(shown))
   return file
+}
+
+// The colour at the upper edge of the start on a phone, by day and in a dark system. The bar with the clock takes it on where the website is installed.
+function edges(language) {
+  const app = open("", 390, 800, { language, files })
+  const all = [0, DARK].map(look => {
+    app.system(look)
+    const [r, g, b, a] = app.still(0, 2 ** 32, [0, 0, 390, 1], 1, 1)
+    return a > 0.99 && "#" + [r, g, b].map(v => Math.round(v * 255).toString(16).padStart(2, "0")).join("")
+  })
+  return all.every(Boolean) ? all : []
 }
 
 if (previews) {
@@ -91,4 +103,5 @@ for (const [address, language] of found) page(address, language)
 const [start] = pages
 if (open(NOWHERE, 1000, 1000, { language: start.language }).address === NOWHERE) page(NOWHERE, start.language)
 else pages.push({ ...start, address: NOWHERE, about: "", data: null, first: "", preview: "" })
+start.edges = edges(start.language)
 console.log(JSON.stringify(pages))

@@ -111,7 +111,7 @@ priv fn pulled<Msg>(mut ui: Ui<Msg>, stack: u32, busy: bool, th: Theme) -> bool 
     if far > 0.0 && !busy {
         ui.stack(Style { w: .Fill, h: .Px(far), main: .Center, cross: .Center }) { mut ui =>
             let ready = far >= PULLED
-            ui.icon(flodd.icons.REFRESH, 24.0, (if ready { th.accent } else { th.muted }).dim((far - 20.0) / (PULLED - 20.0)))
+            ui.icon(flodd.icons.REFRESH, 24.0, (if ready { th.accent_text() } else { th.muted }).dim((far - 20.0) / (PULLED - 20.0)))
         }
     }
     let .Some(n) = ui.nudged(list) else { return false }

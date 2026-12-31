@@ -11,31 +11,34 @@ struct Tint { l: f32, a: f32, b: f32 }
 /// A theme whose surfaces, texts and lines all carry a little of `color`, light or dark:
 /// `flodd.Theme.from(Color.hex(0x0b6e4f), ui.is_dark())`. A grey gives a neutral theme.
 ///
-/// The accent is `color` itself where it can be read on the page, and otherwise the nearest darker or lighter one. All
-/// texts reach the contrast of 4.5 that WCAG asks for. Sizes and corners are those of [[Theme.light]].
+/// The accent is `color` itself where it can be read on a card, and otherwise the nearest darker or lighter one. At night it may be darker
+/// than that as long as white can be read on it, since words take [[Theme.accent_text]]. All texts reach the contrast of 4.5 that WCAG
+/// asks for. Sizes and corners are those of [[Theme.light]].
 pub fn Theme.from(color: Color, dark: bool) -> Theme {
     let c = as_seen(color)
-    let page = if dark { c.tone(0.17, 0.018) } else { c.tone(0.975, 0.008) }
-    let surface = if dark { c.tone(0.225, 0.024) } else { Color.hex(0xffffff) }
-    // The colours of the page and the surface that are nearer to the accent decide.
-    let below = if dark { surface } else { page }
+    let white = Color.hex(0xffffff)
+    let page = if dark { c.tone(0.178, 0.012) } else { white }
+    let surface = if dark { c.tone(0.212, 0.016) } else { c.tone(0.968, 0.008) }
     let at = std.f32.min(std.f32.max(c.l, 0.01), 0.99)
     let accent = color.alpha(255)
     // 4.65, because [[contrast]] is up to 3% off.
-    while contrast(accent, below) < 4.65 && at > 0.0 && at < 1.0 {
+    while contrast(accent, surface) < (if dark && contrast(accent, white) > 4.65 { 3.1 } else { 4.65 }) && at > 0.0 && at < 1.0 {
         at += if dark { 0.01 } else { -0.01 }
         accent = c.tone(at, 1.0)
     }
-    let ink = c.tone(0.2, 0.04)
-    let white = Color.hex(0xffffff)
     Theme {
         page, surface, accent
-        text: if dark { c.tone(0.95, 0.01) } else { c.tone(0.23, 0.035) }
-        muted: if dark { c.tone(0.74, 0.03) } else { c.tone(0.49, 0.035) }
-        line: if dark { c.tone(0.34, 0.03) } else { c.tone(0.9, 0.018) }
-        on_accent: if contrast(accent, white) >= contrast(accent, ink) { white } else { ink }
-        grain: CLEAR
+        text: if dark { c.tone(0.965, 0.008) } else { c.tone(0.215, 0.025) }
+        muted: if dark { c.tone(0.72, 0.022) } else { c.tone(0.45, 0.03) }
+        line: if dark { c.tone(0.37, 0.022) } else { c.tone(0.87, 0.014) }
+        on_accent: c.words_on(accent), grain: CLEAR
     }
+}
+
+/// White or a dark shade of the same hue, whichever can be read better on `accent`.
+fn Tint.words_on(c: Tint, accent: Color) -> Color {
+    let (white, ink) = (Color.hex(0xffffff), c.tone(0.2, 0.04))
+    if contrast(accent, white) >= contrast(accent, ink) { white } else { ink }
 }
 
 /// How well two colours tell apart, from 1 to 21. Texts need 4.5, large ones and signs 3.

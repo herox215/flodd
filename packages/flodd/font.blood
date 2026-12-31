@@ -87,7 +87,7 @@ pub fn Font.glyph(f: Font, c: u32) -> u32 {
 @inline
 pub fn Font.advance(f: Font, glyph: u32) -> f32 { f.advances[glyph.to_u64()] }
 
-priv fn Font.between(f: Font, left: u32, right: u32) -> f32 {
+fn Font.between(f: Font, left: u32, right: u32) -> f32 {
     f.kerning[f.letters.left[left.to_u64()].to_u64() * f.columns + f.letters.right[right.to_u64()].to_u64()]
 }
 

@@ -86,6 +86,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   let dirty = true, last = 0, before = 0, pushed = -COAST, timer = 0, urgent = false, quiet = false
   // Keys of elements that had the focus when they went away, for the way back from a dialog or screen.
   const trail = []
+  let order = [] // all of them, as in the list
   let editing = null, pressed = null
 
   const act = (id, kind, value = 0) => {
@@ -223,7 +224,8 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     if (role === ROLE.progress) { el.setAttribute("aria-valuemin", "0"); el.setAttribute("aria-valuemax", "100") }
     if (role === ROLE.slider) {
       Object.assign(el, { type: "range", min: 0, max: 100, step: 1 })
-      el.addEventListener("input", () => act(id, ASK.set, el.value / 100))
+      // The app may round, and the next key goes on from there, however soon it comes.
+      el.addEventListener("input", () => { act(id, ASK.set, el.value / 100); now() })
       // The picture follows the finger; the browser's own slider must not.
       el.addEventListener("touchstart", ev => ev.preventDefault(), { passive: false })
     }
@@ -323,6 +325,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     // Only in a table is a cell one, and its lines are no list.
     const table = node.table = role === ROLE.table ? node : above?.table
     if (role === ROLE.cell || role === ROLE.head) attribute(node, "role", table ? ROLES[role] : null)
+    if (role === ROLE.head) attribute(node, "aria-sort", s.flags & FLAG.on ? s.value ? "descending" : "ascending" : null)
     if (table && role === ROLE.list) {
       attribute(node, "role", "rowgroup")
       // Only the lines near the window are there.
@@ -360,9 +363,10 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     else if (group?.role === ROLE.menu && (role === ROLE.checkbox || role === ROLE.switch)) attribute(node, "role", "menuitemcheckbox")
 //#endif
     attribute(node, "aria-pressed", alone ? on : null)
-    if (role === ROLE.progress) attribute(node, "aria-valuenow", percent(s.value))
+    if (role === ROLE.progress) { attribute(node, "aria-valuenow", percent(s.value)); attribute(node, "aria-valuetext", s.content || null) }
     if (role === ROLE.slider) {
-      attribute(node, "aria-valuetext", `${percent(s.value)} %`)
+      // The handle of a row that can be moved says its place.
+      attribute(node, "aria-valuetext", s.row > 1 ? `${Math.round((1 - s.value) * (s.row - 1)) + 1}` : s.content || `${percent(s.value)} %`)
       if (el.value !== percent(s.value)) el.value = percent(s.value)
     }
     if (role === ROLE.field) {
@@ -382,6 +386,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     }
     if (node.spacer) {
       node.rows = s.row
+      node.moved = Math.abs(node.scroll - s.value) >= 1
       node.scroll = s.value
       // Browsers stop at about 16 million pixels.
       const height = `${Math.min(1.6e7, s.h + s.reach)}px`
@@ -402,7 +407,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     const part = (at, length) => length ? decoder.decode(utf8.subarray(at, at + length)) : ""
     const active = document.activeElement
     let had = node_of(active)
-    const line = [], cursor = new Map()
+    const past = order, line = order = [], cursor = new Map()
     let typed = null
     // What is gone or became something else goes first. Then the rest is in order already and nothing with the focus has
     // to move.
@@ -458,7 +463,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       // The browser may round.
       node.shown = node.scroll = node.el.scrollTop
     }
-    place(had, line[0])
+    place(had, past)
   }
 
   const focus = node => {
@@ -486,12 +491,13 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   })
 //#endif
 
-  // Keeps the focus somewhere sensible when its element is gone or a dialog opened.
-  let dialog = null
-  function place(had, first) {
-    const opened = first?.role === ROLE.dialog || first?.role === ROLE.menu ? first : null
+  // Keeps the focus somewhere sensible when its element is gone or a dialog opened. `from` had it before that, among those `below`.
+  let dialog = null, from = null, below = []
+  function place(had, past) {
+    const first = order[0], opened = first?.role === ROLE.dialog || first?.role === ROLE.menu ? first : null
     const fresh = opened && opened.id !== dialog
     const closed = !opened && dialog !== null
+    if (opened && dialog === null) { from = had; below = past }
     dialog = opened?.id ?? null
     const here = document.activeElement
     const free = here === document.body || here === canvas || here === root || !here
@@ -502,10 +508,26 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     if (!free || !(had || closed)) return
     // It was only moved.
     if (had && known.get(had.id) === had) return focus(had)
+    // What comes before it can give it another element.
+    const twin = had && order.find(n => !past.includes(n) && n.parent === had.parent && n.kind === had.kind && ["text", "aria-label", "data-testid"].every(name => n.set[name] === had.set[name]))
+    if (twin) return focus(twin)
     // A row that scrolled away leaves the focus to its list.
-    for (let up = had?.parent; up; up = up.parent) if (up.spacer && known.get(up.id) === up) return focus(up)
+    for (let up = had?.parent; up; up = up.parent) if (up.moved && known.get(up.id) === up) return focus(up)
+    // A new page begins at its heading.
+    const title = order.find(n => n.role === ROLE.heading)
+    if (closed && from && !known.has(from.id)) return focus(beside(from, below) ?? title)
     for (let i = trail.length - 1; i >= 0; i--) if (known.has(trail[i])) return focus(known.get(trail.splice(i)[0]))
-    if (had) focus([...known.values()].find(n => n.role === ROLE.heading))
+    if (had) focus((past.includes(title) || !title) && beside(had, past) || title)
+  }
+
+  // What to go on with when one of `past` is gone: the next control in the innermost box that is left, else the one before.
+  function beside(gone, past) {
+    const inside = (n, box) => !box || n.parent && (n.parent.id === box.id || inside(n.parent, box))
+    for (let box = gone.parent; ; box = box.parent) {
+      if (box && !known.has(box.id)) continue
+      const left = past.filter(n => n === gone || known.get(n.id)?.own.tabIndex >= 0 && inside(n, box)), at = left.indexOf(gone)
+      if (left.length > 1 || !box) return known.get((left[at + 1] ?? left[at - 1])?.id)
+    }
   }
 
   // The focus also moves without the user, such as after Back. Browsers would then show its ring to someone who only
@@ -553,6 +575,12 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       if (bits) dirty = true
       if (!dirty) return
       clearTimeout(timer)
+      // The browser shows the first frame before it gets all the elements. One in the background never asks for frames.
+      if (!last) {
+        const soon = () => { if (!last) update() }
+        timer = setTimeout(soon, PAUSE)
+        return requestAnimationFrame(() => setTimeout(soon))
+      }
       if (urgent || navigator.webdriver) return update()
       // After the frame, so that no picture waits for it, and in a movement only now and then.
       timer = setTimeout(update, last && moving ? Math.max(0, Math.min(PAUSE, Math.max(last, pushed + COAST) + LONGEST - at)) : 0)

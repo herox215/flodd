@@ -6,7 +6,7 @@
 
 enum { FL_DOWN = 1, FL_MOVE = 2, FL_UP = 3, FL_CANCEL = 4, FL_WHEEL = 5, FL_KEY = 6, FL_RESIZE = 7, FL_INSETS_START = 8, FL_INSETS_END = 9, FL_PAUSE = 10, FL_SYSTEM_TEXT = 11, FL_HOVER = 12, FL_AROUND = 13, FL_BACK_SWIPE = 14 };
 enum { FL_PAD_HELD = 4, FL_PAD_ROLLS = 8 }; // added to the id of FL_WHEEL
-enum { FL_GLASS = 1, FL_MOUSE = 2, FL_DARK = 4, FL_STILL = 8, FL_CONTRAST = 16 }; // the id of FL_AROUND
+enum { FL_GLASS = 1, FL_MOUSE = 2, FL_DARK = 4, FL_STILL = 8, FL_CONTRAST = 16, FL_COVERED = 32 }; // the id of FL_AROUND
 enum { FL_USED = 1, FL_COPY = 2, FL_PASTE = 4, FL_HAND = 16, FL_BEAM = 32 }; // answers of fl_event
 enum { FL_CHANGED = 1, FL_ANIMATING = 2, FL_KEYBOARD = 4, FL_EDITED = 8, FL_DARK_TOP = 16, FL_AGAIN = 64, FL_REWORDED = 128 }; // and of fl_frame
 enum { FL_FIELD = 10, FL_EDIT = 7 }; // how many numbers `at` holds
@@ -29,6 +29,8 @@ uint64_t fl_work(uint64_t app, uint8_t *out, size_t len);
 uint32_t fl_answer(uint64_t app, uint32_t id, uint32_t code, const uint8_t *head, size_t head_len, const uint8_t *body, size_t body_len);
 uint64_t fl_file(uint64_t app, uint32_t id, uint8_t *out, size_t len);
 uint32_t fl_pixels(uint64_t app, uint32_t id, const uint32_t *px, size_t count);
+// Draws an SVG into `count` pixels, `w` in a row, on any thread. 0: it is damaged.
+uint32_t fl_svg(const uint8_t *file, size_t len, uint32_t w, uint32_t *px, size_t count);
 // For screen readers and the keyboard, see packages/flodd/reader.blood.
 uint32_t fl_semantics(uint64_t app, uint32_t *words, size_t count, uint8_t *text, size_t bytes, uint32_t *info, size_t info_len);
 uint32_t fl_action(uint64_t app, uint64_t id, uint32_t kind, float value);

@@ -93,12 +93,12 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
             ui.field(s.draft, "New note", flodd.TextStyle { size: th.text_size, color: th.text }, flodd.Style { w: .Fill, h: .Least(th.height), pad: flodd.Insets.xy(16.0, 12.0), radius: th.round(th.height), bg: th.surface }) { t => Msg.Draft(t.clone()) }
             ui.on_enter(.Add)
             ui.label("Add note")
-            ui.icon_button(flodd.icons.ADD, th.accent, .Add)
+            ui.icon_button(flodd.icons.ADD, th.accent_text(), .Add)
         }
         ui.search_field(s.search, "Search", "Clear search", th) { t => Msg.Search(t.clone()) }
         ui.meaning(flodd.Meaning { role: .Status })
         ui.text(if s.problem.is_empty() { "${s.found.len()} shown of ${s.count}" } else { s.problem }, flodd.TextStyle { size: 14.0, color: th.muted })
-        ui.list(s.found.len(), th.text_size * 2.0 + 24.0, flodd.Style { w: .Fill, h: .Fill, radius: th.panel_radius, bg: th.surface }) { mut ui, i =>
+        ui.list(s.found.len(), th.text_size * 2.0 + 24.0, flodd.Style { w: .Fill, h: .Fill, ..th.panel() }) { mut ui, i =>
             let n = s.found[i]
             ui.row(flodd.Style { w: .Fill, h: .Fill, gap: 8.0, cross: .Center, main: .Between, pad: flodd.Insets.xy(16.0, 0.0) }) { mut ui =>
                 ui.text_box(n.text, flodd.TextStyle { size: th.text_size, color: th.text, lines: 1 }, flodd.Style { grow: 1.0 })

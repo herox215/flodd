@@ -9,7 +9,7 @@
 /// The names of a website's files contain a hash of their content, so a server may let browsers keep all but index.html, manifest.json
 /// and sw.js for good. It should compress .wasm and send .wasm as application/wasm.
 ///
-/// An app with a file web/manifest.json can be installed and starts without a network, see docs/guide.md.
+/// People can install it as an app, see install.blood, and with `"offline": true` in flodd.json it starts without a network.
 namespace command.tools
 
 priv const FROM: str = "platform/web"
@@ -17,7 +17,7 @@ priv const FROM: str = "platform/web"
 priv const NO_ICON: str = "<link rel=\"icon\" href=\"data:,\">"
 priv const SCRIPTS: [str; 10] = ["screen.js", "typing.js", "history.js", "jobs.js", "decoder.js", "words.js", "reader.js", "translation.js", "print.js", "host.js"]
 /// Without a word from build.sh in DEVICE, see parts.blood, a page can do everything.
-priv const EVERYTHING: str = "share file photo note reminder place exact scan now database pick clip buzz awake keys held back online sound socket view own secret prove enter record stream talk full call push bluetooth fetch keep space surfaces shade figures crowds sky mirrors lamps bloom sprays effect samples looks behind matter compute sets tables states contrast"
+priv const EVERYTHING: str = "share file photo note reminder place exact scan now database pick clip buzz awake keys held back online sound socket view own secret prove enter record stream talk full call push bluetooth fetch keep space surfaces shade figures crowds sky mirrors lamps bloom sprays effect samples turn looks behind matter compute sets tables states contrast"
 /// The script for each of them.
 priv const FOR_DEVICE: [(str, str); 30] = [
     ("fetch.js", "fetch"), ("keep.js", "keep secret"), ("share.js", "share file"), ("photo.js", "photo"), ("note.js", "note push"), ("place.js", "place exact"), ("scan.js", "scan"),
@@ -44,26 +44,28 @@ DEVICE.database = {
   fleeting: true,
 }"#
 
-/// What a page with a ready-made picture does: it shows it before anything else keeps the browser busy (a page in the background is
-/// never asked to draw). It lies over the app until that shows the same photos and shaders, at most 2 s, and then fades away. Whoever does something
-/// meets the app at once, and a tap from before reaches it when it is ready.
+/// What a page with a ready-made picture does: a tap on it reaches the app when that is ready. The picture goes with the first frame of the app, see host.js.
+/// One with photos or shaders lies over the app until that shows the same, at most 2 s, and then fades away, but whoever does something meets the app at once.
 priv const BEFORE: str = r#"const first = document.getElementById("first")
 let early = null
 const tapped = ev => { early = ev }
-if (first) {
-  addEventListener("click", tapped)
-  await new Promise(done => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, 100) })
-}"#
+if (first) addEventListener("click", tapped)"#
 priv const AFTER: str = r#"
   removeEventListener("click", tapped)
-  if (first) {
-    const gone = () => first.remove()
+  if (first?.isConnected) {
+    const gone = () => { first.remove(); app.draw() }
     for (const way of ["pointerdown", "wheel", "keydown"]) addEventListener(way, gone, { capture: true, once: true, passive: true })
     const shown = [...first.querySelectorAll("[data-for]")].filter(el => { const r = el.getBoundingClientRect(); return r.height && r.top < innerHeight })
     Promise.race([app.calm(shown.map(el => el.dataset.for)), new Promise(done => setTimeout(done, 2000))])
-      .then(() => first.animate({ opacity: 0 }, { duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200, fill: "forwards" }).finished).finally(gone)
-    if (early) { gone(); app.tap(early.clientX, early.clientY) }
+      .then(() => first.animate({ opacity: 0 }, { duration: first.dataset.soft && !matchMedia("(prefers-reduced-motion: reduce)").matches ? 200 : 0, fill: "forwards" }).finished).finally(gone)
+    if (early) gone()
   }
+  if (early) app.tap(early.clientX, early.clientY)
+"#
+
+/// The browser gets the rest of the fonts once the app is there, when it has nothing else to do. FILE is their name.
+priv const LATER: str = r#"
+  document.head.append(Object.assign(document.createElement("link"), { rel: "prefetch", as: "fetch", crossOrigin: "", href: FILE }))
 "#
 
 /// What a page with a service worker does: it registers it after the first frame, so that the start stays as fast. SERVICE is its
@@ -75,7 +77,7 @@ priv const SERVE: str = r#"
 "#
 
 @derive(std.Json)
-pub struct Page { address: str = "", language: str = "", preview: str = "", title: str = "", about: str = "", data: std.json.Value = std.json.Value.Null, text: str = "", first: str = "" }
+pub struct Page { address: str = "", language: str = "", preview: str = "", title: str = "", about: str = "", data: std.json.Value = std.json.Value.Null, pictures: Vec<Vec<str>> = [], text: str = "", first: str = "", edges: Vec<str> = [] }
 
 fn device() -> Vec<str> needs { std.sys.Env } { (std.sys.Env.var("DEVICE") ?? EVERYTHING).split(" ").filter { w => !w.is_empty() } }
 
@@ -237,25 +239,6 @@ fn sha256(bytes: [u8]) -> str {
     out.to_str() ?? ""
 }
 
-/// Makes the app installable, if it has a web/manifest.json. The icon is web/icon.png, a square of 512 pixels.
-priv fn installable(app: str, folder: str) -> Option<str> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
-    let web = "examples/$app/web"
-    if !std.sys.Fs.exists("$web/manifest.json")? { return .None }
-    let icon = std.json.object()
-    icon.push("src", text_value(put_file(folder, "$web/icon.png", "icon")?))
-    icon.push("sizes", text_value("512x512"))
-    icon.push("type", text_value("image/png"))
-    let plain = icon.finish()
-    let masked = std.json.object()
-    masked.push("purpose", text_value("maskable"))
-    // Safari leaves out icons for masks, and launchers put others on a white plate.
-    let icons: Vec<std.json.Value> = [plain.clone(), joined(plain, masked.finish())]
-    let base = std.json.object()
-    base.push("start_url", text_value("."))
-    base.push("icons", list_value(icons))
-    .Some(written(joined(base.finish(), json_of("$web/manifest.json")?)))
-}
-
 fn site(app: str, module: str, to: str, pages_file: str, release: bool = false) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { command.Refused, std.sys.IoError } {
     let folder = cut(to, 0, to.len() - 1)
     std.sys.Fs.remove_tree(folder)?
@@ -295,34 +278,33 @@ fn site(app: str, module: str, to: str, pages_file: str, release: bool = false) 
     let addresses: Vec<str> = []
     for p in pages { if p.address != NOWHERE && !addresses.contains(p.address) { addresses.push(p.address.clone()) } }
     let paths = if addresses.len() > 1 { texts(addresses) } else { "null" }
-    let about_app = installable(app, folder)?
+    let night = installable(app, folder, facts, pages, listing)?
     // The parts of the service worker sw.js. An app without any has none.
     let worker: Vec<str> = []
-    if about_app is .Some(_) { worker.push("worker_offline.js") }
+    if facts.offline ?? std.sys.Fs.exists("$own/manifest.json")? { worker.push("worker_offline.js") }
     let notes = uses.contains("note") || uses.contains("push")
     if notes { worker.push("worker_notify.js") }
     if uses.contains("push") { worker.push("worker_push.js") }
     let before: Vec<str> = []
     if !worker.is_empty() { before.push(SERVICE.clone()) }
     if ready { before.push(BEFORE.clone()) }
-    text = text.replace("/*MANIFEST*/", if about_app is .Some(_) { "<link rel=\"manifest\" href=\"manifest.json\">\n" } else { "" })
-    text = text.replace("/*SERVICE*/", if notes { "service: SERVICE," } else { "" }).replace("/*BEFORE*/", std.text.join(before, "\n"))
+    text = text.replace("/*BARS*/", night).replace("/*SERVICE*/", if notes { "service: SERVICE," } else { "" }).replace("/*BEFORE*/", std.text.join(before, "\n"))
     text = text.replace("/*AFTER*/", "${if ready { AFTER } else { "" }}${if worker.is_empty() { "" } else { SERVE }}").replace("/*PATHS*/", paths.replace("<", "\\u003c"))
     let files: Vec<str> = [put_file(folder, module, app)?]
     text = text.replace("/*WASM*/", files[0])
     if uses.contains("scan") { files.push(put_file(folder, scanner()?, "scanner")?) }
     text = text.replace("/*SCANNER*/", files.get_cloned(1) ?? "")
     let letters = command.fonts.fonts_of(app)?
-    let (first, others) = command.fonts.first_of(app, letters)?
+    let (first, rest, others) = command.fonts.first_of(app, letters)?
     let fonts = put_file(folder, first, stem_of(letters))?
     files.push(fonts.clone())
     let (more, later) = ("null", "")
     if !others.is_empty() {
-        let all = put_file(folder, letters, stem_of(letters))?
-        more = "{ file: ${quoted(all)}, letters: /[$others]/ }"
-        // The service worker keeps the file anyway. Else a browser gets it when it has nothing else to do.
-        if worker.is_empty() { later = "<link rel=\"prefetch\" href=\"$all\" as=\"fetch\" crossorigin>\n" }
-        files.push(all)
+        let file = put_file(folder, rest, stem_of(letters))?
+        more = "{ file: ${quoted(file)}, letters: /[$others]/ }"
+        // The service worker keeps the file anyway.
+        if worker.is_empty() { later = LATER.replace("FILE", quoted(file)) }
+        files.push(file)
     }
     text = text.replace("/*FONTS*/", fonts).replace("/*MORE*/", more).replace("/*LATER*/", later)
     let fetches: Vec<str> = []
@@ -337,8 +319,7 @@ fn site(app: str, module: str, to: str, pages_file: str, release: bool = false) 
             continue
         }
         let name = if p.changed { put_named(folder, p.bytes, stem_of(path), ".webp")? } else { put_file(folder, path, stem_of(path))? }
-        // The first picture may have loaded the file already. Its name has a hash, so whatever the browser has is right, also from a server that says nothing about that.
-        fetches.push("${quoted(name_of(path))}: fetch(${quoted(name)}, { priority: \"low\", cache: \"force-cache\" })")
+        fetches.push("${quoted(name_of(path))}: ${quoted(name)}")
         shown.push((name_of(path), name.clone()))
         files.push(name)
     }
@@ -347,15 +328,21 @@ fn site(app: str, module: str, to: str, pages_file: str, release: bool = false) 
     for i in 0..pages.len() {
         pages[i].text = with_files(pages[i].text, shown)
         pages[i].first = with_stills(with_files(pages[i].first, shown))
+        for all in mut pages[i].pictures {
+            let places: Vec<str> = []
+            for k in 0..shown.len() { if all.contains(shown[k].0) && !shown[k].1.starts_with("data:") { places.push("$k") } }
+            all = move places
+        }
     }
     for p in pages { put_page(folder, text, p, packed.0, listing)? }
-    if about_app is .Some(facts) { command.put("$folder/manifest.json", std.bytes.of_str(facts))? }
     if worker.is_empty() { return }
     files.append_move(data)
     let scripts: Vec<str> = []
     for part in worker { scripts.push(command.read_text("$FROM/$part")?) }
     let script = std.text.join(scripts, "\n")
-    script = script.replace("/*FILES*/", texts(files)).replace("/*PAGES*/", texts(addresses.map { a => in_address(a) }))
+    // Each language has a start of its own, and the first one is that of the folder.
+    let starts = if listing.languages.is_empty() { [""].to_vec() } else { listing.languages.map { one => listing.folder(one) } }
+    script = script.replace("/*FILES*/", texts(files)).replace("/*PAGES*/", texts(pages.filter({ p => p.address != NOWHERE }).map({ p => in_address(listing.place(p)) }))).replace("/*STARTS*/", texts(starts))
     // Browsers look for a new version by comparing this file, so it changes with the page.
     let mark = cut(sha256(std.sys.Fs.read("$folder/index.html")?), 0, 10)
     command.put("$folder/sw.js", std.bytes.of_str("// $mark\n${smaller_script(script)?}"))?
@@ -398,7 +385,7 @@ fn in_url(path: str) -> str {
 /// The ready-made picture with small fonts that have just its letters, so that it looks like the app from the start. A text says with its
 /// class which face it has, and without one it is in the first.
 priv fn in_its_font(first: str, fonts: Vec<command.fonts.Family>) -> str {
-    let faces = ""
+    let (looks, faces) = ("", "")
     let count = fonts.fold(0u64) { n, f => n + f.faces.len() }
     for face in 0..count {
         let tag = if face == 0 { "<p style" } else { "<p class=f$face " }
@@ -414,11 +401,11 @@ priv fn in_its_font(first: str, fonts: Vec<command.fonts.Family>) -> str {
         letters = letters.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
         let (family, place) = command.fonts.face_at(fonts, face)
         let weight = fonts[family].weights[place]
-        let look = "font-weight: ${weight.hundreds * 100}${if weight.slanted { "; font-style: italic" } else { "" }}"
-        faces.push("@font-face { font-family: f$face; $look; src: url(data:font/ttf;base64,${b64(command.fonts.piece(fonts[family], place, letters))}) }\n")
-        faces.push("#first ${if face == 0 { "p" } else { ".f$face" }} { font-family: f$face, system-ui, sans-serif; $look }\n")
+        looks.push("#first ${if face == 0 { "p" } else { ".f$face" }} { font-family: f$face, system-ui, sans-serif; font-weight: ${weight.hundreds * 100}${if weight.slanted { "; font-style: italic" } else { "" }} }\n")
+        faces.push("[\"f$face\", { weight: ${weight.hundreds * 100}${if weight.slanted { ", style: \"italic\"" } else { "" }} }, \"${b64(command.fonts.piece(fonts[family], place, letters))}\"],")
     }
-    replace_first(first, "</style>\n", "$faces</style>\n")
+    if !faces.is_empty() { faces = "for (const [name, look, font] of [$faces]) document.fonts.add(new FontFace(name, Uint8Array.from(atob(font), c => c.charCodeAt()), look))\n    " }
+    replace_first(replace_first(first, "</style>\n", "$looks</style>\n"), "/*FACES*/", faces)
 }
 
 /// One page of a website. All have the same app, which starts at the page's address.
@@ -432,9 +419,17 @@ priv fn put_page(folder: str, shared: str, p: Page, fonts: Vec<command.fonts.Fam
     let language = if between(text, "<html lang=\"", "\"") is .Some((from, to)) { cut(text, from, to) } else { "" }
     text = replace_first(text, "/*BASE*/", if base.is_empty() { "" } else { "<base href=\"$base\">\n" })
     text = replace_first(text, "/*ABOUT*/", if p.about.is_empty() { "" } else { "<meta name=\"description\"${if listing.site.is_empty() || gone { "" } else { " property=\"og:description\"" }} content=\"${escaped(p.about)}\">\n" })
+    text = replace_first(text, "/*MANIFEST*/", "<link rel=\"manifest\" href=\"${listing.folder(p.language)}manifest.json\">\n")
     text = replace_first(text, "/*DATA*/", "${listing.head(p)}${data_block(p, language, listing)}")
     text = replace_first(text, "/*TEXT*/", if p.text.is_empty() { "" } else { "<main id=\"text\" dir=\"auto\">\n${p.text}\n</main>\n" })
     text = replace_first(text, "/*FIRST*/", in_its_font(p.first, fonts))
+    // Their places in the list of all, see host.js.
+    let needed = p.pictures.map { all => std.text.join(all, " ") }
+    if needed.len() == 2 && needed[0] == needed[1] { needed.truncate(1) }
+    if needed.any({ all => !all.is_empty() }) {
+        let place = if p.first.is_empty() { "<canvas id=\"app\"" } else { "<div id=\"first\"" }
+        text = replace_first(text, place, "$place data-pictures=\"${std.text.join(needed, ",")}\"")
+    }
     if gone { command.put("$folder/404.html", std.bytes.of_str(text))?; return }
     let to = if place.is_empty() { folder.clone() } else { "$folder/$place" }
     std.sys.Fs.make_dir_all(to)?

@@ -39,6 +39,7 @@ priv fn Item.json(i: Item) -> str {
         "\"rect\": [${std.text.join([i.x, i.y, i.w, i.h].to_vec().map { n => json_number(n, 1) }, ", ")}]", "\"in_sight\": ${!i.has(AWAY)}", "\"can_tap\": ${i.has(TAPS)}",
         "\"focused\": ${i.has(FOCUSED)}"]
     if i.is_switch() { out.push("\"on\": ${i.has(ON)}") }
+    if i.sorts() { out.push("\"sorted\": \"${i.way()}\"") }
     if i.role == "field" { out.push("\"holds\": ${command.tools.quoted(i.content)}") }
     if i.role == "link" { out.push("\"leads_to\": ${command.tools.quoted(i.content)}") }
     if i.is_scale() { out.push("\"value\": ${json_number(i.value, 3)}") }
@@ -138,6 +139,7 @@ priv fn play_all(name: str, w: Wish, mut app: Vec<App>, mut done: Vec<str>) need
         if w.json { print("{${a.facts("[${std.text.join(done, ", ")}]")?}}"); continue }
         a.report(w.rects, w.all || w.steps.is_empty())?
         for line in command.tools.lost_pictures(".", name)? { print("! $line") }
+        for line in command.tools.svg_notes(".", name)? { print("! $line") }
     }
     if !w.save.is_empty() { print("> saved ${save(name, w.save, w.steps, w.w, w.h)?}") }
 }

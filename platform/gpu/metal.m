@@ -657,6 +657,7 @@ struct FloddGpu {
             memcpy(box, words + 5, sizeof box);
             const float size[4] = {box[0] / (float)w, box[1] / (float)h, box[0], box[1]};
             [encoder setRenderPipelineState:pipeline];
+            [encoder setScissorRect:(MTLScissorRect){0, words[0] & 0xffff, w, (words[0] >> 16) - (words[0] & 0xffff)}];
             [encoder setFragmentBytes:size length:sizeof size atIndex:0];
             // In whole rows of four, as the shader reads them.
             NSMutableData *rows = [NSMutableData dataWithBytes:none length:sizeof none];
@@ -737,11 +738,12 @@ struct FloddGpu {
     id<MTLBuffer> boxes = [self fillBoxes:b];
     id<MTLCommandBuffer> commands = [self.queue commandBuffer];
     if (!boxes || !commands) { dispatch_semaphore_signal(slots); return false; }
-#ifdef EFFECT
-    if (![self drawEffects:commands]) { dispatch_semaphore_signal(slots); return false; }
-#endif
 #ifdef SPACE
     if (![self drawSpaces:commands]) { dispatch_semaphore_signal(slots); return false; }
+#endif
+#ifdef EFFECT
+    // They can read a space.
+    if (![self drawEffects:commands]) { dispatch_semaphore_signal(slots); return false; }
 #endif
 
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];

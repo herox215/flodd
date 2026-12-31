@@ -4,8 +4,8 @@ import { firstPicture } from "./picture.mjs"
 
 const font = [1000, 930, 243, 1000, 930, 243] // of Work Sans: an em, and how far it reaches up and down
 const made = (draw, colors) => {
-  let size
-  const app = { resize(w, h) { size = [w, h] }, shade() {}, commands: () => draw(...size), key: name => `${name.length}`, still: (from, to, box, across, down) => new Float32Array(across * down * 4).map((_, i) => from ? colors(i >> 2, across, down)[i & 3] : 0) }
+  let size, under = 0
+  const app = { resize(w, h) { size = [w, h] }, system(look = 0) { under = look }, commands: () => draw(...size, under), key: name => `${name.length}`, still: (from, to, box, across, down) => new Float32Array(across * down * 4).map((_, i) => from ? colors(i >> 2, across, down)[i & 3] : 0) }
   return firstPicture((_, w, h) => { size = [w, h]; return app }, font, "", false, ["a&b.jpg"])
 }
 const page = (w, h) => `F 0 0 ${w} ${h} 255 255 255 255 0 0 0 0 0 0`
@@ -51,3 +51,9 @@ for (const [w, h] of [[390, 700], [820, 1106], [900, 800], [1024, 700], [1280, 5
 assert.equal(at(1000, 1300), 0)
 assert.ok(windows.length === 5 && tower.match(/top:calc\(-37px \+ 100cqh\)/g).length === 1 && tower.includes("top:963px"))
 console.log("ok   where one rule ends, a lower window has a picture of its own")
+
+// Bits as in app.mjs: 4 for a dark system, 8 for one without movement, 16 for one with more contrast.
+const other = look => made((w, h, under) => [page(w, h), ...rest, ...under === look ? ["T 16 80 20 0 0 0 255 2 0 Else"] : []])
+for (const [look, query] of [[4, "prefers-color-scheme: dark"], [8, "prefers-reduced-motion: reduce"], [16, "prefers-contrast: more"]]) assert.match(other(look), new RegExp(`matchMedia\\("\\(${query}`))
+assert.ok(!chart.includes("matchMedia") && !made((w, h, under) => [page(w, h), ...rest, `F 0 0 9 9 ${under} 2 3 255 0 0 0 0 0 0`]).includes("matchMedia"))
+console.log("ok   it stays away from a system in which the app shows something else, and not for other colours")

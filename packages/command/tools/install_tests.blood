@@ -1,0 +1,66 @@
+namespace command.tools
+
+priv fn at(seen: image.Image, x: u64, y: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for k in 0..4u64 { out.push_hex(seen.pixels[(y * seen.w.to_u64() + x) * 4 + k].to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
+}
+
+priv fn seen(png: Vec<u8>) -> image.Image { image.decode(png, CAPS) ?? clear() }
+
+priv fn sketch(svg: str) -> image.Image { drawn(std.bytes.of_str(svg), SIDE) ?? clear() }
+
+test "an SVG becomes pixels" {
+    let four = "<?xml version='1.0'?>\n<!-- a > b -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><title>Four</title><g fill=\"#0f0\"><path d=\"M0 0H4V4H0z\"/><rect x='4' width='4' height=\"4\" fill='#0000FF'/></g><circle cx=\"2\" cy=\"6\" r=\"2\"/><polygon points=\"4,4 8,4 8,8 4,8\" fill=\"white\" stroke=\"none\"/></svg>"
+    let p = sketch(four)
+    assert at(p, 100, 100) == "00ff00ff" && at(p, 400, 100) == "0000ffff" && at(p, 128, 384) == "000000ff" && at(p, 400, 400) == "ffffffff"
+    // Beside the circle there is nothing.
+    assert at(p, 4, 260) == "00000000"
+    // A hole, and a later shape over an earlier one.
+    let hole = sketch("<svg viewBox=\"0 0 8 8\"><path fill=\"#cc282f\" d=\"M0 0H8V8H0ZM2 2V6H6V2Z\"/><rect x=\"7\" width=\"1\" height=\"1\"/></svg>")
+    assert at(hole, 20, 20) == "cc282fff" && at(hole, 256, 256) == "00000000" && at(hole, 500, 10) == "000000ff"
+}
+
+test "a picture that does not begin at 0 or is no square lies in the middle" {
+    let p = sketch("<svg viewBox=\"-4 10 8 4\"><rect x=\"-4\" y=\"10\" width=\"8\" height=\"4\" rx=\"2\" fill=\"#123456\"/></svg>")
+    assert at(p, 256, 256) == "123456ff" && at(p, 256, 100) == "00000000" && at(p, 256, 400) == "00000000" && at(p, 4, 256) == "123456ff"
+    // Its corners are round.
+    assert at(p, 4, 132) == "00000000"
+}
+
+test "an SVG with something that Flodd does not draw makes no icon" {
+    let ground = flodd.Color.hex(0x101010)
+    for more in ["<text>A</text><path d=\"M0 0H4V4z\"/>", "<filter id=\"a\"/><path d=\"M0 0H4V4z\"/>", ""] { assert plate(std.bytes.of_str("<svg viewBox=\"0 0 8 8\">$more</svg>"), ground) is .None }
+    for broken in ["", "<svg", "<!--", "</g></g><g>"] { assert plate(std.bytes.of_str(broken), ground) is .None }
+    // Lines, turned parts and gradients are in.
+    let lines = seen(plate(b"<svg viewBox=\"0 0 8 8\"><g transform=\"scale(2)\"><path d=\"M1 2H3\" stroke=\"#cc282f\"/></g></svg>", ground) ?? [])
+    assert at(lines, 256, 256) == "cc282fff" && at(lines, 256, 150) == "101010ff"
+}
+
+test "an icon keeps clear of what launchers cut away, and one that is a plate fills it" {
+    let ground = flodd.Color.hex(0x101010)
+    let dot = seen(plate(b"<svg viewBox=\"0 0 8 8\"><circle cx=\"4\" cy=\"4\" r=\"3\" fill=\"#cc282f\"/></svg>", ground) ?? [])
+    assert dot.w == 512 && dot.h == 512 && at(dot, 0, 0) == "101010ff" && at(dot, 256, 256) == "cc282fff"
+    // 6 of 8 units in 60 % of the picture.
+    assert at(dot, 256 - 110, 256) == "cc282fff" && at(dot, 256 - 120, 256) == "101010ff"
+    let tile = seen(plate(b"<svg viewBox=\"0 0 8 8\"><rect width=\"8\" height=\"8\" rx=\"2\" fill=\"#0b6e4f\"/><rect x=\"3\" y=\"3\" width=\"2\" height=\"2\" fill=\"#fff\"/></svg>", ground) ?? [])
+    assert at(tile, 0, 0) == "0b6e4fff" && at(tile, 256, 256) == "ffffffff" && at(tile, 511, 511) == "0b6e4fff"
+}
+
+test "a small icon lies on the colour of the app, in its own shape" {
+    let small = seen(on_plate(image.Image { w: 4, h: 2, pixels: Vec.filled(32, 255) }, flodd.Color.hex(0x101010)))
+    assert small.w == 512 && at(small, 256, 256) == "ffffffff" && at(small, 256, 150) == "101010ff" && at(small, 60, 256) == "101010ff" && at(small, 120, 256) == "ffffffff"
+}
+
+test "each language is installed with its own start, as one app" {
+    let icon = Icon { file: "app.0123456789.png" }
+    let l = Listing { site: "https://example.com/shop/", languages: ["en", "de"] }
+    let english = manifest("Shop", l.folder("en"), l, "#fbf6f5", icon)
+    assert text_in(english, "name") == "Shop" && text_in(english, "start_url") == "." && text_in(english, "display") == "standalone" && text_in(english, "theme_color") == "#fbf6f5"
+    assert field(english, "id") is .None && field(english, "scope") is .None && written(english).contains("\"src\": \"app.0123456789.png\"")
+    let german = manifest("Shop", l.folder("de"), l, "#fbf6f5", icon)
+    assert text_in(german, "id") == "/shop/" && text_in(german, "scope") == ".." && written(german).contains("\"src\": \"../app.0123456789.png\"")
+    assert written(german).count("maskable") == 1 && !written(manifest("Shop", "", l, "#fbf6f5", Icon { file: "a.svg", full: false })).contains("maskable")
+    // Without an address nobody knows where the first one is.
+    assert field(manifest("Shop", "de/", Listing { languages: ["en", "de"] }, "#fbf6f5", icon), "id") is .None
+}

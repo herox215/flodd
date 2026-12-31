@@ -41,6 +41,8 @@ pub const MOUSE: u32 = 2
 pub const DARK: u32 = 4
 pub const STILL: u32 = 8
 pub const CONTRAST: u32 = 16
+/// Something lies over the whole app, such as the ready-made first picture of a website, so pictures that come need not fade in.
+pub const COVERED: u32 = 32
 /// The Back gesture of the system: how far it has come in `a`, from 0 to 1. `id` is 0 while it moves, 1 when it goes back and 2
 /// when it does not. Without `USED` in the answer no screen follows it, and the host sends `KEY` for Back as always.
 pub const BACK_SWIPE: u32 = 14
@@ -119,6 +121,7 @@ pub fn Host.event<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, kind
         return (if host.app.ui.repaint || host.app.ui.stale { USED } else { 0 }) | (match look { .Arrow => 0, .Hand => HAND, .Text => BEAM })
     }
     if kind == AROUND {
+        host.app.ui.tree.covered = id & COVERED != 0
         let accent: Option<flodd.Color> = if a < 0.0 { .None } else { .Some(flodd.Color.hex(a.to_u32())) }
         host.app.look_around(flodd.Around { accent, glass: id & GLASS != 0, mouse: id & MOUSE != 0, dark: id & DARK != 0, still: id & STILL != 0, contrast: id & CONTRAST != 0, text_scale: if b > 0.0 { b } else { 1.0 }, language: c.to_u32() })
         return USED
@@ -244,9 +247,11 @@ priv fn Host.edited<S, Msg>(mut host: Host<S, Msg>) -> bool {
 }
 
 /// Stores an encoded picture under a name, see [[flodd.App.add_picture]]. The bytes are copied.
-/// Answers false when they are not a picture.
+/// Answers false when they are not a picture. Without bytes it only answers whether a screen shows this picture, for a host that loads
+/// the files itself and wants those alone.
 pub fn Host.picture<S, Msg>(mut host: Host<S, Msg>, name: str, bytes: [u8], parts: flodd.Parts = flodd.Parts { }) -> bool {
-    let known = parts.pictures && (try host.app.add_picture(name, bytes.to_vec())).is_ok()
+    if parts.pictures && bytes.is_empty() { return host.app.ui.tree.shows(flodd.key_of(name), parts) }
+    let known = parts.pictures && (try host.app.add_picture(name, bytes.to_vec(), parts.svg)).is_ok()
     // An effect or a solid may read it, too, on a screen on which nothing else moves.
     if known && (parts.samples || parts.surfaces) { host.app.repaint_picture(flodd.key_of(name), parts) }
     known
@@ -300,15 +305,17 @@ pub fn Host.rows<S, Msg>(mut host: Host<S, Msg>, top: u32, mut px: [u32], parts:
 /// Writes the last frame for a GPU, see [[flodd.gpu.Batch.build]]. `info` receives the number of
 /// boxes and the first and last changed atlas row. Answers 0 when the host can draw, 1 when
 /// `boxes` is too small for `info[0]` boxes and 2 when the atlas is too small. Before the call `info[0]` is what the host can do, the sum of
-/// `flodd.LEAVES` and `flodd.GRAINS` or 0.
+/// `flodd.LEAVES`, `flodd.GRAINS`, `flodd.LATE` and `flodd.EARLY` or 0.
 pub fn Host.boxes<S, Msg>(mut host: Host<S, Msg>, mut boxes: [u32], mut atlas: [u8], side: u32, fresh: bool, mut info: [u32], parts: flodd.Parts = flodd.Parts { }) -> u32 {
     let view = flodd.Box2 { x0: 0, y0: 0, x1: host.canvas.w.to_i32(), y1: host.canvas.h.to_i32() }
-    if parts.space { host.app.list.chip = true }
+    if parts.space || parts.effects { host.app.list.chip = true }
     if parts.grains && info.len() > 0 { host.app.ui.learn(info[0]) }
     if parts.turn && !host.app.list.leaves.is_empty() {
-        if !(parts.behind && info.len() > 0 && info[0] & flodd.LEAVES != 0) || !host.app.list.leaves_for_chip(host.canvas.scale) { host.draw_leaves(parts) }
+        if info.is_empty() || info[0] & flodd.LEAVES == 0 || !host.app.list.leaves_for_chip(host.canvas.scale, parts) { host.draw_leaves(parts) }
+        if parts.effects && info.len() > 0 && info[0] & flodd.LATE != 0 { host.batch.leaves_again(host.app.list) }
     }
     let b = host.batch.build(host.app.list, host.app.fonts, view, host.canvas.scale, mut boxes, mut atlas, side, fresh, parts)
+    if parts.effects && b.need is .Nothing && info.len() > 0 && info[0] & flodd.EARLY != 0 { host.batch.prepare_effect(host.app.ui.tree, parts) }
     if info.len() >= 3 { info[0] = b.count.to_u32(); info[1] = b.from; info[2] = b.to }
     match b.need { .Nothing => 0, .MoreBoxes => 1, .LargerAtlas => 2 }
 }
@@ -324,5 +331,5 @@ pub fn Host.steps<S, Msg>(mut host: Host<S, Msg>, mut out: [u32], parts: flodd.P
 pub fn Host.load<S, Msg>(mut host: Host<S, Msg>, texture: u32, mut out: [u32], parts: flodd.Parts = flodd.Parts { }) -> bool {
     if !(parts.pictures || parts.turn || parts.space || parts.lottie || parts.effects) { return false }
     if parts.space && !flodd.load_space(host.batch, host.app.ui.tree, texture.to_u64(), mut out, parts) { return false }
-    host.batch.load(texture.to_u64(), mut out)
+    host.batch.load(texture.to_u64(), mut out, parts)
 }

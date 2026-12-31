@@ -500,14 +500,35 @@ priv fn Shader.all(mut s: Shader) -> Got fails { command.Refused } {
 
 priv fn Shader.either(mut s: Shader) -> Got fails { command.Refused } {
     let a = s.both()?
-    while s.sees("||") || s.sees("^^") { let not = s.next() == "^^"; let b = s.both()?; a = if not { let same = s.two(flodd.effect.SAME, move a, move b)?; s.not(move same)? } else { s.two(flodd.effect.MAX, move a, move b)? } }
+    while s.sees("||") || s.sees("^^") {
+        let (not, from) = (s.next() == "^^", s.steps.len())
+        let b = s.both()?
+        a = if not { let same = s.two(flodd.effect.SAME, move a, move b)?; s.not(move same)? } else { s.with(flodd.effect.MAX, move a, move b, from)? }
+    }
     a
 }
 
 priv fn Shader.both(mut s: Shader) -> Got fails { command.Refused } {
     let a = s.compared()?
-    while s.take("&&") { let b = s.compared()?; a = s.two(flodd.effect.MUL, move a, move b)? }
+    while s.take("&&") { let from = s.steps.len(); let b = s.compared()?; a = s.with(flodd.effect.MUL, move a, move b, from)? }
     a
+}
+
+/// `a && b` with `MUL`, and `a || b` with `MAX`. The steps of `b` begin at `from`. When there are ways through them, as in a function with a loop or an early
+/// `return`, they are taken only where `a` leaves it open, as in GLSL: a loop that asks such a function until it has an answer would ask to its end.
+priv fn Shader.with(mut s: Shader, op: u32, move a: Got, move b: Got, from: u64) -> Got fails { command.Refused } {
+    if a.ty.cols * a.ty.wide * b.ty.cols * b.ty.wide != 1 || !s.steps[from..].any({ one => one.op >= flodd.effect.LOOP && one.op <= flodd.effect.END }) { return s.two(op, move a, move b)? }
+    s.let_go(a.own)
+    s.let_go(b.own)
+    let to = s.room(1)
+    let either = op == flodd.effect.MAX
+    let known = Step { op: flodd.effect.SET, wide: 1, to, reads: [s.fixed_ref(if either { 1.0 } else { 0.0 })] }
+    s.steps.insert(from, Step { op: flodd.effect.IF, reads: [a.at[0]] }) ?? ()
+    if either { s.steps.insert(from + 1, known.clone()) ?? (); s.steps.insert(from + 2, Step { op: flodd.effect.ELSE }) ?? () }
+    s.steps.push(Step { op: flodd.effect.SET, wide: 1, to, reads: [b.at[0]] })
+    if !either { s.steps.push(Step { op: flodd.effect.ELSE }); s.steps.push(move known) }
+    s.steps.push(Step { op: flodd.effect.END })
+    Got { ty: Type { }, at: [Ref { at: to }], own: [to] }
 }
 
 priv fn Shader.not(mut s: Shader, move a: Got) -> Got fails { command.Refused } { let one = s.number(1.0); s.two(flodd.effect.SUB, move one, move a)? }
@@ -1387,6 +1408,7 @@ fn write(o: command.Options) needs { std.sys.Fs, std.sys.Stdio } fails { command
     let to = command.write_code(stem, file, "effect", "/// Made by `flodd effect $name`. $list", "Effect { id: ${flodd.fingerprint(data)}, code: \"$data\" }")?
     let given = s.inputs.map { n => if n == "uTime" || n == "time" || n == "iTime" { "ui.seconds(true)" } else { "0.5" } }
     let hints = ""
+    if s.pictures.len() == 1 { hints = " Or show a space with it: `ui.space_effect(${stem.upper()}, [${std.text.join(given, ", ")}], flodd.Camera { }, flodd.Style { w: .Fill, h: .Px(200.0) }) { mut g => g.ball() }`." }
     for one in s.hints { hints = "$hints\n$one" }
     std.sys.Stdio.write_out("$to: ${data.len() / 1000 + 1} KB. $list Show it with `ui.$call(${stem.upper()}, [${std.text.join(given, ", ")}], ${files}flodd.Style { w: .Fill, h: .Px(200.0) }) { _ => }`.$hints\n")?
 }

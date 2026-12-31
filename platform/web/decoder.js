@@ -7,9 +7,13 @@ const IDLE = 5000 // ms until the worker is given back
 async function decode(file, w, h) {
   try {
     // Photos come out upright. Of the other formats the core ignores the EXIF block, so the browser must too.
-    const photo = file[0] === 0xff
+    const photo = file[0] > 254
     // Their colours come as they are in the file, and the first canvas multiplies them with their alpha. Else a browser rounds a WebP and a PNG each in its own way.
-    let from = await createImageBitmap(new Blob([file]), photo ? {} : { imageOrientation: "none", premultiplyAlpha: "none" }), pen
+    let from, pen
+//#ifdef SVG
+    if (file.close) from = file; else
+//#endif
+    from = await createImageBitmap(new Blob([file]), photo ? {} : { imageOrientation: "none", premultiplyAlpha: "none" })
     if (!photo && (from.width !== w || from.height !== h)) {
       const whole = new OffscreenCanvas(from.width, from.height)
       whole.getContext("2d", { willReadFrequently: true }).drawImage(from, 0, 0)
@@ -34,6 +38,40 @@ async function decode(file, w, h) {
   }
 }
 
+//#ifdef SVG
+const SVG_REST = 8, LONGEST_REST = 250 // times as long as an SVG took to draw, and in ms
+const rests = new Map() // until when an SVG rests, by the length of its file
+
+// Waits while an SVG of this length rests, and answers whether it had to. A large one keeps the browser busy, and a window that somebody pulls at gives
+// it a new size with each frame.
+export async function rested(length) {
+  const ms = rests.get(length) - performance.now()
+  if (ms > 0) await new Promise(done => setTimeout(done, ms))
+  return ms > 0
+}
+
+// An SVG as a picture with just the pixels asked for. The browser draws it here, as a worker has no documents, and `decode` does the rest.
+async function drawing(file, w, h) {
+  const start = performance.now()
+  const root = new DOMParser().parseFromString(new TextDecoder().decode(file), "image/svg+xml").documentElement
+  const seen = new Image(w, h), to = new OffscreenCanvas(w, h)
+  // Without a box of its own it would keep its size and be cut off.
+  if (!root.hasAttribute("viewBox")) root.setAttribute("viewBox", `0 0 ${root.width.baseVal.value || 300} ${root.height.baseVal.value || 150}`)
+  root.setAttribute("width", w)
+  root.setAttribute("height", h)
+  seen.src = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(root)], { type: "image/svg+xml" }))
+  try {
+    await seen.decode()
+    to.getContext("2d").drawImage(seen, 0, 0, w, h)
+    return to.transferToImageBitmap()
+  } finally {
+    URL.revokeObjectURL(seen.src)
+    const end = performance.now()
+    rests.set(file.length, end + Math.min((end - start) * SVG_REST, LONGEST_REST))
+  }
+}
+//#endif
+
 // A name of its own, because a minifier may give the function another.
 const WORKER = `const decode = ${decode}
 onmessage = async ({ data: { id, file, w, h } }) => {
@@ -55,6 +93,12 @@ export function decoder() {
 
   function give(id) {
     const { file, w, h } = waiting.get(id)
+//#ifdef SVG
+    if (file[0] === 60) {
+      const then = seen => { if (waiting.has(id)) { waiting.get(id).file = seen; give(id) } }
+      return drawing(file, w, h).then(then, () => then([])) // which is no picture either
+    }
+//#endif
     if (blocked) decode(file, w, h).then(pixels => finish(id, pixels))
     else worker.postMessage({ id, file, w, h })
   }

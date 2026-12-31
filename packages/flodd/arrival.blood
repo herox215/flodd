@@ -25,7 +25,7 @@ fn App.fade_in<S, Msg>(mut app: App<S, Msg>, now: f64, parts: Parts) {
         let k = app.ui.tree.known.all[i]
         if k.since == AWAY || k.shown >= 1.0 && k.since >= 0.0 { continue }
         if k.since == DUE { k.since = now }
-        k.shown = if app.ui.around.still { 1.0 } else { ((now - k.since + 16.0) / ARRIVES).to_f32() }
+        k.shown = if app.ui.is_still() || app.ui.tree.covered { 1.0 } else { ((now - k.since + 16.0) / ARRIVES).to_f32() }
         app.ui.tree.known.all[i] = k
         app.repaint_picture(app.ui.tree.known.keys[i], parts)
         app.ui.tree.fades = true

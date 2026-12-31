@@ -580,15 +580,20 @@ priv fn dye_for(ink: Cel, t: f32, m: Affine, alpha: f32) -> Option<Dye> {
         inks.push(weaken(0xff000000 | byte_at(along_stops(c, count, 4, 1, at), 0) | byte_at(along_stops(c, count, 4, 2, at), 8) | byte_at(along_stops(c, count, 4, 3, at), 16), byte_at(own, 0)))
     }
     let (s, e) = (ink.spot(3, t), ink.spot(4, t))
+    .Some(run_between(move inks, s, e, m, run == 2))
+}
+
+/// Colours from `s` to `e`, or from the middle `s` to a circle through `e`, both in the units that `m` leads to pixels from.
+fn run_between(move inks: Vec<u32>, s: Pt, e: Pt, m: Affine, round: bool) -> Dye {
     let (dx, dy) = (e.x - s.x, e.y - s.y)
     let far = std.f32.max(dx * dx + dy * dy, 1.0e-9)
     let b = Plane { m }.back().m
-    if run == 2 {
+    if round {
         let k = 1.0 / far.sqrt()
-        return .Some(.Run { inks, across: (b.a * k, b.c * k, (b.x - s.x) * k), down: (b.b * k, b.d * k, (b.y - s.y) * k), round: true })
+        return .Run { inks, across: (b.a * k, b.c * k, (b.x - s.x) * k), down: (b.b * k, b.d * k, (b.y - s.y) * k), round: true }
     }
     let (kx, ky) = (dx / far, dy / far)
-    .Some(.Run { inks, across: (b.a * kx + b.b * ky, b.c * kx + b.d * ky, (b.x - s.x) * kx + (b.y - s.y) * ky), down: (0.0, 0.0, 0.0), round: false })
+    .Run { inks, across: (b.a * kx + b.b * ky, b.c * kx + b.d * ky, (b.x - s.x) * kx + (b.y - s.y) * ky), down: (0.0, 0.0, 0.0), round: false }
 }
 
 /// The number `part` of stops with `wide` numbers each, the first of which is the place.
@@ -601,7 +606,7 @@ priv fn along_stops(c: [f32], count: u64, wide: u64, part: u64, at: f32) -> f32 
 }
 
 /// Adds the area that a pen half `r` wide covers on its way along an outline. The pen has the size and the slant of `m`.
-priv fn Ink.along(mut k: Ink, pen: Quill, o: Outline, m: Affine) {
+fn Ink.along(mut k: Ink, pen: Quill, o: Outline, m: Affine) {
     let r = pen.r
     let back = Plane { m }.back().m
     let pts: Vec<Pt> = []
@@ -659,8 +664,8 @@ priv fn Ink.stroke(mut k: Ink, pen: Quill, pts: Vec<Pt>, closed: bool, m: Affine
         let (from, to) = (a, b)
         if ends == 3 && !closed {
             // Along the line by half its width.
-            if i == 0 { from = Pt { x: a.x + v.y, y: a.y - v.x } }
-            if i + 1 == count { to = Pt { x: b.x - v.y, y: b.y + v.x } }
+            if i == 0 { from = Pt { x: a.x - v.y, y: a.y + v.x } }
+            if i + 1 == count { to = Pt { x: b.x + v.y, y: b.y - v.x } }
         }
         let quad = [Pt { x: from.x + v.x, y: from.y + v.y }, Pt { x: to.x + v.x, y: to.y + v.y }, Pt { x: to.x - v.x, y: to.y - v.y }, Pt { x: from.x - v.x, y: from.y - v.y }]
         k.shape(quad, m)

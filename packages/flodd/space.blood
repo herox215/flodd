@@ -260,14 +260,35 @@ priv struct Pile {
 @inline
 pub fn Ui.space<Msg>(mut ui: Ui<Msg>, camera: Camera, style: Style, body: (mut Space<Msg>) -> ()) {
     let place = open(mut ui, .Stack, style)
-    let g = Space<Msg> { meshes: needs_space(mut ui.tree, place.node), swarms: last_swarms(mut ui.tree, place.node) }
-    g.pile.shapes = spare_shapes(mut ui.tree, place.node)
-    g.pile.inside = camera.frame()
-    g.pile.near = ui.tree.nodes[place.node.to_u64()].size.h * 0.5 * camera.focus() * dots_per_unit()
-    if ui.in_frame { g.now = ui.now }
+    let g = ui.start_space(place.node, camera)
     body(mut g)
     ui.end_space(place.node, camera, move g)
     close(mut ui, place)
+}
+
+/// [[Ui.space]] through a shader: what the solids show goes into a picture, and the box shows what the shader makes of that, such as a drawing with outlines
+/// or a print. The file has one `sampler2D`, and `texture(uScene, FlutterFragCoord() / uSize)` is the scene over the whole box, without colour
+/// where no solid is. All else is as in [[Ui.effect]] and [[Ui.space]], but it is always drawn in full, see `Camera.coarse_if_slow`.
+///
+/// `ui.space_effect(INK, [ui.seconds(true)], flodd.Camera { }, flodd.Style { w: .Fill, h: .Px(300.0) }) { mut g => g.ball(color: th.accent) }`
+@inline
+pub fn Ui.space_effect<Msg>(mut ui: Ui<Msg>, e: Effect, inputs: [f32], camera: Camera, style: Style, body: (mut Space<Msg>) -> ()) {
+    let place = open(mut ui, .Stack, style)
+    needs_effects(mut ui.tree, place.node, e, inputs, ui.animating)
+    needs_samples(mut ui.tree, place.node, [OWN_SPACE])
+    let g = ui.start_space(place.node, camera)
+    body(mut g)
+    ui.end_space(place.node, camera, move g)
+    close(mut ui, place)
+}
+
+priv fn Ui.start_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera) -> Space<Msg> {
+    let g = Space<Msg> { meshes: needs_space(mut ui.tree, n), swarms: last_swarms(mut ui.tree, n) }
+    g.pile.shapes = spare_shapes(mut ui.tree, n)
+    g.pile.inside = c.frame()
+    g.pile.near = ui.tree.nodes[n.to_u64()].size.h * 0.5 * c.focus() * dots_per_unit()
+    if ui.in_frame { g.now = ui.now }
+    g
 }
 
 /// A block with sides of 1 before `Solid.size`.
@@ -399,7 +420,7 @@ pub fn quick_cos(x: f32) -> f32 { quick_sin(x + 1.5707964) }
 /// call it in a box of its own, not in that of the whole page. It stays at 0 for someone who wants
 /// no movement, and outside of any container, as with [[Ui.animate]].
 pub fn Ui.seconds<Msg>(mut ui: Ui<Msg>, runs: bool) -> f32 {
-    if ui.parent == NIL || ui.around.still { return 0.0 }
+    if ui.parent == NIL || ui.is_still() { return 0.0 }
     let i = ui.parent.to_u64()
     // Out of sight it need not keep the page moving. Its time goes on.
     if runs { if ui.tree.far_away(ui.parent, ui.window) { ui.naps.push(ui.parent) } else { ui.animating = true } }
@@ -537,7 +558,9 @@ priv fn Tree.set_scene(mut t: Tree, k: u64, n: u32, move shapes: Vec<Shape>, mov
 /// Puts the space into the list. Its copy there gets what is new.
 fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList, parts: Parts) {
     let k = t.scene(t.nodes[i].id)
-    if k == t.spaces.len() || t.spaces[k].shapes.is_empty() && t.spaces[k].swarms.is_empty() && t.spaces[k].fx.len() <= FX { return }
+    if k == t.spaces.len() { return }
+    let bare = t.spaces[k].shapes.is_empty() && t.spaces[k].swarms.is_empty() && t.spaces[k].fx.len() <= FX
+    if bare && !(parts.effects && parts.samples && t.effects.any({ e => e.reads_scene(t.nodes[i].id) })) { return }
     let at: u64 = 0
     while at < out.spaces.len() && out.spaces[at].id != t.spaces[k].id { at += 1 }
     if at == out.spaces.len() {

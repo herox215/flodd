@@ -12,3 +12,10 @@ test "a function that answers four numbers at once goes into its callers, whatev
     }
     assert !shrink_wasm("define void @one(ptr sret(i64) %out) #7 {\n  ret void\n}\n", "", []).contains("alwaysinline")
 }
+
+priv fn long(name: str) -> str { "define void @\"blood$$$name\"() #7 {\n${std.text.repeat("  call void @\"blood$$std.one\"()\n", LONG)}}\n" }
+
+test "a long function of the app or of the standard library stays one of its own" {
+    for name in ["meals.on", "std.json.decode"] { assert apart(long(name)) == long(name).replace(" #7", " noinline #7") }
+    for text in [long("flodd_flodd.measure"), long("meals.on").replace(" #7", " alwaysinline #7"), "define void @\"blood$$meals.on\"() #7 {\n  ret void\n}\n"] { assert apart(text) == text }
+}

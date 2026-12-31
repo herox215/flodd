@@ -65,3 +65,12 @@ test "what all pixels leave out with a continue takes no time" {
     let _ = flodd.effect.pixels(flodd.effect.unpack(code.pack()), [], 1, 1, flodd.Size { w: 10.0, h: 10.0 }, mut work)
     assert work < 600
 }
+
+test "what stands behind && and || is worked out only where it is needed" {
+    let slow = "uniform float a; int asked = 0; bool slow(float x) { asked++; for (int i = 0; i < 90; i++) { if (x < 0.0) return true; x -= sin(1.5); } return false; }"
+    assert colour(slow, "bool p = a > 0.0 && slow(a), q = a < 0.0 && slow(a), r = a > 0.0 || slow(a), s = a < 0.0 || !slow(a); c = vec4(p, q, r, float(asked) / 5.0 + (s ? 0.2 : 0.0));", [2.0])? == [255, 0, 255, 102]
+    let (_s, code) = read_shader("a.frag", "$slow\nout vec4 c;\nvoid main() { float n = 0.0; for (int i = 0; i < 90; i++) { if (n < 1.0 && slow(8.0)) n += 1.0; } c = vec4(n); }")?
+    let work: u64 = 0
+    let _ = flodd.effect.pixels(flodd.effect.unpack(code.pack()), [0.0], 1, 1, flodd.Size { w: 10.0, h: 10.0 }, mut work)
+    assert work < 3000
+}

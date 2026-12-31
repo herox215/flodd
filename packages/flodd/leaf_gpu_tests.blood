@@ -1,7 +1,7 @@
 namespace flodd
 
 /// What a host is told about textures after a frame: each operation, and for a leaf whether its texture is new.
-priv fn told_of(mut host: flodd.embed.Host<u32, u32>, s: u32, view: (u32, mut Ui<u32>) -> (), can: u32) -> str {
+priv fn told_of(mut host: flodd.embed.Host<u32, u32>, s: u32, view: (u32, mut Ui<u32>) -> (), can: u32, parts: Parts = Parts { }) -> str {
     let none: Vec<u32> = []
     let damage: Vec<i32> = []
     host.app.send(s, dress_on)
@@ -9,13 +9,13 @@ priv fn told_of(mut host: flodd.embed.Host<u32, u32>, s: u32, view: (u32, mut Ui
     let boxes: Vec<u32> = Vec.filled(4000, 0)
     let atlas: Vec<u8> = Vec.filled(256 * 256, 0)
     let info: [u32; 3] = [can, 0, 0]
-    assert host.boxes(mut boxes, mut atlas, 256, false, mut info) == 0
+    assert host.boxes(mut boxes, mut atlas, 256, false, mut info, parts) == 0
     let steps: Vec<u32> = Vec.filled(400, 0)
     let out = ""
-    for i in 0..host.steps(mut steps).to_u64() / 4 {
+    for i in 0..host.steps(mut steps, parts).to_u64() / 4 {
         let (op, place, size) = (steps[i * 4], steps[i * 4 + 1], steps[i * 4 + 3])
         out.push(match op {
-            0 => "drop ", 1 => { let px: Vec<u32> = Vec.filled((steps[i * 4 + 2] * size).to_u64(), 0); assert host.load(place, mut px); "load " }
+            0 => "drop ", 1 => { let px: Vec<u32> = Vec.filled((steps[i * 4 + 2] * size).to_u64(), 0); assert host.load(place, mut px, parts); "load " }
             5 => "behind ", 6 => if place == 0xffffffff { "window " } else if size >> 31 == 1 { "new " } else { "again " }, 7 => "cut ", _ => ""
         })
     }
@@ -29,7 +29,7 @@ priv fn host_of() -> flodd.embed.Host<u32, u32> needs { std.sys.Fs } fails { std
 test "a graphics chip draws a cut layer when it changed, and keeps it while it is out of sight" {
     provide { std.sys.Host } {
         let host = host_of()?
-        assert told_of(mut host, 0, wanders, LEAVES) == "new cut window "
+        assert told_of(mut host, 0, wanders, LEAVES) == "drop new cut window "
         assert told_of(mut host, 0, wanders, LEAVES) == ""
         assert told_of(mut host, 40, wanders, LEAVES) == "again cut window "
         assert told_of(mut host, 41, wanders, LEAVES) == ""
@@ -37,6 +37,15 @@ test "a graphics chip draws a cut layer when it changed, and keeps it while it i
         // Pixels of the core for a host that can't, of the same layer.
         let other = host_of()?
         assert told_of(mut other, 0, wanders, 0) == "load "
+    }
+}
+
+test "a host that could not draw an effect yet draws the layers once more" {
+    provide { std.sys.Host } {
+        let host = host_of()?
+        assert told_of(mut host, 0, wanders, LEAVES) == "drop new cut window "
+        assert told_of(mut host, 0, wanders, LEAVES | LATE) == "again cut window "
+        assert told_of(mut host, 0, wanders, LEAVES) == ""
     }
 }
 
@@ -50,11 +59,46 @@ priv fn mixed_inside(s: u32, mut ui: Ui<u32>) {
 test "layers mix on the graphics chip where something hides what is behind them, and in the core elsewhere" {
     provide { std.sys.Host } {
         let host = host_of()?
-        assert told_of(mut host, 0, mixed_inside, LEAVES) == "new new behind cut window "
+        assert told_of(mut host, 0, mixed_inside, LEAVES) == "drop drop new new behind cut window "
         let other = host_of()?
         assert told_of(mut other, 1, mixed_inside, LEAVES) == "load "
         // 82.4 pixels wide: the last one is not filled, and that is no reason to draw it in the core.
         let uneven = flodd.embed.Host.open<u32, u32>(0, 100.0, 100.0, 1.03, std.sys.Fs.read("assets/WorkSans.fonts")?)?
-        assert told_of(mut uneven, 0, mixed_inside, LEAVES) == "new new behind cut window "
+        assert told_of(mut uneven, 0, mixed_inside, LEAVES) == "drop drop new new behind cut window "
+    }
+}
+
+/// A card that leans to one side and then to the other, and is of another colour from 100 on.
+priv fn leans(s: u32, mut ui: Ui<u32>) {
+    ui.turn(Pose { turn_x: (s % 100).to_f32() - 50.0, eye: 90.0 }, Style { w: .Px(60.0), h: .Px(60.0) }) { mut ui =>
+        ui.box(Style { w: .Fill, h: .Fill, bg: if s < 100 { Color { r: 255 } } else { Color { b: 255 } } })
+    }
+}
+
+test "a card is drawn on the graphics chip as well where nothing mixes, and once for all angles" {
+    provide { std.sys.Host } {
+        let parts = Parts { behind: false, groups: false, drawing: false }
+        // Its corner comes closer and goes, which is no reason to draw it finer.
+        let host = flodd.embed.Host.open<u32, u32>(0, 100.0, 100.0, 3.0, std.sys.Fs.read("assets/WorkSans.fonts")?)?
+        assert told_of(mut host, 20, leans, LEAVES, parts) == "drop new window "
+        for s in [40u32, 60, 90, 20] { assert told_of(mut host, s, leans, LEAVES, parts) == "" }
+        assert told_of(mut host, 120, leans, LEAVES, parts) == "again window "
+        let other = host_of()?
+        assert told_of(mut other, 20, leans, 0, parts) == "load "
+    }
+}
+
+/// A card in a part of the page that is scrolled out of sight and back, leaning another way each time.
+priv fn passes(s: u32, mut ui: Ui<u32>) {
+    ui.stack(Style { w: .Fill, h: .Fill, pad: Insets { t: if s % 100 == 1 { 300.0 } else { 0.0 } } }) { mut ui =>
+        ui.stack(Style { w: .Px(60.0), h: .Px(60.0) }) { mut ui => leans(s / 100, mut ui) }
+    }
+}
+
+test "a card that comes back into sight with what is around it is not drawn anew" {
+    provide { std.sys.Host } {
+        let host = host_of()?
+        assert told_of(mut host, 2000, passes, LEAVES) == "drop new window "
+        for s in [2001u32, 4000, 6001, 6000] { assert told_of(mut host, s, passes, LEAVES) == "" }
     }
 }

@@ -36,9 +36,9 @@ test "a picture that the app adds is ordered, decoded and drawn" {
         let px: [u32; 64] = [0; 64]
         let damage: [i32; 4] = [0; 4]
         h.app.send("x", take)
-        assert h.app.state == "4.0"
+        assert h.app.state == "4.0" && !h.picture("p", [])
         let _ = h.frame(0.0, mut px, mut damage, show, take)
-        assert px[0] == 0xffffffff
+        assert px[0] == 0xffffffff && h.picture("p", []) && !h.picture("q", [])
         // Too little room leaves the order where it is.
         let none: [u8; 0] = []
         assert h.order(mut none) == 36
@@ -54,7 +54,7 @@ test "a picture that the app adds is ordered, decoded and drawn" {
         assert damage == [0, 0, 4, 4] && px[0] == 0xfffefefe && px[4] == 0xffffffff
         // Pixels of a picture that was replaced meanwhile are never drawn.
         h.app.send("xx", take)
-        let _ = h.frame(3.0, mut px, mut damage, show, take)
+        let _ = h.frame(4.0, mut px, mut damage, show, take)
         assert px[0] == 0xffffffff && decode_order(mut h)[1] == 2
         h.app.send("xxx", take)
         assert h.picture_file(2, mut file) == 0 && !h.picture_pixels(2, [])
@@ -65,5 +65,60 @@ test "a picture that the app adds is ordered, decoded and drawn" {
         h.app.send("", take)
         let _ = h.frame(6.0, mut px, mut damage, show, take)
         assert px[0] == 0xffffffff && !h.decode_waiting()
+    }
+}
+
+priv const RED_SVG: str = "<svg viewBox=\"0 0 2 1\"><rect width=\"2\" height=\"1\" fill=\"red\"/></svg>"
+
+priv fn take_svg(mut s: str, move _m: str, mut w: flodd.Work<str>) { s = match move try w.add_svg("p", std.bytes.of_str(RED_SVG)) { .Ok(_) => "good", .Err(_) => "bad" } }
+
+test "an SVG is ordered with just the pixels that it is shown with" {
+    provide { std.sys.Host } {
+        let h = Host.open<str, str>("", 8.0, 8.0, 1.5, std.sys.Fs.read("assets/WorkSans.fonts")?)?
+        let px: [u32; 144] = [0; 144]
+        let damage: [i32; 4] = [0; 4]
+        h.app.send("", take_svg)
+        let _ = h.frame(0.0, mut px, mut damage, show, take_svg)
+        // It covers a box of 6 by 6 pixels.
+        let o = decode_order(mut h)
+        assert o[0] == DECODE && o[6] == 12 && o[7] == 6
+        let got: [u32; 72] = [0; 72]
+        assert flodd.svg_into(std.bytes.of_str(RED_SVG), 12, mut got) && got[0] == 0xff0000ff && got[71] == 0xff0000ff
+        assert h.picture_pixels(1, got) && h.frame(1.0, mut px, mut damage, show, take_svg) & CHANGED != 0
+        assert px[0] == 0xff0000ff && px[12 * 5 + 5] == 0xff0000ff && px[6] == 0xffffffff
+        assert !flodd.svg_into(b"<p/>", 12, mut got) && !flodd.svg_into(std.bytes.of_str(RED_SVG), 0, mut got)
+    }
+}
+
+priv fn show_wide(s: str, mut ui: flodd.Ui<str>) {
+    ui.column(flodd.Style { w: .Fill, h: .Fill, bg: flodd.Color { r: 255, g: 255, b: 255 } }) { mut ui =>
+        ui.image("p", flodd.ImageStyle { fit: .Stretch }, flodd.Style { w: .Px(s.len().to_f32()), h: .Px(4.0) })
+    }
+}
+
+priv fn take_wide(mut s: str, move m: str, mut w: flodd.Work<str>) { if s.is_empty() { let _ = try w.add_svg("p", std.bytes.of_str(RED_SVG)) }; s = m }
+
+test "a size that an SVG no longer has is not drawn, and not taken for a damaged file" {
+    provide { std.sys.Host } {
+        let h = Host.open<str, str>("", 8.0, 8.0, 1.0, std.sys.Fs.read("assets/WorkSans.fonts")?)?
+        let px: [u32; 64] = [0; 64]
+        let damage: [i32; 4] = [0; 4]
+        let none: [u8; 0] = []
+        for m in ["aa", "aaa"] {
+            h.app.send(m.clone(), take_wide)
+            let _ = h.frame(m.len().to_f64(), mut px, mut damage, show_wide, take_wide)
+            assert decode_order(mut h)[6] == m.len().to_u32()
+        }
+        let red: [u32; 12] = [0xff0000ff; 12]
+        assert h.picture_file(1, mut none) == 0 && h.picture_file(2, mut none) == RED_SVG.len()
+        assert !h.picture_pixels(1, []) && h.picture_pixels(2, red)
+        // Back at the first size it is asked for again.
+        h.app.send("aa", take_wide)
+        let _ = h.frame(3.0, mut px, mut damage, show_wide, take_wide)
+        assert px[1] == 0xff0000ff && px[2] == 0xffffffff && decode_order(mut h)[6] == 2
+        // This time the host could not draw it, so it is not asked again.
+        assert !h.picture_pixels(3, [])
+        let _ = h.frame(5.0, mut px, mut damage, show_wide, take_wide)
+        assert decode_order(mut h)[0] == 0
     }
 }

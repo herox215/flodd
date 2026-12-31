@@ -40,7 +40,7 @@ pub enum Role {
     /// Lines of cells, each a `Row` with a `Cell` or `Head` for each column, see [[Ui.table]].
     Table
     Cell
-    /// The head of a column.
+    /// The head of a column. `on` says that the rows are sorted by it, `value` 1 that they go down.
     Head
     /// A part of the page that a screen reader can jump to: what leads to other parts, and what this one is about.
     Navigation
@@ -53,7 +53,7 @@ pub enum Role {
 }
 
 /// What the next widget is for a screen reader. `on` belongs to checkboxes, switches and choices,
-/// `value` from 0 to 1 to sliders and progress bars. `notes` is for [[Ui.opens]], [[Ui.needed]] and [[Ui.wrong]].
+/// `value` from 0 to 1 to sliders and progress bars, and both to the head of a table, see [[Role.Head]]. `notes` is for [[Ui.opens]], [[Ui.needed]] and [[Ui.wrong]].
 @derive(Copy, Eq, Show)
 pub struct Meaning { role: Role = .Auto, on: bool = false, notes: u8 = 0, value: f32 = 0.0 }
 
@@ -76,6 +76,9 @@ pub fn Ui.test_id<Msg>(mut ui: Ui<Msg>, id: str) {
     ui.next_test_id = id.clone()
     ui.told = true
 }
+
+/// What a screen reader says of the value of the next slider or progress bar, such as `5 €`, in place of a percentage.
+pub fn Ui.amount<Msg>(mut ui: Ui<Msg>, words: str) { ui.url(words) }
 
 /// Makes the next tappable a link to a web address. A tap still sends its message, which should open the
 /// address. `#notes/2` is the app's own address `notes/2`, see [[Work.address]]. A browser adds what it does with links: a new tab, the middle mouse button, copying the address.
@@ -221,13 +224,13 @@ pub struct Sense {
     reach: f32 = 0.0
     label_at: u64 = 0
     label_len: u64 = 0
-    /// The content of a field, or the address of a link.
+    /// The content of a field, the address of a link, what [[Ui.amount]] said, or the word for a tab.
     text_at: u64 = 0
     text_len: u64 = 0
     /// What `Ui.test_id` said.
     id_at: u64 = 0
     id_len: u64 = 0
-    /// Number of a row from 0, or the number of rows of a list.
+    /// Number of a row from 0, or the number of rows of a list, or of the places of a handle in [[Ui.reorder]].
     row: u64 = 0
 }
 
@@ -436,7 +439,12 @@ priv fn name<Msg>(ui: Ui<Msg>, n: u32, closed: bool, mut item: Sense, mut out: S
         item.text_len = ui.tree.nodes[i].text.len()
         out.text.push(ui.tree.nodes[i].text)
     }
-    if item.role is .Link {
+    if parts.roles && item.role is .Tabs {
+        item.text_at = out.text.len()
+        item.text_len = ui.labels.tab.len()
+        out.text.push(ui.labels.tab)
+    }
+    if item.role is .Link | .Slider | .Progress {
         item.text_at = out.text.len()
         item.text_len = ui.tree.nodes[i].hint.len()
         out.text.push(ui.tree.nodes[i].hint)
@@ -476,6 +484,24 @@ pub enum Act {
     Show
     /// Puts the caret at the end of a field.
     Focus
+}
+
+/// Moves a slider to `to`. In an app that rounds to steps a short way goes on to the next step, so that keys and screen readers get off the old one.
+pub fn App.slide<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, id: u64, to: f32, view: (S, mut Ui<Msg>) -> (), on: (mut S, move Msg, mut Work<Msg>) -> (), parts: Parts = Parts { }) -> bool {
+    let old = app.level(id)
+    let at = to
+    while app.event(.Act { id, act: .Set(at) }, view, on, parts) {
+        app.settle(view, on, parts)
+        if app.level(id) != old || to == old || (to - old).abs() > 0.051 || at <= 0.0 || at >= 1.0 { return true }
+        at += if to < old { -0.05 } else { 0.05 }
+    }
+    false
+}
+
+/// The value that a slider tells, or a number far away.
+priv fn App.level<S, Msg>(app: App<S, Msg>, id: u64) -> f32 {
+    let n = app.ui.tree.find(id)
+    if n == NIL || !(app.ui.tree.nodes[n.to_u64()].meaning.role is .Slider) { 9.0 } else { app.ui.tree.nodes[n.to_u64()].meaning.value }
 }
 
 /// Answers false when the element is gone, covered, or cannot do this.

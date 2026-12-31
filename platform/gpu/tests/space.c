@@ -8,8 +8,15 @@
 #ifndef PAUSE
 #define PAUSE -50
 #endif
+#ifndef ROW
+#define ROW 102 // so far above the lower edge is the button that SAMPLES names in the same way
+#endif
 
+#if defined(SPACE) && defined(SAMPLES)
+enum { FEW = 500 }; // a shader makes whole lines of the edges of solids
+#else
 enum { FEW = 1000 }; // one pixel in so many
+#endif
 
 #ifndef COARSE
 #define COARSE false // whether the app has Camera.coarse_if_slow
@@ -61,8 +68,8 @@ static bool still(File fonts, float scale, float high, bool catch, bool fine, fl
     }
     for (int i = 0; i < 200; i++, r.now += 16) {
         if (i == 30) { event(&r, DOWN, 0, W / 2 + PAUSE, high - 45, 0); event(&r, UP, 0, W / 2 + PAUSE, high - 45, 0); }
-#ifdef SAMPLES // the button that shows an effect over a photo
-        if (i == 60) { event(&r, DOWN, 0, W / 2 + SAMPLES, high - 102, 0); event(&r, UP, 0, W / 2 + SAMPLES, high - 102, 0); }
+#ifdef SAMPLES // the button that shows an effect over a photo or a space
+        if (i == 60) { event(&r, DOWN, 0, W / 2 + SAMPLES, high - ROW, 0); event(&r, UP, 0, W / 2 + SAMPLES, high - ROW, 0); }
 #endif
 #if defined(SURFACES) || defined(SAMPLES)
         need(pictures(r.app, NULL) == pictures(r.twin, r.gl), "the same pictures for both");
@@ -115,10 +122,10 @@ int main(int argc, char **argv) {
 #if defined(SPACE) && !defined(BEHIND) // glass copies the window, which works with samples only in one of the system's
     ok &= still(fonts, 2.77f, H, false, true, 1, argc > 4 ? argv[4] : NULL);
 #endif
-#ifdef SPACE
+#if defined(SPACE) && !defined(SAMPLES)
     ok &= still(fonts, 2.77f, H, false, false, 0.5f, NULL); // as on a slow chip, and in full once it rests
 #endif
-#if defined(SPACE) && !defined(SHADE)
+#if defined(SPACE) && !defined(SHADE) && !defined(SAMPLES)
     ok &= still(fonts, 1, W - 10, true, false, 1, argc > 3 ? argv[3] : NULL);
 #endif
     puts(ok ? "ok" : "FAILED");

@@ -1,5 +1,6 @@
 // Compares a space of the Metal renderer with that of the software renderer, as space.c does for OpenGL. For an effect say `effects`,
-// -DEFFECT, -DSAMPLES=92 and -DPAUSE=0 in place of `space` and -DSPACE, and -framework ImageIO -framework CoreGraphics. On a Mac:
+// -DEFFECT, -DSAMPLES=92 and -DPAUSE=40 in place of `space` and -DSPACE, and -framework ImageIO -framework CoreGraphics. For a space that an effect
+// shows, these with -DSPACE, -DSAMPLES=-50 and -DROW=45. On a Mac:
 //   out=out/gpu; mkdir -p $out; blood build space --release --emit staticlib -o $out/libspace.a; sh platform/gpu/shaders.sh $out
 //   clang -fobjc-arc -O2 -Wall -Wextra -Werror -DSPACE -DRELOAD -I$out -Iplatform/gpu platform/gpu/tests/metal.m platform/gpu/metal.m \
 //     platform/gpu/batch.c $out/libspace.a -framework Foundation -framework Metal -framework QuartzCore -o $out/metal
@@ -24,11 +25,19 @@ uint32_t fl_frame(uint64_t, double now, uint32_t *px, size_t, int32_t *damage, s
 #ifndef PAUSE
 #define PAUSE -50
 #endif
+#ifndef ROW
+#define ROW 102
+#endif
 
-enum { DOWN = 1, UP = 3, WHEEL = 5, W = 390, H = 720, FEW = 1000 };
+enum { DOWN = 1, UP = 3, WHEEL = 5, W = 390, H = 720 };
+#if defined(SPACE) && defined(SAMPLES)
+enum { FEW = 500 }; // see space.c
+#else
+enum { FEW = 1000 };
+#endif
 #ifdef LOOKS
 enum { NEAR = 3 }; // see look.c
-#elif defined SURFACES || defined MIRRORS
+#elif defined SURFACES || defined MIRRORS || defined SPACE && defined SAMPLES
 enum { NEAR = 4 }; // see run.sh
 #else
 enum { NEAR = 1 };
@@ -94,10 +103,10 @@ static bool still(NSData *fonts, float scale, const char *picture) {
             fl_event(k ? twin : app, DOWN, 0, W / 2 + PAUSE, H - 45, 0, now);
             fl_event(k ? twin : app, UP, 0, W / 2 + PAUSE, H - 45, 0, now);
         }
-#ifdef SAMPLES // the button that shows an effect over a photo
+#ifdef SAMPLES // the button that shows an effect over a photo or a space
         if (i == 60) for (int k = 0; k < 2; k++) {
-            fl_event(k ? twin : app, DOWN, 0, W / 2 + SAMPLES, H - 102, 0, now);
-            fl_event(k ? twin : app, UP, 0, W / 2 + SAMPLES, H - 102, 0, now);
+            fl_event(k ? twin : app, DOWN, 0, W / 2 + SAMPLES, H - ROW, 0, now);
+            fl_event(k ? twin : app, UP, 0, W / 2 + SAMPLES, H - ROW, 0, now);
         }
 #endif
 #ifdef LOOKS

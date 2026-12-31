@@ -257,7 +257,9 @@ priv fn reach_of(n: Node, r: Rect, over: Overlay, parts: Parts) -> Insets {
 }
 
 /// Draws again where all below the node `i` was, which can be outside of its box, as if nothing of it showed any more.
+/// What is in a turned part stays as it is in there, so that this comes back without being drawn anew.
 fn stain_inside(mut t: Tree, i: u64) {
+    if !t.warps.is_empty() && t.warp(t.nodes[i].id) != t.warps.len() { return }
     let child = t.nodes[i].first
     while child != NIL {
         let c = child.to_u64()

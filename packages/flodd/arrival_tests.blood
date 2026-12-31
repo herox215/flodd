@@ -60,3 +60,16 @@ test "a picture that comes late fades in, and one that is there from the start d
         assert darkness(mut late, [2016.0]) == ([255], false)
     }
 }
+
+test "a picture that comes while something lies over the app is there at once" {
+    provide { std.sys.Host } {
+        let h = Host.open<str, str>("", 8.0, 8.0, 1.0, std.sys.Fs.read("assets/WorkSans.fonts")?)?
+        let _ = h.event(AROUND, COVERED, -1.0, 1.0, 0.0, 0.0, page_with, silent)
+        let _ = darkness(mut h, [1.0])
+        assert h.picture("p", black())
+        let _ = darkness(mut h, [2.0])
+        answered(mut h)
+        assert darkness(mut h, [3.0]).0 == [255]
+        assert darkness(mut h, [20.0]) == ([255], false)
+    }
+}

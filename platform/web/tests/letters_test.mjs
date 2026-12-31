@@ -1,6 +1,7 @@
 // Opens a website whose fonts come in two parts, and looks at what is on the screen when a letter needs the second one.
 //   platform/web/build.sh notes && NODE_PATH=$(npm root -g) node platform/web/tests/letters_test.mjs
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { readFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { extname } from "node:path"
@@ -9,8 +10,10 @@ const { chromium } = createRequire(import.meta.url)("playwright")
 
 const KINDS = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" }
 const page_text = await readFile("out/notes/index.html", "utf8")
-const all = page_text.match(/file: ?"([^"]+\.fonts)"/)?.[1]
-assert(all, "the fonts of notes come in one part")
+const rest = page_text.match(/file: ?"([^"]+\.fonts)"/)?.[1]
+assert(rest, "the fonts of notes come in one part")
+const all = await readFile(execFileSync("sh", ["tools/flodd", "letters", "notes"], { encoding: "utf8" }).trim())
+assert((await readFile(`out/notes/${rest}`)).length < all.length * 0.6, "the second part has letters of the first one again")
 // `late` is how long the second part takes, or null when it never comes.
 let asked = [], late = 0
 const server = createServer(async (req, res) => {
@@ -18,7 +21,7 @@ const server = createServer(async (req, res) => {
   // What a browser gets in advance would hide what this looks for.
   if (req.headers["sec-purpose"]?.startsWith("prefetch")) return res.writeHead(503).end()
   asked.push(path.slice(1))
-  if (path.slice(1) === all) {
+  if (path.slice(1) === rest) {
     if (late === null) return res.writeHead(503).end()
     await new Promise(done => setTimeout(done, late))
   }
@@ -38,11 +41,14 @@ async function typed(text, { delay, whole = false, chip = false, words = 1500 })
   const context = await browser.newContext({ viewport: { width: 420, height: 700 }, serviceWorkers: "block" })
   const page = await context.newPage()
   // As if the site had come with all letters at once.
-  if (whole) await page.route("**/*.fonts", async route => route.fulfill({ body: await readFile(`out/notes/${all}`) }))
+  if (whole) {
+    await page.route("**/*.fonts", route => route.fulfill({ body: all }))
+    await page.route("**/", route => route.fulfill({ contentType: "text/html", body: page_text.replace(/letters: ?\/\[[^\]]*\]\//, "letters: /(?!)/") }))
+  }
   await page.goto(`http://127.0.0.1:${server.address().port}/${chip ? "" : "#cpu"}`)
   await page.waitForFunction(() => window.flodd)
   await wait(400)
-  const early = asked.includes(all)
+  const early = asked.includes(rest)
   await page.mouse.click(150, 94)
   await page.keyboard.insertText("abc ")
   await wait(300)
@@ -52,7 +58,7 @@ async function typed(text, { delay, whole = false, chip = false, words = 1500 })
   await page.keyboard.insertText(text)
   for (const end = Date.now() + words; Date.now() < end;) { const now = await shot(); if (now !== seen.at(-1)) seen.push(now) }
   await context.close()
-  return { before, seen, early, asked: asked.includes(all) }
+  return { before, seen, early, asked: asked.includes(rest) }
 }
 
 const text = "Zoë łódź"

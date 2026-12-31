@@ -86,6 +86,44 @@ test "an app follows the look, the language and the text size of the system" {
     assert !plain.is_dark() && plain.language() == "" && plain.region() == "" && plain.text_scale() == 1.0
 }
 
+priv fn hold(mut s: bool, move m: bool, mut _w: Work<bool>) { s = m }
+
+priv fn widths(l: DisplayList) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for c in l.cmds { if c is .Fill { rect, .. } { out.push(rect.w) } }
+    out
+}
+
+/// A box in a memo that shows only while things move, and one that grows.
+priv fn restless(s: bool, mut ui: Ui<bool>) {
+    ui.hold_still(if s { .Some(true) } else { .None })
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.memo(1, Style { w: .Fill }) { mut ui =>
+            if !ui.is_still() { ui.box(Style { w: .Px(20.0), h: .Px(20.0), bg: Color.hex(0x112233) }) }
+        }
+        ui.box(Style { w: .Px(ui.animate("grown", if s { 90.0 } else { 10.0 }, 200.0)), h: .Px(20.0), bg: Color.hex(0x112233) })
+    }
+}
+
+test "a switch of the app itself lets nothing move, also in a memo, and without it the system decides" {
+    provide { std.sys.Host } {
+        let app: App<bool, bool> = App.new<bool, bool>(false, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, restless, hold)
+        assert widths(app.list) == [20.0, 10.0] && !app.ui.is_still()
+        app.send(true, hold)
+        let f = app.frame(16.0, restless, hold)
+        assert app.ui.is_still() && !f.animating && widths(app.list) == [90.0]
+        app.send(false, hold)
+        let f = app.frame(32.0, restless, hold)
+        assert !app.ui.is_still() && f.animating && widths(app.list) == [20.0, 90.0]
+        // The switch also wins over a system that asks for no movement.
+        app.look_around(Around { still: true })
+        assert app.ui.is_still()
+        app.ui.hold_still(.Some(false))
+        assert !app.ui.is_still()
+    }
+}
+
 test "an accent keeps its text readable, and a theme for a mouse is smaller" {
     let th = Theme.light()
     assert th.with_accent(.None) == th

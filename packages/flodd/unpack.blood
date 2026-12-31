@@ -55,24 +55,27 @@ priv fn sign_of(v: i32) -> u64 { if v < 0 { 0 } else if v == 0 { 1 } else { 2 } 
 priv fn size_of(v: i32) -> u64 { if v == 0 { 0 } else { std.num.min(5, 33 - v.abs().to_u32().leading_zeros().to_u64()) } }
 
 /// Reads all faces.
-pub fn Fonts.unpack(data: [u8]) -> Fonts fails { BadFont } {
+pub fn Fonts.unpack(data: [u8]) -> Fonts fails { BadFont } { (Fonts { faces: [] }).with_rest(data)? }
+
+/// The fonts with more letters, out of a file that has only what these fonts do not.
+fn Fonts.with_rest(known: Fonts, data: [u8]) -> Fonts fails { BadFont } {
     let line: u64 = 0
     while line < data.len() && data[line] != 10 { line += 1 }
-    // The checksum begins with the version of the format, so it refuses other files and damaged ones.
-    let sum: u64 = 2
+    // The checksum begins with the version of the format and with what the fonts have, so it refuses other files and damaged ones.
+    let sum: u64 = 2 + (if known.faces.is_empty() { 0 } else { known.faces[0].letters.outlines })
     for i in line + 5..std.num.max(data.len(), line + 5) { sum = (sum * 31 + data[i].to_u64()) & 0xffffffff }
     let u = Unpacker { from: data.to_vec(), at: line + 1, likely: Vec.filled(PLACES, 32768 << 5) }
     for _ in 0..4u64 { u.more() }
     if u.code.to_u64() != sum { fail BadFont { why: "this is no file of `flodd tool font`, or a damaged one" } }
     for _ in 0..4u64 { u.more() }
     let faces: Vec<Font> = []
-    for _ in 0..u.count(0) { u.family(mut faces) }
+    for _ in 0..u.count(0) { u.family(mut faces, known) }
     Fonts { faces }
 }
 
 /// The faces of a family that have the same letters.
 @inline(never)
-priv fn Unpacker.family(mut u: Unpacker, mut faces: Vec<Font>) {
+priv fn Unpacker.family(mut u: Unpacker, mut faces: Vec<Font>, known: Fonts) {
     let family = u.count(0) << 10
     family = (family | u.count(0)) * FAMILY
     let count = u.count(0).to_u64()
@@ -82,17 +85,31 @@ priv fn Unpacker.family(mut u: Unpacker, mut faces: Vec<Font>) {
     let columns: u64 = 0
     let kerning: Vec<i32> = []
     let nothing = Font { }
+    // The known glyph of each outline, or 0. They are in the same order. Then for each class one that has it.
+    let same: Vec<u32> = Vec.filled(letters.outlines, 0)
+    let lefts: Vec<u32> = []
+    let rights: Vec<u32> = []
     for i in 0..many {
+        let old = one_of(known.faces, faces.len(), nothing)
+        if i == 0 {
+            let next: u32 = 1
+            for at in 0..same.len() { if next.to_u64() < old.letters.outlines && u.bit(1) { same[at] = next; next += 1 } }
+        }
         let f = Font { fit: family + u.count(0), units: u.count(0).to_f32() }
         f.ascent = u.count(0).to_f32() / f.units
         f.descent = u.count(0).to_f32() / f.units
-        u.glyphs(count, letters.outlines, mut f, if i > 0 { faces[faces.len() - 1] } else { nothing }, i > 0)
+        u.glyphs(count, mut f, one_of(faces, faces.len() - one(i > 0), nothing), i > 0, old, same)
         if i == 0 {
             letters.left = u.classes(count, letters.outlines, f)
             letters.right = u.classes(count, letters.outlines, f)
             columns = most(letters.right) + 1
+            lefts = Vec.filled(most(letters.left) + 1, 0)
+            rights = Vec.filled(columns, 0)
+            for at in 0..same.len() {
+                if same[at] > 0 { lefts[letters.left[at].to_u64()] = same[at]; rights[letters.right[at].to_u64()] = same[at] }
+            }
         }
-        kerning = u.distances(most(letters.left) + 1, columns, kerning, i > 0)
+        kerning = u.distances(lefts, rights, kerning, i > 0, old)
         f.columns = columns
         // From font units to em.
         for v in kerning { f.kerning.push(v.to_f32() / f.units) }
@@ -101,6 +118,9 @@ priv fn Unpacker.family(mut u: Unpacker, mut faces: Vec<Font>) {
         faces.push(move f)
     }
 }
+
+/// The face at this place, or `none` behind the end.
+priv fn one_of(faces: [Font], at: u64, none: Font) -> view Font { if at < faces.len() { faces[at] } else { none } }
 
 priv fn most(of: [u32]) -> u64 {
     let most: u32 = 0
@@ -128,15 +148,18 @@ priv fn Unpacker.characters(mut u: Unpacker, mut l: Letters) {
 /// The advance of a finished face in font units again.
 priv fn Font.wide(f: Font, glyph: u64) -> f32 { std.f32.round(f.advances[glyph] * f.units) }
 
-/// A `bold` face is written as the way from the one before it, `thin`.
-priv fn Unpacker.glyphs(mut u: Unpacker, count: u64, outlines: u64, mut f: Font, thin: Font, bold: bool) {
+/// A `bold` face is written as the way from the one before it, `thin`. What `old` has is not written.
+priv fn Unpacker.glyphs(mut u: Unpacker, count: u64, mut f: Font, thin: Font, bold: bool, old: Font, same: [u32]) {
     let before: f32 = 0.0
     let face = one(bold)
+    let outlines = same.len()
     for at in 0..outlines {
         f.starts.push(f.knots.len())
-        before += u.number(13 + face, 0, 0).to_f32()
-        f.advances.push(if bold { before + thin.wide(at) } else { before })
-        if bold && u.bit(3) { u.bolder(mut f, thin, thin.starts[at], thin.starts[at + 1]) } else { u.outline(mut f.knots) }
+        let k = same[at].to_u64()
+        let less = if bold { thin.wide(at) } else { 0.0 }
+        before = if k > 0 { old.wide(k) - less } else { before + u.number(13 + face, 0, 0).to_f32() }
+        f.advances.push(before + less)
+        if k > 0 { for i in old.starts[k]..old.starts[k + 1] { f.knots.push(old.knots[i]) } } else if bold && u.bit(3) { u.bolder(mut f, thin, thin.starts[at], thin.starts[at + 1]) } else { u.outline(mut f.knots) }
     }
     f.starts.push(f.knots.len())
     for at in outlines..count {
@@ -232,11 +255,16 @@ priv fn Unpacker.classes(mut u: Unpacker, count: u64, outlines: u64, f: Font) ->
     out
 }
 
-/// Mostly the distance of a class beside this one, or in a `bold` face the one of the face before it, `thin`.
-priv fn Unpacker.distances(mut u: Unpacker, rows: u64, columns: u64, thin: [i32], bold: bool) -> Vec<i32> {
+/// Mostly the distance of a class beside this one, or in a `bold` face the one of the face before it, `thin`. For two known classes `old` has it.
+priv fn Unpacker.distances(mut u: Unpacker, lefts: [u32], rights: [u32], thin: [i32], bold: bool, old: Font) -> Vec<i32> {
+    let columns = rights.len()
+    let rows = lefts.len()
     let out: Vec<i32> = Vec.filled(rows * columns, 0)
     for at in columns..rows * columns {
         if at % columns == 0 { continue }
+        let known_left = lefts[at / columns]
+        let known_right = rights[at % columns]
+        if known_left > 0 && known_right > 0 { out[at] = std.f32.round(old.between(known_left, known_right) * old.units).to_i32(); continue }
         let up = out[at - columns]
         let left = out[at - 1]
         let corner = out[at - columns - 1]

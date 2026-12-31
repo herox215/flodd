@@ -14,7 +14,9 @@ const HELD = 8, HAND = 16, BEAM = 32
 const EDITED = 8, BACKS = 8
 const GLIDE = 45 // ms in which about two thirds of the way are done
 const LINE = 40, NOTCH = 120
-const PAD_HELD = 4, PAD_ROLLS = 8, LULL = 100, MOUSE = 2, DARK = 4, STILL = 8, CONTRAST = 16 // see packages/flodd/embed.blood
+const WIDE = 700 // from here on a page loads the pictures of its wide form
+const SAVED = 200 // ms that the first frame waits for what is saved
+const PAD_HELD = 4, PAD_ROLLS = 8, LULL = 100, MOUSE = 2, DARK = 4, STILL = 8, CONTRAST = 16, COVERED = 32 // see packages/flodd/embed.blood
 
 // A file is given as its bytes or as what `fetch` answers.
 async function bytesOf(file) {
@@ -38,10 +40,17 @@ async function moduleOf(file) {
 // `shaders` holds the texts of platform/gpu/box.vert and box.frag. Without them the CPU draws.
 // `paths` lists the addresses that have a page of their own, see history.js.
 // `service` is a promise of the registered service worker, for note.js. A single file has none.
-// `more` is for `fonts` with only the letters that the app's own texts need: `file` has all of them, and `letters` matches those that are only there.
-// `pictures` maps names for `ui.image` to encoded files. Those that are fetched may come after the first frame.
+// `more` is for `fonts` with only the letters that the app's own texts need: `file` has the others, and `letters` matches them.
+// `pictures` maps names for `ui.image` to their bytes or to the address of a file. A file is loaded at once when `data-pictures` has its
+// place in this list: the build knows what the first window has, on a phone and after a comma in a wide window. It stands at the ready-made first picture,
+// and goes with it when the app shows something else, or at the canvas of a page without one. All others that a screen shows, also
+// further down, come right after the ready-made first picture has gone, so that they do not hold up what is seen.
 export async function start({ wasm, fonts, more, pictures = {}, canvas, input, shaders, paths, service, onFrame }) {
   const core = {}, screenOf = earlyGpu(canvas, shaders, core, () => ask())
+  // The first picture may have loaded a file already. Its name has a hash, so whatever the browser has is right, also from a server that says nothing about that.
+  const load = file => fetch(file, { priority: "low", cache: "force-cache" }), names = Object.keys(pictures)
+  const first = document.getElementById("first"), [narrow = "", wide = narrow] = ((first ?? canvas).dataset.pictures ?? "").split(","), needed = (innerWidth < WIDE ? narrow : wide).split(" ").filter(Boolean)
+  const early = Object.fromEntries(needed.map(i => [names[i], load(pictures[names[i]])]))
   const [e, given] = await Promise.all([moduleOf(wasm), bytesOf(fonts)])
   e.__wasm_call_ctors?.()
 
@@ -63,17 +72,34 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
   let [w, h] = room(), dense = scale()
   const app = lend(given, (at, n) => e.fl_open(w, h, scale(), at, n))
   if (!app) throw new Error("the fonts could not be read")
+  // The first frame takes about as long as all before it, so the page can answer in between.
+  await new Promise(done => setTimeout(done))
   const words = systemWords()
   const useSystem = () => e.fl_event(app, KIND.system, 0, scale(), 0, 0, 0)
   useSystem()
-  const addPicture = (name, bytes) => {
-    const known = lend(new TextEncoder().encode(name), (n, nn) => lend(bytes, (b, bn) => e.fl_picture(app, n, nn, b, bn)))
-    if (!known) console.warn(`${name} is not a picture`)
+  const picture = (name, bytes) => lend(new TextEncoder().encode(name), (n, nn) => lend(bytes, (b, bn) => e.fl_picture(app, n, nn, b, bn)))
+  const addPicture = (name, bytes) => { if (!bytes.length || !picture(name, bytes)) console.warn(`${name} is not a picture`) }
+  const loads = {}, later = new Map(), none = new Uint8Array()
+  // One that does not come, as on a bad line, is asked for again after 1, 4 and 16 seconds, from the server and not from what the browser keeps.
+  const get = (name, file, rest = 1000) => {
+    loads[name] = bytesOf(file).then(bytes => { addPicture(name, bytes); ask() }, err => {
+      console.warn(`${name} is missing:`, err.message)
+      if (rest < 20000) setTimeout(() => get(name, fetch(pictures[name], { cache: "reload" }), rest * 4), rest)
+    })
   }
-  const loads = {}
   for (const [name, file] of Object.entries(pictures)) {
     if (file instanceof Uint8Array) addPicture(name, file)
-    else loads[name] = bytesOf(file).then(bytes => { addPicture(name, bytes); ask() }, err => console.warn(`${name} is missing:`, err.message))
+    else if (early[name]) get(name, early[name])
+    else later.set(name, file)
+  }
+  const loadNow = name => { if (later.has(name)) get(name, load(later.get(name))); later.delete(name) }
+  // Loads the files that a screen shows now for the first time.
+  let looked = false, covered = !!first
+  const loadShown = () => {
+    if (looked || first?.isConnected) return
+    looked = true
+    if (covered) { covered = false; tellAround() }
+    for (const name of [...later.keys()]) if (picture(name, none)) loadNow(name)
   }
 
   let asked = -1 // not 0, so that a picture which is there early asks for no frame before there is a screen
@@ -81,10 +107,10 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
   let fall
 //#endif
   const ask = () => { asked ||= requestAnimationFrame(frame) }
-  const now = () => {
+  const now = (all = true) => {
     cancelAnimationFrame(asked)
     // The clock of requestAnimationFrame, which must not run backwards.
-    frame(document.timeline.currentTime)
+    frame(document.timeline.currentTime, all)
   }
   const screen = await screenOf(Object.assign(core, { e, app }))
   asked = 0
@@ -124,7 +150,7 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
     ink.fillStyle = "#000001"
     ink.fillStyle = "AccentColor"
     const known = /^#(?!000001)(\w{6})$/.exec(ink.fillStyle)
-    const is = (fine.matches && MOUSE) | (night.matches && DARK) | (calm.matches && STILL)
+    const is = (fine.matches && MOUSE) | (night.matches && DARK) | (calm.matches && STILL) | (covered && COVERED)
 //#ifdef CONTRAST
       | (sharp.matches && CONTRAST)
 //#endif
@@ -147,14 +173,14 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
   for (const wish of wishes) wish.addEventListener("change", () => { tellAround(); ask() })
   addEventListener("languagechange", () => { tellAround(); ask() })
 
-  function frame(now) {
+  function frame(now, all) {
     asked = 0
     if (words.waits) return
     if (rest) step(now)
     const t0 = performance.now()
-    let bits = screen.frame(now)
+    let bits = screen.frame(now, all)
     // Words come in a few rounds: measured, then drawn, and once more for rows that came into view.
-    for (let round = 0; bits & AGAIN && words.ready() && round < 8; round++) { work(); bits = screen.frame(now) }
+    for (let round = 0; bits & AGAIN && words.ready() && round < 8; round++) { work(); bits = screen.frame(now, all) }
     if (bits & AGAIN) ask()
     const core = performance.now() - t0
     work()
@@ -162,6 +188,8 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
     places.sync(bits >>> BACKS)
     voice.frame(bits & (CHANGED | REWORDED))
     if (bits & CHANGED && mouse) hover()
+    if (bits & CHANGED) looked = false
+    loadShown()
 //#ifdef MATTER
     fall ??= DEVICE.matter({ e, app, module: DEVICE.module }, ask)
     fall()
@@ -309,21 +337,35 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
   document.addEventListener("visibilitychange", () => { if (document.hidden) send(KIND.pause, 0, 0, 0, 0) })
   surface()
   voice.size()
-  // The first frame shows the address that the page was opened with, and does not move there.
+  // The first frame shows the address that the page was opened with and what the host answers at once, such as the date, and does not change right after.
   work()
+  await null
+//#ifdef KEEP
+  // What somebody has saved belongs to it, or an app with a dark look of its own would begin in a light one.
+  if (DEVICE.kept) {
+    cancelAnimationFrame(asked)
+    asked = -1
+    await Promise.race([DEVICE.kept, new Promise(done => setTimeout(done, SAVED))])
+  }
+//#endif
   now()
+  const waits = () => DEVICE.decodes || words.waits || screen.late?.()
+  // The app shows the same as the ready-made first picture, and more, so nothing holds it up. Photos and shaders fade over, see page.blood.
+  if (first && !first.dataset.soft && !waits()) { first.remove(); ask() }
   return {
-    // `draw` is for hot reload, which gives a running app another state.
+    // `draw` is for when the ready-made picture has gone, and for hot reload, which gives a running app another state.
     exports: e, app, draw: ask,
     // Settles once the window shows the pictures `names` in full, and no shader is on its way.
     async calm(names) {
+      names.forEach(loadNow)
       await Promise.all(names.map(name => loads[name]))
-      do {
-        now()
+      // What is there before a round is in its picture.
+      for (let more = true; more;) {
+        more = waits()
+        now(false)
         await new Promise(done => setTimeout(done, 20))
-      } while (DEVICE.decodes || words.waits || screen.late?.())
-      now()
-      if (names.length) await new Promise(done => setTimeout(done, 220)) // see packages/flodd/arrival.blood
+        more ||= waits()
+      }
     },
     // A tap that came before the app was ready, at a place on the page.
     tap(x, y) {

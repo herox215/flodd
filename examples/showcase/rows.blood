@@ -65,7 +65,7 @@ priv fn people(th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.section_feed(all, flodd.Feed { guess: 52.0 }, flodd.Style { w: .Fill, h: .Fill, pad: flodd.Insets.xy(16.0, 0.0) }, { i => i - i % (EACH + 1) }) { mut ui, i =>
         let name = NAMES[i / (EACH + 1)]
         if i % (EACH + 1) == 0 {
-            ui.text_box("${name[0..1]}", flodd.TextStyle { color: th.accent, bold: true, ..th.body() }, flodd.Style { w: .Fill, bg: th.page, pad: flodd.Insets.xy(0.0, 10.0) })
+            ui.text_box("${name[0..1]}", flodd.TextStyle { color: th.accent_text(), bold: true, ..th.body() }, flodd.Style { w: .Fill, bg: th.page, pad: flodd.Insets.xy(0.0, 10.0) })
         } else {
             ui.text_box("$name ${i % (EACH + 1)}", th.body(), flodd.Style { w: .Fill, pad: flodd.Insets.xy(12.0, 14.0) })
         }

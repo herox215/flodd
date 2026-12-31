@@ -1,5 +1,5 @@
 // Tells VoiceOver and test tools such as XCUITest and Maestro what the app shows, from the core's list. Until one of them asks, nothing is made.
-#import "../desktop/desk.h"
+#import "../desktop/place.h"
 #import "window.h"
 
 // While the picture moves, they hear of it this often, in milliseconds.
@@ -7,14 +7,16 @@ enum { PAUSE = 100 };
 
 @interface FloddPart : UIAccessibilityElement
 @property(nonatomic) Sense sense;
+@property(nonatomic) uint64_t within; // the id of what it lies in
 @property(nonatomic, copy) NSString *content;
 @end
+
+static FloddPart *here; // what VoiceOver is on
+static void go(FloddPart *to);
 
 // UIKit gives these to its own fields and has no public name for them: what a person can write in, and what they write in now.
 // Without them test tools find no field to type into.
 static const UIAccessibilityTraits FIELD = 0x40000, WRITTEN = 0x200000;
-
-static uint64_t id_of(const Sense *s) { return (uint64_t)s->id[1] << 32 | s->id[0]; }
 
 @implementation FloddPart
 
@@ -40,8 +42,12 @@ static uint64_t id_of(const Sense *s) { return (uint64_t)s->id[1] << 32 | s->id[
 - (NSString *)accessibilityValue {
     switch (_sense.role) {
     case ROLE_CHECKBOX: case ROLE_SWITCH: return _sense.flags & IS_ON ? @"1" : @"0"; // which VoiceOver reads as on and off
-    case ROLE_SLIDER: case ROLE_PROGRESS: return [NSNumberFormatter localizedStringFromNumber:@(_sense.value) numberStyle:NSNumberFormatterPercentStyle];
-    case ROLE_FIELD: case ROLE_CELL: return self.content;
+    case ROLE_SLIDER: case ROLE_PROGRESS:
+        if (self.content.length) return self.content;
+        // A handle that sorts rows by hand tells the place of its row.
+        if (_sense.role == ROLE_SLIDER && _sense.row > 1) return [NSNumberFormatter localizedStringFromNumber:@(place_of(&_sense)) numberStyle:NSNumberFormatterDecimalStyle];
+        return [NSNumberFormatter localizedStringFromNumber:@(_sense.value) numberStyle:NSNumberFormatterPercentStyle];
+    case ROLE_FIELD: case ROLE_CELL: case ROLE_BUTTON: return self.content;
     default: return nil;
     }
 }
@@ -56,6 +62,7 @@ static uint64_t id_of(const Sense *s) { return (uint64_t)s->id[1] << 32 | s->id[
 - (CGRect)accessibilityFrame { return UIAccessibilityConvertFrameToScreenCoordinates(self.accessibilityFrameInContainerSpace, window_view()); }
 
 - (BOOL)accessibilityActivate {
+    go(self);
     if (_sense.role == ROLE_FIELD) desk_act(&_sense, ACT_FOCUS, 0);
     else if (_sense.flags & TAPS) desk_act(&_sense, ACT_TAP, 0);
     else return NO;
@@ -65,7 +72,10 @@ static uint64_t id_of(const Sense *s) { return (uint64_t)s->id[1] << 32 | s->id[
 - (void)accessibilityDecrement { desk_act(&_sense, ACT_SET, _sense.value - 0.05f); }
 
 // What VoiceOver reaches comes into sight.
-- (void)accessibilityElementDidBecomeFocused { desk_act(&_sense, ACT_SHOW, 0); }
+- (void)accessibilityElementDidBecomeFocused {
+    go(self);
+    desk_act(&_sense, ACT_SHOW, 0);
+}
 
 // Three fingers move the page that this lies in by most of its height.
 - (BOOL)accessibilityScroll:(UIAccessibilityScrollDirection)way {
@@ -88,14 +98,19 @@ static uint64_t id_of(const Sense *s) { return (uint64_t)s->id[1] << 32 | s->id[
 
 @end
 
+// VoiceOver goes there, and the keys of a keyboard with it: with their ring if they are in use, or else with the next Tab.
+static void go(FloddPart *to) {
+    here = to;
+    const Sense s = to.sense;
+    desk_go(id_of(&s));
+    desk_note(id_of(&s));
+}
+
 static NSMutableDictionary<NSNumber *, FloddPart *> *known;
 static NSArray<FloddPart *> *parts, *told; // `told` is the list that they last heard of
 static bool waiting;
 
 static NSString *slice(const char *text, uint32_t at, uint32_t len) { return [[NSString alloc] initWithBytes:text + at length:len encoding:NSUTF8StringEncoding] ?: @""; }
-
-// Has nothing to say itself.
-static bool silent(const Sense *s) { return s->role == ROLE_HIDDEN || (!s->label_len && s->role >= ROLE_IMAGE && s->role != ROLE_LINK); }
 
 static void say(const char *text, size_t len, bool urgent) {
     NSString *s = slice(text, 0, (uint32_t)len);
@@ -103,6 +118,15 @@ static void say(const char *text, size_t len, bool urgent) {
         UIAccessibilityPriority how = urgent ? UIAccessibilityPriorityHigh : UIAccessibilityPriorityDefault;
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, [[NSAttributedString alloc] initWithString:s attributes:@{UIAccessibilitySpeechAttributeAnnouncementPriority: how}]);
     } else UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, s);
+}
+
+// The part that went away while this one came with another id is the same to a person, so VoiceOver does not hear it twice.
+static FloddPart *twin(const Sense *s, uint64_t within, NSString *label, NSString *test, const Sense *list, uint32_t count) {
+    for (FloddPart *p in parts) {
+        const Sense was = p.sense;
+        if (was.role == s->role && p.within == within && [p.accessibilityLabel isEqual:label] && [p.accessibilityIdentifier isEqual:test] && !seen_as((Seen){list, count, NULL}, id_of(&was))) return p;
+    }
+    return nil;
 }
 
 NSArray *reader_parts(void) {
@@ -118,29 +142,55 @@ NSArray *reader_parts(void) {
         // Also an action of what is before it, for the list of actions that VoiceOver has.
         if (s->flags & IS_ASIDE && s->flags & TAPS) {
             const Sense button = *s;
-            UIAccessibilityCustomAction *one = [[UIAccessibilityCustomAction alloc] initWithName:slice(text, s->label, s->label_len) actionHandler:^BOOL(UIAccessibilityCustomAction *a) { (void)a; desk_act(&button, ACT_TAP, 0); return YES; }];
+            FloddPart *row = last;
+            UIAccessibilityCustomAction *one = [[UIAccessibilityCustomAction alloc] initWithName:slice(text, s->label, s->label_len) actionHandler:^BOOL(UIAccessibilityCustomAction *a) { (void)a; go(row); desk_act(&button, ACT_TAP, 0); return YES; }];
             last.accessibilityCustomActions = [last.accessibilityCustomActions ?: @[] arrayByAddingObject:one];
         }
+        // What follows a row out of sight is not for the one before it.
+        if (s->flags & IS_AWAY && !(s->flags & IS_ASIDE) && !silent(s)) last = nil;
         if (s->flags & IS_AWAY || silent(s)) continue;
         // The same object for the same part, so that VoiceOver keeps its place.
-        FloddPart *p = known[@(id_of(s))] ?: [[FloddPart alloc] initWithAccessibilityContainer:window_view()];
+        const Sense *up = s->parent < count ? &list[s->parent] : NULL, *head = desk_column(list, count, s);
+        NSString *label = slice(text, s->label, s->label_len), *test = slice(text, s->test_id, s->test_id_len);
+        const uint64_t within = up ? id_of(up) : 0;
+        FloddPart *p = known[@(id_of(s))] ?: twin(s, within, label, test, list, count) ?: [[FloddPart alloc] initWithAccessibilityContainer:window_view()];
         p.sense = *s;
-        p.accessibilityLabel = slice(text, s->label, s->label_len);
+        p.within = within;
+        p.accessibilityLabel = label;
         p.accessibilityCustomActions = nil;
         if (!(s->flags & IS_ASIDE)) last = p;
         // The text right after a wrong field says why.
         p.accessibilityHint = s->flags & IS_WRONG && i + 1 < count && s[1].role == ROLE_STATUS ? slice(text, s[1].label, s[1].label_len) : nil;
-        // A cell also says its column, without the arrow of the one that sorts.
-        const Sense *head = desk_column(list, count, s);
-        p.content = head ? [slice(text, head->label, head->label_len) stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" ↑↓"]] : slice(text, s->text, s->text_len);
-        p.accessibilityIdentifier = slice(text, s->test_id, s->test_id_len);
+        // A cell also says its column, and the head that a table is sorted by which way. Every voice has a word for the arrow.
+        if (head) p.content = slice(text, head->label, head->label_len);
+        else if (s->role == ROLE_BUTTON) p.content = up && up->role == ROLE_HEAD && up->flags & IS_ON ? (up->value ? @"↓" : @"↑") : nil;
+        else p.content = slice(text, s->text, s->text_len);
+        p.accessibilityIdentifier = test;
         now[@(id_of(s))] = p;
         [all addObject:p];
     }
     known = now;
     // What is there from the start is no news.
-    if (!parts) { told = all; desk_heard(say); }
+    if (!parts) { told = all; next_place(0, list, count, text); desk_heard(say); }
     return parts = all;
+}
+
+// VoiceOver itself reads the new state of what it is on.
+static void tell(void) {
+    const Sense *list;
+    const char *text;
+    uint32_t count;
+    desk_senses(&list, &count, &text);
+    const Sense on = here ? here.sense : (Sense){0};
+    const Place next = next_place(id_of(&on), list, count, text);
+    FloddPart *to = next.to ? known[@(next.to)] : nil;
+    if (to) here = to;
+    desk_go(next.to); // the keys of a keyboard come along
+    desk_note(next.to);
+    // Without a part this one would send it to the start of the screen.
+    UIAccessibilityPostNotification(to && next.screen ? UIAccessibilityScreenChangedNotification : UIAccessibilityLayoutChangedNotification, to);
+    if (next.title) say(text + next.title->label, next.title->label_len, false);
+    desk_heard(say);
 }
 
 void reader_changed(void) {
@@ -151,7 +201,6 @@ void reader_changed(void) {
         // They may have asked for the new list already.
         if (reader_parts() == told) return;
         told = parts;
-        UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
-        desk_heard(say);
+        tell();
     });
 }

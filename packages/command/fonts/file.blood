@@ -5,20 +5,21 @@ namespace command.fonts
 priv const VERSION: u32 = 2
 priv const START: str = "Flodd fonts. "
 
-/// Finds a file that is damaged, was cut short or has another version.
+/// Finds a file that is damaged, was cut short, has another version or belongs to other fonts.
 @overflow(wrap)
-priv fn checksum(made: [u8]) -> u32 {
-    let sum = VERSION
+priv fn checksum(made: [u8], known: Vec<Family> = []) -> u32 {
+    let sum = VERSION + if known.is_empty() { 0 } else { known[0].outlines.to_u32() }
     for b in made { sum = sum * 31 + b.to_u32() }
     sum
 }
 
-/// The bytes of a file, after a look whether they are the same fonts when they are read again.
-fn to_file(fonts: Vec<Family>, notice: str) -> Vec<u8> fails { command.Refused } {
-    let made = pack(fonts)
-    if unpack(made) != fonts { fail command.Refused { why: "The packed fonts differ, do not use them." } }
+/// The bytes of a file, after a look whether they are the same fonts when they are read again. With `known`, the same fonts with fewer letters,
+/// the file has only the rest.
+fn to_file(fonts: Vec<Family>, notice: str, known: Vec<Family> = []) -> Vec<u8> fails { command.Refused } {
+    let made = pack(fonts, known)
+    if unpack(made, known) != fonts { fail command.Refused { why: "The packed fonts differ, do not use them." } }
     let out = std.bytes.of_str("$START$notice\n")
-    out.push_u32_be(checksum(made))
+    out.push_u32_be(checksum(made, known))
     out.push_bytes(made)
     out
 }

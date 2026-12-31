@@ -18,13 +18,13 @@ blood build dust --release --emit staticlib -o $out/libdust.a
 blood build design --release --emit staticlib -o $out/libdesign.a
 platform/gpu/shaders.sh $out
 strict="-std=c17 -O2 -Wall -Wextra -Werror"
-clang $strict -I$out platform/gpu/tests/compare.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libtasks.a $out/libdecoder.a \
+clang $strict -DTURN -I$out platform/gpu/tests/compare.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libtasks.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/compare
 clang $strict -DSPACE -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libspace.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/space
 clang $strict -DSPACE -DSURFACES -DSHADE -DFIGURES -DCROWDS -DPAUSE=0 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libfox.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/fox
-clang $strict -DSPACE -DLOOKS -DBEHIND -DSURFACES -DSHADE -DFIGURES -DCROWDS -DPAUSE=0 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libglass.a $out/libdecoder.a \
+clang $strict -DSPACE -DEFFECT -DLOOKS -DTURN -DBEHIND -DSURFACES -DSHADE -DFIGURES -DCROWDS -DPAUSE=0 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libglass.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/glass-over
 clang $strict -DSPACE -DSHADE -DSKY -DMIRRORS -DLAMPS -DBLOOM -DSPRAYS -DCOARSE=true -DPAUSE=66 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/liblake.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/lake
@@ -34,9 +34,11 @@ clang $strict -DSPACE -DGRAINS -Wno-unused-function -I$out platform/gpu/tests/du
 # Most apps with grains have other things in a space as well.
 clang $strict -DSPACE -DGRAINS -DSURFACES -DSHADE -DFIGURES -DCROWDS -DSKY -DMIRRORS -DLAMPS -DBLOOM -DSPRAYS -Wno-unused-function -I$out platform/gpu/tests/dust.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libdust.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/dust-all
-clang $strict -DEFFECT -DSAMPLES=92 -DPAUSE=0 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libeffects.a $out/libdecoder.a \
+clang $strict -DEFFECT -DSAMPLES=92 -DPAUSE=40 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libeffects.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/effects
-clang $strict -DLOOKS -DBEHIND -Wno-unused-function -I$out platform/gpu/tests/look.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libdesign.a $out/libdecoder.a \
+clang $strict -DSPACE -DEFFECT -DSAMPLES=-50 -DROW=45 -DPAUSE=40 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libeffects.a $out/libdecoder.a \
+  -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/pen
+clang $strict -DLOOKS -DTURN -DBEHIND -Wno-unused-function -I$out platform/gpu/tests/look.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libdesign.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/look
 clang $strict -I$out platform/gpu/tests/parts.c -o $out/parts
 $out/parts
@@ -49,4 +51,5 @@ $out/grains
 $out/dust assets/WorkSans.fonts
 $out/dust-all assets/WorkSans.fonts
 $out/effects assets/WorkSans.fonts
+$out/pen assets/WorkSans.fonts # a space that an effect shows
 $out/look "$(tools/flodd letters design)"

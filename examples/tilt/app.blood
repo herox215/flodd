@@ -25,7 +25,7 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
 }
 
 /// This device has no such sensor, or the person said no.
-fn State.lacks(mut s: State, call: u64, name: str) { s.calls[call] = 0; s.missing.push(name.clone()) }
+fn State.lacks(mut s: State, call: u64, name: str) { s.calls[call] = 0; s.missing.push(name.clone()); s.missing.sort() }
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
     let th = ui.theme()

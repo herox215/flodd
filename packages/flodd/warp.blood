@@ -296,7 +296,9 @@ fn paint_warped(mut t: Tree, fonts: Fonts, above: Overlay, i: u64, k: u64, r: Re
         let from = out.cmds.len()
         let zoom = out.zoom
         // What leans is read between its pixels everywhere, so on a coarse screen it has more of them.
-        let fine = if deep && t.scale < 2.0 { 2.0 } else { clampf(std.f32.ceil((m.a * m.d - m.b * m.c).abs().sqrt() * zoom - 0.01), 1.0, 3.0) }
+        // How large it is seen goes by its middle: the corner of a card that leans comes closer and goes, and each time all of it would be drawn anew.
+        let near = t.warps[k].m
+        let fine = if deep && t.scale < 2.0 { 2.0 } else { clampf(std.f32.ceil((near.a * near.d - near.b * near.c).abs().sqrt() * zoom - 0.01), 1.0, 3.0) }
         let view = if scales { lies.back().around(seen) } else { own }
         out.zoom = if scales { zoom * m.a } else { fine }
         out.cmds.push(.Clip { rect: view })

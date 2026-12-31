@@ -1,6 +1,8 @@
 // What only the app can draw, such as a shader, stands in the first picture as a few of its mean colours, which the browser blurs into each other. It
 // is 100 to 300 bytes, and nothing when it looks like what lies under it.
 
+import { DARK } from "./app.mjs"
+
 const SMALL = 0.25 // The mean colours are the same in a small window, which is drawn much faster.
 const FINE = 48 // spots along the longer side that everything is compared with
 const SIDES = [1, 4, 8, 16] // as many as a still may have; the smallest one that is close enough is taken
@@ -42,7 +44,7 @@ export function stills(open) {
   const known = new Map(), made = []
   function draw(id, w, h) {
     const app = open(w, h, SMALL), seen = [false, true].map(dark => {
-      app.shade(dark)
+      app.system(dark ? DARK : 0)
       const line = app.commands().map(l => l.split(" ")).find(l => l[0] === "S" && l[6] === id)
       if (!line) return null
       const box = line.slice(1, 5).map(Number), at = +line[5], [across, down] = spots(FINE, box[2], box[3])

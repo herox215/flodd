@@ -3,7 +3,9 @@ import fs from "node:fs"
 import { ORDER, RESULT } from "../web/orders.js"
 
 // The numbers of the events are those of reader.js.
-const RESIZE = 7, AROUND = 13, DARK = 4
+const RESIZE = 7, AROUND = 13
+// What a system can be like, as in embed.blood.
+export const DARK = 4, STILL = 8, CONTRAST = 16
 const WORDS = 18, MOST = 20000, NONE = 0xffffffff
 const CHANGED = 1, ANIMATING = 2, AGAIN = 64 // what a frame answers, see screen.js
 const SOON = 1000 // ms of a timer that belongs to how a page appears
@@ -40,9 +42,9 @@ export async function opener(module, fonts) {
         e.fl_event(app, RESIZE, 0, w, h, 1, 0)
         e.fl_frame(app, 0, 0, 0, 0, 0)
       },
-      // Lets the system be dark, or light again.
-      shade(on) {
-        around(on ? DARK : 0)
+      // Lets the system be as `look` says, such as DARK, or as usual again.
+      system(look = 0) {
+        around(look)
         e.fl_frame(app, 0, 0, 0, 0, 0)
       },
       // The frame as lines, see embed_first.blood.
@@ -53,6 +55,8 @@ export async function opener(module, fonts) {
         e.blood_free(at, size)
         return lines
       },
+      // Whether the window has the picture `name`, which is one of `files`.
+      seen: name => e.fl_seen(app, ...put(new TextEncoder().encode(name))) > 0,
       // The number of a picture in these lines.
       key: name => `${BigInt.asUintN(64, e.fl_key(...put(new TextEncoder().encode(name))))}`,
       // What the commands `from` to `to` of the frame draw into the box `x`, `y`, `w`, `h`, as the mean colours of `across` by `down` spots: red, green,

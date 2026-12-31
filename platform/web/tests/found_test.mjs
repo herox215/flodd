@@ -73,12 +73,41 @@ const tests = {
     await page.mouse.wheel(0, 100)
     await page.waitForTimeout(300)
     assert.equal(await page.evaluate(() => window.wrote), 0)
-    await page.goBack()
+    // The start lies below it for the app's own button.
+    await page.locator(".flodd-reader").getByRole("button", { name: "Back" }).evaluate(b => b.click())
     await title("Two walks")
-    assert.equal(await path(), "/")
+    await page.waitForFunction(() => location.pathname === "/")
     await tap("Along the valley")
     await title("Along the valley")
     assert.equal(await path(), "/valley/")
+  },
+  async "Back leads from an opened page to where the person came from"() {
+    const { page, title, path, tap } = await open("valley/")
+    await page.goto(`${site}de/meadow/`)
+    await title("Über die Wiesen")
+    await page.waitForFunction(() => window.flodd)
+    await page.goBack()
+    await title("Along the valley")
+    await page.waitForFunction(() => window.flodd)
+    await page.locator(".flodd-reader").getByRole("button", { name: "Back" }).evaluate(b => b.click())
+    await title("Two walks")
+    // What a person opens in the app is there for Back.
+    await tap("Across the meadows")
+    await title("Across the meadows")
+    await page.goBack()
+    await title("Two walks")
+    assert.equal(await path(), "/")
+  },
+  async "a section of the start has an address and no page of its own"() {
+    const { page, tap, title, path, status } = await open("way/")
+    assert.equal(status, 404)
+    await page.goto(site)
+    await title("Two walks")
+    await page.waitForFunction(() => window.flodd)
+    await tap("How to get there")
+    await page.waitForFunction(() => location.hash === "#way")
+    assert.equal(await path(), "/#way")
+    assert.doesNotMatch(await (await fetch(site + "sitemap.xml")).text(), /way/)
   },
   async "a page names its own address, and none after the app went on"() {
     const { page, tap, title, about } = await open("")
@@ -112,6 +141,16 @@ const tests = {
     assert.ok(await valley.evaluate(async img => { await img.decode(); return img.naturalWidth > 0 }))
     await page.getByRole("link", { name: "Deutsch" }).click()
     assert.equal(new URL(page.url()).pathname, "/de/")
+  },
+  async "a page loads only the pictures that it shows, and the others when the app shows them"() {
+    const { page, asked, title } = await open("valley/"), of = name => asked.filter(to => to.startsWith(name)).length
+    await page.waitForTimeout(300)
+    assert.ok(of("valley.") > 0)
+    assert.equal(of("meadow."), 0)
+    await page.locator(".flodd-reader").getByRole("button", { name: "Back" }).evaluate(b => b.click())
+    await title("Two walks")
+    await page.waitForTimeout(300)
+    assert.equal(of("meadow."), 1)
   },
   async "with the app a picture is loaded once"() {
     const { page } = await open("")

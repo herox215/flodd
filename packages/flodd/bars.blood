@@ -1,10 +1,10 @@
 /// The frame around a screen's content: bars, tabs, cards and rows.
 namespace flodd
 
-/// A box for things that belong together, with 16 px of padding. For another look, take a [[Ui.column]] with `bg: th.surface` and `radius: th.panel_radius`.
+/// A box for things that belong together, with 16 px of padding. For another one, take a [[Ui.column]] with [[Theme.panel]].
 @inline
 pub fn Ui.card<Msg>(mut ui: Ui<Msg>, th: Theme, body: (mut Ui<Msg>) -> ()) {
-    ui.column(Style { w: .Fill, pad: Insets.all(16.0), gap: 10.0, radius: th.panel_radius, bg: th.surface }) { mut ui => body(mut ui) }
+    ui.column(Style { w: .Fill, pad: Insets.all(16.0), gap: 10.0, ..th.panel() }) { mut ui => body(mut ui) }
 }
 
 /// A thin line across a column.
@@ -24,7 +24,7 @@ pub fn Ui.tile<Msg>(mut ui: Ui<Msg>, tile: Tile, th: Theme, move msg: Msg, body:
 }
 
 priv fn tile_words<Msg>(mut ui: Ui<Msg>, tile: Tile, th: Theme) {
-    if tile.icon is .Some(icon) { ui.icon(icon, th.part(24.0), th.accent) }
+    if tile.icon is .Some(icon) { ui.icon(icon, th.part(24.0), th.accent_text()) }
     ui.column(Style { grow: 1.0, gap: 2.0 }) { mut ui =>
         ui.text(tile.title, TextStyle { size: th.text_size, color: th.text })
         if !tile.detail.is_empty() { ui.text(tile.detail, TextStyle { size: th.text_size * 0.875, color: th.muted }) }
@@ -164,10 +164,10 @@ pub fn Ui.stops<Msg>(mut ui: Ui<Msg>, stops: [Stop], at: u64, th: Theme, send: (
 priv fn stop_row<Msg>(mut ui: Ui<Msg>, s: Stop, on: bool, th: Theme, move msg: Msg) {
     if s.count > 0 { ui.label("${s.label}, ${s.count}") }
     ui.meaning(Meaning { role: .Choice, on })
-    let ink = if on { th.on_accent } else { th.text }
-    let look = Style { w: .Fill, h: .Least(th.height + 8.0), pad: Insets.xy(16.0, 0.0), gap: 14.0, cross: .Center, radius: th.round(th.height + 8.0) }
-    ui.tappable(if on { Style { bg: th.accent, grain: th.grain, ..look } } else { look }, move msg) { mut ui =>
-        ui.icon(s.icon, th.part(24.0), if on { ink } else { th.muted })
+    let (bg, sign, grain) = th.chosen(if on { 1.0 } else { 0.0 })
+    let ink = if on && th.filled { sign } else { th.text }
+    ui.tappable(Style { w: .Fill, h: .Least(th.height + 8.0), pad: Insets.xy(16.0, 0.0), gap: 14.0, cross: .Center, radius: th.round(th.height + 8.0), bg, grain }, move msg) { mut ui =>
+        ui.icon(s.icon, th.part(24.0), if on { sign } else { th.muted })
         ui.text_box(s.label, TextStyle { size: th.text_size, color: ink, bold: on, lines: 1 }, Style { grow: 1.0 })
         if s.count > 0 { ui.text("${s.count}", TextStyle { size: th.text_size * 0.875, color: ink }) }
     }
@@ -179,9 +179,10 @@ priv fn stop<Msg>(mut ui: Ui<Msg>, s: Stop, on: bool, place: Style, th: Theme, m
     ui.tappable(Style { main: .Center, cross: .Center, radius: th.panel_radius * 0.8, ..place }, move msg) { mut ui =>
         ui.column(Style { gap: 3.0, cross: .Center }) { mut ui =>
             let t = ui.animate("on", if on { 1.0 } else { 0.0 }, 180.0)
-            let pill = Style { w: .Px(56.0), h: .Px(30.0), main: .Center, cross: .Center, radius: th.round(30.0), bg: th.accent.dim(t), grain: th.grain.dim(t) }
+            let (bg, sign, grain) = th.chosen(t)
+            let pill = Style { w: .Px(56.0), h: .Px(30.0), main: .Center, cross: .Center, radius: th.round(30.0), bg, grain }
             ui.stack(Style { w: .Px(56.0), h: .Px(30.0) }) { mut ui =>
-                ui.stack(pill) { mut ui => ui.icon(s.icon, 24.0, th.muted.lerp(th.on_accent, t)) }
+                ui.stack(pill) { mut ui => ui.icon(s.icon, 24.0, th.muted.lerp(sign, t)) }
                 if s.count > 0 { ui.stack(Style { w: .Fill, h: .Fill, main: .End }) { mut ui => count_pill(mut ui, s.count, 1.5, th) } }
             }
             ui.text(s.label, TextStyle { size: th.text_size * 0.75, color: if on { th.text } else { th.muted }, bold: on, lines: 1 })
@@ -204,7 +205,7 @@ pub fn Ui.tabs<Msg>(mut ui: Ui<Msg>, labels: [str], at: u64, th: Theme, send: (u
 priv fn tab<Msg>(mut ui: Ui<Msg>, label: str, on: bool, th: Theme, move msg: Msg) {
     ui.meaning(Meaning { role: .Choice, on })
     ui.tappable(Style { h: .Least(th.height), grow: 1.0, main: .Center, cross: .Center, radius: th.panel_radius * 0.6 }, move msg) { mut ui =>
-        ui.text(label, TextStyle { size: th.text_size * 0.9375, color: if on { th.accent } else { th.muted }, bold: on, lines: 1 })
+        ui.text(label, TextStyle { size: th.text_size * 0.9375, color: if !on { th.muted } else if th.filled { th.accent } else { th.text }, bold: on, lines: 1 })
     }
 }
 

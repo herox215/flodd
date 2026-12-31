@@ -140,11 +140,11 @@ fn Tree.repaint_covered(mut t: Tree, key: u64) {
 priv const LONGEST_COVER: u32 = 2048
 
 /// The place of the picture on a shelf, or none while it is not here. It asks for it then.
-fn flodd.shelf.Shelf.cover(mut s: flodd.shelf.Shelf, pictures: Pictures, key: u64) -> Option<u64> {
+fn flodd.shelf.Shelf.cover(mut s: flodd.shelf.Shelf, pictures: Pictures, key: u64, parts: Parts) -> Option<u64> {
     let .Some(p) = pictures.all.get(key) else { return .None }
     let level: u32 = 0
     while halved(std.num.max(p.w, p.h), level) > LONGEST_COVER { level += 1 }
-    s.place(p, key, Box2 { x0: 0, y0: 0, x1: halved(p.w, level).to_i32(), y1: halved(p.h, level).to_i32() }, true)
+    s.place(p, key, Box2 { x0: 0, y0: 0, x1: halved(p.w, level).to_i32(), y1: halved(p.h, level).to_i32() }, true, parts)
 }
 
 // A pyramid is a picture and after it its halves down to one pixel, so that it stays calm where it is far away.
@@ -160,7 +160,7 @@ priv fn PyramidStep.half(s: PyramidStep) -> PyramidStep { PyramidStep { w: std.n
 fn SpaceView.cover_of(s: SpaceView, i: u64, mut shelf: flodd.shelf.Shelf, pictures: Pictures, parts: Parts) -> (u64, Option<u64>) {
     let at = i
     while true {
-        if shelf.cover(pictures, s.meshes[at].picture) is .Some(place) { return (at, .Some(place)) }
+        if shelf.cover(pictures, s.meshes[at].picture, parts) is .Some(place) { return (at, .Some(place)) }
         if !parts.land || s.meshes[at].until == 0 { return (i, .None) }
         at = s.meshes[at].until.to_u64()
     }

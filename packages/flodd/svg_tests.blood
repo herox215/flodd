@@ -1,0 +1,164 @@
+namespace flodd
+
+priv fn svg_of(inside: str, w: u32 = 100, h: u32 = 100) -> Vec<u32> {
+    svg_pixels(std.bytes.of_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">$inside</svg>"), w, h) ?? []
+}
+
+/// The pixel at `x`, `y` of 100 by 100.
+priv fn dot(px: [u32], x: u64, y: u64) -> u32 { if px.len() == 10000 { px[y * 100 + x] } else { 0x12345678 } }
+
+priv const DRAWN_RED: u32 = 0xff0000ff
+priv const DRAWN_BLUE: u32 = 0xffff0000
+
+priv fn svg_file(head: str) -> Vec<u8> { std.bytes.of_str("<svg $head><path d=\"M0 0h9v9z\"/></svg>") }
+
+/// Its size in the layout, or nothing.
+priv fn said_size(head: str) -> (f32, f32) { match svg_size(svg_file(head)) { .Some(s) => (s.w, s.h), .None => (0.0, 0.0) } }
+
+test "the size of an SVG is the one that a browser gives it" {
+    assert said_size("width=\"40\" height=\"30px\"") == (40.0, 30.0)
+    assert said_size("viewBox=\"0 0 24 12\"") == (24.0, 12.0)
+    assert said_size("viewBox='-5,-5 24 12' width='48'") == (48.0, 24.0)
+    assert said_size("viewBox=\"0 0 24 12\" height=\"6\" width=\"100%\"") == (12.0, 6.0)
+    assert said_size("") == (300.0, 150.0)
+    assert svg_size(b"<!-- <svg> --><?xml version=\"1.0\"?><!DOCTYPE svg><html/>") is .None
+    let long = b"\xef\xbb\xbf \n<?xml version=\"1.0\"?><!DOCTYPE svg PUBLIC \"a>b\" \"c\"><!-- <svg width='1'> --><svg:svg width=\"7\" height=\"8\"/>"
+    let p = read_svg(long.to_vec())?
+    assert is_svg(p.bytes) && p.shape(true) == Size { w: 7.0, h: 8.0 }
+    assert (try read_svg(b"GIF89a".to_vec())).is_err() && (try read_svg([])).is_err() && (try read_svg(b"<p>".to_vec())).is_err()
+}
+
+test "an SVG is asked for with the pixels of its box" {
+    let p = read_svg(svg_file("viewBox=\"0 0 200 100\""))?
+    assert svg_sides(p.svg_level(sized(200, 100), false)) == (200, 100)
+    assert svg_sides(p.svg_level(sized(33, 17), false)) == (33, 17)
+    // What covers a square sticks out by as much on both sides.
+    assert svg_sides(p.svg_level(sized(51, 51), false)) == (103, 51)
+    assert svg_sides(p.svg_level(sized(51, 51), true)) == (51, 51)
+    assert svg_sides(p.svg_level(sized(0, 0), false)) == (2, 1) || svg_sides(p.svg_level(sized(0, 0), false)) == (1, 1)
+    let (w, h) = svg_sides(p.svg_level(sized(20000, 10000), false))
+    assert w == LONGEST && h == LONGEST / 2
+    // The larger one has the smaller number, as with halves.
+    assert p.svg_level(sized(200, 100), false) < p.svg_level(sized(100, 50), false)
+}
+
+/// Draws an SVG in a square of this side and answers the width of what is shown.
+priv fn svg_shown(mut s: shelf.Shelf, p: Pictures, side: i32) -> u32 {
+    let .Some(x) = p.all.get(key_of("a")) else { return 0 }
+    if s.place(x, key_of("a"), sized(side, side), false, Parts { }) is .Some(i) { s.places[i].w } else { 0 }
+}
+
+test "whatever an SVG says of its size, it gets one" {
+    let boxes: [(i32, i32); 3] = [(1, 1), (300, 1), (1, 3000)]
+    for (w, h) in [("1e39", "1"), ("1e-39", "1e39"), ("0.001", "4000"), ("nan", "-5")] {
+        for head in ["width=\"$w\" height=\"$h\"", "viewBox=\"0 0 $w $h\" width=\"$h\""] {
+            let p = read_svg(std.bytes.of_str("<svg $head/>"))?
+            assert p.w > 0 && p.w <= LONGEST && p.h > 0 && p.h <= LONGEST && p.shape(true).w + p.shape(true).h <= 200000.0
+            for (across, down) in boxes {
+                for stretch in [true, false] {
+                    let (w, h) = svg_sides(p.svg_level(Box2 { x0: 0, y0: 0, x1: across, y1: down }, stretch))
+                    assert w > 0 && w <= LONGEST && h > 0 && h <= LONGEST
+                }
+            }
+        }
+    }
+}
+
+test "an SVG shows another size until the right one is drawn, and keeps few" {
+    let p = Pictures { }
+    p.all.put(key_of("a"), read_svg(svg_file("viewBox=\"0 0 9 9\""))?)
+    let s = shelf.Shelf.new()
+    s.frame = 1
+    assert svg_shown(mut s, p, 20) == 0 && decode_waiting(mut s, p) == [key_of("a")] && svg_shown(mut s, p, 20) == 20
+    // It grows through many sizes, and only what is still shown gets drawn.
+    for side in 21..60i32 { s.frame += 1; assert svg_shown(mut s, p, side) == 20 }
+    assert s.places.len() <= 4 && !decode_waiting(mut s, p).is_empty() && svg_shown(mut s, p, 59) == 59
+    for side in 60..90i32 { s.frame += 1; assert svg_shown(mut s, p, side) == (side - 1).to_u32(); let _ = decode_waiting(mut s, p) }
+    let kept: u64 = 0
+    for one in s.places { if one.state is .Here { kept += 1 } }
+    assert kept <= 5 && svg_shown(mut s, p, 89) == 89
+}
+
+test "shapes, colours and what groups hand on" {
+    let px = svg_of("<g fill=\"red\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\"/><circle cx=\"50\" cy=\"20\" r=\"10\" fill=\"#00f\"/></g><path d=\"M70 10h20v20z\" style=\"fill:rgb(0,0,255)\"/><polygon points=\"10,40 30,40 30,60 10,60\" fill=\"RED\"/><ellipse cx=\"50\" cy=\"50\" rx=\"10\" ry=\"5\" fill=\"hsl()\"/><rect x=\"70\" y=\"40\" width=\"20\" height=\"20\" fill=\"red\" fill-opacity=\".5\"/>")
+    assert dot(px, 20, 20) == DRAWN_RED && dot(px, 5, 5) == 0 && dot(px, 50, 20) == DRAWN_BLUE && dot(px, 41, 11) == 0
+    assert dot(px, 85, 15) == DRAWN_BLUE && dot(px, 72, 27) == 0 && dot(px, 20, 50) == DRAWN_RED
+    // A colour that nobody knows leaves the one from before, which is black.
+    assert dot(px, 50, 50) == BLACK && dot(px, 80, 50) == 0x80000080
+}
+
+test "lines, dashes and turned parts" {
+    let px = svg_of("<line x1=\"0\" y1=\"10\" x2=\"100\" y2=\"10\" stroke=\"red\" stroke-width=\"10\" stroke-dasharray=\"20 10\"/><g transform=\"translate(50 50) rotate(90)\"><rect x=\"0\" y=\"-5\" width=\"30\" height=\"10\" fill=\"blue\"/></g><polyline points=\"10 40 30 40\" stroke=\"red\" stroke-width=\"4\" stroke-linecap=\"square\"/>")
+    assert dot(px, 10, 10) == DRAWN_RED && dot(px, 25, 10) == 0 && dot(px, 35, 10) == DRAWN_RED && dot(px, 10, 16) == 0
+    assert dot(px, 50, 70) == DRAWN_BLUE && dot(px, 70, 50) == 0 && dot(px, 50, 45) == 0
+    assert dot(px, 8, 40) == DRAWN_RED && dot(px, 7, 40) == 0 && dot(px, 31, 40) == DRAWN_RED
+}
+
+test "gradients, also those that take their stops from another" {
+    let px = svg_of("<defs><linearGradient id=\"a\"><stop stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><linearGradient id=\"b\" xlink:href=\"#a\" gradientUnits=\"userSpaceOnUse\" x1=\"0\" y1=\"50\" x2=\"0\" y2=\"100\"/><radialGradient id=\"c\"><stop offset=\"50%\" stop-color=\"red\"/><stop offset=\"50%\" stop-color=\"blue\"/></radialGradient></defs><rect width=\"40\" height=\"40\" fill=\"url(#a)\"/><rect y=\"50\" width=\"40\" height=\"50\" fill=\"url('#b')\"/><rect x=\"50\" width=\"40\" height=\"40\" fill=\"url(#c)\"/><rect x=\"50\" y=\"50\" width=\"40\" height=\"40\" fill=\"url(#none) red\"/>")
+    assert dot(px, 0, 20) & 255 > 245 && dot(px, 39, 20) >> 16 & 255 > 245 && dot(px, 20, 5) == dot(px, 20, 35)
+    assert dot(px, 5, 50) & 255 > 245 && dot(px, 35, 99) >> 16 & 255 > 245
+    assert dot(px, 70, 20) == DRAWN_RED && dot(px, 51, 20) == DRAWN_BLUE && dot(px, 70, 70) == DRAWN_RED
+}
+
+test "clip paths, masks, opacity, symbols and style sheets" {
+    let px = svg_of("<style>/* x */ .a{fill:red} rect.b, #c {fill:blue !important} g > .z{fill:red}</style><clipPath id=\"p\"><circle cx=\"20\" cy=\"20\" r=\"10\"/></clipPath><mask id=\"m\"><rect x=\"40\" width=\"10\" height=\"40\" fill=\"white\"/></mask><symbol id=\"s\" viewBox=\"0 0 10 10\"><rect class=\"b\" width=\"10\" height=\"10\"/></symbol><rect class=\"a\" width=\"40\" height=\"40\" clip-path=\"url(#p)\"/><rect class=\"a\" x=\"40\" width=\"40\" height=\"40\" mask=\"url(#m)\"/><use href=\"#s\" x=\"0\" y=\"50\" width=\"20\" height=\"20\"/><g opacity=\".5\"><rect x=\"40\" y=\"50\" width=\"20\" height=\"20\"/><rect id=\"c\" x=\"40\" y=\"50\" width=\"20\" height=\"20\"/></g><g display=\"none\"><rect x=\"80\" y=\"80\" width=\"20\" height=\"20\"/></g>")
+    assert dot(px, 20, 20) == DRAWN_RED && dot(px, 5, 5) == 0 && dot(px, 45, 20) == DRAWN_RED && dot(px, 60, 20) == 0
+    assert dot(px, 10, 60) == DRAWN_BLUE && dot(px, 25, 60) == 0
+    // The black one below does not shine through the group.
+    assert dot(px, 50, 60) == 0x80800000 && dot(px, 90, 90) == 0
+}
+
+test "a part mixes with what is below it" {
+    let px = svg_of("<rect width=\"99\" height=\"99\" fill=\"#ff0\"/><rect width=\"50\" height=\"99\" fill=\"#0ff\" style=\"mix-blend-mode:multiply\"/><rect x=\"50\" width=\"49\" height=\"99\" fill=\"#0ff\" style=\"mix-blend-mode:normal\"/>")
+    assert dot(px, 20, 20) == 0xff00ff00 && dot(px, 70, 20) == 0xffffff00
+}
+
+test "rounded boxes, also with radii that are too long" {
+    let px = svg_of("<rect x=\"10\" y=\"10\" width=\"40\" height=\"20\" rx=\"10\" fill=\"red\"/><rect x=\"60\" y=\"10\" width=\"20\" height=\"20\" ry=\"99\" fill=\"red\"/><rect x=\"10\" y=\"50\" width=\"60\" height=\"30\" fill=\"none\" stroke=\"red\" stroke-width=\"4\" stroke-dasharray=\"30 200\"/>")
+    assert dot(px, 11, 11) == 0 && dot(px, 30, 11) == DRAWN_RED && dot(px, 11, 20) == DRAWN_RED && dot(px, 48, 28) == 0
+    assert dot(px, 70, 20) == DRAWN_RED && dot(px, 61, 11) == 0
+    // Its dashes begin at the left end of the upper side.
+    assert dot(px, 12, 50) == DRAWN_RED && dot(px, 38, 50) == DRAWN_RED && dot(px, 42, 50) == 0 && dot(px, 10, 60) == 0
+}
+
+test "an SVG keeps its proportions unless it says otherwise" {
+    let wide = svg_of("<rect width=\"100\" height=\"100\" fill=\"red\"/>", 200, 50)
+    assert wide.len() == 10000 && wide[25 * 200 + 10] == 0 && wide[25 * 200 + 100] == DRAWN_RED
+    let bent = svg_pixels(b"<svg viewBox=\"0 0 10 10\" preserveAspectRatio=\"none\"><rect width=\"10\" height=\"10\" fill=\"red\"/></svg>", 200, 50) ?? []
+    assert bent.len() == 10000 && bent[25 * 200 + 10] == DRAWN_RED && bent[0] == DRAWN_RED
+}
+
+test "parts that use themselves come to an end" {
+    let px = svg_of("<g id=\"a\"><use href=\"#a\"/><use href=\"#a\"/><rect width=\"9\" height=\"9\" fill=\"red\"/></g><mask id=\"m\"><rect width=\"9\" height=\"9\" mask=\"url(#m)\"/></mask><rect width=\"9\" height=\"9\" mask=\"url(#m)\"/>", 4, 4)
+    assert px.len() == 16
+    // Each doubles what the one before draws, so all of it would take minutes in this size.
+    let many = "<g id=\"b\"><rect width=\"9\" height=\"9\" opacity=\".5\"/><use href=\"#b\"/><use href=\"#b\"/></g>"
+    assert svg_pixels(std.bytes.of_str("<svg viewBox=\"0 0 9 9\">$many</svg>"), 600, 600) is .Some(_)
+}
+
+test "what the own drawing leaves out has a name" {
+    assert svg_gaps(b"<svg><g><text>a</text><text/></g><filter id=\"f\"/><style>a > b{} .c{}</style><linearGradient spreadMethod=\"pad\"/></svg>") == ["<text>", "<filter>", "the style of \"a > b\""]
+    assert svg_gaps(svg_file("")).is_empty()
+}
+
+priv fn drawing_page(_s: str, mut ui: Ui<str>) { ui.row(Style { }) { mut ui => ui.image("p", ImageStyle { }, Style { }) } }
+
+/// Adds an SVG that is as wide as the message says.
+priv fn add_drawing(mut s: str, move m: str, mut w: Work<str>) {
+    s = match move try w.add_svg("p", if m == "bad" { [] } else { svg_file("width=\"$m\" height=\"30\"") }) { .Ok(size) => "${size.w}", .Err(_) => "none" }
+}
+
+test "a message adds an SVG, and its box has the size of the file" {
+    provide { std.sys.Host } {
+        let a = App.new<str, str>("", test_fonts()?, 80.0, 60.0)
+        a.send("40", add_drawing)
+        assert a.state == "40.0"
+        let _ = a.frame(0.0, drawing_page, add_drawing)
+        let size = Size { }
+        for c in a.list.cmds { if c is .Picture { rect, .. } { size = Size { w: rect.w, h: rect.h } } }
+        assert size == Size { w: 40.0, h: 30.0 }
+        a.send("bad", add_drawing)
+        assert a.state == "none"
+    }
+}

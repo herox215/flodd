@@ -1,16 +1,27 @@
-/// Leaves on a graphics chip. In an app that mixes layers the host draws them itself, each into the texture of its place, before it draws
-/// the page: the same instances as for the page, and at the end what is cut away. So the pixels of a picture never pass through the core.
+/// Leaves on a graphics chip. The host draws them itself, each into the texture of its place, before it draws the page: the same instances as for
+/// the page, and at the end what is cut away. So their pixels never pass through the core, which takes several frames of a phone for a card as wide as its
+/// window: one that turns while the page scrolls would let that stop each time it comes into view.
 ///
 /// A host says in the first word of `info` that it can, see [[flodd.embed.Host.boxes]]. For any other the core draws them, see `leaf.blood`.
 namespace flodd
 
 /// The host draws leaves. The first row of such a texture is the lowest, as in OpenGL.
 pub const LEAVES: u32 = 1
+/// An effect was not there yet when the host drew last, or had only begun to fade in, so what it drew into leaves can lack one.
+pub const LATE: u32 = 4
+
+/// All leaves that the host draws are due, those out of sight once they are seen.
+fn flodd.gpu.Batch.leaves_again(mut b: flodd.gpu.Batch, list: DisplayList) {
+    for s in list.leaves {
+        if !s.px.is_empty() { continue }
+        for i in 0..b.pictures.places.len() { if b.pictures.places[i].key == s.id && b.pictures.places[i].state is .Loaded { b.pictures.places[i].state = .Due } }
+    }
+}
 
 /// Gives the leaves that changed their size and a new stamp. Answers false when the core has to draw them: a layer that mixes with what
 /// one sees through needs both of them on their own.
-fn DisplayList.leaves_for_chip(mut l: DisplayList, scale: f32) -> bool {
-    for s in l.leaves { if s.seen && !s.is_backed(l, scale) { return false } }
+fn DisplayList.leaves_for_chip(mut l: DisplayList, scale: f32, parts: Parts) -> bool {
+    if parts.behind { for s in l.leaves { if s.seen && !s.is_backed(l, scale) { return false } } }
     for i in 0..l.leaves.len() {
         if l.leaves[i].stamp != 0 { continue }
         let (fine, w, h) = l.leaves[i].measure(scale)
@@ -63,7 +74,7 @@ fn flodd.gpu.Batch.draw_leaves(mut b: flodd.gpu.Batch, list: DisplayList, fonts:
         if b.full { return }
         // Drawn once more when its pictures are here.
         b.runs[at].waits = b.pictures.missing
-        if s.cut is .Some(h) {
+        if parts.groups && s.cut is .Some(h) {
             let from = b.count
             b.cut_away(h, view, mut boxes, mut atlas)
             if b.full { return }

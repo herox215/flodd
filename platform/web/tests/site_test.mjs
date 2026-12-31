@@ -66,11 +66,13 @@ const tests = {
     await go(-1)
     assert.deepEqual(await where(), ["", "Tasks"])
   },
-  async "a shared address opens its screen, and Back leads to the first one"() {
-    const { get, where, go } = await open("tasks/#task/3")
+  async "a shared address opens its screen, and the app's own button leads to the first one"() {
+    const { get, where, tap, page } = await open("tasks/#task/3")
     assert.equal(await get("heading", "Task").count(), 1)
     assert.equal((await where())[1], "Connect the hosts for iOS and Android")
-    await go(-1)
+    // Nothing that nobody has seen lies behind it in the history.
+    assert.equal(await page.evaluate(() => history.state.flodd), 0)
+    await tap(get("button", "Back"))
     assert.deepEqual(await where(), ["", "Tasks"])
   },
   async "an unknown address does no harm"() {
@@ -240,11 +242,11 @@ const tests = {
     assert.equal(context.pages().length, 1)
   },
   async "an app with real paths opens at each of them"() {
-    const { page, get, tap, path, go, settle } = await open("blog/web/")
+    const { page, get, tap, path, settle } = await open("blog/web/")
     assert.equal(await page.title(), "Ten seconds are long")
     assert.equal(await get("heading", "Ten seconds are long").count(), 1)
     assert.equal(await page.locator("#text").count(), 0)
-    await go(-1)
+    await tap(get("link", "All entries"))
     assert.equal(await path(), "/blog/")
     await tap(page.getByTestId("post-web"))
     assert.equal(await path(), "/blog/web/")
@@ -453,6 +455,45 @@ Object.assign(tests, {
     assert.equal(await page.evaluate(() => location.hash), "#rows")
     assert.equal(await page.locator("#first").count(), 0)
   },
+  async "without photos and shaders it goes with the app's first frame"() {
+    const context = await browser.newContext({ viewport: { width: 420, height: 800 } }), page = await context.newPage()
+    await page.addInitScript(() => {
+      window.seen = []
+      const look = () => {
+        const first = document.getElementById("first"), shows = document.querySelectorAll("canvas").length > 1
+        if (first?.childElementCount || shows) seen.push([first ? +getComputedStyle(first).opacity : 0, shows])
+        if (seen.length < 60) requestAnimationFrame(look)
+      }
+      look()
+    })
+    await page.goto(site + "gallery/")
+    await page.waitForFunction(() => seen.length === 60)
+    const seen = await page.evaluate(() => seen)
+    // Either the picture is there or the app, and never something between them.
+    assert.ok(seen.some(([light]) => light) && seen.some(([, shows]) => shows) && seen.every(([light, shows]) => light === (shows ? 0 : 1)), `${seen}`)
+    await context.close()
+  },
+  async "a page that stands still answers a tap while the graphics chip is not ready"() {
+    const context = await browser.newContext({ viewport: { width: 420, height: 800 } }), page = await context.newPage()
+    // Nobody asks for the chip, and frames take long.
+    await page.addInitScript(() => { window.requestIdleCallback = () => {} })
+    await (await context.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: 8 })
+    await page.goto(site + "tasks/")
+    const took = await page.evaluate(() => new Promise(done => {
+      const small = new OffscreenCanvas(20, 40).getContext("2d", { willReadFrequently: true })
+      const look = () => { small.drawImage([...document.querySelectorAll("canvas")].at(-1), 0, 0, 20, 40); return small.getImageData(0, 0, 20, 40).data.join() }
+      const wait = () => {
+        if (!window.flodd) return setTimeout(wait)
+        const before = look(), from = performance.now()
+        flodd.tap(152, 99) // "Rows"
+        const again = () => look() === before && performance.now() - from < 2000 ? requestAnimationFrame(again) : done(performance.now() - from)
+        again()
+      }
+      wait()
+    }))
+    assert.ok(took < 350, `the answer took ${Math.round(took)} ms`)
+    await context.close()
+  },
   async "another address than the start does not show it"() {
     const { page } = await open("tasks/#rows")
     assert.equal(await page.locator("#first").count(), 0)
@@ -465,8 +506,32 @@ Object.assign(tests, {
     await after()
     await page.getByRole("switch").click({ force: true })
     await page.waitForFunction(() => localStorage.flodd)
+    // The app is dark from its first frame on, although it has to load that first.
+    const [{ name }] = await page.evaluate(() => indexedDB.databases())
+    await page.addInitScript(name => {
+      // The storage is busy with something else for a while.
+      indexedDB.open(name).onsuccess = ev => {
+        const bytes = ev.target.result.transaction("bytes", "readwrite").objectStore("bytes"), until = performance.now() + 150
+        const busy = () => { if (performance.now() < until) bytes.get("none").onsuccess = busy }
+        busy()
+      }
+      window.lights = []
+      const small = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })
+      const look = () => {
+        requestAnimationFrame(look)
+        // The core draws on a canvas of its own over that of the graphics chip.
+        const canvas = [...document.querySelectorAll("canvas")].at(-1)
+        if (!canvas || canvas.width !== innerWidth) return
+        small.drawImage(canvas, canvas.width - 4, canvas.height - 4, 1, 1, 0, 0, 1, 1)
+        lights.push(Math.max(...small.getImageData(0, 0, 1, 1).data.slice(0, 3)))
+      }
+      requestAnimationFrame(look)
+    }, name)
     await page.reload()
     assert.equal(await page.locator("#first").count(), 0)
+    await page.waitForFunction(() => lights.length > 9)
+    const lights = await page.evaluate(() => lights)
+    assert.ok(lights.some(v => v) && lights.every(v => v < 80), `${lights.slice(0, 20)}`)
   },
 })
 

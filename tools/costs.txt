@@ -59,6 +59,7 @@ stick [fingers]: ui.stick(flodd.Lean { }, 120.0, th) { a => Msg.Part(a.x) }
 every_frame: ui.every_frame(true) { t => Msg.Part(t) }
 space [space]: ui.space(flodd.Camera { }, STYLE) { mut g => g.block(color: th.accent) }
 space_picture [space surfaces pictures]: ui.space(flodd.Camera { }, STYLE) { mut g => g.picture("a.jpg", 1.0) { mut g => g.block(color: th.accent) } }
+space_effect [space effects samples pictures]: ui.space_effect(flodd.Effect { id: 1, code: s.text.clone() }, [1.0], flodd.Camera { }, STYLE) { mut g => g.block(color: th.accent) }
 space_shadow [space shade]: ui.space(flodd.Camera { }, STYLE) { mut g => g.shadows(0.5); g.block(color: th.accent) }
 space_model [space]: ui.space(flodd.Camera { }, STYLE) { mut g => g.model(flodd.Model { id: 9, data: "" }, flodd.Solid { }) }
 space_crowd [space crowds]: ui.space(flodd.Camera { }, STYLE) { mut g => g.crowd(flodd.Crowd { }) }
@@ -80,6 +81,7 @@ page [scrollbars]: ui.page("Text", .Some(.Add), th) WORDS
 card: ui.card(th) WORDS
 divider: ui.divider(th)
 image [pictures]: ui.image("photo.jpg", flodd.ImageStyle { }, STYLE)
+svg_image [pictures svg]: ui.image("logo.svg", flodd.ImageStyle { }, STYLE)
 icon [icons]: ui.icon(flodd.icons.ADD, 24.0, th.text)
 icon_button [icons]: ui.icon_button(flodd.icons.ADD, th.text, .Add)
 mark [icons]: ui.mark(48.0, th)

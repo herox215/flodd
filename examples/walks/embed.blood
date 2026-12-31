@@ -169,6 +169,11 @@ pub fn fl_loaded(raw: u64, id: u32) -> u32 {
     if (place ?? .None) is .Some(i) { i.to_u32() + 1 } else { 0 }
 }
 
+/// An SVG in the size of `px`, which is `w` wide, for a host whose system cannot draw one. It keeps nothing, so any thread may call it. Answers 0 for
+/// a damaged file.
+@export("fl_svg")
+pub fn fl_svg(file: [u8], w: u32, mut px: [u32]) -> u32 { if PARTS.svg && flodd.svg_into(file, w, mut px) { 1 } else { 0 } }
+
 /// The pixels for one texture; answers 0 when `out` has the wrong size.
 @export("fl_load")
 pub fn fl_load(raw: u64, texture: u32, mut out: [u32]) -> u32 {

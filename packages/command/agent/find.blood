@@ -11,7 +11,8 @@ fn Item.line(i: Item, rects: bool = false) -> str {
     if !i.test_id.is_empty() { out.push("#${i.test_id}") }
     if (i.role == "field" || i.role == "link") && !i.content.is_empty() { out.push("${if i.role == "field" { "=" } else { "to" }} ${quote(i.content)}") }
     if i.is_switch() { out.push(if i.has(ON) { "on" } else { "off" }) }
-    if i.is_scale() { out.push(fixed(i.value, 2)) }
+    if i.is_scale() { out.push(fixed(i.value, 2)); if !i.content.is_empty() { out.push(quote(i.content)) } }
+    if i.sorts() { out.push(i.way()) }
     for (flag, word) in [(OPEN, "open"), (SHUT, "shut"), (NEEDED, "needed"), (WRONG, "wrong")] { if i.has(flag) { out.push(word.clone()) } }
     if i.role == "list" { out.push("${i.row} rows") }
     if i.reach > 0.0 { out.push("scrolled ${whole(i.value)} of ${whole(i.reach)}") }
@@ -25,6 +26,11 @@ fn Item.line(i: Item, rects: bool = false) -> str {
 fn Item.is_switch(i: Item) -> bool { one_of(["checkbox", "switch", "choice"], i.role) }
 
 fn Item.is_scale(i: Item) -> bool { i.role == "slider" || i.role == "progress" }
+
+/// Whether it is the head of the column that a table is sorted by, and which way.
+fn Item.sorts(i: Item) -> bool { i.role == "head" && i.has(ON) }
+
+fn Item.way(i: Item) -> str { if i.value > 0.0 { "down" } else { "up" } }
 
 /// The screen as a tree. Without `all`, a long part out of sight is only counted.
 fn App.screen(mut a: App, rects: bool = false, all: bool = true) -> str needs { Agent } fails { Problem, std.sys.IoError } {

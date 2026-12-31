@@ -10,6 +10,7 @@ uint64_t fl_work(uint64_t app, uint8_t *out, size_t len);
 uint32_t fl_answer(uint64_t app, uint32_t id, uint32_t code, const uint8_t *head, size_t head_len, const uint8_t *body, size_t body_len);
 uint64_t fl_file(uint64_t app, uint32_t id, uint8_t *out, size_t len);
 uint32_t fl_pixels(uint64_t app, uint32_t id, const uint32_t *px, size_t count);
+uint32_t fl_svg(const uint8_t *file, size_t len, uint32_t w, uint32_t *px, size_t count);
 
 // The app behind the number that FloddView holds, defined in host.c.
 uint64_t flodd_app(jlong host);
@@ -70,6 +71,16 @@ static uint32_t *pixels_of(JNIEnv *env, jobject bitmap, jint w, jint h) {
     if (AndroidBitmap_getInfo(env, bitmap, &is) != ANDROID_BITMAP_RESULT_SUCCESS || is.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return NULL;
     if (is.width != (uint32_t)w || is.height != (uint32_t)h || is.stride != is.width * 4) return NULL;
     return AndroidBitmap_lockPixels(env, bitmap, &px) == ANDROID_BITMAP_RESULT_SUCCESS ? px : NULL;
+}
+
+// Not on the main thread. The core draws the file into the bitmap, see packages/flodd/svg.blood.
+JNIEXPORT jboolean JNICALL Java_dev_flodd_Jobs_nativeDrawing(JNIEnv *env, jclass type, jobject file, jobject bitmap, jint w, jint h) {
+    (void)type;
+    uint32_t *px = pixels_of(env, bitmap, w, h);
+    if (!px) return false;
+    bool drawn = fl_svg((*env)->GetDirectBufferAddress(env, file), (size_t)(*env)->GetDirectBufferCapacity(env, file), (uint32_t)w, px, (size_t)w * (size_t)h);
+    AndroidBitmap_unlockPixels(env, bitmap);
+    return drawn;
 }
 
 // Without `bitmap` the file could not be decoded.

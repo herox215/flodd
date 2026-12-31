@@ -16,8 +16,8 @@
 /// break in front of it, and its distance `f` from where reading starts. A letter is what the caret
 /// does not stop inside of. An emoji needs none.
 ///
-/// Instead of `DONE` the code `FONTS` hands in other fonts for the app, packed like those it was opened with. A host that opened it with
-/// few letters does that when a word needs one of the others. The app then measures all texts again, before it shows them.
+/// Instead of `DONE` the code `FONTS` hands in the rest of the fonts: a file with only what those that the app was opened with do not have. A host that
+/// opened it with few letters does that when a word needs one of the others. The app then measures all texts again, before it shows them.
 ///
 /// `PIECES`, draw. The answer: width, height, column `i` and row `i` of the first pixel relative to
 /// the left end of the baseline, 1 for a coloured picture or 0, and the pixels: premultiplied RGBA
@@ -95,10 +95,10 @@ fn Host.words_done<S, Msg>(mut host: Host<S, Msg>, id: u32, from: [u8]) -> bool 
     true
 }
 
-/// Takes other fonts in place of an answer to the order `id`. Glyphs have other numbers in them, so none that was drawn is of use.
+/// Takes the rest of the fonts in place of an answer to the order `id`. Glyphs have other numbers in them, so none that was drawn is of use.
 fn Host.take_fonts<S, Msg>(mut host: Host<S, Msg>, id: u32, from: [u8]) -> bool {
     if !host.word_taken || id != WORD_ORDER | host.word_id { return false }
-    let .Ok(new) = move try flodd.Fonts.unpack(from) else { return false }
+    let .Ok(new) = move try host.app.fonts.with_rest(from) else { return false }
     host.word_taken = false
     host.words.clear()
     host.canvas = flodd.raster.Canvas.new(host.app.ui.window.w, host.app.ui.window.h, host.canvas.scale)

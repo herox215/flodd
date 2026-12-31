@@ -50,7 +50,8 @@ priv fn SpaceView.place(s: SpaceView, mut b: flodd.gpu.Batch, mut boxes: [u32], 
     let box = rect.snap(scale)
     let seen = box.cut(clip)
     if seen.is_empty() { return }
-    let (at, old) = b.pictures.keep_words(s.id, s.stamp | NO_PICTURE)
+    let (key, below) = list.scene_key(s.id, parts)
+    let (at, old) = b.pictures.keep_words(key, s.stamp | NO_PICTURE)
     let w = (box.x1 - box.x0).to_f32()
     let h = (box.y1 - box.y0).to_f32()
     let k = std.f32.min(1.0, LONGEST_SPACE / std.f32.max(w, h))
@@ -63,10 +64,13 @@ priv fn SpaceView.place(s: SpaceView, mut b: flodd.gpu.Batch, mut boxes: [u32], 
     for c in covers { size = (size ^ c).wrapping_mul(16777619) }
     let words = scene_words(mut b, s, w, h, covers, others, !old || b.pictures.places[at].level != size, parts)
     if !words.is_empty() {
+        // An effect is not drawn again for the fine picture that a host makes when the movement is over.
+        if below { words[2] &= (1 << 31) - 1 }
         b.pictures.places[at].level = size
         b.pictures.places[at].set_words(move words)
         b.pictures.places[at].w += s.count.to_u32() * 16
     }
+    if below { return }
     b.bind(at)
     b.push(mut boxes, seen, flodd.gpu.pair(flodd.gpu.near(box.x0), flodd.gpu.near(box.y0)), flodd.gpu.pair(flodd.gpu.near(box.x1), flodd.gpu.near(box.y1)), CLEAR.alpha(alpha), CLEAR, box.fit_radius(radius * scale), flodd.gpu.STRETCHED)
 }
@@ -94,12 +98,14 @@ priv fn SpaceView.uses(s: SpaceView, i: u64) -> bool {
     s.swarms.any { w => w.kinds.any { k => k.mesh.to_u64() == i } } || i < s.counts.len() && s.counts[i] > 0 || s.glass.any { m => m.to_u64() == i }
 }
 
-/// Lets go of what no space and no effect showed in this frame.
+/// Lets go of what no space showed in this frame. An effect stays for its return as pictures do: a chip needs long to make a large texture and to
+/// fill it, and a page that is scrolled would stop for that.
 fn drop_spaces(mut b: flodd.gpu.Batch) {
     for i in 0..b.pictures.places.len() {
         let p = b.pictures.places[i]
-        if p.h == 0 && p.used != b.pictures.frame && p.state is .Here | .Loaded { b.pictures.forget(i) }
+        if p.h == 0 && p.own == 0 && p.used != b.pictures.frame && p.state is .Here | .Loaded { b.pictures.forget(i) }
     }
+    let _ = b.pictures.make_room(0)
 }
 
 /// The place with this key, a new one if need be, and whether it has this already.
@@ -255,7 +261,7 @@ fn load_space(b: flodd.gpu.Batch, t: Tree, texture: u64, mut out: [u32], parts: 
             w.write(mut out)
             return true
         }
-        if s.id == place.key && s.stamp | NO_PICTURE == place.stamp && s.shapes.len() * 16 == out.len() - head { s.write_shapes(mut out); return true }
+        if (s.id == place.key || s.id ^ BELOW == place.key) && s.stamp | NO_PICTURE == place.stamp && s.shapes.len() * 16 == out.len() - head { s.write_shapes(mut out); return true }
     }
     false
 }

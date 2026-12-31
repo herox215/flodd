@@ -98,6 +98,19 @@ const tests = {
     await settle()
     assert.equal(await slider.inputValue(), "75")
   },
+  async "a slider that rests at steps goes to the next one with each arrow key"() {
+    const { get, activate, press } = await open({}, "gallery")
+    await activate(get("button", "Grid"))
+    const low = get("slider", "Lowest price"), high = get("slider", "Highest price")
+    await low.focus()
+    await press("ArrowRight", "ArrowRight")
+    assert.equal(await low.inputValue(), "20")
+    // The app says what the value stands for.
+    assert.equal(await low.getAttribute("aria-valuetext"), "2 €")
+    await high.focus()
+    await press("ArrowLeft", "ArrowLeft", "ArrowRight")
+    assert.equal(await high.inputValue(), "90")
+  },
   async "a page from right to left turns with its controls and arrow keys"() {
     const { page, get, activate, press, settle, shot } = await open({}, "gallery")
     const left = async (role, name) => (await get(role, name).boundingBox()).x
@@ -136,10 +149,10 @@ const tests = {
     await press("Enter")
     await press("Tab", "Tab", "Enter")
     assert.equal(await get("button", name).count(), 0)
-    // Its button is gone, so the focus goes to the start of the screen.
-    assert.equal(await focus(), "Flodd")
-    await page.keyboard.press("Tab")
-    assert.equal(await focus(), "Dark mode")
+    // Its button is gone, so the focus goes to what came after it.
+    assert.match(await focus(), /^Done: /)
+    await page.keyboard.press("Shift+Tab")
+    assert.equal(await focus(), "Add")
   },
   async "a screen gives the focus back when it closes"() {
     const { page, get, press, focus } = await open()
@@ -272,7 +285,7 @@ const tests = {
     assert.equal(await left("Card 1"), start)
   },
   async "a right click holds, and Tab turns pages and opens swiped rows"() {
-    const { page, get, activate, settle } = await open({}, "gallery")
+    const { page, get, activate, press, focus, settle } = await open({}, "gallery")
     await activate(get("button", "Gestures"))
     await get("button", "Hold me").click({ button: "right" })
     await settle()
@@ -288,6 +301,13 @@ const tests = {
     assert.ok(x >= 0 && x + width <= 420, `it lies at ${x}`)
     await activate(remove)
     assert.equal(await get("button", "Invitation").count(), 0)
+    // The keys go on beside the row that is gone, and with a button that something new above it moved.
+    assert.equal(await focus(), "Invoice")
+    await activate(get("button", "Notices"))
+    await get("button", "Check").focus()
+    await press("Enter")
+    assert.equal(await get("status", "").filter({ hasText: "The @ is missing here." }).count(), 1)
+    assert.equal(await focus(), "Check")
   },
   async "arrow keys move a row, and the focus goes with it"() {
     const { page, reader, get, activate, press, focus } = await open({}, "gallery")
@@ -302,6 +322,7 @@ const tests = {
     await press("ArrowUp")
     assert.equal(await names(), "Milk Bread Apples Coffee Noodles")
     assert.equal(await focus(), "Move Bread")
+    assert.equal(await get("slider", "Move Bread").getAttribute("aria-valuetext"), "2")
   },
   async "typing offers words, and a wrong field says so"() {
     const { page, get, activate, settle } = await open({}, "gallery")
@@ -373,6 +394,10 @@ const tests = {
     const rows = await table.getByRole("row").count()
     assert.equal(await table.getByRole("cell").count(), (rows - 1) * 3)
     assert.ok((await table.getByRole("cell").first().textContent()).length > 2)
+    const sorted = () => table.getByRole("columnheader").evaluateAll(all => all.map(n => n.ariaSort))
+    assert.deepEqual(await sorted(), ["ascending", null, null])
+    await activate(table.getByRole("button", { name: "Item" }))
+    assert.deepEqual(await sorted(), ["descending", null, null])
   },
   async "words and names float over the page beside their control"() {
     const { page, get, activate, settle, shot } = await open({}, "gallery")

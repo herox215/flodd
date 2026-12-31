@@ -39,6 +39,11 @@ pub struct Shown {
     /// Which answer belongs here while the state is `Asked`.
     order: u32 = 0
     px: Vec<u32> = []
+    /// The first row of an effect that is painted, and the one after the last.
+    top: u64 = 0
+    end: u64 = 0
+    /// The bytes of the texture that the host draws for an effect. Its place holds words, so `w` and `h` don't tell.
+    own: u64 = 0
 }
 
 /// Decoded bytes kept while pictures of earlier frames are among them.
@@ -63,8 +68,8 @@ priv fn shown_bytes(w: u32, h: u32) -> u64 { w.to_u64() * h.to_u64() * 4 }
 
 /// The place to draw `p` from in the box `b`. While its pixels are not here another size of the
 /// same picture steps in; without one the answer is none.
-pub fn Shelf.place(mut s: Shelf, p: flodd.Picture, key: u64, b: flodd.Box2, stretch: bool) -> Option<u64> {
-    let i = s.claim(p, key, p.level(b, stretch))
+pub fn Shelf.place(mut s: Shelf, p: flodd.Picture, key: u64, b: flodd.Box2, stretch: bool, parts: flodd.Parts = flodd.Parts.none()) -> Option<u64> {
+    let i = if parts.svg && flodd.is_svg(p.bytes) { s.claim(p, key, p.svg_level(b, stretch), true) } else { s.claim(p, key, p.level(b, stretch)) }
     if s.places[i].state is .Here | .Loaded { return .Some(i) }
     if !(s.places[i].state is .Broken) { s.missing = true }
     let found: Option<u64> = .None
@@ -78,31 +83,45 @@ pub fn Shelf.place(mut s: Shelf, p: flodd.Picture, key: u64, b: flodd.Box2, stre
 }
 
 /// The place for this size of a picture, a new one if need be.
-fn Shelf.claim(mut s: Shelf, p: flodd.Picture, key: u64, level: u32) -> u64 {
+fn Shelf.claim(mut s: Shelf, p: flodd.Picture, key: u64, level: u32, svg: bool = false) -> u64 {
+    if svg && !s.places.any({ one => one.stamp == p.stamp && one.level == level && !(one.state is .Empty | .Gone) }) { s.spare(p.stamp) }
     let free = s.places.len()
     for i in 0..s.places.len() {
         let state = s.places[i].state
         if state is .Empty | .Gone { free = i; continue }
         if s.places[i].stamp == p.stamp && s.places[i].level == level { s.places[i].used = s.frame; return i }
     }
-    let w = flodd.halved(p.w, level)
-    let h = flodd.halved(p.h, level)
+    let (w, h) = if svg { flodd.svg_sides(level) } else { (flodd.halved(p.w, level), flodd.halved(p.h, level)) }
     let need = shown_bytes(w, h)
-    while s.bytes + need > s.limit {
-        let old = s.oldest()
-        if old == s.places.len() { break }
-        s.forget(old)
-        free = old
-    }
+    if s.make_room(need) is .Some(old) { free = old }
     s.bytes += need
     let next = Shown { key, stamp: p.stamp, level, w, h, used: s.frame, state: .Fresh }
     if free == s.places.len() { s.places.push(move next) } else { s.places[free] = move next }
     free
 }
 
+/// Forgets what was not drawn for the longest time until so many more bytes fit. Answers a place that this left free.
+fn Shelf.make_room(mut s: Shelf, need: u64) -> Option<u64> {
+    let free: Option<u64> = .None
+    while s.bytes + need > s.limit {
+        let old = s.oldest()
+        if old == s.places.len() { break }
+        s.forget(old)
+        free = .Some(old)
+    }
+    free
+}
+
+/// Counts the texture of this size that the host draws for the words in a place.
+fn Shelf.count(mut s: Shelf, i: u64, w: u32, h: u32) {
+    let own = shown_bytes(w, h)
+    s.bytes = s.bytes - s.places[i].own + own
+    s.places[i].own = own
+}
+
 /// The picture leaves the place, and with it goes the order it may wait for.
 fn Shelf.forget(mut s: Shelf, i: u64) {
-    s.bytes -= shown_bytes(s.places[i].w, s.places[i].h)
+    s.bytes -= shown_bytes(s.places[i].w, s.places[i].h) + s.places[i].own
     s.places[i].px = []
     s.places[i].state = .Gone
 }

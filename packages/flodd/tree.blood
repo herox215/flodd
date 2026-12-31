@@ -152,6 +152,8 @@ pub struct Tree {
     priv known: Table<Known> = Table.new()
     /// One of them fades in.
     priv fades: bool = false
+    /// Nobody sees the app yet, see `flodd.embed.COVERED`.
+    covered: bool = false
     /// Pictures from web addresses, see `web.blood`.
     priv web: Web = Web { }
     /// Window area that must be drawn again.
@@ -181,6 +183,8 @@ pub struct Tree {
     priv reels: Vec<Reel> = []
     /// What boxes with a shader show, see `effect.blood`.
     priv effects: Vec<EffectView> = []
+    /// One of them got other inputs a moment ago.
+    priv turned: bool = false
     /// What nodes wear, by their id, see `look.blood`.
     priv looks: Table<Worn> = Table.new()
     /// Words that the host should measure.
@@ -193,6 +197,8 @@ pub struct Tree {
     /// How far it is beyond its end while a [[Ui.feed]] that stays there is built.
     priv over: f32 = 0.0
     priv system_font: bool = false
+    /// What the app itself says of movement, see [[Ui.hold_still]].
+    priv still: Option<bool> = .None
     /// Pixels of the screen in one unit, or 0 while nobody said.
     priv scale: f32 = 0.0
     /// What floats over the page, and where in the window it can be, see `float.blood`. It has no width before the first one.

@@ -26,6 +26,7 @@ priv fn SpaceView.lay(s: SpaceView, mut c: flodd.raster.Canvas, mut px: [u32], c
     if v.is_empty() { return }
     let (at, due, covers) = s.due(mut c, list, box, parts)
     if due { let (w, h) = (c.stills[at].w, c.stills[at].h); c.stills[at].px = s.pixels(w, h, covers, c.covers, parts) }
+    if c.lies_below(at, s.id) { return }
     flodd.sample.draw(c, mut px, c.stills[at], box, v, box.fit_radius(radius * c.scale), alpha, true)
 }
 
@@ -38,8 +39,18 @@ fn SpaceView.due(s: SpaceView, mut c: flodd.raster.Canvas, list: DisplayList, bo
     let h = std.f32.max(1.0, std.f32.round(h * k)).to_u32()
     // A picture that has come makes it another space.
     let (covers, sum) = if parts.surfaces { s.covers(mut c, list.pictures, parts) } else { (Vec.new<u64>(), 0u64) }
-    let (at, due) = c.still(s.id, s.stamp + (sum << 20), w, h)
+    let (key, _) = list.scene_key(s.id, parts)
+    let (at, due) = c.still(key, s.stamp + (sum << 20), w, h)
     (at, due, covers)
+}
+
+/// Whether only an effect shows the picture of this space, which then gets it like a photo.
+fn flodd.raster.Canvas.lies_below(mut c: flodd.raster.Canvas, at: u64, id: u64) -> bool {
+    let key = c.stills[at].key
+    if key == id { return false }
+    let (place, due) = c.shelf.renew(key, (c.stills[at].stamp ^ key).wrapping_mul(0x9e3779b97f4a7c15) | NO_PICTURE, c.stills[at].w, c.stills[at].h)
+    if due { c.shelf.places[place].px = c.stills[at].px.clone() }
+    true
 }
 
 /// The scene as premultiplied pixels. `covers` says which of the `pyramids` lies on each mesh, from 1 on.

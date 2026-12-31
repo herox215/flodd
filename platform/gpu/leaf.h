@@ -1,5 +1,5 @@
 // Parts of the page with a texture of their own, which are drawn into it as the page is into the window. Part of gl.c when the app is built
-// with BEHIND. packages/flodd/leaf_gpu.blood says when.
+// with TURN. packages/flodd/leaf_gpu.blood says when.
 #pragma once
 
 static bool starts_with_leaf(const FloddBatch *b) {
@@ -19,8 +19,8 @@ static bool into_leaf(FloddGl *gl, const FloddStep *step, int32_t w, int32_t h) 
         flodd_fill_texture(NULL, (uint32_t)w, (uint32_t)h);
         if (!keep(gl, step->texture, texture)) return false;
     }
-    if (!gl->behind.leaf) glGenFramebuffers(1, &gl->behind.leaf);
-    glBindFramebuffer(GL_FRAMEBUFFER, gl->behind.leaf);
+    if (!gl->leaf) glGenFramebuffers(1, &gl->leaf);
+    glBindFramebuffer(GL_FRAMEBUFFER, gl->leaf);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gl->pictures[step->texture], 0);
     glBindTexture(GL_TEXTURE_2D, 0); // nothing may read it while it is drawn
     glDisable(GL_SCISSOR_TEST);

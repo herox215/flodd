@@ -3,7 +3,7 @@
 ///
 ///     flodd tool about APP MANIFEST    puts the title in an AndroidManifest.xml and prints the id, or nothing without a file
 ///     flodd tool about APP links       prints what links to the app begin with
-///     flodd tool about APP launch      prints the colours of its launch screen in the light and the dark look, such as fbf6f5 1b0a0d
+///     flodd tool about APP launch      prints the colours of its launch screen in the light and the dark look, such as ffffff 111113
 ///     flodd tool about APP website     prints what platform/first has to know, as JSON
 ///     flodd tool about APP packages    prints the packages of the workspace that go into it
 namespace command.tools
@@ -21,6 +21,7 @@ pub struct About {
     fonts: Vec<str> = []
     links: Vec<str> = []
     launch: Vec<str> = []
+    offline: Option<bool> = .None
     window: command.Window = command.Window { }
 }
 
@@ -55,12 +56,12 @@ fn packages_of(app: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoErro
 
 fn launch(app: str) -> str needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
     let own = (about(app)? ?? About { }).launch
-    launch_colors(own) ?? fail refuse("$app/flodd.json: \"launch\" is one colour such as \"#fbf6f5\", or two, for the light and the dark look.")
+    launch_colors(own) ?? fail refuse("$app/flodd.json: \"launch\" is one colour such as \"#ffffff\", or two, for the light and the dark look.")
 }
 
 /// The digits of both. They are those of [[flodd.Theme.light]] and [[flodd.Theme.dark]] when the app says nothing.
 fn launch_colors(own: Vec<str>) -> Option<str> {
-    if own.is_empty() { return .Some("fbf6f5 1b0a0d") }
+    if own.is_empty() { return .Some("ffffff 111113") }
     if own.len() > 2 || !own.all({ c => c.len() == 7 && c.starts_with("#") && c.skip_bytes(1, { b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') }) == 7 }) { return .None }
     .Some("${rest(own[0], 1)} ${rest(own[own.len() - 1], 1)}")
 }

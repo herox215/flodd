@@ -38,7 +38,7 @@ priv fn bar(s: State, route: Route, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                 } else {
                     ui.url("#")
                     ui.tappable(flodd.Style { h: .Least(flodd.TOUCH), gap: 10.0, cross: .Center, radius: 12.0 }, .Home) { mut ui =>
-                        ui.icon(flodd.icons.ARROW_BACK, 22.0, th.accent)
+                        ui.icon(flodd.icons.ARROW_BACK, 22.0, th.accent_text())
                         ui.text("All entries", flodd.TextStyle { size: 16.0, color: th.text, bold: true, wrap: false })
                     }
                 }
@@ -100,9 +100,9 @@ priv fn entry(i: u64, wide: bool, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.url("#${POSTS[i].slug}")
     ui.tappable(flodd.Style { w: .Fill, pad: flodd.Insets.xy(ROOM, 26.0), radius: 14.0 }, .Open(i)) { mut ui =>
         ui.row(flodd.Style { w: .Fill, gap: 28.0 }) { mut ui =>
-            if wide { ui.text_box(POSTS[i].time, flodd.TextStyle { size: 28.0, color: th.accent, wrap: false }, flodd.Style { w: .Px(110.0) }) }
+            if wide { ui.text_box(POSTS[i].time, flodd.TextStyle { size: 28.0, color: th.accent_text(), wrap: false }, flodd.Style { w: .Px(110.0) }) }
             ui.column(flodd.Style { grow: 1.0, gap: 8.0 }) { mut ui =>
-                if !wide { ui.text(POSTS[i].time, flodd.TextStyle { size: 16.0, color: th.accent }) }
+                if !wide { ui.text(POSTS[i].time, flodd.TextStyle { size: 16.0, color: th.accent_text() }) }
                 ui.text(POSTS[i].title, flodd.TextStyle { size: if wide { 28.0 } else { 24.0 }, color: th.text, bold: true })
                 ui.text(POSTS[i].lead, flodd.TextStyle { size: 17.0, lead: 7.0, color: th.muted })
             }
@@ -116,7 +116,7 @@ priv fn post(s: State, i: u64, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.scroll(flodd.Style { w: .Fill, h: .Fill, cross: .Center }) { mut ui =>
         ui.at_most(READ + side * 2.0) { mut ui =>
             ui.selection(flodd.Style { w: .Fill, gap: 20.0, pad: flodd.Insets { l: side, r: side, t: if wide { 48.0 } else { 24.0 }, b: 64.0 } }) { mut ui =>
-                ui.text("${POSTS[i].time}", flodd.TextStyle { size: 17.0, color: th.accent, mark: th.accent })
+                ui.text("${POSTS[i].time}", flodd.TextStyle { size: 17.0, color: th.accent_text(), mark: th.accent })
                 ui.heading(POSTS[i].title, flodd.TextStyle { size: if wide { 46.0 } else { 34.0 }, color: th.text, mark: th.accent, bold: true })
                 ui.selectable(POSTS[i].lead, flodd.TextStyle { size: if wide { 22.0 } else { 20.0 }, lead: 8.0, color: th.muted, mark: th.accent }, flodd.Style { w: .Fill, pad: flodd.Insets { b: 12.0 } })
                 for b in body(i) { block(s, b, th, mut ui) }
@@ -147,7 +147,7 @@ priv fn block(s: State, b: Block, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
         .Link(before, name, to, after) => {
             let words = flodd.Rich.new()
             words.add(before, body)
-            words.link_to(name, flodd.TextStyle { color: th.accent, ..body }, to, "#${POSTS[to].slug}")
+            words.link_to(name, flodd.TextStyle { color: th.accent_text(), ..body }, to, "#${POSTS[to].slug}")
             words.add(after, body)
             ui.rich(words, body, flodd.Style { w: .Fill }) { i => Msg.Open(i) }
         }

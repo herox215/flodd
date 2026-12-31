@@ -9,22 +9,24 @@ priv fn quiet_button<Msg>(mut ui: Ui<Msg>, label: str, color: Color, look: Style
 
 /// A button for the second most important action, next to a filled [[Ui.button]].
 pub fn Ui.tonal_button<Msg>(mut ui: Ui<Msg>, label: str, th: Theme, move msg: Msg) {
-    quiet_button(mut ui, label, th.text, Style { pad: Insets.xy(20.0, 0.0), bg: th.line, grain: th.grain.dim(0.5) }, th, move msg)
+    let look = Style { pad: Insets.xy(20.0, 0.0), bg: th.calm(), border: th.panel_border, border_color: th.line }
+    if th.filled { look.grain = th.grain.dim(0.5) }
+    quiet_button(mut ui, label, th.text, look, th, move msg)
 }
 
 pub fn Ui.outlined_button<Msg>(mut ui: Ui<Msg>, label: str, th: Theme, move msg: Msg) {
-    quiet_button(mut ui, label, th.accent, Style { pad: Insets.xy(20.0, 0.0), border: th.border, border_color: th.muted }, th, move msg)
+    quiet_button(mut ui, label, if th.filled { th.accent } else { th.text }, Style { pad: Insets.xy(20.0, 0.0), border: th.border, border_color: th.rim() }, th, move msg)
 }
 
 /// A button without a box, for dialogs and the least important action.
 pub fn Ui.text_button<Msg>(mut ui: Ui<Msg>, label: str, th: Theme, move msg: Msg) {
-    quiet_button(mut ui, label, th.accent, Style { pad: Insets.xy(12.0, 0.0) }, th, move msg)
+    quiet_button(mut ui, label, th.accent_text(), Style { pad: Insets.xy(12.0, 0.0) }, th, move msg)
 }
 
 /// A button that cannot be pressed now. Show it in place of the one that can.
 pub fn Ui.disabled_button<Msg>(mut ui: Ui<Msg>, label: str, th: Theme) {
     ui.meaning(Meaning { role: .Button })
-    let style = Style { h: .Least(th.height), pad: Insets.xy(20.0, 0.0), main: .Center, cross: .Center, radius: th.round(th.height), bg: th.line.dim(0.6) }
+    let style = Style { h: .Least(th.height), pad: Insets.xy(20.0, 0.0), main: .Center, cross: .Center, radius: th.round(th.height), bg: th.calm().dim(0.6) }
     ui.row(style) { mut ui => ui.text(label, TextStyle { size: th.text_size, color: th.muted.dim(0.7), bold: true, align: .Center }) }
 }
 
@@ -32,7 +34,7 @@ pub fn Ui.disabled_button<Msg>(mut ui: Ui<Msg>, label: str, th: Theme) {
 /// `label` is its name for screen readers.
 pub fn Ui.fab<Msg>(mut ui: Ui<Msg>, icon: Icon, label: str, th: Theme, move msg: Msg) {
     ui.label(label)
-    let style = Style { w: .Px(56.0), h: .Px(56.0), main: .Center, cross: .Center, radius: th.round(56.0), bg: th.accent, grain: th.grain }
+    let style = Style { w: .Px(56.0), h: .Px(56.0), main: .Center, cross: .Center, radius: std.f32.min(th.radius * 1.6, 28.0), bg: th.accent, grain: th.grain }
     ui.tappable(style, move msg) { mut ui => ui.icon(icon, 26.0, th.on_accent) }
 }
 
@@ -48,12 +50,13 @@ pub fn Ui.corner<Msg>(mut ui: Ui<Msg>, gap: f32, body: (mut Ui<Msg>) -> ()) {
 pub fn Ui.radio_mark<Msg>(mut ui: Ui<Msg>, on: bool, th: Theme) {
     ui.stack(Style { w: .Px(24.0), h: .Px(24.0) }) { mut ui =>
         let t = ui.animate("dot", if on { 1.0 } else { 0.0 }, 140.0)
+        let (ground, dot) = if th.filled { (CLEAR, th.accent) } else { (th.accent.dim(t), th.on_accent) }
         let ring = Style {
-            w: .Fill, h: .Fill, main: .Center, cross: .Center, radius: 12.0, border: th.border + 1.0, border_color: th.muted.lerp(th.accent, t)
+            w: .Fill, h: .Fill, main: .Center, cross: .Center, radius: 12.0, border: th.border * 1.5, border_color: th.rim(t), bg: ground
         }
         ui.stack(ring) { mut ui =>
-            let side = 12.0 * t
-            ui.box(Style { w: .Px(side), h: .Px(side), radius: side * 0.5, bg: th.accent })
+            let side = 11.0 * t
+            ui.box(Style { w: .Px(side), h: .Px(side), radius: side * 0.5, bg: dot })
         }
     }
 }
@@ -68,14 +71,15 @@ pub fn Ui.radio<Msg>(mut ui: Ui<Msg>, on: bool, th: Theme, move msg: Msg) {
 pub fn Ui.chip<Msg>(mut ui: Ui<Msg>, label: str, on: bool, th: Theme, move msg: Msg) {
     ui.meaning(Meaning { role: .Checkbox, on })
     let h = th.height - 8.0
+    let t: f32 = if on { 1.0 } else { 0.0 }
+    let (bg, sign, grain) = th.chosen(t)
     let style = Style {
-        h: .Least(h), pad: Insets.xy(14.0, 0.0), gap: 6.0, cross: .Center, radius: th.round(h), bg: if on { th.accent } else { CLEAR }
-        border: if on { 0.0 } else { th.border }, border_color: th.muted, grain: if on { th.grain } else { CLEAR }
+        h: .Least(h), pad: Insets.xy(14.0, 0.0), gap: 6.0, cross: .Center, radius: th.round(h), bg
+        border: th.border, border_color: th.rim(t), grain
     }
-    let color = if on { th.on_accent } else { th.text }
     ui.tappable(style, move msg) { mut ui =>
-        if on { ui.icon(flodd.icons.CHECK, 16.0, color) }
-        ui.text(label, TextStyle { size: th.text_size * 0.9375, color, lines: 1 })
+        if on { ui.icon(flodd.icons.CHECK, 16.0, sign) }
+        ui.text(label, TextStyle { size: th.text_size * 0.9375, color: if on && th.filled { sign } else { th.text }, lines: 1 })
     }
 }
 

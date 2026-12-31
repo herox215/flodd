@@ -153,6 +153,7 @@ priv fn close_row<Msg>(mut ui: Ui<Msg>, r: RowPlace, i: u64, count: u64, name: s
     ui.meaning(Meaning { role: .Slider, value: 1.0 - i.to_f32() / std.f32.max(count.to_f32() - 1.0, 1.0) })
     let handle = open(mut ui, .Stack, Style { w: .Px(48.0), h: .Px(48.0), main: .Center, cross: .Center })
     ui.tree.nodes[handle.node.to_u64()].drags = true
+    ui.tree.nodes[handle.node.to_u64()].rows = count
     // It wants to know when the finger leaves.
     ui.tree.nodes[handle.node.to_u64()].snaps = true
     ui.icon(flodd.icons.DRAG_HANDLE, 24.0, th.muted)

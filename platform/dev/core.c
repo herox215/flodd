@@ -32,6 +32,7 @@ uint32_t fl_answer(uint64_t app, uint32_t id, uint32_t code, const uint8_t *head
 uint64_t fl_file(uint64_t app, uint32_t id, uint8_t *out, size_t len);
 uint32_t fl_pixels(uint64_t app, uint32_t id, const uint32_t *px, size_t count);
 uint32_t fl_loaded(uint64_t app, uint32_t id);
+uint32_t fl_svg(const uint8_t *file, size_t len, uint32_t w, uint32_t *px, size_t count);
 // platform/dev/embed_dev.blood; only the real core has them.
 uint64_t fl_dev_save(uint64_t app, const uint8_t *given, size_t given_len, uint8_t *out, size_t len);
 uint64_t fl_dev_restore(uint64_t app, const uint8_t *bytes, size_t len, uint32_t alive, uint8_t *lost, size_t lost_len);
@@ -42,7 +43,7 @@ uint32_t fl_scan(const uint8_t *gray, size_t gray_len, uint32_t w, uint32_t h, u
 
 #define CALLS(X) X(fl_open) X(fl_close) X(fl_event) X(fl_picture) X(fl_text) X(fl_edit) X(fl_field) X(fl_copied) X(fl_size) \
     X(fl_frame) X(fl_boxes) X(fl_steps) X(fl_load) X(fl_semantics) X(fl_action) X(fl_work) X(fl_answer) X(fl_file) \
-    X(fl_pixels) X(fl_loaded) X(fl_dev_save) X(fl_dev_restore) X(fl_dev_overflows) X(fl_dev_drive) X(fl_dev_seen) X(fl_scan) X(blood_last_trap_code) X(blood_last_trap_msg)
+    X(fl_pixels) X(fl_loaded) X(fl_svg) X(fl_dev_save) X(fl_dev_restore) X(fl_dev_overflows) X(fl_dev_drive) X(fl_dev_seen) X(fl_scan) X(blood_last_trap_code) X(blood_last_trap_msg)
 
 // platform/matter/embed_matter.blood; only a core in which solids fall has them.
 uint64_t fl_matter_lend(uint64_t app, uint64_t number);
@@ -420,6 +421,7 @@ PASS(uint32_t, fl_semantics, (uint64_t app, uint32_t *words, size_t count, uint8
 uint32_t fl_scan(const uint8_t *gray, size_t gray_len, uint32_t w, uint32_t h, uint8_t *out, size_t len) {
     return shown ? shown->core.fl_scan(gray, gray_len, w, h, out, len) : 0;
 }
+uint32_t fl_svg(const uint8_t *file, size_t len, uint32_t w, uint32_t *px, size_t count) { return shown ? shown->core.fl_svg(file, len, w, px, count) : 0; }
 uint64_t fl_compute(const uint8_t *task, size_t len) { return shown && shown->core.fl_compute ? shown->core.fl_compute(task, len) : 0; }
 uint64_t fl_computed(uint64_t found, uint8_t *out, size_t len) { return shown && shown->core.fl_computed ? shown->core.fl_computed(found, out, len) : 0; }
 // The world that is away belongs to the core that gave it. When that has been replaced meanwhile, nobody misses the world, and it stays in memory like the core.
