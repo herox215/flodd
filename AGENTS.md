@@ -136,7 +136,7 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - What does not fit side by side goes into `ui.wrap`. A page that can grow lies in `ui.scroll`. Hundreds of rows need `ui.list`, or `ui.feed` when they differ in height (chat, comments, posts): `ui.feed(s.posts.len(), flodd.Feed { }, style) { mut ui, i => .. }`.
 - `ui.key(id)` goes before each item of a changing list. `ui.label("..")` goes before each control without text, `ui.test_id("..")` where a test needs a fixed name.
 - Overlays (`ui.dialog`, `ui.sheet`, `ui.menu`, `ui.snackbar`) come after the screen in a `ui.stack` that fills the window. Call them on every build with `shown`. The last one lies on top and takes the taps there, so a `ui.snackbar` that a sheet should cover comes before it.
-- What belongs to one thing on the page instead lies beside it: `ui.float(s.open, style) { .. }` right after that thing, which takes no space and leaves the page in use. `ui.hoverable` hears the mouse come and go, and `ui.tip("Delete", th) { .. }` around an icon button names it.
+- What belongs to one thing on the page instead lies beside it: `ui.float(s.open, style) { .. }` right after that thing, which takes no space and leaves the page in use. `ui.hoverable` hears the mouse come and go, `ui.mouse()` says where it is, seen from the container around it, and `ui.tip("Delete", th) { .. }` around an icon button names it.
 - A list that rows are added to and taken from: `ui.animated_list(ids, style) { mut ui, i => .. }` in place of a column with `ui.key`. One thing in place of another, such as a step or an answer after a spinner: `ui.cross_fade(id, style) { mut ui => .. }`.
 - A message that goes away: `ui.snackbar(s.gone, "Deleted", 0.0, th) { mut ui => ui.snackbar_action("Undo", th, .Undo) }`, and `let _ = w.after(4000.0, .Hide)` in `on`.
 - Many rows, or data to search in, belong in a database: `w.query`, `w.change` and `examples/notes`. A released step never changes; add one at the end.
@@ -162,6 +162,7 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - A game: keys that are held and gamepads are `w.hold(.Held)` with `s.held.has("W")`, several fingers `ui.touches`, `ui.stick` and `ui.trigger`, a beat for each picture
   `ui.every_frame`, a figure that walls stop `s.walls.walk(mut s.hero, way, seconds)`, and what a shot hits `s.walls.ray(from, way)`: the guide, "Games", and `examples/yard`.
   Its steps for `flodd run` are `'press W'`, `'release W'`, `'stick left 0 1'`, `'finger 1 Walk'` and `'lift 1'`.
+- Confetti, snow, sparks and other small things that fly over a page are `ui.particles`. They cost no build of the view.
 - An animation from a designer is `ui.lottie` after `flodd lottie FILE.json`, a shader `ui.effect` after `flodd effect FILE.frag`, or `ui.picture_effect` when it reads photos: the guide, "Animations and effects from files", and `examples/effects`.
 - A video is `ui.video`, a web page inside the app `ui.web_page`, a GIF `ui.moving_image`: the guide, "Videos, moving pictures and web pages". An answer in Markdown is `ui.markdown`, numbers are `ui.chart`.
 - What takes longer than a few milliseconds is `w.compute(task, .Done)` with a function `compute` beside `on` and `view`: the guide, "Long calculations", and `examples/primes`.

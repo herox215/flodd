@@ -120,6 +120,8 @@ priv fn run(p: [u32], mut m: [f32], mut held: Vec<f32>, shown: [flodd.shelf.Show
                     at = if any == 0 { p[at + 2].to_u64() } else { at + 3 }
                 }
                 ELSE => {
+                    // So that the word two further on from it is the one that says where it ends.
+                    forks[forks.len() - 1].from = at - 1
                     for i in 0..LANES { held[i] = held[top - LANES + i] }
                     let any = share(held, 0)
                     all = any == LANES
@@ -157,7 +159,10 @@ priv fn run(p: [u32], mut m: [f32], mut held: Vec<f32>, shown: [flodd.shelf.Show
                     let _ = forks.try_pop()
                     for i in 0..LANES { held[i] = held[top - 2 * LANES + i] }
                     held.truncate(top - 2 * LANES)
-                    all = share(held, 0) == LANES
+                    let any = share(held, 0)
+                    all = any == LANES
+                    // After a `continue` or `break` of all, on to the end of what is around it.
+                    if any == 0 && k > 0 { let from = forks[k - 1].from; at = p[if forks[k - 1].loops { from - 1 } else { from + 2 }].to_u64() }
                 }
             }
             continue

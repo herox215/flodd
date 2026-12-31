@@ -168,6 +168,11 @@ pub struct Tree {
     priv untold: u64 = 0
     /// See `passing.blood`.
     priv passers: Vec<Passer> = []
+    /// See `mouse.blood`. Where the mouse is in the window.
+    priv watchers: Vec<Watcher> = []
+    priv mouse: Option<(f32, f32)> = .None
+    /// What flies in a node, see `particles.blood`.
+    priv flurries: Vec<Flurry> = []
     /// Nodes whose inside is turned or scaled, by their id, see `warp.blood`.
     priv warps: Vec<Warp> = []
     /// What the nodes that show a space have in it, by their id, see `space.blood`.

@@ -280,5 +280,7 @@ priv fn two_colors(asked: [u32; 8], fine: bool) -> (u8, u32, u32) {
     if high - low < SAME { let v = mean(dots, 0xff); return (0, v, v) }
     let mask: u32 = 0
     for i in 0..8u64 { if light(dots[i]) * 2 > low + high { mask |= 1 << i.to_u32() } }
+    // Where lines stand apart, the space above a sign has the second colour. So that is the one of the upper edge.
+    if mask & 3 == 3 { mask ^= 0xff }
     (mask.to_u8(), mean(dots, mask), mean(dots, mask ^ 0xff))
 }

@@ -164,7 +164,7 @@ pub fn App.frame<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, now: f6
     app.hold_press(now, parts)
     let work = app.ui.stale || app.ui.repaint || flinging
     // Without work nothing has moved.
-    if parts.passing && work && !app.ui.stale && app.ui.tree.has_passed(app.ui.window) { app.ui.stale = true }
+    if work && !app.ui.stale && app.has_moved(parts) { app.ui.stale = true }
     app.settle(view, on, parts)
     app.ui.in_frame = false
     if !app.ui.naps.is_empty() { if parts.drawing || parts.space || parts.lottie || parts.effects { app.ui.wake() } else { app.ui.animating = true } }
@@ -185,6 +185,7 @@ pub fn App.frame<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, now: f6
         app.ui.repaint = app.waiting
         if app.waiting { app.ui.tree.damage = damage; return Frame { waits: true } }
         if parts.pictures && app.ui.tree.fades { app.ui.repaint = true; fades = true }
+        if parts.particles && app.ui.tree.flying() { fades = true }
         if parts.web { app.load_pictures(parts) }
         if parts.views { app.place_views() }
     }
@@ -202,12 +203,13 @@ pub fn App.frame<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, now: f6
     }
 }
 
-/// Moves on what a finger or a wheel set going, and answers whether something moved.
+/// Moves on what a finger or a wheel set going and what flies, and answers whether something moved.
 fn Touching.go_on<Msg>(mut touching: Touching, mut ui: Ui<Msg>, now: f64, parts: Parts) -> bool {
     touching.roll_out(mut ui, now)
     let gliding = touching.glide(mut ui, now)
     let sprung = parts.bounce && touching.spring_on(mut ui, now)
-    touching.coast(mut ui, now, parts) || gliding || sprung
+    let flew = parts.particles && !ui.tree.flurries.is_empty() && ui.tree.fly(now)
+    touching.coast(mut ui, now, parts) || gliding || sprung || flew
 }
 
 /// Something still moves, so the next frame can differ without an event.
@@ -272,8 +274,14 @@ fn App.settle<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, view: (S, 
         // little room is, and then makes more of it, would go on for ever.
         if parts.room { app.ui.tree.tries = if app.ui.tree.short_list { std.num.min(app.ui.tree.tries + 1, MOST_TRIES) } else { 0 } }
         if app.ui.tree.short_list { app.ui.stale = true; if parts.room && app.ui.tree.tries < MOST_TRIES { app.ui.animating = true } }
-        if parts.passing && app.ui.tree.has_passed(app.ui.window) { app.ui.stale = true }
+        if app.has_moved(parts) { app.ui.stale = true }
     }
+}
+
+/// Whether a node that asked where it is, or where the mouse is, would get another answer now.
+@inline
+priv fn App.has_moved<S, Msg>(mut app: App<S, Msg>, parts: Parts) -> bool {
+    parts.passing && app.ui.tree.has_passed(app.ui.window) || parts.mouse && app.ui.tree.has_moused(app.ui.window)
 }
 
 fn App.deliver<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, on: (mut S, move Msg, mut Work<Msg>) -> (), parts: Parts) {
@@ -286,8 +294,15 @@ fn App.deliver<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, on: (mut 
 
 priv fn App.route<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, move e: Event, parts: Parts) -> bool {
     match move e {
-        .Down { x, y, t, mouse } => app.down(x, y, t, mouse, parts)
-        .Move { x, y, t } => app.drag_to(x, y, t, parts)
+        .Down { x, y, t, mouse } => {
+            // A finger is no mouse, and sends one away that was there.
+            if parts.mouse { if mouse { app.mouse_at(x, y) } else { app.mouse_at(-1.0, -1.0) } }
+            app.down(x, y, t, mouse, parts)
+        }
+        .Move { x, y, t } => {
+            if parts.mouse && app.ui.tree.mouse is .Some(_) { app.mouse_at(x, y) }
+            app.drag_to(x, y, t, parts)
+        }
         .Up { x, y, t } => app.up(x, y, t, parts)
         .Cancel => app.cancel(parts)
         .Pause => app.cancel(parts)

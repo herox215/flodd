@@ -735,7 +735,8 @@ w.address("notes/${s.open}", "Note ${s.open}")       // at the end of `on`: the 
 - An app with a file `web/paths` has real paths as addresses, `/notes/5/` instead of `/#notes/5`. The build follows the links to
   `"#notes/5"` and writes a folder with a page for each. The file names addresses that no link leads to, one per line, and may be
   empty. It needs no special server and works in any folder. Addresses without a page, such as those of new data, and
-  the single file keep the `#`, and old links with `#` still work. `examples/blog` has paths.
+  the single file keep the `#`, and old links with `#` still work. So does the address of a section on the start, which shows the same texts under
+  the same title: `/#prices` stays one, unless the file names it. `examples/blog` has paths.
 - The browser fills in saved logins and offers to save new ones, if fields say what they are for with `ui.entry`. On Android the
   password manager of the phone does, and a code from a message is offered on every phone: `.Code`.
 - The keyboard of a phone makes the page smaller, so that nothing lies behind it, in Chrome and Firefox on Android and in Safari from
@@ -1126,7 +1127,8 @@ ui.effect(GLOW, [ui.seconds(true), warmth], flodd.Style { w: .Fill, h: .Fill, bg
 - The inputs are the uniforms in their order, a number for each `float` and two for a `vec2`. `ui.seconds` and `ui.animate` for them need a container around them; at the top of
   `view` they stand still. Flodd fills a `vec2` named `uSize`, `uResolution` or `iResolution` with
   the size of the box itself. The constant has the list above it.
-- A shader is drawn anew only when an input changes, so without the time in it a page rests. The software renderer takes fewer pixels while it moves.
+- A shader is drawn anew only when an input changes, so without the time in it a page rests. The software renderer, which a terminal has, takes fewer pixels while it moves, so
+  that it looks blurred there. Leave what stands still to a picture or a shader without the time, and lay the one that moves over it, clear where nothing moves.
 - Give an effect a `bg` that is about as dark as it is. The status bar of a phone takes its black or white from that.
 - A shader that reads pictures says `uniform sampler2D uPhoto;` for each, up to four, and `texture(uPhoto, place)`, where 0 and 1 are the edges of the picture:
   `ui.picture_effect(WATER, [t, 1.5], ["valley.jpg"], style) { _ => }` names them in the order of the file, from `assets/` or from `w.add_picture`. Until all are there, the box shows its `bg`.
@@ -1329,6 +1331,13 @@ ui.snackbar(s.gone, "Deleted", 0.0, th) { mut ui => ui.snackbar_action("Undo", t
 - `ui.passing(style) { mut ui, x, y => .. }` tells a part where its middle stands in the window: 0 is the middle, -1 the left or upper edge, 1 the right or lower one.
   It is built again while the page scrolls, so a card can turn to the reader: `ui.turn(flodd.Pose { turn_x: if ui.is_still() { 0.0 } else { y * 20.0 } }, ..)`. It keeps
   its size while it does. `examples/showcase` has one.
+- `ui.particles(flodd.Particles { once: true, count: 150, way: (0.0, -420.0), spread: 0.9, fall: 420.0, slow: 1.8, paper: true, seed: s.wins }, [GOLD, ROSE])` throws confetti once, and
+  again for another `seed`. Without `once` new ones come all the time: snow has `at: (0.5, 0.0), from: (1.0, 0.0), way: (8.0, 34.0)`, sparks have `fades`. Put it into a `ui.stack` after what they fly
+  over; touch goes through. The view is not built again while they fly, out of sight they rest, and each is one box more for the graphics chip, up to 2,000. In a `ui.space` it is `g.spray`.
+- `ui.mouse()` tells where the mouse is, seen from the container around it: `let m = ui.mouse()` has `m.here`, `m.x` and `m.y` from its upper left corner, its size `m.w` and `m.h`,
+  and `m.over()`. For what lights up around the mouse, a line in a chart, a card that leans to it or eyes that follow it, wherever in the window it is. A finger has no place until it
+  touches, so show the same in another way as well. While that container is in sight, each step of the mouse builds the page. `examples/showcase` has a pair of eyes, and
+  `flodd run showcase 'tap Animation' 'mouse Eyes for the mouse'` puts the mouse there.
 - `ui.zoom(s.zoom, 6.0, style, { z => Msg.Zoom(z) })` brings its content closer with two fingers, or with Ctrl and the wheel. Give it
   buttons with `s.zoom.step(2.0, 6.0)` as well, for people who cannot use two fingers.
   In a browser two fingers elsewhere still zoom the whole page.
@@ -1653,7 +1662,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 | Web: `hello`, compressed, without them | | 53 KB, and 19 KB for the script and the ready-made first picture |
 
 - Say in `embed.blood` what the app has, and it does not carry the rest: `const PARTS: flodd.Parts = flodd.Parts { icons: true,
-  ..flodd.Parts.none() }`. Writing and selecting text is 13 KB of a compressed web app, icons 3 KB, `ui.draw` 3 KB more, pictures 7 KB, `ui.web_image` 3 KB more, `ui.turn` 8 KB, `passing` for `ui.passing` 0.9 KB,
+  ..flodd.Parts.none() }`. Writing and selecting text is 13 KB of a compressed web app, icons 3 KB, `ui.draw` 3 KB more, pictures 7 KB, `ui.web_image` 3 KB more, `ui.turn` 8 KB, `passing` for `ui.passing` 0.9 KB, `mouse` for `ui.mouse` 1 KB, `particles` for `ui.particles` 2 KB,
   `ui.zoom` 4 KB, `ui.space` 23 KB, `ui.lottie` 18 KB, `ui.effect` 13 KB, `ui.look` 12 KB, `translate` for the translation by a browser 1 KB, `scrollbars` 0.6 KB, `floats` for `ui.float`, `ui.hoverable` and `ui.tip` 1.6 KB. `flodd.Parts { }` is everything. The web and Android
   builds stop with a message when the app shows a part it left out; `tools/flodd parts APP` also names the parts it never shows.
 - A release for Android or Linux is linked by `packages/command/small/link.blood`: the app and its host become one library, and a heap of 150 lines takes

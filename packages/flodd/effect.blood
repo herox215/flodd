@@ -131,8 +131,8 @@ fn paint_effect(t: Tree, i: u64, rect: Rect, above: f32, mut out: DisplayList, p
     out.cmds.push(.Film { rect, id: e.id, radius: t.nodes[i].style.radius, alpha: (clampf(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() })
 }
 
-/// So many steps for 64 pixels each may a picture take when the next one comes soon, about 10 ms, and so many when it stays. A picture that would take
-/// more has fewer pixels.
+/// So many steps for 64 pixels each may a picture take from one core when the next one comes soon, about 10 ms, and so many when it stays. A picture that
+/// would take more has fewer pixels.
 priv const MOVING_STEPS: f32 = 150000.0
 priv const STILL_STEPS: f32 = 3000000.0
 
@@ -155,7 +155,7 @@ fn EffectView.due(e: EffectView, mut c: flodd.raster.Canvas, list: DisplayList, 
         cost = (work / 4).to_u32() + 1
     }
     let (w, h) = ((box.x1 - box.x0).to_f32(), (box.y1 - box.y0).to_f32())
-    let most = (if e.moves { MOVING_STEPS } else { STILL_STEPS }) / cost.to_f32() * 64.0
+    let most = (if e.moves { MOVING_STEPS } else { STILL_STEPS }) * c.crew / cost.to_f32() * 64.0
     let k = std.f32.min(1.0, (most / std.f32.max(w * h, 1.0)).sqrt())
     let (at, due) = c.still(e.id, stamp, std.f32.max(std.f32.round(w * k), 4.0).to_u32(), std.f32.max(std.f32.round(h * k), 4.0).to_u32())
     .Some((at, due, cost, places))

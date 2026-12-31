@@ -10,6 +10,7 @@ pub fn App.hover<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, parts: Parts = Pa
     let at = hit_test(app.ui, app.ui.tree.root, x, y, parts)
     let look: Pointer = .Arrow
     if parts.floats { app.rest_on(at) }
+    if parts.mouse { app.mouse_at(x, y) }
     let over_bar = parts.scrollbars && app.touching.find_bar(mut app.ui, at, x, y, parts)
     // Beside its texts, a column that selects them is no text.
     if at != NIL && app.ui.tree.nodes[at.to_u64()].kind is .Text && app.ui.tree.area_of(at) != NIL { look = .Text }

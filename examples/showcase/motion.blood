@@ -1,10 +1,10 @@
 /// Movement: a picture that flies to its page, things that fade into each other, turning and coming closer.
 namespace showcase
 
-@derive(Copy, Eq, flodd.Keep) enum MotionMsg { Next, Wide, Tilt(f32), Zoom(flodd.Zoom) }
+@derive(Copy, Eq, flodd.Keep) enum MotionMsg { Next, Wide, Win, Tilt(f32), Zoom(flodd.Zoom) }
 
 @derive(Copy, flodd.Keep)
-struct Motion { step: u64 = 0, wide: bool = false, tilt: f32 = 0.55, zoom: flodd.Zoom = flodd.Zoom { } }
+struct Motion { step: u64 = 0, wide: bool = false, wins: u32 = 0, tilt: f32 = 0.55, zoom: flodd.Zoom = flodd.Zoom { } }
 
 const SCENES: [(str, u32, u32); 4] = [("Morning", 0xf7a14a, 0xd8436b), ("Forest", 0x2f9e6e, 0x0d3b4c), ("Sea", 0x3aa0e8, 0x263a9c), ("Night", 0x5b3fa8, 0x140f33)]
 
@@ -12,6 +12,7 @@ fn Motion.on(mut m: Motion, what: MotionMsg) {
     match what {
         .Next => m.step = (m.step + 1) % 3
         .Wide => m.wide = !m.wide
+        .Win => m.wins += 1
         .Tilt(v) => m.tilt = v
         .Zoom(z) => m.zoom = z
     }
@@ -66,6 +67,24 @@ fn motion(m: Motion, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                 ui.turn(flodd.Pose { turn_x: lean, eye: 600.0 }, flodd.Style { w: .Fill, h: .Px(130.0) }) { mut ui => scene(2, 16.0, mut ui) }
             }
         }
+        part("Eyes for the mouse", "They look at it wherever it is in the window. A finger is nowhere until it touches, so then they look at you.", th, mut ui) { mut ui =>
+            ui.row(flodd.Style { w: .Fill, main: .Center, gap: 12.0 }) { mut ui => for _ in 0..2u64 { eye(mut ui) } }
+            ui.column(flodd.Style { w: .Fill, cross: .Center }) { mut ui =>
+                let m = ui.mouse()
+                ui.text(if m.here { "Mouse at ${m.x.to_i32()}, ${m.y.to_i32()} from here" } else { "No mouse here" }, th.note())
+            }
+        }
+        part("Confetti, snow and sparks", "Where each of them is follows from the time alone.", th, mut ui) { mut ui =>
+            ui.stack(flodd.Style { w: .Fill, h: .Px(220.0), radius: 16.0, bg: flodd.Color.hex(0x140f33) }) { mut ui =>
+                ui.particles(flodd.Particles { count: 70, at: (0.5, 0.0), from: (1.0, 0.0), way: (8.0, 34.0), spread: 0.3, lasts: 8.0, size: 5.0 }, [flodd.Color.hex(0xffffff), flodd.Color.hex(0xb9b4e8)])
+                ui.particles(flodd.Particles { count: 50, at: (0.5, 1.0), way: (0.0, -150.0), spread: 0.4, fall: 60.0, lasts: 1.6, size: 4.0, fades: .Some(flodd.Color.hex(0xc8281e)) }, [flodd.Color.hex(0xffd27a), flodd.Color.hex(0xf59a3c)])
+                if m.wins > 0 {
+                    let colors = [flodd.Color.hex(0xf7c948), flodd.Color.hex(0xe8456b), flodd.Color.hex(0x3aa0e8), flodd.Color.hex(0x2fbf8a)]
+                    ui.particles(flodd.Particles { once: true, count: 150, at: (0.5, 0.75), way: (0.0, -420.0), spread: 0.9, fall: 420.0, slow: 1.8, size: 9.0, paper: true, seed: m.wins }, colors)
+                }
+            }
+            buttons([("Hurray", .Motion(.Win))], th, mut ui)
+        }
         part("Closer with two fingers", "Letters and icons stay sharp.", th, mut ui) { mut ui =>
             ui.zoom(m.zoom, 6.0, flodd.Style { w: .Fill, h: .Px(200.0), radius: 16.0 }, { z => Msg.Motion(.Zoom(z)) }) { mut ui =>
                 ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center, gap: 8.0, radius: 16.0, bg: th.page }) { mut ui =>
@@ -74,6 +93,20 @@ fn motion(m: Motion, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                 }
             }
             buttons([("Further away", .Motion(.Zoom(m.zoom.step(0.5, 6.0)))), ("Closer", .Motion(.Zoom(m.zoom.step(2.0, 6.0))))], th, mut ui)
+        }
+    }
+}
+
+priv fn eye(mut ui: flodd.Ui<Msg>) {
+    ui.stack(flodd.Style { }) { mut ui =>
+        let m = ui.mouse()
+        let (x, y) = if m.here { (m.x - 42.0, m.y - 42.0) } else { (0.0f32, 0.0f32) }
+        let far = std.f32.sqrt(x * x + y * y)
+        let near = std.f32.min(0.2, 20.0 / std.f32.max(far, 1.0))
+        ui.meaning(flodd.Meaning { role: .Hidden })
+        ui.draw(84.0, 84.0) { mut d =>
+            d.circle(42.0, 42.0, 42.0, flodd.Color.hex(0xf4efe6))
+            d.circle(42.0 + x * near, 42.0 + y * near, 16.0, flodd.Color.hex(0x1a1420))
         }
     }
 }

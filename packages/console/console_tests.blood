@@ -5,8 +5,8 @@ test "two colours keep the edge between them, and flat cells have none" {
     let white: u32 = 0xffffff
     assert two_colors([0, white, 0, white, 0, white, 0, white], true) == (0xaa, white, 0)
     assert two_colors([white, white, white, white, white, white, white, white], true).0 == 0
-    // Quarters of a cell average two dots each.
-    assert two_colors([white, white, 0, 0, 0, 0, 0, 0], false) == (0x0f, 0x808080, 0)
+    // Quarters of a cell average two dots each. The colour of the upper edge is the one behind the sign.
+    assert two_colors([white, white, 0, 0, 0, 0, 0, 0], false) == (0xf0, 0, 0x808080)
 }
 
 test "a thin line fills the dots that it lies in, and what is larger stays as it is" {

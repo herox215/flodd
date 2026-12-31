@@ -246,7 +246,10 @@ priv fn Host.edited<S, Msg>(mut host: Host<S, Msg>) -> bool {
 /// Stores an encoded picture under a name, see [[flodd.App.add_picture]]. The bytes are copied.
 /// Answers false when they are not a picture.
 pub fn Host.picture<S, Msg>(mut host: Host<S, Msg>, name: str, bytes: [u8], parts: flodd.Parts = flodd.Parts { }) -> bool {
-    parts.pictures && (try host.app.add_picture(name, bytes.to_vec())).is_ok()
+    let known = parts.pictures && (try host.app.add_picture(name, bytes.to_vec())).is_ok()
+    // An effect or a solid may read it, too, on a screen on which nothing else moves.
+    if known && (parts.samples || parts.surfaces) { host.app.repaint_picture(flodd.key_of(name), parts) }
+    known
 }
 
 /// Builds, lays out and paints. `px` is the host's buffer of `canvas.pixels()` RGBA pixels, kept

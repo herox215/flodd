@@ -1,0 +1,83 @@
+namespace flodd
+
+priv struct Den { memo: bool = false, rev: u64 = 0 }
+@derive(Copy)
+priv enum Peep { Never }
+
+priv fn den_on(mut _s: Den, move _m: Peep, mut _w: Work<Peep>) { }
+
+/// 100 by 100, with a part 20 high that begins 10 to the right and 60 down.
+priv fn den(s: Den, mut ui: Ui<Peep>) {
+    ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.box(Style { w: .Fill, h: .Px(60.0) })
+        if s.memo { ui.memo(s.rev, Style { w: .Fill }) { mut ui => eyes(mut ui) } } else { eyes(mut ui) }
+        ui.box(Style { w: .Fill, h: .Px(500.0) })
+    }
+}
+
+priv fn eyes(mut ui: Ui<Peep>) {
+    ui.row(Style { pad: Insets { l: 10.0 } }) { mut ui =>
+        ui.column(Style { w: .Px(50.0), h: .Px(20.0) }) { mut ui =>
+            let m = ui.mouse()
+            ui.text_box(if m.here { "${m.x} ${m.y} ${m.w} ${m.h} ${m.over()}" } else { "gone" }, TextStyle { }, Style { w: .Fill, h: .Fill })
+        }
+    }
+}
+
+priv fn peeped(app: App<Den, Peep>) -> str {
+    for n in app.ui.tree.nodes { if !n.text.is_empty() { return n.text.clone() } }
+    ""
+}
+
+test "a part of the page hears where the mouse is" {
+    provide { std.sys.Host } {
+        for memo in [false, true] {
+            let app = App.new<Den, Peep>(Den { memo }, test_fonts()?, 100.0, 100.0)
+            let _ = app.frame(0.0, den, den_on)
+            assert peeped(app) == "gone"
+            // On it, and beside it.
+            let _ = app.hover(20.0, 65.0)
+            assert app.frame(16.0, den, den_on).changed && peeped(app) == "10.0 5.0 50.0 20.0 true"
+            let _ = app.hover(5.0, 10.0)
+            let _ = app.frame(32.0, den, den_on)
+            assert peeped(app) == "-5.0 -50.0 50.0 20.0 false"
+            // The same place again is nothing to build for, and it asks for no other picture.
+            let _ = app.hover(5.0, 10.0)
+            let f = app.frame(48.0, den, den_on)
+            assert !f.changed && !f.animating && app.ui.tree.stats.builds == 0
+            // The page moves under the mouse.
+            let _ = app.event(.Wheel { x: 5.0, y: 10.0, dy: 30.0 }, den, den_on)
+            let _ = app.frame(64.0, den, den_on)
+            assert peeped(app) == "-5.0 -20.0 50.0 20.0 false"
+            // Far away it costs nothing, and it is right when it comes back.
+            let _ = app.event(.Wheel { x: 5.0, y: 10.0, dy: 300.0 }, den, den_on)
+            let _ = app.frame(80.0, den, den_on)
+            let _ = app.hover(50.0, 50.0)
+            let _ = app.frame(96.0, den, den_on)
+            assert app.ui.tree.stats.builds == 0
+            let _ = app.event(.Wheel { x: 5.0, y: 10.0, dy: -330.0 }, den, den_on)
+            let _ = app.frame(112.0, den, den_on)
+            assert peeped(app) == "40.0 -10.0 50.0 20.0 false"
+            // Out of the window.
+            let _ = app.hover(-1.0, -1.0)
+            let _ = app.frame(128.0, den, den_on)
+            assert peeped(app) == "gone"
+        }
+    }
+}
+
+test "a mouse with a pressed button still has its place, and a finger has none" {
+    provide { std.sys.Host } {
+        let app = App.new<Den, Peep>(Den { }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, den, den_on)
+        let _ = app.event(.Down { x: 20.0, y: 65.0, t: 1.0, mouse: true }, den, den_on)
+        let _ = app.event(.Move { x: 21.0, y: 66.0, t: 2.0 }, den, den_on)
+        let _ = app.frame(16.0, den, den_on)
+        assert peeped(app) == "11.0 6.0 50.0 20.0 true"
+        let _ = app.event(.Up { x: 21.0, y: 66.0, t: 3.0 }, den, den_on)
+        let _ = app.event(.Down { x: 20.0, y: 65.0, t: 100.0 }, den, den_on)
+        let _ = app.event(.Move { x: 21.0, y: 66.0, t: 101.0 }, den, den_on)
+        let _ = app.frame(116.0, den, den_on)
+        assert peeped(app) == "gone"
+    }
+}

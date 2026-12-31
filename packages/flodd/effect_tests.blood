@@ -121,6 +121,19 @@ test "an effect that reads pictures shows once all of them are here, and again w
     }
 }
 
+test "an effect on a still page shows a picture that the host brings later" {
+    provide { std.sys.Host } {
+        let h = flodd.embed.Host.open<Demo, Say>(Demo { }, 100.0, 100.0, 1.0, std.sys.Fs.read("assets/WorkSans.fonts")?)?
+        let px: Vec<u32> = Vec.filled(10000, 0)
+        let damage: [i32; 4] = [0; 4]
+        assert h.picture("red", plain(8, 8, RED)?)
+        for t in [0.0f64, 1.0, 2.0] { let _ = h.frame(t, mut px, mut damage, copied_page, demo_on); let _ = h.decode_waiting() }
+        assert h.picture("ramp", ramp()?)
+        for t in [3.0f64, 4.0, 5.0] { let _ = h.frame(t, mut px, mut damage, copied_page, demo_on); let _ = h.decode_waiting() }
+        assert px[2 * 100 + 20] == 0xff0000c8
+    }
+}
+
 test "the graphics chip gets the places of the pictures behind the text" {
     provide { std.sys.Host } {
         let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)

@@ -5,7 +5,8 @@
 // texts, `first` the ready-made picture and `preview` a PNG for shared links.
 // The first page is the start. With the file PATHS there is one for each address that the app links to, found by following
 // the links, and for each line of the file, which may be empty: an address that no link leads to. An app with several languages has all of them once
-// for each. The page with the address 404 is for those that do not exist. FIRST=0 leaves out the pictures, TEXT=0 the texts.
+// for each. An address that shows the same texts and title as the start is a place on it, such as a section that the app scrolls to, and stays
+// behind the #. The page with the address 404 is for those that do not exist. FIRST=0 leaves out the pictures, TEXT=0 the texts.
 import fs from "node:fs"
 import path from "node:path"
 import { opener } from "./app.mjs"
@@ -24,6 +25,8 @@ const { languages, pictures, previews } = JSON.parse(fs.readFileSync(website, "u
 const files = pictures.map(file => [path.basename(file), fs.readFileSync(file)]), names = files.map(([name]) => name)
 const paths = list !== undefined
 
+// The places on the start, by language and address.
+const places = new Set()
 // An address becomes a folder, so it must be a plain relative path.
 const plain = a => a !== NOWHERE && a.split("/").every(part => part && !part.startsWith(".")) && !/[\\?#%:*"<>|\0-\x1f]/.test(a)
 // `de/notes/5` is the address `notes/5` in German, and any other one is in the language of the page that it is on.
@@ -34,19 +37,21 @@ const parted = (a, language) => {
 // A page has a <base>, so every link starts at the folder of the website.
 const href = language => to => {
   const [tongue, a] = parted(to, language), home = languages.indexOf(tongue) > 0 ? tongue + "/" : ""
-  return paths && plain(a) ? encodeURI(home + a) + "/" : a ? `${home}#${encodeURI(a)}` : home || "./"
+  return paths && plain(a) && !places.has(`${tongue} ${a}`) ? encodeURI(home + a) + "/" : a ? `${home}#${encodeURI(a)}` : home || "./"
 }
 
 const pages = []
+// What a page says, with links as the app has them.
+const said = (address, language) => pageText((address, w, h) => open(address, w, h, { language }), address, to => to, names)
+
 function page(address, language) {
   const how = { language }
   const at = (address, w, h) => open(address, w, h, how), shown = (address, w, h, scale) => open(address, w, h, { ...how, scale, files })
-  const { html, title, about, data, links } = pageText(at, address, href(language), names)
+  const { html, title, about, data } = pageText(at, address, href(language), names)
   // A website with several languages says with each page which one it has, whatever the browser prefers.
   const follows = !language && DEVICE.split(" ").includes("language")
   const first = FIRST === "0" ? "" : firstPicture(shown, sizes.split(" ").map(Number), address, follows, names)
   pages.push({ address, language, title, about, data, text: TEXT === "0" ? "" : html, first, preview: address === NOWHERE ? "" : preview(address, how) })
-  return links
 }
 
 // What a link to the page shows in a messenger: the page itself, or nothing when the core cannot draw it or draws only one colour.
@@ -64,19 +69,23 @@ if (previews) {
   fs.rmSync(previews, { recursive: true, force: true })
   fs.mkdirSync(previews, { recursive: true })
 }
+const found = []
 for (const language of languages.length ? languages : [""]) {
-  const queue = ["", ...(paths ? fs.readFileSync(list, "utf8").split("\n").filter(plain) : [])]
+  const start = said("", language), listed = paths ? fs.readFileSync(list, "utf8").split("\n").filter(plain) : [], queue = ["", ...listed]
   for (const address of queue) {
     // An address that the app does not know shows the start, and that has its page.
     if (address && open(address, 1000, 1000, { language }).address !== address) { console.error(`no page for "${address}": the app does not know it`); continue }
-    if (pages.length === MOST) { console.error(`only the first ${MOST} pages were written`); break }
-    const links = page(address, language)
+    const { html, title, links } = address ? said(address, language) : start
+    if (address && !listed.includes(address) && html === start.html && title === start.title) { places.add(`${language} ${address}`); continue }
+    if (found.length === MOST) { console.error(`only the first ${MOST} pages were written`); break }
+    found.push([address, language])
     if (paths) for (const link of links) {
       const [tongue, to] = parted(link, language)
       if (tongue === language && plain(to) && !queue.includes(to)) queue.push(to)
     }
   }
 }
+for (const [address, language] of found) page(address, language)
 // What a server shows for an address without a page. An app that knows the address 404 has a screen for it. Any other one shows its start, but
 // not before it is there, because it may know the address itself.
 const [start] = pages

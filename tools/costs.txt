@@ -6,6 +6,8 @@ side_scroll: ui.side_scroll(STYLE) WORDS
 memo: ui.memo(1, STYLE) WORDS
 room [room]: ui.room(STYLE) { mut ui, w, _h => if w > 90.0 { ui.text("Text", FONT) } }
 passing [passing]: ui.passing(STYLE) { mut ui, _x, y => if y < 0.9 { ui.text("Text", FONT) } }
+particles [particles]: ui.particles(flodd.Particles { }, [th.accent], STYLE)
+mouse [mouse]: { let m = ui.mouse(); if m.over() { ui.text("Text", FONT) } }
 list [scrollbars]: ui.list(1000, 40.0, STYLE) CELL
 feed [scrollbars]: ui.feed(1000, flodd.Feed { }, STYLE) CELL
 theme_from: ui.stack(flodd.Style { bg: flodd.Theme.from(flodd.Color.hex(0x0b6e4f), false).page }) { mut _ui => () }

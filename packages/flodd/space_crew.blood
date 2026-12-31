@@ -7,11 +7,15 @@ namespace flodd
 priv const ROWS: u64 = 8
 priv const SHAPES: u64 = 128
 
+/// So many times as much as one core may an effect take, because a computer has at least so many cores.
+priv const CREW: f32 = 4.0
+
 /// The faces of some shapes, and which of them each piece of the picture has.
 priv struct Heap3 { faces: Vec<Face> = [], rows: Vec<Vec<u32>> = [] }
 
 /// Draws all spaces and effects of the list ahead that have changed, as far as they are seen. [[flodd.raster.Canvas.draw]] finds them finished then.
 pub fn flodd.raster.Canvas.draw_ahead(mut c: flodd.raster.Canvas, list: DisplayList, parts: Parts) needs { std.tasks.Tasks } {
+    c.crew = CREW
     let all = c.outer(list.damage)
     let clip = all
     for cmd in list.cmds {

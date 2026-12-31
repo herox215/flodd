@@ -204,6 +204,7 @@ priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, o
     if parts.space { paint_space(mut t, i, r, over.alpha, mut out, parts) }
     if parts.lottie { paint_lottie(t, i, r, over.alpha, mut out) }
     if parts.effects { paint_effect(t, i, r, over.alpha, mut out, parts) }
+    if parts.particles && !t.flurries.is_empty() { paint_particles(t, i, r, seen, clip, over.alpha, mut out) }
     assert parts.texts || !t.nodes[i].selects
     if kind is .Text | .Field | .Area {
         let sel: Option<Selection> = if parts.texts { t.nodes[i].marked(over) } else { .None }

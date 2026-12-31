@@ -57,7 +57,7 @@ pub fn Host.seen<S: flodd.Keep, Msg>(mut host: Host<S, Msg>, bits: u32, room: u6
     let copied = if bits & COPY != 0 { host.app.copied.clone() ?? "" } else { "" }
     let out: Vec<u8> = []
     let size = host.app.ui.window
-    for n in [bits, if host.app.moves(parts) { 1 } else { 0 }, size.w.to_bits(), size.h.to_bits(), host.app.ui.duplicate_keys, list.items.len().to_u32(), list.text.len().to_u32(), large.len().to_u32(), copied.len().to_u32()] { out.push_u32_le(n) }
+    for n in [bits, if host.app.moves(parts) || (parts.particles && host.app.ui.tree.flying()) { 1 } else { 0 }, size.w.to_bits(), size.h.to_bits(), host.app.ui.duplicate_keys, list.items.len().to_u32(), list.text.len().to_u32(), large.len().to_u32(), copied.len().to_u32()] { out.push_u32_le(n) }
     for n in words { out.push_u32_le(n) }
     for text in [list.text, large, copied] { out.push_str(text) }
     if out.len() <= room {
