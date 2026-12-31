@@ -20,14 +20,18 @@ void main() {
     // For a glyph this is the place in the atlas, for a box the place in the window. A pixel of a
     // coloured glyph (kind 6) is four bytes wide.
     v_at = a_kind.y == 1.0 || a_kind.y > 7.0 ? at - a_quad.xy + a_box.xy : a_kind.y == 6.0 ? (at - a_quad.xy) * vec2(4.0, 1.0) + a_box.xy : at;
+    float far = 0.0;
     if (a_kind.y == 7.0) {
         // Pixels of the leaf's texture from its middle; gpu.blood describes the numbers.
         vec2 d = at - a_box.xy * 0.5;
         vec4 e = a_edge * 255.0;
         v_at = vec2(dot(d, a_box.zw), dot(d, e.xz * 256.0 + e.yw - 32768.0)) / 4096.0;
+        // How far away it is there, by which the fragment divides.
+        far = 1.0 + d.x * (dot(floor(a_fill.rgb * 255.0 + 0.5), vec3(65536.0, 256.0, 1.0)) - 8388608.0) / 1073741824.0 + d.y * a_radius;
     }
     // How far a fade is; of a round one, the way from its middle.
     v_fade = a_kind.y == 8.0 ? vec2(a_radius + dot(corner, a_box.zw) * a_kind.x / 32767.0, 0.0) : (at - a_quad.xy - a_box.zw * 0.5) * a_radius;
+    if (a_kind.y == 7.0) v_fade.x = far;
     v_box = a_box;
     v_fill = a_fill;
     v_edge = a_edge;

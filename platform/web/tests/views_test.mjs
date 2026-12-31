@@ -40,6 +40,9 @@ try {
   await until(() => document.querySelector("video").readyState >= 2, "it loads")
   assert.ok(await video.evaluate(v => v.paused && v.controls && v.loop && v.muted))
 
+  // A video with the focus has its own keys, which do not scroll the page.
+  assert.deepEqual(await video.evaluate(v => [" ", "ArrowDown", "Home"].filter(key => !v.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })))), [])
+
   await tap("Play")
   await until(() => !document.querySelector("video").paused && document.querySelector("video").currentTime > 0, "it plays")
   await until(() => document.querySelector("img")?.complete && document.querySelector("img").naturalWidth === 1, "the moving picture is there")
@@ -78,5 +81,10 @@ try {
   await until(() => !document.querySelector("iframe"), "the page is gone")
   await tap("Pause")
   await until(() => document.querySelector("video").paused, "it stops")
+
+  // A video whose address is none stays empty, and the rest goes on.
+  await page.goto("about:blank")
+  await page.goto(`${home}/cinema/#http://[`)
+  await until(() => document.querySelector("video")?.src === "about:blank" && document.querySelector("img"), "the moving picture after the video is there")
   console.log("ok: videos, moving pictures and web pages")
 } finally { await browser.close(); server.close() }

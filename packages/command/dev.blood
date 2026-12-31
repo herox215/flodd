@@ -3,6 +3,7 @@ namespace command
 
 fn dev(o: Options) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Refused, std.sys.IoError } {
     let where = if o.words.is_empty() { "web" } else { o.words[0].clone() }
+    if o.words.len() > 1 { fail Refused { why: "dev shows one platform, not ${std.text.join(o.words, " and ")}. Start it once for each of them.", usage: true } }
     let android = where == "android"
     let way = match where {
         "web" => ""

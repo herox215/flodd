@@ -44,7 +44,23 @@
         <configuration>
           <additionalClasspathElements><additionalClasspathElement>${out}/monitor/classes.jar</additionalClasspathElement></additionalClasspathElements>
           <argLine>--add-opens java.base/java.io=ALL-UNNAMED -Djava.library.path=${out} -Dfonts=${fonts}</argLine>
+          <failIfNoSpecifiedTests>false</failIfNoSpecifiedTests>
         </configuration>
+        <executions>
+          <execution>
+            <id>default-test</id>
+            <configuration><excludes><exclude>WindowTest</exclude></excludes></configuration>
+          </execution>
+          <execution>
+            <!-- On its own, because the other tests run without the core that it loads. -->
+            <id>window</id>
+            <goals><goal>test</goal></goals>
+            <configuration>
+              <includes><include>WindowTest</include></includes>
+              <argLine>-Djava.library.path=${out}/window -Dfonts=${fonts}</argLine>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>

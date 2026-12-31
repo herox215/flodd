@@ -58,7 +58,7 @@ priv fn Touching.swipe_by<Msg>(mut touching: Touching, mut ui: Ui<Msg>, by: f32,
     touching.swipe.t = t
     ui.dragged = true
     ui.swiped = clampf(ui.swiped + by / ui.swipe_width(), 0.0, 1.0)
-    ui.stale = true
+    ui.anew()
 }
 
 /// Answers whether the finger moves the screen, and no page or slider.
@@ -116,7 +116,7 @@ fn Touching.settle_swipe<Msg: std.Clone>(mut touching: Touching, mut ui: Ui<Msg>
     touching.swipe.on = false
     touching.swipe.system = false
     ui.swiped = 0.0
-    ui.stale = true
+    ui.anew()
     if n == NIL { return }
     // It comes back unless the app opens the screen below.
     for a in mut ui.tree.nodes[n.to_u64()].anims { if a.key == 0 { a.from = from; a.target = 1.0; a.start = NEXT_FRAME; a.ms = SCREEN_MS } }

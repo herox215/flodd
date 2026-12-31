@@ -178,7 +178,7 @@ priv fn Ui.land_button<Msg>(mut ui: Ui<Msg>, k: u64, tiles: MapTiles, th: Theme,
 /// The box that hears the fingers, and what they made of the map since the last build.
 priv fn Ui.land_fingers<Msg>(mut ui: Ui<Msg>, m: MapView, tiles: MapTiles) -> (Land, MapView) {
     let place = open(mut ui, .Stack, Style { w: .Fill, h: .Fill })
-    let size = ui.sized(place.node)
+    let size = hears_size(mut ui.tree, place.node)
     let next = if ui.nudged(place.node) is .Some(_) { ui.tree.warps[ui.tree.warp_of(place.node)].land ?? m } else { m }
     needs_land(mut ui.tree, place.node, m, tiles.most.to_f32())
     close(mut ui, place)

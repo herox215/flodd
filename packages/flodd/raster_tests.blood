@@ -14,11 +14,11 @@ test "what is hidden may stay unpainted" (seed: u64, mut t: std.Tape) {
                 radius: (t.pick(3) * t.pick(30)).to_f32(), border: t.pick(2).to_f32(), border_color: flodd.Color { r: 9, g: 200, b: 9 }
             }
         }
-        plain.cmds.push(.Leaf { id: 0, m: flodd.Affine { }, alpha: 0 })
+        plain.cmds.push(.Leaf { id: 0, lies: flodd.Plane { m: flodd.Affine { } }, alpha: 0 })
         plain.cmds.push(cmd)
         list.cmds.push(cmd)
     }
-    plain.cmds.push(.Leaf { id: 0, m: flodd.Affine { }, alpha: 0 })
+    plain.cmds.push(.Leaf { id: 0, lies: flodd.Plane { m: flodd.Affine { } }, alpha: 0 })
     list.damage = if t.pick(2) == 0 { flodd.Rect { w: 200.0, h: 180.0 } } else { some_rect(mut t) }
     plain.damage = list.damage
     let parts = flodd.Parts.none()
@@ -52,6 +52,15 @@ test "a picture looks the same when its size is kept" (seed: u64) {
             let next: Vec<u32> = Vec.filled(c.pixels(), 0)
             let _ = c.draw(host.app.list, host.app.fonts, mut next)
             assert next == first && !c.stills[0].px.is_empty()
+        }
+    }
+}
+
+test "a canvas has as many pixels as the screen that its size came from" {
+    for scale in [0.9f32, 1.1, 1.25, 1.5, 1.75, 2.625, 3.0] {
+        for pixels in 300..1300u32 {
+            let c = Canvas.new(pixels.to_f32() / scale, 40.0, scale)
+            assert c.w == pixels
         }
     }
 }

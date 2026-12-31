@@ -41,13 +41,26 @@ priv fn needs_room(mut t: Tree, n: u32) -> Size {
     Size { w: t.nodes[i].up, h: t.nodes[i].down }
 }
 
-/// Notes the room of a node, and asks for another build when `body` has seen another one.
+/// The size of a stack in the last layout, for one whose content depends on it. When the next layout finds another one, the page is built again.
+@inline(never)
+fn hears_size(mut t: Tree, n: u32) -> Size {
+    let i = n.to_u64()
+    if t.nodes[i].spare == 0 { t.nodes[i].spare = 1; mark(mut t, n) }
+    t.nodes[i].size
+}
+
+/// What the last build has seen is kept in `rev`.
+fn tell_size(mut t: Tree, i: u64) {
+    let new = both(t.nodes[i].size.w, t.nodes[i].size.h)
+    t.tell(i, t.nodes[i].rev ?? 0, new)
+    t.nodes[i].rev = .Some(new)
+}
+
 priv fn tell_room(mut t: Tree, i: u64, room: Constraints) {
     if t.nodes[i].up == room.max_w && t.nodes[i].down == room.max_h { return }
+    t.tell(i, both(t.nodes[i].up, t.nodes[i].down), both(room.max_w, room.max_h))
     t.nodes[i].up = room.max_w
     t.nodes[i].down = room.max_h
-    t.short_list = true
-    t.resized = true
 }
 
 /// Keeps `body` at `ratio` times as wide as high, as wide as the parent allows.
@@ -122,11 +135,15 @@ priv fn wrap_lines(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constrain
     let child = t.nodes[i].first
     let widest: f32 = 0.0
     let w: f32 = 0.0
+    // An empty child has its gap, too.
+    let any = false
     while child != NIL {
-        let z = measure(mut t, fonts, parts, child, loose)
-        let own = slot(z.w, true)
-        w = if w > 0.0 && w + gap + own <= c.max_w { w + gap + own } else { own }
-        widest = std.f32.max(widest, w)
+        let own = slot(measure(mut t, fonts, parts, child, loose).w, true)
+        if takes_room(t, parts, child) {
+            w = if any && w + gap + own <= c.max_w { w + gap + own } else { own }
+            any = true
+            widest = std.f32.max(widest, w)
+        }
         child = t.nodes[child.to_u64()].next
     }
     let width = clampf(widest, c.min_w, c.max_w)
@@ -134,15 +151,14 @@ priv fn wrap_lines(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constrain
     child = t.nodes[i].first
     while child != NIL {
         if y > 0.0 { y += below }
-        let (after, line, more) = line_from(t, child, width, gap)
+        let (after, line, more) = line_from(t, parts, child, width, gap)
         let free = std.f32.max(0.0, width - line.w)
         let x = match s.main { .Start | .Between => 0.0, .Center => free * 0.5, .End => free }
-        // Nothing follows a child that is alone, so that it divides by zero then does no harm.
-        let between = if s.main is .Between { free / more } else { 0.0 }
+        let between = if s.main is .Between && more > 0.0 { free / more } else { 0.0 }
         while child != after {
             let z = t.nodes[child.to_u64()].size
             place(mut t, child, s.pad.l + x, s.pad.t + y + align(s.cross, line.h - z.h))
-            x += slot(z.w, true) + gap + between
+            if takes_room(t, parts, child) { x += slot(z.w, true) + gap + between }
             child = t.nodes[child.to_u64()].next
         }
         y += slot(line.h, false)
@@ -150,17 +166,23 @@ priv fn wrap_lines(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constrain
     c.clamp(Size { w: widest, h: y })
 }
 
+/// What floats takes no space, not even a gap.
+@inline
+priv fn takes_room(t: Tree, parts: Parts, child: u32) -> bool { !(parts.floats && t.room.w != 0.0 && t.nodes[child.to_u64()].floats()) }
+
 /// The children from `first` that share a line: the one after them, the size of the line, and how many follow the first.
-priv fn line_from(t: Tree, first: u32, width: f32, gap: f32) -> (u32, Size, f32) {
-    let more: f32 = 0.0
-    let line = t.nodes[first.to_u64()].size
-    line.w = slot(line.w, true)
-    let child = t.nodes[first.to_u64()].next
+priv fn line_from(t: Tree, parts: Parts, first: u32, width: f32, gap: f32) -> (u32, Size, f32) {
+    let more: f32 = -1.0
+    let line = Size { }
+    let child = first
     while child != NIL {
-        let z = t.nodes[child.to_u64()].size
-        if line.w + gap + slot(z.w, true) > width { break }
-        line = Size { w: line.w + gap + slot(z.w, true), h: std.f32.max(line.h, z.h) }
-        more += 1.0
+        if takes_room(t, parts, child) {
+            let z = t.nodes[child.to_u64()].size
+            let w = if more < 0.0 { slot(z.w, true) } else { line.w + gap + slot(z.w, true) }
+            if more >= 0.0 && w > width { break }
+            line = Size { w, h: std.f32.max(line.h, z.h) }
+            more += 1.0
+        }
         child = t.nodes[child.to_u64()].next
     }
     (child, line, more)

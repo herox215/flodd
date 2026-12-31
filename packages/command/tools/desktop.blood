@@ -26,18 +26,41 @@ fn source_of(app: str) -> str needs { std.sys.Fs } fails { command.Refused, std.
     out
 }
 
+/// Whether an app may call this file as a picture. The Android build has the same endings.
+fn is_picture(name: str) -> bool { let low = name.lower(); [".png", ".jpg", ".jpeg", ".webp", ".gif"].any({ end => low.ends_with(end) }) }
+
+/// What `ui.image` asks for in an app and no build packs, each with its line and what to do. An app that adds pictures itself calls them as it likes.
+fn lost_pictures(root: str, app: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let there = listed("$root/assets", "")?.map { path => name_of(path) }
+    let out: Vec<str> = []
+    for path in listed("$root/examples/$app", ".blood")? {
+        let lines = std.text.from_utf8_lossy(std.sys.Fs.read(path)?).split("\n")
+        for n in 0..lines.len() {
+            if lines[n].contains(".add_picture(") { return [] }
+            let at: u64 = 0
+            while find(lines[n], "ui.image(\"", at) is .Some(from) {
+                at = find(lines[n], "\"", from + 10) ?? lines[n].len()
+                let name = cut(lines[n], from + 10, at)
+                if !name.contains(".") || name.contains("://") || name.contains("$$") || is_picture(name) && there.contains(name) { continue }
+                let fix = if is_picture(name) { "put it there, not into a folder inside, and name it without a path" } else { "make it a PNG, JPEG, WebP or GIF" }
+                out.push("examples/$app/${name_of(path)}:${n + 1}: assets/ has no picture ${quoted(name)} | fix: $fix")
+            }
+        }
+    }
+    out
+}
+
 /// The pictures of assets/ that an app names, in order. `quotes` asks for the name between quotes.
-fn pictures_of(app: str, quotes: bool = false, moving: bool = false) -> Vec<str> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+fn pictures_of(app: str, quotes: bool = false) -> Vec<str> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
     let source = source_of(app)?
-    let endings: Vec<str> = if moving { [".png", ".jpg", ".webp", ".gif"] } else { [".png", ".jpg"] }
     listed("assets", "")?.filter { path =>
         let name = name_of(path)
-        endings.any({ e => name.ends_with(e) }) && source.contains(if quotes { "\"$name\"" } else { name })
+        is_picture(name) && source.contains(if quotes { "\"$name\"" } else { name })
     }
 }
 
 /// Answers the lines to print.
-fn desktop(app: str, folder: str) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio } fails { command.Refused, std.sys.IoError } {
+fn desktop(app: str, folder: str) -> Vec<str> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
     let web = "examples/$app/web"
     let facts = about(app)? ?? About { }
     let title = facts.title.clone()
@@ -50,12 +73,8 @@ fn desktop(app: str, folder: str) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio 
     if facts.window.under_title_bar { head.push("#define UNDER_TITLE_BAR\n") }
     if facts.window.glass { head.push("#define GLASS\n") }
     command.put("$folder/app.h", std.bytes.of_str(head))?
-    let pictures = pictures_of(app)?
-    if pictures.is_empty() && source_of(app)?.contains("ui.image(") {
-        std.sys.Stdio.eprintln("$app calls ui.image, but no picture was packed: no file name from assets/ stands in full in examples/$app/*.blood. An app that only fetches its pictures needs none.")
-    }
     let files: Vec<str> = [command.fonts.fonts_of(app)?]
-    files.append_move(pictures)
+    files.append_move(pictures_of(app)?)
     let lines: Vec<str> = [FILES_C]
     let rows = ""
     for i in 0..files.len() {

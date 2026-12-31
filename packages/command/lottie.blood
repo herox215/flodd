@@ -11,6 +11,8 @@ fn lottie(o: Options) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.s
         flodd.BadLottie.NoLayers => fail Refused { why: "$file is JSON, but no Lottie animation: it has no layers." }
     }
     let l = found.pack()
+    let most: f32 = 1000000.0
+    if !(l.w > 0.0 && l.w < most && l.h > 0.0 && l.h < most && l.seconds < most && l.rate < most) { fail Refused { why: "$file is damaged: it has no size, or one that cannot be." } }
     let to = write_code(stem, file, "lottie", "/// Made by `flodd lottie $name`.", "Lottie { id: ${l.id}, w: ${exact(l.w)}, h: ${exact(l.h)}, seconds: ${exact(l.seconds)}, rate: ${exact(l.rate)}, data: \"${l.data}\" }")?
     let left = ""
     for what in found.left { left = "$left\nLeft out: $what." }
@@ -24,17 +26,23 @@ fn file_to_write(o: Options, call: str, ends: [str]) -> (str, str, str) fails { 
     let name = (try std.path.file_name(o.words[0])).unwrap_or(o.words[0].clone())
     let title = name.clone()
     for end in ends { title = title.replace(end, "") }
-    (o.words[0].clone(), move name, package_name(title))
+    (o.words[0].clone(), move name, plain_name(title))
 }
 
-/// Writes `value` as a constant into a file of the app, and never over one that something else has made.
+/// The app that `$stem.blood` is written for, and its folder. Nothing else may have made such a file there.
+fn code_home(stem: str, file: str, verb: str) -> (Project, str) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let (p, dir) = find_project(std.sys.Fs.resolve(".")?)?
+    let to = std.path.join(dir, "$stem.blood")
+    if std.sys.Fs.exists(to)? && !read_text(to)?.contains("Made by `flodd $verb") { fail Refused { why: "$stem.blood is there already and is something else. Give $file another name." } }
+    (move p, move dir)
+}
+
+/// Writes `value` as a constant into a file of the app.
 fn write_code(stem: str, file: str, verb: str, head: str, value: str) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
-    let (p, _dir) = find_project(".")?
-    let to = "$stem.blood"
-    if std.sys.Fs.exists(to)? && !read_text(to)?.contains("Made by `flodd $verb") { fail Refused { why: "$to is there already and is something else. Give $file another name." } }
+    let (p, dir) = code_home(stem, file, verb)?
     let kind = value[0..value.find(" ") ?? 0]
-    put(to, std.bytes.of_str("$head\nnamespace ${p.name}\n\nconst ${stem.upper()}: flodd.$kind = flodd.$value\n"))?
-    to
+    put(std.path.join(dir, "$stem.blood"), std.bytes.of_str("$head\nnamespace ${p.name}\n\nconst ${stem.upper()}: flodd.$kind = flodd.$value\n"))?
+    "$stem.blood"
 }
 
 /// A number as code, with at most three digits after the point.

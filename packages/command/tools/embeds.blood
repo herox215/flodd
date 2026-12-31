@@ -28,6 +28,29 @@ fn strays() -> Vec<(str, str)> needs { std.sys.Fs } fails { command.Refused, std
     out
 }
 
+/// Each export by its name and the kinds of its values, such as `fl_close` and `u64`. How the values are called is up to the app.
+priv fn exports_in(text: str) -> Vec<(str, str)> {
+    let start = "pub fn fl_"
+    let out: Vec<(str, str)> = []
+    for line in std.text.split_views(text, "\n") {
+        if !line.starts_with(start) { continue }
+        let .Some((from, to)) = between(line, "(", ")") else { continue }
+        let kinds = cut(line, from, to).split(",").map { one =>
+            let at = find(one, ":", 0) ?? 0
+            "${if one.trim().starts_with("mut ") { "mut" } else { "" }}${rest(one, at)}"
+        }
+        let answer = cut(line, to, find(line, "{", to) ?? line.len())
+        out.push((cut(line, "pub fn ".len(), from - 1), "${std.text.join(kinds, "")}$answer".trim()))
+    }
+    out
+}
+
+/// The exports of `hello` that a project's own embed.blood lacks or has in another form, by their names. The platforms need them as they are there.
+fn lacking(hello: str, own: str) -> Vec<str> {
+    let has = exports_in(own)
+    exports_in(hello).filter { one => !has.contains(one) }.map { one => one.0.clone() }
+}
+
 /// Writes files, and answers their paths.
 fn write_all(files: Vec<(str, str)>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     for (path, text) in files { command.put(path, std.bytes.of_str(text))? }

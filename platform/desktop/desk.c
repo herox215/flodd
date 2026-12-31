@@ -97,6 +97,8 @@ static void check(const char *call) {
 
 // Storage: a file per key in the folder of the app, the same that its program for the terminal uses
 
+enum { PATH = 4096 + 64 }; // no system takes one that fills it, so a key that is cut off is never found
+
 static void path_of(char *path, size_t room, const char *key, size_t len) {
     const char *home = getenv("HOME");
     if (!home) home = ".";
@@ -106,8 +108,12 @@ static void path_of(char *path, size_t room, const char *key, size_t len) {
     const char *data = getenv("XDG_DATA_HOME");
     int at = data && *data ? snprintf(path, room, "%s/flodd/%s/", data, APP) : snprintf(path, room, "%s/.local/share/flodd/%s/", home, APP);
 #endif
-    for (size_t i = 0; i < len && (size_t)at + 6 < room; i++) {
+    if (!len) snprintf(path + at, room - (size_t)at, "+");
+    int start = at;
+    for (size_t i = 0; i < len && (size_t)at + 8 < room; i++) {
         uint8_t c = (uint8_t)key[i];
+        // A name can hold 255 bytes, so a longer one goes on in a folder. No other name has a +.
+        if (at - start > 240) start = at += snprintf(path + at, room - (size_t)at, "+/");
         bool plain = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
         at += snprintf(path + at, room - (size_t)at, plain ? "%c" : "%%%d.", c);
     }
@@ -134,7 +140,7 @@ static uint32_t load(const char *path, Bytes *out) {
 
 // A crash leaves the old file or the new one.
 static uint32_t save(char *path, const uint8_t *bytes, size_t len) {
-    char fresh[4096 + 8];
+    char fresh[PATH + 8];
     make_folders(path);
     snprintf(fresh, sizeof fresh, "%s.new", path);
     FILE *f = fopen(fresh, "wb");
@@ -145,7 +151,7 @@ static uint32_t save(char *path, const uint8_t *bytes, size_t len) {
 }
 
 static void keep(uint32_t kind, uint32_t id, const char *key, size_t key_len, const uint8_t *body, size_t len) {
-    char path[4096];
+    char path[PATH];
     Bytes found = {0};
     path_of(path, sizeof path, key, key_len);
     uint32_t code = kind == ORDER_LOAD ? load(path, &found) : kind == ORDER_SAVE ? save(path, body, len) : remove(path) == 0 || errno == ENOENT ? DONE : STORAGE;
@@ -157,8 +163,8 @@ static void keep(uint32_t kind, uint32_t id, const char *key, size_t key_len, co
 
 #ifdef DATABASE
 static void ask_database(bool change, uint32_t id, uint32_t count, const char *name, size_t name_len, const uint8_t *steps, size_t steps_len, const uint8_t *body, size_t len) {
-    char path[4096 + 4];
-    path_of(path, sizeof path - 4, name, name_len);
+    char path[PATH + 4];
+    path_of(path, PATH, name, name_len);
     make_folders(path);
     strcat(path, ".db");
     if (!flodd_worker_ready) {
@@ -219,9 +225,10 @@ static bool drop_timer(uint32_t id) {
 }
 
 void desk_wake(void) {
-    // The earliest first. An answer can add and stop others.
+    // The earliest first. An answer can add and stop others. One that it adds waits for the next time, so that the window stays alive.
+    double now = face_now();
     for (;;) {
-        Timer ripe = {0, face_now()};
+        Timer ripe = {0, now};
         for (size_t i = 0; i < desk.timer_count; i++) if (desk.timers[i].at <= ripe.at) ripe = desk.timers[i];
         if (!ripe.id) break;
         drop_timer(ripe.id);

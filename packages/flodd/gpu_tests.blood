@@ -242,3 +242,46 @@ test "textures are loaded once, bound where they change and freed when forgotten
         assert b.steps(mut steps) == 16 && steps[0] == LOAD && steps[4] == LOAD
     }
 }
+
+test "frames of any size look as in an atlas of their own, also after one that did not fit" (seed: u64) {
+    provide { std.sys.Host } {
+        let f = fonts()?
+        let r = std.rand.seeded(seed)
+        let view = flodd.Box2 { x0: 0, y0: 0, x1: 400, y1: 400 }
+        let (side, most) = (256u32, 1024u32)
+        let (atlas, fresh): (Vec<u8>, Vec<u8>) = (Vec.filled(256 * 256, 0), Vec.filled(1024 * 1024, 0))
+        let (boxes, others): (Vec<u32>, Vec<u32>) = (Vec.filled(32768, 0), Vec.filled(32768, 0))
+        let b = Batch.new()
+        let refused: u64 = 0
+        for i in 0..24u64 {
+            let l = write(["Waves", "ab", "The quick brown fox", "MWQ"][r.below(4)], 14.0 + r.below(5).to_f32() * 12.0)
+            for k in 0..r.below(4) {
+                let path = "M0 ${r.below(60)}L100 ${r.below(60)}V${61 + r.below(39)}L${r.below(100)} 70z"
+                l.cmds.push(.Icon { x: r.below(90).to_f32(), y: 0.0, size: 170.0 + r.below(3).to_f32() * 60.0, color: flodd.Color { }, unit: 100.0, key: i * 8 + k + 1, at: l.text.len(), len: path.len(), fade: flodd.Fade { } })
+                l.text.push(path)
+            }
+            let done = b.build(l, f, view, 1.0, mut boxes, mut atlas, side, i == 0)
+            let c = Batch.new()
+            if done.need == .LargerAtlas {
+                // Without a drawing, a new one could take all of it for letters.
+                assert l.cmds.len() == 1 || c.build(l, f, view, 1.0, mut others, mut fresh, side, true).need == .LargerAtlas
+                refused += 1
+                // This host has no larger one at times, and goes on with the next frame.
+                if side == 256 && r.below(3) == 0 { side = 512; atlas = Vec.filled(512 * 512, 0) }
+                continue
+            }
+            assert c.build(l, f, view, 1.0, mut others, mut fresh, most, true) == Built { count: done.count, from: 0, to: c.letters.y + c.letters.shelf }
+            for j in 0..done.count {
+                let at = j * WORDS
+                for w in 0..WORDS { assert w == 2 || boxes[at + w] == others[at + w] }
+                let (p, q, from, to) = (boxes[at + 2], others[at + 2], others[at], others[at + 1])
+                for y in 0..(to >> 16) - (from >> 16) {
+                    let (a, e) = ((((p >> 16) + y) * side + (p & 0xffff)).to_u64(), (((q >> 16) + y) * most + (q & 0xffff)).to_u64())
+                    let wide = ((to & 0xffff) - (from & 0xffff)).to_u64()
+                    assert atlas[a..a + wide] == fresh[e..e + wide]
+                }
+            }
+        }
+        assert refused > 0
+    }
+}

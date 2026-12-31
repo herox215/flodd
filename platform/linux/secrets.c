@@ -44,11 +44,12 @@ static bool find_all(void) {
 static void end(uint32_t code, const char *secret) {
     Wish *w = g_queue_pop_head(&wishes);
     uint32_t id = w->id;
+    bool more = !g_queue_is_empty(&wishes); // what the app orders with this answer starts by itself
     g_free(w->key);
     if (w->secret) { memset(w->secret, 0, strlen(w->secret)); g_free(w->secret); }
     g_free(w);
     desk_answer(id, code, NULL, 0, secret, secret ? strlen(secret) : 0);
-    if (!g_queue_is_empty(&wishes)) next();
+    if (more) next();
 }
 
 static void done(GObject *source, GAsyncResult *result, gpointer raw) {

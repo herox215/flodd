@@ -35,3 +35,25 @@ test "only a number up to 65535 is a port" {
         assert said == "$text is not a port, which is a number up to 65535"
     }
 }
+
+test "of two that show one app, the first to end leaves the other one in reach" {
+    provide { std.sys.MemFs } {
+        let first = Session { app: "hello", kind: "web", pid: 11 }
+        let second = Session { pid: 12, ..first.clone() }
+        first.start()?
+        second.start()?
+        first.end()
+        assert std.sys.Fs.exists("out/dev/hello-web/session.json")?
+        second.end()
+        assert !std.sys.Fs.exists("out/dev/hello-web/session.json")?
+    }
+}
+
+priv fn asked(text: str) -> Option<Request> { Line { id: 7, fd: -1, got: std.bytes.Bytes.from_vec(std.bytes.of_str(text)), send: std.bytes.Bytes.new() }.request() }
+
+test "a request is there once all of it came, and none is too much for the server" {
+    assert asked("GET /a%20b?hidden HTTP/1.1\r\nHost: x\r\n") is .None && asked("POST / HTTP/1.1\r\nContent-Length: 3\r\n\r\nab") is .None
+    assert asked("GET /a%20b?hidden HTTP/1.1\r\nX-Key: k\r\n\r\n") is .Some(r) && r.path == "/a%20b" && r.query == "hidden" && r.key == "k"
+    assert asked("POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\nabc") is .Some(r) && r.body == [97, 98]
+    assert asked("GET / HTTP/1.1\r\nContent-Length: 18446744073709551615\r\n\r\n") is .None && asked("\r\n\r\n") is .Some(_)
+}

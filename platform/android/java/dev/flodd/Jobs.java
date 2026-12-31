@@ -347,7 +347,10 @@ final class Jobs {
             try {
                 Recording made = new Recording(context, longest, () -> recorded(id));
                 recordings.put(id, made);
-                running.put(id, () -> recordings.remove(id).drop());
+                running.put(id, () -> {
+                    Recording open = recordings.remove(id);
+                    if (open != null) open.drop(); // or it has just ended by itself
+                });
             } catch (IOException | RuntimeException e) { // no microphone, or another app has it
                 Log.w("Flodd", "no recording: " + e);
                 main.post(() -> finish(id, new Result(REFUSED)));
@@ -430,7 +433,7 @@ final class Jobs {
     void shown(boolean on) { if (calls != null) calls.shown(on); }
 
     private Calls calls() {
-        if (calls == null) calls = new Calls(context, (call, result, last) -> {
+        if (calls == null) calls = new Calls(context, () -> closed ? 0 : Core.busy(host), (call, result, last) -> {
             if (last) finish(call, result); else if (running.containsKey(call)) answer(call, result);
         });
         return calls;
@@ -649,6 +652,9 @@ final class Jobs {
             // Without the INTERNET permission this is a SecurityException.
             Log.w("Flodd", "request failed: " + e);
             return new Result(distrusted(e) ? REFUSED : OFFLINE);
+        } catch (OutOfMemoryError e) {
+            Log.w("Flodd", "the answer is too large: " + e);
+            return new Result(OFFLINE);
         } finally {
             c.disconnect();
         }

@@ -1,0 +1,51 @@
+/// What moves by itself in a part that the app does not build again. With `memo` and without it, every frame must show the same.
+namespace flodd
+
+@derive(Copy)
+priv struct Quiet { memo: bool, part: u64, on: bool = false }
+
+priv fn quiet_on(mut s: Quiet, move m: Say, mut _w: Work<Say>) { if m is .Hit(_) { s.on = !s.on } }
+
+priv fn quiet(s: Quiet, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        // The app says what the part shows, and nothing of what moves in it.
+        if s.memo { ui.memo(if s.on { 2 } else { 1 }, Style { w: .Fill, h: .Fill }) { mut ui => moving(s, mut ui) } } else { ui.column(Style { w: .Fill, h: .Fill }) { mut ui => moving(s, mut ui) } }
+    }
+}
+
+priv fn moving(s: Quiet, mut ui: Ui<Say>) {
+    let all = Style { w: .Fill, h: .Fill }
+    if s.part == 0 { ui.list(100, 20.0, all) { mut ui, i => ui.text("$i", TextStyle { }) } }
+    if s.part == 1 { ui.feed(100, Feed { }, all) { mut ui, i => ui.text(if i % 3 == 0 { "$i" } else { "$i\n$i" }, TextStyle { }) } }
+    if s.part == 2 { ui.switch(s.on, Theme.light(), .Hit(1)) }
+    if s.part == 3 { ui.animated_list([1u64, 2, 3][0..if s.on { 1 } else { 3 }], all) { mut ui, id => ui.text("$id", TextStyle { }) } }
+    if s.part == 4 { ui.text("${ui.window().w}", TextStyle { }) }
+}
+
+test "lists and animations go on in a memo" {
+    provide { std.sys.Host } {
+        for part in 0..5u64 {
+            let a = App.new<Quiet, Say>(Quiet { memo: true, part }, test_fonts()?, 100.0, 90.0)
+            let b = App.new<Quiet, Say>(Quiet { memo: false, part }, test_fonts()?, 100.0, 90.0)
+            for step in 0..40u64 {
+                let now = step.to_f64() * 16.0
+                if step == 3 && part >= 2 { a.state.on = true; b.state.on = true; a.refresh(); b.refresh() }
+                if step > 3 && step < 9 {
+                    let _ = a.event(.Wheel { x: 50.0, y: 50.0, dx: 0.0, dy: 70.0 }, quiet, quiet_on)
+                    let _ = b.event(.Wheel { x: 50.0, y: 50.0, dx: 0.0, dy: 70.0 }, quiet, quiet_on)
+                }
+                if step == 20 {
+                    let _ = a.event(.Resize { w: 120.0, h: 160.0 }, quiet, quiet_on)
+                    let _ = b.event(.Resize { w: 120.0, h: 160.0 }, quiet, quiet_on)
+                }
+                let _ = a.frame(now, quiet, quiet_on)
+                let _ = b.frame(now, quiet, quiet_on)
+                assert a.list.text == b.list.text && a.list.cmds == b.list.cmds
+            }
+            // At rest it is left alone.
+            a.refresh()
+            let _ = a.frame(9000.0, quiet, quiet_on)
+            assert a.ui.tree.nodes[a.ui.tree.nodes[a.ui.tree.root.to_u64()].first.to_u64()].rev == .Some(if part >= 2 { 2 } else { 1 })
+        }
+    }
+}

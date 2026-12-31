@@ -5,6 +5,7 @@ fn create(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pr
     if !o.words.is_empty() { fail Refused { why: "create makes the app in the current folder. Give its name with --name.", usage: true } }
     // What is wrong is said before anybody has to answer questions.
     let here = std.sys.Fs.resolve(".")?
+    check_place(here)?
     for file in [FILE, "package.blood", "app.blood", "app_tests.blood"] {
         if std.sys.Fs.exists(file)? { fail Refused { why: "$file is already here. Make a new folder for a new app." } }
     }

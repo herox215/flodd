@@ -61,7 +61,10 @@ fn App.reach<S, Msg>(mut app: App<S, Msg>, id: u64, from: u64, to: u64, x: f32, 
     if n == NIL { return }
     let area = if app.ui.tree.nodes[n.to_u64()].kind.edits() { NIL } else { app.ui.tree.area_of(n) }
     let far = if area == NIL { id } else { app.nearest(area, x, y, parts) }
-    app.writing.reach_text(mut app.ui, id, from, to, far, app.ui.tree.offset(app.fonts, far, x, y, parts))
+    // The text may have become shorter since the finger went down.
+    let start = fit(app.ui.tree.nodes[n.to_u64()].text, from)
+    let end = fit(app.ui.tree.nodes[n.to_u64()].text, to)
+    app.writing.reach_text(mut app.ui, id, start, end, far, app.ui.tree.offset(app.fonts, far, x, y, parts))
     app.touching.near_edge(mut app.ui, n, x, y, parts)
 }
 

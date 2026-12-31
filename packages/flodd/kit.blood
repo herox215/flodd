@@ -135,7 +135,6 @@ priv fn Kit.word<Msg>(k: Kit, mut ui: Ui<Msg>, label: str, font: TextStyle, side
     let text = TextStyle { align: .Center, ..font }
     if move msg is .Some(m) { ui.tappable(look, move m) { mut ui => ui.text(label, text) }; return }
     ui.meaning(Meaning { role: .Button })
-    ui.label(label)
     ui.row(look) { mut ui => ui.text(label, text) }
 }
 

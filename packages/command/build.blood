@@ -2,6 +2,7 @@
 namespace command
 
 fn build(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    if o.words.len() > 1 { fail Refused { why: "build has no word ${o.words[1]}. Platforms stand behind --platforms, as in `flodd build ${o.words[0]} --platforms web`.", usage: true } }
     let (p, dir) = find_project(std.sys.Fs.resolve(".")?)?
     let wanted = chosen(o.given.get_cloned("platforms") ?? std.text.join(p.platforms, ","))?
     let typed = Typed { }
@@ -29,6 +30,7 @@ fn build(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pro
     let to = std.path.join(dir, "build/$name")
     std.sys.Fs.make_dir_all(to)?
     let work = stage(p, dir, release)?
+    for line in command.tools.lost_pictures(work, p.name)? { std.sys.Stdio.eprintln(own_paths(line, p.name)) }
     let open: Vec<str> = []
     let building = platforms().filter { one => ready.contains(one.name) }
     let tide = command.progress.Tide.open(building.map { one => one.name.clone() })

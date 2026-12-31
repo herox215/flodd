@@ -26,6 +26,42 @@ describe("flodd", { concurrency: Math.max(2, Math.floor(os.availableParallelism(
   it("a step that fails shows the screen and says why", () =>
     fails("hello", ["tap Add one", "tap Nothing"], 'text "Count: 1"', 'step 2 `tap Nothing`: nothing on the screen is named "Nothing"'))
 
+  it("a step that cannot be carried out is refused", async () => {
+    for (const [step, why] of [["wait nan", '"nan" is not a number'], ["wait inf", '"inf" is not a number'], ["size 0x0", 'not "0x0"'], ["size 100000x100000", 'not "100000x100000"'], ["size nanx9", 'not "nanx9"'],
+      ["page none.png 1e9", "1 to 10000 px wide, not 1e9"], ["expect", "say what must be"], ['expect ""', "say what must be"], ["gone", "say what must not be"]]) await fails("hello", [step], `step 1 \`${step}\`: `, why)
+    await check(["run", "hello", "--save", "", "expect Count: 0"], 1, "--save needs a name")
+  })
+
+  it("a command says what it needs, and refuses a word that it would not use", async () => {
+    for (const verb of ["create", "build", "dev", "serve", "setup", "model", "lottie", "effect"]) await check([verb, "-h"], 0, "flodd build")
+    await check(["serve"], 2, "say which website")
+    await check(["agent"], 1, "not: trap")
+    await check(["build", "release", "web"], 2, "build has no word web", "--platforms web")
+    await check(["dev", "web", "linux"], 2, "one platform, not web and linux")
+  })
+
+  it("what `effect` and `lottie` make goes to the top of the app, and is shown as they say", () => inFolder(async place => {
+    const from = path.join(ROOT, "examples/effects"), app = path.join(place, "app.blood"), deep = path.join(place, "assets/deep")
+    await command(["create", "--name", "Match"], place)
+    assert.equal(JSON.parse(fs.readFileSync(path.join(place, "flodd.json"), "utf8")).name, "match_app")
+    fs.mkdirSync(deep, { recursive: true })
+    for (const [verb, file, call] of [["effect", "glow.frag", "ui.effect(GLOW, "], ["lottie", "heart.json", "ui.lottie(HEART, "]]) {
+      const [code, out] = await command([verb, path.join(from, file)], deep)
+      assert.equal(code, 0, out)
+      const shown = [...out.matchAll(/`([^`]+)`/g)].map(m => m[1]).find(t => t.startsWith(call))
+      fs.writeFileSync(app, fs.readFileSync(app, "utf8").replace(/^( *)ui\.button\(/m, `$1${shown}\n$&`))
+    }
+    assert.deepEqual(fs.readdirSync(deep), [])
+    const [code, out] = await command(["run", "expect Count: 0"], place)
+    assert.equal(code, 0, out)
+  }))
+
+  it("a picture that is not in assets/ is named with its line", () => trial("shop", "lost", async () => {
+    const lost = 'assets/ has no picture "photos/none.jpg" | fix: '
+    assert.match(await run("lost"), new RegExp(`! examples/lost/app.blood:\\d+: ${lost.replace("|", "\\|")}`))
+    await check(["check", "lost"], 1, lost)
+  }, text => text.replace("            ui.text_field(s.name,", '            ui.image("photos/none.jpg", flodd.ImageStyle { }, flodd.Style { w: .Px(40.0), h: .Px(40.0) })\n$&')))
+
   it("a long calculation is done at once", () => run("primes", "tap Count", "expect 1270607 prime numbers"))
 
   it("find scrolls a long list", async () =>
@@ -123,7 +159,9 @@ describe("flodd", { concurrency: Math.max(2, Math.floor(os.availableParallelism(
     test("c_never", "mock shop", "tap Sign in", "unsent /items")
     test("d_lacks", 'reply POST /login "ok"', "tap Sign in", "expect Milk")
     test("e_late", "tap Sign in", "expect Offline", "reply /login 500", "tap Sign in", "expect Refused with 500")
-    has(await check(["test", "asked"], 1, "a_fine.steps", "e_late.steps", "3 of 5 failed"),
+    fs.mkdirSync(path.join(app, "tests/more"))
+    fs.writeFileSync(path.join(app, "tests/more/f_deep.steps"), "expect Sign in\n")
+    has(await check(["test", "asked"], 1, "a_fine.steps", "e_late.steps", "tests/more/f_deep.steps", "3 of 6 failed"),
       'b_body.steps:3: `sent POST /login {"name": "Ada"}`: the app did not send it, but POST https://shop.example/api/login with {"name": "", "from": "app"}, GET https://shop.example/api/items',
       "c_never.steps:3: `unsent /items`: the app sent GET https://shop.example/api/items",
       "d_lacks.steps:2: `tap Sign in`: the app asked GET https://shop.example/api/items, and nothing is prepared for that. A line such as `reply GET /api/items FILE` answers it")
@@ -162,6 +200,13 @@ describe("flodd", { concurrency: Math.max(2, Math.floor(os.availableParallelism(
     fs.writeFileSync(path.join(place, "app_tests.blood"), tests)
     has((await command(["run", "tap New item", "type Milk", "key Enter", "restart", "expect Milk", "tap button Milk", "expect Still to buy"], place))[1], "not: \n! ", 'button "Back"')
     has((await command(["test"], place))[1], "ok, 1 passed")
+    const own = read("examples/hello/embed.blood").replace("namespace hello", "namespace shop"), file = path.join(place, "embed.blood")
+    fs.writeFileSync(file, own)
+    assert.equal((await command(["run"], place))[0], 0)
+    fs.writeFileSync(file, own.replace("fonts: [u8])", "regular: [u8], bold: [u8])"))
+    const [code, out] = await command(["run"], place)
+    assert.equal(code, 1)
+    has(out, "embed.blood comes from an older Flodd", "other exports: fl_open.\n", "Remove the file", "not: rejected")
   }))
 
   it("a compiler error comes with the right names", () => trial("misspelt", "misspelt", () => fails("misspelt", [],

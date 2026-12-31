@@ -41,6 +41,9 @@ test "words follow letters of every script" {
     assert word_left("ein Übergang", 13) == 4
     assert word_left("ein  ", 5) == 0
     assert word_right("ein Übergang", 3) == 13
+    // What browsers take as one word.
+    assert word_right("don't go", 0) == 5 && word_left("I don’t", 9) == 2 && word_at("12.5 km", 2) == (0, 4) && word_at("1,250", 4) == (0, 5)
+    assert word_right("one,two", 0) == 3 && word_right("end. Start", 0) == 3 && word_right("'ab'", 1) == 3 && word_at("a.1", 0) == (0, 1)
 }
 
 test "positions convert to UTF-16 and back" {
@@ -207,6 +210,64 @@ test "a handle moves its end and never passes the other" {
         let _ = app.event(.Down { x: 390.0, y: 290.0, t: 3000.0 }, note, demo_on)
         let _ = app.frame(3010.0, note, demo_on)
         assert app.writing.tools.area().is_empty()
+    }
+}
+
+test "a finger on the handle of a text that just went away does nothing" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { text: "eins zwei" }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, vanishing, demo_on)
+        for t in [0.0f64, 100.0] {
+            let _ = app.event(.Down { x: 5.0, y: 5.0, t }, vanishing, demo_on)
+            let _ = app.event(.Up { x: 5.0, y: 5.0, t: t + 20.0 }, vanishing, demo_on)
+            let _ = app.frame(t + 30.0, vanishing, demo_on)
+        }
+        let knob = app.writing.tools.end
+        assert !knob.is_empty()
+        app.state.on = true
+        app.refresh()
+        // An event builds the page anew, and the finger comes before the next picture.
+        let _ = app.event(.Key(.Left), vanishing, demo_on)
+        let _ = app.event(.Down { x: knob.x + 10.0, y: knob.y + 10.0, t: 2000.0 }, vanishing, demo_on)
+        let _ = app.event(.Up { x: knob.x + 10.0, y: knob.y + 10.0, t: 2020.0 }, vanishing, demo_on)
+        let _ = app.frame(2030.0, vanishing, demo_on)
+        assert app.writing.tools.end.is_empty() && app.ui.focused() == NIL
+    }
+}
+
+test "a selection stays inside a text that became shorter below the finger" {
+    provide { std.sys.Host } {
+        let app = opened("wonderful")?
+        let _ = app.event(.Down { x: 5.0, y: 65.0, t: 0.0 }, note, demo_on)
+        let _ = app.frame(1000.0, note, demo_on)
+        assert selected(app) == (0, 9)
+        app.state.text = "wo"
+        app.refresh()
+        let _ = app.frame(1016.0, note, demo_on)
+        let _ = app.event(.Move { x: 50.0, y: 65.0, t: 1100.0 }, note, demo_on)
+        assert selected(app) == (0, 2)
+        assert press(mut app, .Copy) && (app.copied.clone() ?? "") == "wo"
+    }
+}
+
+test "a held finger finds a word in a text that became shorter below it" {
+    provide { std.sys.Host } {
+        for text in ["wo", "ab日本", ""] {
+            let app = opened("one more word")?
+            let _ = app.event(.Down { x: 60.0, y: 65.0, t: 0.0 }, note, demo_on)
+            app.state.text = text.clone()
+            app.refresh()
+            let _ = app.frame(16.0, note, demo_on)
+            let _ = app.frame(1000.0, note, demo_on)
+            assert selected(app) == (0, text.len())
+            // A tap sets the caret into it.
+            app = opened("one more word")?
+            let _ = app.event(.Down { x: 60.0, y: 65.0, t: 0.0 }, note, demo_on)
+            app.state.text = text.clone()
+            app.refresh()
+            let _ = app.event(.Up { x: 60.0, y: 65.0, t: 90.0 }, note, demo_on)
+            assert app.ui.focused() != NIL && app.ui.sel == app.ui.sel.fit(text)
+        }
     }
 }
 

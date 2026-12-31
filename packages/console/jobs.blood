@@ -12,7 +12,7 @@ priv const ROUNDS: u64 = 1000
 priv const AGAIN: f64 = 5000.0
 
 /// A request that `curl` runs. Its files lie in a folder that only this user can read.
-priv struct Request { id: u32, child: std.sys.ReadPipeChild, dir: str, said: std.bytes.Bytes, pieces: bool = false, begun: bool = false, read: u64 = 0 }
+priv struct Request { id: u32, child: std.sys.IoChild, dir: str, said: std.bytes.Bytes, pieces: bool = false, begun: bool = false, read: u64 = 0 }
 
 struct Jobs {
     priv name: str
@@ -29,10 +29,13 @@ struct Jobs {
 }
 
 fn Jobs.new(name: str) -> Jobs needs { std.sys.Env } {
-    let home = std.sys.Env.var("HOME") ?? "."
-    let data = if std.os.target() is .MacOs { "$home/Library/Application Support" } else { std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share" }
+    let home = set_to("HOME") ?? "."
+    let data = if std.os.target() is .MacOs { "$home/Library/Application Support" } else { set_to("XDG_DATA_HOME") ?? "$home/.local/share" }
     Jobs { name: name.clone(), store: "$data/flodd/$name" }
 }
+
+/// A variable of the shell. An empty one counts as none.
+priv fn set_to(name: str) -> Option<str> needs { std.sys.Env } { if std.sys.Env.var(name) is .Some(v) && !v.is_empty() { .Some(v) } else { .None } }
 
 /// When to look again, none for not before the next input.
 fn Jobs.due(j: Jobs, now: f64) -> Option<f64> {
@@ -80,7 +83,8 @@ fn Jobs.run<S, Msg: std.Storable + std.Clone>(mut j: Jobs, mut host: flodd.embed
                 .Texts | .Talk | .Full => {}
                 .Held | .Keys | .Returned => j.grips.waits(o)
                 .Query | .Change => {
-                    if (try std.sys.Fs.make_dir_all(j.store)).is_ok() && Databases.ask("${j.store}/${file_name(o.name)}", o) { j.asked += 1 }
+                    let path = "${j.store}/${file_name(o.name)}"
+                    if (try std.sys.Fs.make_dir_all(std.path.parent(path) ?? j.store)).is_ok() && Databases.ask(path, o) { j.asked += 1 }
                     else { let _ = host.answer(o.id, flodd.embed.REFUSED, [], [], on, parts) }
                 }
                 .Now => {
@@ -114,28 +118,31 @@ priv fn Jobs.ripe(mut j: Jobs, now: f64) -> Option<u32> {
     .None
 }
 
-priv fn Jobs.cancel(mut j: Jobs, id: u32) needs { std.sys.Fs, std.sys.Process } {
+priv fn Jobs.cancel(mut j: Jobs, id: u32) needs { std.sys.Process } {
     j.grips.cancel(id)
     for i in 0..j.timers.len() { if j.timers[i].id == id { let _ = j.timers.try_remove(i); return } }
     for i in 0..j.requests.len() { if j.requests[i].id == id { if j.requests.try_remove(i) is .Some(r) { hang_up(move r) }; return } }
 }
 
-fn Jobs.stop(move j: Jobs) needs { Databases, std.sys.Fs, std.sys.Process } {
+fn Jobs.stop(move j: Jobs) needs { Databases, std.sys.Process } {
     let Jobs { requests, .. } = move j
     Databases.close()
     for r in move requests { hang_up(move r) }
 }
 
-priv fn hang_up(move r: Request) needs { std.sys.Fs, std.sys.Process } {
-    let Request { child, dir, .. } = move r
-    std.sys.ReadPipeChild.abort(move child)
-    let _ = (try std.sys.Fs.remove_tree(dir)).is_ok()
+priv fn hang_up(move r: Request) needs { std.sys.Process } {
+    let Request { child, .. } = move r
+    child.close_stdin()
+    let _ = (try std.sys.IoChild.wait(move child)).is_ok()
 }
 
-/// A key can hold any character, a file name cannot.
+/// A key can hold any character and be long, a file name cannot. After 240 it goes on in a folder. No other name has a +.
+/// `path_of` in platform/desktop/desk.c gives the same names.
 priv fn file_name(key: str) -> str {
-    let out = ""
+    if key.is_empty() { return "+" }
+    let (out, start) = ("", 0u64)
     for b in std.bytes.of_str(key) {
+        if out.len() - start > 240 { out.push("+/"); start = out.len() }
         if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_' { out.push(std.text.from_scalar(std.text.Char(b.to_u32()))) } else { out.push("%${b}.") }
     }
     out
@@ -148,7 +155,7 @@ priv fn Jobs.keep(j: Jobs, o: flodd.Order, mut body: Vec<u8>) -> u32 needs { std
         if o.job is .Load { body = std.sys.Fs.read(path)? }
         else if o.job is .Remove { std.sys.Fs.remove(path)? }
         else {
-            std.sys.Fs.make_dir_all(j.store)?
+            std.sys.Fs.make_dir_all(std.path.parent(path) ?? j.store)?
             // A crash leaves the old file or the new one.
             std.sys.Fs.write("$path.new", o.body)?
             std.sys.Fs.rename("$path.new", path)?
@@ -157,21 +164,36 @@ priv fn Jobs.keep(j: Jobs, o: flodd.Order, mut body: Vec<u8>) -> u32 needs { std
     } catch { std.sys.IoError { kind, .. } => if !(kind is .NotFound) { flodd.embed.STORAGE } else if o.job is .Remove { flodd.embed.DONE } else { flodd.embed.MISSING } }
 }
 
-priv fn is_web(url: str) -> bool { url.starts_with("https://") || url.starts_with("http://") }
+priv fn is_web(url: str) -> bool { let kind = url[0..std.num.min(url.len(), 8)].lower(); kind == "https://" || kind.starts_with("http://") }
+
+/// The address as a browser sends it, without spaces and foreign letters behind the name of the server.
+priv fn sent_as(url: str) -> str {
+    let at = 8u64
+    while at < url.len() && url.byte(at) != '/' && url.byte(at) != '?' { at += 1 }
+    let out = url[0..std.num.min(at, url.len())].clone()
+    for i in at..url.len() { let b = url.byte(i); if b > ' ' && b < 127 { std.text.push_byte(mut out, b) } else { std.enc.push_percent_bytes(mut out, [b], .Component) } }
+    out
+}
 
 /// A value in the words of curl's own files. They keep it out of the list of processes.
 priv fn quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")}\"" }
 
+/// Runs `curl` for the folder behind it. The input of this shell ends when the app does, even when a closed window or a crash ended that. Then the request
+/// ends too, and its files go, which can hold what signs somebody in.
+priv const CURL: str = "command -v curl >&2 || echo 1 0; curl -q -K \"$$0/ask\" & c=$$!; exec >&-; read x; kill $$c; rm -rf \"$$0\""
+
 priv fn fetch(o: flodd.Order) -> Request needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    if !is_web(o.name) { fail std.sys.io(.Invalid, o.name) }
-    let dir = folder()?
     let lines = o.head.split("\n")
     let method = lines[0].clone()
+    let head = method == "HEAD"
+    // Browsers refuse a GET with a body.
+    if !is_web(o.name) || ((head || method == "GET") && !o.body.is_empty()) { fail std.sys.io(.Invalid, o.name) }
+    let dir = folder()?
     let seconds = o.ms.to_f64() / 1000.0
     // An answer in pieces has no limit as a whole.
     let limit = if o.job is .Stream { "connect-timeout = $seconds\nspeed-limit = 1\nspeed-time = ${std.num.max(seconds.ceil().to_u32(), 1)}" } else { "max-time = $seconds" }
-    let ask = "url = ${quoted(o.name)}\ngloboff\nlocation\nproto = \"=http,https\"\nproto-redir = \"=http,https\"\nsilent\ncompressed\nheader = \"Expect:\"\n$limit\ndump-header = ${quoted("$dir/head")}\noutput = ${quoted("$dir/body")}\nwrite-out = \"%{exitcode} %{http_code}\"\n"
-    if method == "HEAD" { ask.push("head\n") } else if method != "GET" || !o.body.is_empty() { ask.push("request = ${quoted(method)}\n") }
+    let ask = "url = ${quoted(sent_as(o.name))}\ngloboff\nlocation\nproto = \"=http,https\"\nproto-redir = \"=http,https\"\nsilent\ncompressed\nheader = \"Expect:\"\n$limit\ndump-header = ${quoted("$dir/head")}\noutput = ${quoted(if head { "/dev/null" } else { "$dir/body" })}\nwrite-out = \"%{exitcode} %{http_code}\"\n"
+    if head { ask.push("head\n") } else if method != "GET" { ask.push("request = ${quoted(method)}\n") }
     if o.job is .Stream { ask.push("no-buffer\n") }
     let typed = false
     for i in 1..lines.len() {
@@ -185,15 +207,15 @@ priv fn fetch(o: flodd.Order) -> Request needs { std.sys.Env, std.sys.Fs, std.sy
         std.sys.Fs.write("$dir/sent", o.body)?
     }
     std.sys.Fs.write("$dir/ask", std.bytes.of_str(ask))?
-    let argv: Vec<std.bytes.Bytes> = []
-    for word in ["curl", "-q", "-K", "$dir/ask"] { let one = std.bytes.Bytes.new(); one.push_str(word); argv.push(move one) }
-    let child = std.sys.spawn_stdout_raw(std.sys.RawCommand.new(move argv), std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    let c = std.sys.command("sh")
+    for word in ["-c", CURL, dir.clone()] { c.args.push(word.clone()) }
+    let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
     Request { id: o.id, child: move child, dir, said: std.bytes.Bytes.new(), pieces: o.job is .Stream }
 }
 
 /// A new folder that nobody else can look into. An existing one is an error, so nobody can put one there before.
 priv fn folder() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
-    let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let base = set_to("TMPDIR") ?? "/tmp"
     let (pid, seed) = std.sys.Fs.temp_seed("flodd")
     let dir = "$base/flodd-$pid-$seed"
     std.sys.Fs.create_dir_mode(dir, 0o700)?
@@ -207,7 +229,7 @@ priv fn Jobs.arrived(mut j: Jobs) -> Option<Arrival> needs { std.sys.Fs, std.sys
     for i in 0..j.requests.len() {
         if j.requests[i].pieces && j.requests[i].piece() is .Some(a) { return .Some(move a) }
         let done = loop {
-            let n: Option<u64> = try { .Some(j.requests[i].child.read_within(mut j.requests[i].said, 0)?) } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { .None } else { .Some(0) } }
+            let n: Option<u64> = try { .Some(j.requests[i].child.read_stdout_within(mut j.requests[i].said, 0)?) } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { .None } else { .Some(0) } }
             match n { .None => break false, .Some(0) => break true, .Some(_) => {} }
         }
         if !done { continue }
@@ -225,19 +247,23 @@ priv fn Jobs.arrived(mut j: Jobs) -> Option<Arrival> needs { std.sys.Fs, std.sys
 
 /// What is new of an answer in pieces: its status and headers, then what `curl` wrote to its file since the last look.
 priv fn Request.piece(mut r: Request) -> Option<Arrival> needs { std.sys.Fs } {
-    let all = (try std.sys.Fs.read("${r.dir}/body")).ok() ?? []
+    // Only what is new, because the answer can become long and somebody looks for each frame.
+    let new = std.bytes.Bytes.new()
+    match move try std.sys.Fs.open("${r.dir}/body", .Read) {
+        .Ok(fd) => { let _ = try std.sys.Fs.read_at(fd, r.read, 1 << 20, mut new); std.sys.Fs.close_quiet(move fd) }
+        .Err(_) => {}
+    }
+    if new.is_empty() { return .None }
     if !r.begun {
         // With the first byte the headers are there, and no redirect follows any more.
-        if all.is_empty() { return .None }
         r.begun = true
         let a = Arrival { id: r.id, code: flodd.embed.OFFLINE, head: last_head(r) }
         let words = flodd.text_from(a.head).split(" ")
         if words.len() > 1 { a.code = std.num.parse_u32(words[1][0..std.num.min(3, words[1].len())]) ?? a.code }
         return .Some(move a)
     }
-    if all.len() <= r.read { return .None }
-    let from = std.mem.replace(mut r.read, all.len())
-    .Some(Arrival { id: r.id, code: flodd.embed.PIECE, body: all[from..].to_vec() })
+    r.read += new.len()
+    .Some(Arrival { id: r.id, code: flodd.embed.PIECE, body: new.view_of().to_vec() })
 }
 
 /// Each redirect has headers of its own. Those of the last answer count.

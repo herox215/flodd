@@ -167,18 +167,10 @@ fn Ui.hang_at<Msg>(mut ui: Ui<Msg>, x: f32, y: f32, down: f32) -> Place {
     place
 }
 
-/// The size of the ground. Which pictures it needs shows only when it has one, and again when the window has another one.
-fn Ui.sized<Msg>(mut ui: Ui<Msg>, n: u32) -> Size {
-    let i = n.to_u64()
-    let window = (ui.window.w * 4.0).to_u64() * 65536 + (ui.window.h * 4.0).to_u64()
-    if ui.tree.nodes[i].rows != window { ui.tree.nodes[i].rows = window; ui.tree.short_list = true }
-    ui.tree.nodes[i].size
-}
-
 priv fn Ui.map_ground<Msg>(mut ui: Ui<Msg>, m: MapView, tiles: MapTiles) -> MapShown {
     let place = open(mut ui, .Stack, Style { w: .Fill, h: .Fill })
     let i = place.node.to_u64()
-    let size = ui.sized(place.node)
+    let size = hears_size(mut ui.tree, place.node)
     let shown = MapShown { m, next: m, size, world: world_of(m, tiles.side) }
     ui.tree.nodes[i].arg = tiles.side
     if ui.nudged(place.node) is .Some(_) {

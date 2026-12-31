@@ -24,8 +24,8 @@ pub fn Ui.section_feed<Msg>(mut ui: Ui<Msg>, rows: u64, feed: Feed, style: Style
         body(mut ui, row)
         close(mut ui, over)
         let high = ui.tree.nodes[over.node.to_u64()].size.h
-        // Its height is known after its first layout.
-        if high == 0.0 { ui.tree.short_list = true; ui.animating = true }
+        // Its height is known after its first layout, and stays 0 in a list without any room.
+        if high == 0.0 && ui.tree.nodes[over.node.to_u64()].dirty { ui.tree.short_list = true; ui.animating = true }
         set_layer(mut ui.tree, over.node, Layer { dy: if high > 0.0 { std.f32.min(up / high - 1.0, 0.0) } else { 0.0 } })
     }
     close(mut ui, place)

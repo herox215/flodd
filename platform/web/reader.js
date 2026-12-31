@@ -1,6 +1,7 @@
 // Screen readers, the Tab key, find in page, and test tools. The app is one picture, so this always keeps invisible
 // elements over it, one for each entry of the core's semantics list. The browser gives them focus, keys and names; what
 // they are asked to do goes back to the core. Touch and mouse still go to the core as before.
+import { lay } from "./screen.js"
 import { secrecy } from "./typing.js"
 
 export const REWORDED = 128
@@ -16,7 +17,8 @@ const ROLE = {
 const FILLS = ["off", "url", "email", "off", "tel", "current-password", "current-password", "username", "new-password", "off", "one-time-code"]
 // While the picture moves, the elements wait until it rests this long, but not longer than the second. Making them takes
 // a slow phone some milliseconds, which would hold up a page that is pushed. So it waits for that page to rest, and counts the second
-// time only from COAST after the last push.
+// time only from COAST after the last push. A test tool would take the old places for those of a page that rests, and press what is
+// there now, so for one they are always new.
 const PAUSE = 100, LONGEST = 500, COAST = 1000
 
 const ROLES = {
@@ -207,11 +209,13 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       node.spacer.style.cssText = "top:0;width:1px"
       el.append(node.spacer)
       // The browser scrolls to what a reader or the Tab key goes to.
-      el.addEventListener("scroll", () => {
-        if (Math.abs(el.scrollTop - node.scroll) < 1) return
+      node.follow = () => {
+        if (Math.abs(el.scrollTop - node.scroll) < 1) return false
         node.shown = el.scrollTop
         act(id, ASK.scroll, el.scrollTop)
-      })
+        return true
+      }
+      el.addEventListener("scroll", node.follow)
     }
     // Clicks with a finger or mouse have a count and reached the core as pointer events already.
     el.addEventListener("click", ev => {
@@ -446,20 +450,20 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       if (bits) dirty = true
       if (!dirty) return
       clearTimeout(timer)
-      if (urgent) return update()
+      if (urgent || navigator.webdriver) return update()
       // After the frame, so that no picture waits for it, and in a movement only now and then.
       timer = setTimeout(update, last && moving ? Math.max(0, Math.min(PAUSE, Math.max(last, pushed + COAST) + LONGEST - at)) : 0)
     },
     // A finger or a wheel moves something now.
     push() { pushed = performance.now() },
-    size() {
-      root.style.left = root.style.top = "0"
-      const own = root.getBoundingClientRect(), r = canvas.getBoundingClientRect()
-      Object.assign(root.style, { left: `${r.left - own.left}px`, top: `${r.top - own.top}px`, width: `${r.width}px`, height: `${r.height}px` })
-    },
+    size: () => lay(root, canvas),
     // Answers true when a press on a link is for the browser and not for the app.
     leaves: ev => !!ev.target.closest?.(".flodd-reader a[href]") && forBrowser(ev),
-    down(ev) { pressed = [...known.values()].find(n => n.el === ev.target) },
+    down(ev) {
+      // A test tool scrolls to a control and presses it before the browser tells of the scrolling.
+      if ([...known.values()].filter(node => node.follow?.()).length) now()
+      pressed = [...known.values()].find(n => n.el === ev.target)
+    },
     // After a press the keyboard goes on from the control that was pressed.
     up() {
       if (pressed && document.activeElement === canvas && (pressed.taps || pressed.role === ROLE.slider)) {

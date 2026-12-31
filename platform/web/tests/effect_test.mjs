@@ -16,6 +16,15 @@ try {
   // A browser that plays WebGL on the processor gets the pixels of the core.
   const soft = await open("#soft")
   assert.ok(await soft.evaluate(() => window.chip.isContextLost()) && await apart(soft, await soft.screenshot(), await core.screenshot()) === 0)
+  // Until the program is there, the ready-made first picture shows, and the canvas that the chip has made black does not cover it.
+  const waiting = await core.context().browser().newPage({ viewport: { width: 700, height: 560 } })
+  await waiting.route("**/*.wasm", () => {})
+  await waiting.goto(core.url().split("#")[0], { waitUntil: "commit" })
+  await waiting.waitForFunction(() => document.getElementById("first")?.childElementCount && document.getElementById("app").style.opacity === "0")
+  const first = await waiting.screenshot()
+  await waiting.evaluate(() => document.getElementById("app").remove())
+  assert.equal(await apart(core, first, await waiting.screenshot()), 0)
+  await waiting.close()
   // The glow moves on its own.
   const early = await chip.screenshot()
   await go(chip, 3000)

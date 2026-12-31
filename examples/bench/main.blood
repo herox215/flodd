@@ -10,7 +10,7 @@ const H: f32 = 844.0
 const SCALE: f32 = 2.77
 const ROUNDS: u64 = 300
 
-@derive(Copy, Eq) enum Case { Idle, Rebuild, OneRow, OneRowMemo, Scroll, FullScreen, Dimmed, Photos, Cards, Looks, Space(Scene) }
+@derive(Copy, Eq) enum Case { Idle, Rebuild, OneRow, OneRowMemo, Scroll, FullScreen, Dimmed, Photos, Cards, Looks, Long, Links, Space(Scene) }
 
 @derive(Copy, Eq) enum Msg { Tap(u64) }
 
@@ -54,6 +54,13 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
         }
         return
     }
+    if s.which is .Links {
+        let text = flodd.Rich.new()
+        text.add("Version ${s.marked} ", th.body())
+        for n in 0..200u64 { text.add("tells of ", th.body()); text.link("entry $n ", th.body(), n) }
+        ui.scroll(page) { mut ui => ui.rich(text, th.body(), flodd.Style { w: .Fill }) { n => Msg.Tap(n) } }
+        return
+    }
     if s.which is .Dimmed {
         ui.stack(page) { mut ui =>
             rows(th, page, mut ui)
@@ -84,8 +91,9 @@ fn change(which: Case, i: u64, mut host: flodd.embed.Host<State, Msg>) {
     match which {
         .Idle | .Space(_) => ()
         .Rebuild => host.app.refresh()
+        .Links => { host.app.state.marked = i; host.app.refresh() }
         .OneRow | .OneRowMemo => { host.app.state.marked = i % 8; host.app.refresh() }
-        .Scroll | .Photos | .Cards | .Looks => { let _ = host.app.event(.Wheel { x: 50.0, y: 50.0, dy: 7.0 }, view, on) }
+        .Scroll | .Photos | .Cards | .Looks | .Long => { let _ = host.app.event(.Wheel { x: 50.0, y: 50.0, dy: 7.0 }, view, on) }
         .FullScreen | .Dimmed => { host.app.state.dark = !host.app.state.dark; host.app.refresh() }
     }
 }
@@ -163,13 +171,15 @@ fn measure(which: Case, name: str, reading: bool, fonts: [u8], photo: Vec<u8> = 
 struct Job { name: str, which: Case, rounds: u64, boxes: bool = false, pixels: bool = false, reading: bool = false, chip: bool = false }
 
 /// The cases for tools/speed.sh. `start` opens the app and shows its first frame, again and again.
-const JOBS: [Job; 13] = [
+const JOBS: [Job; 15] = [
     Job { name: "start", which: .Idle, rounds: 1, boxes: true }
     Job { name: "idle", which: .Idle, rounds: 1000000 }
     Job { name: "rebuild", which: .Rebuild, rounds: 300 }
     Job { name: "one-row", which: .OneRow, rounds: 300 }
     Job { name: "memo", which: .OneRowMemo, rounds: 1000 }
     Job { name: "scroll", which: .Scroll, rounds: 5000 }
+    Job { name: "long", which: .Long, rounds: 3000 }
+    Job { name: "links", which: .Links, rounds: 40 }
     Job { name: "boxes", which: .Scroll, rounds: 5000, boxes: true }
     Job { name: "pixels", which: .Scroll, rounds: 60, pixels: true }
     Job { name: "reader", which: .Scroll, rounds: 3000, reading: true }

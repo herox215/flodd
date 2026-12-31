@@ -92,6 +92,22 @@ test "controls have a role, a name and a state" {
     }
 }
 
+priv fn still_view(_s: u64, mut ui: Ui<u64>) {
+    ui.row(Style { }) { mut ui => ui.disabled_button("Send", Theme.light()) }
+}
+
+test "a button that cannot be pressed says its words once" {
+    provide { std.sys.Host } {
+        let app = App.new(0u64, test_fonts()?, 200.0, 100.0)
+        let _ = app.frame(0.0, still_view, { mut s: u64, move m: u64, mut _w: Work<u64> => s = m })
+        let list = Semantics { }
+        app.semantics(mut list)
+        let said = 0u64
+        for item in list.items { if item.label_len > 0 { said += 1; assert item.role is .Button && !item.taps && !item.named } }
+        assert said == 1
+    }
+}
+
 test "a test id finds a widget and is not part of its name" {
     provide { std.sys.Host } {
         let r = reading(Sheet { })?

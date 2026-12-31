@@ -30,15 +30,19 @@ vertex Varying box_vertex(uint corner [[vertex_id]], uint index [[instance_id]],
     v.position = float4(at.x / view.x * 2 - 1, 1 - at.y / view.y * 2, 0, 1);
     // A pixel of a coloured glyph (kind 6) is four bytes wide.
     v.at = b.kind.y == 1 || b.kind.y > 7 ? at - quad.xy + float2(b.box.xy) : b.kind.y == 6 ? (at - quad.xy) * float2(4, 1) + float2(b.box.xy) : at;
+    float far = 0;
     if (b.kind.y == 7) {
         // Pixels of the leaf's texture from its middle; gpu.blood describes the numbers.
         float2 d = at - float2(b.box.xy) * 0.5;
         float4 e = float4(b.edge);
         v.at = float2(dot(d, float2(b.box.zw)), dot(d, e.xz * 256 + e.yw - 32768)) / 4096;
+        // How far away it is there, by which the fragment divides.
+        far = 1 + d.x * (dot(float3(b.fill.rgb), float3(65536, 256, 1)) - 8388608) / 1073741824 + d.y * b.radius;
     }
     // How far a fade is; of a round one, the way from its middle.
     float2 along = float2(b.box.zw);
     v.fade = b.kind.y == 8 ? float2(b.radius + dot(side, along) * b.kind.x / 32767, 0) : (at - quad.xy - along * 0.5) * b.radius;
+    if (b.kind.y == 7) v.fade.x = far;
     v.box = float4(b.box);
     v.fill = half4(b.fill) / 255.0h;
     v.edge = half4(b.edge) / 255.0h;
@@ -94,8 +98,9 @@ fragment half4 box_fragment(Varying v [[stage_in]], texture2d<half> atlas [[text
         // A turned part of the page with soft edges; the same formula as in leaf.blood.
         constexpr sampler smooth(filter::linear, address::clamp_to_edge);
         float2 size = float2(source.get_width(), source.get_height());
-        float2 near = clamp(size * 0.5 - abs(v.at) + 0.5, 0.0, 1.0);
-        return source.sample(smooth, v.at / size + 0.5, level(0)) * (v.fill.a * half(near.x * near.y));
+        float2 at = v.at / max(v.fade.x, 1e-6f);
+        float2 near = clamp(size * 0.5 - abs(at) + 0.5, 0.0, 1.0);
+        return source.sample(smooth, at / size + 0.5, level(0)) * (v.fill.a * half(near.x * near.y));
     }
     if (v.shape.z >= 4) return lit(v) ? premultiplied(v.fill, half(inside(v.at, v.box, v.shape.x))) : half4(0);
     if (v.shape.z > 1) return picture(v, source) * (v.fill.a * half(inside(v.at, v.box, v.shape.x)));

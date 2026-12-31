@@ -32,13 +32,18 @@ fn stage(p: Project, dir: str, lean: bool) -> str needs { std.sys.Env, std.sys.F
             let _ = kept.insert("$app/package.blood")
             continue
         }
-        if !e.name.starts_with(".") { mirror(own, e.name, "$app/${e.name}", mut kept)? }
+        // What `flodd build` and the step `shot` leave there is no source.
+        if !e.name.starts_with(".") && !left_out(e.name) { mirror(own, e.name, "$app/${e.name}", mut kept)? }
     }
     // The examples also name fonts that lie elsewhere in Flodd.
     for font in p.fonts { if !font.contains("..") && !kept.contains(font) && std.sys.Fs.exists(std.path.join(home, font))? { mirror(shared, font, font, mut kept)? } }
     let embed = "$app/embed.blood"
-    if !kept.contains(embed) {
-        let text = in_name_of(read_text(std.path.join(home, "examples/hello/embed.blood"))?, "hello", p.name)
+    let hello = read_text(std.path.join(home, "examples/hello/embed.blood"))?
+    if kept.contains(embed) {
+        let lacking = command.tools.lacking(hello, read_text(std.path.join(to, embed))?)
+        if !lacking.is_empty() { fail Refused { why: outdated(lacking) } }
+    } else {
+        let text = in_name_of(hello, "hello", p.name)
         put_new(std.path.join(to, embed), std.bytes.of_str(text.replace("flodd.Parts { ..flodd.Parts.none() }", "flodd.Parts { }")))?
         let _ = kept.insert(embed)
         if lean {
@@ -50,6 +55,11 @@ fn stage(p: Project, dir: str, lean: bool) -> str needs { std.sys.Env, std.sys.F
     }
     for part in ["packages", "platform", "tools", "assets", "examples"] { sweep(to, part, kept)? }
     to
+}
+
+/// Without this, the compiler would only name a file of Flodd that the person never wrote.
+priv fn outdated(lacking: Vec<str>) -> str {
+    "embed.blood comes from an older Flodd, and this one needs other exports: ${std.text.join(lacking, ", ")}.\nRemove the file. An app needs none of its own: `flodd` makes it and fills in PARTS. What yours sets, such as `labels`, belongs in `view`: `ui.labels = flodd.Labels { .. }`."
 }
 
 /// The packages of the app itself, each in a folder of `packages/`, lie beside those of Flodd, and the app depends on them without a word about it.

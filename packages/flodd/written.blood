@@ -31,7 +31,7 @@ pub fn Day.plus_months(d: Day, months: i32) -> Day {
 pub fn Day.since(d: Day, from: Day) -> i32 { d.count().to_i32() - from.count().to_i32() }
 
 /// Such as `2026-12-29`, the form for files, databases and servers. [[Day.read]] reads it.
-pub fn Day.text(d: Day) -> str { "${d.year}-${two(d.month)}-${two(d.day)}" }
+pub fn Day.text(d: Day) -> str { "${"${d.year + 10000}"[1..]}-${two(d.month)}-${two(d.day)}" }
 
 /// Reads `2026-12-29`, also at the start of a longer text such as a time from a server.
 pub fn Day.read(text: str) -> Option<Day> {
@@ -44,7 +44,7 @@ pub fn Day.read(text: str) -> Option<Day> {
         if b < '0' || b > '9' || part > 2 { return .None }
         n[part] = n[part] * 10 + (b - '0').to_u32()
     }
-    if part != 2 || n[1] < 1 || n[1] > 12 || n[2] < 1 || n[2] > days_in_month(n[0], n[1]) { return .None }
+    if part != 2 || n[0] < 1 || n[1] < 1 || n[1] > 12 || n[2] < 1 || n[2] > days_in_month(n[0], n[1]) { return .None }
     .Some(Day { year: n[0], month: n[1], day: n[2] })
 }
 

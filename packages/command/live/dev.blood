@@ -113,7 +113,7 @@ fn dev(args: Vec<str>) -> u8 needs { Outside } fails { command.Refused, std.sys.
         command.Refused { why, .. } => { d.tide.warn(d.files.own(why)); 1 }
         std.sys.IoError { path, kind, .. } => { d.tide.warn("$path: ${kind.message()}"); 1 }
     }
-    drop_file("$out/session.json") ?? ()
+    d.session.end()
     d.close_app()
     d.end()
     code
@@ -185,6 +185,7 @@ priv fn Dev.run(mut d: Dev) needs { Outside } fails { Ended, command.Refused, st
     let kinds = kinds_of(d.session.kind)
     let seen = d.files.stamps(kinds)?
     let trouble = ""
+    d.session.stopped = NOT_YET
     match d.session.kind {
         "web" => trouble = d.changed()?
         "android" => d.start_phone()?
@@ -196,6 +197,7 @@ priv fn Dev.run(mut d: Dev) needs { Outside } fails { Ended, command.Refused, st
                 let why = d.build(false)?
                 if why.is_empty() { break }
                 std.sys.Stdio.eprintln(why)
+                d.session.shows(seen, why)?
                 while d.files.stamps(kinds)? == seen { d.pause(LOOK)? }
                 seen = d.files.stamps(kinds)?
             }
@@ -318,7 +320,8 @@ priv fn Dev.restart(mut d: Dev, store: str) needs { Outside } fails { std.sys.Io
     if !store.is_empty() { d.store = store.clone(); std.sys.Fs.remove_tree("${d.out}/saved")? }
     // What a terminal's old version left for the next.
     drop_file("${d.news}/state")?
-    d.open_app()?
+    // The version that it left for as well.
+    if std.sys.Fs.exists("${d.news}/next")? { d.start_terminal()? } else { d.open_app()? }
 }
 
 priv fn Dev.start_window(mut d: Dev) needs { Outside } fails { Ended, command.Refused, std.sys.IoError } {

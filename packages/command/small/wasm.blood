@@ -53,6 +53,8 @@ fn shrink_wasm(text: str, free: str, calls: Vec<str>) -> str {
                 }
             }
         }
+        // Four numbers at once would go to a function and back through memory, which takes longer than what these do.
+        if new.starts_with("define") && new.contains(" sret([1 x <") && !new.contains(" noinline ") { new = "${new[0..new.len() - 1]}alwaysinline {" }
         if !calls.is_empty() && line.starts_with("@llvm.used = ") { new = used(line.clone().to_owned(), calls) }
         if line.contains("thread_local") || line.contains("@llvm.threadlocal") { new = plain_variables(new) }
         // Blood keeps a number of the call before in a way that lasts through a trap.

@@ -155,7 +155,8 @@ static gboolean ring_alarm(gpointer none) {
 
 void face_wake(double ms) {
     if (win.alarm) g_source_remove(win.alarm);
-    win.alarm = g_timeout_add((guint)ceil(ms), ring_alarm, NULL);
+    // As urgent as drawing, which would never come beside an app that orders the next timer at once.
+    win.alarm = g_timeout_add_full(GDK_PRIORITY_REDRAW, (guint)ceil(ms), ring_alarm, NULL, NULL);
 }
 
 static gboolean stored(gpointer none) { (void)none; desk_stored(); return G_SOURCE_REMOVE; }
@@ -425,10 +426,23 @@ static void turned_active(GtkWindow *window, GParamSpec *what, gpointer none) {
 }
 #endif
 
+// What a key gives in another of the person's layouts, when this one has no Latin letters. Ctrl and C copy on a Russian keyboard too.
+static guint latin(guint value, guint code) {
+    GdkKeymapKey *keys;
+    guint *values;
+    int count;
+    if (gdk_keyval_to_unicode(value) < 0x370 || !gdk_display_map_keycode(gdk_display_get_default(), code, &keys, &values, &count)) return value;
+    for (int i = count - 1; i >= 0; i--) if (!keys[i].level && gdk_keyval_to_unicode(values[i]) - 1 < 0x7f) value = values[i];
+    g_free(keys);
+    g_free(values);
+    return value;
+}
+
 static gboolean key(GtkEventControllerKey *controller, guint value, guint code, GdkModifierType held, gpointer none) {
-    (void)controller; (void)code; (void)none;
+    (void)controller; (void)none;
     bool shift = held & GDK_SHIFT_MASK, ctrl = held & GDK_CONTROL_MASK;
     int k = -1;
+    if (ctrl || held & GDK_ALT_MASK) value = latin(value, code);
 #ifdef GEAR
     static const struct { guint value; const char *name; } named[] = {{GDK_KEY_Return, "Enter"}, {GDK_KEY_Delete, "Delete"}, {GDK_KEY_space, "Space"},
         {GDK_KEY_Up, "Up"}, {GDK_KEY_Down, "Down"}, {GDK_KEY_Left, "Left"}, {GDK_KEY_Right, "Right"}};

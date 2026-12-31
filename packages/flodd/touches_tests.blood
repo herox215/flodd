@@ -127,3 +127,34 @@ test "a mouse carries at once, and what is let go beside the zones stays" {
         assert d.app.state.landed.is_empty() && !d.app.state.drag.on
     }
 }
+
+/// A slider, or with `on` an area that hears both ways, at the top of a page that scrolls.
+priv fn slider_page(s: Demo, mut ui: Ui<Say>) {
+    ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
+        if s.on { ui.touch(Style { w: .Fill, h: .Px(48.0) }, { f => Say.Slid(f.y) }) { mut _ui => } } else { ui.slider(s.level, Theme.light()) { x => Say.Slid(x) } }
+        ui.box(Style { h: .Px(900.0) })
+    }
+}
+
+/// How far the page is scrolled and what the slider says after a pull from its middle, before the finger leaves.
+priv fn pulled_by(on: bool, dx: f32, dy: f32, mouse: bool) -> (f32, f32) needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Demo, Say>(Demo { on, level: 0.25 }, test_fonts()?, 200.0, 200.0)
+    let _ = app.frame(0.0, slider_page, demo_on)
+    let _ = app.event(.Down { x: 100.0, y: 20.0, t: 10.0, mouse }, slider_page, demo_on)
+    for i in 1..5u64 { let _ = app.event(.Move { x: 100.0 + dx * i.to_f32() * 0.25, y: 20.0 + dy * i.to_f32() * 0.25, t: 10.0 + i.to_f64() * 10.0 }, slider_page, demo_on) }
+    if dx == 0.0 && dy == 0.0 { let _ = app.event(.Up { x: 100.0, y: 20.0, t: 60.0 }, slider_page, demo_on) }
+    (app.ui.tree.nodes[app.ui.tree.root.to_u64()].scroll, app.state.level)
+}
+
+test "a finger that goes up from a slider scrolls the page, and one that goes along moves the slider" {
+    provide { std.sys.Host } {
+        let (down, still) = pulled_by(false, 4.0, -60.0, false)?
+        assert down > 40.0 && still == 0.25
+        assert pulled_by(false, 50.0, -10.0, false)? == (0.0, 0.75)
+        // A tap sets it, and the mouse moves it whatever way it goes.
+        assert pulled_by(false, 0.0, 0.0, false)? == (0.0, 0.5)
+        assert pulled_by(false, 20.0, -60.0, true)? == (0.0, 0.6)
+        // What hears both ways keeps the finger.
+        assert pulled_by(true, 0.0, -15.0, false)? == (0.0, 5.0)
+    }
+}

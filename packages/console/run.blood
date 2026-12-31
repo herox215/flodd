@@ -72,7 +72,8 @@ pub fn run<S: flodd.Keep, Msg: std.Storable + std.Clone>(name: str, mut host: fl
             if Changes.ready() { code = RENEWED; break }
             let trouble = Changes.trouble()
             if trouble != desk.trouble { desk.trouble = trouble; desk.bits |= NEW_RING }
-            if asked is .None && Changes.asked() is .Some((number, ask)) { asked = .Some((number, host.drive(ask, desk.now, view, on, parts))) }
+            // A touch meets only what was drawn, and the agent saw it in the version before this one.
+            if drawn != 0 && asked is .None && Changes.asked() is .Some((number, ask)) { asked = .Some((number, host.drive(ask, desk.now, view, on, parts))) }
         }
         let f = if early { 0 } else { host.frame(desk.now, mut none, mut nowhere, view, on, parts) }
         // A frame can order something, such as the picture it lacks.

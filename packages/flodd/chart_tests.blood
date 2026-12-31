@@ -7,6 +7,11 @@ test "the lines of a chart are at round numbers" {
     // All numbers alike.
     let (low, high, _) = chart_scale(5.0, 5.0, 4.0)
     assert low <= 5.0 && high >= 5.9
+    // Beside a large number 1 is nothing.
+    for (from, to) in [(20.0e6f32, 20.0e6f32), (100.0e6, 100.0e6 + 8.0), (-3.0e9, -3.0e9)] {
+        let (low, high, step) = chart_scale(from, to, 4.0)
+        assert low <= from && high >= to && low + step > low && high - step < high && (high - low) / step < 12.0
+    }
 }
 
 test "numbers of a chart are short, and a screen reader hears all of them" {
@@ -14,4 +19,76 @@ test "numbers of a chart are short, and a screen reader hears all of them" {
     let c = Chart { names: ["Mon", "Tue"], unit: " km", series: [Series { name: "Run", values: [3.5, 4.0] }, Series { name: "Walk", values: [1.0] }] }
     assert c.words() == "Run: Mon 3.5 km, Tue 4 km. Walk: Mon 1 km"
     assert Chart { kind: .Stacked, ..c }.ends() == (0.0, 4.5)
+}
+
+/// A chart in a part that is not built again, over a box that appears with `on`.
+priv fn chart_page(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.memo(1, Style { w: .Fill, grow: 1.0 }) { mut ui =>
+            ui.chart(Chart { names: ["a", "b"], series: [Series { name: "s", values: [1.0, 2.0] }] }, .None, Theme.light(), Style { w: .Fill, h: .Fill, pad: Insets.all(s.level) }) { i => .Hit(i) }
+        }
+        if s.on { ui.box(Style { w: .Fill, h: .Px(60.0) }) }
+    }
+}
+
+test "a chart is drawn for the size it has, whatever changed that" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { level: 0.0 }, test_fonts()?, 200.0, 200.0)
+        let _ = app.frame(0.0, chart_page, demo_on)
+        app.state.on = true
+        app.refresh()
+        let _ = app.frame(16.0, chart_page, demo_on)
+        let new = App.new<Demo, Say>(Demo { on: true, level: 0.0 }, test_fonts()?, 200.0, 200.0)
+        let _ = new.frame(0.0, chart_page, demo_on)
+        assert app.list.text == new.list.text && app.list.cmds == new.list.cmds
+        // With a distance to its edge it is as large as what is inside of that.
+        let framed = App.new<Demo, Say>(Demo { level: 20.0 }, test_fonts()?, 240.0, 240.0)
+        let _ = framed.frame(0.0, chart_page, demo_on)
+        let plain = App.new<Demo, Say>(Demo { level: 0.0 }, test_fonts()?, 200.0, 200.0)
+        let _ = plain.frame(0.0, chart_page, demo_on)
+        assert framed.list.text == plain.list.text && framed.list.cmds.len() == plain.list.cmds.len()
+        for i in 0..plain.list.cmds.len() {
+            if framed.list.cmds[i] is .Icon { x: fx, y: fy, size: fs, .. } { if plain.list.cmds[i] is .Icon { x, y, size, .. } { assert (fx - x - 20.0).abs() < 0.01 && (fy - y - 20.0).abs() < 0.01 && fs == size } }
+        }
+    }
+}
+
+priv fn odd_chart(s: Demo, mut ui: Ui<Say>) {
+    let c = Chart { kind: if s.on { .Bars } else { .Lines }, names: ["a", "b"], series: [Series { name: "s", values: [if s.rev == 0 { s.level } else { 1.0 }, s.level] }] }
+    ui.chart(c, .Some(1), Theme.light(), Style { w: .Fill, h: .Fill }) { i => .Hit(i) }
+}
+
+test "a chart of numbers that are alike, or are none, is drawn" {
+    provide { std.sys.Host } {
+        for level in [20.0e6f32, 1.0f32 / 0.0, 0.0f32 / 0.0] {
+            for case in 0..4u64 {
+                let app = App.new<Demo, Say>(Demo { level, on: case % 2 == 0, rev: case / 2 }, test_fonts()?, 200.0, 200.0)
+                let _ = app.frame(0.0, odd_chart, demo_on)
+                assert app.list.cmds.len() > 5 && app.list.cmds.len() < 300
+            }
+        }
+    }
+}
+
+/// A chart as high as its neighbour, on a page that scrolls.
+priv fn chart_beside(s: Demo, mut ui: Ui<Say>) {
+    ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.row(Style { w: .Fill, cross: .Stretch }) { mut ui =>
+            ui.box(Style { w: .Px(40.0), h: .Px(if s.on { 80.0 } else { 160.0 }) })
+            ui.chart(Chart { names: ["a", "b"], series: [Series { name: "s", values: [1.0, 2.0] }] }, .None, Theme.light(), Style { grow: 1.0 }) { i => .Hit(i) }
+        }
+    }
+}
+
+test "a chart does not hold the size it had" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 200.0, 300.0)
+        for step in 0..6u64 {
+            app.state.on = step >= 3
+            app.refresh()
+            assert !app.frame(step.to_f64() * 16.0, chart_beside, demo_on).animating
+            let row = app.ui.tree.nodes[app.ui.tree.nodes[app.ui.tree.root.to_u64()].first.to_u64()]
+            assert row.size == Size { w: 200.0, h: if step < 3 { 160.0 } else { 80.0 } }
+        }
+    }
 }

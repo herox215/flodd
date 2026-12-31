@@ -4,7 +4,7 @@ namespace command.live
 
 pub struct Request { from: u64, method: str, path: str, query: str = "", key: str = "", body: Vec<u8> = [] }
 
-priv struct Line { id: u64, fd: i32, got: std.bytes.Bytes, send: std.bytes.Bytes, sent: u64 = 0, asked: bool = false, brief: bool = false, stays: bool = false, over: bool = false }
+struct Line { id: u64, fd: i32, got: std.bytes.Bytes, send: std.bytes.Bytes, sent: u64 = 0, asked: bool = false, brief: bool = false, stays: bool = false, over: bool = false }
 
 pub struct Http { port: u16, priv listener: i32, priv poller: std.sys.Poller, priv lines: Vec<Line> = [], priv next: u64 = 1 }
 
@@ -112,7 +112,7 @@ priv fn Line.flush(mut l: Line) needs { std.sys.Net } {
 }
 
 /// The request, once all of it is there.
-priv fn Line.request(l: Line) -> Option<Request> {
+fn Line.request(l: Line) -> Option<Request> {
     let all = l.got.view_of()
     let end: u64 = 0
     while end + 4 <= all.len() && all[end..end + 4] != b"\r\n\r\n" { end += 1 }
@@ -124,7 +124,7 @@ priv fn Line.request(l: Line) -> Option<Request> {
     for line in head {
         let colon = line.find(":") ?? continue
         let value = line[colon + 1..line.len()].clone().trim()
-        match line[0..colon].clone().lower() { "content-length" => size = value.parse_u64() ?? 0, "x-key" => key = value, _ => { } }
+        match line[0..colon].clone().lower() { "content-length" => size = std.num.min(value.parse_u64() ?? 0, MOST), "x-key" => key = value, _ => { } }
     }
     if all.len() < end + 4 + size { return .None }
     let asked = words[1].split("?")
@@ -166,7 +166,7 @@ fn Http.has(h: Http, id: u64) -> bool { h.lines.any({ l => l.id == id && !l.over
 fn type_of(path: str) -> str {
     let name = command.tools.name_of(path)
     let dot = name.rfind(".") ?? return "application/octet-stream"
-    match name[dot + 1..name.len()].clone() {
+    match name[dot + 1..name.len()].lower() {
         "html" => "text/html; charset=utf-8"
         "js" | "mjs" => "text/javascript"
         "css" => "text/css"

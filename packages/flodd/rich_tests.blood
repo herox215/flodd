@@ -104,6 +104,11 @@ test "links follow the text when it is centred, and a changed look is drawn" {
         let _ = app.frame(16.0, article, article_on)
         let r = links(mut app)[0].1
         assert (r.x + r.w * 0.5 - 100.0).abs() < 1.0
+        // Also when only the room around the line is another one.
+        let _ = app.event(.Resize { w: 300.0, h: 200.0 }, article, article_on)
+        let _ = app.frame(24.0, article, article_on)
+        let r = links(mut app)[0].1
+        assert (r.x + r.w * 0.5 - 150.0).abs() < 1.0
         let old = app.list.cmds.len()
         app.state.text = Rich.new()
         app.state.text.add("go", TextStyle { })
@@ -111,5 +116,67 @@ test "links follow the text when it is centred, and a changed look is drawn" {
         assert app.frame(32.0, article, article_on).changed
         // The line under it is gone, and so is the button.
         assert app.list.cmds.len() < old && links(mut app).is_empty()
+    }
+}
+
+/// The outer column stretches the row, which measures it first with 60 pixels and then with 140.
+priv fn stretched_link(s: Demo, mut ui: Ui<Say>) {
+    let r = Rich.new()
+    r.add("some words and ", TextStyle { })
+    r.link("a link", TextStyle { }, 1)
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.column(Style { cross: .Stretch }) { mut ui =>
+            ui.box(Style { w: .Px(140.0), h: .Px(20.0) })
+            ui.row(Style { w: .Px(60.0) }) { mut ui =>
+                ui.rich(r, TextStyle { }, Style { w: .Fill }) { _ => Say.Swap }
+                ui.box(Style { w: .Px(10.0), h: .Px(s.level) })
+            }
+        }
+    }
+}
+
+test "a page with a link that is measured twice comes to rest" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { level: 10.0 }, test_fonts()?, 200.0, 200.0)
+        let _ = app.frame(0.0, stretched_link, demo_on)
+        app.state.level = 11.0
+        app.refresh()
+        let _ = app.frame(16.0, stretched_link, demo_on)
+        // The link stays where it is, so one build is enough.
+        assert app.ui.tree.stats.builds == 1
+        let _ = app.frame(32.0, stretched_link, demo_on)
+        assert app.ui.tree.stats.builds == 0
+    }
+}
+
+test "every link is on all lines that it reaches, however many links there are" (seed: u64) {
+    provide { std.sys.Host } {
+        let r = std.rand.seeded(seed)
+        let t = Rich.new()
+        for i in 0..40u64 {
+            let words = ""
+            for _ in 0..r.below(5) { words.push(if r.below(9) == 0 { "\n" } else if r.below(2) == 0 { "ab cd " } else { "efghijkl" }) }
+            if r.below(2) == 0 { t.link(words, TextStyle { bold: r.below(2) == 0 }, i) } else { t.add(words, TextStyle { }) }
+        }
+        let app = show_article(move t, TextStyle { }, 60.0 + r.below(240).to_f32())?
+        let n = node_with(app.ui.tree, app.state.text.text).to_u64()
+        let row_h = app.ui.tree.nodes[n].spots[0].h
+        let k: u64 = 0
+        let from: u64 = 0
+        for i in 0..app.state.text.spans.len() {
+            let to = app.state.text.spans[i].to
+            if app.state.text.spans[i].link is .Some(_) {
+                for row in 0..app.ui.tree.nodes[n].lines.len() {
+                    let l = app.ui.tree.nodes[n].lines[row]
+                    for b in bands(app.ui.tree.nodes[n], app.fonts, l.from, l.to, std.num.max(from, l.from), std.num.min(to, l.to)) {
+                        let s = app.ui.tree.nodes[n].spots[k]
+                        assert s.span == i && s.x == b.0 && s.w == b.1 && s.y == row.to_f32() * row_h
+                        k += 1
+                    }
+                }
+            }
+            from = to
+        }
+        assert k == app.ui.tree.nodes[n].spots.len() && k > 10
     }
 }

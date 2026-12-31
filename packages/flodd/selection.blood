@@ -170,6 +170,9 @@ priv fn field_scroll(n: Node, fonts: Fonts, sel: Option<Selection>) -> f32 {
     clampf(clampf(n.scroll, ahead - room, ahead), 0.0, most)
 }
 
+/// A selected line break shows as a narrow piece, so an empty line is not skipped. This is its part of the font's size.
+const LINE_END: f32 = 0.3
+
 /// Draws what lies under the glyphs of one line: the selection and the preview's underline.
 priv fn paint_marks(n: Node, fonts: Fonts, s: Selection, from: u64, to: u64, x: f32, y: f32, alpha: f32, mut out: DisplayList) {
     let size = n.font.size
@@ -177,8 +180,7 @@ priv fn paint_marks(n: Node, fonts: Fonts, s: Selection, from: u64, to: u64, x: 
     let h = row_height(n, face)
     let a = std.num.clamp(s.start(), from, to)
     let b = std.num.clamp(s.end(), from, to)
-    // A selected line break shows as a narrow piece, so an empty line is not skipped.
-    let tail = if s.start() <= to && s.end() > to { size * 0.3 } else { 0.0 }
+    let tail = if s.start() <= to && s.end() > to { size * LINE_END } else { 0.0 }
     for band in bands(n, fonts, from, to, a, b) { mark_band(n, x + band.0, y, band.1, h, alpha, mut out) }
     if tail > 0.0 {
         let end = caret_x(n, fonts, from, to, to)
@@ -480,7 +482,9 @@ priv fn Writing.select_word<Msg>(mut writing: Writing, mut ui: Ui<Msg>, id: u64,
     let n = ui.tree.find(id)
     if n == NIL { return }
     let hidden = ui.tree.nodes[n.to_u64()].secret()
-    let (from, to) = if hidden { (0u64, ui.tree.nodes[n.to_u64()].text.len()) } else { word_at(ui.tree.nodes[n.to_u64()].text, at) }
+    let text = ui.tree.nodes[n.to_u64()].text
+    // It may be another text by now than the one the finger went down on, such as that of a clock.
+    let (from, to) = if hidden { (0u64, text.len()) } else { word_at(text, fit(text, at)) }
     writing.focus_on(mut ui, id, Selection { anchor: from, caret: to })
     writing.grip = .Words { from, to, rests: writing.by_finger }
 }
@@ -498,6 +502,8 @@ fn Writing.grab<Msg>(mut writing: Writing, mut ui: Ui<Msg>, fonts: Fonts, x: f32
     let end = grow(t.end, REACH).contains(x, y) && (!start || x > (t.start.x + t.end.x + KNOB) * 0.5)
     if !start && !end { return false }
     let (first, last) = ui.ends()
+    // The text is gone, and the handles go with the next picture.
+    if first.0 == NIL { return false }
     let (held, other) = if end { (last, first) } else { (first, last) }
     let spot = ui.tree.spot(fonts, held.0, held.1, parts)
     writing.grip = .Knob { id: ui.tree.nodes[other.0.to_u64()].id, fixed: other.1, x: spot.x - x, y: spot.y + spot.h * 0.5 - y }
@@ -523,9 +529,10 @@ fn Writing.press_text<Msg>(mut writing: Writing, mut ui: Ui<Msg>, fonts: Fonts, 
         let n = ui.tree.find(id)
         if n == NIL { return }
         let text = ui.tree.nodes[n.to_u64()].text.clone()
-        let part = paragraph_at(text, at)
-        let all = Selection { anchor: 0, caret: text.len() }
-        writing.focus_on(mut ui, id, if writing.taps.count == 3 { Selection { anchor: part.0, caret: part.1 } } else { all })
+        let (from, to) = if writing.taps.count == 3 { paragraph_at(text, at) } else { (0u64, text.len()) }
+        writing.focus_on(mut ui, id, Selection { anchor: from, caret: to })
+        // The mouse can add more to it, and does not scroll the page.
+        writing.grip = .Words { from, to, rests: false }
     }
 }
 
@@ -583,9 +590,10 @@ priv fn Writing.tap_text<Msg>(mut writing: Writing, mut ui: Ui<Msg>, id: u64, at
     } else if !(ui.tree.nodes[n.to_u64()].kind.edits()) {
         writing.blur(mut ui)
     } else {
-        let same = ui.focus == id && ui.sel.is_empty() && ui.sel.caret == at
+        let sel = Selection.at(at).fit(ui.tree.nodes[n.to_u64()].text)
+        let same = ui.focus == id && ui.sel.is_empty() && ui.sel.caret == sel.caret
         writing.show_menu(mut ui, same && !writing.menu)
-        writing.focus_on(mut ui, id, Selection.at(at))
+        writing.focus_on(mut ui, id, sel)
     }
 }
 

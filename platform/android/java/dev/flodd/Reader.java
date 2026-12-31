@@ -101,7 +101,8 @@ final class Reader extends AccessibilityNodeProvider {
 
     private final View view;
     private final long host;
-    private final float scale;
+    /** Physical pixels per logical pixel. */
+    float scale;
     private final Runnable acted;
     private final Consumer<Rect> mark;
     private final Typing typing;
@@ -126,7 +127,7 @@ final class Reader extends AccessibilityNodeProvider {
     private long last;
     private final Runnable later = () -> { waiting = false; refresh(); };
 
-    /** scale is physical pixels per logical pixel. acted runs after a request changed the app and asks for a frame.
+    /** acted runs after a request changed the app and asks for a frame.
      * mark shows where the service reads; the box is empty while it reads nothing. typing may be null in an app without fields. */
     Reader(View view, long host, float scale, Runnable acted, Consumer<Rect> mark, Typing typing) {
         this.view = view;

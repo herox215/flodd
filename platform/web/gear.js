@@ -62,7 +62,8 @@ DEVICE[ORDER.shortcuts] = ({ body }, done) => {
   const heard = ev => {
     const mod = mac ? ev.metaKey : ev.ctrlKey, writes = ev.target.matches?.("input, textarea, [contenteditable]")
     if (ev.isComposing || (writes && !mod && !ev.altKey)) return
-    const key = names[ev.key] ?? (ev.altKey && /^Key|^Digit/.test(ev.code) ? ev.code.slice(-1) : ev.key.length === 1 ? ev.key.toUpperCase() : ev.key)
+    // A Cyrillic or Greek letter counts as the Latin one on its key.
+    const key = names[ev.key] ?? ((ev.altKey || ev.key > "\u036f") && /^Key|^Digit/.test(ev.code) ? ev.code.slice(-1) : ev.key.length === 1 ? ev.key.toUpperCase() : ev.key)
     // A sign such as ? needs Shift on many keyboards, so it counts with and without.
     const all = shift => [mod && "Mod", ev.altKey && "Alt", shift && "Shift", key].filter(Boolean).join("+")
     const found = wanted.find(w => w === all(ev.shiftKey) || (!/^[A-Z0-9]$/.test(key) && key.length === 1 && w === all(false)))

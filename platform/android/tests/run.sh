@@ -1,10 +1,10 @@
 #!/bin/sh
-# Tests Reader.java, reader.c, Words.java and the blocks for the device against the example apps. Needs blood, clang, a JDK and maven; no Android SDK.
+# Tests the whole view, Reader.java, reader.c, Words.java and the blocks for the device against the example apps. Needs blood, clang, a JDK and maven; no Android SDK.
 set -eu
 cd "$(dirname "$0")/../../.."
 out="$PWD/out/android-tests"
 jdk="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
-mkdir -p "$out/reader/dev/flodd"
+mkdir -p "$out/reader/dev/flodd" "$out/window"
 cp platform/android/java/dev/flodd/*.java platform/android/dev/java/dev/flodd/*.java platform/android/state/java/dev/flodd/*.java "$out/reader/dev/flodd/"
 CODE="dev.flodd.Push dev.flodd.Echo dev.flodd.sensors.Sensors" LINKS="greenhouse:// https://example.org/app/" sh platform/android/has.sh share file photo note reminder place exact scan now database swipe edges pick clip buzz awake sound socket keys back online compute view film own secret prove enter record stream link talk full call push fetch timer keep open texts pictures fill > "$out/reader/dev/flodd/Has.java"
 cp platform/android/purchases/dev/flodd/Purchases.java "$out/reader/dev/flodd/"
@@ -19,6 +19,8 @@ clang -std=c17 -Wall -Wextra -Werror -shared -fPIC -I"$jdk/include" -I"$jdk/incl
   platform/android/reader.c platform/android/tests/host.c -L"$out" -ltasks -Wl,-rpath,"$out" -o "$out/libreader_test.so"
 clang -std=c17 -Wall -Wextra -Werror -shared -fPIC -I"$jdk/include" -I"$jdk/include/linux" \
   platform/android/tests/words.c -L"$out" -lscripts -Wl,-rpath,"$out" -o "$out/libwords_test.so"
+clang -std=c17 -Wall -Wextra -Werror -shared -fPIC -I"$jdk/include" -I"$jdk/include/linux" -Iplatform/android/tests -Iplatform/gpu \
+  platform/android/host.c platform/android/jobs.c platform/android/reader.c platform/android/tests/window.c -L"$out" -ltasks -Wl,-rpath,"$out" -o "$out/window/libflodd_host.so"
 rm -rf "$out/more"; sh tools/flodd overlay primes "$out/more" platform/compute/embed_compute.blood
 (cd "$out/more" && blood build primes --emit cdylib -o "$out/libprimes.so")
 clang -std=c17 -Wall -Wextra -Werror -shared -fPIC -I"$jdk/include" -I"$jdk/include/linux" \

@@ -8,6 +8,7 @@ import android.util.Log;
 import android.view.View;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.LongSupplier;
 
 /** Runs the code behind `w.call` and `ui.native_view`, see Native.java, and passes on what it answers. */
 final class Calls {
@@ -18,13 +19,16 @@ final class Calls {
 
     private final Activity activity;
     private final Answers answers;
+    /** See {@link Call#chip}. */
+    final LongSupplier chip;
     private final Handler main = new Handler(Looper.getMainLooper());
     final Map<String, Native> natives = new HashMap<>();
     /** Those that wait for an answer. */
     private final Map<Integer, Call> open = new HashMap<>();
 
-    Calls(Activity activity, Answers answers) {
+    Calls(Activity activity, LongSupplier chip, Answers answers) {
         this.activity = activity;
+        this.chip = chip;
         this.answers = answers;
     }
 

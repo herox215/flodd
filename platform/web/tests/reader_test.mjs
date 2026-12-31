@@ -224,6 +224,7 @@ const tests = {
     await activate(get("button", "Rows"))
     const names = () => page.evaluate(() => document.querySelector(".flodd-reader").textContent)
     const before = await names()
+    await page.evaluate(() => Object.defineProperty(navigator, "webdriver", { value: false })) // as for a person
     await page.mouse.move(200, 500)
     // The wheel turns in the page itself, so that a busy computer makes no pause between two steps.
     await page.evaluate(() => new Promise(done => {
@@ -242,6 +243,18 @@ const tests = {
     assert.equal(await page.evaluate(() => window.pushed), 0)
     await settle()
     assert.notEqual(await names(), before)
+  },
+  async "a tool that turns the wheel and presses at once meets what it wants"() {
+    const { page, get, activate } = await open()
+    await activate(get("button", "Rows"))
+    await page.mouse.move(200, 500)
+    for (const way of [300, 150, -200]) {
+      await page.mouse.wheel(0, way)
+      await page.waitForTimeout(80)
+      const row = await page.evaluate(() => [...document.querySelectorAll(".flodd-reader button")].filter(b => /^Row /.test(b.textContent) && b.getBoundingClientRect().y > 400)[0].textContent)
+      await get("button", row).click()
+      assert.equal(await get("button", row).getAttribute("aria-pressed"), "true", row)
+    }
   },
   async "Tab and a sideways wheel move a row that scrolls to the side"() {
     const { page, get, activate, settle } = await open({}, "gallery")

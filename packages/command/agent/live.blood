@@ -272,5 +272,6 @@ fn connect(app: str, on: str) -> App needs { Agent } fails { Problem, std.sys.Io
         let next: command.live.Session = command.live.session_in(s.folder()) ?? fail problem("`flodd dev` has ended, see what it said")
         s = next
     }
+    if s.stopped == command.live.NOT_YET { fail problem("the app does not run yet, because it could not be built:\n${s.trouble}") }
     App { name: s.app.clone(), live: Live { kind: s.kind.clone(), session: s, number: (command.live.wall() & 0x7fffffff).to_u32() } }
 }

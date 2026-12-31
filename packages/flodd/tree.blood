@@ -107,8 +107,8 @@ pub struct Node {
     /// Where the node was last drawn in the window, whole and cut to what was visible.
     priv drawn: Rect = Rect { }
     priv painted: Rect = Rect { }
-    /// Where a text was that reaches out of its box. Empty for all others.
-    priv ink: Rect = Rect { }
+    /// How far a text or an icon reaches out of its box.
+    priv ink: Insets = Insets { }
     media: Media = Media { }
     /// Takes slider drags.
     priv drags: bool = false
@@ -135,7 +135,7 @@ pub struct Node {
     test_id: str = ""
     meaning: Meaning = Meaning { }
     priv told: bool = false
-    /// Rows a list builds beyond each edge. In a column 1 when its content depends on its room, see [[Ui.room]].
+    /// Rows a list builds beyond each edge. In a column 1 when its content depends on its room, see [[Ui.room]], or [[MEMO]]. In a stack 1 when it depends on its size, see [[hears_size]].
     priv spare: u64 = 0
 }
 
@@ -158,8 +158,14 @@ pub struct Tree {
     priv rolls: bool = false
     /// The build or the layout asks for another build: a list became taller than the rows it has, links moved, or something needs the places of this round.
     priv short_list: bool = false
-    /// That is because of a [[Ui.room]], which may lie in a memo.
-    priv resized: bool = false
+    /// The next build runs the body of every [[Ui.memo]], since something else than the app's state is another one.
+    priv deep: bool = false
+    /// How many rounds in a row asked for another one.
+    priv tries: u32 = 0
+    /// Not 0 when the layout found something else than the last build has seen, see [[Tree.tell]].
+    priv untold: u64 = 0
+    /// See `passing.blood`.
+    priv passers: Vec<Passer> = []
     /// Nodes whose inside is turned or scaled, by their id, see `warp.blood`.
     priv warps: Vec<Warp> = []
     /// What the nodes that show a space have in it, by their id, see `space.blood`.
@@ -187,6 +193,8 @@ pub struct Tree {
     priv room: Rect = Rect { }
     /// What the host knows of videos and web pages, see `views.blood`.
     priv views: str = ""
+    /// The nodes with a picture from the web, a video or a web page, see `Tree.find_outside`.
+    priv outside: Vec<u32> = []
     stats: Stats = Stats { }
 }
 
@@ -248,10 +256,16 @@ priv fn unlink(mut t: Tree, n: u32) {
 }
 
 /// Draws again where the node `i` has paint.
-fn Tree.stain(mut t: Tree, i: u64) { t.damage = t.damage.union(t.nodes[i].painted).union(t.nodes[i].ink) }
+fn Tree.stain(mut t: Tree, i: u64) {
+    let p = t.nodes[i].painted
+    let by = t.nodes[i].ink
+    if !p.is_empty() { t.damage = t.damage.union(Rect { x: p.x - by.l, y: p.y - by.t, w: p.w + by.l + by.r, h: p.h + by.t + by.b }) }
+}
 
 /// Unlinks and frees `n` with everything below it.
 priv fn remove(mut t: Tree, n: u32) {
+    // In a turned part it knows only its place in there, and not where that is in the window.
+    if !t.warps.is_empty() { t.nodes[t.nodes[n.to_u64()].parent.to_u64()].repaint = true }
     unlink(mut t, n)
     release(mut t, n)
 }
@@ -319,3 +333,16 @@ fn Tree.even(t: Tree, v: f32) -> f32 { if t.scale > 0.0 { std.f32.round(v * t.sc
 
 /// A way to the right as one from the start of `n` to its end, and the other way round.
 fn Node.onward(n: Node, by: f32) -> f32 { if n.back { -by } else { by } }
+
+/// Says in `Node.spare` that a column is a [[Ui.memo]].
+const MEMO: u64 = std.u64.MAX
+
+/// The next build runs the body of every [[Ui.memo]] around the node `n`.
+@inline(never)
+fn Tree.wake(mut t: Tree, n: u32) {
+    let at = t.nodes[n.to_u64()].parent
+    while at != NIL {
+        if t.nodes[at.to_u64()].spare == MEMO { t.nodes[at.to_u64()].rev = .None }
+        at = t.nodes[at.to_u64()].parent
+    }
+}

@@ -20,7 +20,9 @@ test "days can be calculated with, over months and leap years" {
 
 test "a date is read only when it is one" {
     assert Day.read("2026-12-29") == .Some(Day { year: 2026, month: 12, day: 29 }) && Day.read("2026-12-29T08:00:00Z").is_some()
-    for no in ["", "2026-13-01", "2026-02-29", "26-12-2026", "2026-1-011", "2026-12-xx", "----------"] { assert Day.read(no).is_none() }
+    // The first day there is, which some servers send for none.
+    assert Day { year: 1, month: 1, day: 1 }.text() == "0001-01-01" && Day.read("0001-01-01") == .Some(Day { year: 1, month: 1, day: 1 })
+    for no in ["", "2026-13-01", "2026-02-29", "26-12-2026", "2026-1-011", "2026-12-xx", "----------", "0000-01-01"] { assert Day.read(no).is_none() }
 }
 
 test "dates, times and numbers are written as in their region" {

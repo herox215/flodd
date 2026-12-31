@@ -38,7 +38,7 @@ final class Line {
     private final SecureRandom random = new SecureRandom();
     private final ExecutorService mouth = Executors.newSingleThreadExecutor();
     private volatile Socket socket;
-    private volatile boolean closed;
+    private volatile boolean ready, closed;
 
     Line(String url, Heard heard) {
         this.url = URI.create(url);
@@ -50,13 +50,14 @@ final class Line {
 
     /** What is said before the line is open or after its end is lost. */
     void say(byte[] body, boolean text) {
-        if (socket != null && !closed) send(text ? TEXT : BYTES, body);
+        if (ready && !closed) send(text ? TEXT : BYTES, body);
     }
 
     /** Nothing is heard after this. */
     void close() {
         closed = true;
-        if (socket != null) send(CLOSE, new byte[]{3, (byte) 232}); // 1000, all is well
+        if (ready) send(CLOSE, new byte[]{3, (byte) 232}); // 1000, all is well
+        else speak(this::hangUp);
         mouth.shutdown();
     }
 
@@ -64,6 +65,7 @@ final class Line {
         boolean refused = false;
         try {
             DataInputStream in = open();
+            ready = true;
             tell(101, new byte[0]);
             ByteArrayOutputStream parts = new ByteArrayOutputStream();
             int kind = MORE;
@@ -104,6 +106,7 @@ final class Line {
         if (!safe && !NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted(url.getHost())) throw new SecurityException("only wss: is allowed");
         Socket line = new Socket();
         socket = line;
+        if (closed) throw new IOException("closed before it was open");
         int port = url.getPort() > 0 ? url.getPort() : safe ? 443 : 80;
         line.connect(new InetSocketAddress(url.getHost(), port), WAIT);
         line.setTcpNoDelay(true);
@@ -154,7 +157,7 @@ final class Line {
     }
 
     private void send(int kind, byte[] body) {
-        Runnable speak = () -> {
+        speak(() -> {
             byte[] mask = new byte[4];
             random.nextBytes(mask);
             ByteBuffer all = ByteBuffer.allocate(body.length + 14).put((byte) (128 | kind));
@@ -171,8 +174,11 @@ final class Line {
                 hangUp(); // the other thread tells
             }
             if (kind == CLOSE) hangUp();
-        };
-        try { mouth.execute(speak); } catch (RejectedExecutionException e) { /* closed at the same moment */ }
+        });
+    }
+
+    private void speak(Runnable what) {
+        try { mouth.execute(what); } catch (RejectedExecutionException e) { /* closed at the same moment */ }
     }
 
     private void hangUp() {

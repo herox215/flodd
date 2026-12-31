@@ -10,14 +10,16 @@ const MODES = ["", "url", "email", "decimal", "tel", "", "", "email", "", "searc
 export const secrecy = entry => entry === 5 || entry === 8
 export const MAC = /Mac|iP(hone|ad)/.test(navigator.platform)
 
-// `lend` copies bytes into the module, `send` passes an event to the core, `ask` requests a frame.
-export function typing({ e, app, canvas, input: plain, lend, send, ask }) {
+// `lend` copies bytes into the module, `send` passes an event to the core, `ask` requests a frame and `now` draws one at once.
+export function typing({ e, app, canvas, input: plain, lend, send, ask, now }) {
   // The element that has the focus: `plain`, or for a field with a purpose its own element from reader.js, because a browser
   // fills in a saved login only where it sees the real fields. `secret` is for a password that reader.js does not have yet.
   let input = plain, secret = null, own = () => null, taking = false
   const heard = new Set([plain])
   let field = { id: 0, text: "", lines: false, entry: 0 }, preview = "", composing = false, pending = null
   let room = 0, size = 0
+  // A frame measures new words, and until then the core does not know the letters of those that the system draws.
+  let measured = true
   const at = e.blood_alloc(40, 16) >>> 0
   const numbers = n => new Int32Array(e.memory.buffer, at, n)
 
@@ -57,6 +59,7 @@ export function typing({ e, app, canvas, input: plain, lend, send, ask }) {
 
   // Brings the input up to date with the field. Setting the value ends a composition, so it happens only for a real difference.
   function mirror() {
+    measured = true
     const text = read((p, n) => e.fl_field(app, p, n, at, 10))
     const [anchor, caret, , , x, y, h, id, lines, entry] = numbers(10)
     const moved = id !== field.id || entry !== field.entry
@@ -109,12 +112,14 @@ export function typing({ e, app, canvas, input: plain, lend, send, ask }) {
       e.fl_edit(app, p, n, at, 7)
     })
     mirror()
+    measured = false
     ask()
   }
 
   function insert(text) {
     lend(new TextEncoder().encode(text), (p, n) => e.fl_text(app, p, n))
     mirror()
+    measured = false
     ask()
   }
 
@@ -132,6 +137,7 @@ export function typing({ e, app, canvas, input: plain, lend, send, ask }) {
   }
 
   const key = (k, shift) => {
+    if (!measured) now()
     const bits = send(KEY, 0, k, shift ? 1 : 0, 0)
     mirror()
     return bits
@@ -156,7 +162,8 @@ export function typing({ e, app, canvas, input: plain, lend, send, ask }) {
     if (ev.isComposing || ev.defaultPrevented) return
     const command = MAC ? ev.metaKey : ev.ctrlKey
     let k = KEYS[ev.key]
-    const letter = command && !ev.altKey ? ev.key.toLowerCase() : ""
+    // On a Cyrillic or Greek keyboard it is the Latin one on the same key.
+    const letter = command && !ev.altKey ? (ev.key > "\u036f" && ev.code.startsWith("Key") ? ev.code[3] : ev.key).toLowerCase() : ""
     if (letter === "c") offer({})
     if (letter === "a") k = SELECT_ALL
     else if (letter === "z") k = ev.shiftKey ? REDO : UNDO

@@ -72,7 +72,7 @@ fn pictures(app: str) -> Vec<str> needs { std.sys.Fs } fails { Problem, std.sys.
     let text = ""
     for path in sources(app)? { text.push(read(path)?) }
     command.tools.listed("assets", "")?.filter { path =>
-        [".png", ".jpg", ".webp", ".gif"].any({ end => path.ends_with(end) }) && text.contains(command.tools.name_of(path))
+        command.tools.is_picture(path) && text.contains(command.tools.name_of(path))
     }
 }
 

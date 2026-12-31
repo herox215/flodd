@@ -17,6 +17,11 @@ test "a storage key becomes a file name that cannot leave its folder" {
     assert file_name("tasks") == "tasks"
     assert file_name("../a b") == "%46.%46.%47.a%32.b"
     assert file_name("Tasks") != file_name("tasks")
+    assert file_name("") == "+"
+    // The parts of a long one fit into names of 255 bytes, also with `.new` behind them.
+    let long = file_name("Ü".repeat(200))
+    assert long.replace("+/", "") == "%195.%156.".repeat(200)
+    for part in long.split("/") { assert part.len() <= 250 }
 }
 
 test "a value cannot end its line in a file for curl" {
@@ -25,7 +30,13 @@ test "a value cannot end its line in a file for curl" {
 
 test "only web addresses are fetched" {
     assert is_web("https://a.b") && is_web("http://a.b")
+    assert is_web("HTTP://a.b") && !is_web("http:/a") && !is_web("")
     assert !is_web("file:///etc/passwd") && !is_web("-K x")
+}
+
+test "an address goes out as from a browser" {
+    assert sent_as("https://a.b/c d?e=ü%20#f") == "https://a.b/c%20d?e=%C3%BC%20#f"
+    assert sent_as("http://bücher.de") == "http://bücher.de"
 }
 
 test "control characters in a text have no width, so none reaches the terminal" {
@@ -33,7 +44,7 @@ test "control characters in a text have no width, so none reaches the terminal" 
 }
 
 test "every character is as wide as its cells" {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let widths: Vec<u8> = []
         for c in 32..0xffffu32 { widths.push(if c >= 0xd800 && c < 0xe000 { 9 } else { ui.tokens.scalar_width(c).to_u8() }) }
         if std.sys.Env.var("CELLS") is .Some(path) { std.sys.Fs.write(path, widths)? }
@@ -113,4 +124,16 @@ test "somebody is back once the window comes to the front again" {
     assert g.answer(0.0) is .None
     g.focus(true)
     assert g.answer(0.0) == .Some((5, flodd.embed.DONE, "")) && g.answer(0.0) is .None
+}
+
+test "a request ends and leaves nothing behind when the app is gone" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        // Nobody answers there, so only the end of the app ends it.
+        let r = fetch(flodd.Order { id: 1, job: .Fetch, name: "http://192.0.2.1/", head: "GET\nAuthorization: secret", ms: 60000 })?
+        let Request { child, dir, .. } = move r
+        let asked = try std.sys.Fs.exists("$dir/ask")
+        child.close_stdin()
+        let _ = std.sys.IoChild.wait(move child)?
+        assert asked == .Ok(true) && !std.sys.Fs.exists(dir)?
+    }
 }

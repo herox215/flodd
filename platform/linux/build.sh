@@ -7,6 +7,8 @@
 # and those of SQLite for an app with a database.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# Since Bash 5.2 an & in the name of a folder would stand for what is replaced below.
+shopt -u patsub_replacement 2>/dev/null || :
 if [ "$(uname)" != Linux ]; then echo "Programs for Linux are built on Linux." >&2; exit 1; fi
 name=${1:-tasks}; here=platform/linux; desk=platform/desktop; gpu=platform/gpu
 out=out/linux/$name; made=$out-parts
@@ -39,7 +41,7 @@ case " $uses " in *" all "*|*" secret "*) c+=(-DSECRETS); more+=($here/secrets.c
 case " $uses " in *" all "*|*" enter "*) c+=(-DENTERS); more+=($here/enter.c) ;; esac
 case " $uses " in *" all "*|*" stream "*) c+=(-DSTREAMS) ;; esac
 case " $uses " in *" all "*) c+=(-DSPACE) ;; *" space "*) c+=(-DSPACE -DGPU) ;; esac
-for part in surfaces shade figures crowds sky mirrors lamps bloom sprays samples; do case " $uses " in *" all "*|*" $part "*) c+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done
+for part in surfaces shade figures crowds grains sky mirrors lamps bloom sprays samples; do case " $uses " in *" all "*|*" $part "*) c+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done
 case " $uses " in *" all "*) c+=(-DEFFECT) ;; *" effect "*) c+=(-DEFFECT -DGPU) ;; esac
 case " $uses " in *" all "*|*" looks "*) c+=(-DLOOKS) ;; esac
 case " $uses " in *" all "*|*" behind "*) c+=(-DBEHIND) ;; esac
@@ -82,7 +84,7 @@ if [ -z "${RELOAD:-}" ] && command -v dpkg-deb > /dev/null; then
   if [ -f "$made/icon.png" ]; then cp "$made/icon.png" "$root/usr/share/icons/hicolor/512x512/apps/$id.png"; fi
   # A web address stays with the browser here.
   kinds=$(sh tools/flodd about "$name" links | tr ' ' '\n' | sed -n '/^https:/d; s|\(.*\)://|x-scheme-handler/\1;|p' | tr -d '\n')
-  printf '[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nIcon=%s\nCategories=Utility;\n%s' "$title" "$id${kinds:+ %u}" "$id" "${kinds:+MimeType=$kinds
+  printf '[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nIcon=%s\nCategories=Utility;\n%s' "${title//\\/\\\\}" "$id${kinds:+ %u}" "$id" "${kinds:+MimeType=$kinds
 }" > "$root/usr/share/applications/$id.desktop"
   printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: Flodd\nDepends: libgtk-4-1 (>= 4.10), libsoup-3.0-0, libgles2, libegl1%s\nDescription: %s\n' \
     "$(printf %s "$id" | tr 'A-Z_' 'a-z-')" "${VERSION:-0.1}" "$(dpkg --print-architecture)" "$needs" "$title" > "$root/DEBIAN/control"

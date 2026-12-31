@@ -20,12 +20,19 @@ priv fn last_of(text: str) -> (str, str) {
 
 fn is_look(step: str) -> bool { one_of(LOOKS, word_of(step).0) }
 
-fn number(text: str) -> f64 fails { Problem } { f64_of(text.trim()) ?? fail problem("${quote(text)} is not a number") }
+/// `nan` and `inf` are none, because time would never get there.
+fn number(text: str) -> f64 fails { Problem } {
+    if f64_of(text.trim()) is .Some(n) && std.f64.abs(n) <= std.f64.MAX { return n }
+    fail problem("${quote(text)} is not a number")
+}
+
+/// A window has room for something, and its picture fits into the memory.
+priv fn is_side(n: f64) -> bool { n >= 1.0 && n <= 10000.0 }
 
 fn size(text: str) -> (f64, f64) fails { Problem } {
-    let parts = text.split("x")
-    if parts.len() == 2 { if f64_of(parts[0]) is .Some(w) && f64_of(parts[1]) is .Some(h) { return (w, h) } }
-    fail problem("write a size as 390x720, not ${quote(text)}")
+    let parts = text.trim().split("x")
+    if parts.len() == 2 { if f64_of(parts[0]) is .Some(w) && f64_of(parts[1]) is .Some(h) && is_side(w) && is_side(h) { return (w, h) } }
+    fail problem("write a size as 390x720, up to 10000x10000, not ${quote(text)}")
 }
 
 priv fn App.tap(mut a: App, name: str) needs { Agent } fails { Problem, std.sys.IoError } {
@@ -46,6 +53,8 @@ priv fn App.tap(mut a: App, name: str) needs { Agent } fails { Problem, std.sys.
 
 /// Fails unless what `expect` wants is on the screen, with what is there instead.
 priv fn App.expect(mut a: App, text: str) needs { Agent } fails { Problem, std.sys.IoError } {
+    // Every screen has an empty text, so a test would pass that says nothing.
+    if bare(text.trim()).is_empty() { fail problem("say what must be on the screen, as in `expect Milk`") }
     if a.shows(text)? || a.shows(bare(text))? { return }
     if text.starts_with("state.") {
         let (path, rest) = word_of(text[6..text.len()])
@@ -129,12 +138,17 @@ fn App.play(mut a: App, step: str) needs { Agent } fails { Problem, std.sys.IoEr
         "system" => a.look_around(std.text.split_whitespace(rest))?
         "restart" => a.restart()?
         "expect" => a.expect(rest)?
+        "gone" if bare(rest.trim()).is_empty() => fail problem("say what must not be on the screen, as in `gone Milk`")
         "gone" => if a.shows(bare(rest), true)? { fail missing("${quote(bare(rest))} is on the screen") }
         "shot" => { let made = a.picture()?; a.keep(rest, made)? }
         "page" => {
             let words = std.text.split_whitespace(rest)
             let widths: Vec<f64> = []
-            for n in 1..words.len() { widths.push(number(words[n])?) }
+            for n in 1..words.len() {
+                let width = number(words[n])?
+                if !is_side(width) { fail problem("a page is 1 to 10000 px wide, not ${words[n]}") }
+                widths.push(width)
+            }
             let made = a.pages(if widths.is_empty() { [320.0, 390.0, 1280.0] } else { widths })?
             a.keep(words.get_cloned(0) ?? fail problem("`page` needs the name of a file"), made)?
         }
@@ -147,7 +161,7 @@ fn App.play(mut a: App, step: str) needs { Agent } fails { Problem, std.sys.IoEr
             let known = STEPS.to_vec()
             known.push("page")
             let near = close(word, known, 1, 0.6)
-            fail problem("no step ${quote(word)}${if near.is_empty() { "" } else { ", did you mean `${near[0]}`?" }} `flodd run -h` lists them")
+            fail problem("no step ${quote(word)}${if near.is_empty() { "." } else { ", did you mean `${near[0]}`?" }} `flodd run -h` lists them")
         }
     }
     a.settle()?

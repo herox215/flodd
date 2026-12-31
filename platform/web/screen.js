@@ -12,6 +12,13 @@ const STRIPE = 64
 // A canvas is empty once its size is set, so that waits until there is a frame to fill it. Until then the browser stretches the last one.
 const fit = (canvas, size) => { if (size) [canvas.width, canvas.height] = size }
 
+// Lays `el` over the canvas, to the fraction of a pixel, or the browser would stretch a picture and blur it.
+export function lay(el, canvas) {
+  el.style.left = el.style.top = "0"
+  const own = el.getBoundingClientRect(), r = canvas.getBoundingClientRect()
+  Object.assign(el.style, { left: `${r.left - own.left}px`, top: `${r.top - own.top}px`, width: `${r.width}px`, height: `${r.height}px` })
+}
+
 function pixelScreen(e, app, canvas) {
   const paint = canvas.getContext("2d", { alpha: false })
   const damage = e.blood_alloc(16, 16) >>> 0
@@ -105,10 +112,14 @@ const SLOW = 12, REST = 500
 // starts with the GPU if that is ready then, or at most HURRY ms later. `core` gets the program when it is there.
 const HURRY = 100
 export function earlyGpu(canvas, shaders, core, redraw) {
-  const gpu = shaders && (DEVICE.space || DEVICE.effect || DEVICE.behind) ? openGpu(canvas, shaders, core, redraw) : undefined
+  const early = shaders && (DEVICE.space || DEVICE.effect || DEVICE.behind)
+  const gpu = early ? openGpu(canvas, shaders, core, redraw) : undefined
+  // Asking for the chip makes the canvas black, which would hide the ready-made first picture below it until the program is there.
+  if (early) canvas.style.opacity = 0
   return async () => {
     const { e, app } = core
     for (const from = performance.now(); gpu && !gpu.ready() && performance.now() - from < HURRY;) await new Promise(done => setTimeout(done, 5))
+    canvas.style.opacity = "" // the first frame is drawn before the browser shows this
     if (gpu?.ready()) return gpuScreen(e, app, canvas, gpu, redraw)
     return shaders ? quickScreen(e, app, canvas, shaders, redraw, gpu) : pixelScreen(e, app, canvas)
   }
@@ -136,8 +147,8 @@ function quickScreen(e, app, canvas, shaders, redraw, gpu) {
       size = now
       screen.size(...size)
       rests = 0 // the last picture has the wrong size
-      const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = canvas
-      over.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;pointer-events:none;border-radius:${getComputedStyle(canvas).borderRadius}`
+      over.style.cssText = `position:absolute;pointer-events:none;border-radius:${getComputedStyle(canvas).borderRadius}`
+      lay(over, canvas)
     },
     frame(now) {
       const from = performance.now()
@@ -147,6 +158,7 @@ function quickScreen(e, app, canvas, shaders, redraw, gpu) {
       if (!shown) {
         shown = true
         canvas.after(over)
+        lay(over, canvas)
         // A page that moves from its first frame on may never be idle.
         idle(() => {
           if (gpu === undefined) gpu = openGpu(canvas, shaders, { e, app }, redraw)

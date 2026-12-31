@@ -178,6 +178,8 @@ static bool shortcut(NSEvent *event) {
     static const struct { unichar key; const char *name; } named[] = {{NSCarriageReturnCharacter, "Enter"}, {NSDeleteFunctionKey, "Delete"}, {' ', "Space"},
         {NSUpArrowFunctionKey, "Up"}, {NSDownArrowFunctionKey, "Down"}, {NSLeftArrowFunctionKey, "Left"}, {NSRightArrowFunctionKey, "Right"}};
     NSString *key = event.charactersIgnoringModifiers.uppercaseString;
+    // A keyboard with Cyrillic or Greek letters writes Latin ones while Command is held.
+    if (key.length && [key characterAtIndex:0] > 0x36f && [key characterAtIndex:0] < NSUpArrowFunctionKey) key = [event charactersByApplyingModifiers:NSEventModifierFlagCommand].uppercaseString;
     if (!key.length) return false;
     unichar first = [key characterAtIndex:0];
     char name[8] = "";

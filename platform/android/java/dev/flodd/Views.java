@@ -49,7 +49,8 @@ final class Views {
     private final Activity activity;
     private final BiConsumer<String, String> heard;
     private final Function<String, View> own;
-    private final float scale;
+    /** Physical pixels per logical pixel. */
+    private float scale;
     private final Map<String, Cut> all = new HashMap<>();
 
     /** `heard` gets the website and the text of what a page says; null when the app does not listen. `own` makes the views of the app's own code. */
@@ -57,11 +58,11 @@ final class Views {
         this.activity = activity;
         this.heard = heard;
         this.own = own;
-        scale = activity.getResources().getDisplayMetrics().density;
     }
 
     /** Shows exactly those of the order. */
     void show(String order) {
+        scale = activity.getResources().getDisplayMetrics().density;
         FrameLayout ground = activity.findViewById(android.R.id.content);
         Set<String> gone = new HashSet<>(all.keySet());
         for (String line : order.split("\u001e")) {
@@ -183,7 +184,7 @@ final class Views {
                     byte[] part = new byte[16384];
                     for (int n; (n = in.read(part)) > 0; ) file.write(part, 0, n);
                     got = ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(file.toByteArray())));
-                } catch (IOException e) { Log.w("Flodd", "no moving picture: " + e); }
+                } catch (IOException | RuntimeException | OutOfMemoryError e) { Log.w("Flodd", "no moving picture: " + e); }
                 Drawable shown = got;
                 post(() -> {
                     if (!url.equals(wanted) || shown == null) return;
@@ -248,7 +249,7 @@ final class Views {
             try {
                 player.setDataSource(getContext(), Uri.parse(url));
                 player.prepareAsync();
-            } catch (IOException e) { Log.w("Flodd", "the video cannot be opened: " + e); }
+            } catch (IOException | RuntimeException e) { Log.w("Flodd", "the video cannot be opened: " + e); }
         }
 
         void end() {

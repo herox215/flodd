@@ -1,0 +1,50 @@
+namespace flodd
+
+priv struct Walk { seen: Vec<f32> = [], rev: u64 = 0, memo: bool = false }
+@derive(Copy)
+priv enum Stroll { At(f32) }
+
+priv fn stroll_on(mut s: Walk, move m: Stroll, mut _w: Work<Stroll>) { match m { .At(y) => s.seen.push(y) } }
+
+/// 100 by 100, with a part 20 high whose middle is 110 down the page.
+priv fn walk_page(s: Walk, mut ui: Ui<Stroll>) {
+    ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.box(Style { w: .Fill, h: .Px(100.0) })
+        if s.memo { ui.memo(s.rev, Style { w: .Fill }) { mut ui => passer(mut ui) } } else { passer(mut ui) }
+        ui.box(Style { w: .Fill, h: .Px(500.0) })
+    }
+}
+
+priv fn passer(mut ui: Ui<Stroll>) {
+    ui.passing(Style { w: .Px(50.0), h: .Px(20.0) }) { mut ui, x, y => ui.text_box("$x $y", TextStyle { }, Style { w: .Fill, h: .Fill }) }
+}
+
+priv fn place_text(app: App<Walk, Stroll>) -> str {
+    for n in app.ui.tree.nodes { if !n.text.is_empty() { return n.text.clone() } }
+    ""
+}
+
+test "a part of the page hears where it stands while the page scrolls" {
+    provide { std.sys.Host } {
+        for memo in [false, true] {
+            let app = App.new<Walk, Stroll>(Walk { memo }, test_fonts()?, 100.0, 100.0)
+            let _ = app.frame(0.0, walk_page, stroll_on)
+            assert place_text(app) == "-0.5 1.2"
+            let _ = app.event(.Wheel { x: 50.0, y: 50.0, dy: 60.0, }, walk_page, stroll_on)
+            let _ = app.frame(16.0, walk_page, stroll_on)
+            assert place_text(app) == "-0.5 0.0"
+            // Nothing moves, so nothing is built.
+            let f = app.frame(32.0, walk_page, stroll_on)
+            assert !f.changed && !f.animating && app.ui.tree.stats.builds == 0
+            // Far away it does not cost a build either.
+            let _ = app.event(.Wheel { x: 50.0, y: 50.0, dy: 300.0, }, walk_page, stroll_on)
+            let _ = app.frame(48.0, walk_page, stroll_on)
+            assert app.ui.tree.stats.builds == 0
+            // Another window is another place.
+            let _ = app.event(.Wheel { x: 50.0, y: 50.0, dy: -300.0, }, walk_page, stroll_on)
+            let _ = app.event(.Resize { w: 100.0, h: 200.0 }, walk_page, stroll_on)
+            let _ = app.frame(64.0, walk_page, stroll_on)
+            assert place_text(app) == "-0.5 -0.5"
+        }
+    }
+}

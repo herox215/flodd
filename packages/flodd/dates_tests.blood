@@ -101,6 +101,10 @@ test "the list of years opens at the year in view" {
         assert choose_named(mut app, "February 2026") && app.state.dates.years
         assert choose_named(mut app, "2024")
         assert app.state.dates.shown == on_day(2024, 2, 28) && !app.state.dates.years
+        // Today is the last day of a year, and the first one to choose is tomorrow.
+        let next = picking(Dates { shown: on_day(2026, 12, 31), first: on_day(2027, 1, 1) })?
+        assert choose_named(mut next, "December 2026") && choose_named(mut next, "2027")
+        assert next.state.dates.shown == on_day(2027, 12, 31)
     }
 }
 

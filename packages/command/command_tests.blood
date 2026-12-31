@@ -6,6 +6,32 @@ test "a name for people becomes one for Blood" {
     assert package_name("2048") == "app_2048"
     assert package_name("日本") == "app_app"
     assert package_name("Tasks") == "tasks_app"
+    assert package_name("Émile à São Paulo") == "emile_a_sao_paulo"
+}
+
+test "an app that is called like a word of Blood or a folder of the build gets another package" {
+    assert package_name("Match") == "match_app" && package_name("For") == "for_app" && package_name("Match 3") == "match_3"
+    assert package_name("First") == "first_app" && package_name("Host") == "host_app"
+    provide { std.sys.MemFs } {
+        let facts = "\"title\":\"A\",\"description\":\"\",\"id\":\"b.a\",\"language\":\"en\",\"platforms\":[]}"
+        // One that works already keeps its name.
+        for (name, well) in [("first", true), ("dev", true), ("my_2", true), ("match", false), ("flodd", false), ("My", false), ("a-b", false), ("2a", false), ("", false)] {
+            std.sys.Fs.write("/$FILE", std.bytes.of_str("{\"name\":\"$name\",$facts"))?
+            let found: Option<(Project, str)> = try find_project("/")
+            assert found is .Some(_) == well
+        }
+    }
+}
+
+test "a folder whose path the linkers cannot read is refused at once" {
+    provide { std.sys.MemFs } {
+        for dir in ["/100%", "/a\"b", "/a\\b"] {
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.Fs.write("$dir/$FILE", std.bytes.of_str("{}"))?
+            let why = try { let _ = find_project(dir)?; "" } catch { Refused { why, .. } => why, _ => ? }
+            assert why.ends_with("Rename it: $dir")
+        }
+    }
 }
 
 test "an id is what Android takes" {

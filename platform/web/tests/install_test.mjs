@@ -94,6 +94,18 @@ const tests = {
     for (const name of fonts) assert.equal(await page.evaluate(async name => (await fetch(name)).status, name), 200)
     await end()
   },
+  async "it also starts without a network where the browser answers with an error, as Firefox does"() {
+    const files = version(1)
+    files["sw.js"] += '\nObject.defineProperty(FetchEvent.prototype, "preloadResponse", { get: () => fetch("gone").catch(() => Response.error()) })'
+    const { net, open, ready, end } = await visit(files)
+    const first = await open()
+    await ready(first)
+    await first.close()
+    net.gone = true
+    const page = await open()
+    assert.equal(await page.title(), "Tasks")
+    await end()
+  },
   async "a new version shows at the next start, and only what changed is loaded and kept"() {
     const { net, open, shows, stored, ready, end } = await visit(version(1))
     const first = await open()

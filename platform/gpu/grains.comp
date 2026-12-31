@@ -1,0 +1,141 @@
+// A step of the grains. Each grain looks at those around it, bounces off the ones it touches and goes on (MEET), new ones come (COME), and then all are put in the
+// order of their cells (SUM, SUMS, PLACE, SORT), so that the next step finds neighbours side by side. No pair is left out, however many grains lie in a cell.
+# if defined MEET || defined SORT
+layout(local_size_x = 128) in;
+# else
+layout(local_size_x = 64) in;
+# endif
+uniform uvec4 u_job; // how many there are, how many are new, how many cells, and a number for the dice of this step
+
+// In the order of their cells, and as they come out of a step: first all places, then from u_room on all speeds.
+uniform uint u_room;
+layout(std430, binding = 0) SORTED buffer Sorted { uvec2 a[]; };
+layout(std430, binding = 1) LOOSE buffer Loose { uvec2 b[]; };
+// Where the grains of each cell begin. The first 8 words are the mean of what the grains said, see MEANS.
+layout(std430, binding = 2) FIRST buffer First { uint first[]; };
+// How many are in each cell after the step, behind them the sums of blocks of cells, and of blocks of those.
+layout(std430, binding = 3) buffer Next { uint next[]; };
+const uint HEAD = 8u, BLOCK = 256u, GROUP = 64u;
+const float MEANS = 262144.0; // what one of the sums is for 1
+
+uint along(float v, vec4 grid) { return uint(clamp(v * grid.y + grid.x * 0.5, 0.0, grid.x - 1.0)); }
+// From the packed place, so that a grain at the edge of a cell is counted where it is sorted to.
+uint cell_of(uvec2 p) { vec3 at = place_of(p); return HEAD + along(at.z, u_grid) * uint(u_grid.x) + along(at.x, u_grid); }
+
+# if defined MEET
+uniform vec4 u_was; // u_kind and u_grid as they were when the grains were put in order
+uniform vec2 u_cells;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= u_job.x) return;
+    uvec2 p = a[i];
+    float large = float(p.y & 63u) / 63.0, r = u_was.x * mix(u_was.y, u_was.z, large);
+    vec3 at = place_of(p), way = way_of(a[u_room + i]), moved = vec3(0.0), pushed = vec3(0.0);
+    float heat = heat_of(a[u_room + i]), hot = 0.0;
+    vec4 grid = vec4(u_cells, 0.0, 0.0);
+    // No cell is smaller than two of the widest grains, so these are four at the most.
+    float reach = r + u_was.x * u_was.z;
+    uint x0 = along(at.x - reach, grid), x1 = along(at.x + reach, grid), z1 = along(at.z + reach, grid), side = uint(u_cells.x);
+    for (uint z = along(at.z - reach, grid); z <= z1; z++) {
+        uint row = HEAD + z * side, end = first[row + x1 + 1u];
+        for (uint j = first[row + x0]; j < end; j++) {
+            uvec2 q = a[j];
+            vec3 d = place_of(q) - at;
+            float s = u_was.x * mix(u_was.y, u_was.z, float(q.y & 63u) / 63.0), least = r + s, near = dot(d, d);
+            if (near >= least * least || j == i) continue;
+            // They move apart, the lighter one farther, and when they came closer they bounce off. The other one finds the same and does its own half.
+            float far = sqrt(max(near, 1.0e-12)), share = s * s * s / (r * r * r + s * s * s);
+            vec3 n = near > 1.0e-12 ? d / far : vec3(0.0, i < j ? 1.0 : -1.0, 0.0);
+            moved -= n * ((least - far) * 0.8 * share);
+            float speed = dot(way_of(a[u_room + j]) - way, n);
+            if (speed >= 0.0) continue;
+            pushed += n * (speed * (1.0 + u_was.w) * share);
+            hot = max(hot, -speed);
+        }
+    }
+    at += moved;
+    way += pushed;
+    vec4 said = vec4(0.0);
+    float size = u_kind.x * mix(u_kind.y, u_kind.z, large);
+    vec4 mean = uintBitsToFloat(uvec4(first[0], first[1], first[2], first[3]));
+    grain(at, way, heat, size, hot, u_grid.z, mean, said);
+    uint dice = i * 1973u + u_job.w * 9277u;
+    p = pack_place(at, p.y & 63u);
+    b[i] = p;
+    b[u_room + i] = pack_way(way, heat, roll(dice));
+    atomicAdd(next[cell_of(p)], 1u);
+    // A few thousand of them speak for all.
+    uint every = u_job.x / 4096u + 1u;
+    if ((i + u_job.w) % every == 0u) {
+        ivec4 sum = ivec4(clamp(said, -1.9, 1.9) * MEANS);
+        for (int k = 0; k < 4; k++) atomicAdd(next[k], uint(sum[k]));
+        atomicAdd(next[4], 1u);
+    }
+}
+# endif
+
+# if defined COME
+void main() {
+    if (gl_GlobalInvocationID.x >= u_job.y) return;
+    uint i = u_job.x + gl_GlobalInvocationID.x, dice = i * 26699u + 1u;
+    vec3 at, way;
+    float size;
+    come(i, dice, at, way, size);
+    uvec2 p = pack_place(at, uint(clamp(size, 0.0, 1.0) * 63.0 + 0.5));
+    b[i] = p;
+    b[u_room + i] = pack_way(way, 1.0, 0.5);
+    atomicAdd(next[cell_of(p)], 1u);
+}
+# endif
+
+# if defined SUM
+void main() {
+    uint block = gl_GlobalInvocationID.x, end = min((block + 1u) * BLOCK, u_job.z), sum = 0u;
+    if (block * BLOCK >= u_job.z) return;
+    for (uint i = block * BLOCK; i < end; i++) sum += next[HEAD + i];
+    next[HEAD + u_job.z + block] = sum;
+}
+# endif
+
+# if defined SUMS
+void main() {
+    uint group = gl_GlobalInvocationID.x, blocks = (u_job.z + BLOCK - 1u) / BLOCK, end = min((group + 1u) * GROUP, blocks), sum = 0u;
+    if (group * GROUP >= blocks) return;
+    for (uint i = group * GROUP; i < end; i++) sum += next[HEAD + u_job.z + i];
+    next[HEAD + u_job.z + blocks + group] = sum;
+    if (group > 0u) return;
+    float count = max(float(next[4]), 1.0);
+    for (int k = 0; k < 4; k++) next[k] = floatBitsToUint(float(int(next[k])) / MEANS / count);
+}
+# endif
+
+# if defined PLACE
+// Writes where each cell ends.
+void main() {
+    uint block = gl_GlobalInvocationID.x, blocks = (u_job.z + BLOCK - 1u) / BLOCK, end = min((block + 1u) * BLOCK, u_job.z), sum = 0u;
+    if (block >= blocks) return;
+    for (uint i = 0u; i < block / GROUP; i++) sum += next[HEAD + u_job.z + blocks + i];
+    for (uint i = block / GROUP * GROUP; i < block; i++) sum += next[HEAD + u_job.z + i];
+    for (uint i = block * BLOCK; i < end; i++) { sum += next[HEAD + i]; next[HEAD + i] = sum; }
+}
+# endif
+
+# if defined SORT
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= u_job.x) return;
+    uvec2 p = b[i];
+    // The end of the cell goes back by one each time, so that it is its beginning when all are there.
+    uint to = atomicAdd(next[cell_of(p)], 0xffffffffu) - 1u;
+    a[to] = p;
+    a[u_room + to] = b[u_room + i];
+}
+# endif
+
+# if defined CLEAR
+void main() {
+    uint block = gl_GlobalInvocationID.x * BLOCK, end = min(block + BLOCK, u_job.z);
+    for (uint i = block; i < end; i++) next[i] = 0u;
+}
+# endif

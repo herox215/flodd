@@ -16,7 +16,7 @@ struct EffectView { id: u64, effect: Effect, inputs: Vec<f32> = [], moves: bool 
 /// Give `style` a `bg` that is about as dark as the effect. Flodd does not know the colours of a shader, and a phone chooses black or white for its clock by
 /// the `bg`.
 ///
-/// `ui.effect(WAVES, [ui.seconds(true)], flodd.Style { w: .Fill, h: .Px(200.0), bg: flodd.Color { } }) { }`
+/// `ui.effect(WAVES, [ui.seconds(true)], flodd.Style { w: .Fill, h: .Px(200.0), bg: flodd.Color { } }) { _ => }`
 @inline
 pub fn Ui.effect<Msg>(mut ui: Ui<Msg>, e: Effect, inputs: [f32], style: Style, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Stack, style)
@@ -29,7 +29,7 @@ pub fn Ui.effect<Msg>(mut ui: Ui<Msg>, e: Effect, inputs: [f32], style: Style, b
 /// [[Ui.image]]: files from `assets/`, or what [[Work.add_picture]] stored. `texture(uPhoto, FlutterFragCoord() / uSize)` is the picture over the whole
 /// box, and beyond 0 and 1 its edge goes on. The `bg` shows until all of them are there.
 ///
-/// `ui.picture_effect(RIPPLE, [ui.seconds(true)], ["lake.jpg"], flodd.Style { w: .Fill, h: .Px(200.0) }) { }`
+/// `ui.picture_effect(RIPPLE, [ui.seconds(true)], ["lake.jpg"], flodd.Style { w: .Fill, h: .Px(200.0) }) { _ => }`
 @inline
 pub fn Ui.picture_effect<Msg>(mut ui: Ui<Msg>, e: Effect, inputs: [f32], pictures: [str], style: Style, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Stack, style)

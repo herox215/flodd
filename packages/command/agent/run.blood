@@ -92,7 +92,7 @@ fn wish_of(args: Vec<str>, tool: str) -> Wish needs { std.sys.Env } fails { Prob
         let value = if takes { args.get_cloned(i) ?? fail problem("$word needs a value") } else { "" }
         if takes { i += 1 }
         match word {
-            "--save" => w.save = value
+            "--save" => { if value.is_empty() { fail problem("--save needs a name for the test") }; w.save = value }
             "--size" if run => { let (wide, high) = size(value)?; w.w = wide; w.h = high }
             "--on" if !run => w.on = value
             "--wait" if !run => w.patience = number(value)?
@@ -135,7 +135,9 @@ priv fn play_all(name: str, w: Wish, mut app: Vec<App>, mut done: Vec<str>) need
             if !step.starts_with("#") { tell(step, changed, if w.cost { .Some(c) } else { .None }, if !a.timers.is_empty() && !step.starts_with("wait") { std.f64.max(a.now - start, 0.0) } else { 0.0 }) }
             if step.trim() == "see" && n + 1 < w.steps.len() { a.report(w.rects, w.all)?; print("") }
         }
-        if w.json { print("{${a.facts("[${std.text.join(done, ", ")}]")?}}") } else { a.report(w.rects, w.all || w.steps.is_empty())? }
+        if w.json { print("{${a.facts("[${std.text.join(done, ", ")}]")?}}"); continue }
+        a.report(w.rects, w.all || w.steps.is_empty())?
+        for line in command.tools.lost_pictures(".", name)? { print("! $line") }
     }
     if !w.save.is_empty() { print("> saved ${save(name, w.save, w.steps, w.w, w.h)?}") }
 }

@@ -30,7 +30,7 @@ priv fn turn_part(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
         ui.turn(flodd.Pose { degrees: s.angle * 360.0 }, size) { mut ui =>
             ui.tappable(card, .Angle(if s.angle > 0.95 { 0.0 } else { s.angle + 0.125 })) { mut ui => ui.text("Tap me", look) }
         }
-        ui.turn(flodd.Pose { skew_x: s.angle * 60.0 - 30.0 }, size) { mut ui =>
+        ui.turn(flodd.Pose { skew_x: s.angle * 60.0 - 30.0, turn_x: 20.0 - s.angle * 40.0, turn_y: s.angle * 100.0 - 50.0, eye: 400.0 }, size) { mut ui =>
             ui.column(flodd.Style { bg: th.surface, ..card }) { mut ui => ui.text("Tilted", flodd.TextStyle { color: th.text, ..look }) }
         }
     }

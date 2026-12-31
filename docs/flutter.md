@@ -13,6 +13,7 @@ the line of a name in these tables, such as `flodd api GridView.builder`.
 | SingleChildScrollView, ListView, ListView.builder | `ui.scroll`, `ui.list` |
 | ListView.builder with rows of any height, `reverse`, ScrollController, infinite_scroll_pagination, scrollable_positioned_list | `ui.feed`, `ui.on_show` |
 | `Scrollable.ensureVisible`, FocusNode's `requestFocus` | `ui.show`, `ui.focus` |
+| Flow, `Scrollable.of(context).position` for a parallax | `ui.passing`, which tells a part where it stands in the window |
 | Scrollbar | Automatic for a mouse |
 | GestureDetector's `onPanStart` and the like, Listener | `ui.touch` |
 | Draggable, LongPressDraggable, DragTarget | `ui.draggable`, `ui.drop_zone`, `ui.carried` |
@@ -26,7 +27,7 @@ the line of a name in these tables, such as `flodd api GridView.builder`.
 | Tooltip | `ui.tip`; for a button in a browser `ui.label` is enough |
 | MouseRegion | `ui.hoverable` |
 | OverlayPortal, CompositedTransformFollower | `ui.float` |
-| Transform, RotatedBox | `ui.turn` with a `Pose`: angle, scale, slant, distance |
+| Transform, RotatedBox, `Matrix4.setEntry` for depth | `ui.turn` with a `Pose`: angle, scale, slant, distance, and `turn_x`, `turn_y` with `eye` for depth |
 | The packages flutter_scene, model_viewer_plus and three_js | `ui.space` with blocks, balls, models and figures that move from .glb files, shadows, pictures on surfaces, a sky, metal, lamps, a mirror, a glow, dust and sparks; without bumps |
 | The package lottie | `ui.lottie`, from `flodd lottie FILE` |
 | FragmentProgram, FragmentShader, the package flutter_shaders | `ui.effect`, from `flodd effect FILE.frag`; with a `sampler2D` (`setImageSampler`) `ui.picture_effect` |

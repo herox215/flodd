@@ -112,6 +112,8 @@ fn marks_of(text: str) -> Vec<Passage> {
     let code = false
     let fence: u64 = 0
     let broken = false
+    // How far the lists around are moved in.
+    let lists: Vec<u64> = []
     while from < text.len() {
         let end = from
         while end < text.len() && text.byte(end) != 10 { end += 1 }
@@ -121,7 +123,8 @@ fn marks_of(text: str) -> Vec<Passage> {
         let line = text[from..end].trim_end()
         from = end + 1
         let at: u64 = 0
-        while at < line.len() && (line.byte(at) == 32 || line.byte(at) == 9) { at += 1 }
+        let wide: u64 = 0
+        while at < line.len() && (line.byte(at) == 32 || line.byte(at) == 9) { wide += if line.byte(at) == 9 { 4 } else { 1 }; at += 1 }
         let rest = line[at..]
         if rest.starts_with("```") || rest.starts_with("~~~") {
             if !code { out.push(Passage { kind: .Code, cells: [""] }); fence = at }
@@ -137,19 +140,33 @@ fn marks_of(text: str) -> Vec<Passage> {
             continue
         }
         if rest.is_empty() { open = false; continue }
-        if mark_line(rest, (at / 2).to_u32(), mut out) { open = !out.is_empty() && !(out[out.len() - 1].kind is .Heading | .Row | .Head | .Rule); continue }
+        let count = out.len()
+        if mark_line(rest, mut out) {
+            if out.len() > count && out[count].kind is .Bullet | .Number | .Task {
+                while !lists.is_empty() && lists[lists.len() - 1] > wide { let _ = (try lists.pop()).ok() }
+                // One blank more than the item above is no list of its own.
+                if lists.is_empty() || wide >= lists[lists.len() - 1] + 2 { lists.push(wide) }
+                out[count].level = (lists.len() - 1).to_u32()
+            } else if wide == 0 { lists.clear() }
+            open = !out.is_empty() && !(out[out.len() - 1].kind is .Heading | .Row | .Head | .Rule)
+            continue
+        }
         if open {
             let i = out.len() - 1
             if out[i].cells[0].ends_with("\\") { out[i].cells[0] = out[i].cells[0][0..out[i].cells[0].len() - 1].clone() }
             out[i].cells[0].push(if hard { "\n" } else { " " })
             out[i].cells[0].push(rest)
-        } else { out.push(Passage { kind: .Paragraph, cells: [rest.clone()] }); open = true }
+        } else {
+            out.push(Passage { kind: .Paragraph, cells: [rest.clone()] })
+            open = true
+            if wide == 0 { lists.clear() }
+        }
     }
     out
 }
 
-/// Takes a line that begins a block of its own. `deep` is how far it is moved in.
-priv fn mark_line(line: str, deep: u32, mut out: Vec<Passage>) -> bool {
+/// Takes a line that begins a block of its own.
+priv fn mark_line(line: str, mut out: Vec<Passage>) -> bool {
     let first = line.byte(0)
     let same: u64 = 0
     while same < line.len() && line.byte(same) == first { same += 1 }
@@ -178,14 +195,14 @@ priv fn mark_line(line: str, deep: u32, mut out: Vec<Passage>) -> bool {
     if line.len() > 1 && line.byte(1) == 32 && (first == 45 || first == 42 || first == 43) {
         let rest = line[2..].trim()
         let task = rest.starts_with("[ ] ") || rest.starts_with("[x] ") || rest.starts_with("[X] ")
-        out.push(Passage { kind: if task { .Task } else { .Bullet }, level: deep, n: if task && rest.byte(1) != 32 { 1 } else { 0 }, cells: [if task { rest[4..].clone() } else { rest }] })
+        out.push(Passage { kind: if task { .Task } else { .Bullet }, n: if task && rest.byte(1) != 32 { 1 } else { 0 }, cells: [if task { rest[4..].clone() } else { rest }] })
         return true
     }
     let n: u32 = 0
     let at: u64 = 0
     while at < line.len() && at < 6 && line.byte(at) >= 48 && line.byte(at) <= 57 { n = n * 10 + (line.byte(at) - 48).to_u32(); at += 1 }
     if at == 0 || at + 1 >= line.len() || (line.byte(at) != 46 && line.byte(at) != 41) || line.byte(at + 1) != 32 { return false }
-    out.push(Passage { kind: .Number, level: deep, n, cells: [line[at + 2..].trim()] })
+    out.push(Passage { kind: .Number, n, cells: [line[at + 2..].trim()] })
     true
 }
 

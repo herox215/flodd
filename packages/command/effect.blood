@@ -1388,5 +1388,5 @@ fn write(o: command.Options) needs { std.sys.Fs, std.sys.Stdio } fails { command
     let given = s.inputs.map { n => if n == "uTime" || n == "time" || n == "iTime" { "ui.seconds(true)" } else { "0.5" } }
     let hints = ""
     for one in s.hints { hints = "$hints\n$one" }
-    std.sys.Stdio.write_out("$to: ${data.len() / 1000 + 1} KB. $list Show it with `ui.$call(${stem.upper()}, [${std.text.join(given, ", ")}], ${files}flodd.Style { w: .Fill, h: .Px(200.0) })`.$hints\n")?
+    std.sys.Stdio.write_out("$to: ${data.len() / 1000 + 1} KB. $list Show it with `ui.$call(${stem.upper()}, [${std.text.join(given, ", ")}], ${files}flodd.Style { w: .Fill, h: .Px(200.0) }) { _ => }`.$hints\n")?
 }

@@ -5,7 +5,8 @@
 /// is the first row in sight: a row above it that turns out higher than expected takes that from the box, not from the reader.
 ///
 /// The node uses fields that other kinds have for something else: `row_h` is the height of an average row and `spare` how many
-/// it was made from, `rev` the row that stands still and `up` its place, `least` the last `turn` and `most` the last `older`.
+/// it was made from, `rev` the row that stands still and `up` its place, `least` the last `turn` and `most` the last `older`. In a row `row_h` is
+/// the height that the average knows.
 namespace flodd
 
 @derive(Copy)
@@ -68,10 +69,13 @@ priv fn plan(mut t: Tree, i: u64, rows: u64, feed: Feed, window: f32) -> (u64, u
         let h = t.nodes[child.to_u64()].size.h
         if first + heights.len() < still { y -= h }
         heights.push(h)
-        // An average that forgets the oldest ones.
-        let known = std.num.min(t.nodes[i].spare + 1, 50)
-        t.nodes[i].spare = known
-        t.nodes[i].row_h += (h - t.nodes[i].row_h) / known.to_f32()
+        // An average that forgets the oldest ones. A row counts once, or each build would change the average and with it the page.
+        if t.nodes[child.to_u64()].row_h != h {
+            t.nodes[child.to_u64()].row_h = h
+            let known = std.num.min(t.nodes[i].spare + 1, 50)
+            t.nodes[i].spare = known
+            t.nodes[i].row_h += (h - t.nodes[i].row_h) / known.to_f32()
+        }
         child = t.nodes[child.to_u64()].next
     }
     let usual = std.f32.max(t.nodes[i].row_h, 1.0)
@@ -103,7 +107,9 @@ priv fn plan(mut t: Tree, i: u64, rows: u64, feed: Feed, window: f32) -> (u64, u
     while from + 1 < rows && y + height_of(heights, first, from, usual) < t.nodes[i].scroll - BEYOND { y += height_of(heights, first, from, usual); from += 1 }
     while from > 0 && y > t.nodes[i].scroll - BEYOND { from -= 1; y -= height_of(heights, first, from, usual) }
     // The first row lies at the very start, and before any other one is room for those that come before it.
-    let least = if from == 0 { 0.0 } else if y < view { from.to_f32() * usual } else { y }
+    // When most rows are gone, as after a search, those that are left do not lie below all the room that the others had.
+    let gone = rows < t.nodes[i].rows && y > rows.to_f32() * usual
+    let least = if from == 0 { 0.0 } else if y < view || gone { from.to_f32() * usual } else { y }
     t.nodes[i].scroll += least - y
     y = least
     let end = y
@@ -155,6 +161,7 @@ pub fn Ui.focus<Msg>(mut ui: Ui<Msg>, turn: u32) {
     let i = n.to_u64()
     let old = ui.tree.find(ui.focus)
     if old != NIL { ui.tree.nodes[old.to_u64()].repaint = true }
+    ui.narrow()
     ui.focus = ui.tree.nodes[i].id
     ui.edited = ""
     ui.sel = Selection.at(ui.tree.nodes[i].text.len())

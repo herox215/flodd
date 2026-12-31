@@ -215,7 +215,7 @@ priv fn few_inks(c: Cel) -> u32 {
 priv fn Artist.content(mut a: Artist, film: Cel, l: Cel, t: f32, m: Affine, alpha: f32, deep: u32, mut to: Foil) {
     if l.num(LAYER_SCENE) >= 0.0 {
         let clip = a.pen.clip
-        a.pen.clip = clip.cut(m.around(Rect { w: l.num(LAYER_WIDE), h: l.num(LAYER_HIGH) }).outer(1.0))
+        a.pen.clip = clip.cut(Plane { m }.around(Rect { w: l.num(LAYER_WIDE), h: l.num(LAYER_HIGH) }).outer(1.0))
         let own = if l.tracks.len() > 8 && l.tracks[8].wide > 0 { std.f32.min(l.val(8, t, 0.0), film.num(4) - 0.01) } else { (t - l.num(LAYER_START)) / std.f32.max(l.num(LAYER_STRETCH), 0.01) }
         if !a.pen.clip.is_empty() { a.scene(film, l.num(LAYER_SCENE).to_u64(), own, m, deep + 1, mut to) }
         a.pen.clip = clip
@@ -582,7 +582,7 @@ priv fn dye_for(ink: Cel, t: f32, m: Affine, alpha: f32) -> Option<Dye> {
     let (s, e) = (ink.spot(3, t), ink.spot(4, t))
     let (dx, dy) = (e.x - s.x, e.y - s.y)
     let far = std.f32.max(dx * dx + dy * dy, 1.0e-9)
-    let b = m.back()
+    let b = Plane { m }.back().m
     if run == 2 {
         let k = 1.0 / far.sqrt()
         return .Some(.Run { inks, across: (b.a * k, b.c * k, (b.x - s.x) * k), down: (b.b * k, b.d * k, (b.y - s.y) * k), round: true })
@@ -603,7 +603,7 @@ priv fn along_stops(c: [f32], count: u64, wide: u64, part: u64, at: f32) -> f32 
 /// Adds the area that a pen half `r` wide covers on its way along an outline. The pen has the size and the slant of `m`.
 priv fn Ink.along(mut k: Ink, pen: Quill, o: Outline, m: Affine) {
     let r = pen.r
-    let back = m.back()
+    let back = Plane { m }.back().m
     let pts: Vec<Pt> = []
     let (pieces, closed) = (o.pts.len() > 1, o.closed)
     let start = true

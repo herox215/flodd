@@ -119,7 +119,7 @@ priv fn App.fingers_at<S, Msg>(app: App<S, Msg>, x: f32, y: f32, parts: Parts) -
 }
 
 priv fn App.step<S, Msg>(mut app: App<S, Msg>, n: u32, slot: u64, phase: Phase, x: f32, y: f32, name: f64) {
-    app.ui.stale = true
+    app.ui.anew()
     let i = n.to_u64()
     let ends = phase is .Up | .Gone
     let place = (x, y)

@@ -17,7 +17,7 @@ pub enum Cmd {
     /// The picture with this key from `DisplayList.pictures`, cut to cover `rect` or stretched to it.
     Picture { rect: Rect, key: u64, radius: f32, alpha: u8, stretch: bool }
     /// A turned part of the page from `DisplayList.leaves`; `m` leads from its corner to the window.
-    Leaf { id: u64, m: Affine, alpha: u8 }
+    Leaf { id: u64, lies: Plane, alpha: u8 }
     /// The scene with this id from `DisplayList.spaces`, see `space.blood`.
     Space { rect: Rect, id: u64, radius: f32, alpha: u8 }
     /// The animation or the effect with this id from `DisplayList`, see `lottie.blood` and `effect.blood`.
@@ -159,24 +159,15 @@ priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, o
     let dressed = parts.looks && t.dressed(i)
     if dressed { seen = t.look_reach(i, r).intersect(clip) }
     if t.nodes[i].repaint || t.nodes[i].drawn != r || t.nodes[i].painted != seen {
-        if !t.rolls { t.stain(i); t.damage = t.damage.union(seen) }
-        if t.nodes[i].kind is .Text {
-            // Lines that need more room than the box has reach out of it to either side, and the system's glyphs a little out of their line.
-            let p = t.nodes[i].style.pad
-            let side = t.nodes[i].wide + p.l + p.r - r.w
-            let tall = t.nodes[i].content + p.t
-            let reaches = side > 0.0 || tall > r.h || !t.nodes[i].runs.is_empty()
-            if reaches || !t.nodes[i].ink.is_empty() {
-                t.stain(i)
-                side = side.abs() + 2.0
-                t.nodes[i].ink = Rect { x: r.x - side, y: r.y - 2.0, w: r.w + side * 2.0, h: r.h + tall + 4.0 }.intersect(clip)
-                t.stain(i)
-            }
-        }
+        if !t.rolls { t.stain(i) }
+        // How far it reaches stays the same while it is scrolled.
+        let still = t.rolls && !t.nodes[i].repaint && t.nodes[i].drawn.w == r.w && t.nodes[i].drawn.h == r.h
+        if !still && (t.nodes[i].kind is .Text || parts.icons && t.nodes[i].kind is .Icon) { t.nodes[i].ink = reach_of(t.nodes[i], r, above, parts) }
         if seen.is_empty() && !t.nodes[i].painted.is_empty() { stain_inside(mut t, i) }
         t.nodes[i].drawn = r
         t.nodes[i].painted = seen
         t.nodes[i].repaint = false
+        if !t.rolls { t.stain(i) }
     }
     if seen.is_empty() { return }
     t.stats.painted += 1
@@ -248,13 +239,24 @@ priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, o
     if kind is .Scroll | .Side | .List | .Layer { out.cmds.push(.Clip { rect: clip }); t.rolls = false }
 }
 
+/// How far a text or an icon in the box `r` reaches out of it.
+priv fn reach_of(n: Node, r: Rect, over: Overlay, parts: Parts) -> Insets {
+    let p = n.style.pad
+    if parts.icons && n.kind is .Icon { return icon_reach(n, r) }
+    // Lines that need more room than the box has reach out of it to either side, and letters such as f and j a little out of their line.
+    let size = parts.size(n.font.size)
+    let least = 2.0 + size * 0.1
+    let side = least + std.f32.max(n.wide + p.l + p.r - r.w, 0.0)
+    if parts.texts && !(n.marked(over) is .None) { side += size * LINE_END }
+    Insets { l: side, t: least, r: side, b: least + std.f32.max(n.content + p.t - r.h, 0.0) }
+}
+
 /// Draws again where all below the node `i` was, which can be outside of its box, as if nothing of it showed any more.
 fn stain_inside(mut t: Tree, i: u64) {
     let child = t.nodes[i].first
     while child != NIL {
         let c = child.to_u64()
         t.stain(c)
-        t.nodes[c].ink = Rect { }
         t.nodes[c].painted = Rect { }
         stain_inside(mut t, c)
         child = t.nodes[c].next

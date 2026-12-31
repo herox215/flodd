@@ -27,7 +27,8 @@ async function page(ev, address) {
   const live = (async () => await ev.preloadResponse || fetch(ev.request))()
   ev.waitUntil(live.catch(() => {}))
   const got = await Promise.race([live, new Promise(done => setTimeout(done, WAIT))]).catch(() => {})
-  if (got && got.status < 500) return got
+  // Firefox answers a visit without a network with a response that is an error.
+  if (got && got.type !== "error" && got.status < 500) return got
   // Only the first page is stored. It knows the others by their old address.
   if (address) return Response.redirect(HOME + "#" + address)
   return await (await caches.open(HOME)).match(HOME) || live

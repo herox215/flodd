@@ -152,7 +152,8 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - Things in three dimensions, moving or to tap, are `ui.space` with `g.block`, `g.ball` and `g.model`, and `flodd model FILE.glb` brings a shape. Shadows are `g.shadows(0.8)`,
   a picture on solids `g.picture("grass.jpg", 4.0) { mut g => .. }`, a figure that walks `g.figure(FOX, [FOX_WALK.at(t)], solid)`, water and floors that mirror `g.mirror`, metal `gloss: flodd.METAL` with
   `g.sky`, lamps `g.lamp`, light around what glows `g.bloom`, and dust, smoke or sparks `g.spray`. Thousands that move are a `g.swarm`, or a `g.crowd` when a simulation moves them.
-  Stones that fall, hit each other and pile up are `g.matter(s.round, s.throws) { mut m => m.block(solid) }`, and a push to `s.throws` throws a ball: `examples/tumble`. All of it:
+  Stones that fall, hit each other and pile up are `g.matter(s.round, s.throws) { mut m => m.block(solid) }`, and a push to `s.throws` throws a ball: `examples/tumble`.
+  Up to a million small balls that bounce off each other, moved by the graphics chip alone after rules in GLSL, are `g.grains(RULES, flodd.Grains { count: 1000000 })`: `examples/dust`. All of it:
   the guide, "Things in three dimensions", `examples/space`, `examples/fox`, `examples/lake` and `examples/storm`. `Camera { coarse_if_slow: true }` lets weak
   chips draw a moving space coarser; without it the look never changes.
 - A game: keys that are held and gamepads are `w.hold(.Held)` with `s.held.has("W")`, several fingers `ui.touches`, `ui.stick` and `ui.trigger`, a beat for each picture

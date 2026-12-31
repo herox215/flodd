@@ -46,7 +46,7 @@ pub fn Painter.draw(mut p: Painter, mut canvas: flodd.raster.Canvas, mut list: f
     p.widths = grid.width_method
     let all = std.mem.take(mut list.cmds)
     let shapes: Vec<flodd.Cmd> = []
-    p.sort(all, list, caret, flodd.Affine { }, mut shapes)
+    p.sort(all, list, caret, flodd.Plane { m: flodd.Affine { } }, mut shapes)
     let damage = list.damage
     if !ring.is_empty() {
         // Dark on light and light on dark.
@@ -73,9 +73,9 @@ pub fn Painter.draw(mut p: Painter, mut canvas: flodd.raster.Canvas, mut list: f
 }
 
 /// Texts go to the cells, shapes to `shapes`. A shape over a text hides it or tints it.
-priv fn Painter.sort(mut p: Painter, cmds: [flodd.Cmd], list: flodd.DisplayList, caret: flodd.Rect, m: flodd.Affine, mut shapes: Vec<flodd.Cmd>) {
+priv fn Painter.sort(mut p: Painter, cmds: [flodd.Cmd], list: flodd.DisplayList, caret: flodd.Rect, m: flodd.Plane, mut shapes: Vec<flodd.Cmd>) {
     let clip = flodd.Rect { w: 1.0e6, h: 1.0e6 }
-    let turned = m != flodd.Affine { }
+    let turned = m != flodd.Plane { m: flodd.Affine { } }
     for c in cmds {
         match c {
             .Clip { rect } => { clip = if turned { m.around(rect) } else { rect }; if !turned { shapes.push(c) } }
@@ -126,7 +126,7 @@ priv fn Painter.sort(mut p: Painter, cmds: [flodd.Cmd], list: flodd.DisplayList,
                 if l.what is .Fill { p.cover(rect.intersect(clip), if l.count > 0 || l.picture is .Some(_) { flodd.Color { } } else { l.color }) }
                 shapes.push(c)
             }
-            .Leaf { id, m: turn } => {
+            .Leaf { id, lies: turn } => {
                 shapes.push(c)
                 for l in list.leaves { if l.id == id { p.sort(l.cmds, list, flodd.Rect { }, turn, mut shapes) } }
             }

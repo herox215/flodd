@@ -88,6 +88,8 @@ pub struct Ui<Msg> {
     priv reworded: bool = false
     /// A host has asked for the semantics list.
     priv readers: bool = false
+    /// Whether the host can move grains, see `grains.blood`.
+    priv chip: u8 = 0
 }
 
 /// The builder's position in the tree, restored when a container closes.
@@ -173,24 +175,44 @@ pub fn Ui.tappable<Msg>(mut ui: Ui<Msg>, style: Style, move msg: Msg, body: (mut
     close(mut ui, place)
 }
 
-/// Skips `body` while `rev` is the same as in the last build. `rev` must change whenever
-/// anything `body` reads changes.
+/// Skips `body` while `rev` is the same as in the last build. `rev` must change whenever anything of the app that `body` reads
+/// changes. What moves by itself in it, such as a list or an animation, runs `body` when it has to.
 @inline
 pub fn Ui.memo<Msg>(mut ui: Ui<Msg>, rev: u64, style: Style, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Column, style)
-    let i = place.node.to_u64()
-    // A field or slider inside must be reached while input for it is waiting, and so must a part with another room.
-    let waiting = ui.tree.resized || ui.typed is .Some(_) || ui.drag is .Some(_) || ui.nudge is .Some(_)
-    let same = if ui.tree.nodes[i].rev is .Some(old) { old == rev } else { false }
-    if same && !waiting {
+    if runs_body(mut ui, place.node.to_u64(), rev) {
+        let before = ui.unrest()
+        ui.animating = false
+        ui.tree.short_list = false
+        body(mut ui)
+        let now = ui.unrest()
+        ui.animating = ui.animating || before.0
+        ui.tree.short_list = ui.tree.short_list || before.1
+        // What does not rest, or says something about the whole page, has to be built every time.
+        if now != (false, false, before.2, before.3) { ui.tree.nodes[place.node.to_u64()].rev = .None }
+    } else {
         // Leave the old children alone.
         ui.cursor = NIL
-    } else {
-        ui.tree.nodes[i].rev = .Some(rev)
-        body(mut ui)
     }
     close(mut ui, place)
 }
+
+/// Something that a body can read without asking the app is another one: the window, the mouse, a finger. The next build runs all of them.
+fn Ui.anew<Msg>(mut ui: Ui<Msg>) { ui.stale = true; ui.tree.deep = true }
+
+/// Whether the body of a memo has to run.
+@inline(never)
+priv fn runs_body<Msg>(mut ui: Ui<Msg>, i: u64, rev: u64) -> bool {
+    // A field or slider inside must be reached while input for it is waiting.
+    let waiting = ui.tree.deep || ui.typed is .Some(_) || ui.drag is .Some(_) || ui.nudge is .Some(_)
+    if !waiting && ui.tree.nodes[i].rev == .Some(rev) { return false }
+    ui.tree.nodes[i].rev = .Some(rev)
+    ui.tree.nodes[i].spare = MEMO
+    true
+}
+
+/// What a build says of itself: whether it moves, whether it needs another one, how many clocks sleep, and how much Back can close.
+priv fn Ui.unrest<Msg>(ui: Ui<Msg>) -> (bool, bool, u64, u32) { (ui.animating, ui.tree.short_list, ui.naps.len(), ui.backs) }
 
 /// A virtual list: `body` runs only for the rows in view. Rows are `height` high.
 @inline
@@ -307,7 +329,7 @@ priv fn Ui.fit_selection<Msg>(mut ui: Ui<Msg>, n: u32) {
     ui.tree.nodes[n.to_u64()].repaint = true
 }
 
-/// A touch area whose horizontal drags send the position from 0 at its start to 1.
+/// A touch area whose horizontal drags send the position from 0 at its start to 1. On a page that scrolls, a finger that goes up or down moves the page.
 @inline
 pub fn Ui.drag_area<Msg: std.Storable>(mut ui: Ui<Msg>, style: Style, send: (f32) -> Msg, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Stack, style)

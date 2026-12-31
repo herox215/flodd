@@ -52,6 +52,8 @@ struct SwarmView {
     wide: f32 = 0.0
     /// Only for a [[Space.matter]]: the handle of the box with its [[Heap]], or 0. With the world itself in here, every app would carry the code that frees one.
     heap: u64 = 0
+    /// Only for [[Space.grains]].
+    sand: Sand = Sand { }
 }
 
 /// What the body of [[Space.swarm]] puts its solids into.
@@ -179,8 +181,9 @@ fn copy_swarms(from: Vec<SwarmView>, mut to: Vec<SwarmView>, chip: bool) {
         to[i].frame = w.frame
         to[i].time = w.time
         to[i].reach = w.reach
-        // A crowd does not hold its solids in its kinds, and its balls can get another mesh at any time.
-        if !w.crowd.is_empty() || !to[i].crowd.is_empty() || w.steps != to[i].steps {
+        // A crowd does not hold its solids in its kinds, and its balls can get another mesh at any time. The same goes for grains.
+        to[i].sand.words = w.sand.words.clone()
+        if !w.sand.words.is_empty() || !w.crowd.is_empty() || !to[i].crowd.is_empty() || w.steps != to[i].steps {
             to[i].version = w.version
             to[i].steps = w.steps
             to[i].kinds = w.kinds.map { k => k.copied(chip) }

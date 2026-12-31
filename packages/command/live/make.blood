@@ -89,7 +89,7 @@ priv fn page(files: Files, out: str) needs { command.tools.System } fails { comm
     let (module, site, mark) = ("$out/app.wasm", "$out/site", "$out/made")
     let pictures: Vec<str> = []
     for path in command.tools.listed("examples/$app", ".blood")? {
-        for part in command.read_text(path)?.split("\"") { if (part.ends_with(".png") || part.ends_with(".jpg")) && !pictures.contains(part) { pictures.push(part.clone()) } }
+        for part in command.read_text(path)?.split("\"") { if command.tools.is_picture(part) && !pictures.contains(part) { pictures.push(part.clone()) } }
     }
     pictures.sort()
     let made = "${files.stamps(PAGE.to_vec().filter { k => k != ".blood" })?} ${std.text.join(pictures, " ")}"

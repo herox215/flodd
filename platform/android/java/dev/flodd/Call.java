@@ -62,6 +62,9 @@ public final class Call {
         start.run();
     }
 
+    /** How long the graphics chip worked on one of the last pictures, in nanoseconds, or 0 where the phone does not say. Only on the main thread. */
+    public long chip() { return calls.chip.getAsLong(); }
+
     /** Asks the person for these permissions, unless they are given, and goes on. When they say no to one, the call ends with {@code .Err(.Dismissed)}. */
     public void allow(Runnable then, String... permissions) {
         activity.runOnUiThread(() -> Allow.ask(activity, () -> {

@@ -43,3 +43,9 @@ test "text from a host keeps every character and replaces what is not one" {
 test "a line break in a single line keeps every place" {
     assert one_line("a\r\nb\nü") == "a  b ü"
 }
+
+test "a pasted line comes without its end, and several become one or stay" {
+    assert tidy("me@example.org\r\n", false) == "me@example.org"
+    assert tidy("a\r\nb\n\nc\td\n\n", false) == "a b  c d"
+    assert tidy("a\r\nb\tc\n", true) == "a\nb    c\n"
+}

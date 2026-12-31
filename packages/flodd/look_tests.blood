@@ -136,6 +136,39 @@ test "corners that do not fit get smaller together, and sides change places from
     assert Coat { corners: Corners.all(4.0) }.cut(Rect { w: 20.0, h: 80.0 }, 2.0, 1.5).round == [12.0, 12.0, 12.0, 12.0]
 }
 
+/// A row takes short ways over what is all inside or outside.
+test "a row covers each pixel as the shape does there" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let r: [f32; 4] = [0.0; 4]
+    for one in mut r { if t.pick(2) == 0 { one = t.pick(60).to_f32() * 0.7 } }
+    let corners = Corners { tl: r[0], tr: r[1], br: r[2], bl: r[3] }
+    let width = Insets { l: t.pick(12).to_f32() * 0.5, t: t.pick(30).to_f32(), r: t.pick(3).to_f32(), b: t.pick(9).to_f32() * 0.7 }
+    let s = Coat { what: .Edge, corners, width }.cut(Rect { w: 1.0 + t.pick(90).to_f32(), h: 1.0 + t.pick(60).to_f32() }, 1.0, 1.0)
+    for b in [s.outside(), s.hole(), s.outside().within()] {
+        for y in -1..62i32 {
+            let (from, py) = (t.pick(16).to_i32() - 8, y.to_f32() + 0.5)
+            let row: Vec<f32> = Vec.filled(if t.pick(4) == 0 { t.pick(60) } else { 100 }, 9.0)
+            b.row(py, from, mut row)
+            for i in 0..row.len() { assert (row[i] - b.cover(from.to_f32() + i.to_f32() + 0.5, py)).abs() < 0.00001 }
+        }
+    }
+}
+
+test "shares of a row are the same four at a time as one by one" {
+    for n in 1..12u64 {
+        // One of them is not covered as a whole, or none.
+        for open in 0..n + 1 {
+            for strong in [1.0f32, 0.5] {
+                let cover: Vec<f32> = Vec.filled(n, 1.0)
+                if open < n { cover[open] = 0.3 }
+                let out: Vec<u32> = Vec.filled(n, 7)
+                assert as_shares(cover, strong, mut out) == (open == n && strong == 1.0)
+                for i in 0..n { assert out[i] == (cover[i] * strong * 255.0 + 0.5).to_u32() }
+            }
+        }
+    }
+}
+
 test "dashes begin and end a side, and close around a round outline" {
     let square = Coat { what: .Edge, width: Insets.all(2.0), dash: 6.0, gap: 4.0 }.cut(Rect { w: 100.0, h: 50.0 }, 1.0, 1.0)
     for x in 0..100u64 { assert (square.dashed(x.to_f32() + 0.5, 0.5) - square.dashed(99.5 - x.to_f32(), 0.5)).abs() < 0.01 }

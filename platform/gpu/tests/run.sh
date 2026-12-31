@@ -14,6 +14,7 @@ platform/gpu/tests/glass.sh # fox with glass over it
 (cd out/glass && blood build fox --release --emit staticlib -o "$OLDPWD/$out/libglass.a")
 blood build lake --release --emit staticlib -o $out/liblake.a
 blood build effects --release --emit staticlib -o $out/libeffects.a
+blood build dust --release --emit staticlib -o $out/libdust.a
 blood build design --release --emit staticlib -o $out/libdesign.a
 platform/gpu/shaders.sh $out
 strict="-std=c17 -O2 -Wall -Wextra -Werror"
@@ -27,6 +28,9 @@ clang $strict -DSPACE -DLOOKS -DBEHIND -DSURFACES -DSHADE -DFIGURES -DCROWDS -DP
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/glass-over
 clang $strict -DSPACE -DSHADE -DSKY -DMIRRORS -DLAMPS -DBLOOM -DSPRAYS -DCOARSE=true -DPAUSE=66 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/liblake.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/lake
+clang $strict -D_GNU_SOURCE -DSPACE -DGRAINS -ffunction-sections -Wl,--gc-sections -Wno-unused-function -I$out platform/gpu/tests/grains.c -lEGL -lGLESv2 -lm -o $out/grains
+clang $strict -DSPACE -DGRAINS -Wno-unused-function -I$out platform/gpu/tests/dust.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libdust.a $out/libdecoder.a \
+  -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/dust
 clang $strict -DEFFECT -DSAMPLES=92 -DPAUSE=0 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libeffects.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/effects
 clang $strict -DLOOKS -DBEHIND -Wno-unused-function -I$out platform/gpu/tests/look.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libdesign.a $out/libdecoder.a \
@@ -38,5 +42,7 @@ $out/space assets/WorkSans.fonts
 $out/fox assets/WorkSans.fonts
 $out/glass-over assets/WorkSans.fonts
 $out/lake assets/WorkSans.fonts
+$out/grains
+$out/dust assets/WorkSans.fonts
 $out/effects assets/WorkSans.fonts
 $out/look "$(tools/flodd letters design)"

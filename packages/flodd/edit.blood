@@ -87,17 +87,18 @@ pub fn text_from(bytes: [u8]) -> str {
     out
 }
 
-/// Pasted text with plain line breaks, or with none for a field that has a single line.
+/// Pasted text with plain line breaks, or with none for a field that has a single line. There a line that was copied with its end
+/// gets no space after it, which would make an address or a password wrong.
 priv fn tidy(text: str, lines: bool) -> str {
-    let out = ""
+    let (out, gap) = ("", "")
     let last: std.text.Char = 0
     for c in text.chars() {
-        if c == '\t' {
-            out.push(if lines { "    " } else { " " })
-        } else if c != '\r' && c != '\n' {
-            out.push_char(c)
+        if c != '\r' && c != '\n' {
+            out.push(gap)
+            gap = ""
+            if c == '\t' { out.push(if lines { "    " } else { " " }) } else { out.push_char(c) }
         } else if c == '\r' || last != '\r' {
-            out.push(if lines { "\n" } else { " " })
+            if lines { out.push("\n") } else { gap.push(" ") }
         }
         last = c
     }
@@ -132,6 +133,21 @@ priv fn sort_at(text: str, at: u64) -> Sort {
     if letter || !symbol { .Word } else { .Mark }
 }
 
+/// The same, and an apostrophe or a dot between two letters or two digits is a part of their word, as in "don't", "blood-lang.org" and "12.5". A comma
+/// is one between digits. Browsers and phones see it like that.
+priv fn part_at(text: str, at: u64) -> Sort {
+    let c: u32 = std.text.decode_char(text, at).c
+    let next = after(text, at)
+    let sort = sort_at(text, at)
+    if !(c == '\'' || c == 0x2019 || c == '.' || c == ',') || at == 0 || next == text.len() { return sort }
+    let last = before(text, at)
+    if sort_at(text, last) != .Word || sort_at(text, next) != .Word { return sort }
+    let digit = is_digit(text.byte(last))
+    if digit == is_digit(text.byte(next)) && (digit || c != ',') { .Word } else { sort }
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
 /// The word around `at`, or the word that ends there. Empty between two spaces.
 priv fn word_at(text: str, at: u64) -> (u64, u64) {
     let from = at
@@ -139,10 +155,10 @@ priv fn word_at(text: str, at: u64) -> (u64, u64) {
         from = before(text, at)
         if at == 0 || sort_at(text, from) == .Space { return (at, at) }
     }
-    let sort = sort_at(text, from)
+    let sort = part_at(text, from)
     let to = from
-    while from > 0 && sort_at(text, before(text, from)) == sort { from = before(text, from) }
-    while to < text.len() && sort_at(text, to) == sort { to = after(text, to) }
+    while from > 0 && part_at(text, before(text, from)) == sort { from = before(text, from) }
+    while to < text.len() && part_at(text, to) == sort { to = after(text, to) }
     (from, to)
 }
 

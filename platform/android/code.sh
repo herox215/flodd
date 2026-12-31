@@ -69,6 +69,8 @@ own_parts() {
   fi
   # Classes that only the manifest names stay as well.
   res+=(--auto-add-overlay --java "$code/java" --proguard "$code/manifest.pro")
+  # No Java can lie in com.example.new, but Android takes such an id.
+  if echo ".$id." | grep -qE '\.(abstract|assert|boolean|break|byte|case|catch|char|class|const|continue|default|do|double|else|enum|extends|false|final|finally|float|for|goto|if|implements|import|instanceof|int|interface|long|native|new|null|package|private|protected|public|return|short|static|strictfp|super|switch|synchronized|this|throw|throws|transient|true|try|void|volatile|while|_)\.'; then res+=(--custom-package dev.flodd.own); fi
   if [ -n "$tables" ]; then res+=(--extra-packages "${tables#:}" --non-final-ids); fi
   rules+=(--pg-conf "$code/manifest.pro")
 }

@@ -181,3 +181,44 @@ test "the mouse colours what can be tapped, and the pointer says what lies there
         assert app.frame(30.0, essay, essay_on).changed
     }
 }
+
+priv fn asks_below(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.selection(Style { w: .Fill }) { mut ui => ui.text("one", TextStyle { }); ui.text("two", TextStyle { }) }
+        ui.text_field(s.text, "", Theme.light()) { t => Say.Typed(t.clone()) }
+        ui.focus(s.rev.to_u32())
+    }
+}
+
+test "a field that the app opens takes the selection from all texts" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 200.0, 200.0)
+        let _ = app.frame(0.0, asks_below, demo_on)
+        let _ = app.event(.Down { x: 1.0, y: 5.0, t: 1.0, mouse: true }, asks_below, demo_on)
+        let _ = app.event(.Move { x: 20.0, y: 30.0, t: 20.0 }, asks_below, demo_on)
+        let _ = app.event(.Up { x: 20.0, y: 30.0, t: 30.0 }, asks_below, demo_on)
+        assert app.ui.wide
+        app.state.rev = 1
+        app.refresh()
+        for step in 0..3u64 { let _ = app.frame(50.0 + step.to_f64() * 16.0, asks_below, demo_on) }
+        assert app.ui.typing() != NIL && !app.ui.wide
+        for n in app.ui.tree.nodes { assert n.mark.is_empty() }
+    }
+}
+
+test "a mouse that goes on after three clicks adds to the paragraph and does not scroll" {
+    provide { std.sys.Host } {
+        let app = open_essay()?
+        let (x, y) = found(app, "Titel", 2)
+        for k in 0..3u64 {
+            let _ = app.event(.Down { x, y, t: 10.0 + k.to_f64() * 60.0, mouse: true }, essay, essay_on)
+            if k < 2 { let _ = app.event(.Up { x, y, t: 40.0 + k.to_f64() * 60.0 }, essay, essay_on) }
+        }
+        assert copy(mut app) == "Titel"
+        let to = found(app, "links", 3)
+        let _ = app.event(.Move { x: to.0, y: to.1, t: 200.0 }, essay, essay_on)
+        let _ = app.frame(210.0, essay, essay_on)
+        assert app.ui.tree.nodes[app.ui.tree.root.to_u64()].scroll == 0.0
+        assert copy(mut app).starts_with("Titel\n\nEin Satz")
+    }
+}

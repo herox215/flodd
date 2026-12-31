@@ -45,8 +45,11 @@ pub fn Work.stream<Msg>(mut w: Work<Msg>, move r: Request, move then: Msg) -> St
 @inline(never)
 priv fn device_stream(mut o: Order) { o.job = .Stream }
 
-/// What the message `then` of [[Work.stream]] brings. It also asks for the next piece, so call it once each time that message comes.
+/// What the message `then` of [[Work.stream]] brings. It also asks for the next piece, so call it once each time that message comes. When another
+/// request took the place of one that was not finished, the last piece of the old one arrives as an empty text.
 pub fn Stream.hear<Msg>(mut s: Stream, mut w: Work<Msg>, move then: Msg) -> Arrival {
+    // It still waits for its own next piece, so this one belongs to a stream that was here before it. Nobody listens to that any more.
+    for one in w.waiting { if one.id == s.id { return .Text("") } }
     match move w.reply() {
         .Err(e) => .Broken(e)
         .Ok(r) => {

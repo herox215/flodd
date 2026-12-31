@@ -1,0 +1,91 @@
+namespace flodd
+
+priv const RULES: str = "vec3 ink(vec3 at, float heat, out float glow) { glow = 0.0; return vec3(1.0); }"
+
+/// `s` is how many grains there are.
+priv fn dusty(s: u32, mut ui: Ui<u32>) {
+    let chip = ui.has_grains() ?? false
+    ui.space(Camera { }, Style { w: .Fill, h: .Fill }) { mut g =>
+        g.block(Solid { })
+        if chip { g.grains(RULES, Grains { count: s.to_u64(), radius: 0.02, numbers: [7.0] }) } else { g.crowd(Crowd { }) }
+    }
+}
+
+priv fn dust_on(mut s: u32, move m: u32, mut _w: Work<u32>) { s = m }
+
+/// The words that a host gets for the grains in this picture, and whether another picture is due.
+priv fn sent(mut host: flodd.embed.Host<u32, u32>, now: f64, can: u32) -> (Vec<u32>, bool) {
+    let none: Vec<u32> = []
+    let damage: Vec<i32> = []
+    let _ = host.frame(now, mut none, mut damage, dusty, dust_on)
+    let boxes: Vec<u32> = Vec.filled(4000, 0)
+    let atlas: Vec<u8> = Vec.filled(256 * 256, 0)
+    let info: [u32; 3] = [can, 0, 0]
+    assert host.boxes(mut boxes, mut atlas, 256, false, mut info) == 0
+    let steps: Vec<u32> = Vec.filled(400, 0)
+    let out: Vec<u32> = []
+    for i in 0..host.steps(mut steps).to_u64() / 4 {
+        let (op, place, count) = (steps[i * 4], steps[i * 4 + 1], steps[i * 4 + 2].to_u64())
+        if op != 1 { continue }
+        // As a host does it: the first words say what it is, and all of them come after that.
+        let head: Vec<u32> = Vec.filled(16, 0)
+        assert host.load(place, mut head)
+        let words: Vec<u32> = Vec.filled(count, 0)
+        assert host.load(place, mut words)
+        if words[0] == 3 { out = move words }
+    }
+    (out, host.app.ui.animating || host.app.ui.stale)
+}
+
+test "grains wait for the word of a graphics chip that can move them" {
+    provide { std.sys.Host } {
+        let host = flodd.embed.Host.open<u32, u32>(9, 100.0, 100.0, 1.0, std.sys.Fs.read("assets/WorkSans.fonts")?)?
+        let (none, more) = sent(mut host, 0.0, GRAINS)
+        assert none.is_empty() && more
+        let (words, more) = sent(mut host, 16.0, GRAINS)
+        assert words.len() == 29 + (RULES.len() + 4) / 4 && words[1] == 9 && words[2] == 2 && words[4].to_u64() == RULES.len()
+        assert f32.from_bits(words[8]) == 0.02 && f32.from_bits(words[13]) == 7.0 && words[29] == 0x33636576 && more
+        // Each picture has the numbers of the next half steps, and fewer grains are another number.
+        let (words, _) = sent(mut host, 16.0 + 1000.0 / 60.0, GRAINS)
+        assert words[2] == 4
+        host.app.send(5, dust_on)
+        let (words, _) = sent(mut host, 25.0 + 1000.0 / 60.0, GRAINS)
+        assert words[1] == 5 && words[2] == 5
+
+        // Without such a chip there is one more picture to find out, and then the page rests.
+        let other = flodd.embed.Host.open<u32, u32>(9, 100.0, 100.0, 1.0, std.sys.Fs.read("assets/WorkSans.fonts")?)?
+        let _ = sent(mut other, 0.0, LEAVES)
+        let (none, more) = sent(mut other, 16.0, LEAVES)
+        assert none.is_empty() && !more
+    }
+}
+
+/// The half steps for pictures that come after so many milliseconds each, and how far the last one is from where it should be, in half steps.
+priv fn paced(gaps: [f32]) -> (Vec<u32>, f32) {
+    let h = Sand { half: 2 }
+    let (out, time): (Vec<u32>, f32) = ([], 0.0)
+    for ms in gaps {
+        let before = h.half
+        h.go_on(ms / 1000.0)
+        out.push(h.half - before)
+        time += ms / 1000.0
+    }
+    (out, (h.half & ~1u32).to_f32() - 2.0 + (h.beyond() - time) * HALVES)
+}
+
+test "each picture has as much of a step as the one before, and shows its own time" {
+    // 120 pictures a second, of which some come early or late.
+    let (steps, off) = paced([8.3, 8.4, 6.0, 10.6, 8.3, 8.4, 11.0, 5.7, 8.3, 8.4])
+    assert steps.all { n => n == 1 } && off.abs() < 0.01
+    let (steps, off) = paced([16.7, 16.6, 16.7, 16.7, 16.6, 16.7])
+    assert steps.all { n => n == 2 } && off.abs() < 0.01
+    let gaps: Vec<f32> = Vec.filled(90, 1000.0 / 90.0)
+    let (steps, off) = paced(gaps)
+    assert steps.all { n => n == 1 || n == 2 } && off.abs() < 0.01
+    let gaps: Vec<f32> = Vec.filled(240, 1000.0 / 240.0)
+    let (steps, off) = paced(gaps)
+    assert steps.all { n => n < 2 } && off.abs() < 0.01
+    // Nobody who is slow gets more and more to do.
+    let (steps, _) = paced([50.0, 50.0, 50.0])
+    assert steps.all { n => n == 2 }
+}

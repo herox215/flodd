@@ -208,9 +208,11 @@ fn page(app: str, module: str, release: bool = false) -> str needs { std.sys.Env
     text.replace("/*PICTURES*/", std.text.join(pictures, "\n"))
 }
 
-/// Puts a file in the folder of the website under a name with the hash of its content, and answers that name.
+/// Puts a file in the folder of the website under a name with the hash of its content, and answers that name. It stands in addresses as it is.
 priv fn put_named(folder: str, bytes: Vec<u8>, stem: str, ending: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let name = "$stem.${cut(sha256(bytes), 0, 10)}$ending"
+    let plain = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(stem) { plain.push_byte(if is_word(b) || b == '-' || b == '.' { b } else { '_' }) }
+    let name = "${plain.to_str() ?? ""}.${cut(sha256(bytes), 0, 10)}$ending"
     command.put("$folder/$name", bytes)?
     name
 }

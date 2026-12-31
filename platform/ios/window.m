@@ -187,6 +187,8 @@ static bool shortcut(UIKey *key) {
     char name[8] = "";
     NSString *sign = key.charactersIgnoringModifiers.uppercaseString;
     if (key.keyCode >= UIKeyboardHIDUsageKeyboardF1 && key.keyCode <= UIKeyboardHIDUsageKeyboardF12) snprintf(name, sizeof name, "F%d", (int)(key.keyCode - UIKeyboardHIDUsageKeyboardF1 + 1));
+    // A keyboard with Cyrillic or Greek letters has the Latin ones on the same keys.
+    else if (sign.length == 1 && [sign characterAtIndex:0] > 0x36f && key.keyCode >= UIKeyboardHIDUsageKeyboardA && key.keyCode <= UIKeyboardHIDUsageKeyboardZ) name[0] = (char)('A' + key.keyCode - UIKeyboardHIDUsageKeyboardA);
     else if (sign.length == 1 && [sign characterAtIndex:0] > ' ') strlcpy(name, sign.UTF8String, sizeof name);
     for (size_t i = 0; i < sizeof named / sizeof *named; i++) if (named[i].code == key.keyCode) strlcpy(name, named[i].name, sizeof name);
     UIKeyModifierFlags held = key.modifierFlags;

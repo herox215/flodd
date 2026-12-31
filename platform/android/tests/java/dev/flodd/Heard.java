@@ -11,13 +11,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** An app that calls code and keeps the answers. */
+/** An app that calls code and keeps the answers. Its graphics chip works for 7 nanoseconds. */
 final class Heard {
     final List<Jobs.Result> answers = new ArrayList<>();
     private final Map<Integer, Runnable> stops = new HashMap<>();
     private final Calls calls;
 
-    Heard(Activity activity) { calls = new Calls(activity, (id, result, last) -> { answers.add(result); if (last && stops.containsKey(id)) stops.remove(id).run(); }); }
+    Heard(Activity activity) { calls = new Calls(activity, () -> 7, (id, result, last) -> { answers.add(result); if (last && stops.containsKey(id)) stops.remove(id).run(); }); }
 
     void send(int id, String to, String text) {
         stops.put(id, calls.begin(id, to, text.getBytes(StandardCharsets.UTF_8)));

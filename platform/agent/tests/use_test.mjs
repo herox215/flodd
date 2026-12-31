@@ -10,7 +10,8 @@ import os from "node:os"
 import path from "node:path"
 import { check, flodd, has, ROOT } from "./flodd.mjs"
 
-const PORT = 8291
+const PORT = 8291, SCREEN = `flodd-use-${process.pid}`
+const tmux = (...words) => spawnSync("tmux", words)
 const sleep = ms => new Promise(done => setTimeout(done, ms))
 
 async function steps(use, app, kind, file) {
@@ -32,10 +33,30 @@ async function steps(use, app, kind, file) {
   write(source)
   await use(["restart"], 0, 'text "Count: 0"')
   const shot = path.join(os.tmpdir(), `${app}.png`)
-  if (kind === "terminal") return use([`shot ${shot}`], 1, "has no picture")
+  if (kind === "terminal") {
+    await early(app)
+    return use([`shot ${shot}`], 1, "has no picture")
+  }
   await use([`shot ${shot}`])
   assert.equal(fs.readFileSync(shot).toString("latin1", 1, 4), "PNG")
   fs.rmSync(shot)
+}
+
+// A touch that already waits for a new version of the program meets what it draws first.
+async function early(app) {
+  const news = fs.mkdtempSync(path.join(os.tmpdir(), "flodd-early-")), ask = Buffer.alloc(28), answer = path.join(news, "answer")
+  const rows = tmux("capture-pane", "-p", "-t", SCREEN).stdout.toString().split("\n"), row = rows.findIndex(r => r.includes("Add one"))
+  // The number of the request, a touch, no id, and the cell in points.
+  ask.writeUInt32LE(7), ask.writeUInt32LE(4, 4), ask.writeFloatLE((rows[row].indexOf("Add one") + 0.5) * 8, 16), ask.writeFloatLE((row + 0.5) * 16, 20)
+  fs.writeFileSync(path.join(news, "ask"), ask)
+  tmux("new-session", "-d", "-s", `${SCREEN}-early`, "-x", "90", "-y", "24", `FLODD_DEV='${news}' '${path.join(ROOT, "out/dev", `${app}-terminal`, app)}'`)
+  try {
+    for (const end = Date.now() + 10_000; !fs.existsSync(answer); await sleep(20)) assert(Date.now() < end, "no answer")
+    has(fs.readFileSync(answer, "latin1"), "Count: 1")
+  } finally {
+    tmux("kill-session", "-t", `${SCREEN}-early`)
+    fs.rmSync(news, { recursive: true })
+  }
 }
 
 // What was tried out becomes a test, which finds an empty app each time and leaves alone what the person saved.
@@ -79,9 +100,8 @@ async function answers(use, app, kind, file) {
 function start(kind, app, home, more) {
   const dev = ["tools/flodd", "dev", app, ...more], env = { ...process.env, XDG_DATA_HOME: home, FLODD_BEHIND: "1" }
   if (kind === "terminal") {
-    const screen = `flodd-use-${process.pid}`, tmux = (...words) => spawnSync("tmux", words)
-    tmux("new-session", "-d", "-s", screen, "-x", "90", "-y", "24", `cd '${ROOT}' && XDG_DATA_HOME='${home}' ${dev.join(" ")} --terminal`)
-    return () => tmux("kill-session", "-t", screen)
+    tmux("new-session", "-d", "-s", SCREEN, "-x", "90", "-y", "24", `cd '${ROOT}' && XDG_DATA_HOME='${home}' ${dev.join(" ")} --terminal`)
+    return () => tmux("kill-session", "-t", SCREEN)
   }
   const words = { linux: ["xvfb-run", "-a", ...dev, "--window"], macos: [...dev, "--window"], android: [...dev, "--android"], web: [...dev, "--port", `${PORT}`] }[kind]
   const child = spawn(words[0], words.slice(1), { cwd: ROOT, env, stdio: "ignore", detached: true })

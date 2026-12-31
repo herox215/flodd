@@ -18,7 +18,9 @@ namespace flodd.gpu
 ///       Each of its pixels takes four bytes of the atlas in a row, premultiplied RGBA, and of the
 ///       colours only the first alpha counts. 7 is a turned part of the page: words 2 and 3 are its middle
 ///       in half pixels and what a step to the right and a step down on the screen are across its
-///       texture, in 4096ths; word 5 is the same down the texture, as two big-endian numbers plus 32768.
+///       texture, in 4096ths; word 5 is the same down the texture, as two big-endian numbers plus 32768. All of it is divided
+///       by 1 and how much farther away it gets with a step to the right, which is the first three bytes of word 4, big-endian,
+///       minus 2 to the power of 23 and in 2 to the power of -30, and with a step down, which is word 6.
 ///       8 and 9 are icons that fade from the first colour to the second. 8 does so along a line: word 6 is how
 ///       far it is at the upper left corner, 0 to 1, and word 3 how much further it gets along the upper and along the left
 ///       side, as two `i16`, 32767 being the first half of this word. 9 does so around a point: word 3 is
@@ -132,12 +134,15 @@ pub fn Batch.build(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, vi
     if fresh { b.pictures = flodd.shelf.Shelf.new() }
     b.pictures.frame += 1
     if parts.drawing || parts.behind { b.make_room() }
+    // Whether nothing of earlier frames is in either half, besides the part that is always there.
+    let (letters, tiles, end) = (b.glyphs.all.len() <= (if b.sketches.end > 0 { 1u64 } else { 0 }), b.tiles.is_empty(), b.sketches.end)
     b.whole(list, fonts, view, scale, mut boxes, mut atlas, parts)
-    if b.full {
+    while b.full {
+        // To start over makes no room then, unless the first drawing just took its half.
+        if if b.spilled { tiles } else { letters && end == b.sketches.end } { b.full = false; b.spilled = false; return Built { need: .LargerAtlas, count: b.count } }
+        if b.spilled { tiles = true } else { letters = true }
+        end = b.sketches.end
         b.start_over(list, fonts, view, scale, mut boxes, mut atlas, parts)
-        // Each half can be full.
-        if (parts.drawing || parts.behind) && b.full { b.start_over(list, fonts, view, scale, mut boxes, mut atlas, parts) }
-        if b.full { return Built { need: .LargerAtlas, count: b.count } }
     }
     if b.count * WORDS > boxes.len() { return Built { need: .MoreBoxes, count: b.count } }
     let done = Built { count: b.count, from: std.num.min(b.from, b.to), to: b.to }
@@ -151,7 +156,7 @@ pub fn Batch.build(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, vi
 /// where they are, and the other way round: a large drawing takes longer than all glyphs of a page.
 priv fn Batch.start_over(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, view: flodd.Box2, scale: f32, mut boxes: [u32], mut atlas: [u8], parts: flodd.Parts) {
     if b.spilled { b.full = false } else {
-        if parts.drawing { b.old = std.mem.take(mut b.glyphs); b.copy = atlas.to_vec() }
+        if parts.drawing { b.old = std.mem.take(mut b.glyphs); b.copy = atlas[0..(b.letters.y + b.letters.shelf).to_u64() * b.side.to_u64()].to_vec() }
         b.forget(mut atlas, parts)
     }
     b.spilled = false
@@ -232,10 +237,10 @@ priv fn Batch.make_room(mut b: Batch) {
     b.began = b.sketches.y
 }
 
-/// A new atlas has no half for them yet.
+/// A new atlas has a half for them when the last one had.
 @inline
 priv fn Batch.lose_tiles(mut b: Batch, parts: flodd.Parts) {
-    if parts.drawing || parts.behind { b.clear_tiles(); b.sketches = Shelves { } }
+    if (parts.drawing || parts.behind) && b.sketches.end > 0 { b.clear_tiles(); b.sketches.end = b.side / 2 }
 }
 
 priv fn Batch.clear_tiles(mut b: Batch) {
@@ -337,8 +342,8 @@ fn Batch.pass(mut b: Batch, list: flodd.DisplayList, cmds: [flodd.Cmd], fonts: f
             .Look { rect, at, k, alpha } => {
                 if parts.looks { for part in list.coats[at].shown(rect, k, scale, clip) { flodd.place_look(mut b, mut boxes, mut atlas, part, list, at, rect, k, alpha, scale, view, parts); if b.full { return } } }
             }
-            .Leaf { id, m, alpha } => {
-                if parts.turn { flodd.place_leaf(mut b, mut boxes, clip, list, id, m, alpha, scale, parts) }
+            .Leaf { id, lies, alpha } => {
+                if parts.turn { flodd.place_leaf(mut b, mut boxes, clip, list, id, lies, alpha, scale, parts) }
             }
             .Space { rect, id, radius, alpha } => {
                 if parts.space { flodd.place_space(mut b, mut boxes, clip, list, id, rect, radius, alpha, scale, parts) }

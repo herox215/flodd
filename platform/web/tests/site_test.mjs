@@ -118,6 +118,68 @@ const tests = {
       assert.ok(Math.abs(await scrolled() - from - way) < 1.5, `${ways}: ${await scrolled() - from} instead of ${way}`)
     }
   },
+  async "Ctrl and the letters for undo and all work on a Cyrillic keyboard"() {
+    const { page, settle, get, tap } = await open()
+    await tap(get("textbox", "New task"))
+    await page.keyboard.type("Milk")
+    const press = (key, code) => page.evaluate(([key, code]) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, code, ctrlKey: true, bubbles: true, cancelable: true })), [key, code])
+    const text = () => page.evaluate(() => document.activeElement.value)
+    await press("я", "KeyZ")
+    await settle()
+    assert.equal(await text(), "")
+    await page.keyboard.type("Bread")
+    await press("б", "Comma") // does nothing
+    await press("ф", "KeyA")
+    await page.keyboard.type("x")
+    await settle()
+    assert.equal(await text(), "x")
+  },
+  async "a wheel that turns by whole pages moves one"() {
+    const { page, settle, scrolled } = await open("tasks/#rows")
+    await page.evaluate(() => document.getElementById("app").dispatchEvent(new WheelEvent("wheel", { deltaY: 1, deltaMode: 2, clientX: 200, clientY: 500, bubbles: true, cancelable: true })))
+    await settle()
+    assert.ok(Math.abs(await scrolled() - 800) < 1.5, `${await scrolled()}`)
+  },
+  async "what the app saves is kept after the browser dropped its connection to the storage"() {
+    const { page, settle, get, tap } = await open()
+    // The next one that opens is closed as Safari does it, without a word.
+    await page.addInitScript(() => {
+      const { open } = IDBFactory.prototype
+      IDBFactory.prototype.open = function (...all) {
+        const asks = open.apply(this, all)
+        asks.addEventListener("success", () => { window.stored = asks.result })
+        return asks
+      }
+    })
+    await page.reload()
+    await settle()
+    const add = async text => { await tap(get("textbox", "New task")); await page.keyboard.type(text); await page.keyboard.press("Enter"); await settle() }
+    await add("Milk")
+    await page.evaluate(() => window.stored.close())
+    await add("Bread")
+    await page.reload()
+    await settle()
+    assert.equal(await get("checkbox", "Done: Milk").count(), 1)
+    assert.equal(await get("checkbox", "Done: Bread").count(), 1)
+  },
+  async "a press right after a tool scrolled meets what is there now"() {
+    const { page, get, tap, settle } = await open("gallery/")
+    await tap(get("button", "Grid"))
+    await page.evaluate(() => { window.open = to => { window.opened = to } })
+    await get("link", "to the web").click()
+    await settle()
+    assert.equal(await page.evaluate(() => window.opened), "https://blood-lang.org")
+  },
+  async "an address that the browser cannot open does no harm"() {
+    const { page, get, tap, settle } = await open("gallery/")
+    await tap(get("button", "Grid"))
+    const said = []
+    page.on("console", m => said.push(m.text()))
+    await page.evaluate(() => { const { open } = window; window.open = (_, ...how) => open.call(window, "http://[", ...how) })
+    await get("link", "to the web").click()
+    await settle()
+    assert.match(said.join(), /refused/)
+  },
   async "Ctrl and the wheel are left to the browser"() {
     const { page } = await open()
     const taken = await page.evaluate(() => {

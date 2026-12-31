@@ -67,6 +67,7 @@ static uint64_t id_of(const Sense *s) { return (uint64_t)s->id[1] << 32 | s->id[
     const Sense *list;
     const char *text;
     uint32_t count;
+    reader_parts(); // or these would miss what is new in the list, and `parent` counts in an older one
     desk_senses(&list, &count, &text);
     uint32_t at = _sense.parent;
     while (at < count && list[at].role != ROLE_SCROLL && list[at].role != ROLE_LIST) at = list[at].parent;

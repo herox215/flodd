@@ -52,6 +52,14 @@ test "an example has the exports of hello, but its own parts and first message" 
     assert embed_after(hello, "namespace fox\n", "fox") is .None
 }
 
+test "an embed.blood of an older Flodd lacks exports, but may call their values as it likes" {
+    let hello = "@export(\"fl_open\")\npub fn fl_open(w: f32, fonts: [u8]) -> u64 {\n}\npub fn fl_rows(raw: u64, mut px: [u32]) {\n}\n"
+    assert lacking(hello, hello).is_empty()
+    assert lacking(hello, "// Mine.\npub fn fl_rows(app: u64, mut to: [u32]) {\n}\npub fn fl_mine() { }\npub fn fl_open(wide: f32, all: [u8]) -> u64 { 0 }\n").is_empty()
+    assert lacking(hello, "pub fn fl_open(w: f32, regular: [u8], bold: [u8]) -> u64 {\n}\n") == ["fl_open", "fl_rows"]
+    assert lacking(hello, hello.replace("mut px", "px")) == ["fl_rows"] && lacking(hello, hello.replace("-> u64 ", "")) == ["fl_open"]
+}
+
 test "the hosts have the numbers of the source, orders apart from how they end" {
     let source = "/// First.\npub const FETCH: u32 = 1\nconst SAID: u32 = 0x40000000\npub const FULL: u32 = 41\npub const DONE: u32 = 0\npub const PIECE: u32 = 100\n"
     let files = host_numbers(source)
@@ -63,3 +71,30 @@ test "the hosts have the numbers of the source, orders apart from how they end" 
 }
 
 priv fn put(source: str, script: str) -> str { try { with_numbers(script, source)? } catch { command.Refused { why, .. } => why } }
+
+test "a picture may be a WebP or a GIF as well" {
+    assert ["a.png", "a.jpg", "a.jpeg", "a.webp", "a.gif"].all { name => is_picture(name) }
+    assert !is_picture("webp") && !is_picture("a.svg")
+}
+
+test "a picture that no build finds is named with its line" {
+    provide { std.sys.MemFs } {
+        for dir in ["w/assets/icons", "w/examples/shop", "w/examples/own"] { std.sys.Fs.make_dir_all(dir)? }
+        for file in ["w/assets/Pear.JPG", "w/assets/icons/plum.png"] { std.sys.Fs.write(file, [])? }
+        let text = "ui.image(\"Pear.JPG\", a) ui.image(\"pear.jpg\", a)\nui.image(\"https://a.example/b.png\", a)\nui.image(\"n$$i.png\", a)\nui.image(\"icons/plum.png\", a); ui.image(\"logo.svg\", a)"
+        std.sys.Fs.write("w/examples/shop/app.blood", std.bytes.of_str(text))?
+        let lost = lost_pictures("w", "shop")?
+        assert lost.len() == 3 && lost[0].starts_with("examples/shop/app.blood:1: assets/ has no picture \"pear.jpg\" | fix: put it there")
+        assert lost[1].contains(":4: ") && lost[1].contains("icons/plum.png") && lost[2].contains("logo.svg") && lost[2].ends_with("PNG, JPEG, WebP or GIF")
+        std.sys.Fs.write("w/examples/own/app.blood", std.bytes.of_str("$text\nw.add_picture(\"pear.jpg\", b)"))?
+        assert lost_pictures("w", "own")?.is_empty()
+    }
+}
+
+test "a file of a website has a name that needs no signs in its address" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("site")?
+        let name = put_named("site", [1], "50% Ä #1", ".JPG")?
+        assert name.starts_with("50______1.") && name.ends_with(".JPG") && std.sys.Fs.exists("site/$name")?
+    }
+}

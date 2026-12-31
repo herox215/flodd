@@ -5,6 +5,7 @@ scroll [scrollbars]: ui.scroll(STYLE) WORDS
 side_scroll: ui.side_scroll(STYLE) WORDS
 memo: ui.memo(1, STYLE) WORDS
 room [room]: ui.room(STYLE) { mut ui, w, _h => if w > 90.0 { ui.text("Text", FONT) } }
+passing [passing]: ui.passing(STYLE) { mut ui, _x, y => if y < 0.9 { ui.text("Text", FONT) } }
 list [scrollbars]: ui.list(1000, 40.0, STYLE) CELL
 feed [scrollbars]: ui.feed(1000, flodd.Feed { }, STYLE) CELL
 theme_from: ui.stack(flodd.Style { bg: flodd.Theme.from(flodd.Color.hex(0x0b6e4f), false).page }) { mut _ui => () }
@@ -59,6 +60,7 @@ space_picture [space surfaces pictures]: ui.space(flodd.Camera { }, STYLE) { mut
 space_shadow [space shade]: ui.space(flodd.Camera { }, STYLE) { mut g => g.shadows(0.5); g.block(color: th.accent) }
 space_model [space]: ui.space(flodd.Camera { }, STYLE) { mut g => g.model(flodd.Model { id: 9, data: "" }, flodd.Solid { }) }
 space_crowd [space crowds]: ui.space(flodd.Camera { }, STYLE) { mut g => g.crowd(flodd.Crowd { }) }
+space_grains [space grains]: ui.space(flodd.Camera { }, STYLE) { mut g => g.grains("", flodd.Grains { }) }
 space_figure [space figures]: ui.space(flodd.Camera { }, STYLE) { mut g => g.figure(flodd.Figure { id: 9, data: "" }, [flodd.Clip { index: 0, seconds: 1.0 }.at(0.5)], flodd.Solid { }) }
 space_sky [space sky]: ui.space(flodd.Camera { }, STYLE) { mut g => g.sky(flodd.Sky { }); g.block(gloss: flodd.METAL) }
 space_mirror [space mirrors]: ui.space(flodd.Camera { }, STYLE) { mut g => g.mirror(flodd.Mirror { }); g.block(color: th.accent) }

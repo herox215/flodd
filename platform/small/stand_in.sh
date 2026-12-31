@@ -4,5 +4,7 @@
 # and what the caller hands in.
 set -eu
 tool=$(sh tools/flodd self)
-printf '#!/bin/sh\n# %s\nexec "%s" tool %s "%s" "$@"\n' "$(cat - "$tool" platform/small/*.* | cksum)" "$tool" "$1" "$PWD/platform/small" > "$2"
+# A folder can have any sign in its name.
+quoted() { printf %s "$1" | sed "s/'/'\\\\''/g; 1s/^/'/; \$s/\$/'/"; }
+printf '#!/bin/sh\n# %s\nexec %s tool %s %s "$@"\n' "$(cat - "$tool" platform/small/*.* | cksum)" "$(quoted "$tool")" "$1" "$(quoted "$PWD/platform/small")" > "$2"
 chmod +x "$2"

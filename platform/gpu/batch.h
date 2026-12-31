@@ -10,8 +10,8 @@ enum { FLODD_BOX = 32 };
 // What to do with textures, in order: free one, fill one with FloddBatch pixels, or use one from
 // the box `a` on, nothing for one that is done already, or draw the next `b` as layers of looks, or copy what is behind the look that follows. packages/flodd/gpu.blood describes the fields.
 enum { FLODD_DROP = 0, FLODD_LOAD = 1, FLODD_BIND = 2, FLODD_DONE = 3, FLODD_LOOK = 4, FLODD_BEHIND = 5, FLODD_INTO = 6, FLODD_CUT = 7 };
-// What a renderer says that it can: draw parts of the page into textures, whose first row is the lowest.
-enum { FLODD_LEAVES = 1 };
+// What a renderer says that it can: draw parts of the page into textures, whose first row is the lowest, and move grains.
+enum { FLODD_LEAVES = 1, FLODD_GRAINS = 2 };
 // The kind of a box with a picture stretched to it.
 enum { FLODD_STRETCHED = 3 };
 #define FLODD_NO_TEXTURE 0xffffffffu
@@ -22,7 +22,7 @@ typedef struct {
     size_t words;
     uint32_t count;
     uint8_t *atlas; // side * side bytes of glyph coverage
-    uint32_t can; // FLODD_LEAVES or 0
+    uint32_t can; // the sum of these
     uint32_t side, max_side;
     uint32_t from, to; // atlas rows to upload; from == 0 means that places may have a new meaning, while the rows after `to` are as before
     bool fresh;        // the core has not seen this atlas yet, and there are no pictures' textures

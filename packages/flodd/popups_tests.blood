@@ -119,3 +119,18 @@ test "touch passes a container that only arranges" {
         assert p.app.state.rows == [2, 4]
     }
 }
+
+test "a menu has the name of the control that opened it" {
+    provide { std.sys.Host } {
+        let p = pops()?
+        for y in [10.0f32, 590.0] {
+            p.tap(10.0, y)
+            let list = Semantics { }
+            p.app.semantics(mut list)
+            assert list.items[0].role == .Dialog && list.label(list.items[0]) == (if y < 300.0 { "top" } else { "low" })
+            assert p.app.event(.Key(.Back), popped, pop_on)
+            let _ = p.step(0.0)
+            let _ = p.step(1000.0)
+        }
+    }
+}

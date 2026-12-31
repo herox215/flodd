@@ -1,0 +1,92 @@
+/// A frame draws only what changed again. Each case here must leave the pixels that a whole new picture has.
+namespace flodd
+
+/// Icons with less room than their size, a pen along the edges of a drawing, and slanted letters above a colour that changes.
+priv fn spilling(s: Demo, mut ui: Ui<Say>) {
+    let font = TextStyle { size: 14.0 }
+    let tone = if s.on { Color.hex(0xcc0000) } else { Color.hex(0x0000cc) }
+    ui.stack(Style { bg: Color.hex(0xffffff), w: .Fill, h: .Fill, pad: Insets.all(12.0) }) { mut ui =>
+        ui.column(Style { }) { mut ui =>
+            if s.rev == 0 { ui.row(Style { w: .Px(8.0) }) { mut ui => ui.icon(icons.STAR, 24.0, tone) } }
+            if s.rev == 1 { ui.row(Style { h: .Px(6.0) }) { mut ui => ui.icon(icons.DELETE, 24.0, if s.on { CLEAR } else { tone }) } }
+            if s.rev == 2 { ui.draw(30.0, 20.0) { mut d => d.line([(0.0f32, 0.0f32), (30.0, 20.0)], 5.0, tone) } }
+            // The hook of the letter begins left of its box.
+            if s.rev == 5 { ui.text(if s.on { "l" } else { "j" }, TextStyle { size: 48.0 }) }
+            if s.rev == 3 { ui.draw(20.0, 30.0) { mut d => d.circle(10.0, if s.on { 30.0 } else { 15.0 }, 8.0, tone) } }
+        }
+        if s.rev == 4 { ui.column(Style { pad: Insets { t: 16.0 } }) { mut ui => ui.stack(Style { w: .Px(9.0), h: .Px(9.0), bg: tone }) { mut _ui => } } }
+        if s.rev == 4 { ui.column(Style { pad: Insets { t: 16.0 } }) { mut ui => ui.text("Slanted", font.italic()) } }
+    }
+}
+
+priv fn full_picture(app: App<Demo, Say>) -> Vec<u32> {
+    let c = raster.Canvas.new(app.ui.window.w, app.ui.window.h, 1.0)
+    let px: Vec<u32> = Vec.filled(c.pixels(), 0)
+    let _ = c.draw(DisplayList { cmds: app.list.cmds.clone(), text: app.list.text.clone(), damage: Rect { w: app.ui.window.w, h: app.ui.window.h } }, app.fonts, mut px)
+    px
+}
+
+test "what reaches out of its box is drawn again with it" {
+    provide { std.sys.Host } {
+        for rev in 0..6u64 {
+            let app = App.new<Demo, Say>(Demo { rev }, test_fonts()?, 90.0, 70.0)
+            let c = raster.Canvas.new(90.0, 70.0, 1.0)
+            let px: Vec<u32> = Vec.filled(c.pixels(), 0)
+            for step in 0..3u64 {
+                app.state.on = step == 1
+                app.refresh()
+                let _ = app.frame(step.to_f64() * 20.0, spilling, demo_on)
+                let _ = c.draw(app.list, app.fonts, mut px)
+                assert px == full_picture(app)
+            }
+        }
+    }
+}
+
+/// The last row has less room than its three lines need.
+priv fn crowded(s: Demo, mut ui: Ui<Say>) {
+    ui.stack(Style { bg: Color.hex(0xffffff), w: .Fill, h: .Fill }) { mut ui =>
+        ui.animated_list([1u64, 2][0..if s.on { 2 } else { 1 }], Style { w: .Px(30.0), h: .Px(40.0) }) { mut ui, _ => ui.text("one two", TextStyle { size: 12.0 }) }
+    }
+}
+
+test "what fades in is drawn again where it reaches out of its box" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 90.0, 70.0)
+        let c = raster.Canvas.new(90.0, 70.0, 1.0)
+        let px: Vec<u32> = Vec.filled(c.pixels(), 0)
+        for step in 0..8u64 {
+            app.state.on = step > 0
+            app.refresh()
+            let _ = app.frame(step.to_f64() * 50.0, crowded, demo_on)
+            let _ = c.draw(app.list, app.fonts, mut px)
+            assert px == full_picture(app)
+        }
+    }
+}
+
+test "the mark of a selected line break goes with the selection" {
+    provide { std.sys.Host } {
+        for on in [false, true] {
+            let app = App.new<Demo, Say>(Demo { on }, test_fonts()?, 90.0, 90.0)
+            let c = raster.Canvas.new(90.0, 90.0, 1.0)
+            let px: Vec<u32> = Vec.filled(c.pixels(), 0)
+            for step in 0..4u64 {
+                if step == 1 { let _ = app.event(.Down { x: 15.0, y: 15.0, t: 0.0, mouse: true }, pair_of_lines, demo_on); let _ = app.event(.Move { x: 25.0, y: 45.0, t: 5.0 }, pair_of_lines, demo_on) }
+                if step == 2 { let _ = app.event(.Move { x: 25.0, y: 70.0, t: 60.0 }, pair_of_lines, demo_on) }
+                if step == 3 { let _ = app.event(.Move { x: 15.0, y: 15.0, t: 110.0 }, pair_of_lines, demo_on) }
+                let _ = app.frame(step.to_f64() * 50.0, pair_of_lines, demo_on)
+                let _ = c.draw(app.list, app.fonts, mut px)
+                assert px == full_picture(app)
+            }
+        }
+    }
+}
+
+/// One text, or with `on` two that are selected together.
+priv fn pair_of_lines(s: Demo, mut ui: Ui<Say>) {
+    let font = TextStyle { size: 18.0 }
+    ui.column(Style { bg: Color.hex(0xffffff), w: .Fill, h: .Fill, pad: Insets.all(10.0), cross: .Start }) { mut ui =>
+        if s.on { ui.selection(Style { cross: .Start }) { mut ui => ui.text("one\ntwo", font); ui.text("six\nten", font) } } else { ui.selectable("one\ntwo", font, Style { }) }
+    }
+}

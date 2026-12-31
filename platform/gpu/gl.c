@@ -112,6 +112,9 @@ FloddGl *flodd_gl_open(void) {
 #ifdef BEHIND
     gl->batch.can = FLODD_LEAVES;
 #endif
+#ifdef GRAINS
+    if (can_move_grains()) gl->batch.can |= FLODD_GRAINS;
+#endif
     gl->view = glGetUniformLocation(gl->program, "u_view");
     glGenVertexArrays(1, &gl->layout);
     glGenBuffers(1, &gl->boxes);

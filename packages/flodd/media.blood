@@ -143,6 +143,17 @@ priv fn image_size(own: Size, c: Constraints) -> Size {
     c.clamp(Size { w, h: w * tall })
 }
 
+/// How far an icon reaches out of its box `r`: one with less room than its size, or a drawing with a line along its edge.
+priv fn icon_reach(n: Node, r: Rect) -> Insets {
+    let p = n.style.pad
+    let far = n.font.size * 0.5 + n.content
+    if far * 2.0 <= std.f32.min(r.w - p.l - p.r, r.h - p.t - p.b) { return Insets { } }
+    let (x, y) = ((r.w + p.l - p.r) * 0.5, (r.h + p.t - p.b) * 0.5)
+    // It starts and ends at whole pixels.
+    far += 2.0
+    Insets { l: std.f32.max(far - x, 0.0), t: std.f32.max(far - y, 0.0), r: std.f32.max(far - r.w + x, 0.0), b: std.f32.max(far - r.h + y, 0.0) }
+}
+
 priv fn paint_media(n: Node, sizes: Table<Size>, fade: f32, r: Rect, mut out: DisplayList) {
     let p = n.style.pad
     let area = Rect { x: r.x + p.l, y: r.y + p.t, w: r.w - p.l - p.r, h: r.h - p.t - p.b }

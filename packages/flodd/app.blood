@@ -38,6 +38,8 @@ pub enum Event {
 
 /// Finger travel in logical pixels that turns a tap into a scroll.
 const SLOP: f32 = 8.0
+/// How many rounds a page may ask for another one before it has to wait for the next event.
+const MOST_TRIES: u32 = 40
 /// Momentum lost per second, as an exponent.
 const FRICTION: f32 = 3.8
 /// What it loses besides, in units per second and second. Without this the end would creep: a pixel now and then, for a third of a second.
@@ -56,6 +58,8 @@ struct Touch {
     /// The same for a node that scrolls sideways. When the finger goes that way it takes the place of `scroller`.
     side: u64 = 0
     slider: u64
+    /// The slider lies on a page that scrolls, and the finger has not gone one way or the other.
+    unsure: bool = false
     moving: bool = false
     mouse: bool = false
     /// It started at the edge of a screen that can be swiped away.
@@ -159,6 +163,8 @@ pub fn App.frame<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, now: f6
     if parts.texts { app.hold(now); app.follow(now, parts) }
     app.hold_press(now, parts)
     let work = app.ui.stale || app.ui.repaint || flinging
+    // Without work nothing has moved.
+    if parts.passing && work && !app.ui.stale && app.ui.tree.has_passed(app.ui.window) { app.ui.stale = true }
     app.settle(view, on, parts)
     app.ui.in_frame = false
     if !app.ui.naps.is_empty() { if parts.drawing || parts.space || parts.lottie || parts.effects { app.ui.wake() } else { app.ui.animating = true } }
@@ -251,14 +257,19 @@ fn App.settle<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, view: (S, 
         view(app.state, mut app.ui)
         app.choose_font()
         app.ui.turn_to(false)
+        if parts.web || parts.views { app.ui.tree.find_outside() }
         // The field or slider that input was meant for is gone.
         app.ui.typed = .None
         app.ui.drag = .None
         app.ui.nudge = .None
         app.drop_input(parts)
+        app.ui.tree.deep = false
         layout(mut app.ui.tree, app.fonts, parts, app.ui.window.w, app.ui.window.h)
-        // Rooms in rooms in rooms may take more rounds than one frame has, and then go on in the next.
-        if app.ui.tree.short_list { app.ui.stale = true; if parts.room { app.ui.animating = true } }
+        // Rooms in rooms in rooms may take more rounds than one frame has, and then go on in the next. Content that is wide only where
+        // little room is, and then makes more of it, would go on for ever.
+        if parts.room { app.ui.tree.tries = if app.ui.tree.short_list { std.num.min(app.ui.tree.tries + 1, MOST_TRIES) } else { 0 } }
+        if app.ui.tree.short_list { app.ui.stale = true; if parts.room && app.ui.tree.tries < MOST_TRIES { app.ui.animating = true } }
+        if parts.passing && app.ui.tree.has_passed(app.ui.window) { app.ui.stale = true }
     }
 }
 
@@ -297,11 +308,11 @@ priv fn App.route<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, move e
             app.ui.window = Size { w, h }
             // A new surface starts empty, even at the old size.
             app.ui.tree.damage = Rect { w, h }
-            app.ui.stale = true
+            app.ui.anew()
             app.writing.reveal = true
         }
         // The keyboard may cover the caret.
-        .Insets(i) => { app.ui.insets = i; app.ui.stale = true; app.writing.reveal = true }
+        .Insets(i) => { app.ui.insets = i; app.ui.anew(); app.writing.reveal = true }
     }
     true
 }
@@ -332,7 +343,11 @@ priv fn App.down<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, t: f64, mouse: bo
         let id = app.ui.tree.nodes[i].id
         let kind = app.ui.tree.nodes[i].kind
         if app.touching.pressed == 0 && touch.slider == 0 && app.ui.taps[i] is .Some(_) { app.touching.pressed = id }
-        if touch.slider == 0 && app.ui.tree.nodes[i].drags { touch.slider = id }
+        if touch.slider == 0 && app.ui.tree.nodes[i].drags {
+            touch.slider = id
+            // Up and down a finger means the page, unless what lies below it hears both ways or follows from the start.
+            touch.unsure = !mouse && !app.ui.tree.nodes[i].holds && !app.ui.tree.nodes[i].snaps
+        }
         if touch.scroller == 0 && scrolls(app.ui.tree.nodes[i]) { touch.scroller = id }
         if touch.side == 0 && kind is .Side { touch.side = id }
         if parts.texts && text == 0 && app.ui.tree.nodes[i].selects {
@@ -344,8 +359,9 @@ priv fn App.down<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, t: f64, mouse: bo
     }
     if parts.texts { if text == 0 { app.blur() } else { app.writing.press_text(mut app.ui, app.fonts, text, x, y, t, mouse, parts) } }
     if app.touching.pressed != 0 { app.ui.touch_up_pixels(app.touching.pressed) }
+    if touch.scroller == 0 { touch.unsure = false }
     app.touching.touch = .Some(touch)
-    if touch.slider != 0 { app.touching.slide(mut app.ui, touch.slider, x, y, parts) }
+    if touch.slider != 0 && !touch.unsure { app.touching.slide(mut app.ui, touch.slider, x, y, parts) }
 }
 
 priv fn App.drag_to<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, t: f64, parts: Parts) {
@@ -354,11 +370,20 @@ priv fn App.drag_to<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, t: f64, parts:
     let .Some(old) = app.touching.touch else { return }
     let touch = old
     if parts.swipe && app.finger_swipe(touch, x, y, t) { return }
-    if touch.slider != 0 { app.touching.slide(mut app.ui, touch.slider, x, y, parts); return }
     let skipped: f32 = 0.0
+    let across = (x - touch.x).abs()
+    let far = (y - touch.y).abs()
+    if touch.slider != 0 {
+        if touch.unsure && far <= SLOP && across <= SLOP { return }
+        if !touch.unsure || across > far {
+            touch.unsure = false
+            app.touching.touch = .Some(touch)
+            app.touching.slide(mut app.ui, touch.slider, x, y, parts)
+            return
+        }
+        touch.slider = 0
+    }
     if !touch.moving {
-        let across = (x - touch.x).abs()
-        let far = (y - touch.y).abs()
         if far <= SLOP && across <= SLOP { return }
         if parts.carry && touch.mouse && app.touching.pick_up(mut app.ui, parts) { return }
         app.touching.release_press(mut app.ui)
@@ -409,6 +434,7 @@ priv fn App.up<S, Msg: std.Clone>(mut app: App<S, Msg>, x: f32, y: f32, t: f64, 
     let speed = if app.touching.fling is .Some(f) { f.speed } else { 0.0 }
     app.leave_scroller(touch, speed, true)
     if parts.bounce && app.ui.tree.stretched != 0 { app.touching.spring_back(mut app.ui, speed) }
+    if touch.slider != 0 && touch.unsure { app.touching.slide(mut app.ui, touch.slider, x, y, parts) }
     if touch.moving || app.touching.pressed == 0 { return }
     let n = app.ui.tree.find(app.touching.pressed)
     app.touching.release_press(mut app.ui)
@@ -489,10 +515,10 @@ fn Touching.scroll_by<Msg>(mut touching: Touching, mut ui: Ui<Msg>, n: u32, by: 
     }
     if ui.tree.nodes[i].scroll == old { return false }
     // Up to `arg` something outside the node depends on its offset: a pulled list or a large title.
-    if std.f32.min(ui.tree.nodes[i].scroll, old) < ui.tree.nodes[i].arg { ui.stale = true }
+    if std.f32.min(ui.tree.nodes[i].scroll, old) < ui.tree.nodes[i].arg { ui.stale = true; ui.tree.wake(n) }
     if ui.tree.nodes[i].kind is .List {
         let (now_from, now_to) = visible_rows(ui.tree.nodes[i], h)
-        if now_from != from || now_to != to { ui.stale = true }
+        if now_from != from || now_to != to { ui.stale = true; ui.tree.wake(n) }
     }
     // Text is drawn by the area itself, not by children that move.
     if ui.tree.nodes[i].kind is .Area { ui.tree.nodes[i].repaint = true }

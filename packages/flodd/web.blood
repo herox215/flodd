@@ -88,17 +88,24 @@ fn Tree.reached(t: Tree, n: u32, window: Size, inside: u64) -> bool {
     found
 }
 
+/// Finds after a build which nodes show something from outside. In a long page only few do, and every frame looks for them.
+fn Tree.find_outside(mut t: Tree) {
+    t.outside.clear()
+    for i in 0..t.nodes.len() { if t.nodes[i].kind is .Image | .Stack && !t.nodes[i].text.is_empty() { t.outside.push(i.to_u32()) } }
+}
+
 /// Orders the pictures on the screen that are not here, as many as may load at the same time.
 fn App.load_pictures<S, Msg>(mut app: App<S, Msg>, parts: Parts) {
     let shown: Vec<u64> = []
     let next: Vec<u32> = []
-    for i in 0..app.ui.tree.nodes.len() {
-        if !(app.ui.tree.nodes[i].kind is .Image) || app.ui.tree.nodes[i].text.is_empty() { continue }
+    for n in app.ui.tree.outside {
+        let i = n.to_u64()
+        if !(app.ui.tree.nodes[i].kind is .Image) { continue }
         let key = app.ui.tree.nodes[i].media.key
         // A place that shows a picture of the app now still has the address from before.
         if key_of(app.ui.tree.nodes[i].text) != key { continue }
         shown.push(key)
-        if app.ui.tree.sizes.get(key) is .None && app.ui.tree.reached(i.to_u32(), app.ui.window, 0) { next.push(i.to_u32()) }
+        if app.ui.tree.sizes.get(key) is .None && app.ui.tree.reached(n, app.ui.window, 0) { next.push(n) }
     }
     app.ui.tree.web.all.retain { f => f.state is .Under(_) | .Sought(_) | .Here || shown.contains(f.key) }
     let running: u64 = 0
@@ -146,7 +153,7 @@ fn App.took_picture<S, Msg>(mut app: App<S, Msg>, id: u32, move got: Result<Repl
 }
 
 priv fn App.keep_picture<S, Msg>(mut app: App<S, Msg>, at: u64, move got: Result<Reply, Trouble>) {
-    app.ui.stale = true
+    app.ui.anew()
     let again = match move got {
         .Ok(r) => {
             let status = r.status

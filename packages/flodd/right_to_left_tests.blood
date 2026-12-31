@@ -129,7 +129,8 @@ test "a part can keep its order, a memo turns and a link stays on its words" {
         assert point(app, "left").0 == 33.0 && point(app, "next").0 > 33.0 && point(app, "kept").0 > 300.0
         let n = node_with(app.ui.tree, "Read this page or not.")
         let spot = app.ui.tree.nodes[n.to_u64()].spots[0]
-        let x = app.ui.tree.origin(n).0 + line_start(app.ui.tree.nodes[n.to_u64()], 0) + spot.x
+        let words = app.ui.tree.nodes[n.to_u64()]
+        let x = app.ui.tree.origin(n).0 + line_start(words, 0) + bands(words, app.fonts, 0, 22, 5, 14)[0].0
         let list = Semantics { }
         app.semantics(mut list)
         let found = false

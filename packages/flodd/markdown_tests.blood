@@ -15,6 +15,10 @@ test "blocks of Markdown" {
         "Heading 1 0|One\nParagraph 0 0|text of two lines\nHeading 2 0|Two ##x\nBullet 0 0|a goes on\nBullet 1 0|b\nTask 0 1|c\nTask 0 0|d\nNumber 0 12|e\nQuote 1 0|q r\nRule 0 0\nParagraph 0 0|end\nnext\n"
     assert kinds("```rust\nlet a = 1\n\n  # no heading\n```\nx") == "Code 0 0|let a = 1\n\n  # no heading\nParagraph 0 0|x\n"
     assert kinds("| A | B |\n|---|:-:|\n| 1 | 2 |") == "Head 0 12|A|B\nRow 0 12|1|2\n"
+    // A list in a list is moved in by a tab or by two blanks or more.
+    assert kinds("1. a\n    - b\n        - c\n    - d\n- e") == "Number 0 1|a\nBullet 1 0|b\nBullet 2 0|c\nBullet 1 0|d\nBullet 0 0|e\n"
+    assert kinds("- a\n\t- b\n\t\t- c\n - d\nx\n\n  - e\n   - f") == "Bullet 0 0|a\nBullet 1 0|b\nBullet 2 0|c\nBullet 0 0|d x\nBullet 1 0|e\nBullet 1 0|f\n"
+    assert kinds("- a\n\ntext\n\n  - b") == "Bullet 0 0|a\nParagraph 0 0|text\nBullet 0 0|b\n" && kinds("- a\n# H\n  - b") == "Bullet 0 0|a\nHeading 1 0|H\nBullet 0 0|b\n"
     // Half a text, as it arrives.
     assert kinds("```\nlet") == "Code 0 0|let\n" && kinds("1.") == "Paragraph 0 0|1.\n" && kinds("#") == "Paragraph 0 0|#\n" && kinds("|") == "Paragraph 0 0||\n" && kinds("") == ""
 }

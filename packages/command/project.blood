@@ -41,11 +41,16 @@ fn find_project(dir: str) -> (Project, str) needs { std.sys.Fs } fails { Refused
     loop {
         let file = std.path.join(at, FILE)
         if std.sys.Fs.exists(file)? {
+            check_place(at)?
             let bad = Refused { why: "$file is not complete or not valid JSON" }
             let text = try { std.sys.Fs.read_text(file)? } catch { std.Malformed { .. } => fail bad, _ => ? }
             let p = try { std.json.decode<Project>(text)? } catch { std.json.Bad { .. } => fail bad }
             // It becomes part of paths and of code.
-            if p.name != package_name(p.title) && p.name != package_name(p.name) { fail Refused { why: "$file: the name \"${p.name}\" may only have small letters, digits and _" } }
+            if p.name != plain_name(p.name) { fail Refused { why: "$file: the name \"${p.name}\" may only have small letters, digits and _" } }
+            if is_taken(p.name) || is_keyword(p.name) {
+                let owner = if is_taken(p.name) { "belongs to Flodd" } else { "is a word of Blood" }
+                fail Refused { why: "$file: the name \"${p.name}\" $owner. Write \"${p.name}_app\" there, and as the `namespace` in the files of the app." }
+            }
             if !valid_id(p.id) { fail Refused { why: "$file: ${wrong_id(p.id)}" } }
             return (p, at)
         }
@@ -55,18 +60,51 @@ fn find_project(dir: str) -> (Project, str) needs { std.sys.Fs } fails { Refused
     }
 }
 
-/// Names that packages of the workspace or of Blood have, or that Blood reads as something else.
+/// The linkers read these signs in a path as something else.
+fn check_place(dir: str) fails { Refused } {
+    for sign in ["%", "\\", "\""] { if dir.contains(sign) { fail Refused { why: "no app can be built in a folder with $sign in its path. Rename it: $dir" } } }
+}
+
+/// Names that packages of the workspace or of Blood have.
 priv fn is_taken(name: str) -> bool {
-    match name { "app" | "command" | "console" | "decoder" | "flodd" | "image" | "scanner" | "sensors" | "std" | "tasks" | "terminal" | "test" | "ui" => true, _ => false }
+    match name { "app" | "command" | "console" | "decoder" | "flodd" | "image" | "scanner" | "sensors" | "std" | "tasks" | "terminal" | "ui" => true, _ => false }
+}
+
+/// What Blood reads as something else than a name.
+priv fn is_keyword(name: str) -> bool {
+    match name {
+        "break" | "const" | "continue" | "else" | "enum" | "false" | "fn" | "for" | "if" | "let" | "loop" | "match" | "move" | "mut" | "namespace" | "priv" | "region" | "return"
+            | "self" | "struct" | "test" | "true" | "while" => true
+        _ => false
+    }
+}
+
+/// What the build scripts call folders of their own in `out`, and the names in platform/terminal/embed_terminal.blood. An app that is called so
+/// gets in their way.
+priv fn is_awkward(name: str) -> bool {
+    match name { "agent" | "android" | "dev" | "first" | "ios" | "linux" | "macos" | "small" | "host" | "raw" | "taken" => true, _ => false }
 }
 
 /// The name of the Blood package for an app: "Größe & Maß" becomes `groesse_mass`.
 fn package_name(title: str) -> str {
+    let out = plain_name(title)
+    if is_taken(out) || is_keyword(out) || is_awkward(out) { "${out}_app" } else { out }
+}
+
+/// A title in small letters, digits and `_`.
+fn plain_name(title: str) -> str {
     let out = ""
     let gap = false
     for c in title.chars() {
+        // A Mac writes the marks of letters behind them.
+        if c >= 0x300 && c <= 0x36f { continue }
         let part = match c {
-            'ä' | 'Ä' => "ae", 'ö' | 'Ö' => "oe", 'ü' | 'Ü' => "ue", 'ß' => "ss"
+            'ä' | 'Ä' | 'æ' | 'Æ' => "ae", 'ö' | 'Ö' | 'œ' | 'Œ' => "oe", 'ü' | 'Ü' => "ue", 'ß' => "ss"
+            'à' | 'á' | 'â' | 'ã' | 'å' | 'ą' | 'À' | 'Á' | 'Â' | 'Ã' | 'Å' | 'Ą' => "a", 'ç' | 'ć' | 'č' | 'Ç' | 'Ć' | 'Č' => "c", 'ď' | 'Ď' => "d"
+            'è' | 'é' | 'ê' | 'ë' | 'ę' | 'ě' | 'È' | 'É' | 'Ê' | 'Ë' | 'Ę' | 'Ě' => "e", 'ğ' | 'Ğ' => "g", 'ì' | 'í' | 'î' | 'ï' | 'ı' | 'Ì' | 'Í' | 'Î' | 'Ï' | 'İ' => "i"
+            'ł' | 'Ł' => "l", 'ñ' | 'ń' | 'ň' | 'Ñ' | 'Ń' | 'Ň' => "n", 'ò' | 'ó' | 'ô' | 'õ' | 'ø' | 'ő' | 'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ø' | 'Ő' => "o", 'ř' | 'Ř' => "r"
+            'ś' | 'š' | 'ş' | 'Ś' | 'Š' | 'Ş' => "s", 'ť' | 'Ť' => "t", 'ù' | 'ú' | 'û' | 'ů' | 'ű' | 'Ù' | 'Ú' | 'Û' | 'Ů' | 'Ű' => "u", 'ý' | 'ÿ' | 'Ý' => "y"
+            'ź' | 'ż' | 'ž' | 'Ź' | 'Ż' | 'Ž' => "z"
             _ if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') => std.text.from_scalar(c)
             _ if c >= 'A' && c <= 'Z' => std.text.from_scalar(c + 32)
             _ => ""
@@ -77,8 +115,7 @@ fn package_name(title: str) -> str {
         out.push(part)
     }
     if out.is_empty() || (out.byte(0) >= '0' && out.byte(0) <= '9') { out = "app_$out" }
-    if out.ends_with("_") { out = out[0..out.len() - 1].clone() }
-    if is_taken(out) { "${out}_app" } else { out }
+    if out.ends_with("_") { out[0..out.len() - 1].clone() } else { out }
 }
 
 /// Two or more parts with dots between them, each a letter and then letters, digits or `_`, as Android wants it.

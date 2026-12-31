@@ -108,21 +108,26 @@ priv fn Leaf.draw(mut s: Leaf, mut c: flodd.raster.Canvas, mut list: DisplayList
 fn drawn_picture(w: u32, h: u32, stamp: u64) -> Picture { Picture { bytes: [], w, h, stamp } }
 
 /// How a renderer reads a leaf, in the numbers that a GPU gets: the middle on the screen in half
-/// pixels, and for a step right and a step down on the screen the steps on the leaf, in 4096ths.
+/// pixels, and for a step right and a step down on the screen the steps on the leaf, in 4096ths. Of one that
+/// goes into the distance these are divided by `1 + g * right + h * down`, with `g` in 2 to the power of -30.
 @derive(Copy)
-struct Gauge { x: i32, y: i32, ux: i32, uy: i32, vx: i32, vy: i32 }
+struct Gauge { x: i32, y: i32, ux: i32, uy: i32, vx: i32, vy: i32, g: i32, h: f32 }
 
-priv fn Leaf.reading(s: Leaf, m: Affine, scale: f32) -> Gauge {
-    let (x, y) = m.at(s.size.w * 0.5, s.size.h * 0.5)
-    let b = m.back()
+priv fn Leaf.reading(s: Leaf, lies: Plane, scale: f32) -> Gauge {
+    let (mx, my) = (s.size.w * 0.5, s.size.h * 0.5)
+    let (x, y) = lies.at(mx, my)
+    // Counted from the middle on both sides.
+    let back = lies.back()
+    let p = back.over(1.0 + back.g * x + back.h * y)
+    let b = Affine { a: p.m.a - mx * p.g, b: p.m.b - my * p.g, c: p.m.c - mx * p.h, d: p.m.d - my * p.h }
     let k = s.w.to_f32() / std.f32.max(s.size.w, 0.01) / scale
     let l = s.h.to_f32() / std.f32.max(s.size.h, 0.01) / scale
-    Gauge { x: half(x * scale), y: half(y * scale), ux: share(b.a * k), uy: share(b.c * k), vx: share(b.b * l), vy: share(b.d * l) }
+    Gauge { x: half(x * scale), y: half(y * scale), ux: share(b.a * k), uy: share(b.c * k), vx: share(b.b * l), vy: share(b.d * l), g: std.num.clamp(std.f32.round(p.g / scale * DISTANCE).to_i32(), -8388608, 8388607), h: p.h / scale }
 }
 
 /// The pixels it touches on the screen.
-priv fn Leaf.reach(s: Leaf, m: Affine, scale: f32, clip: Box2) -> Box2 {
-    grow(m.around(Rect { w: s.size.w, h: s.size.h }), 1.0).outer(scale).cut(clip)
+priv fn Leaf.reach(s: Leaf, lies: Plane, scale: f32, clip: Box2) -> Box2 {
+    grow(lies.around(Rect { w: s.size.w, h: s.size.h }), 1.0).outer(scale).cut(clip)
 }
 
 /// Its place in the list, once it has pixels.
@@ -131,25 +136,31 @@ fn DisplayList.leaf(l: DisplayList, id: u64) -> Option<u64> {
     .None
 }
 
+/// Steps of [[Gauge.g]] in 1.
+priv const DISTANCE: f32 = 1073741824.0
+
 priv fn half(v: f32) -> i32 { std.num.clamp(std.f32.round(v * 2.0).to_i32(), -32000, 32000) }
 priv fn share(v: f32) -> i32 { std.num.clamp(std.f32.round(v * 4096.0).to_i32(), -32767, 32767) }
 
 /// The CPU's way, the same formula as in the shaders.
-fn lay_leaf(c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, id: u64, m: Affine, alpha: u8) {
-    if list.leaf(id) is .Some(at) { list.leaves[at].lay(c, mut px, clip, m, alpha) }
+fn lay_leaf(c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, id: u64, lies: Plane, alpha: u8) {
+    if list.leaf(id) is .Some(at) { list.leaves[at].lay(c, mut px, clip, lies, alpha) }
 }
 
-priv fn Leaf.lay(s: Leaf, c: flodd.raster.Canvas, mut px: [u32], clip: Box2, m: Affine, alpha: u8) {
-    let v = s.reach(m, c.scale, clip)
-    let r = s.reading(m, c.scale)
+priv fn Leaf.lay(s: Leaf, c: flodd.raster.Canvas, mut px: [u32], clip: Box2, lies: Plane, alpha: u8) {
+    let v = s.reach(lies, c.scale, clip)
+    let r = s.reading(lies, c.scale)
     let w = s.w.to_f32()
     let h = s.h.to_f32()
+    let g = r.g.to_f32() / DISTANCE
     for y in v.y0..v.y1 {
         let dy = y.to_f32() + 0.5 - r.y.to_f32() * 0.5
         for x in v.x0..v.x1 {
             let dx = x.to_f32() + 0.5 - r.x.to_f32() * 0.5
-            let sx = (dx * r.ux.to_f32() + dy * r.uy.to_f32()) / 4096.0
-            let sy = (dx * r.vx.to_f32() + dy * r.vy.to_f32()) / 4096.0
+            let far = 1.0 + dx * g + dy * r.h
+            if far <= 0.0 { continue }
+            let sx = (dx * r.ux.to_f32() + dy * r.uy.to_f32()) / 4096.0 / far
+            let sy = (dx * r.vx.to_f32() + dy * r.vy.to_f32()) / 4096.0 / far
             let cover = clampf(w * 0.5 - sx.abs() + 0.5, 0.0, 1.0) * clampf(h * 0.5 - sy.abs() + 0.5, 0.0, 1.0)
             if cover <= 0.0 { continue }
             let color = weaken(read_between(s.px, s.w, s.h, sx + w * 0.5 - 0.5, sy + h * 0.5 - 0.5), (cover * alpha.to_f32() + 0.5).to_u32())
@@ -172,14 +183,14 @@ fn read_between(px: [u32], w: u32, h: u32, x: f32, y: f32) -> u32 {
 }
 
 /// The GPU's way: one instance that reads the leaf from a texture.
-fn place_leaf(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: DisplayList, id: u64, m: Affine, alpha: u8, scale: f32, parts: Parts) {
-    if list.leaf(id) is .Some(at) { list.leaves[at].place(mut b, mut boxes, clip, m, alpha, scale, parts) }
+fn place_leaf(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: DisplayList, id: u64, lies: Plane, alpha: u8, scale: f32, parts: Parts) {
+    if list.leaf(id) is .Some(at) { list.leaves[at].place(mut b, mut boxes, clip, lies, alpha, scale, parts) }
 }
 
-priv fn Leaf.place(s: Leaf, mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, m: Affine, alpha: u8, scale: f32, parts: Parts) {
-    let v = s.reach(m, scale, clip)
+priv fn Leaf.place(s: Leaf, mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, lies: Plane, alpha: u8, scale: f32, parts: Parts) {
+    let v = s.reach(lies, scale, clip)
     if v.is_empty() { return }
-    let r = s.reading(m, scale)
+    let r = s.reading(lies, scale)
     let own = parts.behind && s.px.is_empty()
     let place = if own { b.pictures.stage(s) } else { b.pictures.hold(s) }
     if own { r.vx = -r.vx; r.vy = -r.vy }
@@ -187,5 +198,7 @@ priv fn Leaf.place(s: Leaf, mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2
     let u = (r.vx + 32768).to_u32()
     let w = (r.vy + 32768).to_u32()
     let edge = Color { r: (u >> 8).to_u8(), g: (u & 255).to_u8(), b: (w >> 8).to_u8(), a: (w & 255).to_u8() }
-    b.push(mut boxes, v, flodd.gpu.pair(r.x, r.y), flodd.gpu.pair(r.ux, r.uy), CLEAR.alpha(alpha), edge, 0.0, flodd.gpu.LEAF)
+    let g = (r.g + 8388608).to_u32()
+    let far = Color { r: (g >> 16).to_u8(), g: (g >> 8 & 255).to_u8(), b: (g & 255).to_u8(), a: alpha }
+    b.push(mut boxes, v, flodd.gpu.pair(r.x, r.y), flodd.gpu.pair(r.ux, r.uy), far, edge, r.h, flodd.gpu.LEAF)
 }

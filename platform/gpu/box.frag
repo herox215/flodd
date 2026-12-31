@@ -60,8 +60,9 @@ void main() {
     if (v_shape.z == 7.0) {
         // A turned part of the page with soft edges; the same formula as in leaf.blood.
         vec2 size = vec2(textureSize(u_picture, 0));
-        vec2 near = clamp(size * 0.5 - abs(v_at) + 0.5, 0.0, 1.0);
-        o_color = textureLod(u_picture, v_at / size + 0.5, 0.0) * (v_fill.a * near.x * near.y);
+        highp vec2 at = v_at / max(v_fade.x, 1e-6);
+        vec2 near = clamp(size * 0.5 - abs(at) + 0.5, 0.0, 1.0);
+        o_color = textureLod(u_picture, at / size + 0.5, 0.0) * (v_fill.a * near.x * near.y);
         return;
     }
     if (v_shape.z >= 4.0) {

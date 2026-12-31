@@ -29,7 +29,8 @@ export function storage(name) {
     return result
   }
   return (mode, use) => {
-    const result = last.then(() => step(mode, use))
+    // A browser can drop the connection, as Safari does while a phone rests. A new one works.
+    const result = last.then(() => step(mode, use).catch(() => { db?.close(); db = undefined; return step(mode, use) }))
     last = result.catch(() => {})
     return result
   }

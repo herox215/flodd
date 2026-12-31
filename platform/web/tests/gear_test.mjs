@@ -85,6 +85,9 @@ const tests = {
       await page.keyboard.press(keys)
       await says(`Pressed ${said}`)
     }
+    await page.keyboard.press("j")
+    await page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "л", code: "KeyK", ctrlKey: true, bubbles: true, cancelable: true })))
+    await says("Pressed Mod+K")
   },
   async "the phone trembles and the screen stays on until the app lets go"() {
     const { page, tap } = await open("", () => {

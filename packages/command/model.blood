@@ -107,18 +107,22 @@ struct Packed { kind: str, data: str, corners: u64, faces: u64, wide: f32, high:
 fn model(o: Options) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sys.IoError } {
     if o.words.len() != 1 { fail Refused { why: "write `flodd model FILE.glb`", usage: true } }
     let file = o.words[0].clone()
-    let stem = package_name((try std.path.file_name(file)).unwrap_or(file.clone()).replace(".glb", ""))
-    let (p, _dir) = find_project(".")?
+    let stem = plain_name((try std.path.file_name(file)).unwrap_or(file.clone()).replace(".glb", ""))
+    let (p, dir) = code_home(stem, file, "model")?
     let shape = read_glb(std.sys.Fs.read(file)?)?
     let packed = shape.pack(stem)?
     let to = "$stem.blood"
-    if std.sys.Fs.exists(to)? && !read_text(to)?.contains("Made by `flodd model") { fail Refused { why: "$to is there already and is something else. Give $file another name." } }
-    put(to, std.bytes.of_str(packed.code(p.name, stem)))?
+    // A picture that is there before the shape is one of somebody else.
+    let again = std.sys.Fs.exists(std.path.join(dir, to))?
+    for one in packed.pictures {
+        if !again && std.sys.Fs.exists(std.path.join(dir, "assets/$one"))? { fail Refused { why: "assets/$one is there already and is something else. Give $file another name." } }
+    }
+    put(std.path.join(dir, to), std.bytes.of_str(packed.code(p.name, stem)))?
     let bytes: u64 = 0
     for i in 0..packed.pictures.len() {
-        let _ = try std.sys.Fs.create_dir("assets")
+        let _ = try std.sys.Fs.create_dir(std.path.join(dir, "assets"))
         let covers = shape.pictures()
-        put("assets/${packed.pictures[i]}", shape.covers[covers[i]].file)?
+        put(std.path.join(dir, "assets/${packed.pictures[i]}"), shape.covers[covers[i]].file)?
         bytes += shape.covers[covers[i]].file.len()
     }
     let name = stem.upper()
@@ -399,8 +403,10 @@ fn Gltf.numbers(g: Gltf, bin: Vec<u8>, at: u64, each: u64, shares: bool = false)
     let part = g.buffer_views[v]
     let size: u64 = match a.component_type { 5120 | 5121 => 1, 5122 | 5123 => 2, 5125 | 5126 => 4, _ => fail broken("a kind of number") }
     let step = if part.byte_stride == 0 { size * each } else { part.byte_stride }
+    // Numbers that lie far outside would not fit into the sum below.
+    for n in [part.byte_offset, a.byte_offset, step, a.count] { if n > bin.len() && n > 65535 { fail broken("its numbers") } }
     let start = part.byte_offset + a.byte_offset
-    if a.count > bin.len() || a.count > 0 && start + (a.count - 1) * step + size * each > bin.len() { fail broken("its numbers") }
+    if a.count > 0 && start + (a.count - 1) * step + size * each > bin.len() { fail broken("its numbers") }
     let one: f32 = if !shares { 1.0 } else if size == 1 { 255.0 } else { 65535.0 }
     let out: Vec<f32> = Vec.with_capacity(a.count * each)
     for i in 0..a.count {

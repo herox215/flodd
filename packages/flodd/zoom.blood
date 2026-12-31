@@ -63,7 +63,7 @@ fn App.zoom_by<S, Msg>(mut app: App<S, Msg>, id: u64, from: (f32, f32), to: (f32
     let (to_x, to_y) = app.ui.tree.local(n, to.0, to.1, Parts { })
     let old = app.ui.tree.warps[k].map(size)
     let (at_x, at_y) = old.back().at(x - left, y - top)
-    let s = clampf(old.a * by, 1.0, app.ui.tree.warps[k].most)
+    let s = clampf(old.m.a * by, 1.0, app.ui.tree.warps[k].most)
     app.ui.tree.warps[k].m = Affine {
         a: s, d: s
         x: middle((to_x - left - at_x * s) / size.w, s)

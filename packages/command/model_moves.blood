@@ -86,6 +86,7 @@ priv fn Gltf.track(g: Gltf, bin: Vec<u8>, s: Sampler, node: u64, kind: u64) -> T
         if i > 0 && curved {
             let (a, long) = (four(all, (i - 1) * wide + 1, each), times[i] - times[i - 1])
             let (from, to) = (four(all, (i - 1) * wide + 2, each), four(all, i * wide + 0, each))
+            if long > 3600.0 { fail broken("a movement") }
             let steps = std.f32.ceil(long * CURVE_KEYS).to_u64()
             for n in 1..steps {
                 let t = n.to_f32() / steps.to_f32()

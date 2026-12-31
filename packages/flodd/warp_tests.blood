@@ -208,3 +208,70 @@ test "in a closer view the caret and the handles stand where the text is seen" {
         assert !app.writing.tools.start.is_empty() && near(app.writing.tools.start.y, seen.y + seen.h)
     }
 }
+
+/// One of two boxes in a turned or a scaled part goes away with `on`.
+priv fn leaving(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { bg: Color.hex(0xffffff), w: .Fill, h: .Fill, pad: Insets.all(30.0) }) { mut ui =>
+        ui.turn(Pose { degrees: s.level, scale: 1.5 }, Style { w: .Px(40.0), h: .Px(20.0) }) { mut ui =>
+            ui.box(Style { w: .Px(10.0), h: .Px(20.0), bg: Color.hex(0xff0000) })
+            if !s.on { ui.box(Style { w: .Px(30.0), h: .Px(20.0), bg: Color.hex(0x0000ff) }) }
+        }
+    }
+}
+
+test "what goes away in a turned part leaves nothing behind" {
+    provide { std.sys.Host } {
+        for level in [0.0f32, 90.0] {
+            let app = App.new<Demo, Say>(Demo { level }, test_fonts()?, 80.0, 80.0)
+            let c = raster.Canvas.new(80.0, 80.0, 1.0)
+            let px: Vec<u32> = Vec.filled(6400, 0)
+            for on in [false, true] {
+                app.state.on = on
+                app.refresh()
+                let _ = app.frame(if on { 16.0 } else { 0.0 }, leaving, demo_on)
+                render_leaves(mut c, mut app.list, app.fonts, Parts { })
+                let _ = c.draw(app.list, app.fonts, mut px)
+                assert px.contains(BLUE_PX) != on
+            }
+        }
+    }
+}
+
+priv fn leaning(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { bg: Color.hex(0xffffff), w: .Fill, h: .Fill, pad: Insets.all(20.0) }) { mut ui =>
+        ui.turn(Pose { turn_x: s.level, turn_y: s.rev.to_f32(), eye: 128.0 }, Style { w: .Px(40.0), h: .Px(40.0) }) { mut ui =>
+            ui.row(Style { w: .Fill, h: .Fill }) { mut ui =>
+                ui.tappable(Style { w: .Px(20.0), h: .Fill, bg: Color.hex(0xff0000) }, .Hit(1)) { mut _ui => () }
+                ui.tappable(Style { w: .Px(20.0), h: .Fill, bg: Color.hex(0x0000ff) }, .Hit(2)) { mut _ui => () }
+            }
+        }
+    }
+}
+
+test "what leans back is smaller at the far edge, and a touch meets it there" {
+    provide { std.sys.Host } {
+        // 40 by 40 around the point 40, 40.
+        let e = Easel { app: App.new<Demo, Say>(Demo { level: 60.0, rev: 0 }, test_fonts()?, 80.0, 80.0), canvas: flodd.raster.Canvas.new(80.0, 80.0, 1.0), px: Vec.filled(6400, 0) }
+        assert e.app.frame(0.0, leaning, demo_on).changed
+        render_leaves(mut e.canvas, mut e.app.list, e.app.fonts, Parts { })
+        let _ = e.canvas.draw(e.app.list, e.app.fonts, mut e.px)
+        // The upper edge is 20 * sin 60 = 17.3 farther away than the middle, and the lower one as much nearer: at 128 / 145.3 and at 128 / 110.7.
+        let p = e.app.ui.tree.warps[0].out
+        for (x, y, u, v) in [(0.0f32, 0.0f32, 22.38f32, 31.19f32), (40.0, 0.0, 57.62, 31.19), (0.0, 40.0, 16.87, 51.56), (40.0, 40.0, 63.13, 51.56), (20.0, 20.0, 40.0, 40.0)] {
+            let (a, b) = p.at(x, y)
+            assert (a - u).abs() < 0.02 && (b - v).abs() < 0.02
+            let (c, d) = p.back().at(a, b)
+            assert (c - x).abs() < 0.01 && (d - y).abs() < 0.01
+        }
+        assert e.at(24, 33) == RED_PX && e.at(20, 33) == WHITE && e.at(18, 50) == RED_PX && e.at(61, 50) == BLUE_PX && e.at(59, 33) == WHITE && e.at(40, 29) == WHITE && e.at(40, 53) == WHITE
+        for (x, y) in [(18.5f32, 50.0f32), (18.5, 34.0), (61.0, 50.0)] {
+            let _ = e.app.event(.Down { x, y, t: 0.0 }, leaning, demo_on)
+            let _ = e.app.event(.Up { x, y, t: 9.0 }, leaning, demo_on)
+        }
+        assert e.app.state.hits == [1, 2]
+        let out = Semantics { }
+        e.app.semantics(mut out)
+        let r = out.items[0].rect
+        assert (r.x - 16.87).abs() < 0.02 && (r.y - 31.19).abs() < 0.02 && (r.h - 20.37).abs() < 0.04
+    }
+}

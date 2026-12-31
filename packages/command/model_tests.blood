@@ -37,6 +37,7 @@ test "a file that is broken or needs more is refused in words" {
     let whole = glb(SQUARE, PLACES)
     assert (try read_glb([])).is_err() && (try read_glb(whole[0..whole.len() - 9].to_vec())).is_err() && (try read_glb(whole[0..99].to_vec())).is_err()
     assert (try read_glb(glb(SQUARE.replace("\"count\":6", "\"count\":4000000000"), PLACES))).is_err()
+    for place in ["\"byteOffset\":18446744073709551615", "\"byteOffset\":8,\"byteStride\":9223372036854775807"] { assert (try read_glb(glb(SQUARE.replace("\"byteLength\":72}],\"buffers", "\"byteLength\":72,$place}],\"buffers"), PLACES))).is_err() }
     assert (try read_glb(glb(SQUARE.replace("\"children\":[1]", "\"children\":[0]"), PLACES))).is_err()
     assert (try read_glb(glb(SQUARE.replace("\"asset\"", "\"extensionsRequired\":[\"KHR_draco_mesh_compression\"],\"asset\""), PLACES))).is_err()
 }
@@ -85,4 +86,21 @@ test "a figure without its movements stands as the file has it, and jumps where 
     // A picture that is none is left out, and the rest is still there.
     let bad = read_glb(twig(TWIG.replace("\"byteOffset\":428", "\"byteOffset\":429"))?)?
     assert bad.left.len() == 1 && bad.pack("twig")?.kind == "Figure"
+}
+
+priv const WHERE: str = "{\"name\":\"shop\",\"title\":\"Shop\",\"description\":\"\",\"id\":\"com.example.shop\",\"language\":\"en\",\"platforms\":[\"web\"]}"
+
+test "a shape never goes over a picture of somebody else" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        std.sys.Fs.make_dir_all("assets")?
+        std.sys.Fs.write(FILE, std.bytes.of_str(WHERE))?
+        std.sys.Fs.write("fern.glb", twig(TWIG)?)?
+        std.sys.Fs.write("assets/fern.png", [1, 2, 3])?
+        let o = Options { words: ["fern.glb"] }
+        let done: Option<()> = try model(o)
+        assert done is .None
+        assert std.sys.Fs.read("assets/fern.png")?.len() == 3 && !std.sys.Fs.exists("fern.blood")?
+        std.sys.Fs.remove("assets/fern.png")?
+        for _ in 0..2u64 { model(o)?; assert std.sys.Fs.read("assets/fern.png")?.len() > 3 && std.sys.Fs.exists("fern.blood")? }
+    }
 }

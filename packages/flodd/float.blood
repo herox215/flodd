@@ -112,7 +112,7 @@ fn App.rest_on<S, Msg>(mut app: App<S, Msg>, from: u32) {
         if app.ui.tree.nodes[at.to_u64()].hears() { over.push(app.ui.tree.nodes[at.to_u64()].id) }
         at = app.ui.tree.nodes[at.to_u64()].parent
     }
-    if over != app.ui.over { app.ui.over = move over; app.ui.stale = true }
+    if over != app.ui.over { app.ui.over = move over; app.ui.anew() }
 }
 
 /// Lays out what floats, in at most half of the room beside a control of the usual height.

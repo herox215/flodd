@@ -26,7 +26,11 @@ typedef struct {
     uint32_t extras; // what else it has, and its colour without a picture
     GLuint target, texture; // of a space
     uint32_t w, h;
+    struct FloddGrains *grains; // or NULL, see grains.h
 } FloddSolid;
+
+// A program that draws solids, where its numbers are, and which numbers it has.
+typedef struct { GLuint id; bool ready; GLint lens, sun, air, frame, time, cover, to, shade, more, eye, pass, page; uint32_t told; } FloddProgram;
 
 // Two buffers, which serve all spaces.
 typedef struct {
@@ -43,9 +47,9 @@ struct FloddSpaces {
     uint32_t turn;
     GLuint bodies[3]; // the chip still reads the solids of the last pictures while the next ones are written
     // Each is built when the first solid needs it, and gets the numbers of a space once for each pass.
-    struct { GLuint id; bool ready; GLint lens, sun, air, frame, time, cover, to, shade, more, eye, pass, page; uint32_t told; } programs[2 * CASTS * SEEN];
+    FloddProgram programs[2 * CASTS * SEEN];
     uint32_t told;
-    struct { float lens[3], sun[3], air[2], shade[16], more[120], eye[3], page[4]; int pass; } now;
+    struct { float lens[3], sun[3], air[2], shade[16], more[120], eye[3], page[4]; uint32_t high; int pass; } now; // `high` is the height of the picture
     // The space of the last picture that has no texture of full size yet: its number, its words, where its solids are and its box, if it goes right into
     // the window, see `goes_direct`. Without a box it was drawn coarser than it is, see share.h.
     struct { uint32_t place, *words, box; uintptr_t bodies; } held;
@@ -98,10 +102,17 @@ static GLuint compile_solid(GLenum kind, const char *source, const char *constan
     return shader;
 }
 
+// `which` is SOLIDS to TURNED, or that and CASTS.
+enum { SOLID_CONSTANTS = 180 };
+static void write_constants(char to[SOLID_CONSTANTS], int which, int seen) {
+    const int part = which % CASTS;
+    snprintf(to, SOLID_CONSTANTS, "const bool CAST = %s, HELD = %s, FULL = %s, TURNED = %s;\nconst int SEEN = %d;\n#define ACROSS %s\n", which >= CASTS ? "true" : "false", part == HELD ? "true" : "false", part == FULL ? "true" : "false", part == TURNED ? "true" : "false", seen, seen == 1 ? "flat" : "");
+}
+
 static void start_program(struct FloddSpaces *s, int which) {
-    const int part = which % CASTS, seen = which / (2 * CASTS);
-    char constants[180];
-    snprintf(constants, sizeof constants, "const bool CAST = %s, HELD = %s, FULL = %s, TURNED = %s;\nconst int SEEN = %d;\n#define ACROSS %s\n", which / CASTS & 1 ? "true" : "false", part == HELD ? "true" : "false", part == FULL ? "true" : "false", part == TURNED ? "true" : "false", seen, seen == 1 ? "flat" : "");
+    const int part = which % CASTS;
+    char constants[SOLID_CONSTANTS];
+    write_constants(constants, which % (2 * CASTS), which / (2 * CASTS));
     const char *source = part == SWARMS || part == FULL ? SWARM_VERT : SPACE_VERT;
 #ifdef CROWDS
     if (part == CROWDED) source = CROWD_VERT;
@@ -110,20 +121,18 @@ static void start_program(struct FloddSpaces *s, int which) {
     s->programs[which].id = start_link(vert, frag);
 }
 
-static bool open_program(struct FloddSpaces *s, int which) {
-    if (!s->programs[which].id) start_program(s, which);
-    const GLuint id = s->programs[which].id;
-    if (!is_linked(id)) return false;
-    glUseProgram(id);
-    glUniform1i(glGetUniformLocation(id, "u_picture"), PICTURE_UNIT);
-    glUniform1i(glGetUniformLocation(id, "u_depths"), DEPTHS_UNIT);
-    glUniform1i(glGetUniformLocation(id, "u_bones"), BONES_UNIT);
-    glUniform1i(glGetUniformLocation(id, "u_mirror"), SEEN_UNIT);
+static bool open_program(FloddProgram *p) {
+    if (!is_linked(p->id)) return false;
+    glUseProgram(p->id);
+    glUniform1i(glGetUniformLocation(p->id, "u_picture"), PICTURE_UNIT);
+    glUniform1i(glGetUniformLocation(p->id, "u_depths"), DEPTHS_UNIT);
+    glUniform1i(glGetUniformLocation(p->id, "u_bones"), BONES_UNIT);
+    glUniform1i(glGetUniformLocation(p->id, "u_mirror"), SEEN_UNIT);
     GLint at[12];
     static const char *const names[] = {"u_lens", "u_sun", "u_air", "u_frame", "u_time", "u_cover", "u_to", "u_shade", "u_more", "u_eye", "u_pass", "u_page"};
-    for (int i = 0; i < 12; i++) at[i] = glGetUniformLocation(id, names[i]);
-    s->programs[which].ready = true;
-    memcpy(&s->programs[which].lens, at, sizeof at);
+    for (int i = 0; i < 12; i++) at[i] = glGetUniformLocation(p->id, names[i]);
+    p->ready = true;
+    memcpy(&p->lens, at, sizeof at);
     return true;
 }
 
@@ -136,21 +145,22 @@ static void start_ahead(struct FloddSpaces *s, bool shadows) {
     }
 }
 
-static bool use_program(struct FloddSpaces *s, int which) {
-    if (!s->programs[which].ready && !open_program(s, which)) return false;
-    glUseProgram(s->programs[which].id);
-    if (s->programs[which].told == s->told) return true;
-    s->programs[which].told = s->told;
-    glUniform3fv(s->programs[which].lens, 1, s->now.lens);
-    glUniform3fv(s->programs[which].sun, 1, s->now.sun);
-    glUniform2fv(s->programs[which].air, 1, s->now.air);
-    glUniformMatrix4x3fv(s->programs[which].to, 1, GL_FALSE, s->now.shade);
-    glUniform4fv(s->programs[which].shade, 1, s->now.shade + 12);
-    glUniform4fv(s->programs[which].page, 1, s->now.page);
+// Tells a program the numbers of the space that is drawn, unless it knows them.
+static bool use_program(const struct FloddSpaces *s, FloddProgram *p) {
+    if (!p->ready && !open_program(p)) return false;
+    glUseProgram(p->id);
+    if (p->told == s->told) return true;
+    p->told = s->told;
+    glUniform3fv(p->lens, 1, s->now.lens);
+    glUniform3fv(p->sun, 1, s->now.sun);
+    glUniform2fv(p->air, 1, s->now.air);
+    glUniformMatrix4x3fv(p->to, 1, GL_FALSE, s->now.shade);
+    glUniform4fv(p->shade, 1, s->now.shade + 12);
+    glUniform4fv(p->page, 1, s->now.page);
 #ifdef LIT
-    glUniform4fv(s->programs[which].more, 30, s->now.more);
-    glUniform3fv(s->programs[which].eye, 1, s->now.eye);
-    glUniform1i(s->programs[which].pass, s->now.pass);
+    glUniform4fv(p->more, 30, s->now.more);
+    glUniform3fv(p->eye, 1, s->now.eye);
+    glUniform1i(p->pass, s->now.pass);
 #endif
     return true;
 }
@@ -193,6 +203,10 @@ static struct FloddSpaces *spaces_open(void) {
     }
     return s;
 }
+
+#ifdef GRAINS
+#include "grains.h"
+#endif
 
 static void open_room(FloddRoom *r) {
     if (!r->frame) { glGenFramebuffers(1, &r->frame); glGenRenderbuffers(2, r->buffers); }
@@ -241,6 +255,9 @@ static void drop_solid(struct FloddSpaces *s, FloddSolid *one) {
     glDeleteBuffers(1, &one->more);
     glDeleteFramebuffers(1, &one->target);
     glDeleteTextures(1, &one->texture);
+#ifdef GRAINS
+    drop_grains(one->grains);
+#endif
     *one = (FloddSolid){0};
 }
 
@@ -260,6 +277,23 @@ static void size_texture(struct FloddSpaces *s, FloddSolid *to, uint32_t w, uint
     to->w = w;
     to->h = h;
 }
+
+#ifdef GRAINS
+// Grains go on in each picture, and begin with the first one or when they have other rules.
+static bool load_grains(struct FloddSpaces *s, FloddSolid *one, uint64_t app, const FloddStep *step) {
+    uint32_t *words = flodd_batch_pixels(app, step);
+    if (!words) return false;
+    const char *text = (const char *)(words + GRAIN_WORDS);
+    if (!one->grains || strcmp(one->grains->text, text)) {
+        drop_solid(s, one);
+        one->grains = open_grains(text);
+    }
+    const bool ok = one->grains;
+    if (ok) go_on_grains(one->grains, words);
+    free(words);
+    return ok;
+}
+#endif
 
 // The solids of a swarm stay with the chip. The core writes them right there, as a crowd has megabytes of them for each step.
 static bool load_swarm(FloddSolid *one, uint64_t app, const FloddStep *step) {
@@ -350,22 +384,35 @@ __attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uin
             s->told++;
             now = -1;
         }
+#ifdef GRAINS
+        if (next && !loose && s->all[swarm[13]].grains) {
+            float frame[12];
+            memcpy(frame, swarm, sizeof frame);
+            if (!cast && !draw_grains(s, s->all[swarm[13]].grains, mesh, frame, long_ones)) return false;
+            now = -1;
+            continue;
+        }
+#endif
         glBindVertexArray(mesh->layout);
-        if (which != now && !use_program(s, which)) return false;
+        FloddProgram *program = &s->programs[which];
+        if (which != now) {
+            if (!program->id) start_program(s, which);
+            if (!use_program(s, program)) return false;
+        }
         if (which != now || next != group) {
             glBindBuffer(GL_ARRAY_BUFFER, s->bodies[s->turn]);
             if (next) {
                 float at[13];
                 memcpy(at, swarm, sizeof at);
-                glUniformMatrix4x3fv(s->programs[which].frame, 1, GL_FALSE, at);
-                glUniform1f(s->programs[which].time, at[12]);
+                glUniformMatrix4x3fv(program->frame, 1, GL_FALSE, at);
+                glUniform1f(program->time, at[12]);
                 if (!loose) glBindBuffer(GL_ARRAY_BUFFER, s->all[swarm[13]].corners);
             }
         }
         now = which;
         group = next;
 #ifdef SURFACES
-        if (!cast) cover_with(s, run[3] >> 16, mesh->extras >> 8, s->programs[which].cover);
+        if (!cast) cover_with(s, run[3] >> 16, mesh->extras >> 8, program->cover);
 #endif
 #ifdef CROWDS
         if (crowd) {
@@ -479,6 +526,7 @@ static void draw_sprays(const struct FloddSpaces *s) {
 static bool draw_pass(struct FloddSpaces *s, FloddSolid *to, const uint32_t *words, uintptr_t bodies, int pass) {
     s->told++;
     s->now.pass = pass;
+    s->now.high = to->h;
     memset(s->now.eye, 0, sizeof s->now.eye);
     if (pass == MIRRORED) memcpy(s->now.eye, s->now.more + 52, sizeof s->now.eye);
     FloddRoom *const r = &s->rooms[pass];
@@ -537,6 +585,7 @@ static bool draw_direct(struct FloddSpaces *s, const FloddBatch *b, int32_t heig
     const uint32_t *box = b->boxes + (size_t)s->held.box * (FLODD_BOX / 4), *words = s->held.words, page = b->boxes[4];
     s->told++;
     s->now.pass = WHOLE;
+    s->now.high = words[1] & 65535;
     s->now.lens[1] = -s->now.lens[1]; // the window stands on its feet
     memcpy(s->now.page, (float[]){(float)(page & 255) / 255, (float)(page >> 8 & 255) / 255, (float)(page >> 16 & 255) / 255, 1}, sizeof s->now.page);
     glActiveTexture(GL_TEXTURE0 + PICTURE_UNIT);
@@ -694,6 +743,9 @@ static bool do_spaces(struct FloddSpaces **spaces, const GLuint *pictures, uint6
                 s->held.box = box;
             } else free(words);
         } else {
+#ifdef GRAINS
+            if (head[0] == GRAIN_LIST) { ok = load_grains(s, one, app, step); continue; }
+#endif
             drop_solid(s, one);
             uint32_t *words = head[0] ? NULL : flodd_batch_pixels(app, step);
             if (words) load_mesh(one, words);

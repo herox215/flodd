@@ -291,8 +291,19 @@ priv fn set_layer(mut t: Tree, n: u32, asked: Layer) {
     if old == layer { return }
     t.nodes[i].layer = layer
     t.nodes[i].repaint = true
+    // What is inside fades along, also where it reaches out of the box.
+    if old.alpha != layer.alpha { t.stain_below(i) }
     // Its layout may be out of date from the time it was hidden.
     if old.hidden && !layer.hidden { mark(mut t, t.nodes[i].parent) }
+}
+
+priv fn Tree.stain_below(mut t: Tree, i: u64) {
+    let child = t.nodes[i].first
+    while child != NIL {
+        t.stain(child.to_u64())
+        t.stain_below(child.to_u64())
+        child = t.nodes[child.to_u64()].next
+    }
 }
 
 /// False when the node is gone, on a layer that takes no input, or below an open dialog.

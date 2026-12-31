@@ -17,6 +17,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.OpenableColumns;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
@@ -120,7 +121,9 @@ final class Gear {
             case KeyEvent.KEYCODE_DPAD_RIGHT: return "Right";
             default:
                 if (code >= KeyEvent.KEYCODE_F1 && code <= KeyEvent.KEYCODE_F12) return "F" + (code - KeyEvent.KEYCODE_F1 + 1);
-                int c = e.getUnicodeChar(e.getMetaState() & KeyEvent.META_SHIFT_MASK);
+                int c = e.getUnicodeChar(e.getMetaState() & KeyEvent.META_SHIFT_MASK) & KeyCharacterMap.COMBINING_ACCENT_MASK;
+                // A keyboard with Cyrillic or Greek letters has the Latin ones on the same keys.
+                if (c > 0x36f && code >= KeyEvent.KEYCODE_A && code <= KeyEvent.KEYCODE_Z) c = 'A' + code - KeyEvent.KEYCODE_A;
                 return c == 0 ? "" : new String(Character.toChars(c)).toUpperCase(Locale.ROOT);
         }
     }

@@ -16,6 +16,7 @@ import android.util.Log;
 import android.util.SparseArray;
 import android.view.Choreographer;
 import android.view.InputDevice;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.PointerIcon;
@@ -43,7 +44,8 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
     /** For so many frames a finger that rests keeps the picture coming, so that Android does not run out of frames in a movement. */
     private static final int REST = 30;
 
-    private final float scale = getResources().getDisplayMetrics().density;
+    /** Changes when a phone unfolds, or the person chooses another size for everything on the screen. */
+    private float scale = getResources().getDisplayMetrics().density;
     private final FloddText text = Has.TEXTS ? new FloddText(this) : null;
     private final boolean gpu;
     private long host;
@@ -62,6 +64,8 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
     private boolean mouse;
     private float mouseX, mouseY;
     private int look = PointerIcon.TYPE_ARROW;
+    /** The sign of a key such as ´ that waits for its letter, or 0. */
+    private int accent;
     private float left, top, right, bottom;
     /** Of the window, in pixels, as the core knows it. */
     private int width, height;
@@ -173,7 +177,16 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
     @Override
     protected void onConfigurationChanged(Configuration now) {
         super.onConfigurationChanged(now);
-        if (host != 0) tellAround(now);
+        float before = scale;
+        scale = getResources().getDisplayMetrics().density;
+        if (host == 0) return;
+        if (scale != before) {
+            reader.scale = scale;
+            send(Core.SYSTEM_TEXT, 0, scale, 0, 0, now());
+            send(Core.RESIZE, 0, width / scale, height / scale, scale, now());
+            sendInsets();
+        }
+        tellAround(now);
     }
 
     /** The window shows when this returns, so the first frame does not wait for its turn. */
@@ -423,10 +436,13 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
     public boolean onKeyDown(int code, KeyEvent e) {
         if (Has.KEYS && jobs != null && jobs.shortcut(e, writes())) return true;
         int key = keyOf(code, e.isCtrlPressed(), e.isShiftPressed());
-        if (key >= 0) return key(key, e.isShiftPressed()) || super.onKeyDown(code, e);
-        int c = e.getUnicodeChar();
-        if (c < 32 || !writes() || e.isCtrlPressed()) return super.onKeyDown(code, e);
-        text.insert(new String(Character.toChars(c)));
+        if (key >= 0) { accent = 0; return key(key, e.isShiftPressed()) || super.onKeyDown(code, e); }
+        int c = e.getUnicodeChar(), sign = c & KeyCharacterMap.COMBINING_ACCENT_MASK;
+        if (sign < 32 || !writes() || e.isCtrlPressed()) return super.onKeyDown(code, e);
+        if (sign != c && accent == 0) { accent = sign; return true; }
+        int both = accent == 0 ? sign : KeyCharacterMap.getDeadChar(accent, sign);
+        text.insert(both != 0 ? new String(Character.toChars(both)) : new StringBuilder().appendCodePoint(accent).appendCodePoint(sign));
+        accent = 0;
         return true;
     }
 

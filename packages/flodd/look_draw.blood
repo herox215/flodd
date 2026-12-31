@@ -42,13 +42,14 @@ fn lay_look(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: Display
     let level = s.source == FROM_COLOR || s.source == FROM_LINE && s.map.a == 0.0
     // A leaf of just this size needs no weighing of neighbours.
     let exact = parts.groups && l.leaf != 0 && s.box.x1 - s.box.x0 == list.leaves[place].w.to_i32() && s.box.y1 - s.box.y0 == list.leaves[place].h.to_i32()
+    // In one colour, a row that is covered as the one before has its colours too.
+    let same = s.source == FROM_COLOR && !exact && !(parts.behind && l.mix != .Normal)
     let whole = false
     for y in v.y0..v.y1 {
-        if y == v.y0 || !s.repeats(y) {
-            s.row(y, v.x0, mut cover)
-            whole = true
-            for i in 0..wide { shares[i] = (cover[i] * strong * 255.0 + 0.5).to_u32(); whole = whole && shares[i] == 255 }
-        }
+        let row = c.index(v.x0, y)
+        let again = y > v.y0 && s.repeats(y)
+        if again && same { lay_inks(inks, mut px[row..row + wide]); continue }
+        if !again { s.row(y, v.x0, mut cover); whole = as_shares(cover, strong, mut shares) }
         if exact {
             let from = (y - s.box.y0).to_u64() * list.leaves[place].w.to_u64() + (v.x0 - s.box.x0).to_u64()
             let _ = std.slice.copy_from(mut inks[0..wide], list.leaves[place].px[from..from + wide])
@@ -71,10 +72,24 @@ fn lay_look(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: Display
             }
         }
         if !whole { weaken_all(mut inks, shares) }
-        let row = c.index(v.x0, y)
         if parts.behind && l.mix != .Normal { mingle_row(l.mix, px[row..row + wide], mut inks) }
         lay_inks(inks, mut px[row..row + wide])
     }
+}
+
+/// Writes `strong` of each number as a share of 255, and answers whether all are the whole.
+priv fn as_shares(cover: [f32], strong: f32, mut out: [u32]) -> bool {
+    let all = std.simd.u32x4.splat(255)
+    let i: u64 = 0
+    while i + 4 <= out.len() {
+        let four = std.simd.f32x4.to_u32(std.simd.f32x4.load_slice(cover, i) * std.simd.f32x4.splat(strong) * std.simd.f32x4.splat(255.0) + std.simd.f32x4.splat(0.5))
+        all = all & four
+        std.simd.u32x4.store_slice(four, mut out, i)
+        i += 4
+    }
+    let whole = std.simd.u32x4.reduce_min(all) == 255
+    while i < out.len() { out[i] = (cover[i] * strong * 255.0 + 0.5).to_u32(); whole = whole && out[i] == 255; i += 1 }
+    whole
 }
 
 /// [[weaken]] for each colour of a row.
@@ -220,12 +235,12 @@ priv fn angle(y: f32, x: f32) -> f32 {
 @derive(Copy)
 struct Shape4 { x0: f32, y0: f32, x1: f32, y1: f32, rx: [f32; 4], ry: [f32; 4] }
 
-priv fn Cut.outside(s: Cut) -> Shape4 {
+fn Cut.outside(s: Cut) -> Shape4 {
     Shape4 { x0: s.box.x0.to_f32(), y0: s.box.y0.to_f32(), x1: s.box.x1.to_f32(), y1: s.box.y1.to_f32(), rx: s.round, ry: s.round }
 }
 
 /// What an edge leaves open. A corner with a side at least as wide as its radius is square there.
-priv fn Cut.hole(s: Cut) -> Shape4 {
+fn Cut.hole(s: Cut) -> Shape4 {
     let o = s.outside()
     let w = s.wide
     let sides = [(w[0], w[1]), (w[2], w[1]), (w[2], w[3]), (w[0], w[3])]
@@ -244,14 +259,14 @@ fn Cut.thrown(s: Cut) -> Shape4 {
 }
 
 /// The box without its outermost pixel, which a shadow leaves out. So none of the page shines through between the two.
-priv fn Shape4.within(b: Shape4) -> Shape4 {
+fn Shape4.within(b: Shape4) -> Shape4 {
     let out = Shape4 { x0: b.x0 + 1.0, y0: b.y0 + 1.0, x1: b.x1 - 1.0, y1: b.y1 - 1.0, ..b }
     for i in 0..4u64 { out.rx[i] = b.rx[i] - 1.0; out.ry[i] = b.ry[i] - 1.0 }
     out
 }
 
 /// How much of the pixel around `x`, `y` lies inside, 0 to 1.
-priv fn Shape4.cover(b: Shape4, x: f32, y: f32) -> f32 {
+fn Shape4.cover(b: Shape4, x: f32, y: f32) -> f32 {
     let (l, t, r, d) = (x - b.x0, y - b.y0, b.x1 - x, b.y1 - y)
     if l <= 0.0 || t <= 0.0 || r <= 0.0 || d <= 0.0 { return 0.0 }
     // Two corners that lie across from each other may reach past the middle and both cut a pixel.
@@ -262,14 +277,31 @@ priv fn Shape4.cover(b: Shape4, x: f32, y: f32) -> f32 {
 }
 
 /// The same for the pixels from `x0` on in the row around `y`. Only the corners need a look at each pixel.
-priv fn Shape4.row(b: Shape4, y: f32, x0: i32, mut out: Vec<f32>) {
-    let left = b.x0 + std.f32.max(b.rx[0], b.rx[3])
-    let right = b.x1 - std.f32.max(b.rx[1], b.rx[2])
-    let across = y > b.y0 && y < b.y1
-    for i in 0..out.len() {
-        let x = x0.to_f32() + i.to_f32() + 0.5
-        out[i] = if !across || x <= b.x0 || x >= b.x1 { 0.0 } else if x >= left && x <= right { 1.0 } else { b.cover(x, y) }
+fn Shape4.row(b: Shape4, y: f32, x0: i32, mut out: Vec<f32>) {
+    // Beside a row between the corners there are none.
+    let round = y - b.y0 < std.f32.max(b.ry[0], b.ry[1]) || b.y1 - y < std.f32.max(b.ry[2], b.ry[3])
+    let left = if round { b.x0 + std.f32.max(b.rx[0], b.rx[3]) } else { b.x0 }
+    let right = if round { b.x1 - std.f32.max(b.rx[1], b.rx[2]) } else { b.x1 }
+    // From the first pixel on that is covered as a whole, seen from each side, all are up to the one from the other side.
+    let from = x0.to_f32() + 0.5
+    let i: u64 = 0
+    let end = out.len()
+    let x = from
+    while i < end && (x <= b.x0 || x < left) {
+        out[i] = b.cover(x, y)
+        i += 1
+        x += 1.0
+        if out[i - 1] == 1.0 { break }
     }
+    x = from + end.to_f32() - 1.0
+    while i < end && (x >= b.x1 || x > right) {
+        end -= 1
+        out[end] = b.cover(x, y)
+        x -= 1.0
+        if out[end] == 1.0 { break }
+    }
+    let within: f32 = if y > b.y0 && y < b.y1 { 1.0 } else { 0.0 }
+    for k in i..end { out[k] = within }
 }
 
 /// The same for one corner, an ellipse with the radii `rx` and `ry`, at `x`, `y` from its middle outwards.

@@ -87,9 +87,10 @@ fn App.place_views<S, Msg>(mut app: App<S, Msg>) {
 /// Each of them ends with \u{1e}, and \u{1f} stands before its address and its name, when it is not what was told last.
 priv fn Tree.view_places(mut t: Tree, modal: u64, window: Size) -> Option<str> {
     let all = ""
-    for i in 0..t.nodes.len() {
-        if !(t.nodes[i].kind is .Stack) || t.nodes[i].text.is_empty() || !t.reached(i.to_u32(), window, 0) { continue }
-        let flags = t.nodes[i].least | (if t.reached(i.to_u32(), window, modal) { 0 } else { COVERED })
+    for n in t.outside {
+        let i = n.to_u64()
+        if !(t.nodes[i].kind is .Stack) || !t.reached(n, window, 0) { continue }
+        let flags = t.nodes[i].least | (if t.reached(n, window, modal) { 0 } else { COVERED })
         let r = t.nodes[i].drawn
         let seen = t.nodes[i].painted
         all.push("${t.nodes[i].id} $flags")

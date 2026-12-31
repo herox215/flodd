@@ -49,6 +49,23 @@ test "a broken answer says so, and a stopped one is quiet" {
     }
 }
 
+test "a new question does not hear the answer to the last one" {
+    provide { std.sys.Host } {
+        let app = App.new<Flowed, Flow>(Flowed { }, test_fonts()?, 100.0, 100.0)
+        app.send(.Ask, flow)
+        let .Some(old) = app.next_order() else { assert false; return }
+        let _ = app.answer(old.id, .Ok(Reply { status: 200 }), flow)
+        app.send(.Ask, flow)
+        let .Some(new) = app.next_order() else { assert false; return }
+        assert app.answer(old.id, .Ok(Reply { status: 100, body: [65] }), flow)
+        assert !app.answer(old.id, .Ok(Reply { status: 100, body: [65] }), flow)
+        assert app.answer(new.id, .Ok(Reply { status: 201 }), flow)
+        assert app.answer(new.id, .Ok(Reply { status: 100, body: [66] }), flow)
+        assert app.answer(new.id, .Ok(Reply { }), flow)
+        assert app.state.heard == ["start 200 -", "", "start 201 -", "B", "end"]
+    }
+}
+
 test "events are found, however the pieces fall" {
     let text = ": hello\r\n\r\nevent: delta\r\ndata: {\"a\": 1}\r\n\r\ndata:one\ndata: two\n\nid: 7\ndata\n\nevent: x\ndatabase: no\n\ndata: open"
     for size in [1u64, 3, 7, 1000] {

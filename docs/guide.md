@@ -28,9 +28,10 @@ tools/size.sh                                        # how much apps grew since 
 tools/speed.sh                                       # which frames take more work than on main
 platform/small/tests/run.sh                          # compares apps with and without what `platform/small` changes, natively and for the web, and tests its heap
 platform/gpu/tests/run.sh                            # compares the OpenGL with the software renderer; tests/metal.m does it for spaces and effects on a Mac
-platform/android/tests/run.sh                        # tests what TalkBack is told and how Android draws words, on a desktop JVM
+platform/android/tests/run.sh                        # opens a whole app in a window without a phone, and tests what TalkBack is told and how Android draws words, on a desktop JVM
 platform/ios/tests/run.sh                            # writes as the keyboard of iOS does and reads as VoiceOver, in the open simulator or with FOR=mac on a Mac
 platform/dev/program_test.sh                         # hot reload in a terminal; needs tmux
+node platform/linux/tests/window_test.mjs            # keys, timers and storage in a window of Linux; needs xvfb, xdotool and ImageMagick
 platform/android/dev/tests/run.sh                    # changes the code of a running app, as hot reload on Android and in windows does
 node platform/dev/build_test.mjs                      # builds a new app in a folder with a space, and opens it with `flodd serve`
 NODE_PATH=$(npm root -g) node platform/dev/dev_test.mjs            # changes the code of a new app in the browser, with `flodd dev`
@@ -90,7 +91,8 @@ An app lies in its own folder: `app.blood`, its tests, and `flodd.json` with its
   Android apps of a computer, because Android updates an app only with the key that it came with.
 - Every question has an option, `flodd help` lists them. Without a terminal `flodd` asks nothing and shows no animation.
 - `flodd run`, `use`, `test`, `check` and `api` are for people and agents who write an app, see [AGENTS.md](../AGENTS.md).
-- An app with an `embed.blood` of its own keeps it. Without one, the build makes it and fills in `PARTS`.
+- An app with an `embed.blood` of its own keeps it. Without one, the build makes it and fills in `PARTS`. A file of an older Flodd whose
+  exports no longer fit is refused, with what to do.
 - Before a build, `flodd` names every program that is missing and how to get it: lld for the web and for each release, the Android SDK
   with an NDK and a JDK for Android, the files of GTK for Linux. `packages/command/needs.blood` holds the list, also for a new platform.
   In a terminal it offers to install them, with Homebrew, apt or dnf, and runs nothing without a yes. On other systems it only names them. `flodd setup` does the same for all platforms of an app at any time.
@@ -592,6 +594,7 @@ export default {                                            // web/Camera.js
 - It lies over the picture of the app and gets the touches there. A dialog hides it, as with `ui.video`. `ui.label` names it for a screen reader.
 - The text there and back is up to you, JSON for example. `w.call_bytes` sends bytes, and `call.answer` takes them too.
 - For something that goes on, such as a sensor, the code calls `call.more(..)` as often as it likes, and the app reads each with `w.called`. `w.cancel(id)` ends it and runs what the code gave to `call.onCancel(..)`.
+- On Android `call.chip()` says how many nanoseconds the graphics chip worked on one of the last pictures, for an app that shows what it costs.
 - On Android, `call.whileShown(start, stop)` is for what empties the battery, such as a sensor: it rests while the app is not on the screen, and ends when the app cancels the call.
 - `call.refuse()`, `dismiss()`, `missing()` and `offline()` are the errors of `w.reply()`. An exception, and a platform without this code, is `.Err(.Refused)`.
 - On Android, calls come on the main thread, and an answer may come from any. `call.allow(then, permissions..)` asks the person first, and `call.start(intent, then)` opens another activity.
@@ -725,13 +728,15 @@ w.address("notes/${s.open}", "Note ${s.open}")       // at the end of `on`: the 
   the single file keep the `#`, and old links with `#` still work. `examples/blog` has paths.
 - The browser fills in saved logins and offers to save new ones, if fields say what they are for with `ui.entry`. On Android the
   password manager of the phone does, and a code from a message is offered on every phone: `.Code`.
+- The keyboard of a phone makes the page smaller, so that nothing lies behind it, in Chrome and Firefox on Android and in Safari from
+  iOS 27.3 on. The field that is typed in stays in sight.
 - Find in page finds what is on the screen, not the rows of a list that are further away.
 - When the browser translates the page, the app draws the translation and lays itself out again, also for texts that come later.
   What a person typed stays. With `translate: false` in `PARTS` the app stays as it is, and the page takes `translate="no"` once somebody tries.
 - Printing gives the texts of the whole screen on as many pages as they take, up to 16,000 pixels of the app, without pictures and
   most buttons.
-- Checked in Chrome, Firefox 153 and WebKitGTK 2.52: start, first picture, addresses, links, typing, the wheel, selection, find in page and
-  a simulated translation. Saved logins and printing in Chrome and Firefox only. Safari itself is not tested yet.
+- Checked in Chrome, Firefox 162 and WebKitGTK 2.52: start, also without a network, first picture, addresses, links, typing, the wheel,
+  selection, find in page and a simulated translation. Saved logins and printing in Chrome and Firefox only. Safari itself is not tested yet.
 
 ### Install as an app
 
@@ -992,6 +997,30 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   In a browser a worker does them on one core. It has a copy of the app's memory, and where a website's rules allow no `blob:` worker each picture does its part instead.
   `examples/tumble` is a tower of up to 40,960 stones that balls bring down. On a Nothing A024 at 120 pictures a second, 5,760 stones fall at the real speed, 10,240 at 99 % of it
   and 23,040 at 76 % in the slowest second. For that, the Android build of an app with `g.matter` is compiled for speed, which makes it about 30 KB larger.
+- Up to a million small balls that hit each other and bounce off are grains. The graphics chip moves them on its own, so the processor needs as long for a million of them as for ten.
+  The app writes in GLSL how one of them begins, moves and looks:
+
+  ```blood
+  const RULES: str = """
+  void come(uint i, inout uint dice, out vec3 at, out vec3 way, out float size) {        // where grain i begins, how fast it is, and how large from 0 to 1
+      at = vec3(roll(dice) * 8.0 - 4.0, roll(dice) * 2.0, roll(dice) * 8.0 - 4.0); way = vec3(0.0); size = roll(dice);
+  }
+  void grain(inout vec3 at, inout vec3 way, inout float heat, float size, float hit, float dt, vec4 mean, out vec4 said) {        // a step of dt seconds
+      way += (vec3(u_in[0], u_in[1], u_in[2]) - at) * dt; at += way * dt; heat = max(heat - dt, min(hit, 1.0)); said = vec4(0.0);
+  }
+  vec3 ink(vec3 at, float heat, out float glow) { glow = heat; return mix(vec3(0.3, 0.5, 0.8), vec3(1.0), heat); }        // its colour
+  """
+  g.grains(RULES, flodd.Grains { count: 200000, radius: 0.005, largest: 1.5, reach: 5.0, numbers: [s.to.x, s.to.y, s.to.z] })        // in the space
+  ```
+
+  `Grains.numbers` are the way for the state to reach the rules, up to 16 of them, such as a finger. `hit` is how fast a grain bounced off another one, and what all of them say in `said`
+  comes back as its mean in the next step. Nothing leads back to the app: it cannot ask where a grain is. More grains than before join the others, and with fewer all start anew.
+  The space of grains reaches 16 far across and 8 up and down, and `g.group` makes it larger. Two that touch bounce off, however many there are, so leave them room: when they cover a third
+  of their ground, each has a few others to look at. Grains that are only a few pixels wide are points of light, and wider ones balls.
+- Grains need OpenGL ES 3.1, which most Android phones since 2015 and Linux have. A browser and Apple's devices cannot move them, and `flodd run` shows none. Where
+  `ui.has_grains() ?? false` is not true, the app shows something else, such as a `g.crowd` of its own simulation. A mistake in the rules stands in the log, and no grain is there.
+  A step is a sixtieth of a second, and at 120 pictures a second each picture has half of it to do. Mesa on four processor cores needs 26 ms for a step of a million.
+  `examples/dust` is a bowl of up to a million grains that a finger stirs.
 - What moves in a way of its own is described anew in each picture. `flodd.quick_sin` and `quick_cos` take a fifth of the time of the exact ones there. A ball far away gets fewer
   faces, always so many that its edge is right to a quarter of a pixel on a phone.
 - `examples/storm` shows 57,634 solids that all move. On a Nothing A024 at 120 pictures a second the processor needs 1.9 million cycles for each with a swarm, and
@@ -1059,7 +1088,7 @@ ui.effect(GLOW, [ui.seconds(true), warmth], flodd.Style { w: .Fill, h: .Fill, bg
 - A shader is drawn anew only when an input changes, so without the time in it a page rests. The software renderer takes fewer pixels while it moves.
 - Give an effect a `bg` that is about as dark as it is. The status bar of a phone takes its black or white from that.
 - A shader that reads pictures says `uniform sampler2D uPhoto;` for each, up to four, and `texture(uPhoto, place)`, where 0 and 1 are the edges of the picture:
-  `ui.picture_effect(WATER, [t, 1.5], ["valley.jpg"], style) { }` names them in the order of the file, from `assets/` or from `w.add_picture`. Until all are there, the box shows its `bg`.
+  `ui.picture_effect(WATER, [t, 1.5], ["valley.jpg"], style) { _ => }` names them in the order of the file, from `assets/` or from `w.add_picture`. Until all are there, the box shows its `bg`.
   One that is far larger than its box is halved until it fits better, and one of up to 512 pixels never, as it can be a table or noise. It costs about 1 KB more than `ui.effect`.
 - `struct`, `dFdx`, `textureSize` and `texelFetch` are not known; give the size of a picture as an input. `fract(sin(x) * 43758.5)`, a usual way to make noise, looks different on each chip, and the command warns of it.
   `hash` in `examples/effects/glow.frag` is one that is the same everywhere.
@@ -1158,7 +1187,9 @@ ui.icon_button(flodd.icons.DELETE, th.muted, .Remove(id))
 - The files stay while the app runs. Above 64 MB, the oldest that nothing shows go. On the web the other site has to allow the page (CORS), as for
   `w.fetch`. For a picture that needs a header, such as a login, use `w.fetch` and `w.add_picture`.
 - `fl_picture` adds files that the host brings, and `w.remove_picture` frees one.
-- The Android build packs the files of `assets/` whose full name stands in the app's source. A name put together at run time, such as
+- Every build packs the PNG, JPEG, WebP and GIF files of `assets/` whose full name stands in the app's source, but none from a folder inside it.
+  `flodd run`, `check` and `build` name each `ui.image("..")` that has no file. Linux shows a WebP
+  only where GdkPixbuf has a loader for it. A name put together at run time, such as
   `"photo$n.jpg"`, packs nothing, so write the names out, for example in a list.
 - A release for the web, Android and terminals makes pictures smaller without changing a pixel, and says for each what it did. A PNG becomes a lossless
   WebP, often half as large, and a picture of one colour, such as a red one of 1000 x 1000 pixels, only that colour and its size, 34 bytes that stand in the
@@ -1248,6 +1279,10 @@ ui.snackbar(s.gone, "Deleted", 0.0, th) { mut ui => ui.snackbar_action("Undo", t
   The chart in `examples/tasks/shapes.blood` has all of this.
 - `ui.turn(flodd.Pose { degrees: 30.0 }, style)` turns, slants, scales and moves what is inside. It keeps its place in the
   layout, and touches and screen readers meet it where it is seen. Turned parts keep their pixels until something on them changes.
+  `turn_x: 20.0` leans its upper edge away from the reader and `turn_y` its right one, as seen by an eye `eye` pixels before the page. What stands together takes the same `eye`.
+- `ui.passing(style) { mut ui, x, y => .. }` tells a part where its middle stands in the window: 0 is the middle, -1 the left or upper edge, 1 the right or lower one.
+  It is built again while the page scrolls, so a card can turn to the reader: `ui.turn(flodd.Pose { turn_x: if ui.is_still() { 0.0 } else { y * 20.0 } }, ..)`. It keeps
+  its size while it does. `examples/showcase` has one.
 - `ui.zoom(s.zoom, 6.0, style, { z => Msg.Zoom(z) })` brings its content closer with two fingers, or with Ctrl and the wheel. Give it
   buttons with `s.zoom.step(2.0, 6.0)` as well, for people who cannot use two fingers.
   In a browser two fingers elsewhere still zoom the whole page.
@@ -1546,7 +1581,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 | Web: `hello`, compressed, without them | | 53 KB, and 19 KB for the script and the ready-made first picture |
 
 - Say in `embed.blood` what the app has, and it does not carry the rest: `const PARTS: flodd.Parts = flodd.Parts { icons: true,
-  ..flodd.Parts.none() }`. Writing and selecting text is 13 KB of a compressed web app, icons 3 KB, `ui.draw` 3 KB more, pictures 7 KB, `ui.web_image` 3 KB more, `ui.turn` 7 KB,
+  ..flodd.Parts.none() }`. Writing and selecting text is 13 KB of a compressed web app, icons 3 KB, `ui.draw` 3 KB more, pictures 7 KB, `ui.web_image` 3 KB more, `ui.turn` 8 KB, `passing` for `ui.passing` 0.9 KB,
   `ui.zoom` 4 KB, `ui.space` 23 KB, `ui.lottie` 18 KB, `ui.effect` 13 KB, `ui.look` 12 KB, `translate` for the translation by a browser 1 KB, `scrollbars` 0.6 KB, `floats` for `ui.float`, `ui.hoverable` and `ui.tip` 1.6 KB. `flodd.Parts { }` is everything. The web and Android
   builds stop with a message when the app shows a part it left out; `tools/flodd parts APP` also names the parts it never shows.
 - A release for Android or Linux is linked by `packages/command/small/link.blood`: the app and its host become one library, and a heap of 150 lines takes

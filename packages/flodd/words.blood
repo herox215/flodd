@@ -58,7 +58,7 @@ fn want(mut all: Vec<WordOrder>, move o: WordOrder) {
     all.push(move o)
 }
 
-/// Bytes of pixels that are kept until the next frame starts over.
+/// Bytes of pixels that are kept at least until a frame starts over.
 const PIECES: u64 = 8388608
 /// Words that are kept at least.
 const WORDS: u64 = 8192
@@ -76,6 +76,8 @@ pub struct System {
     priv word_at: Index = Index { }
     priv piece_at: Index = Index { }
     priv bytes: u64 = 0
+    /// How many bytes are kept, and 0 right after a frame started over.
+    priv room: u64 = PIECES
     priv most: u64 = WORDS
 }
 
@@ -257,7 +259,10 @@ fn App.remeasure<S, Msg>(mut app: App<S, Msg>) {
 
 /// Forgets pixels when there are too many. Only for the start of a frame, which then orders what it shows.
 fn System.trim(mut s: System) {
-    if s.bytes <= PIECES { return }
+    // Room for twice of what the screen needs, or it would start over each time.
+    if s.room == 0 { s.room = std.num.max(PIECES, s.bytes * 2) }
+    if s.bytes <= s.room { return }
+    s.room = 0
     s.pieces.clear()
     s.piece_at.clear()
     s.bytes = 0

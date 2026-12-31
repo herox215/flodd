@@ -5,6 +5,9 @@ namespace command.live
 
 priv const OUT: str = "out/dev"
 
+/// Instead of the code with which the app ended: no version of it has run so far.
+pub const NOT_YET: u64 = 1000
+
 /// Written by `flodd dev`, from its start to its end.
 @derive(Eq)
 pub struct Session {
@@ -45,6 +48,13 @@ fn Session.start(s: Session) needs { std.sys.Fs } fails { std.sys.IoError } {
     // What `flodd use` did in the app before.
     drop_file("${s.folder()}/steps")?
     s.write()?
+}
+
+/// Leaves the word of another `flodd dev` for the same app, which came later.
+fn Session.end(s: Session) needs { std.sys.Fs } {
+    let path = "${s.folder()}/session.json"
+    let v = command.tools.json_from(command.read_text(path) ?? return) ?? return
+    if command.tools.text_in(v, "pid") == "${s.pid}" { drop_file(path) ?? () }
 }
 
 /// The app ended with an error, and starts again after the next change or a `restart`.

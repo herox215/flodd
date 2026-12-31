@@ -1,4 +1,4 @@
-/// Turning, slanting and scaling a part of the page, for `Ui.turn` and `Ui.zoom`.
+/// Turning, slanting and scaling a part of the page, in it and out of it, for `Ui.turn` and `Ui.zoom`.
 ///
 /// In an app that zooms, what is only scaled gets larger commands, so text stays sharp. Anything else is drawn upright
 /// into a leaf of its own, which the renderers then lay down at an angle. A leaf is kept until
@@ -10,11 +10,18 @@ namespace flodd
 @derive(Copy, Eq, Show)
 struct Affine { a: f32 = 1.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 1.0, x: f32 = 0.0, y: f32 = 0.0 }
 
+/// How a flat thing lies before the eye: as `m` says, and then both numbers divided by `1 + g * x + h * y`, which makes smaller what is farther away.
+@derive(Copy, Eq, Show)
+struct Plane { m: Affine, g: f32 = 0.0, h: f32 = 0.0 }
+
 /// How the inside of a node lies in its box.
 @derive(Copy)
 struct Warp {
     id: u64 = 0
     m: Affine
+    /// How it goes into the distance, see [[Plane]]. The middle of the node is 0, 0 here.
+    g: f32 = 0.0
+    h: f32 = 0.0
     /// For `Ui.zoom` how close it goes. The inside is then cut to the box, and `m.x` and `m.y` hold
     /// the point in the middle, see [[Zoom]].
     most: f32 = 0.0
@@ -23,7 +30,7 @@ struct Warp {
     /// What a [[Ui.map3d]] shows. `m.x` is then how close it goes.
     land: Option<MapView> = .None
     /// From the inside to the space around the node, as it was painted last.
-    out: Affine = Affine { }
+    out: Plane = Plane { m: Affine { } }
 }
 
 /// A part of the page with pixels of its own, `w` by `h` of them, premultiplied.
@@ -57,6 +64,11 @@ pub struct Pose {
     skew_y: f32 = 0.0
     x: f32 = 0.0
     y: f32 = 0.0
+    /// Turns it out of the page: the upper edge goes away from the eye, and the right one.
+    turn_x: f32 = 0.0
+    turn_y: f32 = 0.0
+    /// How far the eye is from the page, in pixels. Nearer makes it look deeper. For things that belong together, take the same.
+    eye: f32 = 1200.0
 }
 
 /// Turns, scales, slants and moves what is inside about the middle of its box. The layout does not
@@ -77,7 +89,20 @@ priv fn needs_turn(mut t: Tree, n: u32, by: Pose) {
     let kx = slope(by.skew_x)
     let ky = slope(by.skew_y)
     let k = by.scale
-    set_warp(mut t, n, Warp { m: Affine { a: k * (cos - sin * ky), b: k * (sin + cos * ky), c: k * (cos * kx - sin), d: k * (sin * kx + cos), x: by.x, y: by.y } })
+    let flat = Affine { a: k * (cos - sin * ky), b: k * (sin + cos * ky), c: k * (cos * kx - sin), d: k * (sin * kx + cos), x: by.x, y: by.y }
+    set_warp(mut t, n, if by.turn_x == 0.0 && by.turn_y == 0.0 { Warp { m: flat } } else { flat.leant(by) })
+}
+
+/// Turned about the upright axis, and then about the level one.
+priv fn Affine.leant(m: Affine, by: Pose) -> Warp {
+    let (sx, cx) = (sine(by.turn_x), sine(by.turn_x + 90.0))
+    let (sy, cy) = (sine(by.turn_y), sine(by.turn_y + 90.0))
+    let far = std.f32.max(by.eye, 128.0)
+    Warp {
+        m: Affine { a: cy * m.a, b: sx * sy * m.a + cx * m.b, c: cy * m.c, d: sx * sy * m.c + cx * m.d, ..m }
+        g: (sy * cx * m.a - sx * m.b) / far
+        h: (sy * cx * m.c - sx * m.d) / far
+    }
 }
 
 priv fn slope(degrees: f32) -> f32 { sine(degrees) / sine(degrees + 90.0) }
@@ -99,7 +124,7 @@ fn set_warp(mut t: Tree, n: u32, w: Warp) {
     next.id = id
     let at = t.warp(id)
     if at < t.warps.len() {
-        if t.warps[at].m == next.m && t.warps[at].most == next.most { return }
+        if t.warps[at].m == next.m && t.warps[at].g == next.g && t.warps[at].h == next.h && t.warps[at].most == next.most { return }
         // Touches go by what is on the screen until the next frame.
         next.out = t.warps[at].out
         next.wheel = t.warps[at].wheel
@@ -121,37 +146,66 @@ fn Tree.warp(t: Tree, id: u64) -> u64 {
 }
 
 /// From inside the node to its corner.
-fn Warp.map(w: Warp, size: Size) -> Affine {
+fn Warp.map(w: Warp, size: Size) -> Plane {
     if w.most > 0.0 {
         let s = w.m.a
-        return Affine { x: clampf(size.w * (0.5 - w.m.x * s), size.w * (1.0 - s), 0.0), y: clampf(size.h * (0.5 - w.m.y * s), size.h * (1.0 - s), 0.0), ..w.m }
+        return Plane { m: Affine { x: clampf(size.w * (0.5 - w.m.x * s), size.w * (1.0 - s), 0.0), y: clampf(size.h * (0.5 - w.m.y * s), size.h * (1.0 - s), 0.0), ..w.m } }
     }
     let x = size.w * 0.5
     let y = size.h * 0.5
-    Affine { x: x + w.m.x - w.m.a * x - w.m.c * y, y: y + w.m.y - w.m.b * x - w.m.d * y, ..w.m }
+    let m = Affine { x: -w.m.a * x - w.m.c * y, y: -w.m.b * x - w.m.d * y, ..w.m }
+    // The corner is this much farther away than the middle.
+    Plane { m, g: w.g, h: w.h }.over(std.f32.max(1.0 - w.g * x - w.h * y, CLOSEST)).then(1.0, x + w.m.x, y + w.m.y)
 }
+
+/// What would be nearer to the eye than this, or behind it, is drawn as if it were here.
+const CLOSEST: f32 = 0.05
 
 fn Affine.at(m: Affine, x: f32, y: f32) -> (f32, f32) { (m.a * x + m.c * y + m.x, m.b * x + m.d * y + m.y) }
 
-fn Affine.back(m: Affine) -> Affine {
+fn Plane.at(p: Plane, x: f32, y: f32) -> (f32, f32) {
+    let (u, v) = p.m.at(x, y)
+    let q = std.f32.max(1.0 + p.g * x + p.h * y, CLOSEST)
+    (u / q, v / q)
+}
+
+/// The same place, with `1 + g * x + h * y` where it was `k + ..`.
+fn Plane.over(p: Plane, k: f32) -> Plane {
+    let by = 1.0 / k
+    Plane { m: Affine { a: p.m.a * by, b: p.m.b * by, c: p.m.c * by, d: p.m.d * by, x: p.m.x * by, y: p.m.y * by }, g: p.g * by, h: p.h * by }
+}
+
+/// The way back from the screen.
+fn Plane.back(p: Plane) -> Plane {
+    let m = p.m
     let k = m.a * m.d - m.b * m.c
-    // Something scaled to nothing cannot be touched or seen.
-    let by = if k.abs() < 1.0e-6 { 0.0 } else { 1.0 / k }
-    let n = Affine { a: m.d * by, b: -m.b * by, c: -m.c * by, d: m.a * by }
-    Affine { x: -(n.a * m.x + n.c * m.y), y: -(n.b * m.x + n.d * m.y), ..n }
+    // Something scaled to nothing, or seen from its edge, cannot be touched or seen.
+    if k.abs() < 1.0e-6 { return Plane { m: Affine { a: 0.0, d: 0.0 } } }
+    Plane {
+        m: Affine { a: m.d - m.y * p.h, b: m.y * p.g - m.b, c: m.x * p.h - m.c, d: m.a - m.x * p.g, x: m.c * m.y - m.x * m.d, y: m.x * m.b - m.a * m.y }
+        g: m.b * p.h - m.d * p.g
+        h: m.c * p.g - m.a * p.h
+    }.over(k)
 }
 
 /// The box around a rectangle after the move.
-fn Affine.around(m: Affine, r: Rect) -> Rect {
-    let (x, y) = m.at(r.x + r.w * 0.5, r.y + r.h * 0.5)
-    let w = (m.a * r.w).abs() + (m.c * r.h).abs()
-    let h = (m.b * r.w).abs() + (m.d * r.h).abs()
-    Rect { x: x - w * 0.5, y: y - h * 0.5, w, h }
+fn Plane.around(p: Plane, r: Rect) -> Rect {
+    let (x0, y0) = p.at(r.x, r.y)
+    let (x1, y1) = (x0, y0)
+    for (x, y) in [(r.x + r.w, r.y), (r.x, r.y + r.h), (r.x + r.w, r.y + r.h)] {
+        let (u, v) = p.at(x, y)
+        x0 = std.f32.min(x0, u)
+        y0 = std.f32.min(y0, v)
+        x1 = std.f32.max(x1, u)
+        y1 = std.f32.max(y1, v)
+    }
+    Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 }
 
-/// The step `m` and after it a scale by `k` and a move.
-fn Affine.then(m: Affine, k: f32, x: f32, y: f32) -> Affine {
-    Affine { a: m.a * k, b: m.b * k, c: m.c * k, d: m.d * k, x: m.x * k + x, y: m.y * k + y }
+/// The step `p` and after it a scale by `k` and a move.
+fn Plane.then(p: Plane, k: f32, x: f32, y: f32) -> Plane {
+    let m = p.m
+    Plane { m: Affine { a: m.a * k + x * p.g, b: m.b * k + y * p.g, c: m.c * k + x * p.h, d: m.d * k + y * p.h, x: m.x * k + x, y: m.y * k + y }, ..p }
 }
 
 /// Where a point around the node lies for what is inside, both as [[Node.painted]] counts.
@@ -223,13 +277,15 @@ fn Tree.under(t: Tree, n: u32, x: f32, y: f32) -> bool {
 /// Paints the node `i`, whose box is `r`.
 fn paint_warped(mut t: Tree, fonts: Fonts, above: Overlay, i: u64, k: u64, r: Rect, clip: Rect, mut out: DisplayList, parts: Parts) {
     let cut = t.warps[k].most > 0.0
-    let m = t.warps[k].map(t.nodes[i].size).then(1.0, r.x, r.y)
-    t.warps[k].out = m
+    let lies = t.warps[k].map(t.nodes[i].size).then(1.0, r.x, r.y)
+    t.warps[k].out = lies
+    let m = lies.m
+    let deep = lies.g != 0.0 || lies.h != 0.0
     let own = Rect { w: r.w, h: r.h }
     let layer = parts.groups && t.grouped(i)
-    let plain = !layer && parts.zoom && m.b == 0.0 && m.c == 0.0 && m.a == m.d && m.a > 0.0
+    let plain = !layer && !deep && parts.zoom && m.b == 0.0 && m.c == 0.0 && m.a == m.d && m.a > 0.0
     // Its edge is soft and may touch one more pixel.
-    let seen = (if cut { r } else { grow(m.around(own), 1.0) }).intersect(clip)
+    let seen = (if cut { r } else { grow(lies.around(own), 1.0) }).intersect(clip)
     let saved = t.damage
     t.rolls = false
     t.damage = Rect { }
@@ -239,8 +295,9 @@ fn paint_warped(mut t: Tree, fonts: Fonts, above: Overlay, i: u64, k: u64, r: Re
         let style = t.nodes[i].style
         let from = out.cmds.len()
         let zoom = out.zoom
-        let fine = clampf(std.f32.ceil((m.a * m.d - m.b * m.c).abs().sqrt() * zoom - 0.01), 1.0, 3.0)
-        let view = if scales { m.back().around(seen) } else { own }
+        // What leans is read between its pixels everywhere, so on a coarse screen it has more of them.
+        let fine = if deep && t.scale < 2.0 { 2.0 } else { clampf(std.f32.ceil((m.a * m.d - m.b * m.c).abs().sqrt() * zoom - 0.01), 1.0, 3.0) }
+        let view = if scales { lies.back().around(seen) } else { own }
         out.zoom = if scales { zoom * m.a } else { fine }
         out.cmds.push(.Clip { rect: view })
         if layer && (style.bg.a > 0 || style.border > 0.0) { out.cmds.push(.Fill { rect: own, color: style.bg, radius: style.radius, border: style.border, border_color: style.border_color }) }
@@ -273,14 +330,13 @@ fn paint_warped(mut t: Tree, fonts: Fonts, above: Overlay, i: u64, k: u64, r: Re
             }
             // Behind the leaves inside it, which it needs first.
             out.leaves.push(move leaf)
-            if layer { paint_layer(t, i, r, above.alpha, mut out) } else { out.cmds.push(.Leaf { id, m, alpha: (clampf(above.alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() }) }
+            if layer { paint_layer(t, i, r, above.alpha, mut out) } else { out.cmds.push(.Leaf { id, lies, alpha: (clampf(above.alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() }) }
         }
     }
     if !t.damage.is_empty() || t.nodes[i].repaint || t.nodes[i].drawn != r || t.nodes[i].painted != seen {
-        t.damage = t.nodes[i].painted.union(t.nodes[i].ink).union(seen)
+        t.damage = t.nodes[i].painted.union(seen)
         t.nodes[i].drawn = r
         t.nodes[i].painted = seen
-        t.nodes[i].ink = Rect { }
         t.nodes[i].repaint = false
     }
     t.damage = t.damage.union(saved)
@@ -304,7 +360,7 @@ priv fn Cmd.scaled(c: Cmd, k: f32, dx: f32, dy: f32) -> Cmd {
         .Word { x, y, color, key } => .Word { x: x * k + dx, y: y * k + dy, color, key }
         .Icon { x, y, size, color, unit, key, at, len, fade } => .Icon { x: x * k + dx, y: y * k + dy, size: size * k, color, unit, key, at, len, fade: fade.scaled(k) }
         .Picture { rect, key, radius, alpha, stretch } => .Picture { rect: rect.scaled(k, dx, dy), key, radius: radius * k, alpha, stretch }
-        .Leaf { id, m, alpha } => .Leaf { id, m: m.then(k, dx, dy), alpha }
+        .Leaf { id, lies, alpha } => .Leaf { id, lies: lies.then(k, dx, dy), alpha }
         .Space { rect, id, radius, alpha } => .Space { rect: rect.scaled(k, dx, dy), id, radius: radius * k, alpha }
         .Film { rect, id, radius, alpha } => .Film { rect: rect.scaled(k, dx, dy), id, radius: radius * k, alpha }
         .Look { rect, at, k: own, alpha } => .Look { rect: rect.scaled(k, dx, dy), at, k: own * k, alpha }

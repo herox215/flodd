@@ -4,7 +4,7 @@ namespace command.agent
 
 /// Answers the exit code.
 fn start(args: Vec<str>) -> u8 needs { Agent, std.sys.Tty, std.tasks.Tasks } fails { std.sys.IoError } {
-    let rest = args.slice(1, std.num.max(args.len(), 1))
+    let rest = args.slice(std.num.min(1, args.len()), args.len())
     match args.get_cloned(0) ?? "" {
         "run" => run(rest)
         "use" => use_app(rest)

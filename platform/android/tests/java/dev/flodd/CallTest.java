@@ -165,4 +165,7 @@ public class CallTest {
         shadowOf(Looper.getMainLooper()).idle();
         assertEquals("back", new String(jobs.last().body, StandardCharsets.UTF_8));
     }
+
+    @Test
+    public void codeHearsHowLongTheGraphicsChipWorks() { assertEquals(7, new Heard(activity).open(1).chip()); }
 }

@@ -289,18 +289,20 @@ priv fn Host.give_shapes<S, Msg>(mut host: Host<S, Msg>, parts: flodd.Parts) {
 /// Draws the rows from `top` on of what the last frame changed, see [[flodd.raster.Canvas.rows]].
 pub fn Host.rows<S, Msg>(mut host: Host<S, Msg>, top: u32, mut px: [u32], parts: flodd.Parts = flodd.Parts { }) {
     host.draw_leaves(parts)
+    if parts.grains { host.app.ui.learn(0) }
     host.canvas.rows(host.app.list, host.app.fonts, mut px, top, parts)
 }
 
 /// Writes the last frame for a GPU, see [[flodd.gpu.Batch.build]]. `info` receives the number of
 /// boxes and the first and last changed atlas row. Answers 0 when the host can draw, 1 when
-/// `boxes` is too small for `info[0]` boxes and 2 when the atlas is too small. Before the call `info[0]` is what the host can do, 0 or
-/// `flodd.LEAVES`.
+/// `boxes` is too small for `info[0]` boxes and 2 when the atlas is too small. Before the call `info[0]` is what the host can do, the sum of
+/// `flodd.LEAVES` and `flodd.GRAINS` or 0.
 pub fn Host.boxes<S, Msg>(mut host: Host<S, Msg>, mut boxes: [u32], mut atlas: [u8], side: u32, fresh: bool, mut info: [u32], parts: flodd.Parts = flodd.Parts { }) -> u32 {
     let view = flodd.Box2 { x0: 0, y0: 0, x1: host.canvas.w.to_i32(), y1: host.canvas.h.to_i32() }
     if parts.space { host.app.list.chip = true }
+    if parts.grains && info.len() > 0 { host.app.ui.learn(info[0]) }
     if parts.turn && !host.app.list.leaves.is_empty() {
-        if !(parts.behind && info.len() > 0 && info[0] == flodd.LEAVES) || !host.app.list.leaves_for_chip(host.canvas.scale) { host.draw_leaves(parts) }
+        if !(parts.behind && info.len() > 0 && info[0] & flodd.LEAVES != 0) || !host.app.list.leaves_for_chip(host.canvas.scale) { host.draw_leaves(parts) }
     }
     let b = host.batch.build(host.app.list, host.app.fonts, view, host.canvas.scale, mut boxes, mut atlas, side, fresh, parts)
     if info.len() >= 3 { info[0] = b.count.to_u32(); info[1] = b.from; info[2] = b.to }

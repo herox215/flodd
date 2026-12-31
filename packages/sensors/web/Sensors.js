@@ -21,18 +21,24 @@ const heading = ev => {
 const follow = (kind, type, read) => async (every, call) => {
   const Kind = globalThis[type]
   if (Kind?.requestPermission && await Kind.requestPermission() !== "granted") { call.dismiss(); return call.later }
-  let next = 0
+  let next = 0, late
   const hear = ev => {
-    const said = ev.timeStamp >= next && read(ev)
+    const said = read(ev)
     if (!said) return
     clearTimeout(none)
-    next = Math.max(next + +every, ev.timeStamp)
-    call.more(said.map(n => Math.round(n * 1000)).join(" "))
+    clearTimeout(late)
+    const tell = () => {
+      next = Math.max(next + +every, ev.timeStamp)
+      call.more(said.map(n => Math.round(n * 1000)).join(" "))
+    }
+    // One that comes too early waits. It may be the last for long, as when somebody puts the phone down.
+    if (ev.timeStamp < next) late = setTimeout(tell, next - ev.timeStamp)
+    else tell()
   }
   // A browser without the sensor says nothing at all.
   const none = setTimeout(() => { removeEventListener(kind, hear); call.missing() }, 1500)
   addEventListener(kind, hear)
-  call.onCancel(() => { clearTimeout(none); removeEventListener(kind, hear) })
+  call.onCancel(() => { clearTimeout(none); clearTimeout(late); removeEventListener(kind, hear) })
   return call.later
 }
 

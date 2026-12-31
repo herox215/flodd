@@ -3,7 +3,7 @@ namespace flodd
 
 /// A menu beside the control that was tapped last, while `shown` is true. Like [[Ui.dialog]] it is
 /// called on every build after everything it covers, and `shut` is sent for Back, Escape and a
-/// tap beside it. The message of an item should close it too.
+/// tap beside it. The message of an item should close it too. For a screen reader it has the name of that control, or that of a `ui.label` before it.
 @inline
 pub fn Ui.menu<Msg: std.Clone>(mut ui: Ui<Msg>, shown: bool, th: Theme, move shut: Msg, body: (mut Ui<Msg>) -> ()) {
     if shown {
@@ -11,6 +11,7 @@ pub fn Ui.menu<Msg: std.Clone>(mut ui: Ui<Msg>, shown: bool, th: Theme, move shu
         if old == NIL { ui.menu_at = ui.tapped }
         let at = ui.menu_at
         if ui.turned { at.x = ui.window.w - at.x - at.w }
+        if ui.next_label.is_empty() { ui.label(if old == NIL { ui.name_at(ui.tapped) } else { ui.tree.nodes[old.to_u64()].label.clone() }) }
         let look = menu_place(at, ui.window, ui.insets)
         let cover = open(mut ui, .Layer, look)
         let t = cover_with(mut ui, cover.node, old == NIL, move shut)
@@ -20,6 +21,17 @@ pub fn Ui.menu<Msg: std.Clone>(mut ui: Ui<Msg>, shown: bool, th: Theme, move shu
     } else {
         fade_out(mut ui, Layer { })
     }
+}
+
+/// The name of the control at this place.
+priv fn Ui.name_at<Msg>(ui: Ui<Msg>, place: Rect) -> str {
+    for i in 0..ui.tree.nodes.len() {
+        if ui.tree.nodes[i].id == 0 || ui.tree.nodes[i].painted != place || !is_control(ui, i.to_u32()) { continue }
+        let out = ui.tree.nodes[i].label.clone()
+        if out.is_empty() { let _ = gather(ui, i.to_u32(), 0, false, mut out) }
+        return out
+    }
+    ""
 }
 
 /// One line of a [[Ui.menu]].

@@ -33,8 +33,9 @@ pub struct Canvas {
 
 /// A canvas for a window of `w` by `h` logical pixels.
 pub fn Canvas.new(w: f32, h: f32, scale: f32) -> Canvas {
-    let pw = std.f32.ceil(w * scale).to_u32()
-    let ph = std.f32.ceil(h * scale).to_u32()
+    // 303 pixels at a scale of 1.1 are 303.00003 on the way there and back.
+    let pw = std.f32.ceil(w * scale - 0.01).to_u32()
+    let ph = std.f32.ceil(h * scale - 0.01).to_u32()
     Canvas { w: pw, h: ph, scale }
 }
 
@@ -98,8 +99,8 @@ fn Canvas.pass(mut c: Canvas, list: flodd.DisplayList, fonts: flodd.Fonts, mut p
                 if parts.behind && at == until { return }
                 if parts.looks { for part in list.coats[at].shown(rect, k, c.scale, clip) { flodd.lay_look(mut c, mut px, part, list, fonts, at, rect, k, alpha, parts) } }
             }
-            .Leaf { id, m, alpha } => {
-                if parts.turn { flodd.lay_leaf(c, mut px, clip, list, id, m, alpha) }
+            .Leaf { id, lies, alpha } => {
+                if parts.turn { flodd.lay_leaf(c, mut px, clip, list, id, lies, alpha) }
             }
             .Space { rect, id, radius, alpha } => {
                 if parts.space { flodd.lay_space(mut c, mut px, clip, list, id, rect, radius, alpha, parts) }
@@ -408,7 +409,7 @@ priv fn text(mut c: Canvas, mut px: [u32], clip: flodd.Box2, run: str, face: flo
     let pen = x * c.scale
     let base = flodd.to_pixel(y * c.scale)
     // Far from what is drawn, which is often a strip of the window. No letter reaches further than twice its size.
-    let far = (2.0 * px_size).to_i32() + 2
+    let far = (2.0 * parts.size(px_size)).to_i32() + 2
     if base + far < clip.y0 || base - far > clip.y1 { return }
     let before: std.text.Char = 0
     for ch in run.chars() {

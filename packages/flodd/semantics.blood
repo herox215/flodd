@@ -204,7 +204,7 @@ pub fn App.semantics<S, Msg>(mut app: App<S, Msg>, mut out: Semantics, parts: Pa
     out.text.clear()
     out.unnamed = 0
     // From now on lists keep a row ready on each side, or a reader would stop at the edge.
-    if !app.ui.readers { app.ui.readers = true; app.ui.stale = true }
+    if !app.ui.readers { app.ui.readers = true; app.ui.anew() }
     let top = if app.ui.modal == 0 { app.ui.tree.root } else { app.ui.tree.find(app.ui.modal) }
     if top == NIL { return }
     let (x, y) = app.ui.tree.origin(top)
@@ -251,7 +251,7 @@ priv fn describe<Msg>(ui: Ui<Msg>, n: u32, spot: Spot, mut out: Semantics, parts
         item.named = !ui.tree.nodes[i].label.is_empty()
         // A mouse reads it from what the app shows.
         if parts.floats && item.named && ui.tree.nodes[i].parent != NIL { if ui.tree.nodes[ui.tree.nodes[i].parent.to_u64()].hears() { item.named = false } }
-        closed = item.taps || role is .Slider | .Progress | .Text | .Heading | .Status | .Field | .Image
+        closed = item.taps || role is .Button | .Slider | .Progress | .Text | .Heading | .Status | .Field | .Image
         name(ui, n, mut item, mut out)
         if item.label_len == 0 && role is .Text | .Heading | .Status { return }
         let m = ui.tree.nodes[i].meaning
@@ -334,7 +334,7 @@ priv fn name<Msg>(ui: Ui<Msg>, n: u32, mut item: Sense, mut out: Semantics) {
         out.text.push(ui.tree.nodes[i].hint)
     } else if item.role is .Dialog {
         let _ = gather(ui, n, item.label_at, true, mut out.text)
-    } else if item.taps || item.role is .Slider {
+    } else if item.taps || item.role is .Button | .Slider {
         let _ = gather(ui, n, item.label_at, false, mut out.text)
     }
     item.label_len = out.text.len() - item.label_at

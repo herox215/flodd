@@ -55,7 +55,12 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
 
   const box = () => canvas.getBoundingClientRect()
   const scale = () => Math.min(3, window.devicePixelRatio || 1)
-  let { width: w, height: h } = box(), dense = scale()
+  // As large as the browser shows it, which is in whole pixels of the screen. Else it would stretch the picture and blur it.
+  const room = () => {
+    const r = box(), dense = scale(), long = (from, to) => (Math.round(to * dense) - Math.round(from * dense)) / dense
+    return [long(r.left, r.right), long(r.top, r.bottom)]
+  }
+  let [w, h] = room(), dense = scale()
   const app = lend(given, (at, n) => e.fl_open(w, h, scale(), at, n))
   if (!app) throw new Error("the fonts could not be read")
   const words = systemWords()
@@ -162,7 +167,7 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
     keyboard.mirror()
   }, paths)
   const work = jobs({ e, app, canvas, lend, ask, decode: decoder(), words, more, places, service, texts: all => translated(all) })
-  const keyboard = typing({ e, app, canvas, input, lend, send, ask })
+  const keyboard = typing({ e, app, canvas, input, lend, send, ask, now })
   const voice = reader({ e, app, canvas, now, keyboard, link: places.link, acted: () => { work(); ask() }, leave: () => send(KIND.key, 0, ESCAPE, 0, 0) })
   printing({ voice, resize: high => { send(KIND.resize, 0, w, high ?? h, scale()); now() } })
   const translated = translation({ e, app, lend, ask, root: voice.root })
@@ -218,14 +223,14 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
     el.addEventListener("pointerup", pointer(KIND.up))
     el.addEventListener("pointercancel", pointer(KIND.cancel))
     el.addEventListener("pointerleave", ev => { if (mouse && !voice.root.contains(ev.relatedTarget) && ev.relatedTarget !== canvas) { mouse = null; hover([-1, -1]) } })
-    for (const type of ["touchstart", "touchmove"]) el.addEventListener(type, ev => { if (held) ev.preventDefault() }, { passive: false })
+    for (const type of ["touchstart", "touchmove"]) el.addEventListener(type, ev => { if (held && ev.cancelable) ev.preventDefault() }, { passive: false })
     el.addEventListener("mousedown", ev => ev.preventDefault())
     // Holding a finger selects a word; the browser's own menu would end the touch.
     el.addEventListener("contextmenu", ev => { if (by !== "mouse") ev.preventDefault() })
     el.addEventListener("wheel", ev => {
       const r = box()
       const [x, y] = [ev.clientX - r.left, ev.clientY - r.top]
-      const unit = ev.deltaMode === 1 ? LINE : 1
+      const unit = [1, LINE, h][ev.deltaMode]
       // Two fingers on a touchpad come as a wheel with Ctrl held, too.
       if (ev.ctrlKey) {
         if (send(KIND.wheel, 2, x, y, ev.deltaY * unit) & HELD) ev.preventDefault()
@@ -237,7 +242,7 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
       const way = (side && ev.deltaX || ev.deltaY) * unit
       // A wheel turns in notches. A touchpad sends many small ways, which are smooth already. Now and then one of them is as long
       // as a notch, so what follows a touchpad closely is still the touchpad.
-      const notch = ev.deltaMode === 1 || (ev.wheelDeltaY && ev.wheelDeltaY % NOTCH === 0)
+      const notch = ev.deltaMode > 0 || (ev.wheelDeltaY && ev.wheelDeltaY % NOTCH === 0)
       if (!side && notch && ev.timeStamp - padded > LULL) glide(x, y, way)
       else {
         // A page cannot tell fingers on a touchpad from what rolls on after them, only that new ones came.
@@ -255,6 +260,8 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
   document.addEventListener("keydown", ev => {
     if (ev.defaultPrevented || ev.target === keyboard.input()) return
     if (ev.key === "Escape" && send(KIND.key, 0, ESCAPE, 0, 0) & USED) ev.preventDefault()
+    // What lies over the canvas has its own keys, such as Space for a video.
+    if (ev.target !== document.body && ev.target !== canvas && !voice.root.contains(ev.target)) return
     // The keys that scroll any page. A list with the focus scrolls by itself, and Space presses a control.
     if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.matches("input, textarea, [role=textbox], .scrolls")) return
     if (ev.key === " " && ev.target.matches("button")) return
@@ -266,8 +273,8 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
     else glide(w / 2, h / 2, way)
   })
 
-  new ResizeObserver(() => {
-    const { width, height } = box()
+  const resized = () => {
+    const [width, height] = room()
     // The observer also reports the size that the app opened with.
     if (!width || !height || (width === w && height === h && scale() === dense)) return
     w = width; h = height; dense = scale()
@@ -277,7 +284,11 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
     voice.size()
     // The browser shows the new size right after this, so the picture for it cannot wait for the next frame.
     now()
-  }).observe(canvas)
+  }
+  new ResizeObserver(resized).observe(canvas)
+  // On another screen the same size can have more pixels, which is nothing to the observer.
+  const watch = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", () => { resized(); watch() }, { once: true })
+  watch()
   document.addEventListener("visibilitychange", () => { if (document.hidden) send(KIND.pause, 0, 0, 0, 0) })
   surface()
   voice.size()

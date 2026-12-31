@@ -420,7 +420,7 @@ const CLOCK: u64 = 0x5ec5
 
 /// Whether a node that has its place already lies well outside of the window.
 @inline(never)
-priv fn Tree.far_away(t: Tree, n: u32, window: Size) -> bool {
+fn Tree.far_away(t: Tree, n: u32, window: Size) -> bool {
     // What is turned or zoomed may be seen elsewhere.
     if t.nodes[n.to_u64()].size.h <= 0.0 { return false }
     let up = n
@@ -479,7 +479,8 @@ fn Tree.scene(t: Tree, id: u64) -> u64 {
 priv fn Ui.end_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera, move g: Space<Msg>) {
     if g.restless { if ui.tree.far_away(n, ui.window) { ui.naps.push(n) } else { ui.animating = true } }
     let id = ui.tree.nodes[n.to_u64()].id
-    let size = ui.tree.nodes[n.to_u64()].size
+    // Where the named parts are depends on it.
+    let size = if g.named.is_empty() { Size { } } else { hears_size(mut ui.tree, n) }
     let k = ui.tree.scene(id)
     ui.tree.spaces[k].meshes = std.mem.take(mut g.meshes)
     // Most spaces have no bones, and then both lists are empty.
@@ -496,8 +497,6 @@ priv fn Ui.end_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera, move g: Space<Msg>
     let moves = ui.animating
     ui.tree.set_scene(k, n, move g.pile.shapes, move g.pile.counts, move g.pile.clear, eye, moves, changed)
     ui.tree.spaces[k].parts.clear()
-    // The layout has not been there yet, so where they are is known in another round.
-    if !g.named.is_empty() && size.w <= 0.0 { ui.tree.short_list = true }
     let turned = ui.turned
     ui.turn_to(false)
     let i: u64 = 0

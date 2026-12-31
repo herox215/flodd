@@ -25,7 +25,6 @@ pub fn Ui.text_button<Msg>(mut ui: Ui<Msg>, label: str, th: Theme, move msg: Msg
 pub fn Ui.disabled_button<Msg>(mut ui: Ui<Msg>, label: str, th: Theme) {
     ui.meaning(Meaning { role: .Button })
     let style = Style { h: .Least(th.height), pad: Insets.xy(20.0, 0.0), main: .Center, cross: .Center, radius: th.round(th.height), bg: th.line.dim(0.6) }
-    ui.label(label)
     ui.row(style) { mut ui => ui.text(label, TextStyle { size: th.text_size, color: th.muted.dim(0.7), bold: true, align: .Center }) }
 }
 

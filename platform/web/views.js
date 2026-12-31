@@ -4,6 +4,8 @@ import { ORDER } from "./orders.js"
 
 const views = new Map()
 let ground
+// Another scheme, such as javascript:, could run code in this page.
+const loads = url => { try { return /^https?:/.test(new URL(url, document.baseURI).protocol) } catch { return false } }
 function drop(id) {
   views.get(id).end?.()
   views.get(id).remove()
@@ -61,8 +63,8 @@ DEVICE[ORDER.views] = ({ body }) => {
       el.loop = !!(flags & 8)
       el.muted = !!(flags & 16)
     }
-    // Setting it again would load it again. Another scheme, such as javascript:, could run code in this page.
-    if (el.from !== url) { el.from = url; el.src = /^https?:/i.test(new URL(url, document.baseURI).protocol) ? url : "about:blank"; el.plays = false }
+    // Setting it again would load it again.
+    if (el.from !== url) { el.from = url; el.src = loads(url) ? url : "about:blank"; el.plays = false }
     if (!page && !image && el.plays !== plays) {
       el.plays = plays
       if (plays) el.play().catch(err => console.warn("the video does not start:", err.message))

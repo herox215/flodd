@@ -48,3 +48,18 @@ test "slanted letters lean to the right" {
         assert a.h == b.h && a.dy == b.dy && b.w > a.w + 4
     }
 }
+
+test "slanted letters are the same in strips of the window" {
+    provide { std.sys.Host } {
+        let app = App.new(0u64, test_fonts()?, 90.0, 120.0)
+        let _ = app.frame(0.0, stroke_view, stroke_on)
+        let c = flodd.raster.Canvas.new(90.0, 120.0, 1.0)
+        let whole: Vec<u32> = Vec.filled(c.pixels(), 0)
+        let _ = c.draw(app.list, app.fonts, mut whole)
+        for top in 0..12u32 {
+            let strip: Vec<u32> = Vec.filled(900, 0)
+            c.rows(app.list, app.fonts, mut strip, top * 10)
+            assert strip[..] == whole[top.to_u64() * 900..(top.to_u64() + 1) * 900]
+        }
+    }
+}

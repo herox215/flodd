@@ -181,6 +181,8 @@ const tests = {
     await says("45° NE")
     await says("Turns 0, 90 and 0 degrees a second")
     await says("Leans 30 degrees")
+    // The second comes before the app wants one again, and is the last for now.
+    await points(100)
     await points(271)
     await says("271° W")
     // Upright, with its back to the south.
@@ -191,7 +193,7 @@ const tests = {
     await points(0)
     await says("90° E")
     await says("Turns -90, 0 and 0 degrees a second")
-    await tap("Stop")
+    await page.locator(".flodd-reader").getByRole("button", { name: "Stop" }).click() // it lies below the window now
     await points(200)
     await new Promise(done => setTimeout(done, 300))
     await says("90° E")

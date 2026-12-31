@@ -29,7 +29,7 @@ public class ViewsTest {
     private final Activity activity = Robolectric.buildActivity(Activity.class).create().start().resume().visible().get();
     private final ViewGroup ground = activity.findViewById(android.R.id.content);
     private final List<String> heard = new ArrayList<>();
-    private final Views views = new Views(activity, (from, text) -> heard.add(from + " " + text), new Calls(activity, null)::view);
+    private final Views views = new Views(activity, (from, text) -> heard.add(from + " " + text), new Calls(activity, () -> 0, null)::view);
 
     private static String at(View v) {
         FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) v.getLayoutParams();

@@ -240,6 +240,26 @@ test "a frame waits for words, and each is ordered once" {
     }
 }
 
+test "a screen full of large emoji does not order them again for every picture" {
+    provide { std.sys.Host } {
+        let app = App.new<Page, str>(Page { text: "😀 😃 😄 😁" }, test_fonts()?, 400.0, 300.0)
+        app.use_system(2.0)
+        let rounds: Vec<u64> = []
+        for i in 0..5u64 {
+            app.ui.repaint = true
+            let ordered: u64 = 0
+            while app.frame(i.to_f64(), show, store).waits {
+                for o in app.next_words() { app.take_word(o.key, measured(o.text)) }
+                app.took_words()
+                for o in app.next_pieces() { ordered += 1; app.take_piece(o.key, Piece { w: 1, h: 1, dx: 0, dy: -1, colored: true, bytes: Vec.filled(3000000, 255) }) }
+            }
+            rounds.push(ordered)
+        }
+        // They need more than is kept at first.
+        assert rounds == [4, 4, 0, 0, 0]
+    }
+}
+
 test "a long word is drawn in parts that meet, and only where it is seen" {
     provide { std.sys.Host } {
         let text = ""

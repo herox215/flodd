@@ -60,6 +60,12 @@ fn motion(m: Motion, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             ui.label("Angle")
             ui.slider(m.tilt, th) { v => Msg.Motion(.Tilt(v)) }
         }
+        part("Towards the reader", "The card leans back at the lower edge of the window and faces you in the middle. Scroll the page.", th, mut ui) { mut ui =>
+            ui.passing(flodd.Style { w: .Fill, pad: flodd.Insets.xy(20.0, 0.0) }) { mut ui, _x, y =>
+                let lean = if ui.is_still() { 0.0 } else { std.num.clamp(y, -1.0, 1.0) * 40.0 }
+                ui.turn(flodd.Pose { turn_x: lean, eye: 600.0 }, flodd.Style { w: .Fill, h: .Px(130.0) }) { mut ui => scene(2, 16.0, mut ui) }
+            }
+        }
         part("Closer with two fingers", "Letters and icons stay sharp.", th, mut ui) { mut ui =>
             ui.zoom(m.zoom, 6.0, flodd.Style { w: .Fill, h: .Px(200.0), radius: 16.0 }, { z => Msg.Motion(.Zoom(z)) }) { mut ui =>
                 ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center, gap: 8.0, radius: 16.0, bg: th.page }) { mut ui =>

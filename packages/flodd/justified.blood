@@ -17,9 +17,7 @@ priv const SPREAD: u64 = 3
 fn justify(mut t: Tree, i: u64, fonts: Fonts) {
     let n = t.nodes[i]
     if !(n.kind is .Text) || n.lines.len() < 2 || n.waits { return }
-    let row = row_height(n, fonts.pick(n.font))
     fill_lines(mut t.nodes[i], fonts)
-    if !t.nodes[i].spans.is_empty() && find_spots(mut t.nodes[i], fonts, row) { t.short_list = true }
 }
 
 /// Whether the line `row` goes on in the next one.

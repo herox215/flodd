@@ -79,12 +79,14 @@ fn short_number(v: f32) -> str {
 
 /// The lowest and the highest line, and how far the lines are apart: 1, 2 or 5 times a power of ten.
 fn chart_scale(low: f32, high: f32, lines: f32) -> (f32, f32, f32) {
-    let span = if high > low { high - low } else { 1.0 }
+    // Numbers that are nearly alike get a little room, so that a step is large enough to count beside them.
+    let least = std.f32.max(low.abs(), high.abs()) * 0.00001
+    let span = std.f32.max(if high > low { high - low } else { 1.0 }, least)
     let step: f32 = 1.0
     while step * lines < span { step *= 10.0 }
     while step * 0.1 * lines >= span { step *= 0.1 }
     if step * 0.2 * lines >= span { step *= 0.2 } else if step * 0.5 * lines >= span { step *= 0.5 }
-    (std.f32.floor(low / step) * step, std.f32.ceil((if high > low { high } else { low + 1.0 }) / step) * step, step)
+    (std.f32.floor(low / step) * step, std.f32.ceil((if high - low >= span { high } else { low + span }) / step) * step, step)
 }
 
 /// The least and the most that has to fit.
@@ -105,11 +107,13 @@ fn Chart.ends(c: Chart) -> (f32, f32) {
     if low > high { (0.0, 1.0) } else { (low, high) }
 }
 
+priv const MOST_LINES: u64 = 100
+
 /// Draws all of it and answers where the fields for the names are.
 priv fn Ui.chart_ground<Msg>(mut ui: Ui<Msg>, n: u32, c: Chart, at: Option<u64>, th: Theme) -> Rect {
-    let size = ui.tree.nodes[n.to_u64()].size
-    let window = (ui.window.w * 4.0).to_u64() * 65536 + (ui.window.h * 4.0).to_u64()
-    if ui.tree.nodes[n.to_u64()].rows != window { ui.tree.nodes[n.to_u64()].rows = window; ui.tree.short_list = true }
+    let whole = hears_size(mut ui.tree, n)
+    let pad = ui.tree.nodes[n.to_u64()].style.pad
+    let size = Size { w: whole.w - pad.l - pad.r, h: whole.h - pad.t - pad.b }
     if size.w < 40.0 || size.h < 40.0 || c.names.is_empty() { return Rect { } }
     let font = TextStyle { size: th.text_size * 0.8, color: th.muted }
     let (least, most) = c.ends()
@@ -122,13 +126,15 @@ priv fn Ui.chart_ground<Msg>(mut ui: Ui<Msg>, n: u32, c: Chart, at: Option<u64>,
     area.w = size.w - area.x
     let up = area.h / (high - low)
     let field = area.w / c.names.len().to_f32()
+    // It hangs in the chart and does not count for the size of that, or a chart without a height of its own would never get smaller.
+    let hung = ui.hang_at(size.w * 0.5, 0.0, 0.0)
     ui.draw(size.w, size.h) { mut d =>
-        let v = low
-        while v <= high + step * 0.01 {
+        // A number without an end has no lines.
+        for i in 0..std.num.min(((high - low) / step + 0.5).to_u64(), MOST_LINES) + 1 {
+            let v = low + i.to_f32() * step
             let y = area.y + (high - v) * up
             d.line([(area.x, y), (size.w, y)], if v.abs() < step * 0.01 { 1.5 } else { 1.0 }, th.line)
             d.text("${short_number(v)}${c.unit}", area.x - 6.0, y, TextStyle { align: .End, ..font })
-            v += step
         }
         // Names that would touch each other are left out evenly.
         let longest: u64 = 1
@@ -140,6 +146,7 @@ priv fn Ui.chart_ground<Msg>(mut ui: Ui<Msg>, n: u32, c: Chart, at: Option<u64>,
         if at is .Some(i) { if i < c.names.len() { fill_box(mut d, area.x + i.to_f32() * field, area.y, field, area.h, th.accent.dim(0.1)) } }
         for k in 0..c.series.len() { c.draw_series(k, area, high, up, field, th, mut d) }
     }
+    close(mut ui, hung)
     if at is .Some(i) { if i < c.names.len() { ui.chart_card(c, i, area, field, th) } }
     area
 }

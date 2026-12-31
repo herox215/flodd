@@ -14,6 +14,9 @@ pub struct Drawing {
     /// Moves the middle of the drawing to the middle of the square that an icon fills.
     priv dx: f32 = 0.0
     priv dy: f32 = 0.0
+    /// The least and the most that a shape reaches to, down or to the right, in 64ths of a unit.
+    priv low: i32 = 0
+    priv high: i32 = 0
 }
 
 @derive(Copy)
@@ -37,6 +40,7 @@ fn Ui.show_drawing<Msg>(mut ui: Ui<Msg>, w: f32, h: f32, d: Drawing) {
     let turned = ui.turned
     ui.turn_to(false)
     let side = std.f32.max(w, h)
+    let beyond = std.num.max(-d.low, d.high - (side * 64.0).to_i32()).to_f32() / 64.0
     let from: u64 = 0
     for p in d.parts {
         let own = needs_drawing(d, from, p.1)
@@ -46,6 +50,8 @@ fn Ui.show_drawing<Msg>(mut ui: Ui<Msg>, w: f32, h: f32, d: Drawing) {
                 // It hangs at the middle, which stays where it is when a box around the drawing leaves it less room.
                 let spot = with_arg(mut ui, .Spot, Style { w: .Fill, h: .Fill, pad: Insets { l: w * 0.5, t: h * 0.5 } }, 0.5)
                 ui.faded_icon(Icon { path: own, unit: side * 64.0 }, side, color, fade)
+                let icon = ui.tree.nodes[spot.node.to_u64()].first
+                ui.tree.nodes[icon.to_u64()].content = beyond
                 close(mut ui, spot)
             }
             .Words { font, x, y } => ui.words_at(own, font, x, y)
@@ -149,6 +155,8 @@ priv fn Drawing.put(mut d: Drawing, op: str, x: f32, y: f32) {
     if d.x == ax && d.y == ay { return }
     d.x = ax
     d.y = ay
+    d.low = std.num.min(d.low, std.num.min(ax, ay))
+    d.high = std.num.max(d.high, std.num.max(ax, ay))
     d.path.push(op)
     d.number(ax)
     d.number(ay)

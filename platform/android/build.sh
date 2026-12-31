@@ -8,6 +8,8 @@
 # Needs blood, zip, a JDK, and ANDROID_HOME with an NDK, build-tools and one platform.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# Since Bash 5.2 an & in the name of a folder would stand for what is replaced below.
+shopt -u patsub_replacement 2>/dev/null || :
 name=${1:-tasks}; here=platform/android; gpu=platform/gpu
 latest() { find "$1" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1; }
 export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$(latest "$ANDROID_HOME/ndk")}
@@ -39,11 +41,11 @@ start_with() { # CLASS: makes it the app's Application
   sed -i.bak "s/<application /&android:name=\"dev.flodd.$1\" /" "$manifest"
 }
 reads_codes() { case " $uses " in *" scan "*) host+=("$here/scan.c") ;; esac; case " $uses " in *" compute "*) host+=("$here/compute.c") ;; esac; draws_spaces; }
-draws_spaces() { case " $uses " in *" space "*) native_host+=(-DSPACE) ;; esac; for part in surfaces shade figures crowds matter sky mirrors lamps bloom sprays samples; do case " $uses " in *" $part "*) native_host+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done; case " $uses " in *" effect "*) native_host+=(-DEFFECT) ;; esac; case " $uses " in *" looks "*) native_host+=(-DLOOKS) ;; esac; case " $uses " in *" behind "*) native_host+=(-DBEHIND) ;; esac; }
+draws_spaces() { case " $uses " in *" space "*) native_host+=(-DSPACE) ;; esac; for part in surfaces shade figures crowds grains matter sky mirrors lamps bloom sprays samples; do case " $uses " in *" $part "*) native_host+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done; case " $uses " in *" effect "*) native_host+=(-DEFFECT) ;; esac; case " $uses " in *" looks "*) native_host+=(-DLOOKS) ;; esac; case " $uses " in *" behind "*) native_host+=(-DBEHIND) ;; esac; }
 # What an app that scans or computes, or in which solids fall, has more of. All use the core from another thread.
 more() { case " $uses " in *" scan "*) echo platform/scan/embed_scan.blood ;; esac; case " $uses " in *" compute "*) echo platform/compute/embed_compute.blood ;; esac; case " $uses " in *" matter "*) echo platform/matter/embed_matter.blood platform/matter/embed_crew.blood ;; esac; }
 # What the app uses of packages/flodd/device.blood and database.blood. A development build has all, because the next change may use it.
-uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online held compute view film own secret prove enter record stream talk full call push bluetooth fetch timer keep open texts pictures space surfaces shade figures crowds sky mirrors lamps bloom sprays effect samples looks behind matter fill"
+uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online held compute view film own secret prove enter record stream talk full call push bluetooth fetch timer keep open texts pictures space surfaces shade figures crowds grains sky mirrors lamps bloom sprays effect samples looks behind matter fill"
 
 cp "$here/AndroidManifest.xml" "$manifest"
 own=$(sh tools/flodd about "$name" "$manifest") # the app's own id, if it has one
@@ -117,19 +119,19 @@ case " $uses " in *" reminder "*) rules+=(--pg-conf "$here/reminder.pro") ;; esa
 
 cp "$(sh tools/flodd letters "$name")" "$out/assets/fonts"
 mkdir "$out/assets/pictures"
-for file in assets/*.png assets/*.jpg; do # their names are what the app calls them
+shopt -s nocaseglob
+for file in assets/*.png assets/*.jpg assets/*.jpeg assets/*.webp assets/*.gif; do # their names are what the app calls them
   if grep -qF "${file#assets/}" examples/"$name"/*.blood; then cp "$file" "$out/assets/pictures/"; fi
 done
+shopt -u nocaseglob
 [ -n "${DEV:-}" ] || sh tools/flodd pictures "$out/assets/pictures"
-if [ -z "$(ls "$out/assets/pictures")" ] && grep -qF 'ui.image(' examples/"$name"/*.blood; then
-  echo "$name calls ui.image, but no picture was packed: no file name from assets/ stands in full in examples/$name/*.blood. An app that only fetches its pictures needs none." >&2
-fi
 "$tools/aapt2" compile --dir $here/res -o "$out/res.zip"
 [ -z "$own_code" ] || own_parts
 "$tools/aapt2" link -I "$platform" --manifest "$manifest" ${link[@]+"${link[@]}"} -A "$out/assets" "$out/res.zip" ${res[@]+"${res[@]}"} -o "$out/raw.apk"
 [ -z "$own_code" ] || own_classes
 
-lint=(-Xlint:all,-options -Werror); if [ -n "$own_code" ]; then lint=(-Xlint:none); fi # what an app writes is its own affair
+# What a newer platform calls deprecated is no error, because the app also runs on older ones. What an app writes is its own affair.
+lint=(-Xlint:all,-options,-deprecation,-removal -Werror); if [ -n "$own_code" ]; then lint=(-Xlint:none); fi
 javac -g:source,lines "${lint[@]}" --release 11 -cp "$platform$jars" -d "$out/classes" "${sources[@]}"
 if [ -n "$own_code" ]; then while IFS= read -r file; do classes+=("$file"); done < <(find "$out/classes" -name "*.class" ! -path "$out/classes/dev/flodd/[!/]*.class" -o -path "$out/classes/dev/flodd/*/*.class"); fi
 if [ -n "${DEV:-}" ]; then

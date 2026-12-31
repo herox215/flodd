@@ -130,8 +130,53 @@ test "a part in a stretched row and one out of sight come to rest" {
         assert shows_text(app, "200 by 80")
         let f = app.frame(16.0, rooms, hear)
         assert !f.animating && app.ui.tree.stats.builds == 0
+        // The row measures it twice, and only the last room counts: one build for the new width and one for the new room.
+        app.state.side = 120.0
+        app.refresh()
+        let g = app.frame(32.0, rooms, hear)
+        assert shows_text(app, "180 by 80") && !g.animating
+        assert app.ui.tree.stats.builds == 2
         let hidden = in_rooms(Rooms { plan: .Hidden })?
-        let g = hidden.frame(16.0, rooms, hear)
-        assert !g.animating && hidden.ui.tree.stats.builds == 0
+        let h = hidden.frame(16.0, rooms, hear)
+        assert !h.animating && hidden.ui.tree.stats.builds == 0
+    }
+}
+
+/// Two parts of 100 and 200 pixels that change places, each as high as wide.
+priv fn swapping(s: Rooms, mut ui: Ui<RoomMsg>) {
+    ui.row(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.stack(Style { w: .Px(s.side), h: .Px(s.side) }) { mut ui => as_told(Style { w: .Fill, h: .Fill }, mut ui) }
+        ui.stack(Style { w: .Px(300.0 - s.side), h: .Px(300.0 - s.side) }) { mut ui => as_told(Style { w: .Fill, h: .Fill }, mut ui) }
+    }
+}
+
+test "two rooms that change places are both built again" {
+    provide { std.sys.Host } {
+        let app = App.new<Rooms, RoomMsg>(Rooms { }, test_fonts()?, 300.0, 300.0)
+        for side in [100.0f32, 200.0, 100.0] {
+            app.state.side = side
+            app.refresh()
+            let _ = app.frame(side.to_f64(), swapping, hear)
+            assert app.list.text == "${room_text(side, side)}${room_text(300.0 - side, 300.0 - side)}"
+        }
+    }
+}
+
+/// With much room it says something short, which leaves it little room, and then something longer, which makes more.
+priv fn undecided(_s: Rooms, mut ui: Ui<RoomMsg>) {
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.column(Style { cross: .Stretch }) { mut ui =>
+            ui.box(Style { w: .Px(30.0), h: .Px(10.0) })
+            ui.room(Style { }) { mut ui, w, _h => ui.box(Style { w: .Px(if w > 60.0 { 20.0 } else { 50.0 }), h: .Px(10.0) }) }
+        }
+    }
+}
+
+test "a part that never fits its room does not keep the page awake" {
+    provide { std.sys.Host } {
+        let app = App.new<Rooms, RoomMsg>(Rooms { }, test_fonts()?, 300.0, 300.0)
+        let frames: u64 = 0
+        while app.frame(frames.to_f64() * 16.0, undecided, hear).animating && frames < 100 { frames += 1 }
+        assert frames > 2 && frames < 20
     }
 }

@@ -98,6 +98,20 @@ const tests = {
     await same("replaced")
     await context.close()
   },
+  async "an arrow right after a new word stops at its letters, although no frame has measured it"() {
+    const { click, type, press, text, both, context } = await open()
+    await click(NOTE)
+    await press("Control+a")
+    await type("a")
+    await both(page => page.evaluate(() => {
+      const input = document.activeElement
+      input.setRangeText("हिन्द", 1, 1, "end")
+      input.dispatchEvent(new InputEvent("input", { bubbles: true }))
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }))
+    }))
+    assert.equal(await text(), "aहि|न्द")
+    await context.close()
+  },
   async "emoji look the same wherever they stand"() {
     // Each has its own place on the screen and in the atlas, and other places with every density.
     const many = Array.from({ length: 64 }, (_, i) => String.fromCodePoint(0x1f600 + i)).join("")

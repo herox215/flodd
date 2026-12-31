@@ -87,7 +87,7 @@ pub fn Ui.date_picker<Msg>(mut ui: Ui<Msg>, d: Dates, words: DateWords, th: Them
                 let year = d.first.year + i.to_u32()
                 pick_cell(mut ui, "$year", "", year == s.year, true, th, send(.Show(s.in_month(year, s.month))))
             }
-            if fresh { start_at(mut ui, id, ((s.year - d.first.year) / 3).to_f32() * (CELL + 4.0) - CELL * 2.0) }
+            if fresh { start_at(mut ui, id, ((std.num.max(s.year, d.first.year) - d.first.year) / 3).to_f32() * (CELL + 4.0) - CELL * 2.0) }
         } else {
             ui.row(Style { w: .Fill }) { mut ui => for i in 0..7u64 { day_name(mut ui, words.days[if words.sunday_first { (i + 6) % 7 } else { i }], th) } }
             let lead = Day { day: 1, ..s }.weekday()

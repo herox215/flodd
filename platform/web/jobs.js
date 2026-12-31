@@ -107,7 +107,14 @@ export function jobs({ e, app, canvas, lend, ask, decode, words, places, service
   }
 
   function run() {
-    for (let order; (order = next()); ) carryOut(...order)
+    for (let order; (order = next()); ) {
+      // One that no browser can do, such as opening an address that is none, must not hold up the others.
+      try { carryOut(...order) } catch (err) {
+        if (err instanceof WebAssembly.RuntimeError) throw err // the app itself broke off
+        console.warn("refused:", err.message)
+        queueMicrotask(() => answer(order[1], RESULT.refused))
+      }
+    }
   }
   return run
 }

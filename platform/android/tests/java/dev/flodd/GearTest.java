@@ -12,6 +12,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.WindowManager;
 import android.webkit.MimeTypeMap;
@@ -88,6 +89,23 @@ public class GearTest {
 
     private static KeyEvent key(int code, int held) { return new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, code, 0, held); }
 
+    /** A key of a keyboard that writes `sign` with it. */
+    private static KeyEvent key(int code, int held, int sign) {
+        return new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, code, 0, held) { @Override public int getUnicodeChar(int with) { return sign; } };
+    }
+
+    @Test
+    public void knowsShortcutsOnEveryKeyboard() {
+        List<String> all = List.of("Mod+K", "Mod+Ü", "/", "^");
+        assertEquals("Mod+K", Gear.shortcut(key(KeyEvent.KEYCODE_K, KeyEvent.META_CTRL_ON, 'л'), all, true));
+        assertEquals("Mod+K", Gear.shortcut(key(KeyEvent.KEYCODE_K, KeyEvent.META_CTRL_ON, 'κ'), all, true));
+        assertEquals("Mod+Ü", Gear.shortcut(key(KeyEvent.KEYCODE_LEFT_BRACKET, KeyEvent.META_CTRL_ON, 'ü'), all, true));
+        assertEquals("/", Gear.shortcut(key(KeyEvent.KEYCODE_7, KeyEvent.META_SHIFT_ON, '/'), all, false));
+        // A key that waits for the letter it belongs on.
+        assertEquals("^", Gear.shortcut(key(KeyEvent.KEYCODE_GRAVE, 0, KeyCharacterMap.COMBINING_ACCENT | '^'), all, false));
+        assertNull(Gear.shortcut(key(KeyEvent.KEYCODE_EQUALS, 0, KeyCharacterMap.COMBINING_ACCENT | 0xb4), all, false));
+    }
+
     @Test
     public void aLineCarriesTextsAndBytesBothWays() throws Exception {
         try (ServerSocket server = new ServerSocket(0)) {
@@ -114,6 +132,43 @@ public class GearTest {
             out.write(new byte[]{(byte) 136, 0});
             assertEquals("0 ", next());
             line.say(new byte[1], true); // too late, and no harm
+        }
+    }
+
+    @Test
+    public void aLineSurvivesWordsThatComeTooEarly() throws Exception {
+        try (ServerSocket server = new ServerSocket(0)) {
+            Line line = new Line("ws://localhost:" + server.getLocalPort(), this::on);
+            line.say("early".getBytes(StandardCharsets.UTF_8), true);
+            Socket s = server.accept();
+            line.say("early".getBytes(StandardCharsets.UTF_8), true);
+            DataInputStream in = new DataInputStream(s.getInputStream());
+            String asked = head(in);
+            line.say("early".getBytes(StandardCharsets.UTF_8), true);
+            s.getOutputStream().write(("HTTP/1.1 101 Fine\r\nSec-WebSocket-Accept: " + Line.answer(asked.split("Sec-WebSocket-Key: ")[1].split("\r")[0]) + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            assertEquals("101 ", next());
+            line.say("now".getBytes(StandardCharsets.UTF_8), true);
+            assertEquals("1 now", frame(in));
+            line.close();
+            line.close();
+        }
+    }
+
+    @Test
+    public void aLineThatIsClosedBeforeItIsOpenLeavesNothing() throws Exception {
+        try (ServerSocket server = new ServerSocket(0)) {
+            for (boolean early : new boolean[] {true, false}) {
+                Line line = new Line("ws://localhost:" + server.getLocalPort(), this::on);
+                if (early) line.close();
+                server.setSoTimeout(early ? 300 : 5000);
+                try (Socket s = server.accept()) {
+                    s.setSoTimeout(5000);
+                    if (!early) line.close();
+                    while (s.getInputStream().read() >= 0) { } // the other side has hung up
+                } catch (java.net.SocketTimeoutException e) {
+                    assertTrue(e.toString(), early && e.getMessage().startsWith("Accept"));
+                }
+            }
         }
     }
 

@@ -1,4 +1,4 @@
-// Builds a new app in a folder with a space in its path, for the web and on Linux also with a window, and opens the website with `flodd serve`:
+// Builds a new app in a folder with a space and signs of the shell in its path, for the web and on Linux also with a window, and opens the website with `flodd serve`:
 //   node platform/dev/build_test.mjs
 import assert from "node:assert/strict"
 import { execFileSync, spawn, spawnSync } from "node:child_process"
@@ -10,11 +10,13 @@ import { fileURLToPath } from "node:url"
 
 const flodd = fileURLToPath(new URL("../../flodd", import.meta.url))
 const linux = spawnSync("pkg-config", ["--exists", "gtk4", "libsoup-3.0", "egl", "glesv2"]).status === 0 && process.platform === "linux"
-const dir = mkdtempSync(join(tmpdir(), "flodd build "))
+const dir = mkdtempSync(join(tmpdir(), "flodd R&D $HOME "))
 let server
 try {
   execFileSync(flodd, ["create", "--name", "Spacey", "--platforms", linux ? "web,linux" : "web"], { cwd: dir })
   for (const kind of ["release", "debug"]) execFileSync(flodd, ["build", kind], { cwd: dir, stdio: ["ignore", "ignore", "inherit"] })
+  // The second build did not take the first one for a part of the app.
+  assert(!existsSync(join(dir, ".flodd/examples/spacey/build")))
   if (linux) assert(statSync(join(dir, "build/release/linux/spacey")).size > 0 && existsSync(join(dir, "build/debug/linux/spacey")))
 
   const site = join(dir, "build/release/web")
