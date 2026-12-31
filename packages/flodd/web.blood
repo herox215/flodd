@@ -56,7 +56,7 @@ priv fn needs_web(mut t: Tree, n: u32, url: str) {
 pub fn Ui.web_state<Msg>(ui: Ui<Msg>, url: str) -> WebImage { state_of(ui.tree, key_of(url)) }
 
 priv fn state_of(t: Tree, key: u64) -> WebImage {
-    if t.sizes.get(key) is .Some(_) { return .Here }
+    if t.known.get(key) is .Some(_) { return .Here }
     for f in t.web.all { if f.key == key { return if f.state is .Rests(_) | .Failed { .Failed } else { .Loading } } }
     .Loading
 }
@@ -105,7 +105,7 @@ fn App.load_pictures<S, Msg>(mut app: App<S, Msg>, parts: Parts) {
         // A place that shows a picture of the app now still has the address from before.
         if key_of(app.ui.tree.nodes[i].text) != key { continue }
         shown.push(key)
-        if app.ui.tree.sizes.get(key) is .None && app.ui.tree.reached(n, app.ui.window, 0) { next.push(n) }
+        if app.ui.tree.known.get(key) is .None && app.ui.tree.reached(n, app.ui.window, 0) { next.push(n) }
     }
     app.ui.tree.web.all.retain { f => f.state is .Under(_) | .Sought(_) | .Here || shown.contains(f.key) }
     let running: u64 = 0

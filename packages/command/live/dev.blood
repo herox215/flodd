@@ -24,6 +24,9 @@ pub extern service Parents {
 
 /// Milliseconds between two looks at the files, or ten times as long as a look takes.
 priv const LOOK: u64 = 20
+/// So many rows of blood run down the terminal while the first version is made, see `Tide.pour`. An app that shows in the terminal has
+/// all of it anyway.
+priv const BLOOD_ROWS: i64 = 12
 /// How a terminal's old version makes room, see packages/console/changes.blood.
 priv const RENEWED: u8 = 75
 
@@ -105,9 +108,9 @@ fn dev(args: Vec<str>) -> u8 needs { Outside } fails { command.Refused, std.sys.
     let (files_source, package) = (files.source.clone(), session.package.clone())
     let d = Dev { files, session, out: std.sys.Fs.resolve(out)?, news: "${std.sys.Fs.resolve(out)?}/news", parent: Parents.getppid(), page: move page, phone: PhoneLog { package },
         signals: std.sys.Signals.open([.Int, .Term, .Hup])?, ndk: if w.kind == "android" { newest_ndk()? } else { "" },
+        tide: command.progress.Tide.open([]),
         // An app in this terminal has the whole screen.
-        tide: if w.checks && w.kind != "terminal" { command.progress.Tide.open([]) } else { command.progress.Tide.hidden() },
-        watch: Watch { app: w.app.clone(), source: files_source } }
+        watch: Watch { app: w.app.clone(), source: files_source, wanted: w.checks && w.kind != "terminal" } }
     let code: u8 = try { d.session.start()?; if w.open { show_address(d.session.address)? }; d.run()?; 0 } catch {
         Ended { code } => code
         command.Refused { why, .. } => { d.tide.warn(d.files.own(why)); 1 }
@@ -144,13 +147,20 @@ priv fn Dev.pause(mut d: Dev, ms: u64) needs { Outside } fails { Ended, std.sys.
     }
 }
 
-/// Runs a program while the page still gets its answers. With `shown` it speaks for itself.
+/// Blood runs down the terminal until `Tide.dry`, because there is no app to look at yet.
+priv fn Dev.pour(d: Dev, what: str) needs { Outside } { d.tide.pour(what, if d.session.kind == "terminal" { 1000 } else { BLOOD_ROWS }) }
+
+/// Whether the words of the app go above the water, and do not get into it. An app in this terminal has the whole screen.
+priv fn Dev.passes_on(d: Dev) -> bool { d.tide.is_live() && d.session.kind != "terminal" }
+
+/// Runs a program while the page still gets its answers. With `shown` a person reads what it says at once.
 priv fn Dev.runs(mut d: Dev, words: Vec<str>, env: Vec<str>, shown: bool) -> command.tools.Said needs { Outside } fails { Ended, std.sys.IoError } {
     let c = command_of(words, env)
-    let to: std.sys.Stream = if shown { .Inherit } else { .Capture }
+    let live = shown && d.tide.is_live()
+    let to: std.sys.Stream = if shown && !live { .Inherit } else { .Capture }
     let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: to.clone(), stderr: to, own_group: false, reset_sigpipe: true })?
     loop {
-        let over = try { let done = child.wait_within(5000000)? is .Some(_); if !done { d.pause(0)? }; done } catch { e => { child.abort(); fail e } }
+        let over = try { let done = child.wait_within(5000000)? is .Some(_); if live { d.pass_on(mut child)? }; if !done { d.pause(0)? }; done } catch { e => { child.abort(); fail e } }
         if over { break }
     }
     let o = child.close()?
@@ -194,8 +204,10 @@ priv fn Dev.run(mut d: Dev) needs { Outside } fails { Ended, command.Refused, st
             std.sys.Fs.make_dir_all(d.news)?
             // Until there is something to show.
             loop {
+                d.pour("Building")
                 let why = d.build(false)?
                 if why.is_empty() { break }
+                d.tide.dry()
                 std.sys.Stdio.eprintln(why)
                 d.session.shows(seen, why)?
                 while d.files.stamps(kinds)? == seen { d.pause(LOOK)? }
@@ -240,7 +252,11 @@ priv fn Dev.run(mut d: Dev) needs { Outside } fails { Ended, command.Refused, st
 /// Brings a change to the app. Answers what is wrong with it.
 priv fn Dev.changed(mut d: Dev) -> str needs { Outside } fails { Ended, std.sys.IoError } {
     let start = now()
+    // A page without an app shows blood too.
+    if !(d.page.all { p => p.version > 0 }) { d.pour("Building") }
+    for p in mut d.page { p.builds() }
     let trouble = d.build(d.session.kind == "android")?
+    d.tide.dry()
     let took = now() - start
     if d.phone.crashed && trouble.is_empty() {
         d.phone.crashed = false
@@ -277,12 +293,21 @@ priv fn Dev.tell(d: Dev, trouble: str) needs { std.sys.Fs } fails { std.sys.IoEr
 // An app that runs on this computer.
 
 priv fn Dev.open_app(mut d: Dev) needs { Outside } fails { std.sys.IoError } {
+    d.tide.dry()
     let env = ["FLODD_DEV=${d.news}"].to_vec()
     // Where platform/desktop and packages/console look for the folder of the app.
     if d.store == "test" { env.push("${if std.os.target() is .MacOs { "HOME" } else { "XDG_DATA_HOME" }}=${d.out}/saved") }
     // Its words must not end up in the water.
-    let to: std.sys.Stream = if d.tide.is_live() { .Capture } else { .Inherit }
+    let to: std.sys.Stream = if d.passes_on() { .Capture } else { .Inherit }
     d.child.push(std.sys.spawn_io(command_of([d.program.clone()], env), std.sys.SpawnOptions { stdin: .Inherit, stdout: to.clone(), stderr: to, own_group: false, reset_sigpipe: true })?)
+}
+
+/// Prints what a program has said by now above the water.
+priv fn Dev.pass_on(d: Dev, mut c: std.sys.IoChild) needs { Outside } fails { std.sys.IoError } {
+    let said = std.bytes.Bytes.new()
+    heard(mut c, mut said)
+    let text = std.text.from_utf8_lossy(said.view_of()).trim_end()
+    if !text.is_empty() { d.tide.say(text)? }
 }
 
 /// Takes what a program has said by now. A pipe with nothing in it fails, which must not keep the other one from being read.
@@ -300,11 +325,12 @@ priv fn Dev.hear(mut d: Dev) needs { Outside } fails { std.sys.IoError } {
         let text = d.phone.read(std.text.from_utf8_lossy(news.view_of()))
         if !text.is_empty() { d.tide.say(text)? }
     }
-    if !d.tide.is_live() { return }
-    let said = std.bytes.Bytes.new()
-    if move d.child.try_pop() is .Some(c) { heard(mut c, mut said); d.child.push(move c) }
-    let text = std.text.from_utf8_lossy(said.view_of()).trim_end()
-    if !text.is_empty() { d.tide.say(text)? }
+    if !d.passes_on() { return }
+    if move d.child.try_pop() is .Some(c) {
+        let passed: Result<(), std.sys.IoError> = try d.pass_on(mut c)
+        d.child.push(move c)
+        if passed is .Err(e) { fail e.clone() }
+    }
 }
 
 priv fn Dev.close_app(mut d: Dev) needs { Outside } {
@@ -326,6 +352,7 @@ priv fn Dev.restart(mut d: Dev, store: str) needs { Outside } fails { std.sys.Io
 
 priv fn Dev.start_window(mut d: Dev) needs { Outside } fails { Ended, command.Refused, std.sys.IoError } {
     let (system, app) = (d.session.kind.clone(), d.files.app.clone())
+    d.pour("Building")
     let made = d.runs(["bash", "platform/$system/build.sh", app.clone()], ["RELOAD=1"], false)?
     if !made.ok { fail command.tools.refuse("${made.out}${made.err}".trim()) }
     let out = std.sys.Fs.resolve("out/$system/$app")?
@@ -364,6 +391,7 @@ priv fn Dev.running(mut d: Dev) -> bool needs { Outside } fails { std.sys.IoErro
 /// Installs a development build, which takes each new version of the core, see platform/dev/core.c.
 priv fn Dev.start_phone(mut d: Dev) needs { Outside } fails { Ended, command.Refused, std.sys.IoError } {
     // As every later version, so that `flodd use` knows the lines of the first one too.
+    d.pour("Building")
     let why = d.build(false)?
     if !why.is_empty() { fail command.tools.refuse(why) }
     let serial = ["ANDROID_SERIAL=${d.session.serial}"]
@@ -375,11 +403,13 @@ priv fn Dev.start_phone(mut d: Dev) needs { Outside } fails { Ended, command.Ref
             d.log.push(std.sys.spawn_io(command_of(log_words(), serial.to_vec()), std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true })?)
             continue
         }
+        d.pour(if step[0] == "install" { "Installing" } else { "Opening" })
         let words = ["adb"].to_vec()
         words.append_cloned(step)
         let said = d.runs(words, serial.to_vec(), false)?
         if !said.ok { fail command.tools.refuse("adb ${step[0]}: ${"${said.out}${said.err}".trim()}${other_key(said, d.session)}") }
     }
+    d.tide.dry()
     d.tide.say("the app opens")?
 }
 

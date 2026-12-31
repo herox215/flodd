@@ -1,0 +1,81 @@
+/// A small website in two languages: two walks, each with a page of its own. `flodd.json` says where it will be, which languages it has and which
+/// page no search should show, and `web/paths` gives its pages real paths. The build makes the rest, see "Found by search engines" in docs/guide.md.
+namespace walks
+
+@derive(Copy, Eq, flodd.Keep) enum Route { Home, Walk(u64), Account, Missing }
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Went, Open(u64), Account, Speak, Back }
+
+@derive(flodd.Keep) struct State { routes: flodd.Routes<Route> = flodd.Routes.new<Route>(.Home) }
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    let german = w.language() == "de"
+    match m {
+        .Start => { w.visit(.Went); return }
+        .Went => { if w.reply() is .Ok(r) { s.go(r.text()) }; w.visit(.Went) }
+        .Open(i) => s.routes.push(.Walk(i))
+        .Account => s.routes.push(.Account)
+        // The same page in the other language, which a browser opens like any other page.
+        .Speak => { w.address("${if german { "en" } else { "de" }}/${s.address()}", ""); return }
+        .Back => { let _ = s.routes.pop() }
+    }
+    let t = words(german)
+    w.address(s.address(), match s.routes.top() { .Home => t.title, .Walk(i) => walks(german)[i].name.clone(), .Account => t.account, .Missing => t.missing })
+}
+
+/// Shows what `address` names, and says so when there is no such page.
+fn State.go(mut s: State, address: str) {
+    s.routes.home()
+    if address.is_empty() { return }
+    let all = walks(false)
+    for i in 0..all.len() { if all[i].slug == address { s.routes.push(.Walk(i)); return } }
+    s.routes.push(if address == "account" { .Account } else { .Missing })
+}
+
+/// 404 is the address of the screen for all that do not exist.
+fn State.address(s: State) -> str {
+    match s.routes.top() { .Home => "", .Walk(i) => walks(false)[i].slug.clone(), .Account => "account", .Missing => "404" }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = ui.theme()
+    let german = ui.language() == "de"
+    let t = words(german)
+    ui.screens(s.routes, th.page, .Back) { mut ui, route =>
+        match route {
+            .Home => ui.page(t.title, .None, th) { mut ui =>
+                ui.text(t.lead, th.body())
+                let all = walks(german)
+                for i in 0..all.len() { ui.key(i); card(all[i], i, th, mut ui) }
+                ui.wrap(flodd.Style { w: .Fill, gap: 16.0 }) { mut ui =>
+                    ui.url("#account")
+                    link(t.account, .Account, th, mut ui)
+                    ui.url("#${if german { "en" } else { "de" }}/")
+                    link(t.other, .Speak, th, mut ui)
+                }
+            }
+            .Walk(i) => {
+                let walk = walks(german)[i].clone()
+                ui.page(walk.name, .Some(.Back), th) { mut ui =>
+                    ui.label(walk.shows)
+                    ui.image(walk.picture, flodd.ImageStyle { }, flodd.Style { w: .Fill, h: .Px(240.0), radius: 20.0, bg: th.line })
+                    ui.text(walk.text, th.body())
+                }
+            }
+            .Account => ui.page(t.account, .Some(.Back), th) { mut ui => ui.text(t.account_text, th.body()) }
+            .Missing => ui.page(t.missing, .Some(.Back), th) { mut ui => ui.text(t.missing_text, th.body()) }
+        }
+    }
+}
+
+priv fn card(walk: Walk, i: u64, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.column(flodd.Style { w: .Fill, radius: 20.0, bg: th.surface }) { mut ui =>
+        ui.label(walk.shows)
+        ui.image(walk.picture, flodd.ImageStyle { }, flodd.Style { w: .Fill, h: .Px(160.0), radius: 20.0, bg: th.line })
+        ui.url("#${walk.slug}")
+        ui.tappable(flodd.Style { w: .Fill, h: .Least(flodd.TOUCH), pad: flodd.Insets.all(16.0), cross: .Center, radius: 20.0 }, .Open(i)) { mut ui => ui.text(walk.name, th.heading()) }
+    }
+}
+
+priv fn link(name: str, move msg: Msg, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.tappable(flodd.Style { h: .Least(flodd.TOUCH), cross: .Center }, move msg) { mut ui => ui.text(name, flodd.TextStyle { color: th.accent, ..th.body() }) }
+}

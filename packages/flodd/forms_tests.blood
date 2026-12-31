@@ -62,7 +62,7 @@ test "a word is searched, chosen and emptied again" {
     }
 }
 
-test "a wrong field says so in its name and below it, and keeps the focus" {
+test "a wrong field says so, has the reason after it, and keeps the focus" {
     provide { std.sys.Host } {
         let app = App.new<Form, Fill>(Form { }, test_fonts()?, 300.0, 500.0)
         let _ = app.frame(0.0, entry, entry_on)
@@ -71,8 +71,12 @@ test "a wrong field says so in its name and below it, and keeps the focus" {
         app.state.wrong = "An @ is missing"
         app.refresh()
         assert app.frame(16.0, entry, entry_on).keyboard
-        assert listed(mut app, .Field, "Mail, An @ is missing") == .Some(field)
-        assert listed(mut app, .Status, "An @ is missing") is .Some(_)
+        let list = Semantics { }
+        app.semantics(mut list)
+        let at = 0u64
+        while list.items[at].id != field { at += 1 }
+        assert list.items[at].wrong() && list.label(list.items[at]) == "Mail"
+        assert list.items[at + 1].role is .Status && list.label(list.items[at + 1]) == "An @ is missing"
         let _ = app.event(.Text("a@b"), entry, entry_on)
         app.state.wrong = ""
         app.refresh()
@@ -121,7 +125,7 @@ test "a label and an id before a field with parts around it belong to the field"
             for i in list.items { if i.role is .Field { ids.push("${list.test_id(i)}: ${list.label(i)}") } else { assert i.id_len == 0 } }
             // Only the search field says what it is for.
             for n in app.ui.tree.nodes { if n.kind is .Field { assert (n.meaning.value == 9.0) == (n.hint == "Search") } }
-            assert ids == [if wrong.is_empty() { "name: Name" } else { "name: Name, Too short" }, "find: Search"]
+            assert ids == ["name: Name", "find: Search"] && list.items.any({ i => i.wrong() }) == !wrong.is_empty()
         }
     }
 }

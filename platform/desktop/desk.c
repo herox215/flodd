@@ -47,6 +47,7 @@ static struct {
     uint32_t sense_count;
     bool stale, news;
     uint64_t ring; // the control that the keys are on, 0 for none
+    bool ring_later; // it is shown with the next frame
     float ring_box[4];
 } desk;
 
@@ -619,6 +620,7 @@ static void read_senses(void) {
         grow(&desk.names, info[1]);
     }
     desk.sense_count = info[0];
+    desk.names.len = info[1];
     desk.news = true;
 }
 
@@ -634,7 +636,48 @@ bool desk_senses(const Sense **list, uint32_t *count, const char **text) {
     return news;
 }
 
+#define NONE UINT32_MAX // the `parent` of an entry that lies in no other
+
 static uint64_t id_of(const Sense *s) { return (uint64_t)s->id[1] << 32 | s->id[0]; }
+
+uint32_t desk_box(const Sense *list, const Sense *s) {
+    for (uint32_t up = s->parent; up != NONE; up = list[up].parent) if (list[up].role >= ROLE_TABS && list[up].role <= ROLE_TABLE) return list[up].role;
+    return 0;
+}
+
+const Sense *desk_column(const Sense *list, uint32_t count, const Sense *cell) {
+    uint32_t table = cell->parent, column = 0;
+    while (table != NONE && list[table].role != ROLE_TABLE) table = list[table].parent;
+    if (table == NONE || cell->role != ROLE_CELL) return NULL;
+    for (const Sense *s = list + cell->parent + 1; s < cell; s++) column += s->parent == cell->parent;
+    for (uint32_t i = table + 1; i < count; i++) {
+        if (list[i].role != ROLE_HEAD || column--) continue;
+        // One that sorts holds a button with the name.
+        return list[i].label_len || i + 1 == count ? &list[i] : &list[i + 1];
+    }
+    return NULL;
+}
+
+void desk_heard(void (*say)(const char *text, size_t len, bool urgent)) {
+    static Bytes list, names; // as they were the last time
+    const Sense *old = (const Sense *)(const void *)list.at, *now = senses();
+    const uint32_t before = (uint32_t)(list.len / sizeof(Sense)), n = desk.sense_count;
+    bool moved = !before;
+    // First whether this is another screen, then what is new.
+    for (int round = 0; round < 2; round++) for (uint32_t i = 0; i < n; i++) {
+        const Sense *s = &now[i], *o = NULL;
+        const bool news = s->role == ROLE_STATUS || s->role == ROLE_ALERT, page = s->role == ROLE_HEADING || s->role == ROLE_DIALOG || s->role == ROLE_MENU;
+        if (round ? !news : !page && s->role != ROLE_SCROLL && s->role != ROLE_LIST) continue;
+        // Mostly it is where it was.
+        for (uint32_t k = 0; !o && k < before; k++) if (id_of(&old[(i + k) % before]) == id_of(s)) o = &old[(i + k) % before];
+        const char *text = (const char *)desk.names.at + s->label;
+        if (!round) moved |= o ? !page && s->value != o->value : page;
+        else if (o ? s->label_len != o->label_len || memcmp(text, names.at + o->label, s->label_len) : !moved && !(s->flags & IS_AWAY)) say(text, s->label_len, s->role == ROLE_ALERT);
+    }
+    list.len = names.len = 0;
+    add_bytes(&list, now, n * sizeof(Sense));
+    add_bytes(&names, desk.names.at, desk.names.len);
+}
 
 void desk_act(const Sense *s, uint32_t kind, float value) { after(fl_action(desk_app, id_of(s), kind, value)); }
 
@@ -665,17 +708,73 @@ static void set_ring(uint64_t id) {
     show_ring();
 }
 
+// The place of the tabs, choices or menu that an entry is in, or NONE.
+static uint32_t set_of(uint32_t i) {
+    uint32_t up = senses()[i].parent;
+    while (up != NONE && senses()[up].role != ROLE_TABS && senses()[up].role != ROLE_CHOICES && senses()[up].role != ROLE_MENU) up = senses()[up].parent;
+    return up;
+}
+
+// Tab stops once in tabs and choices, at the one that is on or else the first. The arrows go on from there.
+static bool is_stop(uint32_t i, uint32_t from) {
+    if (!is_control(&senses()[i])) return false;
+    uint32_t set = set_of(i);
+    if (set == NONE || senses()[set].role == ROLE_MENU || senses()[i].role != ROLE_CHOICE) return true;
+    if (from != NONE && set_of(from) == set) return false;
+    uint32_t first = NONE;
+    for (uint32_t k = set; k < desk.sense_count; k++) {
+        if (senses()[k].role != ROLE_CHOICE || set_of(k) != set) continue;
+        if (senses()[k].flags & IS_ON) return k == i;
+        if (first == NONE) first = k;
+    }
+    return first == i;
+}
+
+// An arrow, Home or End in such a box. Going to a choice makes it, except in a menu, where Enter does.
+static bool step_in_set(uint32_t at, int key) {
+    uint32_t set = set_of(at), first = NONE, last = NONE, before = NONE, after = NONE, to = NONE;
+    if (set == NONE) return false;
+    for (uint32_t k = set; k < desk.sense_count; k++) {
+        if (!is_control(&senses()[k]) || set_of(k) != set) continue;
+        if (first == NONE) first = k;
+        if (k < at) before = k;
+        if (k > at && after == NONE) after = k;
+        last = k;
+    }
+    if (before == NONE) before = last;
+    if (after == NONE) after = first;
+    uint32_t role = senses()[set].role;
+    bool turned = senses()[at].flags & IS_TURNED;
+    if (key == KEY_HOME) to = first;
+    if (key == KEY_END) to = last;
+    if (role != ROLE_TABS && key == KEY_UP) to = before;
+    if (role != ROLE_TABS && key == KEY_DOWN) to = after;
+    if (role != ROLE_MENU && key == KEY_LEFT) to = turned ? after : before;
+    if (role != ROLE_MENU && key == KEY_RIGHT) to = turned ? before : after;
+    if (to == NONE) return false;
+    Sense next = senses()[to];
+    desk_act(&next, ACT_SHOW, 0);
+    if (role != ROLE_MENU && next.role == ROLE_CHOICE && !(next.flags & IS_ON)) {
+        // It must be on by the time a reader comes to it.
+        desk_act(&next, ACT_TAP, 0);
+        desk.ring = id_of(&next);
+        desk.ring_later = true;
+        face_ask();
+    } else set_ring(id_of(&next));
+    return true;
+}
+
 // Tab: the next control in reading order.
 static void step(bool back) {
     read_senses();
-    uint32_t n = desk.sense_count, at = back ? 0 : n - 1;
+    uint32_t n = desk.sense_count, at = back ? 0 : n - 1, from = NONE;
     for (uint32_t i = 0; i < n; i++) {
         const Sense *s = &senses()[i];
-        if (desk.field.id ? s->role == ROLE_FIELD && s->flags & IS_FOCUSED : desk.ring && id_of(s) == desk.ring) at = i;
+        if (desk.field.id ? s->role == ROLE_FIELD && s->flags & IS_FOCUSED : desk.ring && id_of(s) == desk.ring) at = from = i;
     }
     for (uint32_t i = 0; i < n; i++) {
         at = (at + (back ? n - 1 : 1)) % n;
-        if (is_control(&senses()[at])) break;
+        if (is_stop(at, from)) break;
     }
     if (!n || !is_control(&senses()[at])) return;
     Sense next = senses()[at];
@@ -756,6 +855,7 @@ void desk_key(int key, bool shift) {
             desk_act(&(Sense){.id = {on->id[0], on->id[1]}}, ACT_SET, on->value + (key == KEY_LEFT ? -0.05f : 0.05f));
             return;
         }
+        if (on && !shift && step_in_set((uint32_t)(on - senses()), key)) return;
         // With Shift they change what is selected in a text that nobody types into.
         if (!shift && (key == KEY_UP || key == KEY_DOWN)) { scroll(key == KEY_UP ? -LINE : LINE); return; }
         if (!shift && (key == KEY_HOME || key == KEY_TOP)) { scroll(-1e7f); return; }
@@ -800,7 +900,9 @@ uint32_t desk_frame(double now, uint32_t *pixels, size_t count, int32_t damage[4
         check("fl_frame");
         desk_work();
     }
-    if (bits & (FL_CHANGED | FL_REWORDED)) { desk.stale = true; show_ring(); }
+    if (bits & (FL_CHANGED | FL_REWORDED)) desk.stale = true;
+    if (bits & (FL_CHANGED | FL_REWORDED) || desk.ring_later) show_ring();
+    desk.ring_later = false;
     if (bits & FL_EDITED) look_at_field();
     // What lies under the mouse also changes when the page moves.
     if (desk.mouse && bits & FL_CHANGED) desk_hover(desk.mouse_x, desk.mouse_y);

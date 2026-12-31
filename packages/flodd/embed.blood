@@ -40,6 +40,7 @@ pub const MOUSE: u32 = 2
 /// The person has chosen a dark look, or less movement.
 pub const DARK: u32 = 4
 pub const STILL: u32 = 8
+pub const CONTRAST: u32 = 16
 /// The Back gesture of the system: how far it has come in `a`, from 0 to 1. `id` is 0 while it moves, 1 when it goes back and 2
 /// when it does not. Without `USED` in the answer no screen follows it, and the host sends `KEY` for Back as always.
 pub const BACK_SWIPE: u32 = 14
@@ -119,7 +120,7 @@ pub fn Host.event<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, kind
     }
     if kind == AROUND {
         let accent: Option<flodd.Color> = if a < 0.0 { .None } else { .Some(flodd.Color.hex(a.to_u32())) }
-        host.app.look_around(flodd.Around { accent, glass: id & GLASS != 0, mouse: id & MOUSE != 0, dark: id & DARK != 0, still: id & STILL != 0, text_scale: if b > 0.0 { b } else { 1.0 }, language: c.to_u32() })
+        host.app.look_around(flodd.Around { accent, glass: id & GLASS != 0, mouse: id & MOUSE != 0, dark: id & DARK != 0, still: id & STILL != 0, contrast: id & CONTRAST != 0, text_scale: if b > 0.0 { b } else { 1.0 }, language: c.to_u32() })
         return USED
     }
     if kind == BACK_SWIPE { return if parts.swipe && host.app.back_swipe(id, a, t, view, on, parts) { USED } else { 0 } }

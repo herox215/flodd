@@ -10,7 +10,7 @@ pub struct Before { items: Vec<Item>, built: Set<u64>, state: Value }
 fn App.before(mut a: App) -> Before needs { Agent } fails { Problem, std.sys.IoError } {
     let built: Set<u64> = Set.new()
     for b in a.boxes()? { let _ = built.insert(b.id) }
-    Before { items: a.items()?.filter { i => i.role != "row" || !i.name.is_empty() }, built, state: a.state()? }
+    Before { items: a.items()?.filter { i => !i.is_silent() }, built, state: a.state()? }
 }
 
 priv fn item(all: Vec<Item>, id: u64) -> Option<Item> {
@@ -24,8 +24,8 @@ fn Before.changes(old: Before, mut a: App) -> Vec<str> needs { Agent } fails { P
     let out = changes(old.state, new.state).map { c => "state $c" }
     // An item without a key can take over the place, and so the id, of the one before it. Only what reads differently counts.
     let (items, note) = (old.items.clone(), false)
-    let opened = new.items.any { i => i.role == "dialog" && item(old.items, i.id) is .None }
-    let closed = old.items.any { i => i.role == "dialog" && item(new.items, i.id) is .None }
+    let opened = new.items.any { i => i.covers() && item(old.items, i.id) is .None }
+    let closed = old.items.any { i => i.covers() && item(new.items, i.id) is .None }
     if closed && !opened {
         // What lay behind it is told again, but it is not new.
         items = a.behind.filter { i => item(old.items, i.id) is .None }

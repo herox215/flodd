@@ -73,8 +73,9 @@ fn build(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pro
     if !failed.is_empty() { fail Refused { why: "not built: ${std.text.join(failed, ", ")}" } }
 }
 
-/// What a person wants to know of all that a script says: pictures that became smaller, and how a released app starts faster, see platform/gpu/library.sh.
-fn for_person(line: str, release: bool) -> bool { line.starts_with(command.tools.PICTURE) || release && line.starts_with("Shaders: ") }
+/// What a person wants to know of all that a script says: pictures that became smaller, how a released app starts faster, see platform/gpu/library.sh,
+/// and why it is larger than it could be, see platform/small.
+fn for_person(line: str, release: bool) -> bool { line.starts_with(command.tools.PICTURE) || release && (line.starts_with("Shaders: ") || line.starts_with("platform/small: ")) }
 
 /// A command for the person that calls Apple's programs, which may have to be told where Xcode is.
 fn with_xcode(how: str, set: str) -> str { if set.is_empty() { how.clone() } else { how.replace("xcrun ", "$set xcrun ") } }

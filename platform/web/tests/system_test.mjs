@@ -1,4 +1,4 @@
-// What a page knows of the system around it: a dark look, the size of texts, less movement and the language.
+// What a page knows of the system around it: a dark look, more contrast, the size of texts, less movement and the language.
 //   platform/web/build.sh native && NODE_PATH=$(npm root -g) node platform/web/tests/system_test.mjs [FOLDER for pictures]
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
@@ -45,6 +45,22 @@ const tests = {
     await page.waitForTimeout(300)
     if (pictures) await page.screenshot({ path: `${pictures}/light.png` })
     assert.ok(light(await pixel(page, 890, 590)) > 200)
+  },
+  async "whoever asks for more contrast gets it, also while the app runs"() {
+    const page = await (await context({ colorScheme: "dark" })).newPage()
+    await page.goto(site)
+    await ready(page)
+    await page.waitForTimeout(300)
+    assert.ok(light(await pixel(page, 890, 590)) > 5)
+    for (const wish of [{ contrast: "more" }, { contrast: "no-preference", forcedColors: "active" }]) {
+      await page.emulateMedia({ colorScheme: "dark", ...wish })
+      await page.waitForTimeout(300)
+      if (pictures) await page.screenshot({ path: `${pictures}/contrast.png` })
+      assert.ok(light(await pixel(page, 890, 590)) < 5, JSON.stringify(wish))
+      await page.emulateMedia({ colorScheme: "dark", contrast: "no-preference", forcedColors: "none" })
+      await page.waitForTimeout(300)
+      assert.ok(light(await pixel(page, 890, 590)) > 5)
+    }
   },
   async "the ready-made first picture is dark in a dark system"() {
     slow = 1500

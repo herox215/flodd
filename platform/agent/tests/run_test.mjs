@@ -229,6 +229,32 @@ describe("flodd", { concurrency: Math.max(2, Math.floor(os.availableParallelism(
     await check(["check", "crooked"], 1, "\n    flodd run crooked 'tap Dark mode'")
   }))
 
+  it("what a person who cannot see it would miss is found", () => trial("crooked", "unseen", async () => {
+    const out = await run("unseen", "system contrast", "tap Forget")
+    has(out, "a picture of 40x30 px has no name", "fix: say what it shows with `ui.label", 'the sign on "Pale" is hard to see: contrast 1.', "needed are 3", 'field "Name" needed wrong', 'button "Sort" shut', 'not: the sign on "Dark"')
+    assert.equal(out.split(" has no name").length, 2, out)
+  }, text => `${text.split("fn view")[0]}fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = ui.theme()
+    let look = flodd.Style { w: .Px(40.0), h: .Px(30.0) }
+    ui.column(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
+        ui.image("a", flodd.ImageStyle { }, look)
+        ui.label("A harbour")
+        ui.image("a", flodd.ImageStyle { }, look)
+        ui.meaning(flodd.Meaning { role: .Hidden })
+        ui.image("a", flodd.ImageStyle { }, look)
+        ui.label("Pale")
+        ui.icon_button(flodd.icons.SEARCH, flodd.Color.hex(0xe0e0e0), .Dark)
+        ui.label("Dark")
+        ui.icon_button(flodd.icons.SEARCH, th.text, .Dark)
+        ui.opens(false)
+        ui.button("Sort", th, .Add)
+        ui.needed()
+        ui.checked_field("", "Name", "Something is missing", th) { _t => Msg.Dark }
+        ui.button("Forget", th, .Dark)
+    }
+}
+`))
+
   it("a page at the left of a wide window is found", async () => {
     const page = cross => text => `${text.split("fn view")[0]}fn view(s: State, mut ui: flodd.Ui<Msg>) {
     let th = flodd.Theme.light()

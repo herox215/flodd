@@ -51,7 +51,7 @@ static uint32_t along(const FloddCells *c, double v) { return (uint32_t)fminf(fm
 static void check_order(const FloddGrains *g, uint32_t count) {
     need(g->count == count, "as many as there should be");
     uint32_t *words = fetch(g->sorted, (size_t)g->room * 16), *first = fetch(g->first, (size_t)g->cells * 4), *cells = first + GRAIN_HEAD;
-    const uint32_t last = cell_count(&g->now) - 1;
+    const uint32_t last = (uint32_t)(g->now.side * g->now.side);
     need(cells[0] == 0 && cells[last] == count, "each of them is in a cell");
     for (uint32_t c = 0; c < last; c++) for (uint32_t i = cells[c]; i < cells[c + 1]; i++) {
         const One one = read_one(g, words, i);

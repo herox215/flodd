@@ -110,11 +110,13 @@ priv fn needs_effects(mut t: Tree, n: u32, e: Effect, inputs: [f32], moves: bool
 }
 
 /// Puts the effect of a node into the list, if it has one.
-fn paint_effect(t: Tree, i: u64, rect: Rect, alpha: f32, mut out: DisplayList) {
+fn paint_effect(t: Tree, i: u64, rect: Rect, above: f32, mut out: DisplayList, parts: Parts) {
+    let alpha = above
     let k: u64 = 0
     while k < t.effects.len() && t.effects[k].id != t.nodes[i].id { k += 1 }
     if k == t.effects.len() || rect.is_empty() { return }
     let e = t.effects[k]
+    if parts.samples { for key in e.pictures { alpha *= t.share(key) } }
     let at: u64 = 0
     while at < out.effects.len() && out.effects[at].id != e.id { at += 1 }
     if at == out.effects.len() {

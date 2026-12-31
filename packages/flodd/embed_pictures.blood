@@ -55,7 +55,7 @@ pub fn Host.picture_pixels<S, Msg>(mut host: Host<S, Msg>, id: u32, px: [u32], p
     let key = if host.canvas.shelf.waiting(id) is .Some(_) { host.canvas.shelf.fill(id, px.to_vec()) }
         else if host.batch.pictures.waiting(id) is .Some(_) { host.batch.pictures.fill(id, px.to_vec()) }
         else { Option<u64>.None }
-    if key is .Some(k) { host.app.repaint_picture(k, parts) }
+    if key is .Some(k) { host.app.ui.tree.arrived(k); host.app.repaint_picture(k, parts) }
     key is .Some(_)
 }
 
@@ -67,7 +67,7 @@ pub fn Host.picture_loaded<S, Msg>(mut host: Host<S, Msg>, id: u32, parts: flodd
     // The core needs the pixels itself, and can't draw from a texture.
     if host.canvas.shelf.waiting(id) is .Some(i) { host.canvas.shelf.forget(i); return .None }
     let place = host.batch.pictures.loaded(id)
-    if place is .Some(i) { host.app.repaint_picture(host.batch.pictures.places[i].key, parts) }
+    if place is .Some(i) { let key = host.batch.pictures.places[i].key; host.app.ui.tree.arrived(key); host.app.repaint_picture(key, parts) }
     place
 }
 

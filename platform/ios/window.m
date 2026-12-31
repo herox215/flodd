@@ -356,7 +356,8 @@ void face_open(const char *url) {
 // What the person chose for the phone. iOS has no accent colour that apps could ask for.
 static void tell_around(void) {
     UITraitCollection *now = window.traitCollection;
-    uint32_t is = (UIAccessibilityIsReduceMotionEnabled() ? FL_STILL : 0) | (now.userInterfaceStyle == UIUserInterfaceStyleDark ? FL_DARK : 0);
+    uint32_t is = (UIAccessibilityIsReduceMotionEnabled() ? FL_STILL : 0) | (now.userInterfaceStyle == UIUserInterfaceStyleDark ? FL_DARK : 0)
+        | (now.accessibilityContrast == UIAccessibilityContrastHigh ? FL_CONTRAST : 0);
 #if TARGET_OS_MACCATALYST
     is |= FL_MOUSE;
 #endif
@@ -417,7 +418,7 @@ static NSString *link_of(NSSet<UIOpenURLContext *> *links, NSSet<NSUserActivity 
     tell_around();
     [window makeKeyAndVisible];
     [view becomeFirstResponder];
-    [window registerForTraitChanges:@[UITraitUserInterfaceStyle.class, UITraitPreferredContentSizeCategory.class] withHandler:^(id<UITraitEnvironment> of, UITraitCollection *before) { (void)of; (void)before; tell_around(); }];
+    [window registerForTraitChanges:@[UITraitUserInterfaceStyle.class, UITraitPreferredContentSizeCategory.class, UITraitAccessibilityContrast.class] withHandler:^(id<UITraitEnvironment> of, UITraitCollection *before) { (void)of; (void)before; tell_around(); }];
     NSNotificationCenter *news = NSNotificationCenter.defaultCenter;
     [news addObserverForName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; tell_around(); }];
     [news addObserverForName:UIKeyboardWillChangeFrameNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {

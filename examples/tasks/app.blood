@@ -157,6 +157,7 @@ priv fn home(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 }
 
 priv fn pages(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.meaning(flodd.Meaning { role: .Tabs })
     ui.row(flodd.Style { w: .Fill, pad: flodd.Insets.all(3.0), gap: 3.0, radius: th.round(th.height - 2.0), bg: th.line }) { mut ui =>
         ui.segment("Tasks", s.page is .Tasks, th, .Show(.Tasks))
         ui.segment("Rows", s.page is .Rows, th, .Show(.Rows))

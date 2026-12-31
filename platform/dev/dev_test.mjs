@@ -1,5 +1,5 @@
 // Makes an app with `flodd create`, opens it with `flodd dev` in a browser and changes it: a change shows with the state kept, and a
-// mistake shows with its place in the person's own file while the app goes on. Needs playwright:
+// mistake shows with its place in the person's own file while the app goes on. Until there is an app, blood runs. Needs playwright:
 //   NODE_PATH=$(npm root -g) node platform/dev/dev_test.mjs
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
@@ -17,6 +17,9 @@ execFileSync(flodd, ["create", "--name", "Counter", "--platforms", "web"], { cwd
 // With these a website has a service worker.
 await mkdir(join(dir, "web"), { recursive: true })
 for (const name of ["manifest.json", "icon.png"]) await copyFile(new URL(`../../examples/tasks/web/${name}`, import.meta.url), join(dir, "web", name))
+const file = join(dir, "app.blood"), source = await readFile(file, "utf8")
+// The first build fails.
+await writeFile(file, `${source}\nfn broken( {`)
 const dev = spawn(flodd, ["dev"], { cwd: dir, stdio: ["ignore", "pipe", "inherit"] })
 const browser = await chromium.launch()
 try {
@@ -29,7 +32,15 @@ try {
   const said = text => page.locator("#say", { hasText: text }).waitFor({ state: "attached", timeout: 60_000 })
   const shows = text => app.getByText(text, { exact: true }).first().waitFor({ state: "attached", timeout: 10_000 })
 
+  const blood = page.locator("#blood")
+  await said("Not reloaded")
+  assert.match(await page.locator("#error").innerText(), / app\.blood:\d+/)
+  await writeFile(file, source)
+  await said("Building")
+  assert.equal(await page.locator("#error").innerText(), "")
+  assert.equal(await blood.isVisible(), true)
   await said("Running")
+  await blood.waitFor({ state: "detached", timeout: 5_000 })
   // The app has the whole page, with nothing of the page around it in sight.
   assert.deepEqual(await page.locator("iframe:not(.next)").boundingBox(), { x: 0, y: 0, ...page.viewportSize() })
   for (const id of ["#say", "#error"]) assert.equal(await page.locator(id).isVisible(), false)
@@ -38,7 +49,6 @@ try {
     await shows(`Count: ${n}`)
   }
 
-  const file = join(dir, "app.blood"), source = await readFile(file, "utf8")
   await writeFile(file, source.replace("Add one", "Add more"))
   await said("Reloaded")
   await shows("Add more")

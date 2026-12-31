@@ -39,8 +39,11 @@ uint8_t *flodd_gpu_pixels(FloddGpu *gpu, uint64_t app, int32_t width, int32_t he
 // Android only: when the next drawn frame shall be on the screen, in nanoseconds of System.nanoTime.
 void flodd_gpu_show_at(FloddGpu *gpu, int64_t nanos);
 
-// Android only: how long the GPU worked on one of the last frames, in nanoseconds; 0 when the driver does not tell.
+// Android only: how long one of the last frames took the GPU, in nanoseconds, with the time in which it waited for the display; 0 when the driver does not tell.
 int64_t flodd_gpu_busy(FloddGpu *gpu);
+
+// Android only, when built with CALL: the same without that time, from the second or third frame after the first ask on.
+int64_t flodd_gpu_work(FloddGpu *gpu);
 
 // Android only, before each picture: whether something `moves` in it. Then a space can be drawn coarser on a chip that is too slow for it.
 // True: the last picture has such a space, so draw once more even if nothing changed.

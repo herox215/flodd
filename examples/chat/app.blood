@@ -47,7 +47,7 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
 }
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
-    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    let th = ui.theme()
     let safe = ui.insets
     ui.column(flodd.Style { w: .Fill, h: .Fill, bg: th.page, pad: flodd.Insets { l: safe.l, t: safe.t, r: safe.r, b: safe.b } }) { mut ui =>
         // It stays at its end while the answer grows, until the reader scrolls up.

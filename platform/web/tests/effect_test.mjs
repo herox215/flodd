@@ -25,6 +25,23 @@ try {
   await waiting.evaluate(() => document.getElementById("app").remove())
   assert.equal(await apart(core, first, await waiting.screenshot()), 0)
   await waiting.close()
+  // It has the glow already, in a few colours, and fades out once the chip can draw it.
+  const handed = await core.context().browser().newPage({ viewport: { width: 700, height: 560 } })
+  await handed.addInitScript(() => {
+    window.seen = []
+    const look = () => {
+      const first = document.getElementById("first")
+      if (first?.childElementCount) window.seen.push(+getComputedStyle(first).opacity)
+      requestAnimationFrame(look)
+    }
+    look()
+  })
+  await handed.goto(core.url().split("#")[0])
+  assert.ok(await handed.evaluate(() => getComputedStyle(document.querySelector("#first .s0")).backgroundImage.startsWith("url(\"data:image/webp")))
+  await handed.waitForFunction(() => window.flodd && !document.getElementById("first"))
+  const seen = await handed.evaluate(() => window.seen)
+  assert.ok(seen[0] === 1 && seen.every((v, i) => !i || v <= seen[i - 1]) && seen.some(v => v > 0.2 && v < 0.8), `the first picture went at once: ${seen}`)
+  await handed.close()
   // The glow moves on its own.
   const early = await chip.screenshot()
   await go(chip, 3000)
@@ -63,9 +80,12 @@ try {
     all.restoreContext()
     await new Promise(done => setTimeout(done, 300))
   })
-  // The photo is decoded anew.
+  // The photo is decoded anew, and the shaders fade in again.
   let left
-  for (let i = 0; i < 20 && (left = await apart(chip, before, await chip.screenshot())); i++) await chip.waitForTimeout(100)
+  for (let i = 0; i < 20 && (left = await apart(chip, before, await chip.screenshot())); i++) {
+    await chip.waitForTimeout(100)
+    await go(chip, 8100 + i * 100)
+  }
   assert.equal(left, 0)
   console.log(`ok, ${off} and with a photo ${wet} of ${700 * 560} pixels differ between the chip and the core`)
 } finally {

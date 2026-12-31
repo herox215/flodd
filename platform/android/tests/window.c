@@ -25,6 +25,7 @@ void flodd_gpu_ring(FloddGpu *gpu, const int32_t box[4], int32_t width) { (void)
 bool flodd_gpu_draw(FloddGpu *gpu, uint64_t app, int32_t w, int32_t h, const int32_t *part) { (void)gpu; (void)app; (void)w; (void)h; (void)part; return false; }
 void flodd_gpu_show_at(FloddGpu *gpu, int64_t nanos) { (void)gpu; (void)nanos; }
 int64_t flodd_gpu_busy(FloddGpu *gpu) { (void)gpu; return 0; }
+int64_t flodd_gpu_work(FloddGpu *gpu) { (void)gpu; return 0; }
 bool flodd_gpu_moves(FloddGpu *gpu, bool moves) { (void)gpu; (void)moves; return false; }
 bool flodd_gpu_loads(FloddGpu *gpu, uint64_t app) { (void)gpu; (void)app; return false; }
 void flodd_gpu_close(FloddGpu *gpu) { (void)gpu; }

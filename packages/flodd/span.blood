@@ -72,14 +72,18 @@ pub struct Sorted { by: u64 = 0, down: bool = false }
 /// The order after a tap on the head of the column `col`: a new column starts upwards, the same one turns around.
 pub fn Sorted.tap(s: Sorted, col: u64) -> Sorted { Sorted { by: col, down: s.by == col && !s.down } }
 
-/// The heads of a table whose rows can be sorted. Put it above a [[Ui.cells]] for each row, with the same `shares`:
+/// The heads of a table whose rows can be sorted. Put it above a [[Ui.cells]] for each row, with the same `shares`, in one column:
 ///
 /// ```blood
-/// ui.sort_heads(["Name", "Price"], [2.0, 1.0], s.sorted, th) { to => .Sort(to) }
+/// ui.meaning(flodd.Meaning { role: .Table })
+/// ui.column(flodd.Style { w: .Fill }) { mut ui =>
+///     ui.sort_heads(["Name", "Price"], [2.0, 1.0], s.sorted, th) { to => .Sort(to) }
+///     for item in s.items { ui.cells([2.0, 1.0]) { mut ui, col => .. } }
+/// }
 /// ```
 @inline
 pub fn Ui.sort_heads<Msg>(mut ui: Ui<Msg>, heads: [str], shares: [f32], sorted: Sorted, th: Theme, send: (Sorted) -> Msg) {
-    ui.cells(shares) { mut ui, col =>
+    cells_as(mut ui, shares, .Head) { mut ui, col =>
         let on = sorted.by == col
         sort_head(mut ui, heads[col], on, sorted.down, th, send(sorted.tap(col)))
     }

@@ -4,6 +4,7 @@
 ///     flodd tool about APP MANIFEST    puts the title in an AndroidManifest.xml and prints the id, or nothing without a file
 ///     flodd tool about APP links       prints what links to the app begin with
 ///     flodd tool about APP launch      prints the colours of its launch screen in the light and the dark look, such as fbf6f5 1b0a0d
+///     flodd tool about APP website     prints what platform/first has to know, as JSON
 ///     flodd tool about APP packages    prints the packages of the workspace that go into it
 namespace command.tools
 
@@ -13,6 +14,9 @@ pub struct About {
     description: str = ""
     id: str = ""
     language: str = ""
+    site: str = ""
+    languages: Vec<str> = []
+    unlisted: Vec<str> = []
     letters: Vec<str> = []
     fonts: Vec<str> = []
     links: Vec<str> = []

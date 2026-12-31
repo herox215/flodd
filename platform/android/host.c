@@ -262,6 +262,14 @@ JAVA(jlong, busy)(JNIEnv *env, jclass type, jlong raw) {
     return h->gpu ? flodd_gpu_busy(h->gpu) : 0;
 }
 
+#ifdef CALL
+JAVA(jlong, work)(JNIEnv *env, jclass type, jlong raw) {
+    (void)env; (void)type;
+    Host *h = (Host *)(intptr_t)raw;
+    return h->gpu ? flodd_gpu_work(h->gpu) : 0;
+}
+#endif
+
 // Answers the frame's bits; ANIMATING also when this frame has to be tried again. `show_at` is when it
 // shall be on the screen, 0 for as soon as possible. `again` shows the last picture if nothing changed.
 JAVA(jint, frame)(JNIEnv *env, jclass type, jlong raw, jdouble now, jlong show_at, jboolean again) {

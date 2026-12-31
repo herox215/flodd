@@ -17,10 +17,22 @@ pub struct Finger { phase: Phase = .Up, x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0
 /// An area that hears every step of a finger: to draw on, for a joystick, a crop frame or a wheel. It takes the finger from a
 /// page around it, which does not scroll from here. `w` and `h` are the size of the area.
 @inline
-pub fn Ui.touch<Msg: std.Storable>(mut ui: Ui<Msg>, style: Style, send: (Finger) -> Msg, body: (mut Ui<Msg>) -> ()) {
+pub fn Ui.touch<Msg: std.Storable>(mut ui: Ui<Msg>, style: Style, send: (Finger) -> Msg, body: (mut Ui<Msg>) -> ()) { touch_area(mut ui, style, 0, send, body) }
+
+/// Like [[Ui.touch]], for an area on a page that scrolls: a finger that first goes up or down moves the page, and the area hears `.Gone`. One that
+/// rests or first goes to the side stays with the area, wherever it goes then. So does the mouse.
+@inline
+pub fn Ui.touch_across<Msg: std.Storable>(mut ui: Ui<Msg>, style: Style, send: (Finger) -> Msg, body: (mut Ui<Msg>) -> ()) { touch_area(mut ui, style, ACROSS, send, body) }
+
+/// Says in `Node.spare` that an area leaves a finger that goes up or down to the page.
+const ACROSS: u64 = 2
+
+@inline
+priv fn touch_area<Msg: std.Storable>(mut ui: Ui<Msg>, style: Style, way: u64, send: (Finger) -> Msg, body: (mut Ui<Msg>) -> ()) {
     let place = open(mut ui, .Stack, style)
     let i = place.node.to_u64()
     ui.tree.nodes[i].drags = true
+    ui.tree.nodes[i].spare = way
     // The last step and the end of a touch can come together, as two messages.
     for over in [false, true] {
         if (if over { ui.finger_off(place.node) } else { ui.finger_on(place.node) }) is .Some(at) { ui.out.push(send(at)) }

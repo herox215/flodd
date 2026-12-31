@@ -43,7 +43,7 @@ priv fn told(why: flodd.Trouble) -> str {
 }
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
-    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    let th = ui.theme()
     let safe = ui.insets
     ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: ui.safe(flodd.Insets { l: 24.0, t: safe.t + 24.0, r: 24.0, b: 24.0 }), bg: th.page }) { mut ui =>
         ui.meaning(flodd.Meaning { role: .Status })

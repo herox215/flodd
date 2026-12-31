@@ -57,9 +57,12 @@ fn controls(c: Controls, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                     for i in 0..3u64 { ui.segment(views[i], c.view == i, th, .Controls(.View(i))) }
                 }
                 let names = ["Small", "Medium", "Large"]
-                for i in 0..3u64 {
-                    ui.meaning(flodd.Meaning { role: .Choice, on: c.size == i })
-                    ui.tile(flodd.Tile { title: names[i].clone() }, th, .Controls(.Size(i))) { mut ui => ui.radio_mark(c.size == i, th) }
+                ui.label("Size")
+                ui.column(flodd.Style { w: .Fill, gap: 10.0 }) { mut ui =>
+                    for i in 0..3u64 {
+                        ui.meaning(flodd.Meaning { role: .Choice, on: c.size == i })
+                        ui.tile(flodd.Tile { title: names[i].clone() }, th, .Controls(.Size(i))) { mut ui => ui.radio_mark(c.size == i, th) }
+                    }
                 }
             }
             part("On and off", "", th, mut ui) { mut ui =>

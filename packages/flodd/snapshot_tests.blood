@@ -84,7 +84,7 @@ test "an app continues on the same screen, scrolled and with the same text selec
         assert !first.animating && first.keyboard && first.backs == a.frame(9000.0, shop_view, shop_on).backs
         assert b.state.note == "Käse" && b.ui.focus == a.ui.focus && b.ui.sel == a.ui.sel
         assert scrolls_of(b.ui.tree) == scrolls_of(a.ui.tree)
-        assert b.list.pictures.all.get(key_of("own")) is .Some(_) && b.ui.tree.sizes.get(key_of("own")) is .Some(_)
+        assert b.list.pictures.all.get(key_of("own")) is .Some(_) && b.ui.tree.known.get(key_of("own")) is .Some(_)
         // The covered screen is still where it was.
         let _ = b.event(.Key(.Escape), shop_view, shop_on)
         let _ = b.event(.Key(.Back), shop_view, shop_on)

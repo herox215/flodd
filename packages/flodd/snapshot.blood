@@ -111,10 +111,10 @@ priv fn App.take_over<S: std.Storable, Msg: Keep + std.Storable + std.Clone>(mut
     app.work.pictures = move pictures
     app.ui.out.clear()
     // The host may have shown the app for a moment already.
-    let sizes = std.mem.take(mut app.ui.tree.sizes)
+    let known = std.mem.take(mut app.ui.tree.known)
     app.cancel(Parts.none())
     app.touching.fling = .None
-    app.ui.tree = Tree { nodes: move tree, sizes: move sizes, damage: Rect { w: app.ui.window.w, h: app.ui.window.h } }
+    app.ui.tree = Tree { nodes: move tree, known: move known, damage: Rect { w: app.ui.window.w, h: app.ui.window.h } }
     app.ui.taps.clear()
     for i in 0..app.ui.tree.nodes.len() {
         app.ui.tree.by_id.put(app.ui.tree.nodes[i].id, i.to_u32())

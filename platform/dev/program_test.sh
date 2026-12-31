@@ -28,6 +28,8 @@ until [ -f out/dev/reloaded-terminal/session.json ]; do sleep 0.1; done
 says=$(timeout 30 ./flodd use reloaded --on terminal 2>&1) || true
 case $says in *"does not run yet"*"hello.blood:"*) ;; *) printf 'flodd use did not say why nothing runs, but:\n%s\n' "$says" >&2; exit 1 ;; esac
 echo "$source" > $file
+# Blood runs while there is no app to see.
+shows "Building"
 shows "Count: 0" "Add one"
 tmux send-keys -t $screen Tab Enter
 shows "Count: 1"

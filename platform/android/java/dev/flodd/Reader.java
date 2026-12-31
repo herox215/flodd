@@ -40,11 +40,13 @@ final class Reader extends AccessibilityNodeProvider {
     private static final int CHANGED = 1, REWORDED = 128;
     private static final int NEW = 1, TOO_SMALL = 2, WORDS = 18;
     static final int FOCUSED = 4;
-    private static final int ON = 1, TAPS = 2, AWAY = 8, LINES = 16, HOLDS = 32;
+    private static final int ON = 1, TAPS = 2, AWAY = 8, LINES = 16, HOLDS = 32, SHUT = 256, OPEN = 512, WRONG = 1024, NEEDED = 2048,
+            ASIDE = 4096;
     private static final int TAP = 1, SET = 2, SCROLL = 3, SHOW = 4, FOCUS = 5, HOLD = 6;
     static final int FIELD = 11;
     private static final int TEXT = 2, HEADING = 3, STATUS = 4, BUTTON = 5, CHECKBOX = 6, SWITCH = 7, CHOICE = 8, SLIDER = 9,
-            PROGRESS = 10, IMAGE = 12, GROUP = 13, REGION = 14, LIST = 15, ROW = 16, DIALOG = 17, LINK = 18;
+            PROGRESS = 10, IMAGE = 12, GROUP = 13, REGION = 14, LIST = 15, ROW = 16, DIALOG = 17, LINK = 18, TABS = 19, MENU = 20, CHOICES = 21,
+            TABLE = 22, CELL = 23, HEAD = 24, NAVIGATION = 25, MAIN = 26, ALERT = 27;
     /** While the picture moves, services hear of it at most this often, in milliseconds. */
     private static final long PAUSE = 100;
     /** The same while no service listens and only the edges are kept. */
@@ -56,6 +58,8 @@ final class Reader extends AccessibilityNodeProvider {
     /** What one step on a slider changes. */
     private static final float STEP = 0.05f;
     private static final int NOBODY = Integer.MIN_VALUE;
+    /** The number of an action of the app is this and that of its button. Lower ones belong to Android. */
+    private static final int OWN = 0x10000000;
 
     /** The units that a service moves by. Lines are missing, because only the core knows where they break. */
     private static final int STEPS = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER | AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD
@@ -92,11 +96,23 @@ final class Reader extends AccessibilityNodeProvider {
 
         boolean is(int flag) { return (flags & flag) != 0; }
         boolean secret() { return role == FIELD && (value == PASSWORD || value == NEW_PASSWORD); }
+        boolean news() { return role == STATUS || role == ALERT; }
+        boolean text() { return role == TEXT || role == HEADING || news() || Has.TABLES && (role == CELL || role == HEAD) && !label.isEmpty(); }
         /** What a service reads letter by letter. */
-        String words() { return role == FIELD ? content : role == TEXT || role == HEADING || role == STATUS ? label : ""; }
+        String words() { return role == FIELD ? content : text() ? label : ""; }
         boolean scrolls() { return role == REGION || role == LIST; }
+        /** Covers all else on the screen. */
+        boolean covers() { return role == DIALOG || role == MENU; }
+        /** Holds others, which a service counts, or jumps to. */
+        boolean holds() { return role == TABS || role == CHOICES || role == NAVIGATION || role == MAIN || role == TABLE; }
         /** Has nothing to say itself. */
-        boolean silent() { return label.isEmpty() && (scrolls() || role == ROW || role == GROUP || role == IMAGE); }
+        boolean silent() { return holds() || label.isEmpty() && (scrolls() || role == ROW || role == GROUP || role == IMAGE || role == CELL || role == HEAD); }
+        /** What it lies in that has this role, or null. */
+        Entry within(int role) {
+            Entry up = parent;
+            while (up != null && up.role != role) up = up.parent;
+            return up;
+        }
     }
 
     private final View view;
@@ -306,13 +322,20 @@ final class Reader extends AccessibilityNodeProvider {
         AccessibilityEvent all = event(View.NO_ID, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
         all.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
         send(all);
+        // What comes with another page, or into sight with a finger, is no news.
+        boolean moved = before.isEmpty();
+        for (Entry e : entries) {
+            Entry old = before.get(e.id);
+            moved |= old == null ? e.covers() || e.role == HEADING : e.scrolls() && e.value != old.value;
+        }
         for (Entry e : entries) {
             Entry old = before.get(e.id);
             if (old == null) {
-                if (e.role == DIALOG) announce(e, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED);
+                if (e.covers()) announce(e, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED);
+                if (e.news() && !moved && !e.is(AWAY)) announce(e, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT);
                 continue;
             }
-            if (e.role == STATUS && !e.label.equals(old.label))
+            if (e.news() && !e.label.equals(old.label))
                 announce(e, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT);
             if (e.scrolls() && e.value != old.value) scrolled(e);
             if (e.is(FOCUSED) && !old.is(FOCUSED)) send(e.number, AccessibilityEvent.TYPE_VIEW_FOCUSED);
@@ -405,7 +428,8 @@ final class Reader extends AccessibilityNodeProvider {
 
     private static String kind(Entry e) {
         switch (e.role) {
-            case BUTTON: case CHOICE: case LINK: return "android.widget.Button";
+            case BUTTON: case LINK: return "android.widget.Button";
+            case CHOICE: return Has.SETS && one(e) ? "android.widget.RadioButton" : "android.widget.Button";
             case CHECKBOX: return "android.widget.CheckBox";
             case SWITCH: return "android.widget.Switch";
             case SLIDER: return "android.widget.SeekBar";
@@ -413,10 +437,74 @@ final class Reader extends AccessibilityNodeProvider {
             case FIELD: return "android.widget.EditText";
             case IMAGE: return "android.widget.ImageView";
             case REGION: return "android.widget.ScrollView";
-            case LIST: return "android.widget.ListView";
-            case TEXT: case HEADING: case STATUS: return "android.widget.TextView";
-            default: return "android.view.ViewGroup";
+            // In a table it holds only the lines, which the table counts itself.
+            case LIST: return Has.TABLES && e.within(TABLE) != null ? "android.widget.ScrollView" : "android.widget.ListView";
+            case TABLE: return "android.widget.GridView";
+            default: return e.text() ? "android.widget.TextView" : "android.view.ViewGroup";
         }
+    }
+
+    /** A choice of which exactly one is on. */
+    private static boolean one(Entry e) { return e.within(CHOICES) != null || e.within(MENU) != null; }
+
+    /** Says which one of how many this is, or how many are in it. */
+    @SuppressWarnings("deprecation") // the constructors need API 30
+    private static void count(Entry e, AccessibilityNodeInfo info) {
+        if (e.role == TABS || e.role == CHOICES || e.role == NAVIGATION) {
+            int n = 0;
+            for (Entry child : e.children) if (child.role == CHOICE) n++;
+            boolean across = e.box.width() > e.box.height();
+            info.setCollectionInfo(CollectionInfo.obtain(across ? 1 : n, across ? n : 1, false, CollectionInfo.SELECTION_MODE_SINGLE));
+        }
+        Entry up = e.parent;
+        if (e.role != CHOICE || up == null || up.role != TABS && up.role != CHOICES && up.role != NAVIGATION) return;
+        int at = 0;
+        for (Entry child : up.children) { if (child == e) break; if (child.role == CHOICE) at++; }
+        boolean across = up.box.width() > up.box.height();
+        info.setCollectionItemInfo(CollectionItemInfo.obtain(across ? 0 : at, 1, across ? at : 0, 1, false, e.is(ON)));
+    }
+
+    /** The same for a table and its cells. Of a long one only the lines near the window are here. */
+    @SuppressWarnings("deprecation") // the constructors need API 30
+    private static void place(Entry e, AccessibilityNodeInfo info) {
+        if (e.role == TABLE) {
+            int lines = 0, columns = 0;
+            for (Entry child : e.children) {
+                lines += child.role == LIST ? child.row : 1;
+                if (child.role == ROW) columns = Math.max(columns, child.children.size());
+            }
+            info.setCollectionInfo(CollectionInfo.obtain(lines, columns, false));
+        }
+        Entry line = e.parent, table = e.within(TABLE);
+        if (e.role != CELL && e.role != HEAD || table == null || line == table) return;
+        int at = line.parent.role == LIST ? line.row + 1 : line.parent.children.indexOf(line);
+        info.setCollectionItemInfo(CollectionItemInfo.obtain(at, 1, line.children.indexOf(e), 1, e.role == HEAD));
+    }
+
+    /** The buttons that a service offers as actions of this one: those that follow it at once, or all in a row. */
+    private void offer(Entry e, AccessibilityNodeInfo info) {
+        if (e.is(ASIDE)) return;
+        boolean row = e.role == ROW || e.role == GROUP;
+        for (int i = entries.indexOf(e) + 1; i < entries.size(); i++) {
+            Entry next = entries.get(i);
+            if (next.is(ASIDE) && next.is(TAPS)) info.addAction(new AccessibilityAction(OWN + next.number, next.label));
+            else if (row ? next.within(e.role) != e : true) return;
+        }
+    }
+
+    /** What is said about a field, and about what opens something. */
+    private void state(Entry e, AccessibilityNodeInfo info) {
+        if (e.is(SHUT)) info.addAction(AccessibilityAction.ACTION_EXPAND);
+        if (e.is(OPEN)) info.addAction(AccessibilityAction.ACTION_COLLAPSE);
+        if (e.is(NEEDED) && Build.VERSION.SDK_INT >= 36) {
+            // By its name, so that an older SDK can build the app.
+            try { AccessibilityNodeInfo.class.getMethod("setFieldRequired", boolean.class).invoke(info, true); } catch (ReflectiveOperationException x) { }
+        }
+        if (!e.is(WRONG)) return;
+        info.setContentInvalid(true);
+        // The text right after it says why.
+        int next = entries.indexOf(e) + 1;
+        if (next < entries.size() && entries.get(next).news()) info.setError(entries.get(next).label);
     }
 
     /** The part of an entry that is not scrolled out of sight. */
@@ -460,8 +548,8 @@ final class Reader extends AccessibilityNodeProvider {
         box.offset(corner[0], corner[1]);
         info.setBoundsInScreen(box);
 
-        boolean words = e.role == TEXT || e.role == HEADING || e.role == STATUS;
-        if (words) info.setText(e.label);
+        if (e.text()) info.setText(e.label);
+        else if (e.holds() && Build.VERSION.SDK_INT >= 34) { if (!e.label.isEmpty()) info.setContainerTitle(e.label); }
         else if (e.role != FIELD && !e.label.isEmpty()) info.setContentDescription(e.label);
         if (!e.words().isEmpty()) {
             info.setMovementGranularities(STEPS);
@@ -477,13 +565,20 @@ final class Reader extends AccessibilityNodeProvider {
             info.setLongClickable(true);
             info.addAction(AccessibilityAction.ACTION_LONG_CLICK);
         }
+        if (Has.SETS) count(e, info);
+        if (Has.TABLES) place(e, info);
+        if (Has.ACTIONS) offer(e, info);
+        if (Has.STATES) state(e, info);
         switch (e.role) {
             case HEADING: info.setHeading(true); break;
             case STATUS: info.setLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); break;
+            case ALERT: info.setLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE); break;
             case CHECKBOX: case SWITCH: info.setCheckable(true); info.setChecked(e.is(ON)); break;
-            case CHOICE: info.setSelected(e.is(ON)); break;
-            case DIALOG: info.setPaneTitle(e.label); break;
-            case ROW: info.setCollectionItemInfo(CollectionItemInfo.obtain(e.row, 1, 0, 1, false)); break;
+            case CHOICE:
+                if (Has.SETS && one(e)) { info.setCheckable(true); info.setChecked(e.is(ON)); } else info.setSelected(e.is(ON));
+                break;
+            case DIALOG: case MENU: info.setPaneTitle(e.label); break;
+            case ROW: if (!Has.TABLES || e.within(TABLE) == null) info.setCollectionItemInfo(CollectionItemInfo.obtain(e.row, 1, 0, 1, false)); break;
             case SLIDER:
                 info.setFocusable(true);
                 info.addAction(AccessibilityAction.ACTION_SET_PROGRESS);
@@ -510,7 +605,7 @@ final class Reader extends AccessibilityNodeProvider {
                 info.setScrollable(e.reach > 0);
                 if (e.value < e.reach) { info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD); info.addAction(AccessibilityAction.ACTION_SCROLL_DOWN); }
                 if (e.value > 0) { info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD); info.addAction(AccessibilityAction.ACTION_SCROLL_UP); }
-                if (e.role == LIST) info.setCollectionInfo(CollectionInfo.obtain(e.row, 1, false));
+                if (e.role == LIST && !(Has.TABLES && e.within(TABLE) != null)) info.setCollectionInfo(CollectionInfo.obtain(e.row, 1, false));
                 break;
             default: break;
         }
@@ -583,6 +678,11 @@ final class Reader extends AccessibilityNodeProvider {
             if (!act(e, e.role == FIELD ? FOCUS : TAP, 0)) return false;
             send(number, AccessibilityEvent.TYPE_VIEW_CLICKED);
             return true;
+        }
+        if (Has.STATES && (action == AccessibilityNodeInfo.ACTION_EXPAND && e.is(SHUT) || action == AccessibilityNodeInfo.ACTION_COLLAPSE && e.is(OPEN))) return act(e, TAP, 0);
+        if (Has.ACTIONS && action >= OWN) {
+            Entry one = byNumber.get(action - OWN);
+            return one != null && act(one, TAP, 0);
         }
         if (action == AccessibilityNodeInfo.ACTION_LONG_CLICK) return e.is(HOLDS) && act(e, HOLD, 0);
         if (action == AccessibilityNodeInfo.ACTION_FOCUS) return e.role == FIELD && act(e, FOCUS, 0);

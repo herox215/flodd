@@ -4,3 +4,11 @@ test "a list for the linker may name files in folders with a space" {
     assert words_in("/a/one.o\n\"/home/ada/My Apps/two.o\"\n/a/three.o /a/four.o\r\n") == ["/a/one.o", "/home/ada/My Apps/two.o", "/a/three.o", "/a/four.o"]
     assert words_in("\"/a \\\"b\\\"/c.o\"") == ["/a \"b\"/c.o"] && words_in(" \n").is_empty()
 }
+
+test "a function that answers four numbers at once goes into its callers, whatever LLVM writes behind its attributes" {
+    let head = "define internal void @four(ptr sret([1 x <4 x float>]) align 16 %out) unnamed_addr #7"
+    for rest in [" {", " comdat {", " !guid !2845 {"] {
+        assert shrink_wasm("$head$rest\n  ret void\n}\n", "", []).contains("unnamed_addr alwaysinline #7$rest\n")
+    }
+    assert !shrink_wasm("define void @one(ptr sret(i64) %out) #7 {\n  ret void\n}\n", "", []).contains("alwaysinline")
+}

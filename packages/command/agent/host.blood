@@ -24,8 +24,10 @@ const SHOW: u32 = 4
 const FOCUS: u32 = 5
 const HOLD: u32 = 6
 
-const ROLES: [str; 19] = ["auto", "hidden", "text", "heading", "status", "button", "checkbox", "switch", "choice", "slider", "progress", "field", "image", "group", "scroll", "list",
-    "row", "dialog", "link"]
+const ROLES: [str; 29] = ["auto", "hidden", "text", "heading", "status", "button", "checkbox", "switch", "choice", "slider", "progress", "field", "image", "group", "scroll", "list",
+    "row", "dialog", "link", "tabs", "menu", "choices", "table", "cell", "head", "navigation", "main", "alert", "actions"]
+/// Those that hold others, and are worth a line only with a name.
+priv const HOLDERS: [str; 7] = ["row", "tabs", "choices", "cell", "head", "navigation", "main"]
 const CONTROLS: [str; 7] = ["button", "checkbox", "switch", "choice", "slider", "field", "link"]
 
 // Flags of an item.
@@ -34,6 +36,10 @@ const TAPS: u32 = 2
 const FOCUSED: u32 = 4
 const AWAY: u32 = 8
 const HOLDS: u32 = 32
+const SHUT: u32 = 256
+const OPEN: u32 = 512
+const WRONG: u32 = 1024
+const NEEDED: u32 = 2048
 /// The parent of what lies in nothing.
 const NIL: u32 = 0xffffffff
 
@@ -65,6 +71,12 @@ pub struct Item { id: u64, role: str, flags: u32, parent: u32, x: f64, y: f64, w
 fn Item.has(i: Item, flag: u32) -> bool { i.flags & flag != 0 }
 
 fn Item.is_control(i: Item) -> bool { one_of(CONTROLS, i.role) }
+
+/// Whether it says nothing by itself.
+fn Item.is_silent(i: Item) -> bool { i.name.is_empty() && one_of(HOLDERS, i.role) }
+
+/// Whether it lies over all the rest, which nobody reaches until it is closed.
+fn Item.covers(i: Item) -> bool { i.role == "dialog" || i.role == "menu" }
 
 /// `ms` is how long it was set for, and `at` when it is due.
 @derive(Copy)
@@ -129,6 +141,7 @@ pub struct Host {
     hands: Hands = Hands { }
     dark: bool = false
     still: bool = false
+    contrast: bool = false
     text: f64 = 1.0
     language: str = ""
     counts: bool = false
@@ -229,15 +242,16 @@ fn App.write(mut a: App, text: str) needs { Agent } fails { Problem, std.sys.IoE
     a.count()?
 }
 
-/// Tells the app about its system, in words such as `dark`, `still`, `text 1.3` and `de-AT`. The others keep.
+/// Tells the app about its system, in words such as `dark`, `still`, `contrast`, `text 1.3` and `de-AT`. The others keep.
 fn App.look_around(mut a: App, words: Vec<str>) needs { Agent } fails { Problem, std.sys.IoError } {
     if a.is_live() { fail problem("a running app follows its real system; `flodd run` can play another") }
-    let wrong = "`system` takes dark, light, still, moves, `text 1.3` and a language such as de-AT, not ${quote(std.text.join(words, " "))}"
+    let wrong = "`system` takes dark, light, still, moves, contrast, plain, `text 1.3` and a language such as de-AT, not ${quote(std.text.join(words, " "))}"
     let i: u64 = 0
     while i < words.len() {
         match words[i] {
             "dark" | "light" => a.host.dark = words[i] == "dark"
             "still" | "moves" => a.host.still = words[i] == "still"
+            "contrast" | "plain" => a.host.contrast = words[i] == "contrast"
             "text" => { i += 1; let much: f64 = f64_of(words.get_cloned(i) ?? "") ?? fail problem(wrong); a.host.text = much }
             _ => { if !pattern("^[a-z]{2}(-[A-Z]{2})?$$").is_in(words[i]) { fail problem(wrong) }; a.host.language = words[i].clone() }
         }
@@ -246,7 +260,7 @@ fn App.look_around(mut a: App, words: Vec<str>) needs { Agent } fails { Problem,
     let language: u64 = 0
     let letters = a.host.language.replace("-", "")
     for n in 0..4u64 { language = language << 5 | (if n < letters.len() { letters.byte(n).to_u64() & 31 } else { 0 }) }
-    let _ = a.event(AROUND, -1.0, a.host.text, language.to_f64(), (if a.host.dark { 4u32 } else { 0 }) | (if a.host.still { 8u32 } else { 0 }))?
+    let _ = a.event(AROUND, -1.0, a.host.text, language.to_f64(), (if a.host.dark { 4u32 } else { 0 }) | (if a.host.still { 8u32 } else { 0 }) | (if a.host.contrast { 16u32 } else { 0 }))?
 }
 
 fn App.resize(mut a: App, w: f64, h: f64) needs { Agent } fails { Problem, std.sys.IoError } {
@@ -457,6 +471,7 @@ fn App.restart(mut a: App) needs { Agent } fails { Problem, std.sys.IoError } {
     new.host.cost = a.host.cost
     new.host.dark = a.host.dark
     new.host.still = a.host.still
+    new.host.contrast = a.host.contrast
     new.host.text = a.host.text
     new.host.language = a.host.language.clone()
     a = new

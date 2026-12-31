@@ -75,9 +75,11 @@ the line of a name in these tables, such as `flodd api GridView.builder`.
 | AnimatedList, AnimatedSwitcher, AnimatedSize | `ui.animated_list`, `ui.cross_fade` |
 | `SystemChrome.setEnabledSystemUIMode` and `setPreferredOrientations` | `w.full_screen` |
 | Hero | `ui.hero` with `ui.flight` |
-| `ThemeMode.system`, `MediaQuery.platformBrightnessOf`, `textScalerOf`, `disableAnimationsOf`, `Localizations.localeOf` | `ui.is_dark`, `ui.text_scale`, `ui.is_still`, `ui.language`, `ui.region` |
+| `ThemeMode.system`, `MediaQuery.platformBrightnessOf`, `textScalerOf`, `highContrastOf`, `disableAnimationsOf`, `Localizations.localeOf` | `ui.theme`, `ui.is_dark`, `ui.text_scale`, `ui.wants_contrast`, `ui.is_still`, `ui.language`, `ui.region` |
 | The package intl's DateFormat and NumberFormat, `DateTime.add` and `difference`, `Uri.encodeComponent` | `Day.written`, `Time.written`, `number_text`, `Day.plus`, `Day.plus_months`, `Day.since`, `url_part` |
-| ThemeData, Semantics | `Theme`, `ui.label`, `ui.meaning` |
+| ThemeData, Semantics | `Theme`, `ui.label`, `ui.meaning`, `ui.needed`, `ui.wrong`, `ui.opens` |
+| `SemanticsRole`, `SemanticsService.announce`, `customSemanticsActions` | the roles of `ui.meaning`: `.Tabs`, `.Menu`, `.Choices`, `.Table`, `.Main`, `.Navigation`, `.Alert`, `.Actions` |
+| `ThemeData.highContrastTheme` of MaterialApp | `th.with_contrast(on)`, which `ui.theme` and `ui.fitted` do |
 | FutureBuilder, StreamBuilder, Timer, http, shared_preferences | `Work` |
 | The package url_launcher | `w.open` |
 | `compute`, `Isolate.run` | `w.compute`, on the web too: a worker of the browser runs it |
@@ -94,6 +96,7 @@ the line of a name in these tables, such as `flodd api GridView.builder`.
 | Deep links, the package app_links | `"links"` in `flodd.json`, with `w.visit` |
 | ColorScheme.fromSeed | `Theme.from(color, ui.is_dark())`, or `flodd.Kit.material_from` for the look of Material |
 | Clipboard, HapticFeedback, Shortcuts and CallbackShortcuts, AppLifecycleListener | `w.copy_text`, `w.buzz`, `w.shortcuts`, `w.when_back` |
+| `usePathUrlStrategy`, the packages meta_seo and seo | `web/paths` for real paths, and `"site"`, `"languages"` and `"unlisted"` in `flodd.json`, see "Found by search engines" in the guide |
 | AndroidView, PlatformViewLink, HtmlElementView | `ui.native_view` on Android and the web, see "Code of your own for a platform" in the guide |
 | Platform channels, plugins and their libraries from Maven | `w.call`, with Java or Kotlin in `android/`, JavaScript in `web/` and Objective-C in `ios/`, see "Code of your own for a platform" in the guide |
 | The packages sensors_plus (`gyroscopeEventStream`, `accelerometerEventStream`) and flutter_compass (`FlutterCompass`) | `sensors.gyroscope` in degrees a second instead of radians, `sensors.accelerometer`, `sensors.compass`, with Flodd's package `sensors` |

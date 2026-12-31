@@ -285,6 +285,7 @@ priv fn Kit.segment<Msg>(k: Kit, mut ui: Ui<Msg>, label: str, on: bool, move msg
 /// The parts of a page, with a line under the current one. iPhones show them as [[Kit.segments]].
 @inline
 pub fn Kit.tabs<Msg>(k: Kit, mut ui: Ui<Msg>, labels: [str], at: u64, send: (u64) -> Msg) {
+    ui.meaning(Meaning { role: .Tabs })
     ui.column(Style { w: .Fill }) { mut ui =>
         let bg = if k.apple { k.grey } else { CLEAR }
         ui.row(Style { w: .Fill, pad: Insets.all(k.of(0.0, 3.0)), radius: 20.0, bg }) { mut ui => for i in 0..labels.len() { k.tab(mut ui, labels[i], i == at, send(i)) } }
@@ -422,6 +423,7 @@ pub fn Kit.nav_bar<Msg>(k: Kit, mut ui: Ui<Msg>, stops: [Stop], at: u64, send: (
         w: .Fill, pad: Insets { l: side + safe.l, t: k.of(0.0, 8.0), r: side + safe.r, b: if k.apple { std.f32.max(safe.b, 16.0) } else { safe.b } }
         bg: if k.apple { k.th.page } else { k.th.surface }
     }
+    ui.meaning(Meaning { role: .Navigation })
     ui.stack(place) { mut ui =>
         ui.raised(k.of(0.0, 4.0), Style { w: .Fill, pad: Insets.all(k.of(0.0, 4.0)), radius: k.of(0.0, 31.0), bg: if k.apple { k.high } else { k.th.surface } }) { mut ui =>
             ui.row(Style { w: .Fill }) { mut ui => for i in 0..stops.len() { k.stop(mut ui, stops[i], i == at, send(i)) } }
@@ -507,6 +509,7 @@ pub fn Kit.sheet<Msg: std.Clone>(k: Kit, mut ui: Ui<Msg>, shown: bool, move clos
 pub fn Kit.page<Msg>(k: Kit, mut ui: Ui<Msg>, title: str, move back: Option<Msg>, body: (mut Ui<Msg>) -> ()) {
     let bar = !k.apple || back is .Some(_)
     let safe = ui.insets
+    ui.meaning(Meaning { role: .Main })
     let all = open(mut ui, .Column, Style { w: .Fill, h: .Fill, pad: Insets { t: if bar { 0.0 } else { safe.t + 12.0 } }, bg: k.th.page })
     if bar { let top = k.open_bar(mut ui, title, move back); close(mut ui, top) }
     ui.scroll(Style { w: .Fill, grow: 1.0, cross: .Center, pad: Insets { l: 16.0 + safe.l, t: 8.0, r: 16.0 + safe.r, b: 24.0 + safe.b } }) { mut ui =>

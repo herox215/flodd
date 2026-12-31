@@ -1,0 +1,45 @@
+namespace flodd
+
+test "a theme for more contrast has texts and an accent of at least 7, and stays light or dark" {
+    let themes: Vec<Theme> = [Theme.light(), Theme.dark()]
+    for c in [0x0b6e4fu32, 0xffc600, 0x808080, 0x2f5bd0] { themes.push(Theme.from(Color.hex(c), false)); themes.push(Theme.from(Color.hex(c), true)) }
+    for th in themes {
+        assert th.with_contrast(false) == th
+        let s = th.with_contrast(true)
+        for ground in [s.page, s.surface] {
+            assert contrast(s.text, ground) >= 15.0 && contrast(s.muted, ground) >= 7.0 && contrast(s.accent, ground) >= 7.0
+        }
+        assert contrast(s.line, s.surface) >= 2.95 && contrast(s.text, s.line) >= 5.9
+        assert contrast(s.on_accent, s.accent) >= 7.0
+        assert (s.page.g < 128) == (th.page.g < 128) && s.page != s.surface
+        assert s.border == 2.0 && s.height == th.height && s.text_size == th.text_size
+        // Done twice, nothing more happens.
+        assert s.with_contrast(true) == s
+    }
+    // An accent keeps its colour.
+    let red = Theme.light().with_contrast(true).accent
+    assert red.r > 100 && red.g < 60 && red.b < 60
+}
+
+test "a kit for more contrast can be read everywhere" {
+    for dark in [false, true] {
+        for k in [Kit.material(dark), Kit.apple(dark)] {
+            assert k.with_contrast(false) == k
+            let s = k.with_contrast(true)
+            assert s.apple == k.apple && s.th == k.th.with_contrast(true)
+            for (ink, ground) in [(s.on_filled, s.filled), (s.on_tonal, s.tonal), (s.on_main, s.main), (s.th.text, s.grey), (s.th.text, s.high), (s.th.accent, s.high)] { assert contrast(ink, ground) >= 7.0 }
+        }
+    }
+}
+
+test "the theme of the system is light or dark, sharp and large as the person wants it" {
+    let plain: Ui<u32> = Ui { }
+    assert plain.theme() == Theme.light() && !plain.wants_contrast()
+    let night: Ui<u32> = Ui { around: Around { dark: true } }
+    assert night.theme() == Theme.dark()
+    let eyes: Ui<u32> = Ui { around: Around { dark: true, contrast: true, text_scale: 1.5 } }
+    let th = eyes.theme()
+    assert eyes.wants_contrast() && th.text == Color.hex(0xffffff) && th.text_size == 24.0
+    let own = Theme.from(Color.hex(0x0b6e4f), false)
+    assert plain.fitted(own) == own && eyes.fitted(own).border == 2.0
+}

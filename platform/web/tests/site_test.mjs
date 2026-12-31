@@ -46,9 +46,9 @@ const tests = {
   async "each screen has an address, and Back and Forward follow it"() {
     const { get, tap, where, go, page } = await open()
     assert.deepEqual(await where(), ["", "Tasks"])
-    await tap(get("button", "Rows"))
+    await tap(get("tab", "Rows"))
     assert.deepEqual(await where(), ["#rows", "Rows"])
-    await tap(get("button", "Tasks"))
+    await tap(get("tab", "Tasks"))
     const before = await page.evaluate(() => history.length)
     await page.evaluate(() => { location.hash = "task/2" })
     await page.waitForTimeout(500)
@@ -75,11 +75,15 @@ const tests = {
   },
   async "an unknown address does no harm"() {
     const { get, where } = await open("tasks/#gibt/es/nicht%")
-    assert.equal(await get("button", "Rows").count(), 1)
+    assert.equal(await get("tab", "Rows").count(), 1)
     assert.deepEqual(await where(), ["", "Tasks"])
   },
   async "the wheel and the keys scroll smoothly"() {
-    const { page, settle, scrolled } = await open("tasks/#rows")
+    const { page, scrolled } = await open("tasks/#rows")
+    // A busy computer takes longer for the way.
+    const settle = async () => {
+      for (let last = -1, now = 0; last !== now; ) { last = now; await page.waitForTimeout(500); now = await scrolled() }
+    }
     await page.mouse.move(200, 500)
     await page.mouse.wheel(0, 120)
     await page.waitForTimeout(40)
@@ -305,17 +309,17 @@ const tests = {
       window.untranslate = () => { more.disconnect(); for (const [outer, text] of undo) outer.replaceWith(text) }
     })
     await settle(); await settle()
-    assert.equal(await get("button", "[ROWS]").count(), 1)
-    await tap(get("button", "[NETWORK]"))
+    assert.equal(await get("tab", "[ROWS]").count(), 1)
+    await tap(get("tab", "[NETWORK]"))
     await settle(); await settle()
     await page.evaluate(() => window.untranslate())
     await settle(); await settle()
-    assert.equal(await get("button", "Rows").count(), 1)
+    assert.equal(await get("tab", "Rows").count(), 1)
     assert.equal(await page.locator(".flodd-reader").evaluate(n => n.textContent.includes("[")), false)
   },
   async "a printed page has all rows from the first on as text, and the screen is as before"() {
     const { page, get, tap, settle } = await open("tasks/")
-    await tap(get("button", "Rows"))
+    await tap(get("tab", "Rows"))
     await settle()
     await page.mouse.move(200, 500)
     await page.mouse.wheel(0, 900)

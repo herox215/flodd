@@ -7,11 +7,12 @@ import { secrecy } from "./typing.js"
 export const REWORDED = 128
 // Numbers of packages/flodd/reader.blood.
 const LIST = { words: 18, none: 0xffffffff, fresh: 1, small: 2 }
-const FLAG = { on: 1, taps: 2, focused: 4, lines: 16, holds: 32, named: 64, back: 128 }
+const FLAG = { on: 1, taps: 2, focused: 4, lines: 16, holds: 32, named: 64, back: 128, shut: 256, open: 512, wrong: 1024, needed: 2048 }
 const ASK = { tap: 1, set: 2, scroll: 3, show: 4, focus: 5, hold: 6 }
 const ROLE = {
   text: 2, heading: 3, status: 4, button: 5, checkbox: 6, switch: 7, choice: 8, slider: 9, progress: 10,
   field: 11, image: 12, group: 13, scroll: 14, list: 15, row: 16, dialog: 17, link: 18,
+  tabs: 19, menu: 20, choices: 21, table: 22, cell: 23, head: 24, navigation: 25, main: 26, alert: 27,
 }
 // What a browser may fill in, by the purpose of a field, see `flodd.embed.Host.field`.
 const FILLS = ["off", "url", "email", "off", "tel", "current-password", "current-password", "username", "new-password", "off", "one-time-code"]
@@ -24,7 +25,21 @@ const PAUSE = 100, LONGEST = 500, COAST = 1000
 const ROLES = {
   [ROLE.heading]: "heading", [ROLE.status]: "status", [ROLE.checkbox]: "checkbox", [ROLE.switch]: "switch", [ROLE.progress]: "progressbar",
   [ROLE.image]: "img", [ROLE.group]: "group", [ROLE.list]: "list", [ROLE.row]: "listitem", [ROLE.dialog]: "dialog",
+  [ROLE.navigation]: "navigation", [ROLE.main]: "main", [ROLE.alert]: "alert",
+//#ifdef SETS
+  [ROLE.tabs]: "tablist", [ROLE.menu]: "menu", [ROLE.choices]: "radiogroup",
+//#endif
+//#ifdef TABLES
+  [ROLE.table]: "table", [ROLE.cell]: "cell", [ROLE.head]: "columnheader",
+//#endif
 }
+//#ifdef SETS
+// The role of a choice in these boxes, and what says that it is on.
+const SETS = {
+  [ROLE.tabs]: ["tab", "aria-selected"], [ROLE.menu]: ["menuitemradio", "aria-checked"], [ROLE.choices]: ["radio", "aria-checked"],
+  [ROLE.navigation]: [null, "aria-current"],
+}
+//#endif
 const TAGS = { [ROLE.button]: "button", [ROLE.checkbox]: "button", [ROLE.switch]: "button", [ROLE.choice]: "button", [ROLE.slider]: "input", [ROLE.link]: "a" }
 
 const CSS = `
@@ -63,6 +78,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   root.setAttribute("aria-label", canvas.getAttribute("aria-label") ?? "")
   root.setAttribute("role", "region")
   canvas.removeAttribute("aria-label")
+  canvas.setAttribute("aria-hidden", "true")
 
   const known = new Map() // key of an entry: { el, tag, role, ... } as last written
   const info = e.blood_alloc(8, 16) >>> 0
@@ -111,6 +127,14 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     if (node) stand(node, true)
     const name = node?.label || ownName
     if (seat.getAttribute("aria-label") !== name) seat.setAttribute("aria-label", name)
+//#ifdef STATES
+    for (const state of ["aria-invalid", "aria-required", "aria-describedby"]) {
+      const value = node?.set[state] ?? null
+      if (seat.getAttribute(state) === value) continue
+      if (value === null) seat.removeAttribute(state)
+      else seat.setAttribute(state, value)
+    }
+//#endif
   }
   function stand(node, away) {
     attribute(node, "role", away ? "group" : null)
@@ -183,16 +207,19 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   // These clicks on a link are for the browser: a new tab or window, or a download.
   const forBrowser = ev => ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey || ev.button > 0
 
-  const kind = (role, flags) => role === ROLE.field && flags & FLAG.lines ? `${role} lines` : `${role}`
+  // A cell of a table says its words itself, or holds elements that do.
+  const kind = (role, flags, said) => role === ROLE.field && flags & FLAG.lines ? `${role} lines` : (role === ROLE.cell || role === ROLE.head) && said ? `${role} words` : `${role}`
+  const isText = role => role === ROLE.text || role === ROLE.heading || role === ROLE.status || role === ROLE.alert
 
-  function make(id, role, flags) {
+  function make(id, role, flags, said) {
     const el = document.createElement(TAGS[role] ?? "div")
-    const node = { id, el, own: el, role, kind: kind(role, flags), set: {}, box: "", scroll: 0, spacer: null, parent: null }
-    if (role === ROLE.text || role === ROLE.heading || role === ROLE.status) el.className = "words"
-    if (ROLES[role]) el.setAttribute("role", ROLES[role])
+    const node = { id, el, own: el, role, kind: kind(role, flags, said), set: {}, box: "", scroll: 0, spacer: null, parent: null }
+    if (isText(role)) el.className = "words"
+    if (ROLES[role]) el.setAttribute("role", node.set.role = ROLES[role])
     if (el.type === "submit") el.type = "button"
     if (role === ROLE.heading) { el.setAttribute("aria-level", "2"); el.tabIndex = -1 }
     if (role === ROLE.dialog) { el.setAttribute("aria-modal", "true"); el.tabIndex = -1 }
+    if (role === ROLE.menu) el.tabIndex = -1
     if (role === ROLE.progress) { el.setAttribute("aria-valuemin", "0"); el.setAttribute("aria-valuemax", "100") }
     if (role === ROLE.slider) {
       Object.assign(el, { type: "range", min: 0, max: 100, step: 1 })
@@ -200,7 +227,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       // The picture follows the finger; the browser's own slider must not.
       el.addEventListener("touchstart", ev => ev.preventDefault(), { passive: false })
     }
-    const type = role === ROLE.field ? makeField(node, flags & FLAG.lines) : null
+    if (role === ROLE.field) node.type = makeField(node, flags & FLAG.lines)
     if (role === ROLE.scroll || role === ROLE.list) {
       el.classList.add("scrolls")
       el.tabIndex = -1
@@ -217,27 +244,34 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       }
       el.addEventListener("scroll", node.follow)
     }
-    // Clicks with a finger or mouse have a count and reached the core as pointer events already.
-    el.addEventListener("click", ev => {
-      ev.stopPropagation()
-      if (role === ROLE.link) {
-        if (forBrowser(ev)) return
-        ev.preventDefault()
-      }
-      if (ev.detail !== 0) return
-      if (type) type()
-      else if (node.taps) act(id, ASK.tap)
-    })
-    // A right click or the menu key. A finger that rests has reached the core already.
-    el.addEventListener("contextmenu", ev => {
-      // A finger that rests on a link opens the browser's menu for it.
-      if (role === ROLE.link && !node.holds) return ev.stopPropagation()
-      if (!node.holds || ev.pointerType === "touch") return
-      ev.preventDefault()
-      act(id, ASK.hold)
-    })
     return node
   }
+
+  // These listen to all elements at once: a screen reader calls each one "clickable" that has a listener of its own.
+  const node_of = el => [...known.values()].find(n => n.el === el || n.own === el)
+  // Clicks with a finger or mouse have a count and reached the core as pointer events already.
+  root.addEventListener("click", ev => {
+    const node = node_of(ev.target)
+    if (!node) return
+    ev.stopPropagation()
+    if (node.role === ROLE.link) {
+      if (forBrowser(ev)) return
+      ev.preventDefault()
+    }
+    if (ev.detail !== 0) return
+    if (node.type) node.type()
+    else if (node.taps) act(node.id, ASK.tap)
+  })
+  // A right click or the menu key. A finger that rests has reached the core already.
+  root.addEventListener("contextmenu", ev => {
+    let node = node_of(ev.target)
+    // A finger that rests on a link opens the browser's menu for it.
+    if (node?.role === ROLE.link && !node.holds) return ev.stopPropagation()
+    while (node && !node.holds) node = node.parent
+    if (!node || ev.pointerType === "touch") return
+    ev.preventDefault()
+    act(node.id, ASK.hold)
+  })
 
   const attribute = (node, name, value, el = node.el) => {
     if ((node.set[name] ?? null) === value) return
@@ -248,18 +282,32 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   const words_of = (node, text) => { if (node.set.text !== text) node.el.textContent = node.el.said = node.set.text = text }
   const percent = v => `${Math.round(v * 100)}`
 
-  function write(node, s, above) {
+  // `ahead` is the one before it in the list.
+  function write(node, s, above, ahead) {
     const { el, role } = node
     const [x, y] = above ? [s.x - above.x, s.y - above.y + above.scroll] : [s.x, s.y]
     const box = `left:${x}px;top:${y}px;width:${s.w}px;height:${s.h}px`
     if (node.box !== box) { node.box = box; el.style.cssText = box }
     // Most tools look for `id`, Playwright's getByTestId for the other.
-    attribute(node, "id", s.testId || null, node.own)
+    if (!ahead?.wrong) attribute(node, "id", s.testId || null, node.own)
     attribute(node, "data-testid", s.testId || null, node.own)
     // The arrow keys move a slider the way it is seen.
     attribute(node, "dir", s.flags & FLAG.back ? "rtl" : null, node.own)
     node.x = s.x; node.y = s.y; node.taps = !!(s.flags & FLAG.taps); node.holds = !!(s.flags & FLAG.holds)
-    if (role === ROLE.text || role === ROLE.heading || role === ROLE.status) {
+//#ifdef STATES
+    const wrong = !!(s.flags & FLAG.wrong)
+    attribute(node, "aria-invalid", wrong ? "true" : null, node.own)
+    attribute(node, "aria-required", s.flags & FLAG.needed ? "true" : null, node.own)
+    attribute(node, "aria-expanded", s.flags & FLAG.open ? "true" : s.flags & FLAG.shut ? "false" : null)
+    if (!wrong) attribute(node, "aria-describedby", null, node.own)
+    // The text right after what is wrong says why.
+    if (ahead?.wrong && (role === ROLE.status || role === ROLE.alert)) {
+      attribute(node, "id", s.testId || `why-${node.id}`)
+      attribute(ahead, "aria-describedby", el.id, ahead.own)
+    }
+    node.wrong = wrong
+//#endif
+    if (isText(role)) {
       words_of(node, s.label)
       // In its size on the screen, the browser marks a word it finds at about the right place.
       if (node.font !== s.value) { node.font = s.value; el.style.fontSize = `${s.value}px` }
@@ -267,9 +315,22 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     }
     // The name of a button is text, as everywhere on the web, so that tools and find in page see it.
     if (TAGS[role] === "button" || role === ROLE.link) words_of(node, s.label)
+    else if (node.kind.endsWith("words")) words_of(node, s.label)
     else if (role !== ROLE.field) attribute(node, "aria-label", s.label || null)
     if (role === ROLE.group || role === ROLE.image) attribute(node, "role", s.label ? ROLES[role] : null)
     if (role === ROLE.checkbox || role === ROLE.switch) attribute(node, "aria-checked", `${!!(s.flags & FLAG.on)}`)
+//#ifdef TABLES
+    // Only in a table is a cell one, and its lines are no list.
+    const table = node.table = role === ROLE.table ? node : above?.table
+    if (role === ROLE.cell || role === ROLE.head) attribute(node, "role", table ? ROLES[role] : null)
+    if (table && role === ROLE.list) {
+      attribute(node, "role", "rowgroup")
+      // Only the lines near the window are there.
+      attribute(table, "aria-rowcount", `${s.row + 1}`)
+    }
+    if (role === ROLE.row && above?.role !== ROLE.list) return attribute(node, "role", table ? "row" : null)
+    if (role === ROLE.row && table) { attribute(node, "role", "row"); return attribute(node, "aria-rowindex", `${s.row + 2}`) }
+//#endif
     if (role === ROLE.button) {
       attribute(node, "aria-disabled", node.taps ? null : "true")
       // A mouse that rests on a button without words is told what it does.
@@ -285,7 +346,20 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       attribute(node, "role", to ? null : "link")
       attribute(node, "tabindex", to ? null : "0")
     }
-    if (role === ROLE.choice) attribute(node, "aria-pressed", `${!!(s.flags & FLAG.on)}`)
+    const on = `${!!(s.flags & FLAG.on)}`
+    let alone = role === ROLE.choice
+//#ifdef SETS
+    // What a control is and how it says that it is on depends on the box that it belongs to.
+    const group = node.group = above && (SETS[above.role] ? above : above.group), set = SETS[group?.role]
+    node.on = on === "true"
+    if (role === ROLE.choice && set) {
+      alone = false
+      attribute(node, "role", set[0])
+      attribute(node, set[1], set[0] ? on : node.on ? "page" : null)
+    } else if (group?.role === ROLE.menu && role === ROLE.button) attribute(node, "role", "menuitem")
+    else if (group?.role === ROLE.menu && (role === ROLE.checkbox || role === ROLE.switch)) attribute(node, "role", "menuitemcheckbox")
+//#endif
+    attribute(node, "aria-pressed", alone ? on : null)
     if (role === ROLE.progress) attribute(node, "aria-valuenow", percent(s.value))
     if (role === ROLE.slider) {
       attribute(node, "aria-valuetext", `${percent(s.value)} %`)
@@ -327,14 +401,14 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     const utf8 = new Uint8Array(e.memory.buffer, text, bytes), decoder = new TextDecoder()
     const part = (at, length) => length ? decoder.decode(utf8.subarray(at, at + length)) : ""
     const active = document.activeElement
-    let had = [...known.values()].find(n => n.own === active)
+    let had = node_of(active)
     const line = [], cursor = new Map()
     let typed = null
     // What is gone or became something else goes first. Then the rest is in order already and nothing with the focus has
     // to move.
     const key = at => BigInt(w[at + 1]) << 32n | BigInt(w[at])
     const stay = new Map()
-    for (let at = 0; at < w.length; at += LIST.words) stay.set(key(at), kind(w[at + 2], w[at + 3]))
+    for (let at = 0; at < w.length; at += LIST.words) stay.set(key(at), kind(w[at + 2], w[at + 3], w[at + 12]))
     for (const [id, node] of known) {
       if (stay.get(id) === node.kind) continue
       if (node === had && !stay.has(id)) trail.push(id)
@@ -347,14 +421,14 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     for (let i = 0, at = 0; i < items; i++, at += LIST.words) {
       const id = key(at), role = w[at + 2]
       let node = known.get(id)
-      if (!node) known.set(id, node = make(id, role, w[at + 3]))
+      if (!node) known.set(id, node = make(id, role, w[at + 3], w[at + 12]))
       line.push(node)
       const above = w[at + 4] === LIST.none ? null : line[w[at + 4]]
       write(node, {
         flags: w[at + 3], x: f[at + 5], y: f[at + 6], w: f[at + 7], h: f[at + 8], value: f[at + 9], reach: f[at + 10],
         label: part(w[at + 11], w[at + 12]), content: part(w[at + 13], w[at + 14]), row: w[at + 15],
         testId: part(w[at + 16], w[at + 17]),
-      }, above)
+      }, above, line[i - 1])
       if (role === ROLE.field && w[at + 3] & FLAG.focused) typed = node
       // Moving an element would take its focus, so only those out of order are moved.
       const into = above?.el ?? root
@@ -369,6 +443,13 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       node.parent = above
     }
     standIn(typed)
+//#ifdef SETS
+    // The Tab key stops once in a box of choices, at the one that is on or else the first. The arrows go on from there.
+    const stops = new Map()
+    choices = line.filter(n => n.taps && n.group)
+    for (const n of choices) if (!stops.get(n.group)?.on && (n.on || !stops.has(n.group))) stops.set(n.group, n)
+    for (const n of choices) if (n.role === ROLE.choice) attribute(n, "tabindex", moves(n) && stops.get(n.group) !== n ? "-1" : null)
+//#endif
     // Only now is there enough content to scroll to.
     for (const node of line) if (node.spacer) {
       // Somebody scrolled it and the event is still to come.
@@ -386,15 +467,37 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     quiet = false
   }
 
+//#ifdef SETS
+  let choices = []
+  const moves = n => n.group.role !== ROLE.navigation && n.group.role !== ROLE.menu
+  root.addEventListener("keydown", ev => {
+    const here = choices.find(n => n.el === ev.target), group = here?.group
+    if (!group || group.role === ROLE.navigation || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return
+    const all = choices.filter(n => n.group === group), at = all.indexOf(here)
+    // Tabs lie side by side, a menu goes down, and choices may do either.
+    const side = group.role !== ROLE.menu && { ArrowRight: 1, ArrowLeft: -1 }[ev.key], down = group.role !== ROLE.tabs && { ArrowDown: 1, ArrowUp: -1 }[ev.key]
+    const to = ev.key === "Home" ? 0 : ev.key === "End" ? all.length - 1 : side || down ? (at + (side ? here.set.dir ? -side : side : down) + all.length) % all.length : -1
+    if (to < 0) return
+    ev.preventDefault()
+    ev.stopPropagation()
+    // A choice is made by going there. It must be on by the time a reader comes to it.
+    if (moves(here) && all[to].role === ROLE.choice && !all[to].on) { act(all[to].id, ASK.tap); now() }
+    all[to].el.focus()
+  })
+//#endif
+
   // Keeps the focus somewhere sensible when its element is gone or a dialog opened.
   let dialog = null
   function place(had, first) {
-    const opened = first?.role === ROLE.dialog ? first : null
+    const opened = first?.role === ROLE.dialog || first?.role === ROLE.menu ? first : null
     const fresh = opened && opened.id !== dialog
     const closed = !opened && dialog !== null
     dialog = opened?.id ?? null
     const here = document.activeElement
     const free = here === document.body || here === canvas || here === root || !here
+//#ifdef SETS
+    if (fresh && free && opened.role === ROLE.menu) return focus(choices[0] ?? opened)
+//#endif
     if (fresh && free) return focus(opened)
     if (!free || !(had || closed)) return
     // It was only moved.
@@ -415,7 +518,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   // The next row must be there before the next Tab, even while the key is held.
   root.addEventListener("focusin", ev => {
     if (quiet) return
-    const node = [...known.values()].find(n => n.own === ev.target)
+    const node = node_of(ev.target)
     for (let up = node?.parent; up; up = up.parent) if (up.spacer) {
       act(node.id, ASK.show)
       return now()
@@ -462,7 +565,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     down(ev) {
       // A test tool scrolls to a control and presses it before the browser tells of the scrolling.
       if ([...known.values()].filter(node => node.follow?.()).length) now()
-      pressed = [...known.values()].find(n => n.el === ev.target)
+      pressed = node_of(ev.target)
     },
     // After a press the keyboard goes on from the control that was pressed.
     up() {

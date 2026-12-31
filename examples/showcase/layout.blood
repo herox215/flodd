@@ -61,12 +61,15 @@ fn layouts(l: Layout, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
                 ui.text("From ${(l.low * 10.0).round().to_u32()} to ${(l.high * 10.0).round().to_u32()} €", th.note())
                 ui.range_slider(l.low, l.high, ("Lowest price", "Highest price"), th) { a, b => Msg.Layout(.Prices(a, b)) }
                 let shares = [2.0f32, 1.0, 1.0]
-                ui.sort_heads(["Item", "Count", "Price"], shares, l.sorted, th) { to => Msg.Layout(.Sorted(to)) }
-                for (name, count, price) in wares(l) {
-                    ui.divider(th)
-                    ui.key(price.to_u64())
-                    ui.cells(shares) { mut ui, col =>
-                        ui.text(if col == 0 { name.clone() } else if col == 1 { "$count" } else { flodd.number_text(price.to_f64() / 100.0, 2, ui.region()) }, th.body())
+                ui.meaning(flodd.Meaning { role: .Table })
+                ui.column(flodd.Style { w: .Fill, gap: 10.0 }) { mut ui =>
+                    ui.sort_heads(["Item", "Count", "Price"], shares, l.sorted, th) { to => Msg.Layout(.Sorted(to)) }
+                    for (name, count, price) in wares(l) {
+                        ui.divider(th)
+                        ui.key(price.to_u64())
+                        ui.cells(shares) { mut ui, col =>
+                            ui.text(if col == 0 { name.clone() } else if col == 1 { "$count" } else { flodd.number_text(price.to_f64() / 100.0, 2, ui.region()) }, th.body())
+                        }
                     }
                 }
             }

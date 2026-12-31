@@ -15,7 +15,7 @@ fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
 
 /// Describes the screen. It runs again after every change.
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
-    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    let th = ui.theme()
     let safe = ui.insets
     ui.column(flodd.Style { w: .Fill, h: .Fill, gap: 12.0, pad: ui.safe(flodd.Insets { l: 24.0, t: safe.t + 24.0, r: 24.0, b: 24.0 }), bg: th.page }) { mut ui =>
         ui.text("Count: ${s.count}", flodd.TextStyle { size: 24.0, color: th.text })

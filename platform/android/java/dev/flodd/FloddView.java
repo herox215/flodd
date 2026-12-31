@@ -3,6 +3,7 @@ package dev.flodd;
 import android.animation.ValueAnimator;
 import android.annotation.TargetApi;
 import android.app.Activity;
+import android.app.UiModeManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -12,6 +13,7 @@ import android.graphics.Insets;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
 import android.util.SparseArray;
 import android.view.Choreographer;
@@ -166,13 +168,28 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
     private void tellAround(Configuration c) {
         // The colour that the system makes from the wallpaper, or the person chose.
         int accent = Build.VERSION.SDK_INT >= 31 ? getContext().getColor(android.R.color.system_accent1_600) & 0xffffff : -1;
-        int is = ((c.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES ? Core.DARK : 0) | (ValueAnimator.areAnimatorsEnabled() ? 0 : Core.STILL);
+        int is = ((c.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES ? Core.DARK : 0) | (ValueAnimator.areAnimatorsEnabled() ? 0 : Core.STILL)
+            | (Has.CONTRAST && wantsContrast(getContext()) ? Core.CONTRAST : 0);
         Locale own = c.getLocales().get(0);
         send(Core.AROUND, is, accent, c.fontScale, letters(own.getLanguage()) << 10 | letters(own.getCountry()), now());
     }
 
+    /** Whether the person asked for more contrast: with the level that Android 14 has, or for all texts. */
+    static boolean wantsContrast(Context context) {
+        if (Build.VERSION.SDK_INT >= 34 && context.getSystemService(UiModeManager.class).getContrast() >= 0.5f) return true;
+        // Without a public name before Android 16, but every app may read it.
+        try { return Settings.Secure.getInt(context.getContentResolver(), "high_text_contrast_enabled", 0) == 1; } catch (SecurityException e) { return false; }
+    }
+
     /** Two letters as ten bits, and 0 for anything else, see embed.blood. */
     private static int letters(String two) { return two.length() == 2 && two.charAt(0) > '9' ? (two.charAt(0) & 31) << 5 | two.charAt(1) & 31 : 0; }
+
+    /** The person may come from the settings, and not all of them tell when they change. */
+    @Override
+    public void onWindowFocusChanged(boolean front) {
+        super.onWindowFocusChanged(front);
+        if (Has.CONTRAST && front && host != 0) tellAround(getResources().getConfiguration());
+    }
 
     @Override
     protected void onConfigurationChanged(Configuration now) {

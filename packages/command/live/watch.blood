@@ -9,6 +9,7 @@ priv const COOLDOWN: u64 = 5000
 linear struct Watch {
     app: str
     source: str
+    wanted: bool
     /// The check that runs, or none.
     child: Vec<std.sys.IoChild> = []
     /// What it said and what is not a whole line yet.
@@ -31,7 +32,7 @@ fn Watch.give_way(mut w: Watch, tide: command.progress.Tide) needs { Outside } {
 
 /// The newest code runs. A person sees what is wrong with it soon.
 fn Watch.ask(mut w: Watch, tide: command.progress.Tide) needs { std.sys.Clock } {
-    if !tide.is_live() { return }
+    if !w.wanted || !tide.is_live() { return }
     w.due = true
     tide.words("Checks again in a moment.")
 }

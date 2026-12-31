@@ -21,7 +21,7 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
 }
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
-    let th = flodd.Theme.from(flodd.Color.hex(0x2f5bd0), ui.is_dark())
+    let th = ui.fitted(flodd.Theme.from(flodd.Color.hex(0x2f5bd0), ui.is_dark()))
     let safe = ui.insets
     let body = flodd.TextStyle { size: th.text_size, color: th.muted }
     ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>

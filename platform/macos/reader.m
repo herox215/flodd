@@ -7,7 +7,8 @@ enum { PAUSE = 100 };
 
 @interface FloddPart : NSAccessibilityElement
 @property(nonatomic) Sense sense;
-@property(nonatomic, copy) NSString *label, *content;
+@property(nonatomic) uint32_t box;
+@property(nonatomic, copy) NSString *label, *content, *why;
 @end
 
 @implementation FloddPart
@@ -23,16 +24,19 @@ static NSAccessibilityRole role_of(const Sense *s) {
     case ROLE_IMAGE: return NSAccessibilityImageRole;
     case ROLE_LINK: return NSAccessibilityLinkRole;
     case ROLE_HEADING: return @"AXHeading";
-    case ROLE_TEXT: case ROLE_STATUS: return NSAccessibilityStaticTextRole;
+    case ROLE_TEXT: case ROLE_STATUS: case ROLE_ALERT: case ROLE_CELL: case ROLE_HEAD: return NSAccessibilityStaticTextRole;
     case ROLE_LIST: return NSAccessibilityListRole;
     default: return NSAccessibilityGroupRole;
     }
 }
 
-static bool only_text(const Sense *s) { return s->role == ROLE_TEXT || s->role == ROLE_STATUS; }
+static bool only_text(const Sense *s) { return s->role == ROLE_TEXT || s->role == ROLE_STATUS || s->role == ROLE_ALERT || s->role == ROLE_CELL || s->role == ROLE_HEAD; }
 
 - (NSAccessibilityRole)accessibilityRole { return role_of(&_sense); }
-- (NSAccessibilitySubrole)accessibilitySubrole { return _sense.role == ROLE_SWITCH ? NSAccessibilitySwitchSubrole : nil; }
+- (NSAccessibilitySubrole)accessibilitySubrole {
+    if (_sense.role == ROLE_CHOICE && _box == ROLE_TABS) return NSAccessibilityTabButtonSubrole;
+    return _sense.role == ROLE_SWITCH ? NSAccessibilitySwitchSubrole : nil;
+}
 - (NSString *)accessibilityLabel { return only_text(&_sense) ? nil : self.label; }
 - (id)accessibilityParent { return window_view(); }
 - (id)accessibilityWindow { return window_view().window; }
@@ -49,6 +53,16 @@ static bool only_text(const Sense *s) { return s->role == ROLE_TEXT || s->role =
 }
 - (id)accessibilityMinValue { return _sense.role == ROLE_SLIDER || _sense.role == ROLE_PROGRESS ? @0 : nil; }
 - (id)accessibilityMaxValue { return _sense.role == ROLE_SLIDER || _sense.role == ROLE_PROGRESS ? @1 : nil; }
+
+// Only of what has these at all.
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)what {
+    if (what == @selector(isAccessibilityExpanded)) return (_sense.flags & (IS_SHUT | IS_OPEN)) != 0;
+    if (what == @selector(isAccessibilityRequired)) return _sense.role == ROLE_FIELD;
+    return [super isAccessibilitySelectorAllowed:what];
+}
+- (BOOL)isAccessibilityExpanded { return (_sense.flags & IS_OPEN) != 0; }
+- (BOOL)isAccessibilityRequired { return (_sense.flags & IS_NEEDED) != 0; }
+- (NSString *)accessibilityHelp { return self.why; }
 
 - (NSRect)accessibilityFrame {
     NSView *view = window_view();
@@ -77,7 +91,7 @@ static bool only_text(const Sense *s) { return s->role == ROLE_TEXT || s->role =
 @end
 
 static NSMutableDictionary<NSNumber *, FloddPart *> *known;
-static NSArray<FloddPart *> *parts;
+static NSArray<FloddPart *> *parts, *told; // `told` is the list that they last heard of
 static bool waiting;
 
 static uint64_t id_of(const Sense *s) { return (uint64_t)s->id[1] << 32 | s->id[0]; }
@@ -86,6 +100,11 @@ static NSString *slice(const char *text, uint32_t at, uint32_t len) { return [[N
 // Has nothing to say itself.
 static bool silent(const Sense *s) { return !s->label_len && s->role >= ROLE_IMAGE && s->role != ROLE_LINK; }
 
+static void say(const char *text, size_t len, bool urgent) {
+    NSAccessibilityPostNotificationWithUserInfo(window_view().window, NSAccessibilityAnnouncementRequestedNotification,
+        @{NSAccessibilityAnnouncementKey: slice(text, 0, (uint32_t)len), NSAccessibilityPriorityKey: @(urgent ? NSAccessibilityPriorityHigh : NSAccessibilityPriorityMedium)});
+}
+
 NSArray *reader_parts(void) {
     const Sense *list;
     const char *text;
@@ -93,12 +112,24 @@ NSArray *reader_parts(void) {
     if (!desk_senses(&list, &count, &text) && parts) return parts;
     NSMutableDictionary *now = [NSMutableDictionary dictionary];
     NSMutableArray *all = [NSMutableArray array];
+    FloddPart *last;
     for (uint32_t i = 0; i < count; i++) {
         const Sense *s = &list[i];
+        // Also an action of what is before it, for a list that VoiceOver has.
+        if (s->flags & IS_ASIDE && s->flags & TAPS) {
+            const Sense button = *s;
+            NSAccessibilityCustomAction *one = [[NSAccessibilityCustomAction alloc] initWithName:slice(text, s->label, s->label_len) handler:^BOOL{ desk_act(&button, ACT_TAP, 0); return YES; }];
+            last.accessibilityCustomActions = [last.accessibilityCustomActions ?: @[] arrayByAddingObject:one];
+        }
         if (s->flags & IS_AWAY || silent(s)) continue;
         // The same object for the same part, so that VoiceOver keeps its place.
         FloddPart *p = known[@(id_of(s))] ?: [FloddPart new];
         p.sense = *s;
+        p.box = desk_box(list, s);
+        p.accessibilityCustomActions = nil;
+        if (!(s->flags & IS_ASIDE)) last = p;
+        // The text right after a wrong field says why.
+        p.why = s->flags & IS_WRONG && i + 1 < count && s[1].role == ROLE_STATUS ? slice(text, s[1].label, s[1].label_len) : nil;
         p.label = slice(text, s->label, s->label_len);
         p.content = slice(text, s->text, s->text_len);
         p.accessibilityIdentifier = slice(text, s->test_id, s->test_id_len);
@@ -106,6 +137,8 @@ NSArray *reader_parts(void) {
         [all addObject:p];
     }
     known = now;
+    // What is there from the start is no news.
+    if (!parts) { told = all; desk_heard(say); }
     return parts = all;
 }
 
@@ -133,15 +166,10 @@ void reader_changed(void) {
     waiting = true;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, PAUSE * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         waiting = false;
-        NSMutableDictionary<NSNumber *, NSString *> *said = [NSMutableDictionary dictionary];
-        for (NSNumber *key in known) if (known[key].sense.role == ROLE_STATUS) said[key] = known[key].label;
-        NSArray *before = parts;
-        if (reader_parts() == before) return;
+        // They may have asked for the new list already.
+        if (reader_parts() == told) return;
+        told = parts;
         NSAccessibilityPostNotification(window_view(), NSAccessibilityLayoutChangedNotification);
-        for (NSNumber *key in said) {
-            NSString *now = known[key].label;
-            if (now && ![now isEqual:said[key]])
-                NSAccessibilityPostNotificationWithUserInfo(window_view().window, NSAccessibilityAnnouncementRequestedNotification, @{NSAccessibilityAnnouncementKey: now});
-        }
+        desk_heard(say);
     });
 }

@@ -367,6 +367,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
   atlasRoom(1024)
   prepare()
   return {
+    late: () => gpu.effect?.late.size,
     size(...size) {
       next = size
       stale = true

@@ -126,8 +126,11 @@ pub struct Work<Msg> {
     priv waiting: Vec<Waiting<Msg>> = []
     priv last: u32 = 0
     priv got: Result<Reply, Trouble> = .Err(.Missing)
-    /// What [[Work.address]] said last.
+    /// What [[Work.address]] said last, and the title with it.
     priv address: Option<str> = .None
+    priv title: str = ""
+    /// As in [[Around]].
+    language: u32 = 0
     /// Pictures that the app takes over after `on`.
     priv pictures: Vec<NewPicture> = []
     /// See `offline.blood`.
@@ -219,10 +222,11 @@ priv fn device_open(url: str) -> Order { Order { job: .Open, name: url.clone() }
 
 /// Says where the app is, such as `notes/7`, and empty for its start. On the web this is the part of the URL after
 /// `#`, so a person can bookmark or share it, and `title` names the tab. Call it at the end of `on`; only a new
-/// address costs something. Phones have no use for it.
+/// address or title costs something. Phones have no use for it.
 pub fn Work.address<Msg>(mut w: Work<Msg>, address: str, title: str) {
-    if w.address is .Some(old) { if old == address { return } }
+    if w.address is .Some(old) { if old == address && w.title == title { return } }
     w.address = .Some(address.clone())
+    w.title = title.clone()
     let _ = w.order(Order { job: .Address, name: address.clone(), head: title.clone() })
 }
 

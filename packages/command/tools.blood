@@ -5,7 +5,7 @@ namespace command
 priv const TOOLS: str = """
 flodd tool NAME ..., in the folder of the workspace:
   overlay APP FOLDER FILE...    a copy of the workspace with more files in the app
-  about APP MANIFEST|links|letters|launch|packages   what flodd.json and package.blood say of an app
+  about APP MANIFEST|links|letters|launch|website|packages   what flodd.json and package.blood say of an app
   pictures FOLDER               makes the pictures in it smaller for Android, without changing a pixel
   parts APP [TARGET]            checks the PARTS of an app, and prints what its host needs
   fill APP                      gives an app just the parts that it shows
@@ -35,6 +35,7 @@ fn tool(args: Vec<str>) -> u8 needs { command.live.Outside } fails { Refused, st
     match (name, given.len()) {
         ("overlay", n) if n > 2 => command.tools.overlay(given[0], given[1], given.slice(2, n))?
         ("about", 2) if given[1] == "links" => print(std.text.join((command.tools.about(given[0])? ?? command.tools.About { }).links, " "))?
+        ("about", 2) if given[1] == "website" => print(command.tools.website(given[0])?)?
         ("about", 2) if given[1] == "packages" => print(std.text.join(command.tools.packages_of(given[0])?, " "))?
         ("about", 2) if given[1] == "launch" => print(command.tools.launch(given[0])?)?
         ("about", 2) if given[1] == "letters" => print(std.text.join((command.tools.about(given[0])? ?? command.tools.About { }).letters, ","))?

@@ -98,3 +98,54 @@ test "a file of a website has a name that needs no signs in its address" {
         assert name.starts_with("50______1.") && name.ends_with(".JPG") && std.sys.Fs.exists("site/$name")?
     }
 }
+
+test "a website that knows its address says so on each page, in a list of them, and to who asks for a picture" {
+    let site = site_address("https://example.com/shop", "")?
+    assert site == "https://example.com/shop/" && site_address("https://example.com/", "https://example.org/")? == "https://example.org/" && site_address("", "")?.is_empty()
+    for wrong in ["example.com", "http://example.com/", "https://", "https://a.b/\"x"] { assert (try { site_address(wrong, "")? } catch { command.Refused { why, .. } => why }).contains("no address") }
+    let l = Listing { site, name: "Shop", preview: "preview.12.jpg" }
+    let pages: Vec<Page> = [Page { about: "Tea & more" }, Page { address: "tea/grün", title: "Green tea" }]
+    let head = l.head(pages[0])
+    assert head.contains("<link rel=\"canonical\" href=\"https://example.com/shop/\">") && head.contains("og:title\" content=\"Shop\"")
+    assert head.contains("content=\"https://example.com/shop/preview.12.jpg\"") && head.contains("summary_large_image")
+    assert l.head(pages[1]).contains("href=\"https://example.com/shop/tea/gr%C3%BCn/\"") && l.head(pages[1]).contains("og:title\" content=\"Green tea\"")
+    assert l.map(pages).contains("<loc>https://example.com/shop/tea/gr%C3%BCn/</loc>") && l.robots().is_empty()
+    assert Listing { site: "https://example.com/" }.robots().contains("Sitemap: https://example.com/sitemap.xml\n") && Listing { name: "Shop" }.head(pages[0]).is_empty()
+    assert Listing { }.map(pages).is_empty() && Listing { }.robots().is_empty()
+}
+
+test "what a page says of itself comes before what the website says" {
+    let l = Listing { site: "https://example.com/", name: "News", preview: "preview.12.jpg" }
+    let story = Page { address: "a", title: "A", data: json_from("{\"@type\": \"Article\", \"image\": \"https://a.b/c.jpg\", \"datePublished\": \"2026-12-28\"}") ?? .Null }
+    let (own, drawn) = (Page { address: "b", preview: "preview.34.png" }, [story.clone()].to_vec())
+    let head = l.head(story)
+    assert head.contains("og:image\" content=\"https://a.b/c.jpg\"")
+    assert l.head(own).contains("og:image\" content=\"https://example.com/preview.34.png\"")
+    assert l.map(drawn).contains("<loc>https://example.com/a/</loc><lastmod>2026-12-28</lastmod>")
+}
+
+test "each language of a website has its own addresses, and each page names the others" {
+    let l = Listing { site: "https://example.com/", languages: ["en", "de", "pt-BR"], unlisted: ["account", "notes/*"] }
+    let pages: Vec<Page> = [Page { language: "en" }, Page { address: "tea", language: "en" }, Page { language: "de" }, Page { address: "tea", language: "de" }, Page { address: "tee", language: "de" }]
+    assert (pages.map { p => l.address(p) }) == ["https://example.com/", "https://example.com/tea/", "https://example.com/de/", "https://example.com/de/tea/", "https://example.com/de/tee/"]
+    assert l.head(pages[3]).contains("canonical\" href=\"https://example.com/de/tea/\"")
+    let lines = l.map(pages).lines()
+    let tea = lines.find { line => line.contains("<loc>https://example.com/de/tea/</loc>") } ?? ""
+    assert tea.contains("hreflang=\"en\" href=\"https://example.com/tea/\"") && tea.contains("hreflang=\"de\" href=\"https://example.com/de/tea/\"")
+    assert tea.contains("hreflang=\"x-default\" href=\"https://example.com/tea/\"") && tea.count("alternate") == 3
+    // A page that only one language has.
+    assert !(lines.find { line => line.contains("/tee/") } ?? "alternate").contains("alternate")
+    assert languages_of(About { language: "en", languages: ["de", "en", "pt-BR"] })? == ["en", "de", "pt-BR"] && languages_of(About { language: "en", languages: ["en"] })?.is_empty()
+    for wrong in ["german", "DE", "de-at", "../"] { assert (try { languages_of(About { language: "en", languages: [wrong.clone()] })?.len() } catch { command.Refused { .. } => 0 }) == 0 }
+}
+
+test "a page that is not listed says so, and is in no list" {
+    let l = Listing { site: "https://example.com/", name: "Shop", unlisted: ["account", "notes/*"] }
+    for (address, hidden) in [("account", true), ("account/orders", true), ("accounts", false), ("notes", false), ("notes/5", true), ("", false)] { assert l.hides(address) == hidden }
+    assert Listing { unlisted: ["*"] }.hides("") && !Listing { unlisted: [""] }.hides("notes")
+    let pages: Vec<Page> = [Page { }, Page { address: "account" }, Page { address: NOWHERE }]
+    assert l.head(pages[1]).contains("noindex") && l.head(pages[1]).contains("og:title") && !l.head(pages[1]).contains("canonical")
+    assert l.head(pages[2]) == "<meta name=\"robots\" content=\"noindex\">\n" && !l.head(pages[0]).contains("noindex")
+    assert l.map(pages).count("<loc>") == 1 && Listing { unlisted: ["account"] }.head(pages[1]).contains("noindex")
+    assert Listing { site: "https://a.b/shop/" }.root() == "/shop/" && l.root() == "/" && Listing { }.root() == "/"
+}

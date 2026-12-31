@@ -29,8 +29,16 @@ priv fn send_file(mut http: Http, folder: str, r: Request) needs { std.sys.Fs, s
         if !name.ends_with("/") { http.answer(r.from, "301 Moved Permanently", "text/plain", b"", "Location: ${r.path}/\r\n"); return }
         path.push("index.html")
     }
-    let body = std.sys.Fs.read(path) ?? { http.missing(r.from); return }
+    let body = std.sys.Fs.read(path) ?? { no_page(mut http, folder, r.from); return }
     http.answer(r.from, "200 OK", type_of(path), body, more)
+}
+
+/// Answers an address without a file as the servers of websites do, with the page 404.html if there is one. That knows the folder of its website
+/// on its server, and here it is the root.
+priv fn no_page(mut http: Http, folder: str, id: u64) needs { std.sys.Fs, std.sys.Net } {
+    let page = command.read_text("$folder/404.html") ?? { http.missing(id); return }
+    if command.tools.between(page, "<base href=\"", "\"") is .Some((from, to)) { page = "${page[0..from]}/${page[to..page.len()]}" }
+    http.answer(id, "404 Not Found", "text/html", std.bytes.of_str(page), "Cache-Control: no-cache\r\n")
 }
 
 fn is_folder(path: str) -> bool needs { std.sys.Fs } { match move try std.sys.Fs.stat(path) { .Ok(s) => s.kind is .Dir, .Err(_) => false } }

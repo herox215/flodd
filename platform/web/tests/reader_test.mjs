@@ -35,11 +35,11 @@ const tests = {
   async "every control has a name on every page"() {
     const { page, get, activate } = await open()
     for (const tab of ["Tasks", "Rows", "Pictures", "Network"]) {
-      await activate(get("button", tab))
+      await activate(get("tab", tab))
       const bare = await page.evaluate(() => [...document.querySelectorAll(".flodd-reader :is(button, input, textarea, [role=img])")]
         .filter(n => !(n.getAttribute("aria-label") || n.textContent)).map(n => n.outerHTML))
       assert.deepEqual(bare, [])
-      assert.equal(await get("button", tab).getAttribute("aria-pressed"), "true")
+      assert.equal(await get("tab", tab).getAttribute("aria-selected"), "true")
     }
   },
   async "keys press buttons and switches once"() {
@@ -65,7 +65,7 @@ const tests = {
   },
   async "a field takes typing and lets Tab pass both ways"() {
     const { page, get, press, focus, settle } = await open()
-    await get("button", "Network").focus()
+    await get("tab", "Network").focus()
     await press("Tab")
     assert.equal(await page.evaluate(() => document.activeElement.id), "input")
     await page.keyboard.type("Bread")
@@ -76,8 +76,9 @@ const tests = {
     // Tab selects the whole content, as in every input on the web.
     await press("Shift+Tab", "End")
     await page.keyboard.type("s")
+    // Tab stops at the tab that is on.
     await press("Shift+Tab")
-    assert.equal(await focus(), "Network")
+    assert.equal(await focus(), "Tasks")
     await press("Tab", "Enter")
     // Enter added the task and closed the keyboard. The focus stays on the field, where typing goes on.
     assert.equal(await get("button", "Breads").count(), 1)
@@ -102,7 +103,7 @@ const tests = {
     const left = async (role, name) => (await get(role, name).boundingBox()).x
     const before = [await left("button", "Lists"), await left("button", "Menu")]
     await activate(get("button", "Menu"))
-    await activate(get("button", "Right to left"))
+    await activate(get("menuitemradio", "Right to left"))
     assert.ok(before[0] < 210 && await left("button", "Lists") > 210)
     assert.ok(before[1] > 210 && await left("button", "Menu") < 210)
     await activate(get("button", "Grid"))
@@ -157,7 +158,7 @@ const tests = {
   },
   async "Tab scrolls a long list row by row, and a wheel leaves the focus in it"() {
     const { page, get, activate, press, focus, settle, reader, shot } = await open()
-    await activate(get("button", "Rows"))
+    await activate(get("tab", "Rows"))
     const list = reader.locator("[role=list]")
     assert.equal(await reader.locator("[role=listitem]").first().getAttribute("aria-setsize"), "10000")
     await get("button", "Row 1, 0").focus()
@@ -211,7 +212,7 @@ const tests = {
   },
   async "a control that takes the place of another one keeps the order"() {
     const { page, get, activate } = await open({}, "gallery")
-    const names = () => page.evaluate(() => [...document.querySelectorAll(".flodd-reader > :is(button, [role=heading])")]
+    const names = () => page.evaluate(() => [...document.querySelectorAll(".flodd-reader > [role=main] > :is(button, [role=heading])")]
       .slice(0, 4).map(n => n.getAttribute("aria-label") ?? n.textContent))
     assert.deepEqual((await names()).slice(0, 3), ["Gallery", "Dark mode", "Menu"])
     await activate(get("button", "Lists"))
@@ -221,7 +222,7 @@ const tests = {
   },
   async "the elements wait until a page that is pushed rests"() {
     const { page, get, settle, activate } = await open()
-    await activate(get("button", "Rows"))
+    await activate(get("tab", "Rows"))
     const names = () => page.evaluate(() => document.querySelector(".flodd-reader").textContent)
     const before = await names()
     await page.evaluate(() => Object.defineProperty(navigator, "webdriver", { value: false })) // as for a person
@@ -246,7 +247,7 @@ const tests = {
   },
   async "a tool that turns the wheel and presses at once meets what it wants"() {
     const { page, get, activate } = await open()
-    await activate(get("button", "Rows"))
+    await activate(get("tab", "Rows"))
     await page.mouse.move(200, 500)
     for (const way of [300, 150, -200]) {
       await page.mouse.wheel(0, way)
@@ -313,7 +314,65 @@ const tests = {
     // The field still has the focus, so the input stands in its place.
     assert.equal(await page.evaluate(() => document.activeElement.value), "Finland")
     await activate(get("button", "Check"))
-    assert.equal(await get("textbox", "Email, The @ is missing here.").count(), 1)
+    const field = get("textbox", "Email"), said = async () => [await field.getAttribute("aria-required"), await field.getAttribute("aria-invalid"), await field.evaluate(n => document.getElementById(n.getAttribute("aria-describedby"))?.textContent)]
+    assert.deepEqual(await said(), ["true", "true", "The @ is missing here."])
+    // The input that stands in the place of the field says the same.
+    await field.focus()
+    await settle()
+    assert.deepEqual(await said(), ["true", "true", "The @ is missing here."])
+    await page.keyboard.type("a@b")
+    await settle()
+    assert.deepEqual(await said(), ["true", null, undefined])
+  },
+  async "arrows move in tabs, choices and menus, where Tab stops once"() {
+    const { get, press, focus } = await open()
+    await get("tab", "Tasks").focus()
+    await press("ArrowRight")
+    assert.equal(await focus(), "Rows")
+    assert.equal(await get("tab", "Rows").getAttribute("aria-selected"), "true")
+    // A bar of tabs has nothing below, so the page scrolls.
+    await press("ArrowLeft", "ArrowLeft")
+    assert.equal(await focus(), "Network")
+    await press("Home", "Tab")
+    assert.ok(!["Tasks", "Rows", "Pictures", "Network"].includes(await focus()), await focus())
+    await press("Shift+Tab")
+    assert.equal(await focus(), "Tasks")
+
+    const gallery = await open({}, "gallery")
+    await gallery.get("button", "Menu").focus()
+    assert.equal(await gallery.get("button", "Menu").getAttribute("aria-expanded"), "false")
+    await gallery.press("Enter")
+    const menu = gallery.reader.getByRole("menu", { name: "Menu" })
+    assert.equal(await menu.getByRole("menuitemradio", { checked: true }).count(), 1)
+    const first = await gallery.focus()
+    await gallery.press("ArrowDown", "ArrowUp", "ArrowUp")
+    assert.equal(await gallery.focus(), "Right to left")
+    // Going there chooses nothing.
+    assert.equal(await menu.getByRole("menuitemradio", { name: "Right to left" }).getAttribute("aria-checked"), "false")
+    await gallery.press("End", "ArrowDown")
+    assert.equal(await gallery.focus(), first)
+    await gallery.press("Escape")
+    assert.equal(await gallery.focus(), "Menu")
+  },
+  async "the parts of a page and a table say what they are"() {
+    const { page, get, reader, activate } = await open({}, "gallery")
+    assert.equal(await reader.getByRole("main").count(), 1)
+    const places = reader.getByRole("navigation")
+    assert.equal(await places.locator("[aria-current=page]").textContent(), "Controls, 3")
+    await activate(places.getByRole("button", { name: "Lists" }))
+    const more = get("button", "More details")
+    assert.equal(await more.getAttribute("aria-expanded"), "false")
+    await activate(more)
+    assert.equal(await more.getAttribute("aria-expanded"), "true")
+    await activate(get("button", "Grid"))
+    await page.mouse.move(200, 400)
+    await page.mouse.wheel(0, 500)
+    const table = reader.getByRole("table")
+    await table.waitFor({ state: "attached" })
+    assert.equal(await table.getByRole("columnheader").count(), 3)
+    const rows = await table.getByRole("row").count()
+    assert.equal(await table.getByRole("cell").count(), (rows - 1) * 3)
+    assert.ok((await table.getByRole("cell").first().textContent()).length > 2)
   },
   async "words and names float over the page beside their control"() {
     const { page, get, activate, settle, shot } = await open({}, "gallery")
@@ -465,7 +524,7 @@ const tests = {
   },
   async "a turned button is where it is seen, for a reader and for a click"() {
     const { page, get, activate, settle } = await open()
-    await activate(get("button", "Pictures"))
+    await activate(get("tab", "Pictures"))
     const card = get("button", "Tap me")
     const before = await card.boundingBox()
     // 120 by 80, turned by 28.8 degrees.
@@ -477,7 +536,7 @@ const tests = {
   },
   async "two fingers, Ctrl with the wheel and buttons bring a photo closer"() {
     const { page, get, activate, settle, shot } = await open({ hasTouch: true })
-    await activate(get("button", "Pictures"))
+    await activate(get("tab", "Pictures"))
     const photo = page.getByRole("img", { name: "Sunset over mountain ridges", exact: true }).first()
     const start = await photo.boundingBox()
     const wide = async () => (await photo.boundingBox()).width / start.width

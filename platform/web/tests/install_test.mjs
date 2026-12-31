@@ -124,7 +124,8 @@ const tests = {
     const later = await open()
     assert.equal(await shows(later), "2")
     const files = await stored(later, files => !files.includes("drop.v1.png"))
-    assert.equal(files.length, names.length - 3)
+    // All but manifest.json, sw.js, 404.html and the icon.
+    assert.equal(files.length, names.length - 4)
     await end()
   },
   async "a slow network shows the stored version, and the new one at the next start"() {

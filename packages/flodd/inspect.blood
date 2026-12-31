@@ -35,12 +35,14 @@ struct Seen {
     alpha: f32
     inert: bool
     label: str
+    /// The app said that a screen reader leaves it out.
+    unsaid: bool
     test_id: str
     text: str
     size: f32
     color: u32
     bold: bool
-    /// What lies behind the middle of a text, or 0 when nobody can tell: a picture, a drawing, or what is mixed with something else.
+    /// What lies behind the middle of a text or a sign, or 0 when nobody can tell: a picture, a drawing, or what is mixed with something else.
     ground: u32
     wrap: bool
     most: u32
@@ -78,13 +80,13 @@ priv fn Tree.see(t: Tree, n: u32, parent: i64, ox: f32, oy: f32, clip: Rect, mix
     let place = all.len().to_i64()
     let blurry = mixed || t.nodes[i].kind is .Image || t.looks.get(t.nodes[i].id) is .Some(w) && w.look.mix != .Normal
     papers.push(Paper { node: i, rect: r, seen: r.intersect(clip), blurry })
-    let ground = if t.nodes[i].kind is .Text { t.ground(papers) } else { 0 }
+    let ground = if t.nodes[i].kind is .Text | .Icon { t.ground(papers) } else { 0 }
     all.push(Seen {
         id: "${t.nodes[i].id}", parent, kind: "${t.nodes[i].kind}", source: 0, rect: four(r), clip: four(r.intersect(clip)), w: "${s.w}", h: "${s.h}"
         pad: [s.pad.l, s.pad.t, s.pad.r, s.pad.b], gap: s.gap, main: "${s.main}", cross: "${s.cross}", grow: s.grow
         bg: s.bg.number(), radius: s.radius, border: s.border, border_color: s.border_color.number()
         offered: [c.min_w, c.max_w, c.min_h, c.max_h], scroll: t.nodes[i].scroll, content: t.nodes[i].content, alpha: l.alpha, inert: l.inert
-        label: t.nodes[i].label.clone(), test_id: t.nodes[i].test_id.clone(), text: if t.nodes[i].kind is .Icon { "" } else { t.nodes[i].text.clone() }
+        label: t.nodes[i].label.clone(), unsaid: t.nodes[i].meaning.role is .Hidden, test_id: t.nodes[i].test_id.clone(), text: if t.nodes[i].kind is .Icon { "" } else { t.nodes[i].text.clone() }
         size: f.size, color: f.color.number(), bold: f.heavy(), ground, wrap: f.wrap, most: f.lines, lines
     })
     let inner = if t.nodes[i].kind is .Scroll | .Side | .List | .Layer { r.intersect(clip) } else { clip }

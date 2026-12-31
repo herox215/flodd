@@ -1,4 +1,4 @@
-/// One call for the ready-made first picture of a website, see `first.mjs`. Only the build that makes it has it.
+/// Calls for what a website shows and says before the app is there, see `app.mjs`. Only the build that makes it has them.
 namespace APP
 
 /// The last frame as text, one command on each line: a letter, its numbers, and for texts and icons what they show.
@@ -10,9 +10,47 @@ pub fn fl_first(raw: u64, mut out: [u8]) -> u64 {
     text.len()
 }
 
+/// Which elements show pictures, see `flodd.about.pictures`: a line for each with its id and the name. `names` are the files of the app, one on each line.
+/// Answers the length, and copies when `out` has room.
+@export("fl_shown")
+pub fn fl_shown(raw: u64, names: [u8], mut out: [u8]) -> u64 {
+    let known = flodd.text_from(names).lines()
+    let text = std.hot.try_with_box<Handle, str>(raw) { h => std.text.join(flodd.about.pictures(h.host.app, known).map { one => "${one.0} ${one.1}" }, "\n") } ?? ""
+    if text.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, std.bytes.of_str(text)) }
+    text.len()
+}
+
+/// Decodes the pictures that wait for it, which a browser does by itself. Answers 1 when there is something new to draw.
+@export("fl_decode")
+pub fn fl_decode(raw: u64) -> u32 {
+    let new = std.hot.try_with_box_mut<Handle, bool>(raw) { h => h.host.decode_waiting() }
+    if new ?? false { 1 } else { 0 }
+}
+
+/// The number that stands for the picture with this name in a frame.
+@export("fl_key")
+pub fn fl_key(name: [u8]) -> u64 { flodd.key_of(flodd.text_from(name)) }
+
+/// Draws only the commands `from` to `to` of the last frame, over a window in the colour `paper`.
+@export("fl_still")
+pub fn fl_still(raw: u64, from: u64, to: u64, paper: u32, mut px: [u32]) {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return }
+    let window = flodd.Rect { w: h.host.app.ui.window().w, h: h.host.app.ui.window().h }
+    let (all, damage) = (std.mem.take(mut h.host.app.list.cmds), h.host.app.list.damage)
+    h.host.app.list.cmds.push(.Clip { rect: window })
+    for c in all[from..to] { h.host.app.list.cmds.push(c) }
+    h.host.app.list.damage = window
+    h.host.canvas.paper = paper
+    let _ = h.host.canvas.draw(h.host.app.list, h.host.app.fonts, mut px, PARTS)
+    h.host.app.list.cmds = move all
+    h.host.app.list.damage = damage
+    let _ = std.hot.try_box_put(raw, move h)
+}
+
 priv fn first_lines(l: flodd.DisplayList) -> str {
     let out = ""
-    for c in l.cmds {
+    for at in 0..l.cmds.len() {
+        let c = l.cmds[at]
         match c {
             .Fill { rect, color, radius, border, border_color } =>
                 out.push("F ${box_of(rect)} ${ink_of(color)} $radius $border ${ink_of(border_color)}\n")
@@ -22,11 +60,20 @@ priv fn first_lines(l: flodd.DisplayList) -> str {
                 out.push("I $x $y $size ${ink_of(color)} $unit ${l.text[at..at + len]}\n")
             .Clip { rect } => out.push("C ${box_of(rect)}\n")
             .Look { rect, at, k, alpha } => { let css = l.look_css(at, k, alpha); if !css.is_empty() { out.push("L ${box_of(rect)} $css\n") } }
-            // Pictures, turned layers and fades arrive with the app, and grain is too fine to be missed for a moment.
+            .Picture { rect, key, radius, alpha, stretch } => out.push("P ${box_of(rect)} $key $radius $alpha ${if stretch { 1u32 } else { 0 }}\n")
+            // What only the app can draw comes as its place in the frame, for `fl_still`, and what is the same in each window.
+            .Film { rect, id, radius, .. } | .Space { rect, id, radius, .. } => out.push("S ${box_of(rect)} $at $id $radius ${read_by(l, id)}\n")
+            // Turned layers and fades arrive with the app, and grain is too fine to be missed for a moment.
             _ => {}
         }
     }
     out
+}
+
+/// The number of the first picture that an effect reads, or 0.
+priv fn read_by(l: flodd.DisplayList, id: u64) -> u64 {
+    for e in l.effects { if e.id == id && !e.pictures.is_empty() { return e.pictures[0] } }
+    0
 }
 
 priv fn box_of(r: flodd.Rect) -> str { "${r.x} ${r.y} ${r.w} ${r.h}" }

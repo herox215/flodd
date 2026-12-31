@@ -247,3 +247,18 @@ test "pictures and icons fade with their dialog" {
         assert seen == 2
     }
 }
+
+test "the pictures on the screen are found by their names, and those from the web by their address" {
+    provide { std.sys.Host } {
+        let app = App.new<u32, u32>(0, test_fonts()?, 100.0, 300.0)
+        let _ = app.frame(0.0, { _, mut ui =>
+            ui.column(Style { }) { mut ui =>
+                ui.image("hill.jpg", ImageStyle { }, Style { w: .Px(40.0), h: .Px(40.0) })
+                ui.image("other.jpg", ImageStyle { }, Style { w: .Px(40.0), h: .Px(40.0) })
+                ui.web_image("https://a.b/c.jpg", Style { w: .Px(40.0), h: .Px(40.0) })
+            }
+        }, { mut s, move m, mut _ => s = m })
+        let found = about.pictures(app, ["sea.jpg", "hill.jpg"])
+        assert (found.map { one => one.1.clone() }) == ["hill.jpg", "https://a.b/c.jpg"] && found[0].0 != found[1].0
+    }
+}

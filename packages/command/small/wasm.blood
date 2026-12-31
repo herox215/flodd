@@ -54,7 +54,7 @@ fn shrink_wasm(text: str, free: str, calls: Vec<str>) -> str {
             }
         }
         // Four numbers at once would go to a function and back through memory, which takes longer than what these do.
-        if new.starts_with("define") && new.contains(" sret([1 x <") && !new.contains(" noinline ") { new = "${new[0..new.len() - 1]}alwaysinline {" }
+        if new.starts_with("define") && new.contains(" sret([1 x <") && !new.contains(" noinline ") { new = always_inline(new) }
         if !calls.is_empty() && line.starts_with("@llvm.used = ") { new = used(line.clone().to_owned(), calls) }
         if line.contains("thread_local") || line.contains("@llvm.threadlocal") { new = plain_variables(new) }
         // Blood keeps a number of the call before in a way that lasts through a trap.
@@ -63,6 +63,12 @@ fn shrink_wasm(text: str, free: str, calls: Vec<str>) -> str {
     }
     if !free.is_empty() { out.push(BOXES) }
     outline(shorter_drops(out))
+}
+
+/// The head of a function with one more attribute, beside the number of the others. LLVM reads none behind `comdat`, or behind the `!guid` that LLVM 23 adds.
+priv fn always_inline(head: str) -> str {
+    let at = head.find(" #") ?? head.len()
+    if at == head.len() { head.clone() } else { "${head[0..at]} alwaysinline${head[at..head.len()]}" }
 }
 
 /// The list of what stays in the module, without the functions that the page does not call.

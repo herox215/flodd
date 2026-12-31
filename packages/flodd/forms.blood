@@ -104,17 +104,15 @@ priv fn small_letter(c: u32) -> u32 {
 }
 
 /// A text field that shows `wrong` below it, unless that is empty. An app usually fills it only after
-/// the first try to send the form.
+/// the first try to send the form. A screen reader says it when it appears, and with the field whenever somebody comes to that.
 @inline
 pub fn Ui.checked_field<Msg>(mut ui: Ui<Msg>, value: str, hint: str, wrong: str, th: Theme, send: (str) -> Msg) {
     // What was said before is meant for the field.
     let said = ui.hold_said()
     let place = open(mut ui, .Column, Style { w: .Fill, gap: 6.0 })
     let bad = !wrong.is_empty()
-    let name = if said.label.is_empty() { hint.clone() } else { said.label.clone() }
     ui.say_held(move said)
-    // A reader hears it with the field, also when it comes back later.
-    if bad { ui.label("$name, $wrong") }
+    if bad { ui.wrong() }
     let look = Style { h: .Least(th.height), ..field_look(th) }
     if bad { look.border += 1.0; look.border_color = th.wrong(); look.ring = false }
     ui.field(value, hint, TextStyle { size: th.text_size, color: th.text, mark: th.accent }, look) { x => send(x) }

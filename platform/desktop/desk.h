@@ -30,8 +30,9 @@ typedef struct {
     uint32_t label, label_len, text, text_len, row, test_id, test_id_len;
 } Sense;
 enum { ROLE_HIDDEN = 1, ROLE_TEXT, ROLE_HEADING, ROLE_STATUS, ROLE_BUTTON, ROLE_CHECKBOX, ROLE_SWITCH, ROLE_CHOICE, ROLE_SLIDER, ROLE_PROGRESS,
-       ROLE_FIELD, ROLE_IMAGE, ROLE_GROUP, ROLE_SCROLL, ROLE_LIST, ROLE_ROW, ROLE_DIALOG, ROLE_LINK };
-enum { IS_ON = 1, TAPS = 2, IS_FOCUSED = 4, IS_AWAY = 8, HAS_LINES = 16 };
+       ROLE_FIELD, ROLE_IMAGE, ROLE_GROUP, ROLE_SCROLL, ROLE_LIST, ROLE_ROW, ROLE_DIALOG, ROLE_LINK, ROLE_TABS, ROLE_MENU,
+       ROLE_CHOICES, ROLE_TABLE, ROLE_CELL, ROLE_HEAD, ROLE_NAVIGATION, ROLE_MAIN, ROLE_ALERT };
+enum { IS_ON = 1, TAPS = 2, IS_FOCUSED = 4, IS_AWAY = 8, HAS_LINES = 16, IS_TURNED = 128, IS_SHUT = 256, IS_OPEN = 512, IS_WRONG = 1024, IS_NEEDED = 2048, IS_ASIDE = 4096 };
 enum { ACT_TAP = 1, ACT_SET, ACT_SCROLL, ACT_SHOW, ACT_FOCUS };
 
 // The focused field. Positions count UTF-16 units, and the caret is in physical pixels. `id` is 0 without a field.
@@ -65,7 +66,7 @@ void desk_pause(void);
 // The Back gesture of a phone, see BACK_SWIPE in packages/flodd/embed.blood. False when no screen follows it.
 bool desk_back_swipe(uint32_t step, float far);
 // The accent colour of the system as 0xRRGGBB, or -1 without one. `is` is a sum of FL_GLASS, when the desktop shines through where nothing
-// is painted, FL_MOUSE, FL_DARK and FL_STILL. `text` is how much larger texts should be, and `language` looks like "de-AT" or "de_AT.UTF-8".
+// is painted, FL_MOUSE, FL_DARK, FL_STILL and FL_CONTRAST. `text` is how much larger texts should be, and `language` looks like "de-AT" or "de_AT.UTF-8".
 void desk_around(int32_t accent, uint32_t is, float text, const char *language);
 // A wheel or touchpad, `side` for sideways. `pad` is FL_PAD_HELD or FL_PAD_ROLLS from a system that tells what the fingers do, or 0.
 // The way takes about `ms` to arrive, 0 for at once.
@@ -93,6 +94,13 @@ void desk_pixels(uint32_t id, const uint32_t *pixels, size_t count);
 
 // The list for screen readers, brought up to date. The answer is true when it changed since the last call.
 bool desk_senses(const Sense **list, uint32_t *count, const char **text);
+// The role of the nearest tabs, menu, choices or table that an entry is in, or 0. What a control is called depends on it.
+uint32_t desk_box(const Sense *list, const Sense *s);
+// The name of the column that a cell of a table is in, as an entry with that label, or NULL.
+const Sense *desk_column(const Sense *list, uint32_t count, const Sense *cell);
+// Calls `say` with what to tell a person at once since the last call: a status or an alert that came or says something else. What
+// comes with another screen or by scrolling is no news. For a reader, after each change of the list.
+void desk_heard(void (*say)(const char *text, size_t len, bool urgent));
 uint64_t desk_ring(void); // the id of the control that the keys are on, 0 for none
 #ifdef GEAR
 // A key by its name in packages/flodd/gear.blood, such as `K`, `?` or `Up`. Answers whether it is a shortcut of the app. `mod` is the

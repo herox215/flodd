@@ -30,12 +30,14 @@ platform/small/tests/run.sh                          # compares apps with and wi
 platform/gpu/tests/run.sh                            # compares the OpenGL with the software renderer; tests/metal.m does it for spaces and effects on a Mac
 platform/android/tests/run.sh                        # opens a whole app in a window without a phone, and tests what TalkBack is told and how Android draws words, on a desktop JVM
 platform/ios/tests/run.sh                            # writes as the keyboard of iOS does and reads as VoiceOver, in the open simulator or with FOR=mac on a Mac
+platform/macos/tests/run.sh                          # asks an open app what VoiceOver is told, on a Mac
 platform/dev/program_test.sh                         # hot reload in a terminal; needs tmux
 node platform/linux/tests/window_test.mjs            # keys, timers and storage in a window of Linux; needs xvfb, xdotool and ImageMagick
 platform/android/dev/tests/run.sh                    # changes the code of a running app, as hot reload on Android and in windows does
 node platform/dev/build_test.mjs                      # builds a new app in a folder with a space, and opens it with `flodd serve`
 NODE_PATH=$(npm root -g) node platform/dev/dev_test.mjs            # changes the code of a new app in the browser, with `flodd dev`
 NODE_PATH=$(npm root -g) node platform/web/tests/decoder_test.mjs  # decodes pictures in a browser
+NODE_PATH=$(npm root -g) node platform/web/tests/found_test.mjs    # opens a website in two languages as a search engine and a messenger do
 NODE_PATH=$(npm root -g) node platform/web/tests/reader_test.mjs   # uses the web example with the keyboard and like a UI test
 maestro -p web test --headless -e URL=.. examples/tasks/maestro/web.yaml   # the same with Maestro, see the file
 platform/web/build.sh device && NODE_PATH=$(npm root -g) node platform/web/tests/device_test.mjs  # shares, takes photos, notifies, locates and scans
@@ -99,6 +101,9 @@ An app lies in its own folder: `app.blood`, its tests, and `flodd.json` with its
   A release for Linux also builds without `llvm-dis`, which Fedora has in the package `llvm`, but is then up to three times as large. The build says so.
 - `build` and `check` show in a terminal how far they are: each step is a part of the shore that the water covers when it went well, and a rock
   stays where something is to fix. A pipe gets the plain lines. A command with steps of its own uses `packages/command/progress/tide.blood`.
+- Until `dev` has something to show, blood runs: down the page in the browser, and down the terminal while the first version is made. It rests when that fails, and is gone with
+  the first picture of the app. Who wants less movement sees a still picture in the browser, and without a terminal nothing is drawn there. A page that loads again shows it only if that takes a moment.
+  It is drawn by `platform/dev/blood.js` and `packages/command/progress/blood.blood`, and no build has it.
 - `dev` marks the app with a badge in the upper right corner: blood with "Dev" in it. A drop falls from it now and then and after each hot reload, but not while an agent uses the app. It takes no touches, no tool or screen reader sees it, and no build has it, neither `release` nor `debug`.
 - `dev` checks the app by itself after each change, when a terminal shows it: the water stays at the lower end, and what is to fix stands above
   it once. The check starts at most every five seconds, runs beside the hot reload and gives way to the next change. `--check off` leaves it
@@ -594,7 +599,7 @@ export default {                                            // web/Camera.js
 - It lies over the picture of the app and gets the touches there. A dialog hides it, as with `ui.video`. `ui.label` names it for a screen reader.
 - The text there and back is up to you, JSON for example. `w.call_bytes` sends bytes, and `call.answer` takes them too.
 - For something that goes on, such as a sensor, the code calls `call.more(..)` as often as it likes, and the app reads each with `w.called`. `w.cancel(id)` ends it and runs what the code gave to `call.onCancel(..)`.
-- On Android `call.chip()` says how many nanoseconds the graphics chip worked on one of the last pictures, for an app that shows what it costs.
+- On Android `call.chip()` says how many nanoseconds the graphics chip worked on one of the last pictures, for an app that shows what it costs. Single pictures differ a lot, so show the mean of some.
 - On Android, `call.whileShown(start, stop)` is for what empties the battery, such as a sensor: it rests while the app is not on the screen, and ends when the app cancels the call.
 - `call.refuse()`, `dismiss()`, `missing()` and `offline()` are the errors of `w.reply()`. An exception, and a platform without this code, is `.Err(.Refused)`.
 - On Android, calls come on the main thread, and an answer may come from any. `call.allow(then, permissions..)` asks the person first, and `call.start(intent, then)` opens another activity.
@@ -707,20 +712,25 @@ w.address("notes/${s.open}", "Note ${s.open}")       // at the end of `on`: the 
 - The server should compress `.wasm` and send `.wasm` as `application/wasm`; then the module compiles while it arrives.
   All names but `index.html`, `manifest.json` and `sw.js` contain a hash, so browsers may keep those files for good (`Cache-Control: max-age=31536000, immutable`).
 - The script, the shaders and the styles are in `index.html`. It starts the other downloads at once. The core draws the first frames itself. The GPU takes over as soon as the browser has prepared it, or never on a computer without one, where the core is faster than a browser that imitates a GPU.
-  Pictures come after the first frame, and fonts for `words.js` only when a word needs the system.
+  Pictures come after the first frame and fade in, as do shaders that the browser still had to prepare. Nothing fades for people who want less motion.
+  Fonts come for `words.js` only when a word needs the system.
 - With addresses, Back, Forward, reload, bookmarks and shared links lead to the right screen. `examples/tasks` has them.
 - Wheel, arrow keys, Space, Page Up and Down, Home and End scroll smoothly. Ctrl with the wheel or two fingers zoom the page.
 - With node, the build also runs the app and writes what it shows at first into the page. `platform/first` does this, and the app does
   not carry it:
-  - The first frame for all usual window widths, 0.5 to 5 KB compressed. Charts are in it, too. It shows before the app is there, and a tap on it reaches
-    the app. A font with just its letters comes along, 2 to 5 KB, so it looks right from the start. It is the app of a first visit, so it stays away once the app has saved something. Pictures, grain and turned parts come
+  - The first frame for all usual windows, 0.5 to 5 KB compressed. Charts are in it, too. It shows before the app is there, and a tap on it reaches
+    the app. A font with just its letters comes along, 2 to 5 KB, so it looks right from the start. It is the app of a first visit, so it stays away once the app has saved something. Grain and turned parts come
     with the app. `FIRST=0 build.sh APP` leaves it out.
+  - Photos and shaders in it, so that nothing pops up. A photo is there as its own file and fades in when it has arrived. The app
+    then has it from the cache, unless the server says `no-store`. For a shader, a Lottie animation or a space the build draws its first moment as a few blurred colours, 0.1 to 0.3 KB, or as none when it looks like what lies under it.
+    Those that begin more than 800 pixels down are left out. The first picture lies over the app and fades out within 0.2 seconds once the app shows the same, after at
+    most 2 seconds, or at once when someone taps, scrolls or types.
   - The texts with their headings and links, for search engines and people without JavaScript, 1 KB for an entry of the blog, and the title and
     a description. They come from what a screen reader is told, and only links with `ui.url` or `Rich.link_to` are links here.
     `TEXT=0` leaves them out.
   - What each page is about, as JSON-LD for search engines and assistants, if the app has a file `about.blood` with a function
     `about(s: State) -> flodd.about.Page`: an article, a product, an event, a plain page, or JSON of your own. The build adds the
-    title, description and language, and the address with `SITE=https://example.com/`. It is 0.1 to 0.2 KB for each page and nothing in
+    title, description and language, and the address of the website. It is 0.1 to 0.2 KB for each page and nothing in
     the app, on any platform. `examples/blog` has it.
 - An app with a file `web/paths` has real paths as addresses, `/notes/5/` instead of `/#notes/5`. The build follows the links to
   `"#notes/5"` and writes a folder with a page for each. The file names addresses that no link leads to, one per line, and may be
@@ -737,6 +747,36 @@ w.address("notes/${s.open}", "Note ${s.open}")       // at the end of `on`: the 
   most buttons.
 - Checked in Chrome, Firefox 162 and WebKitGTK 2.52: start, also without a network, first picture, addresses, links, typing, the wheel,
   selection, find in page and a simulated translation. Saved logins and printing in Chrome and Firefox only. Safari itself is not tested yet.
+
+### Found by search engines
+
+The build makes all of this out of the app. The app itself does not grow by it, and `index.html` by about 0.15 KB. `examples/walks` has everything here.
+
+```json
+"site": "https://example.com/",
+"language": "en",
+"languages": ["en", "de"],
+"unlisted": ["account"]
+```
+
+- `"site"` in `flodd.json` is where the website will be, or `SITE=https://example.com/` for one build. Search engines and messengers want whole addresses,
+  so without it all that needs one is left out: the right address of each page (`canonical`), what a shared link shows, `sitemap.xml` with all pages, and
+  `robots.txt`, which leads to that list. Hand the address of `sitemap.xml` to the Google Search Console and to Bing Webmaster Tools.
+- A search lists addresses, so only an app with a file `web/paths` has more than one page there, see above.
+- The title of a page is the one that `w.address("", "Shop: tea by post")` gives, or else that of the app. Its description comes from its first texts, that of the
+  start from `"description"` in `flodd.json`, and `description` in `about.blood` goes before both. Search engines show about 60 letters of a title and 155 of a description.
+- A shared link shows the page itself: the build draws a picture of 1200 by 630 pixels for each. `web/preview.jpg` or `web/preview.png` is one of your own for all pages,
+  and `image` in `about.blood` one for a single page. `flodd run 'size 1200x630' 'shot web/preview.png'` takes one of the app to start from.
+- `web/icon.svg` or `web/icon.png` is the icon in the tab and beside a result of a search. Google asks for a square of more than 48 pixels.
+- `ui.label("A valley in the evening")` before `ui.image` describes a picture. A screen reader says it, a search for pictures finds it, and without it the picture is not in the
+  texts of the page. Before a drawing or an icon it becomes a text there.
+- `"languages"` names all that the app can show, if there are several. Each has its own pages, those of `"language"` at the root and the others in folders such as `/de/`, and
+  `sitemap.xml` says which belong together. There the address decides what `ui.language()` answers, not the browser. A link to another language has it at the beginning of the address:
+  `ui.url("#de/notes/5")`, and `w.address("de/notes/5", "")` goes there. `w.language()` is the language in `on`. An app that is no website follows the system.
+- `"unlisted"` names pages that no search should show, such as an account. `account` means that page and all below it, `account/*` only those below, and `*` the whole website.
+  They can still be opened by everybody who knows the address, so this is no protection.
+- An address that does not exist gets `404.html`. GitHub Pages, Netlify, Cloudflare Pages and `flodd serve` send it by themselves, and nginx with `error_page 404 /404.html;`. An app that calls `w.address("404", "Nothing is here")` when it
+  does not know an address has its own screen there, and the URL stays as it was typed. Any other app shows its start. New data has addresses without a page, and those still open this way.
 
 ### Install as an app
 
@@ -1019,7 +1059,8 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   of their ground, each has a few others to look at. Grains that are only a few pixels wide are points of light, and wider ones balls.
 - Grains need OpenGL ES 3.1, which most Android phones since 2015 and Linux have. A browser and Apple's devices cannot move them, and `flodd run` shows none. Where
   `ui.has_grains() ?? false` is not true, the app shows something else, such as a `g.crowd` of its own simulation. A mistake in the rules stands in the log, and no grain is there.
-  A step is a sixtieth of a second, and at 120 pictures a second each picture has half of it to do. Mesa on four processor cores needs 26 ms for a step of a million.
+  A step is a sixtieth of a second, and at 120 pictures a second each picture has half of it to do. A Nothing A024
+  shows a million at 120 pictures a second for as long as it was measured, six minutes, and its chip works about 7 ms on each. Mesa on four processor cores needs 26 ms for a step of a million.
   `examples/dust` is a bowl of up to a million grains that a finger stirs.
 - What moves in a way of its own is described anew in each picture. `flodd.quick_sin` and `quick_cos` take a fifth of the time of the exact ones there. A ball far away gets fewer
   faces, always so many that its edge is right to a quarter of a pixel on a phone.
@@ -1129,8 +1170,7 @@ ui.scroll(flodd.Style { bg: ui.glass(th.surface) }) { .. }      // the desktop s
 ```
 
 ```blood
-let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }    // as the system, also when it changes
-th = th.with_text(ui.text_scale())                    // texts and controls as large as the system wants them
+let th = ui.theme()                                   // light or dark, large texts and strong contrast: as the person set the system
 let hello = if ui.language() == "de" { "Hallo" } else { "Hello" }
 ui.text(s.day.written(ui.region()), body)             // 29.12.2026, 12/29/2026, ..; also `Time.written` and `flodd.number_text`
 ```
@@ -1138,8 +1178,13 @@ ui.text(s.day.written(ui.region()), body)             // 29.12.2026, 12/29/2026,
 A whole theme comes from one colour, readable for each: `flodd.Theme.from(flodd.Color.hex(0x0b6e4f), ui.is_dark())`. Page, cards, texts and
 lines carry a little of it. `flodd.contrast(a, b)` tells how well two colours tell apart. `with_accent` changes only the accent.
 
+`ui.theme()` is `ui.fitted(..)` of the theme for light or dark, and `ui.fitted(th)` does the same for one of your own: texts and controls
+as large as `ui.text_scale()`, and more contrast when `ui.wants_contrast()`. That is "Increase contrast" of Android 14, iOS and macOS, the text
+with high contrast of older Androids, a contrast theme of Windows in the browser, and high contrast of GNOME. `th.with_contrast(true)` turns
+any theme into black and white with its own accent, whose texts reach a contrast of 7, and doubles the edges. `flodd.Kit` has it too.
+
 Without movement, a setting of every system, `ui.animate` jumps to its goal in every app. `ui.is_still()` tells an app that draws movement
-of its own. `flodd run APP 'system dark text 1.5 de-AT'` shows an app under other settings.
+of its own. `flodd run APP 'system dark contrast text 1.5 de-AT'` shows an app under other settings.
 
 Two wishes are for the window, which is there before the app, so they stand in `flodd.json`. Other systems ignore them. `flodd create`
 turns the first one on, and `false` brings the usual title bar of a Mac back:
@@ -1181,7 +1226,7 @@ ui.icon_button(flodd.icons.DELETE, th.muted, .Remove(id))
 ```
 
 - `ui.web_image` needs nothing in the state. It loads its picture when it first comes on the screen, up to six at a time, and all places with the
-  same address share one. Give it both sides, or what is around it moves when the picture comes.
+  same address share one. It fades in when it comes. Give it both sides, or what is around it moves then.
 - `ui.web_state(url)` tells `.Loading`, `.Here` and `.Failed`, for another look meanwhile. Without a connection the app tries again after 2, 4, 8 and up to 60
   seconds. What cannot be loaded, such as after a 404, is tried again on the next screen that shows it. `w.remove_picture(url)` loads a new one.
 - The files stay while the app runs. Above 64 MB, the oldest that nothing shows go. On the web the other site has to allow the page (CORS), as for
@@ -1228,6 +1273,7 @@ ui.snackbar(s.gone, "Deleted", 0.0, th) { mut ui => ui.snackbar_action("Undo", t
 - `ui.on_show(msg)` in one of the last rows of a `ui.list` or `ui.feed` sends `msg` when that comes into sight, which is when to load more.
 - `ui.show(turn)` right after a widget scrolls the page to it, and `ui.focus(turn)` right after a field puts the cursor there, whenever `turn` is another number.
 - `ui.touch(style, { f => .. })` hears every step of a finger, with its place in pixels: to draw, to sign. Several fingers at once are in "Games".
+  It keeps the finger, so a page around it does not scroll from there. `ui.touch_across` leaves a finger that goes up or down to the page: for a large area that people swipe over.
 - Carrying things from one place to another takes four parts and a `flodd.Drag` in the state: `ui.draggable` around the thing, `ui.drop_zone` around each place, `ui.carried`
   last in the window, and `.Drag(d) => s.drag = d` in `on`. A finger rests first, so that the page can still scroll; a mouse picks it up at once.
 - `ui.wrap`, `ui.grid`, `ui.grid_list`, `ui.side_scroll`, `ui.ratio` and `ui.at_most` arrange what rows and columns cannot.
@@ -1349,10 +1395,36 @@ ui.meaning(flodd.Meaning { role: .Choice, on })       // a control of your own
 ui.tappable(style, .Pick(row)) { mut ui => .. }
 ```
 
-- A tappable without a label takes the texts inside it as its name. Pictures and icons without a label are left out.
+What a form, a menu or a warning has to say beyond its name goes before it in the same way:
+
+```blood
+ui.needed()                                             // this field must be filled in
+ui.checked_field(s.mail, "Email", wrong, th) { t => .Mail(t.clone()) }       // is told as wrong, and why
+ui.opens(s.menu)                                        // this button opens something, which is open or not
+ui.icon_button(flodd.icons.MORE_VERT, th.text, .Menu(true))
+ui.meaning(flodd.Meaning { role: .Alert })            // said at once, in the middle of a sentence
+ui.snackbar(s.offline, "No connection", 0.0, th) { mut _ui => () }
+```
+
+A role before a box tells what it holds. The ready blocks say theirs, so this is only for boxes of your own:
+
+| Role | What it is | Said already by |
+| :-- | :-- | :-- |
+| `.Tabs`, `.Choices` | exactly one of the `.Choice` controls in it is on | `ui.tabs`; any box that starts and ends with a choice is `.Choices`, and `ui.label` before it is what they choose |
+| `.Menu` | lies over the rest until something in it is picked | `ui.menu` |
+| `.Navigation`, `.Main` | parts of the screen that a reader jumps to | `ui.nav_bar`, `ui.nav_rail`, `ui.stops`; `ui.page` |
+| `.Table`, `.Row`, `.Cell`, `.Head` | a column of rows of cells, whose column a reader says | `ui.table`; `ui.cells` and `ui.sort_heads` in a column with `.Table` |
+| `.Status`, `.Alert` | a text that is read out when it comes or changes, after the current sentence or at once | `ui.snackbar`, the reason under `ui.checked_field` |
+| `.Actions` | buttons that belong to what is before them, such as those behind a swiped row: a reader also lists them as its actions | `ui.swipe_row` |
+
+- A tappable without a label takes the texts inside it as its name. Pictures and icons without a label are left out, and `flodd check`
+  warns of such a picture.
+- `ui.wrong()` before a field of your own tells that what it holds is wrong. A `.Status` right after it says why.
+- Arrow keys go from choice to choice in tabs, choices and menus, where Tab stops once. In tabs and choices this also picks.
 - `App.semantics` makes the list of what is on the screen. `Semantics.unnamed` counts controls without a name; expect 0
   in a test, as `examples/tasks/app_tests.blood` does.
 - An open dialog hides what lies below it, and lists tell their number of rows.
+- An app holds only the roles that it uses, in its program and in the script of its page.
 - The list is made only when a host asks for it. On the web `reader.js` keeps invisible elements over the canvas, so
   the browser does focus, keys and names. On Android `Reader.java` answers TalkBack, and does nothing without it.
 - In a field TalkBack offers to select, cut, copy and paste, and its gestures move the caret by letters, words and paragraphs, but not by lines.

@@ -84,7 +84,7 @@ priv fn shape_of(items: Vec<Item>) -> str {
     let texts: u64 = 0
     let out = ""
     for i in items {
-        if i.role == "text" || i.role == "status" { texts += 1; continue }
+        if one_of(["text", "status", "alert", "cell", "head"], i.role) { texts += 1; continue }
         out.push("\n${i.role} ${plain(i.name)} ${i.has(ON)} ${!i.content.is_empty()}")
     }
     "$texts$out"

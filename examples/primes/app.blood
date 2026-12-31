@@ -39,7 +39,7 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
 }
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
-    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    let th = ui.theme()
     ui.page("Prime numbers", .None, th) { mut ui =>
         ui.text("Below ${s.below / 1000000} million", th.heading())
         ui.meaning(flodd.Meaning { role: .Status })

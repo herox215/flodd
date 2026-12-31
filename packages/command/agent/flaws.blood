@@ -125,7 +125,7 @@ priv fn overflow_lines(text: str) -> Vec<str> {
     parts_of(text) { line => line.starts_with("\"") }.filter { l => l.contains("\" is ") }
 }
 
-priv struct Look { all: Vec<Box>, lines: Lines, idle: Set<u64>, told: Set<u64>, found: Vec<Flaw> = [] }
+priv struct Look { all: Vec<Box>, lines: Lines, idle: Set<u64>, told: Set<u64>, controls: Set<u64>, found: Vec<Flaw> = [] }
 
 priv fn Look.add(mut l: Look, kind: str, at: u64, text: str) {
     let name = shown(l.all, at)
@@ -143,12 +143,13 @@ priv fn Look.is_off(l: Look, at: u64) -> bool {
 }
 
 priv fn flaws(all: Vec<Box>, items: Vec<Item>, lines: Lines) -> Vec<Flaw> {
-    let (idle, told): (Set<u64>, Set<u64>) = (Set.new(), Set.new())
+    let (idle, told, controls): (Set<u64>, Set<u64>, Set<u64>) = (Set.new(), Set.new(), Set.new())
     for i in items {
         let _ = told.insert(i.id)
+        if i.is_control() { let _ = controls.insert(i.id) }
         if i.is_control() && !i.has(TAPS) && i.role != "field" { let _ = idle.insert(i.id) }
     }
-    let l = Look { all: all.clone(), lines: lines.clone(), idle, told }
+    let l = Look { all: all.clone(), lines: lines.clone(), idle, told, controls }
     for at in 0..all.len() {
         let b = all[at]
         let .Some(over) = b.up else { continue }
@@ -158,6 +159,18 @@ priv fn flaws(all: Vec<Box>, items: Vec<Item>, lines: Lines) -> Vec<Flaw> {
         }
     }
     for at in 0..all.len() { if all[at].in_sight() && !all[at].seen.inert && all[at].seen.alpha == 1.0 && all_still(all, at) { l.look_at(all, at) } }
+    let dialog: Option<u64> = .None
+    for i in items { if i.covers() { dialog = .Some(i.id) } }
+    for at in 0..all.len() {
+        let b = all[at]
+        if b.kind != "Image" || !b.in_sight() || !b.seen.label.is_empty() || b.seen.unsaid || b.seen.inert || !all_still(all, at) { continue }
+        let above = all_above(all, at)
+        // A control or anything else that has a name speaks for what is in it.
+        let named = items.filter({ i => !i.name.is_empty() && (i.is_control() || i.has(TAPS)) }).map { i => i.id }
+        if above.any({ i => all[i].seen.unsaid || named.contains(all[i].id) }) { continue }
+        if dialog is .Some(d) && !above.any({ i => all[i].id == d }) { continue }
+        l.add("picture", at, "a picture of ${px(b.wide)}x${px(b.high)} px has no name, so who cannot see it does not learn of it")
+    }
     for i in items {
         if !i.has(TAPS) || i.has(AWAY) || i.role == "row" || i.role == "link" || (i.w >= LEAST_TOUCH - SLACK && i.h >= LEAST_TOUCH - SLACK) { continue }
         for at in 0..all.len() {
@@ -186,6 +199,17 @@ priv fn Look.look_at(mut l: Look, all: Vec<Box>, at: u64) {
             let needed = if b.seen.size >= 24.0 || (b.seen.bold && b.seen.size >= 18.6) { READABLE_LARGE } else { READABLE }
             if much < needed - 0.05 {
                 l.add("faint", at, "${shown(all, at)} is hard to read: contrast ${std.text.fmt_f64_fixed_ties_even(much, 1)} of #${color_text(b.seen.color)} on #${hex_of(behind)}, needed are $needed")
+            }
+        }
+    }
+    // A sign that stands alone is all there is to see of its control.
+    if b.kind == "Icon" && b.seen.color & 255 > 128 && !l.is_off(at) {
+        let control: Option<u64> = .None
+        for i in all_above(all, at) { if control is .None && l.controls.contains(all[i].id) { control = .Some(i) } }
+        if control is .Some(c) && !all_below(all, c).any({ i => all[i].kind == "Text" }) && background(all, at) is .Some(behind) {
+            let much = contrast(over(b.seen.color, behind), behind)
+            if much < READABLE_LARGE - 0.05 {
+                l.add("faint", c, "the sign on ${shown(all, c)} is hard to see: contrast ${std.text.fmt_f64_fixed_ties_even(much, 1)} of #${color_text(b.seen.color)} on #${hex_of(behind)}, needed are $READABLE_LARGE")
             }
         }
     }
@@ -224,6 +248,7 @@ fn Flaw.fix(f: Flaw) -> str {
         "tall" => "give the box `h: .Least(..)` or `.Hug` instead of `.Px(..)`, or put its content into `ui.scroll`"
         "wide" => "use `ui.wrap` instead of `ui.row`, give the text a line of its own, or `TextStyle.lines` for an ellipsis"
         "unnamed" => "call `ui.label(\"..\")` right before it"
+        "picture" => "say what it shows with `ui.label(\"..\")` right before it, or `ui.meaning(flodd.Meaning { role: .Hidden })` when it only decorates"
         "keys" => "give each item of the list its own `ui.key(..)`"
         "crash" => "the steps below lead there"
         "word" => "make room for it: `grow: 1.0` for a long text beside it, `ui.wrap` instead of `ui.row`, or a smaller size"

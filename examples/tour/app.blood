@@ -67,7 +67,7 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
 }
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
-    let th = flodd.Theme.from(flodd.Color.hex(PAINTS[s.paint]), ui.is_dark()).with_text(ui.text_scale())
+    let th = ui.fitted(flodd.Theme.from(flodd.Color.hex(PAINTS[s.paint]), ui.is_dark()))
     ui.column(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
         // The colours go below the name when a large text needs the width.
         ui.wrap(flodd.Style { w: .Fill, cross: .Center, main: .Between, gap: 4.0, pad: flodd.Insets { l: 20.0, t: ui.insets.t + 8.0, r: 12.0, b: 4.0 } }) { mut ui =>

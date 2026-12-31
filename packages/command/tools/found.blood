@@ -1,0 +1,150 @@
+/// What search engines and messengers read of a website: which address of a page is the right one, which languages it has, all pages, and
+/// what a shared link shows. Much of it needs the full address, which is `"site"` in flodd.json, or SITE for one build. Without it nobody
+/// knows where the website will be, and that part is left out.
+namespace command.tools
+
+/// The address in an app of the page for addresses that do not exist.
+const NOWHERE: str = "404"
+/// Messengers leave out pictures that are much larger.
+priv const HEAVY: u64 = 300000
+
+/// How the pages of a website are found.
+struct Listing {
+    /// With a `/` at its end, or empty.
+    site: str = ""
+    /// The name of the app.
+    name: str = ""
+    /// The file in the website with the picture for shared links, or empty.
+    preview: str = ""
+    /// All languages of a website that has several, the main one first.
+    languages: Vec<str> = []
+    /// As in flodd.json.
+    unlisted: Vec<str> = []
+}
+
+/// `own` is what flodd.json says, and `once` what SITE does.
+fn site_address(own: str, once: str) -> str fails { command.Refused } {
+    let site = if once.is_empty() { own.clone() } else { once.clone() }
+    if site.is_empty() { return site }
+    if !site.ends_with("/") { site.push("/") }
+    if !is_link(site) || !site.starts_with("https://") { fail refuse("'$site' is no address of a website. \"site\" in flodd.json, or SITE, is one such as \"https://example.com/\".") }
+    site
+}
+
+/// The languages of a website, the main one first, or none for one with a single language.
+fn languages_of(facts: About) -> Vec<str> fails { command.Refused } {
+    let out: Vec<str> = []
+    let all = [facts.language.clone()].to_vec()
+    all.append_cloned(facts.languages)
+    for one in all {
+        if one.is_empty() || out.contains(one) { continue }
+        let small = one.skip_bytes(0, { b => b >= 'a' && b <= 'z' })
+        let local = one.len() == 5 && one.byte(2) == '-' && one.skip_bytes(3, { b => b >= 'A' && b <= 'Z' }) == 5
+        if small != 2 || (one.len() != 2 && !local) { fail refuse("flodd.json: '$one' is no language. One is written as \"de\", or with a region as \"pt-BR\".") }
+        out.push(one.clone())
+    }
+    if out.len() < 2 { [] } else { out }
+}
+
+/// What platform/first/pages.mjs has to know of an app, as JSON.
+fn website(app: str) -> str needs { std.sys.Env, std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let facts = about(app)? ?? About { }
+    let own = !site_address(facts.site, var("SITE"))?.is_empty() && own_preview(app)? is .None
+    "{\"languages\": ${texts(languages_of(facts)?)}, \"pictures\": ${texts(pictures_of(app, true)?)}, \"previews\": ${if own { quoted("out/first/$app.previews") } else { "null" }}}"
+}
+
+/// The picture for shared links that the app brings itself.
+fn own_preview(app: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in ["preview.jpg", "preview.png"] { if std.sys.Fs.exists("examples/$app/web/$name")? { return .Some("examples/$app/web/$name") } }
+    .None
+}
+
+/// A picture that messengers take: one with a photo in it becomes a JPEG, because as a PNG it is too large.
+fn light(move png: Vec<u8>) -> (Vec<u8>, str) {
+    if png.len() > HEAVY {
+        let .Ok(seen) = try image.decode(png, CAPS) else { return (png, ".png") }
+        let small = image.jpeg_encode(seen, 85) ?? []
+        if !small.is_empty() && small.len() < png.len() { return (small, ".jpg") }
+    }
+    (png, ".png")
+}
+
+/// Whether an address belongs to what search engines leave out. `account` means that page and all below it, `account/*` only those below, and `*` all.
+fn Listing.hides(l: Listing, address: str) -> bool {
+    l.unlisted.any { one =>
+        if one.ends_with("*") { address.starts_with(one[0..one.len() - 1]) } else { address == one || (!one.is_empty() && address.starts_with("$one/")) }
+    }
+}
+
+/// The folder of the pages in a language, with a `/` at its end. The main language has none.
+fn Listing.folder(l: Listing, language: str) -> str { if l.languages.is_empty() || l.languages[0] == language { "" } else { "$language/" } }
+
+/// Where a page lies in the website.
+fn Listing.place(l: Listing, p: Page) -> str {
+    let place = "${l.folder(p.language)}${p.address}"
+    if place.ends_with("/") { place = cut(place, 0, place.len() - 1) }
+    place
+}
+
+/// The address of a page, as a link has it.
+fn Listing.address(l: Listing, p: Page) -> str {
+    let place = l.place(p)
+    "${l.site}${in_url(place)}${if place.is_empty() { "" } else { "/" }}"
+}
+
+/// The part of the address behind the host, for the page that a server shows at any address.
+fn Listing.root(l: Listing) -> str { if find(l.site, "/", 8) is .Some(at) { cut(l.site, at, l.site.len()) } else { "/" } }
+
+/// The lines for the head of a page, as few as possible: everybody who opens it waits for them. Messengers take the text from the usual
+/// description, and the address from `canonical`.
+fn Listing.head(l: Listing, p: Page) -> str {
+    let hidden = p.address == NOWHERE || l.hides(p.address)
+    let out = if hidden { "<meta name=\"robots\" content=\"noindex\">\n" } else { "" }
+    if l.site.is_empty() || p.address == NOWHERE { return out }
+    if !hidden { out.push("<link rel=\"canonical\" href=\"${escaped(l.address(p))}\">\n") }
+    // X shows nothing without this one.
+    out.push("<meta property=\"og:title\" content=\"${escaped(if p.title.is_empty() { l.name } else { p.title })}\">\n")
+    // A page that says which picture it has is better known by that one.
+    let picture = text_in(p.data, "image")
+    if picture.is_empty() { let file = if p.preview.is_empty() { l.preview.clone() } else { p.preview.clone() }; if !file.is_empty() { picture = "${l.site}${in_url(file)}" } }
+    // Without the second line X shows the picture as a small square.
+    if !picture.is_empty() { out.push("<meta property=\"og:image\" content=\"${escaped(picture)}\">\n<meta name=\"twitter:card\" content=\"summary_large_image\">\n") }
+    out
+}
+
+/// sitemap.xml, the list of all pages that may be found, or nothing without any. It also says which pages are the same in another language, which
+/// only search engines have to know.
+fn Listing.map(l: Listing, pages: Vec<Page>) -> str {
+    let all = pages.filter { p => p.address != NOWHERE && !l.hides(p.address) }
+    if l.site.is_empty() || all.is_empty() { return "" }
+    let more = if l.languages.is_empty() { "" } else { " xmlns:xhtml=\"http://www.w3.org/1999/xhtml\"" }
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"$more>\n"
+    for p in all {
+        let (changed, published) = (text_in(p.data, "dateModified"), text_in(p.data, "datePublished"))
+        let day = if changed.is_empty() { published } else { changed }
+        out.push("<url><loc>${escaped(l.address(p))}</loc>${if day.is_empty() { "" } else { "<lastmod>${escaped(day)}</lastmod>" }}")
+        // Each language names all others and itself, and the main one is for everybody else.
+        let same = all.filter { q => q.address == p.address }
+        if same.len() > 1 {
+            for q in same { out.push(alternate(q.language, l.address(q))) }
+            if same[0].language == l.languages[0] { out.push(alternate("x-default", l.address(same[0]))) }
+        }
+        out.push("</url>\n")
+    }
+    out.push("</urlset>\n")
+    out
+}
+
+priv fn alternate(language: str, address: str) -> str { "<xhtml:link rel=\"alternate\" hreflang=\"$language\" href=\"${escaped(address)}\"/>" }
+
+/// robots.txt, which names the list. It counts only at the root of a host, so there is none for a website in a folder. It forbids nothing: a search
+/// engine has to read a page to learn that it should leave it out.
+fn Listing.robots(l: Listing) -> str { if l.site.is_empty() || l.root() != "/" { "" } else { "User-agent: *\nAllow: /\nSitemap: ${l.site}sitemap.xml\n" } }
+
+/// The icon in the tab and beside a result of a search. A browser needs a small one, so of a large PNG it gets one of 96 pixels.
+fn small_icon(move png: Vec<u8>) -> Vec<u8> {
+    let .Ok(seen) = try image.decode(png, CAPS) else { return png }
+    let .Ok(less) = try image.resize(seen, 96, 96) else { return png }
+    let small = if seen.w <= 96 { [] } else { image.png_encode(less) ?? [] }
+    if small.is_empty() || small.len() >= png.len() { png } else { small }
+}

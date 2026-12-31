@@ -31,6 +31,9 @@ clang $strict -DSPACE -DSHADE -DSKY -DMIRRORS -DLAMPS -DBLOOM -DSPRAYS -DCOARSE=
 clang $strict -D_GNU_SOURCE -DSPACE -DGRAINS -ffunction-sections -Wl,--gc-sections -Wno-unused-function -I$out platform/gpu/tests/grains.c -lEGL -lGLESv2 -lm -o $out/grains
 clang $strict -DSPACE -DGRAINS -Wno-unused-function -I$out platform/gpu/tests/dust.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libdust.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/dust
+# Most apps with grains have other things in a space as well.
+clang $strict -DSPACE -DGRAINS -DSURFACES -DSHADE -DFIGURES -DCROWDS -DSKY -DMIRRORS -DLAMPS -DBLOOM -DSPRAYS -Wno-unused-function -I$out platform/gpu/tests/dust.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libdust.a $out/libdecoder.a \
+  -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/dust-all
 clang $strict -DEFFECT -DSAMPLES=92 -DPAUSE=0 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libeffects.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/effects
 clang $strict -DLOOKS -DBEHIND -Wno-unused-function -I$out platform/gpu/tests/look.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libdesign.a $out/libdecoder.a \
@@ -44,5 +47,6 @@ $out/glass-over assets/WorkSans.fonts
 $out/lake assets/WorkSans.fonts
 $out/grains
 $out/dust assets/WorkSans.fonts
+$out/dust-all assets/WorkSans.fonts
 $out/effects assets/WorkSans.fonts
 $out/look "$(tools/flodd letters design)"

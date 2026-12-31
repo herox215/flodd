@@ -111,8 +111,8 @@ test "files that nothing shows make room" {
         app.refresh()
         see(mut app)
         for o in takes(mut app) { assert app.answer(o.id, .Ok(Reply { body: red_file(4)? }), wall_on, SEEN) }
-        assert app.ui.tree.sizes.get(key_of("https://a.b/0")) is .None && !app.ui.tree.web.has(key_of("https://a.b/0"))
-        assert app.ui.tree.sizes.get(key_of("https://a.b/1")) is .Some(_) && app.ui.tree.sizes.get(key_of("https://a.b/new")) is .Some(_)
+        assert app.ui.tree.known.get(key_of("https://a.b/0")) is .None && !app.ui.tree.web.has(key_of("https://a.b/0"))
+        assert app.ui.tree.known.get(key_of("https://a.b/1")) is .Some(_) && app.ui.tree.known.get(key_of("https://a.b/new")) is .Some(_)
     }
 }
 

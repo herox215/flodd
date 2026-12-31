@@ -1,33 +1,85 @@
 // Writes down what a website shows before the app is there, while it is built:
-//   node platform/first/pages.mjs MODULE.wasm FONTS "UNITS ABOVE BELOW" [PATHS] > PAGES.json
-// The numbers are what `flodd tool piece` says of the fonts.
-// A list of { address, title, about, data, text, first }, where `data` is what about.blood says or null, `text` HTML with the texts
-// and `first` the ready-made picture.
+//   node platform/first/pages.mjs MODULE.wasm FONTS "UNITS ABOVE BELOW" WEBSITE.json [PATHS] > PAGES.json
+// The numbers are what `flodd tool piece` says of the fonts, and WEBSITE.json is what `flodd tool about APP website` says of the app.
+// A list of { address, language, title, about, data, text, first, preview }, where `data` is what about.blood says or null, `text` HTML with the
+// texts, `first` the ready-made picture and `preview` a PNG for shared links.
 // The first page is the start. With the file PATHS there is one for each address that the app links to, found by following
-// the links, and for each line of the file, which may be empty: an address that no link leads to. FIRST=0 leaves out the pictures, TEXT=0 the texts.
+// the links, and for each line of the file, which may be empty: an address that no link leads to. An app with several languages has all of them once
+// for each. The page with the address 404 is for those that do not exist. FIRST=0 leaves out the pictures, TEXT=0 the texts.
 import fs from "node:fs"
+import path from "node:path"
 import { opener } from "./app.mjs"
 import { firstPicture } from "./picture.mjs"
+import { png } from "./png.mjs"
 import { pageText } from "./text.mjs"
 
 const MOST = 1000 // pages
-const [module, fonts, sizes, list] = process.argv.slice(2)
+const NOWHERE = "404"
+// The size of a shared picture is 1200 by 630. Half of it with pixels twice as dense has letters that can be read in a messenger.
+const CARD = [600, 315, 2]
+const [module, fonts, sizes, website, list] = process.argv.slice(2)
 const open = await opener(module, fs.readFileSync(fonts))
 const { FIRST = "1", TEXT = "1", DEVICE = "" } = process.env
+const { languages, pictures, previews } = JSON.parse(fs.readFileSync(website, "utf8"))
+const files = pictures.map(file => [path.basename(file), fs.readFileSync(file)]), names = files.map(([name]) => name)
 const paths = list !== undefined
 
 // An address becomes a folder, so it must be a plain relative path.
-const plain = a => a.split("/").every(part => part && !part.startsWith(".")) && !/[\\?#%:*"<>|\0-\x1f]/.test(a)
-// A page has a <base>, so every link starts at the folder of the website.
-const href = a => paths && plain(a) ? encodeURI(a) + "/" : a ? "#" + encodeURI(a) : "./"
-
-const queue = ["", ...(paths ? fs.readFileSync(list, "utf8").split("\n").filter(plain) : [])], pages = []
-for (const address of queue) {
-  const { html, title, about, data, links } = pageText(open, address, href)
-  // An address that the app does not know shows the start, and that has its page.
-  if (address && open(address, 1000, 1000).address !== address) { console.error(`no page for "${address}": the app does not know it`); continue }
-  pages.push({ address, title, about, data, text: TEXT === "0" ? "" : html, first: FIRST === "0" ? "" : firstPicture(open, sizes.split(" ").map(Number), address, DEVICE.split(" ").includes("language")) })
-  if (paths) for (const to of links) if (plain(to) && !queue.includes(to)) queue.push(to)
-  if (pages.length === MOST) { console.error(`only the first ${MOST} pages were written`); break }
+const plain = a => a !== NOWHERE && a.split("/").every(part => part && !part.startsWith(".")) && !/[\\?#%:*"<>|\0-\x1f]/.test(a)
+// `de/notes/5` is the address `notes/5` in German, and any other one is in the language of the page that it is on.
+const parted = (a, language) => {
+  const [one, ...way] = a.split("/")
+  return languages.includes(one) ? [one, way.join("/")] : [language, a]
 }
+// A page has a <base>, so every link starts at the folder of the website.
+const href = language => to => {
+  const [tongue, a] = parted(to, language), home = languages.indexOf(tongue) > 0 ? tongue + "/" : ""
+  return paths && plain(a) ? encodeURI(home + a) + "/" : a ? `${home}#${encodeURI(a)}` : home || "./"
+}
+
+const pages = []
+function page(address, language) {
+  const how = { language }
+  const at = (address, w, h) => open(address, w, h, how), shown = (address, w, h, scale) => open(address, w, h, { ...how, scale, files })
+  const { html, title, about, data, links } = pageText(at, address, href(language), names)
+  // A website with several languages says with each page which one it has, whatever the browser prefers.
+  const follows = !language && DEVICE.split(" ").includes("language")
+  const first = FIRST === "0" ? "" : firstPicture(shown, sizes.split(" ").map(Number), address, follows, names)
+  pages.push({ address, language, title, about, data, text: TEXT === "0" ? "" : html, first, preview: address === NOWHERE ? "" : preview(address, how) })
+  return links
+}
+
+// What a link to the page shows in a messenger: the page itself, or nothing when the core cannot draw it or draws only one colour.
+function preview(address, how) {
+  if (!previews) return ""
+  const [w, h, scale] = CARD, shown = open(address, w, h, { ...how, scale, files }).pixels()
+  const all = shown && new Uint32Array(shown.bytes.buffer)
+  if (!all || all.every(v => v === all[0])) return ""
+  const file = path.join(previews, `${pages.length}.png`)
+  fs.writeFileSync(file, png(shown))
+  return file
+}
+
+if (previews) {
+  fs.rmSync(previews, { recursive: true, force: true })
+  fs.mkdirSync(previews, { recursive: true })
+}
+for (const language of languages.length ? languages : [""]) {
+  const queue = ["", ...(paths ? fs.readFileSync(list, "utf8").split("\n").filter(plain) : [])]
+  for (const address of queue) {
+    // An address that the app does not know shows the start, and that has its page.
+    if (address && open(address, 1000, 1000, { language }).address !== address) { console.error(`no page for "${address}": the app does not know it`); continue }
+    if (pages.length === MOST) { console.error(`only the first ${MOST} pages were written`); break }
+    const links = page(address, language)
+    if (paths) for (const link of links) {
+      const [tongue, to] = parted(link, language)
+      if (tongue === language && plain(to) && !queue.includes(to)) queue.push(to)
+    }
+  }
+}
+// What a server shows for an address without a page. An app that knows the address 404 has a screen for it. Any other one shows its start, but
+// not before it is there, because it may know the address itself.
+const [start] = pages
+if (open(NOWHERE, 1000, 1000, { language: start.language }).address === NOWHERE) page(NOWHERE, start.language)
+else pages.push({ ...start, address: NOWHERE, about: "", data: null, first: "", preview: "" })
 console.log(JSON.stringify(pages))

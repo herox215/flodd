@@ -6,16 +6,34 @@ const PART = "flodd"
 // `back` tells the app about one press. `paths` lists the addresses with a page of their own, see platform/first/pages.mjs,
 // and is null for a website with only one. Call `sync` with the app's count after each frame.
 export function pages(back, paths) {
-  const home = paths && new URL(".", document.baseURI)
+  let home = paths && new URL(".", document.baseURI)
+//#ifdef LANGUAGES
+  // Each language but the first one has a folder. `de/notes/5` is the address `notes/5` in German.
+  const { language, languages = "" } = document.documentElement.dataset, tongues = languages.split(" "), root = new URL(".", document.baseURI)
+  const folder = one => new URL(tongues.indexOf(one) > 0 ? one + "/" : ".", root)
+  if (paths && language) home = folder(language)
+  // The URL of an address that begins with another language than that of this page.
+  const abroad = to => {
+    const [one, ...way] = to.split("/"), there = way.join("/")
+    if (!language || one === language || !tongues.includes(one)) return
+    return new URL(paths?.includes(there) ? encodeURI(there) + (there && "/") : "#" + encodeURI(there), folder(one)).href
+  }
+//#endif
   const at = () => window.history.state?.[PART]
   const decoded = text => { try { return decodeURI(text) } catch { return text } }
-  const address = () => {
-    const part = decoded(location.hash.slice(1))
-    if (part || !paths) return part
-    return decoded(location.pathname.slice(home.pathname.length)).replace(/(^|\/)index\.html$/, "").replace(/\/$/, "")
-  }
+  // The address of the page itself.
+  const place = () => paths ? decoded(location.pathname.slice(home.pathname.length)).replace(/(^|\/)index\.html$/, "").replace(/\/$/, "") : ""
+  const address = () => decoded(location.hash.slice(1)) || place()
+//#ifdef CANONICAL
+  const opened = place()
+//#endif
   // The URL of an address.
   const link = to => {
+//#ifdef LANGUAGES
+    const other = abroad(to)
+    if (other) return other
+    if (language && to.split("/")[0] === language) to = to.slice(language.length + 1)
+//#endif
     if (paths) return new URL(paths.includes(to) ? encodeURI(to) + (to && "/") : "#" + encodeURI(to), home).href
     return to ? new URL("#" + encodeURI(to), location.href).href : location.pathname + location.search
   }
@@ -77,7 +95,19 @@ export function pages(back, paths) {
     sync(count) { wanted = count; settle() },
     // The next `sync` writes the address, because only then is it known whether it belongs to a new entry.
     show(address, title) {
+//#ifdef LANGUAGES
+      const other = abroad(address)
+      if (other) return void (location.href = other)
+//#endif
+//#ifdef CANONICAL
+      // A browser shares the address that the page calls the right one, which only counts for what it was opened with.
+      if (address !== opened) document.querySelector("link[rel=canonical]")?.remove()
+//#endif
       shown = address
+//#ifdef MISSING
+      // The screen for an address that does not exist leaves that as it is.
+      if (address === "404") shown = null
+//#endif
       if (title) document.title = title
     },
     // Calls `to` with the address that a person opened: the first time with the one of the start, later with the next.

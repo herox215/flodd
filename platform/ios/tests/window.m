@@ -26,9 +26,13 @@ static UITextRange *range(UIView<UITextInput> *in, NSInteger from, NSInteger to)
 
 // The keyboard, the core and a screen reader agree on what is written.
 static void written(UIView<UITextInput> *in, NSString *want, int line) {
-    rest(0.2);
-    NSString *has = [in textInRange:[in textRangeFromPosition:in.beginningOfDocument toPosition:in.endOfDocument]], *read = part(@"New task").accessibilityValue;
-    if ([has isEqual:want] && [read isEqual:want]) return;
+    NSString *has, *read;
+    // The first keyboard of a simulator takes its time, and holds up the frame with the text.
+    for (int tries = 0; tries < 30; tries++) {
+        rest(0.2);
+        has = [in textInRange:[in textRangeFromPosition:in.beginningOfDocument toPosition:in.endOfDocument]], read = part(@"New task").accessibilityValue;
+        if ([has isEqual:want] && [read isEqual:want]) return;
+    }
     failed = 1;
     fprintf(stderr, "window.m:%d: want \"%s\", the keyboard has \"%s\", a screen reader \"%s\"\n", line, want.UTF8String, has.UTF8String, read.UTF8String);
 }

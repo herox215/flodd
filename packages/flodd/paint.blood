@@ -2,6 +2,10 @@
 /// Backends (software today, a GPU later) read only the display list.
 namespace flodd
 
+/// How strong the hint of a field is, of 255. It often is the only name that can be seen, so it stays readable: a contrast of 4.5 in
+/// each theme here, and still paler than what is typed.
+const HINT: u8 = 162
+
 @derive(Copy, Eq, Show)
 pub enum Cmd {
     /// A filled box with an optional inner border.
@@ -199,7 +203,7 @@ priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, o
     }
     if parts.space { paint_space(mut t, i, r, over.alpha, mut out, parts) }
     if parts.lottie { paint_lottie(t, i, r, over.alpha, mut out) }
-    if parts.effects { paint_effect(t, i, r, over.alpha, mut out) }
+    if parts.effects { paint_effect(t, i, r, over.alpha, mut out, parts) }
     assert parts.texts || !t.nodes[i].selects
     if kind is .Text | .Field | .Area {
         let sel: Option<Selection> = if parts.texts { t.nodes[i].marked(over) } else { .None }
@@ -209,7 +213,7 @@ priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, o
         return
     }
     if (parts.icons || parts.pictures) && kind is .Icon | .Image {
-        paint_media(t.nodes[i], t.sizes, over.alpha, r, mut out)
+        paint_media(t.nodes[i], t.known, over.alpha, r, mut out)
         if parts.pictures && dressed && kind is .Image { round_picture(t, i, mut out); paint_look_top(t, i, r, over.alpha, mut out) }
         return
     }
@@ -277,7 +281,7 @@ priv fn paint_text(n: Node, fonts: Fonts, over: Overlay, sel: Option<Selection>,
         let left = x + line_start(n, 0) - n.scroll
         if sel is .Some(s) { paint_marks(n, fonts, s, 0, n.text.len(), left, y, over.alpha, mut out) }
         if n.text.is_empty() {
-            paint_line(n, fonts, 0, n.hint.len(), hint_start(n, fonts, x), base, area, n.font.color.alpha(110).dim(over.alpha), mut out)
+            paint_line(n, fonts, 0, n.hint.len(), hint_start(n, fonts, x), base, area, n.font.color.alpha(HINT).dim(over.alpha), mut out)
         } else {
             paint_line(n, fonts, 0, n.text.len(), left, base, area, n.font.color.dim(over.alpha), mut out)
         }
@@ -294,7 +298,7 @@ priv fn paint_text(n: Node, fonts: Fonts, over: Overlay, sel: Option<Selection>,
         y -= n.scroll
         base -= n.scroll
         out.cmds.push(.Clip { rect: view })
-        if n.text.is_empty() { paint_line(n, fonts, 0, n.hint.len(), hint_start(n, fonts, x), base, view, n.font.color.alpha(110).dim(over.alpha), mut out) }
+        if n.text.is_empty() { paint_line(n, fonts, 0, n.hint.len(), hint_start(n, fonts, x), base, view, n.font.color.alpha(HINT).dim(over.alpha), mut out) }
     }
     let row: f32 = 0.0
     for at in 0..n.lines.len() {

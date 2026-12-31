@@ -109,10 +109,14 @@ fn App.take_pictures<S, Msg>(mut app: App<S, Msg>, parts: Parts = Parts { }) {
 
 fn App.set_picture<S, Msg>(mut app: App<S, Msg>, key: u64, move file: Option<Picture>) {
     match move file {
-        .Some(p) => { app.ui.tree.sizes.put(key, p.size()); app.list.pictures.put(key, move p) }
+        .Some(p) => {
+            let old = app.ui.tree.known.get(key) ?? Known { since: if app.ui.now > 0.0 { AWAY } else { 0.0 } }
+            app.ui.tree.known.put(key, Known { size: p.size(), ..old.to_owned() })
+            app.list.pictures.put(key, move p)
+        }
         .None => {
             if !app.list.pictures.remove(key) { return }
-            let _ = app.ui.tree.sizes.remove(key)
+            let _ = app.ui.tree.known.remove(key)
         }
     }
     for i in 0..app.ui.tree.nodes.len() {
@@ -154,7 +158,7 @@ priv fn icon_reach(n: Node, r: Rect) -> Insets {
     Insets { l: std.f32.max(far - x, 0.0), t: std.f32.max(far - y, 0.0), r: std.f32.max(far - r.w + x, 0.0), b: std.f32.max(far - r.h + y, 0.0) }
 }
 
-priv fn paint_media(n: Node, sizes: Table<Size>, fade: f32, r: Rect, mut out: DisplayList) {
+priv fn paint_media(n: Node, known: Table<Known>, fade: f32, r: Rect, mut out: DisplayList) {
     let p = n.style.pad
     let area = Rect { x: r.x + p.l, y: r.y + p.t, w: r.w - p.l - p.r, h: r.h - p.t - p.b }
     if n.kind is .Icon {
@@ -169,8 +173,9 @@ priv fn paint_media(n: Node, sizes: Table<Size>, fade: f32, r: Rect, mut out: Di
         return
     }
     let look = n.media.look
-    let alpha = (clampf(look.opacity * fade, 0.0, 1.0) * 255.0 + 0.5).to_u8()
-    let .Some(own) = sizes.get(n.media.key) else { return }
+    let .Some(it) = known.get(n.media.key) else { return }
+    let own = it.size
+    let alpha = (clampf(look.opacity * fade * it.shown, 0.0, 1.0) * 255.0 + 0.5).to_u8()
     if alpha == 0 || area.is_empty() { return }
     let rect = area
     if look.fit is .Contain {

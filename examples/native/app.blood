@@ -40,7 +40,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
     ui.bounce(s.has(.Bounce))
     ui.swipe_back(s.has(.SwipeBack))
     ui.system_font(s.has(.SystemFont))
-    let th = if s.has(.Look) && ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    let th = if s.has(.Look) { ui.theme() } else { flodd.Theme.light() }
     if s.has(.Accent) { th = th.with_accent(ui.system_accent()) }
     if s.has(.Compact) && ui.has_mouse() { th = th.compact() }
     if s.has(.Size) { th = th.with_text(ui.text_scale()) }

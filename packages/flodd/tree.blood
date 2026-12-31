@@ -135,7 +135,7 @@ pub struct Node {
     test_id: str = ""
     meaning: Meaning = Meaning { }
     priv told: bool = false
-    /// Rows a list builds beyond each edge. In a column 1 when its content depends on its room, see [[Ui.room]], or [[MEMO]]. In a stack 1 when it depends on its size, see [[hears_size]].
+    /// Rows a list builds beyond each edge. In a column 1 when its content depends on its room, see [[Ui.room]], or [[MEMO]]. In a stack 1 when it depends on its size, see [[hears_size]], or [[ACROSS]].
     priv spare: u64 = 0
 }
 
@@ -148,8 +148,10 @@ pub struct Tree {
     priv free: Vec<u32> = []
     priv by_id: Index = Index { }
     root: u32 = NIL
-    /// Sizes of the pictures that exist, by the hash of their name.
-    priv sizes: Table<Size> = Table.new()
+    /// The pictures that exist, by the hash of their name, see `arrival.blood`.
+    priv known: Table<Known> = Table.new()
+    /// One of them fades in.
+    priv fades: bool = false
     /// Pictures from web addresses, see `web.blood`.
     priv web: Web = Web { }
     /// Window area that must be drawn again.

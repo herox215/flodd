@@ -16,7 +16,7 @@ if [ -n "${DEV:-}" ]; then
 fi
 # Optional, with node: what the website shows before the app is there, and what search engines read. FIRST=0 leaves out the
 # picture and TEXT=0 the texts. An app with a file web/paths has real paths as addresses, and one
-# with about.blood says what each page is about, see docs/guide.md. SITE=https://example.com/ is where the website will be.
+# with about.blood says what each page is about, see docs/guide.md. SITE=https://example.com/, or "site" in flodd.json, is where the website will be.
 # It comes from a build that nobody downloads, which is made beside the app's.
 pages=
 paths=$(ls "examples/$app/web/paths" 2>/dev/null || true)
@@ -40,7 +40,8 @@ sh tools/flodd page "$app" "out/$app.wasm" "out/$app.html"
 if [ -n "$pages" ]; then
   if ! wait $!; then cat "out/first/$app.log"; exit 1; fi
   fonts=$(sh tools/flodd letters "$app")
-  node platform/first/pages.mjs "out/first/$app.wasm" "$fonts" "$(sh tools/flodd piece "$fonts")" $paths > "$pages"
+  sh tools/flodd about "$app" website > "out/first/$app.website"
+  node platform/first/pages.mjs "out/first/$app.wasm" "$fonts" "$(sh tools/flodd piece "$fonts")" "out/first/$app.website" $paths > "$pages"
 fi
 sh tools/flodd page "$app" "out/$app.wasm" "out/$app/" $pages
 echo "out/$app/index.html and out/$app.html"

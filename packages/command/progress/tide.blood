@@ -34,7 +34,10 @@ pub struct Step { name: str, turn: Turn = .Waits, since: u64 = 0, from: f32 = 0.
 
 /// What the work and the picture of it share. `rows` of it are on the screen right now, and the next one is due at `next`. `words` stand
 /// below the water while no step runs.
-priv struct Shore { steps: Vec<Step>, wide: i64, tall: i64, colored: bool, begun: u64, words: str = "", rows: i64 = 0, next: u64 = 0, moved: u64 = 0, closed: bool = false }
+priv struct Shore { steps: Vec<Step>, wide: i64, tall: i64, colored: bool, begun: u64, words: str = "", rows: i64 = 0, next: u64 = 0, moved: u64 = 0, closed: bool = false, blood: Option<Blood> = .None }
+
+/// What is made while blood runs, how many rows it has, and since when.
+priv struct Blood { what: str, tall: i64, since: u64 }
 
 pub struct Tide { priv shore: std.sync.Mutex<Shore>, priv live: bool }
 
@@ -47,9 +50,6 @@ fn Tide.open(names: Vec<str>) -> Tide needs { std.sys.Clock, std.sys.Env, std.sy
     let shore = Shore { steps: names.map { n => Step { name: n.clone() } }, wide, tall, colored: command.has_color(), begun: now() }
     Tide { shore: std.sync.Mutex.new(move shore), live: live && wide >= 39 }
 }
-
-/// One that never shows, whoever looks on.
-fn Tide.hidden() -> Tide { Tide { shore: std.sync.Mutex.new(Shore { steps: [], wide: 0, tall: 0, colored: false, begun: 0 }), live: false } }
 
 fn Tide.is_live(t: Tide) -> bool { t.live }
 
@@ -76,6 +76,25 @@ fn Tide.renew(t: Tide, names: Vec<str>) needs { std.sys.Clock, std.sys.Stdio, st
 fn Tide.words(t: Tide, text: str) needs { std.sys.Clock } {
     let at = now()
     t.shore.with { mut s => if s.words != text { s.words = text.clone(); s.next = at; s.moved = at } }
+}
+
+/// Blood runs down in up to `most` rows, see blood.blood, until `dry`: there is nothing else to look at yet, and `what` is being done.
+/// Blood that runs already goes on, with the new words.
+fn Tide.pour(t: Tide, what: str, most: i64) needs { std.sys.Clock, std.sys.Stdio, std.sys.Tty } {
+    if !t.live { return }
+    let at = now()
+    let (wide, high) = window()
+    t.shore.with { mut s =>
+        if s.blood is .Some(b) { s.blood = .Some(Blood { what: what.clone(), tall: b.tall, since: b.since }); return }
+        drain(mut s)
+        s.wide = std.num.max(wide - 1, 1)
+        s.blood = .Some(Blood { what: what.clone(), tall: std.num.clamp(high - 2, 0, most), since: at })
+    }
+}
+
+/// Takes the blood away.
+fn Tide.dry(t: Tide) needs { std.sys.Stdio } {
+    t.shore.with { mut s => if s.blood is .Some(_) { drain(mut s); s.blood = .None } }
 }
 
 /// How wide and high the water can be here.
@@ -138,6 +157,17 @@ fn Tide.tick(t: Tide) -> bool needs { std.sys.Clock, std.sys.Stdio } {
     if !t.live { return false }
     let at = now()
     t.shore.with { mut s =>
+        if s.blood is .Some(b) {
+            if !s.closed && at >= s.next && at >= b.since + PATIENCE_MS {
+                let up = if s.rows > 0 { "\x1b[${s.rows}A\r" } else { "" }
+                let gone = at - b.since - PATIENCE_MS
+                let line = "  ${toned("${b.what}  ${(at - b.since) / 1000} s", QUIET, s.colored)}\x1b[K\n"
+                let _ = try std.sys.Stdio.write_err_bytes(std.bytes.of_str("$up${blood(s.wide, b.tall, gone.to_f32() / 1000.0, s.colored)}$line"))
+                s.rows = b.tall + 1
+                s.next = at + FRAME_MS
+            }
+            return !s.closed
+        }
         let rests = s.rows > 0 && at > s.moved + REST_MS && s.steps.all { x => !(x.turn is .Runs) && at > x.since + REST_MS }
         if !s.closed && !s.steps.is_empty() && !rests && at >= s.next && at >= s.begun + PATIENCE_MS {
             // In one piece, so that nothing flickers.
@@ -215,7 +245,7 @@ fn sum(steps: Vec<Step>, gone: u64) -> str {
 
 priv fn toned(text: str, ink: i32, colored: bool) -> str { if colored { "\x1b[38;5;${ink}m$text\x1b[0m" } else { text.clone() } }
 
-priv const EIGHTHS: [str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
+const EIGHTHS: [str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
 
 /// The rows of water with the rocks in it.
 priv fn shore(steps: Vec<Step>, wide: i64, tall: i64, at: u64, colored: bool) -> str {

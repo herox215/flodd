@@ -1,0 +1,155 @@
+/// What a screen reader is told of controls that belong together, of the parts of a page, and of what opens, lacks or offers something.
+namespace flodd
+
+@derive(Eq)
+priv enum Press { At(u64), Flip, Gone(u64), Typed(str) }
+
+priv struct Board { at: u64 = 0, more: bool = false, gone: Vec<u64> = [], wrong: str = "", lost: str = "" }
+
+priv fn board_on(mut b: Board, move m: Press, mut _w: Work<Press>) {
+    match move m { .At(i) => b.at = i, .Flip => b.more = !b.more, .Gone(i) => b.gone.push(i), .Typed(_) => {} }
+}
+
+priv const PLAIN: TextStyle = TextStyle { size: 12.0 }
+
+/// Every entry as `role "name"`, deeper by what it lies in, and with what is special about it.
+priv fn heard(mut app: App<Board, Press>, view: (Board, mut Ui<Press>) -> ()) -> str {
+    app.refresh()
+    for t in [0.0f64, 1000.0, 2000.0] { let _ = app.frame(t, view, board_on) }
+    let list = Semantics { }
+    app.semantics(mut list)
+    let (out, deep): (str, Vec<u64>) = ("", [])
+    for i in list.items {
+        let d: u64 = if i.parent == NIL { 0 } else { deep[i.parent.to_u64()] + 1 }
+        deep.push(d)
+        out.push("${"  ".repeat(d)}${"${i.role}".replace("Role.", "")} ${list.label(i)}")
+        if i.on { out.push(" on") }
+        if i.open() is .Some(open) { out.push(if open { " open" } else { " shut" }) }
+        if i.needed() { out.push(" needed") }
+        if i.wrong() { out.push(" wrong") }
+        if i.aside { out.push(" aside") }
+        if i.row > 0 { out.push(" row ${i.row}") }
+        out.push("\n")
+    }
+    out
+}
+
+priv fn board(move b: Board) -> App<Board, Press> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } { App.new<Board, Press>(move b, test_fonts()?, 400.0, 800.0) }
+
+priv fn frame_view(b: Board, mut ui: Ui<Press>) {
+    let th = Theme.light()
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.page("Home", .None, th) { mut ui =>
+            ui.tabs(["New", "Old"], b.at, th) { i => Press.At(i) }
+            ui.expander("Details", b.more, th, .Flip) { mut ui => ui.text("More", PLAIN) }
+        }
+        ui.nav_bar([Stop { icon: icons.ADD, label: "One" }, Stop { icon: icons.MENU, label: "Two", count: 3 }], b.at, th) { i => Press.At(i) }
+    }
+}
+
+test "the parts of a page, its tabs, and what opens" {
+    provide { std.sys.Host } {
+        let app = board(Board { at: 1 })?
+        assert heard(mut app, frame_view) == "Main \n  Scroll \n    Heading Home\n    Tabs \n      Choice New\n      Choice Old on\n    Button Details shut\nNavigation \n  Choice One\n  Choice Two, 3 on\n"
+        app.state.more = true
+        assert heard(mut app, frame_view).contains("Button Details open\n    Text More\n")
+    }
+}
+
+priv fn choices_view(b: Board, mut ui: Ui<Press>) {
+    let th = Theme.light()
+    ui.column(Style { w: .Fill }) { mut ui =>
+        ui.row(Style { }) { mut ui => for i in 0..3u64 { ui.segment("$i", b.at == i, th, .At(i)) } }
+        ui.label("Size")
+        ui.column(Style { }) { mut ui =>
+            for i in 0..2u64 { if i > 0 { ui.divider(th) }; ui.label("Size $i"); ui.radio(b.at == i, th, .At(i)) }
+        }
+        // One choice alone, or one among other things, is no group.
+        ui.row(Style { }) { mut ui => ui.segment("Alone", false, th, .Flip) }
+        ui.row(Style { }) { mut ui => ui.segment("First", false, th, .Flip); ui.text("last", PLAIN) }
+    }
+    ui.label("Sort")
+    ui.menu(b.more, th, .Flip) { mut ui => ui.menu_choice("By name", true, th, .Flip); ui.menu_choice("By size", false, th, .Flip) }
+}
+
+test "a box that begins and ends with a choice is a group of them, and a menu needs none inside" {
+    provide { std.sys.Host } {
+        let app = board(Board { })?
+        assert heard(mut app, choices_view) == "Choices \n  Choice 0 on\n  Choice 1\n  Choice 2\nChoices Size\n  Choice Size 0 on\n  Choice Size 1\nChoice Alone\nChoice First\nText last\n"
+        app.state.more = true
+        assert heard(mut app, choices_view) == "Menu Sort\n  Scroll \n    Choice By name on\n    Choice By size\n"
+    }
+}
+
+priv fn table_view(_b: Board, mut ui: Ui<Press>) {
+    let th = Theme.light()
+    ui.table(["Town", "Size"], [3.0, 1.0], 1, th) { mut ui, row, col => if col == 0 { ui.text("Ulm", PLAIN) } else { ui.button("Ask", th, .At(row)) } }
+    ui.meaning(Meaning { role: .Table })
+    ui.column(Style { w: .Fill, h: .Px(200.0) }) { mut ui =>
+        ui.sort_heads(["Name"], [1.0], Sorted { }, th) { _ => Press.Flip }
+        ui.list(2, 40.0, Style { w: .Fill, h: .Fill }) { mut ui, row => ui.cells([1.0]) { mut ui, _col => ui.row(Style { }) { mut ui => ui.text("Row", PLAIN); ui.text("$row", PLAIN) } } }
+    }
+}
+
+test "a table has rows with cells, which say their texts themselves unless a control is in them" {
+    provide { std.sys.Host } {
+        let app = board(Board { })?
+        assert heard(mut app, { b: Board, mut ui: Ui<Press> => ui.column(Style { w: .Fill, h: .Fill }) { mut ui => table_view(b, mut ui) } }) == "Table \n  Row \n    Head Town\n    Head Size\n  Row \n    Cell Ulm\n    Cell \n      Button Ask\nTable \n  Row \n    Head \n      Button Name ↑\n  List  row 2\n    Row \n      Cell Row, 0\n    Row  row 1\n      Cell Row, 1\n"
+    }
+}
+
+priv fn swiped_view(_b: Board, mut ui: Ui<Press>) {
+    let th = Theme.light()
+    ui.list(2, 60.0, Style { w: .Fill, h: .Fill }) { mut ui, row =>
+        if row == 0 {
+            ui.swipe_row({ mut ui => ui.tile(Tile { title: "Mail" }, th, .At(row)) { mut _ui => } }) { mut ui => ui.button("Delete", th, .Gone(row)) }
+        } else {
+            ui.row(Style { w: .Fill }) { mut ui =>
+                ui.text("Note", PLAIN)
+                ui.meaning(Meaning { role: .Actions })
+                ui.row(Style { }) { mut ui => ui.button("Up", th, .Gone(row)); ui.button("Down", th, .Gone(row)) }
+            }
+        }
+    }
+}
+
+test "the actions of a row are marked, and work while they are out of sight" {
+    provide { std.sys.Host } {
+        let app = board(Board { })?
+        assert heard(mut app, swiped_view) == "List  row 2\n  Row \n    Button Mail\n    Button Delete aside\n  Row  row 1\n    Text Note\n    Button Up aside\n    Button Down aside\n"
+        let list = Semantics { }
+        app.semantics(mut list)
+        assert list.items[3].away && app.event(.Act { id: list.items[3].id, act: .Tap }, swiped_view, board_on) && app.state.gone == [0]
+    }
+}
+
+priv fn form_view(b: Board, mut ui: Ui<Press>) {
+    let th = Theme.light()
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.column(Style { w: .Fill }) { mut ui =>
+            ui.needed()
+            ui.checked_field("", "Mail", b.wrong, th) { t => Press.Typed(t.clone()) }
+            // What a control says of itself takes nothing back.
+            ui.needed()
+            if !b.wrong.is_empty() { ui.wrong() }
+            ui.label("I agree")
+            ui.checkbox(false, th, .Flip)
+        }
+        if b.more { ui.meaning(Meaning { role: .Alert }) }
+        ui.snackbar(!b.lost.is_empty(), b.lost, 0.0, th) { mut _ui => }
+    }
+}
+
+test "a form says what it needs and what is wrong, and a message how urgent it is" {
+    provide { std.sys.Host } {
+        let app = board(Board { })?
+        assert heard(mut app, form_view) == "Field Mail needed\nCheckbox I agree needed\n"
+        app.state = Board { wrong: "No @", lost: "Saved" }
+        assert heard(mut app, form_view) == "Field Mail needed wrong\nStatus No @\nCheckbox I agree needed wrong\nStatus Saved\n"
+        app.state = Board { more: true, lost: "No connection" }
+        assert heard(mut app, form_view) == "Field Mail needed\nCheckbox I agree needed\nAlert No connection\n"
+        // It is not kept for the next widget while there is no message.
+        app.state = Board { more: true }
+        assert heard(mut app, form_view) == "Field Mail needed\nCheckbox I agree needed\n"
+    }
+}

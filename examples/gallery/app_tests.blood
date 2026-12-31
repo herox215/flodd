@@ -11,7 +11,7 @@ test "every control in the gallery has a name and fits its box, on narrow and wi
             let app = test_app(w)?
             let list = flodd.Semantics { }
             let now: f64 = 0.0
-            for m in [Msg.Page(0), Msg.Page(1), Msg.More, Msg.Page(2), Msg.Page(3), Msg.Held, Msg.Move(0, 3), Msg.Drawer(true), Msg.Go(3), Msg.Page(4), Msg.AskDay(true), Msg.Day(.Years), Msg.AskDay(false), Msg.AskTime(true), Msg.AskTime(false), Msg.Find("land"), Msg.Send, Msg.Load, Msg.Archive, Msg.Menu(true)] {
+            for m in [Msg.Page(0), Msg.Page(1), Msg.More, Msg.Page(2), Msg.Page(3), Msg.Held, Msg.Move(0, 3), Msg.Drawer(true), Msg.Go(3), Msg.Page(4), Msg.AskDay(true), Msg.Day(.Years), Msg.AskDay(false), Msg.AskTime(true), Msg.AskTime(false), Msg.Find("land"), Msg.Send, Msg.Load, Msg.Archive, Msg.Cut, Msg.Menu(true)] {
                 app.send(m.clone(), on)
                 now += 1000.0
                 let _ = app.frame(now, view, on, PARTS)

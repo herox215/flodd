@@ -1,0 +1,14 @@
+namespace command.tools
+
+test "the first picture gets the files of photos, and stills of shaders as small pictures" {
+    let html = "<img src=\"picture:a &amp; b.png\"><img src=\"picture:b.png\"><style>.s0 { background: url(still:2x1:f00f0008) 0 0 / 100% 100% }</style>"
+    let out = with_stills(with_files(html, [("a & b.png", "a.1f.png"), ("b.png", "b.2e.webp")]))
+    assert out.contains("<img src=\"a.1f.png\"><img src=\"b.2e.webp\">")
+    let still = still_of("2x1:f00f0008")
+    assert still.w == 2 && still.h == 1 && still.pixels == [255, 0, 0, 255, 0, 0, 0, 136]
+    let file = command.webp.encode(still)
+    assert out.ends_with("<style>.s0 { background: url(data:image/webp;base64,${b64(file)}) 0 0 / 100% 100% }</style>")
+    assert image.decode(file, CAPS)?.pixels == still.pixels
+}
+
+test "a page without photos and shaders stays as it is" { assert with_stills(with_files("<p>picture:a.png still:1x1:</p>", [("a.png", "b.png")])) == "<p>picture:a.png still:1x1:</p>" }

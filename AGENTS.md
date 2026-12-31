@@ -21,7 +21,7 @@ flodd api FilledButton modal                             # names of Flutter and 
 - Look at the app with `run` after each change. Below each step it prints what that step changed, in the state and on the screen, and at the end the whole screen.
   `flodd run -h` lists the steps. Each `run` starts afresh; `restart` keeps what was saved.
 - One picture is enough, once the layout stands: `'page out/a.png'` shows the whole page as a phone, a small phone and a desktop see it, side by side. `run` and `check` measure
-  what a look would find: unequal cards, broken words, text without contrast, controls too small to tap. Do not measure in pictures.
+  what a look would find: unequal cards, broken words, text and signs without contrast, controls too small to tap, pictures without a name. Do not measure in pictures.
 - Something is too wide, too low or in the wrong place? `'why NAME'` says which rule made it so, for the element and all that it lies in, with their lines in the app.
 - `'expect Dark mode is on'` and `'expect state.dark is true'` test states; the step `state` prints everything the app knows.
 - `run` is the quick way and always gives the same result. To see an app on its platform, leave `flodd dev PLATFORM` running in the background
@@ -87,7 +87,7 @@ fn State.add(mut s: State, name: str) {
 
 /// Describes the whole screen from the state, each time anew. It changes nothing.
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
-    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    let th = ui.theme()
     ui.screens(s.routes, th.page, .Back) { mut ui, route =>
         match route {
             .Home => home(s, th, mut ui)
@@ -144,7 +144,10 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - Saved data arrives after the first frame. Save nothing before that, nor after data that could not be read: `examples/tasks/saved.blood`.
 - To feel more like the system, an app asks at the top of `view`: `ui.bounce(true)`, `ui.swipe_back(true)`, `th.with_accent(ui.system_accent())`,
   `if ui.has_mouse() { th = th.compact() }`. Only when the person wants it; the guide, "Native feel", has all of them.
-- An app in its own colour takes `flodd.Theme.from(flodd.Color.hex(0x0b6e4f), ui.is_dark())` in place of `Theme.light()` and `Theme.dark()`: all the colours follow and stay readable.
+- `ui.theme()` is light or dark, with texts as large and as much contrast as the person set for the system. An app in its own colour takes
+  `ui.fitted(flodd.Theme.from(flodd.Color.hex(0x0b6e4f), ui.is_dark()))` in place of it: all the colours follow and stay readable.
+- For people who hear the app: `ui.needed()` before a field that must be filled in, `ui.checked_field` for one that can be wrong, `ui.opens(s.open)` before a button that opens something,
+  `ui.label("..")` before each picture and before a group of choices, `ui.meaning(flodd.Meaning { role: .Alert })` before a snackbar that cannot wait. The guide, "Screen readers and keyboard", has the roles for boxes of your own.
 - An app that should look like Material or like an iPhone takes `let look = flodd.Kit.material(ui.is_dark())`, or `apple`, and calls `look.button(mut ui, "Save", .Save)`: the guide,
   "The looks of Material and of iPhones", and `examples/looks`. Only when the person wants it; other blocks take `look.th`.
 - A design from Figma: gradients, corners that differ, coloured shadows, dashed or uneven borders and glass are `ui.look` right after the block, other shapes `ui.clip`, modes to mix `ui.blend`, and its fonts go into `"fonts"` of `flodd.json`: the guide, "Looks from a design tool", and `examples/design`.
@@ -164,6 +167,8 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - What takes longer than a few milliseconds is `w.compute(task, .Done)` with a function `compute` beside `on` and `view`: the guide, "Long calculations", and `examples/primes`.
 - An answer that arrives in pieces, as from an AI, is `w.stream` with `s.stream.hear`: the guide, "Network, timers and storage", and `examples/chat`. No key of a provider goes into an app.
 - Links from outside open the app with `"links": ["greenhouse://"]` in `flodd.json`, and `w.visit` answers their address: the guide, "Links that open the app".
+- A website that people should find has `"site": "https://example.com/"` in `flodd.json` and a file `web/paths`, `ui.label("What it shows")` before each picture that matters, and titles from `w.address`.
+  The build makes the pages, the pictures of shared links and `sitemap.xml`. Several `"languages"`, `"unlisted"` pages and the address `404` are there too: the guide, "Found by search engines", and `examples/walks`.
 - Files, the clipboard, sounds, shortcuts of a keyboard, a web socket: the guide, "Files, sounds, shortcuts and lines to a server".
 - A token or password never goes into `w.save`: `w.keep_secret` and `w.secret`. Signing in with OAuth is `w.sign_in`, Touch ID or a fingerprint `w.confirm_person`, the microphone `w.record`: the guide, "Secrets, signing in and the microphone".
 - Messages from a server while the app is closed are `w.push_on`, purchases `w.buy`, a device with Bluetooth `w.find_bluetooth`. What Flodd has no block for is Java in `android/`, JavaScript in `web/` and Objective-C in `ios/` behind `w.call`, and `ui.native_view` for a view such as a live camera on Android and the web,

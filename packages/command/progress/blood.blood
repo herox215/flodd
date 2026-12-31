@@ -1,0 +1,106 @@
+/// The blood that runs down the terminal while `flodd dev` makes the first version of an app and there is nothing else to look at: it
+/// drips from the upper edge into a pool that rises. platform/dev/blood.js draws the same in the browser. A picture is a text made
+/// from its size and the time alone, and `Tide.pour` shows it.
+namespace command.progress
+
+/// So many columns share a drip.
+priv const LANE: i64 = 7
+/// The part of its round at which a drop leaves a drip.
+priv const FALLS: f32 = 0.68
+/// From the light on it down to the deep, in the 256 colours that every terminal has.
+priv const SHADES: [u8; 5] = [167, 160, 124, 88, 52]
+/// In rows per second, each second.
+priv const PULL: f32 = 34.0
+
+/// A piece of blood in a column, in rows from the top.
+@derive(Copy)
+priv struct Piece { from: f32, to: f32 }
+
+/// What hangs in a lane: the column of its middle, how many columns it takes to each side, where it ends, and since when a drop falls
+/// from there, in seconds.
+@derive(Copy)
+priv struct Drip { x: i64, side: i64, end: f32, falls: f32 }
+
+priv fn dice(x: i64, z: i64) -> f32 { command.noise(x, 3, z).to_f32() / 63.0 }
+
+/// How far the pool lies below the upper edge. It never says that the work is done.
+priv fn pool(tall: f32, t: f32) -> f32 {
+    let since = std.f32.max(t - 1.0, 0.0)
+    // Its waves are out of sight at first.
+    tall * (1.0 - 0.55 * (1.0 - std.f32.exp(-since / 16.0))) + 0.5 * std.f32.exp(-since)
+}
+
+priv fn drip(lane: i64, tall: f32, t: f32) -> Drip {
+    let round = 2.6 + 3.2 * dice(lane, 91)
+    let turns = std.f32.max(t - 0.2 - 1.6 * dice(lane, 13), 0.0) / round
+    let turn = turns.to_i64()
+    let at = turns - turn.to_f32()
+    let rest = if turn > 0 || at > FALLS { 1.2 + 1.6 * dice(lane, 31) } else { 0.0 }
+    let far = std.f32.max(tall * (0.2 + 0.5 * dice(lane, 40 + turn % 1000)), rest)
+    let run = if at < FALLS { at / FALLS * (at / FALLS) } else { 1.0 - command.smooth((at - FALLS) / (1.0 - FALLS)) }
+    Drip { x: lane * LANE + 1 + (dice(lane, 5) * (LANE - 3).to_f32()).to_i64(), side: if dice(lane, 57) > 0.6 { 1 } else { 0 }, end: rest + (far - rest) * run, falls: (at - FALLS) * round }
+}
+
+/// All blood in a column, the pool at the end.
+priv fn column(x: i64, tall: f32, t: f32) -> Vec<Piece> {
+    let still = pool(tall, t)
+    let top = still + std.f32.sin(x.to_f32() * 0.16 + t * 1.6) * 0.25 + std.f32.sin(x.to_f32() * 0.37 - t * 2.7) * 0.14
+    let edge = command.smooth(t / 0.9) * (0.9 + 0.45 * std.f32.sin(x.to_f32() * 0.23 + 1.0) + 0.3 * std.f32.sin(x.to_f32() * 0.51 + t * 0.4))
+    let out = [Piece { from: 0.0, to: edge }].to_vec()
+    for lane in x / LANE - 2..=x / LANE + 2 {
+        if lane < 0 { continue }
+        let d = drip(lane, tall, t)
+        let off = std.num.max(x - d.x, d.x - x)
+        if off <= d.side && d.end > edge { out.push(Piece { from: if off == 0 || d.end < edge + 2.0 { 0.0 } else { d.end - 1.5 }, to: d.end - 0.3 * off.to_f32() }) }
+        if off == d.side + 1 { out.push(Piece { from: 0.0, to: std.f32.min(edge + 0.5, d.end) }) }
+        if d.falls < 0.0 { continue }
+        let fallen = d.end + 0.5 * PULL * d.falls * d.falls
+        if off <= d.side && fallen < still { out.push(Piece { from: fallen - 1.1 + 0.25 * off.to_f32(), to: fallen - 0.25 * off.to_f32() }) }
+        // Rings where it met the pool.
+        let since = d.falls - std.f32.sqrt(std.f32.max(still - d.end, 0.0) * 2.0 / PULL)
+        if since > 0.0 { top += 0.9 * std.f32.exp(-since * 2.6 - off.to_f32() / 4.0) * std.f32.cos(off.to_f32() * 0.9 - since * 11.0) * command.smooth(since / 0.08) }
+    }
+    out.push(Piece { from: top, to: tall })
+    out
+}
+
+/// `tall` rows of `wide` cells, `t` seconds after the blood began to run.
+fn blood(wide: i64, tall: i64, t: f32, colored: bool) -> str {
+    let columns: Vec<Vec<Piece>> = []
+    for x in 0..wide { columns.push(column(x, tall.to_f32(), t)) }
+    let out = ""
+    for y in 0..tall {
+        let style = ""
+        let row = y.to_f32()
+        for x in 0..wide {
+            // How much of the cell is full from its upper edge down, and from the lower one up.
+            let (above, below): (f32, f32) = (0.0, 0.0)
+            let pieces = columns[x.to_u64()]
+            for p in pieces {
+                if p.from >= row + 1.0 || p.to <= row { continue }
+                if p.from <= row { above = std.f32.max(above, std.f32.min(p.to - row, 1.0)) } else { below = std.f32.max(below, row + 1.0 - p.from) }
+            }
+            let sea = pieces[pieces.len() - 1].from
+            let full = above + below >= 0.95
+            let eighths = (std.f32.max(above, below) * 8.0 + 0.5).to_u64()
+            // The pool is darker below, what hangs is brighter at its end. Neighbouring shades mix like grain, which runs down with it.
+            let grain = command.noise(x, y + 400 - (t * 5.0).to_i64() % 400, 0).to_f32() / 64.0
+            let shade: u64 = if row >= sea { 1 + std.num.min(((row - sea) * 0.55 + grain).to_u64(), 3) } else if row + 1.0 > sea { 0 } else if full { if grain > 0.75 { 1 } else { 2 } } else { 1 }
+            let ink = SHADES[shade]
+            // Blood that ends within a cell is the rest of the cell in the colour of the terminal, with both turned around.
+            let (sign, new): (view str, str) = if full { (if colored { if row >= sea && grain > 0.96 { "~" } else { " " } } else { "█" }, "0;38;5;${SHADES[0]};48;5;$ink") }
+                else if eighths == 0 { (" ", "0") }
+                else if above >= below { (EIGHTHS[7 - std.num.min(eighths, 7)], "0;7;38;5;$ink") }
+                else { (EIGHTHS[std.num.min(eighths, 8) - 1], "0;38;5;$ink") }
+            if !colored {
+                // Turning around is no colour.
+                let turned = eighths > 0 && !full && above >= below
+                let plain = if turned { "0;7" } else { "0" }
+                if plain != style { out.push("\x1b[${plain}m"); style = plain.clone() }
+            } else if new != style { out.push("\x1b[${new}m"); style = new }
+            out.push(sign)
+        }
+        out.push("\x1b[0m\x1b[K\n")
+    }
+    out
+}

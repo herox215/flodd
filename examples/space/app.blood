@@ -20,7 +20,7 @@ fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
 }
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
-    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    let th = ui.theme()
     ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
         sky(s, mut ui)
         let edge = ui.insets

@@ -1,0 +1,170 @@
+package dev.flodd;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import android.view.View;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+
+/** What a service is told about sets, tables, forms, menus and swiped rows, in the example `gallery`. */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34, manifest = Config.NONE)
+public class RolesTest extends Reading {
+    static { System.loadLibrary("roles_test"); }
+
+    @Before
+    public void start() throws Exception { open(); }
+
+    private static boolean offers(AccessibilityNodeInfo info, AccessibilityAction action) { return info.getActionList().contains(action); }
+
+    /** The names of the actions that the app adds. */
+    private static List<String> own(AccessibilityNodeInfo info) {
+        List<String> out = new ArrayList<>();
+        for (AccessibilityAction one : info.getActionList()) if (one.getLabel() != null) out.add(one.getLabel().toString());
+        return out;
+    }
+
+    /** What `number` lies in. */
+    private int parent(int number) {
+        for (int up : all()) {
+            AccessibilityNodeInfo info = reader.createAccessibilityNodeInfo(up);
+            for (int i = 0; i < info.getChildCount(); i++) if (numberOf(info.getChild(i)) == number) return up;
+        }
+        return View.NO_ID;
+    }
+
+    private boolean announced(String text) {
+        return events.stream().anyMatch(e -> e.getContentChangeTypes() == AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT && e.getText().toString().contains(text));
+    }
+
+    @Test
+    public void theBarAtTheBottomCountsItsPages() {
+        AccessibilityNodeInfo page = info("Lists");
+        assertEquals("android.widget.Button", page.getClassName());
+        assertFalse(page.isSelected());
+        assertEquals(1, page.getCollectionItemInfo().getColumnIndex());
+        AccessibilityNodeInfo bar = reader.createAccessibilityNodeInfo(parent(find("Lists")));
+        assertEquals(5, bar.getCollectionInfo().getColumnCount());
+        assertEquals(1, bar.getCollectionInfo().getRowCount());
+        int first = numberOf(bar.getChild(0)), second = numberOf(bar.getChild(1));
+        assertTrue(reader.createAccessibilityNodeInfo(first).isSelected());
+        assertTrue(act(find("Lists"), CLICK));
+        assertFalse(reader.createAccessibilityNodeInfo(first).isSelected());
+        assertTrue(reader.createAccessibilityNodeInfo(second).isSelected());
+    }
+
+    @Test
+    public void oneOfAGroupIsChecked() {
+        AccessibilityNodeInfo size = info("Medium");
+        assertEquals("android.widget.RadioButton", size.getClassName());
+        assertTrue(size.isCheckable());
+        assertTrue(size.isChecked());
+        assertFalse(size.isSelected());
+        assertTrue(act(find("Large"), CLICK));
+        assertFalse(info("Medium").isChecked());
+        assertTrue(info("Large").isChecked());
+        AccessibilityNodeInfo group = reader.createAccessibilityNodeInfo(parent(find("Large")));
+        assertEquals("Size", group.getContainerTitle().toString());
+        // The group is no stop of its own.
+        assertNull(group.getContentDescription());
+        assertEquals(3, group.getCollectionInfo().getColumnCount());
+        assertEquals(2, info("Large").getCollectionItemInfo().getColumnIndex());
+    }
+
+    @Test
+    public void aMenuOpensAndClosesAndStandsAlone() {
+        assertTrue(act(find("Notices"), CLICK));
+        int button = find("Menu");
+        assertTrue(offers(info("Menu"), AccessibilityAction.ACTION_EXPAND));
+        assertFalse(offers(info("Menu"), AccessibilityAction.ACTION_COLLAPSE));
+        assertFalse(act(button, AccessibilityNodeInfo.ACTION_COLLAPSE));
+        events.clear();
+        assertTrue(act(button, AccessibilityNodeInfo.ACTION_EXPAND));
+        assertTrue(events.stream().anyMatch(e -> e.getContentChangeTypes() == AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED));
+        assertEquals("android.widget.RadioButton", info("By name").getClassName());
+        assertTrue(info("By name").isChecked());
+        assertEquals("android.widget.Button", info("Refresh").getClassName());
+        assertEquals(0, find("Lose the connection"));
+    }
+
+    @Test
+    public void aFieldSaysThatItIsNeededAndWhatIsWrong() {
+        act(find("Notices"), CLICK);
+        assertFalse(info("Email").isContentInvalid());
+        assertNull(info("Email").getError());
+        events.clear();
+        assertTrue(act(find("Check"), CLICK));
+        assertTrue(info("Email").isContentInvalid());
+        assertEquals("The @ is missing here.", info("Email").getError().toString());
+        assertTrue(announced("The @ is missing here."));
+    }
+
+    @Test
+    public void whatCannotWaitIsSaidAtOnce() {
+        act(find("Notices"), CLICK);
+        events.clear();
+        act(find("Archive"), CLICK);
+        assertTrue(announced("Note archived"));
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, info("Note archived").getLiveRegion());
+        events.clear();
+        // The app takes it away after four seconds, so only one frame may pass.
+        reader.performAction(find("Lose the connection"), CLICK, null);
+        now += 100;
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1));
+        reader.frame(draw(app, now));
+        assertTrue(announced("No connection"));
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE, info("No connection").getLiveRegion());
+    }
+
+    @Test
+    public void whatComesWithAPageIsNoNews() {
+        act(find("Lists"), CLICK);
+        events.clear();
+        act(find("Notices"), CLICK);
+        assertFalse(events.stream().anyMatch(e -> e.getContentChangeTypes() == AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT));
+    }
+
+    @Test
+    public void aSwipedRowOffersItsButtonAsAnAction() {
+        act(find("Gestures"), CLICK);
+        AccessibilityNodeInfo row = info("Invoice");
+        assertEquals(List.of("Delete"), own(row));
+        int delete = 0;
+        for (AccessibilityAction one : row.getActionList()) if ("Delete".contentEquals(one.getLabel() == null ? "" : one.getLabel())) delete = one.getId();
+        // Android's own numbers lie below.
+        assertTrue(delete > 0x0fffffff);
+        assertTrue(act(find("Invoice"), delete));
+        assertEquals(0, find("Invoice"));
+        assertEquals(List.of("Delete"), own(info("Invitation")));
+        assertFalse(act(find("Invitation"), delete));
+    }
+
+    @Test
+    public void aTableTellsTheColumnOfACell() {
+        act(find("Grid"), CLICK);
+        int first = find("Bread");
+        assertTrue(first != 0);
+        AccessibilityNodeInfo cell = reader.createAccessibilityNodeInfo(first), head = reader.createAccessibilityNodeInfo(parent(find("Amount")));
+        assertEquals("android.widget.TextView", cell.getClassName());
+        assertEquals(0, cell.getCollectionItemInfo().getColumnIndex());
+        assertTrue(cell.getCollectionItemInfo().getRowIndex() > 0);
+        assertEquals(1, head.getCollectionItemInfo().getColumnIndex());
+        assertEquals(0, head.getCollectionItemInfo().getRowIndex());
+        assertTrue(head.isHeading());
+        int table = parent(parent(first));
+        AccessibilityNodeInfo.CollectionInfo all = reader.createAccessibilityNodeInfo(table).getCollectionInfo();
+        assertEquals(5, all.getRowCount());
+        assertEquals(3, all.getColumnCount());
+    }
+}

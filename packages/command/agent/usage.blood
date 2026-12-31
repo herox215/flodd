@@ -23,10 +23,10 @@ It prints the screen after the last step. A step is one argument:
     wait 4000           lets time pass, in milliseconds, from when the step before started a timer; timers fire only so
     open notes/5        opens an address in the app
     size 844x390        changes the window
-    system dark de-AT   what the system says: dark or light, still or moves, text 1.3, a language
+    system dark de-AT   what the system says: dark or light, still or moves, contrast or plain, text 1.3, a language
     restart             starts the app again with what it saved
     expect TEXT         fails unless a name or text on the screen contains it; `gone TEXT` is the opposite, for whole words
-    expect NAME is on   or off, focused, 0.50 (a slider), "Milk" (what a field holds)
+    expect NAME is on   or off, focused, open, shut, needed, wrong, 0.50 (a slider), "Milk" (what a field holds)
     expect state.dark is true          what the app knows, see the step `state`; `items.len`, `items[0].name`
     see                 prints the screen here too
     reply GET /items items.json        prepares the answer to a request, see `flodd test -h`; `mock NAME` prepares those of the file mocks/NAME.mock
@@ -146,7 +146,8 @@ Finds what is wrong with an app, and prints a line with the place and a fix for 
 1. compiles, lints and runs the tests
 2. explores: opens the app in a narrow and a wide window, with normal and with large text, and uses every control
    it finds, looking for crashes, content that is larger than its box, controls without a name, keys used twice, and for what looks
-   wrong: cards of unequal height side by side, words that break in two, faint text, controls that are squeezed or too small
+   wrong: cards of unequal height side by side, words that break in two, faint text and signs, controls that are squeezed or too small,
+   pictures without a name
 3. plays the tests of the app, see `flodd test -h`
 4. compares PARTS with what the app shows, and says how large it is
 

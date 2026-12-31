@@ -44,7 +44,7 @@ static struct {
     graphene_rect_t ring;
     const char *address;
     char **words;
-    GSettings *desktop;
+    GSettings *desktop, *eyes; // the look of the desktop, and what helps people to see it
 } win = {.dark = -1};
 
 GtkWidget *window_view(void) { return win.view; }
@@ -197,6 +197,9 @@ static void open_settings(void) {
     GSettingsSchema *known = all ? g_settings_schema_source_lookup(all, "org.gnome.desktop.interface", TRUE) : NULL;
     if (known && g_settings_schema_has_key(known, "color-scheme")) win.desktop = g_settings_new("org.gnome.desktop.interface");
     if (known) g_settings_schema_unref(known);
+    known = all ? g_settings_schema_source_lookup(all, "org.gnome.desktop.a11y.interface", TRUE) : NULL;
+    if (known && g_settings_schema_has_key(known, "high-contrast")) win.eyes = g_settings_new("org.gnome.desktop.a11y.interface");
+    if (known) g_settings_schema_unref(known);
 }
 
 // What the person chose for the desktop. `gtk-application-prefer-dark-theme` is what `frame` made of the app's own look, so it tells nothing.
@@ -210,12 +213,14 @@ static void tell_around(void) {
     float text = dpi > 0 ? (float)dpi / (96 * 1024) : 1;
     const char *language = *pango_language_to_string(pango_language_get_default()) ? pango_language_to_string(pango_language_get_default()) : "";
     if (theme && g_str_has_suffix(theme, "-dark")) dark = TRUE;
+    gboolean sharp = theme && g_str_has_prefix(theme, "HighContrast");
     g_free(theme);
     if (win.desktop) {
         if (g_settings_get_enum(win.desktop, "color-scheme") == 1) dark = TRUE;
         text = (float)g_settings_get_double(win.desktop, "text-scaling-factor");
     }
-    desk_around(-1, FL_MOUSE | (dark ? FL_DARK : 0) | (moves ? 0 : FL_STILL), text, language);
+    if (win.eyes && g_settings_get_boolean(win.eyes, "high-contrast")) sharp = TRUE;
+    desk_around(-1, FL_MOUSE | (dark ? FL_DARK : 0) | (moves ? 0 : FL_STILL) | (sharp ? FL_CONTRAST : 0), text, language);
 }
 
 static void view_size_allocate(GtkWidget *view, int width, int height, int baseline) {
@@ -229,6 +234,7 @@ static void view_size_allocate(GtkWidget *view, int width, int height, int basel
         open_settings();
         tell_around();
         if (win.desktop) g_signal_connect(win.desktop, "changed", G_CALLBACK(tell_around), NULL);
+        if (win.eyes) g_signal_connect(win.eyes, "changed", G_CALLBACK(tell_around), NULL);
         for (const char *const *name = (const char *[]){"notify::gtk-theme-name", "notify::gtk-enable-animations", "notify::gtk-xft-dpi", NULL}; *name; name++)
             g_signal_connect(gtk_settings_get_default(), *name, G_CALLBACK(tell_around), NULL);
     } else desk_resize((float)width, (float)height, (float)scale);

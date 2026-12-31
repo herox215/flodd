@@ -58,6 +58,7 @@ fn fields(f: Fields, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             ui.on_enter(.Fields(.Jump))
             let wrong = if f.tried && !f.mail.contains("@") { "The @ is missing here." } else { "" }
             ui.entry(.Mail)
+            ui.needed()
             ui.checked_field(f.mail, "E-mail", wrong, th) { t => Msg.Fields(.Mail(t.clone())) }
             ui.focus(f.jump)
             ui.row(flodd.Style { w: .Fill, gap: 8.0, cross: .Center }) { mut ui =>

@@ -90,7 +90,7 @@ priv fn mark_badge(mut c: Copy) fails { command.Refused } {
     c.swap(app, "    let work = app.ui.stale ||", "    if app.badge.paints(now) { app.ui.repaint = true }\n    let work = app.ui.stale ||")?
     c.swap(app, "app.paint_overflows() }", "app.paint_overflows(); app.badge.paint(mut app.list, app.ui.window, app.ui.insets.t, now, app.ui.around.still) }\n        if app.badge.next_timer(now, app.ui.around.still) is .Some(o) { app.work.orders.push(o) }")?
     // Not in `App.moves`, so that an agent does not wait for it.
-    c.swap(app, "animating: app.moves(parts)\n", "animating: app.moves(parts) || app.badge.moves(now)\n")?
+    c.swap(app, "animating: app.moves(parts) || ", "animating: app.moves(parts) || app.badge.moves(now) || ")?
     c.swap("packages/flodd/work.blood", "    let .Some(waiting) = app.work.take(id) else { return false }\n", "    if app.badge.rings(id, app.ui.now) { return true }\n    let .Some(waiting) = app.work.take(id) else { return false }\n")?
     c.swap("packages/flodd/drive.blood", "    if ask.len() < 24 { return 0 }\n", "    if ask.len() < 24 { return 0 }\n    host.app.badge.keep_calm(now)\n")?
     c.swap("packages/flodd/snapshot.blood", "    app.work = move work\n", "    app.work = move work\n    app.badge = Badge.reloaded()\n")?

@@ -1,0 +1,50 @@
+/// The look that a person set for the whole system: light or dark, texts as large as they need them, and more contrast for eyes that
+/// tell pale colours apart badly. An app that does not ask for it holds nothing of this.
+namespace flodd
+
+/// The theme for this person: [[Theme.light]] or [[Theme.dark]], [[Ui.fitted]]. `let th = ui.theme()` at the top of `view` is all that
+/// an app needs, and the screen follows when they change it.
+pub fn Ui.theme<Msg>(ui: Ui<Msg>) -> Theme { ui.fitted(if ui.is_dark() { Theme.dark() } else { Theme.light() }) }
+
+/// `th` with as much contrast and with texts as large as the person asked for. For an app in its own colours:
+/// `let th = ui.fitted(flodd.Theme.from(flodd.Color.hex(0x0b6e4f), ui.is_dark()))`.
+pub fn Ui.fitted<Msg>(ui: Ui<Msg>, th: Theme) -> Theme { th.with_contrast(ui.wants_contrast()).with_text(ui.text_scale()) }
+
+/// True while the person asked the system for more contrast, such as with "Increase contrast" on Android and Apple's systems or a contrast
+/// theme of Windows. It changes while the app runs.
+pub fn Ui.wants_contrast<Msg>(ui: Ui<Msg>) -> bool { device_contrast(ui) }
+
+/// Its name tells the build to ask the system.
+@inline(never)
+priv fn device_contrast<Msg>(ui: Ui<Msg>) -> bool { ui.around.contrast }
+
+/// The same theme in black and white, light or dark as it was. Texts and the accent, which stays as near to its colour as it can, reach
+/// the contrast of 7 that WCAG asks for at its highest level, and edges are twice as wide. `false` changes nothing.
+pub fn Theme.with_contrast(th: Theme, on: bool) -> Theme { if on { sharpened(th) } else { th } }
+
+/// The same for a kit: `flodd.Kit.material(ui.is_dark()).with_contrast(ui.wants_contrast())`.
+pub fn Kit.with_contrast(k: Kit, on: bool) -> Kit {
+    if !on { return k }
+    let th = sharpened(k.th)
+    let quiet = th.surface.lerp(th.text, 0.15)
+    Kit {
+        th, filled: th.accent, on_filled: th.on_accent, main: th.accent, on_main: th.on_accent, lit: th.accent
+        tonal: quiet, on_tonal: th.text, grey: quiet, high: th.surface, edge: th.muted, ..k
+    }
+}
+
+@inline(never)
+priv fn sharpened(th: Theme) -> Theme {
+    let dark = th.page.g < 128
+    let ink = Color.hex(if dark { 0xffffff } else { 0x000000 })
+    let paper = Color.hex(if dark { 0x000000 } else { 0xffffff })
+    // Cards still stand out from the page. The one of the two that is nearer to the text decides about the accent.
+    let near = Color.hex(if dark { 0x141414 } else { 0xf4f4f4 })
+    let accent = th.accent.alpha(255)
+    while contrast(accent, near) < 7.0 { accent = accent.lerp(ink, 0.1) }
+    Theme {
+        page: if dark { paper } else { near }, surface: if dark { near } else { paper }, text: ink, muted: ink.lerp(paper, 0.25)
+        // An edge that is seen on a card, and also a button that the text can be read on.
+        line: Color.hex(if dark { 0x626262 } else { 0x959595 }), accent, on_accent: paper, grain: CLEAR, border: std.f32.max(th.border, 2.0), ..th
+    }
+}

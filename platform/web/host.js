@@ -14,7 +14,7 @@ const HELD = 8, HAND = 16, BEAM = 32
 const EDITED = 8, BACKS = 8
 const GLIDE = 45 // ms in which about two thirds of the way are done
 const LINE = 40, NOTCH = 120
-const PAD_HELD = 4, PAD_ROLLS = 8, LULL = 100, MOUSE = 2, DARK = 4, STILL = 8 // see packages/flodd/embed.blood
+const PAD_HELD = 4, PAD_ROLLS = 8, LULL = 100, MOUSE = 2, DARK = 4, STILL = 8, CONTRAST = 16 // see packages/flodd/embed.blood
 
 // A file is given as its bytes or as what `fetch` answers.
 async function bytesOf(file) {
@@ -70,9 +70,10 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
     const known = lend(new TextEncoder().encode(name), (n, nn) => lend(bytes, (b, bn) => e.fl_picture(app, n, nn, b, bn)))
     if (!known) console.warn(`${name} is not a picture`)
   }
+  const loads = {}
   for (const [name, file] of Object.entries(pictures)) {
     if (file instanceof Uint8Array) addPicture(name, file)
-    else bytesOf(file).then(bytes => { addPicture(name, bytes); ask() }, err => console.warn(`${name} is missing:`, err.message))
+    else loads[name] = bytesOf(file).then(bytes => { addPicture(name, bytes); ask() }, err => console.warn(`${name} is missing:`, err.message))
   }
 
   let asked = -1 // not 0, so that a picture which is there early asks for no frame before there is a screen
@@ -113,6 +114,9 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
 
   // What the system is like. Some browsers keep its accent colour to themselves.
   const fine = matchMedia("(hover: hover) and (pointer: fine)"), night = matchMedia("(prefers-color-scheme: dark)")
+//#ifdef CONTRAST
+  const sharp = matchMedia("(prefers-contrast: more), (forced-colors: active)")
+//#endif
   // Two letters as ten bits, see embed.blood.
   const letters = two => /^[a-z]{2}$/i.test(two) ? (two.charCodeAt(0) & 31) << 5 | two.charCodeAt(1) & 31 : 0
   const tellAround = () => {
@@ -121,13 +125,26 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
     ink.fillStyle = "AccentColor"
     const known = /^#(?!000001)(\w{6})$/.exec(ink.fillStyle)
     const is = (fine.matches && MOUSE) | (night.matches && DARK) | (calm.matches && STILL)
+//#ifdef CONTRAST
+      | (sharp.matches && CONTRAST)
+//#endif
     // The size of texts that the person set in the browser, whose usual one is 16.
     const text = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
-    const [language, ...more] = navigator.language.split("-")
+    let tongue = navigator.language
+//#ifdef LANGUAGES
+    // A page of a website with several languages has one of them, and the person only the region.
+    const { language: own } = document.documentElement.dataset
+    if (own) tongue = navigator.languages.find(one => one.startsWith(own)) ?? own
+//#endif
+    const [language, ...more] = tongue.split("-")
     e.fl_event(app, KIND.around, is, known ? parseInt(known[1], 16) : -1, text, letters(language) << 10 | letters(more.at(-1) ?? ""), 0)
   }
   tellAround()
-  for (const wish of [fine, night, calm]) wish.addEventListener("change", () => { tellAround(); ask() })
+  const wishes = [fine, night, calm]
+//#ifdef CONTRAST
+  wishes.push(sharp)
+//#endif
+  for (const wish of wishes) wish.addEventListener("change", () => { tellAround(); ask() })
   addEventListener("languagechange", () => { tellAround(); ask() })
 
   function frame(now) {
@@ -298,6 +315,16 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
   return {
     // `draw` is for hot reload, which gives a running app another state.
     exports: e, app, draw: ask,
+    // Settles once the window shows the pictures `names` in full, and no shader is on its way.
+    async calm(names) {
+      await Promise.all(names.map(name => loads[name]))
+      do {
+        now()
+        await new Promise(done => setTimeout(done, 20))
+      } while (DEVICE.decodes || words.waits || screen.late?.())
+      now()
+      if (names.length) await new Promise(done => setTimeout(done, 220)) // see packages/flodd/arrival.blood
+    },
     // A tap that came before the app was ready, at a place on the page.
     tap(x, y) {
       const r = box()

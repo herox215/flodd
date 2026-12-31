@@ -14,7 +14,7 @@ uint64_t fl_copied(uint64_t app, uint8_t *out, size_t len);
 
 uint64_t flodd_app(jlong host) { return (uint64_t)host; }
 
-JNIEXPORT jlong JNICALL Java_dev_flodd_ReaderTest_open(JNIEnv *env, jclass type, jfloat w, jfloat h, jfloat scale, jbyteArray fonts) {
+JNIEXPORT jlong JNICALL Java_dev_flodd_Reading_open(JNIEnv *env, jclass type, jfloat w, jfloat h, jfloat scale, jbyteArray fonts) {
     (void)type;
     jbyte *bytes = (*env)->GetByteArrayElements(env, fonts, NULL);
     uint64_t app = fl_open(w, h, scale, (uint8_t *)bytes, (size_t)(*env)->GetArrayLength(env, fonts));
@@ -22,12 +22,12 @@ JNIEXPORT jlong JNICALL Java_dev_flodd_ReaderTest_open(JNIEnv *env, jclass type,
     return (jlong)app;
 }
 
-JNIEXPORT jint JNICALL Java_dev_flodd_ReaderTest_draw(JNIEnv *env, jclass type, jlong app, jdouble now) {
+JNIEXPORT jint JNICALL Java_dev_flodd_Reading_draw(JNIEnv *env, jclass type, jlong app, jdouble now) {
     (void)env; (void)type;
     return (jint)fl_frame((uint64_t)app, now, NULL, 0, NULL, 0);
 }
 
-JNIEXPORT void JNICALL Java_dev_flodd_ReaderTest_type(JNIEnv *env, jclass type, jlong app, jbyteArray utf8) {
+JNIEXPORT void JNICALL Java_dev_flodd_Reading_type(JNIEnv *env, jclass type, jlong app, jbyteArray utf8) {
     (void)type;
     jbyte *t = (*env)->GetByteArrayElements(env, utf8, NULL);
     fl_text((uint64_t)app, (uint8_t *)t, (size_t)(*env)->GetArrayLength(env, utf8));
@@ -35,14 +35,14 @@ JNIEXPORT void JNICALL Java_dev_flodd_ReaderTest_type(JNIEnv *env, jclass type, 
 }
 
 // The ends of the selection and the number of the field.
-JNIEXPORT void JNICALL Java_dev_flodd_ReaderTest_field(JNIEnv *env, jclass type, jlong app, jintArray out) {
+JNIEXPORT void JNICALL Java_dev_flodd_Reading_field(JNIEnv *env, jclass type, jlong app, jintArray out) {
     (void)type;
     int32_t at[10] = {0};
     fl_field((uint64_t)app, NULL, 0, at, 10);
     (*env)->SetIntArrayRegion(env, out, 0, 10, at);
 }
 
-JNIEXPORT void JNICALL Java_dev_flodd_ReaderTest_edit(JNIEnv *env, jclass type, jlong app, jbyteArray utf8, jintArray numbers) {
+JNIEXPORT void JNICALL Java_dev_flodd_Reading_edit(JNIEnv *env, jclass type, jlong app, jbyteArray utf8, jintArray numbers) {
     (void)type;
     jint at[7];
     (*env)->GetIntArrayRegion(env, numbers, 0, 7, at);
@@ -52,12 +52,12 @@ JNIEXPORT void JNICALL Java_dev_flodd_ReaderTest_edit(JNIEnv *env, jclass type, 
 }
 
 // The event KEY.
-JNIEXPORT jint JNICALL Java_dev_flodd_ReaderTest_key(JNIEnv *env, jclass type, jlong app, jint key) {
+JNIEXPORT jint JNICALL Java_dev_flodd_Reading_key(JNIEnv *env, jclass type, jlong app, jint key) {
     (void)env; (void)type;
     return (jint)fl_event((uint64_t)app, 6, 0, (float)key, 0, 0, 0);
 }
 
-JNIEXPORT jstring JNICALL Java_dev_flodd_ReaderTest_copied(JNIEnv *env, jclass type, jlong app) {
+JNIEXPORT jstring JNICALL Java_dev_flodd_Reading_copied(JNIEnv *env, jclass type, jlong app) {
     (void)type;
     char text[256] = {0};
     fl_copied((uint64_t)app, (uint8_t *)text, sizeof text - 1);

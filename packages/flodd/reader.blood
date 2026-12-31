@@ -23,6 +23,15 @@ pub const HOLDS: u32 = 32
 pub const NAMED: u32 = 64
 /// Laid out from right to left, so the left arrow key raises a slider.
 pub const BACK: u32 = 128
+/// It opens and closes something, which is shut or open now.
+pub const IS_SHUT: u32 = 256
+pub const IS_OPEN: u32 = 512
+/// What it holds is wrong. The status right after it says why.
+pub const WRONG: u32 = 1024
+/// It must be filled in.
+pub const NEEDED: u32 = 2048
+/// An action of the last entry before it that is none, for a reader that has a list of actions.
+pub const ASIDE: u32 = 4096
 
 /// Requests for [[Host.act]]. `value` is a slider's new value or the offset to scroll to.
 pub const TAP: u32 = 1
@@ -45,7 +54,8 @@ priv fn role_number(r: flodd.Role) -> u32 {
     match r {
         .Auto => 0, .Hidden => 1, .Text => 2, .Heading => 3, .Status => 4, .Button => 5, .Checkbox => 6, .Switch => 7
         .Choice => 8, .Slider => 9, .Progress => 10, .Field => 11, .Image => 12, .Group => 13, .Scroll => 14, .List => 15
-        .Row => 16, .Dialog => 17, .Link => 18
+        .Row => 16, .Dialog => 17, .Link => 18, .Tabs => 19, .Menu => 20, .Choices => 21, .Table => 22, .Cell => 23, .Head => 24
+        .Navigation => 25, .Main => 26, .Alert => 27, .Actions => 28
     }
 }
 
@@ -75,7 +85,7 @@ pub fn Host.semantics<S, Msg>(mut host: Host<S, Msg>, mut words: [u32], mut text
 }
 
 priv fn push(mut out: Vec<u32>, s: flodd.Sense) {
-    let flags: u32 = 0
+    let flags = s.notes.to_u32() << 8
     if s.on { flags |= ON }
     if s.taps { flags |= TAPS }
     if s.focused { flags |= FOCUSED }
@@ -84,6 +94,7 @@ priv fn push(mut out: Vec<u32>, s: flodd.Sense) {
     if s.holds { flags |= HOLDS }
     if s.named { flags |= NAMED }
     if s.back { flags |= BACK }
+    if s.aside { flags |= ASIDE }
     out.push(s.id.to_u32())
     out.push((s.id >> 32).to_u32())
     out.push(role_number(s.role))

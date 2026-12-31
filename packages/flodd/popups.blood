@@ -12,6 +12,7 @@ pub fn Ui.menu<Msg: std.Clone>(mut ui: Ui<Msg>, shown: bool, th: Theme, move shu
         let at = ui.menu_at
         if ui.turned { at.x = ui.window.w - at.x - at.w }
         if ui.next_label.is_empty() { ui.label(if old == NIL { ui.name_at(ui.tapped) } else { ui.tree.nodes[old.to_u64()].label.clone() }) }
+        ui.meaning(Meaning { role: .Menu })
         let look = menu_place(at, ui.window, ui.insets)
         let cover = open(mut ui, .Layer, look)
         let t = cover_with(mut ui, cover.node, old == NIL, move shut)
@@ -70,9 +71,12 @@ priv fn menu_place(at: Rect, window: Size, safe: Insets) -> Style {
 /// A short message at the bottom while `shown` is true. It covers nothing else and takes no Back
 /// press. Call it on every build after the screen, in a `ui.stack` that fills the window, and end
 /// it with `w.after(4000.0, ..)`. `lift` keeps it above a bar, such as [[NAV_BAR]], and `body` can
-/// add a [[Ui.snackbar_action]].
+/// add a [[Ui.snackbar_action]]. A screen reader says it when it has finished its sentence, or at once after
+/// `ui.meaning(flodd.Meaning { role: .Alert })`, which is for what cannot wait.
 @inline
 pub fn Ui.snackbar<Msg>(mut ui: Ui<Msg>, shown: bool, text: str, lift: f32, th: Theme, body: (mut Ui<Msg>) -> ()) {
+    // What was said before is meant for the text.
+    let said = ui.hold_said()
     let safe = ui.insets
     let place = Style { w: .Fill, h: .Fill, main: .Center, cross: .End, pad: Insets { l: safe.l + 12.0, r: safe.r + 12.0, b: safe.b + 12.0 + lift } }
     ui.stack(place) { mut ui =>
@@ -81,7 +85,8 @@ pub fn Ui.snackbar<Msg>(mut ui: Ui<Msg>, shown: bool, text: str, lift: f32, th: 
             let layer = open(mut ui, .Layer, Style { w: .Fill, radius: th.panel_radius * 0.8 })
             let t = travel(mut ui, layer.node, if fresh { 0.0 } else { 1.0 }, 1.0, DIALOG_MS)
             let row = open(mut ui, .Row, Style { w: .Fill, pad: Insets { l: 18.0, t: 4.0, r: 8.0, b: 4.0 }, gap: 8.0, cross: .Center, radius: th.panel_radius * 0.8, bg: th.text })
-            ui.meaning(Meaning { role: .Status })
+            ui.say_held(move said)
+            if ui.next_meaning.role is .Auto { ui.meaning(Meaning { role: .Status }) }
             ui.text_box(text, TextStyle { size: th.text_size * 0.9375, color: th.page }, Style { grow: 1.0, pad: Insets.xy(0.0, 12.0) })
             body(mut ui)
             close(mut ui, row)

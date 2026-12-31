@@ -49,7 +49,7 @@
         <executions>
           <execution>
             <id>default-test</id>
-            <configuration><excludes><exclude>WindowTest</exclude></excludes></configuration>
+            <configuration><excludes><exclude>WindowTest</exclude><exclude>RolesTest</exclude></excludes></configuration>
           </execution>
           <execution>
             <!-- On its own, because the other tests run without the core that it loads. -->
@@ -58,6 +58,14 @@
             <configuration>
               <includes><include>WindowTest</include></includes>
               <argLine>-Djava.library.path=${out}/window -Dfonts=${fonts}</argLine>
+            </configuration>
+          </execution>
+          <execution>
+            <!-- On its own, because its library holds another app. -->
+            <id>roles</id>
+            <goals><goal>test</goal></goals>
+            <configuration>
+              <includes><include>RolesTest</include></includes>
             </configuration>
           </execution>
         </executions>

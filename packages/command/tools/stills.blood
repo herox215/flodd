@@ -1,0 +1,35 @@
+/// What the ready-made first picture shows of photos and shaders, see platform/first/still.mjs.
+namespace command.tools
+
+/// A name as platform/first writes it into HTML.
+priv fn in_html(name: str) -> str { name.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;") }
+
+/// The addresses of the files in place of the names that the app has for its pictures. `shown` has both.
+fn with_files(html: str, shown: Vec<(str, str)>) -> str {
+    let out = html.clone()
+    for (name, file) in shown { out = out.replace("src=\"picture:${in_html(name)}\"", "src=\"$file\"") }
+    out
+}
+
+/// Pictures in place of the numbers of stills: `still:8x5:` and four digits of base 16 for each pixel, red, green, blue and alpha.
+fn with_stills(html: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    while find(html, "url(still:", from) is .Some(at) {
+        let start = at + 10
+        let end = find(html, ")", start) ?? html.len()
+        out.push(html[from..at])
+        out.push("url(data:image/webp;base64,${b64(command.webp.encode(still_of(html[start..end])))})")
+        from = end + 1
+    }
+    out.push(html[from..])
+    out
+}
+
+fn still_of(text: str) -> image.Image {
+    let parts = text.split(":")
+    let sides = parts[0].split("x").map { n => (n.parse_u64() ?? 1).to_u32() }
+    let pixels: Vec<u8> = []
+    for b in std.bytes.of_str(parts[1]) { pixels.push((if b >= 'a' { b - 'a' + 10 } else { b - '0' }) * 17) }
+    image.Image { w: sides[0], h: sides[1], pixels }
+}

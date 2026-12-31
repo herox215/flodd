@@ -46,7 +46,7 @@ priv fn measure(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints)
         .List => list(mut t, fonts, parts, n, inner)
         .Text | .Field | .Area => paragraph(mut t, fonts, parts, n, inner)
         .Icon => Size { w: t.nodes[i].font.size, h: t.nodes[i].font.size }
-        .Image => image_size(t.sizes.get(t.nodes[i].media.key) ?? Size { }, inner)
+        .Image => image_size((t.known.get(t.nodes[i].media.key) ?? Known { }).size, inner)
     }
     let size = own.clamp(Size { w: content.w + px, h: content.h + py })
     t.nodes[i].size = size

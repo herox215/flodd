@@ -110,8 +110,9 @@ test "each system gets the command of its own installer" {
     }
 }
 
-test "a release says how the app starts faster, and a debug build keeps it to its log" {
-    let line = "Shaders: the app compiles them when it first starts."
-    assert for_person(line, true) && !for_person(line, false)
+test "a release says how the app starts faster and why it is larger, and a debug build keeps it to its log" {
+    for line in ["Shaders: the app compiles them when it first starts.", "platform/small: the app is larger than it could be, because llvm-as failed."] {
+        assert for_person(line, true) && !for_person(line, false)
+    }
     assert for_person("${command.tools.PICTURE}drop.png", false) && !for_person("ok: built tasks", true)
 }

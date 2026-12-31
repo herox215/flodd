@@ -15,9 +15,10 @@ pub fn Ui.holdable<Msg>(mut ui: Ui<Msg>, style: Style, move tap: Msg, move hold:
 }
 
 /// A row that a finger moves towards its start to uncover what `actions` builds behind its end.
-/// Tab and screen readers reach the actions as well.
+/// Tab and screen readers reach the actions as well; those of phones offer them in their list of actions for what `body` builds.
 @inline
 pub fn Ui.swipe_row<Msg>(mut ui: Ui<Msg>, body: (mut Ui<Msg>) -> (), actions: (mut Ui<Msg>) -> ()) {
+    ui.meaning(Meaning { role: .Actions })
     let place = open(mut ui, .Side, Style { w: .Fill, gap: 8.0, cross: .Center })
     let open_now = ui.tree.nodes[place.node.to_u64()].arg
     if ui.nudged(place.node) is .Some(n) {

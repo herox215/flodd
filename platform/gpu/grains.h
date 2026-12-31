@@ -7,7 +7,7 @@
 #include <android/log.h>
 #endif
 
-enum { GRAIN_LIST = 3, GRAIN_WORDS = 29, GRAIN_HEAD = 8, GRAIN_BLOCK = 256, GRAIN_GROUP = 64 };
+enum { GRAIN_LIST = 3, GRAIN_WORDS = 29, GRAIN_HEAD = 8, GRAIN_BLOCK = 512, GRAIN_GROUP = 64 };
 enum { GRAIN_CLEAR, GRAIN_MEET, GRAIN_COME, GRAIN_SUM, GRAIN_SUMS, GRAIN_PLACE, GRAIN_SORT, GRAIN_PASSES };
 // The grains take a step this many times a second. One picture has the first half of it and the next one the rest, so that all pictures take equally long at 120 Hz.
 #define GRAIN_BEAT 60
@@ -98,7 +98,8 @@ static FloddGrains *open_grains(const char *text) {
     return g;
 }
 
-static uint32_t cell_count(const FloddCells *c) { return (uint32_t)c->side * (uint32_t)c->side + 1; } // one more, which stays empty, tells where the last one ends
+// One more cell, which stays empty, tells where the last one ends.
+static uint32_t block_count(const FloddCells *c) { return ((uint32_t)c->side * (uint32_t)c->side + GRAIN_BLOCK) / GRAIN_BLOCK; }
 
 static FloddCells cells_for(const FloddGrains *g, float radius) {
     const float widest = 4 * radius * g->kind[2] * 1.001f;
@@ -125,7 +126,7 @@ static void run_grains(FloddGrains *g, int pass, uint32_t count, uint32_t each, 
     glUniform1fv(at[0], 16, g->in);
     glUniform4f(at[1], g->now.radius, g->kind[1], g->kind[2], g->kind[3]);
     glUniform4f(at[2], g->now.side, g->now.each, 1.0f / GRAIN_BEAT, 0);
-    glUniform4ui(at[3], pass == GRAIN_SORT ? g->coming : g->count, fresh, pass == GRAIN_CLEAR ? g->cells : cell_count(&g->now), g->dice);
+    glUniform4ui(at[3], pass == GRAIN_SORT ? g->coming : g->count, fresh, block_count(&g->now) * GRAIN_BLOCK, g->dice);
     glUniform1ui(at[4], g->room);
     glUniform4f(at[5], g->was.radius, g->kind[1], g->kind[2], g->kind[3]);
     glUniform2f(at[6], g->was.side, g->was.each);
@@ -153,7 +154,7 @@ static void grains_meet(FloddGrains *g, uint32_t count) {
         wider_grains(&g->loose, (size_t)room * 16, 0, 0, 0, 0);
         g->room = room;
     }
-    const uint32_t cells = cell_count(&g->now), blocks = (cells + GRAIN_BLOCK - 1) / GRAIN_BLOCK, words = GRAIN_HEAD + cells + blocks + (blocks + GRAIN_GROUP - 1) / GRAIN_GROUP;
+    const uint32_t blocks = block_count(&g->now), sums = GRAIN_HEAD + blocks + (blocks + GRAIN_GROUP - 1) / GRAIN_GROUP, words = (blocks + (sums + GRAIN_BLOCK - 1) / GRAIN_BLOCK) * GRAIN_BLOCK;
     if (words > g->cells) {
         const uint32_t wide = words + words / 2;
         wider_grains(&g->first, (size_t)wide * 4, 1, (size_t)g->cells * 4, 0, 0);
@@ -162,7 +163,7 @@ static void grains_meet(FloddGrains *g, uint32_t count) {
     }
     g->dice++;
     bind_grains(g);
-    run_grains(g, GRAIN_CLEAR, g->cells, 64 * GRAIN_BLOCK, 0);
+    run_grains(g, GRAIN_CLEAR, words, GRAIN_BLOCK, 0);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
     if (g->count) run_grains(g, GRAIN_MEET, g->count, 128, 0);
     if (fresh) run_grains(g, GRAIN_COME, fresh, 64, fresh);
@@ -173,13 +174,13 @@ static void grains_meet(FloddGrains *g, uint32_t count) {
 
 // The second half: all of them are put in order again.
 static void grains_sort(FloddGrains *g) {
-    const uint32_t cells = cell_count(&g->now), blocks = (cells + GRAIN_BLOCK - 1) / GRAIN_BLOCK;
+    const uint32_t blocks = block_count(&g->now);
     bind_grains(g);
-    run_grains(g, GRAIN_SUM, blocks, 64, 0);
+    run_grains(g, GRAIN_SUM, blocks, 1, 0);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
     run_grains(g, GRAIN_SUMS, (blocks + GRAIN_GROUP - 1) / GRAIN_GROUP, 64, 0);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
-    run_grains(g, GRAIN_PLACE, blocks, 64, 0);
+    run_grains(g, GRAIN_PLACE, blocks, 1, 0);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
     run_grains(g, GRAIN_SORT, g->coming, 128, 0);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
@@ -236,6 +237,7 @@ static bool draw_grains(struct FloddSpaces *s, FloddGrains *g, const FloddSolid 
     glUniform4f(at[2], g->now.side, g->now.each, 1.0f / GRAIN_BEAT, g->beyond);
     glUniformMatrix4x3fv(points ? at[3] : ball->frame, 1, GL_FALSE, frame);
     if (!points) {
+        glUniform4f(ball->cover, 1, 1, 1, 0); // no picture lies on them, see space.frag
         glBindVertexArray(mesh->layout);
         glBindBuffer(GL_ARRAY_BUFFER, g->sorted);
         solid_words(3, 2, 8, 0);

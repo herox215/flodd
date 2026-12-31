@@ -41,7 +41,7 @@ priv fn told(why: flodd.Trouble) -> str {
 }
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
-    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    let th = ui.theme()
     ui.page("Nearby", .None, th) { mut ui =>
         ui.meaning(flodd.Meaning { role: .Status })
         ui.text(s.said, th.heading())

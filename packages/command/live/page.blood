@@ -10,12 +10,17 @@ priv const HEAD: str = r#"<head>
 /// So many pages hear of changes. Each keeps a connection, and a browser has six for all its tabs, which the app needs too.
 priv const PAGES: u64 = 3
 
+/// The next version is being built.
+priv const BUILDS: str = "{\"version\": 0}"
+
 pub struct Page {
     http: Http
     folder: str
     version: u64 = 0
     /// What a page hears when it opens.
-    news: str = "{\"version\": 0}"
+    news: str = BUILDS
+    /// The newest code does not run, so a page that opens now has nothing to show.
+    priv broken: bool = true
     /// The page that was opened last is at the end, and those that nobody saw when they asked are at the start.
     priv listeners: Vec<u64> = []
     /// What an answer has to know, so that no other page can give one.
@@ -64,10 +69,17 @@ fn Page.turn(mut p: Page, ms: u64) needs { command.tools.System, std.sys.Net, st
 
 fn Page.tell(mut p: Page, news: str) needs { std.sys.Net } { for id in p.listeners.clone() { p.http.say(id, "data: $news\n\n") } }
 
+/// A build begins. Pages that show no version yet say so, the others go on with theirs.
+fn Page.builds(mut p: Page) needs { std.sys.Net } {
+    if p.broken { p.news = BUILDS }
+    p.tell(BUILDS)
+}
+
 /// There is a new version, or `trouble` says why not.
 fn Page.shows(mut p: Page, took: u64, trouble: str) needs { std.sys.Net } {
-    if trouble.is_empty() { p.version += 1 }
-    p.news = if trouble.is_empty() { "{\"version\": ${p.version}, \"took\": $took}" } else { "{\"version\": ${p.version}, \"error\": ${command.tools.quoted(trouble)}}" }
+    p.broken = !trouble.is_empty()
+    if !p.broken { p.version += 1 }
+    p.news = if !p.broken { "{\"version\": ${p.version}, \"took\": $took}" } else { "{\"version\": ${p.version}, \"error\": ${command.tools.quoted(trouble)}}" }
     p.tell(p.news.clone())
 }
 
@@ -81,6 +93,8 @@ priv fn Page.answer(mut p: Page, r: Request) needs { std.sys.Fs, std.sys.Net } f
         p.http.answer(r.from, "200 OK", "text/plain", b"")
     } else if r.method != "GET" { p.http.missing(r.from) } else if path == "/" {
         p.http.answer(r.from, "200 OK", "text/html; charset=utf-8", std.sys.Fs.read("platform/dev/dev.html")?)
+    } else if path == "/blood.js" {
+        p.http.answer(r.from, "200 OK", type_of(path), std.sys.Fs.read("platform/dev/blood.js")?)
     } else if path == "/changes" {
         p.http.stream(r.from)
         p.http.say(r.from, "data: ${p.news}\n\n")

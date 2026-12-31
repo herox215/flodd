@@ -10,6 +10,7 @@ enum { PAUSE = 100 };
 typedef struct {
     GtkWidget parent;
     Sense sense;
+    GtkAccessibleRole as;
     bool kept; // the newest list has it
     char *content; // of a field
 } Part;
@@ -20,6 +21,7 @@ typedef struct { GtkWidgetClass parent; } PartClass;
 #pragma weak gtk_accessible_text_update_caret_position
 #pragma weak gtk_accessible_text_update_selection_bound
 #pragma weak gtk_accessible_text_update_contents
+#pragma weak gtk_accessible_announce
 G_GNUC_BEGIN_IGNORE_DEPRECATIONS // they are newer than what the build allows
 static bool has_text(void) { return gtk_accessible_text_get_type != NULL; }
 static void text_init(GtkAccessibleTextInterface *type);
@@ -38,12 +40,19 @@ static void act(GtkWidget *widget, const char *name, GVariant *none) {
     else desk_act(&s, ACT_SET, s.value + (!strcmp(name, "part.more") ? 0.05f : -0.05f));
 }
 
+// Whoever still has a place in the newest list lies elsewhere by now.
+static void part_dispose(GObject *p) {
+    for (GtkWidget *child; (child = gtk_widget_get_first_child(GTK_WIDGET(p))); ) gtk_widget_unparent(child);
+    G_OBJECT_CLASS(part_parent_class)->dispose(p);
+}
+
 static void part_finalize(GObject *p) {
     g_free(((Part *)p)->content);
     G_OBJECT_CLASS(part_parent_class)->finalize(p);
 }
 
 static void part_class_init(PartClass *type) {
+    G_OBJECT_CLASS(type)->dispose = part_dispose;
     G_OBJECT_CLASS(type)->finalize = part_finalize;
     static const char *const actions[] = {"part.press", "part.more", "part.less"};
     for (size_t i = 0; i < G_N_ELEMENTS(actions); i++) gtk_widget_class_install_action(GTK_WIDGET_CLASS(type), actions[i], NULL, act);
@@ -187,8 +196,18 @@ G_GNUC_END_IGNORE_DEPRECATIONS
 static void tell_caret(void) { }
 #endif
 
-static GtkAccessibleRole role_of(uint32_t role) {
-    switch (role) {
+// What a control is called depends on the box that it lies in.
+static GtkAccessibleRole role_of(const Sense *list, const Sense *s) {
+    const uint32_t box = desk_box(list, s);
+    if (box == ROLE_TABS && s->role == ROLE_CHOICE) return GTK_ACCESSIBLE_ROLE_TAB;
+    if (box == ROLE_TABLE && s->role == ROLE_ROW) return GTK_ACCESSIBLE_ROLE_ROW;
+    if (box == ROLE_MENU) switch (s->role) {
+    case ROLE_BUTTON: return GTK_ACCESSIBLE_ROLE_MENU_ITEM;
+    case ROLE_CHOICE: return GTK_ACCESSIBLE_ROLE_MENU_ITEM_RADIO;
+    case ROLE_CHECKBOX: case ROLE_SWITCH: return GTK_ACCESSIBLE_ROLE_MENU_ITEM_CHECKBOX;
+    default: break;
+    }
+    switch (s->role) {
     case ROLE_HEADING: return GTK_ACCESSIBLE_ROLE_HEADING;
     case ROLE_BUTTON: return GTK_ACCESSIBLE_ROLE_BUTTON;
     case ROLE_CHECKBOX: return GTK_ACCESSIBLE_ROLE_CHECKBOX;
@@ -203,15 +222,28 @@ static GtkAccessibleRole role_of(uint32_t role) {
     case ROLE_DIALOG: return GTK_ACCESSIBLE_ROLE_DIALOG;
     case ROLE_LINK: return GTK_ACCESSIBLE_ROLE_LINK;
     case ROLE_TEXT: case ROLE_STATUS: return GTK_ACCESSIBLE_ROLE_LABEL;
+    case ROLE_TABS: return GTK_ACCESSIBLE_ROLE_TAB_LIST;
+    case ROLE_MENU: return GTK_ACCESSIBLE_ROLE_MENU;
+    case ROLE_CHOICES: return GTK_ACCESSIBLE_ROLE_GROUP; // Orca does not say the name of a radio group
+    case ROLE_TABLE: return GTK_ACCESSIBLE_ROLE_TABLE;
+    case ROLE_CELL: return GTK_ACCESSIBLE_ROLE_CELL;
+    case ROLE_HEAD: return GTK_ACCESSIBLE_ROLE_COLUMN_HEADER;
+    case ROLE_NAVIGATION: return GTK_ACCESSIBLE_ROLE_NAVIGATION;
+    case ROLE_MAIN: return GTK_ACCESSIBLE_ROLE_MAIN;
+    case ROLE_ALERT: return GTK_ACCESSIBLE_ROLE_ALERT;
     default: return GTK_ACCESSIBLE_ROLE_GROUP;
     }
 }
 
-static void tell(Part *p, const Sense *s, const char *text) {
+// `next` is the entry after it, or NULL.
+static void tell(Part *p, const Sense *s, const Sense *next, const char *text) {
     GtkAccessible *a = GTK_ACCESSIBLE(p);
     p->sense = *s;
     char *label = g_strndup(text + s->label, s->label_len), *content = g_strndup(text + s->text, s->text_len);
-    gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_LABEL, label, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, content, -1);
+    // The text right after a wrong field says why.
+    char *why = s->flags & IS_WRONG && next && next->role == ROLE_STATUS ? g_strndup(text + next->label, next->label_len) : NULL;
+    gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_LABEL, label, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, why ? why : content, -1);
+    g_free(why);
     g_free(label);
 #if GTK_CHECK_VERSION(4, 14, 0)
     if (s->role == ROLE_FIELD && !p->content) p->content = content;
@@ -222,10 +254,15 @@ static void tell(Part *p, const Sense *s, const char *text) {
 #endif
     bool on = s->flags & IS_ON;
     if (s->role == ROLE_CHECKBOX || s->role == ROLE_SWITCH || s->role == ROLE_CHOICE)
-        gtk_accessible_update_state(a, GTK_ACCESSIBLE_STATE_CHECKED, on ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
+        gtk_accessible_update_state(a, p->as == GTK_ACCESSIBLE_ROLE_TAB ? GTK_ACCESSIBLE_STATE_SELECTED : GTK_ACCESSIBLE_STATE_CHECKED, on ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
+    if (s->flags & (IS_SHUT | IS_OPEN)) gtk_accessible_update_state(a, GTK_ACCESSIBLE_STATE_EXPANDED, (s->flags & IS_OPEN) != 0, -1);
+    else gtk_accessible_reset_state(a, GTK_ACCESSIBLE_STATE_EXPANDED);
     if (s->role == ROLE_SLIDER || s->role == ROLE_PROGRESS)
         gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_VALUE_MIN, 0.0, GTK_ACCESSIBLE_PROPERTY_VALUE_MAX, 1.0, GTK_ACCESSIBLE_PROPERTY_VALUE_NOW, (double)s->value, -1);
-    if (s->role == ROLE_FIELD) gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_MULTI_LINE, (s->flags & HAS_LINES) != 0, -1);
+    if (s->role == ROLE_FIELD) {
+        gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_MULTI_LINE, (s->flags & HAS_LINES) != 0, GTK_ACCESSIBLE_PROPERTY_REQUIRED, (s->flags & IS_NEEDED) != 0, -1);
+        gtk_accessible_update_state(a, GTK_ACCESSIBLE_STATE_INVALID, s->flags & IS_WRONG ? GTK_ACCESSIBLE_INVALID_TRUE : GTK_ACCESSIBLE_INVALID_FALSE, -1);
+    }
     GtkWidget *w = GTK_WIDGET(p);
     gtk_widget_action_set_enabled(w, "part.press", s->flags & TAPS || s->role == ROLE_FIELD);
     gtk_widget_action_set_enabled(w, "part.more", s->role == ROLE_SLIDER);
@@ -239,8 +276,11 @@ void reader_place(void) {
     gpointer raw;
     for (g_hash_table_iter_init(&all, parts); g_hash_table_iter_next(&all, NULL, &raw); ) {
         const Sense *s = &((Part *)raw)->sense;
+        GtkWidget *up = gtk_widget_get_parent(raw);
+        const bool top = up == window_view();
         gtk_widget_measure(raw, GTK_ORIENTATION_HORIZONTAL, -1, NULL, NULL, NULL, NULL);
-        gtk_widget_size_allocate(raw, &(GtkAllocation){(int)s->x, (int)s->y, MAX(1, (int)s->w), MAX(1, (int)s->h)}, -1);
+        gtk_widget_size_allocate(raw, &(GtkAllocation){(int)s->x - (top ? 0 : (int)((Part *)up)->sense.x), (int)s->y - (top ? 0 : (int)((Part *)up)->sense.y),
+                                                       MAX(1, (int)s->w), MAX(1, (int)s->h)}, -1);
     }
 }
 
@@ -248,14 +288,13 @@ static gboolean drop(gpointer id, gpointer raw, gpointer none) {
     (void)id; (void)none;
     Part *p = raw;
     if (p->kept) { p->kept = false; return FALSE; }
-    gtk_widget_unparent(raw);
+    if (gtk_widget_get_parent(raw)) gtk_widget_unparent(raw);
     return TRUE;
 }
 
 // GTK's own focus follows that of the app, so that a screen reader does too. The window hears all keys first.
-void reader_focus(void) {
-    if (!parts) return;
-    uint64_t on = desk_ring();
+static void focus(void) {
+    const uint64_t on = desk_ring();
     GHashTableIter all;
     gpointer raw;
     for (g_hash_table_iter_init(&all, parts); g_hash_table_iter_next(&all, NULL, &raw); ) {
@@ -268,37 +307,76 @@ void reader_focus(void) {
     gtk_window_set_focus(GTK_WINDOW(gtk_widget_get_root(window_view())), NULL);
 }
 
-static gboolean refresh(gpointer none) {
-    (void)none;
-    later = 0;
+static void say(const char *text, size_t len, bool urgent) {
+#if GTK_CHECK_VERSION(4, 14, 0)
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    if (!gtk_accessible_announce) return;
+    char *s = g_strndup(text, len);
+    gtk_accessible_announce(GTK_ACCESSIBLE(gtk_widget_get_root(window_view())), s, urgent ? GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH : GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+    g_free(s);
+    G_GNUC_END_IGNORE_DEPRECATIONS
+#else
+    (void)text; (void)len; (void)urgent;
+#endif
+}
+
+// Answers whether something changed.
+static bool update(void) {
     const Sense *list;
     const char *text;
     uint32_t count;
     if (!desk_senses(&list, &count, &text)) {
         if (parts) tell_caret();
-        return G_SOURCE_REMOVE;
+        return false;
     }
-    if (!parts) parts = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
-    GtkWidget *before = NULL;
+    if (!parts) parts = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, g_object_unref);
+    // Of each entry its widget and the last one that lies in it.
+    GtkWidget **made = g_new0(GtkWidget *, (count + 1) * 2), **last = made + count;
     for (uint32_t i = 0; i < count; i++) {
         const Sense *s = &list[i];
         gint64 id = (gint64)((uint64_t)s->id[1] << 32 | s->id[0]);
         Part *p = g_hash_table_lookup(parts, &id);
-        // GTK cannot change a role.
-        if (p && p->sense.role != s->role) { gtk_widget_unparent(GTK_WIDGET(p)); g_hash_table_remove(parts, &id); p = NULL; }
+        const GtkAccessibleRole as = role_of(list, s);
+        const bool top = s->parent == UINT32_MAX;
+        GtkWidget *up = top ? window_view() : made[s->parent], **before = top ? &last[count] : &last[s->parent];
+        // GTK cannot change a role, and it does not tell when something lies in another box.
+        if (p && (p->as != as || gtk_widget_get_parent(GTK_WIDGET(p)) != up)) {
+            if (gtk_widget_get_parent(GTK_WIDGET(p))) gtk_widget_unparent(GTK_WIDGET(p));
+            g_hash_table_remove(parts, &id);
+            p = NULL;
+        }
         if (!p) {
-            p = g_object_new(part_get_type(), "accessible-role", role_of(s->role), NULL);
-            gtk_widget_insert_after(GTK_WIDGET(p), window_view(), before);
+            p = g_object_ref_sink(g_object_new(part_get_type(), "accessible-role", as, NULL));
+            p->as = as;
+            gtk_widget_insert_after(GTK_WIDGET(p), up, *before);
             g_hash_table_insert(parts, g_memdup2(&id, sizeof id), p);
-        } else if (gtk_widget_get_prev_sibling(GTK_WIDGET(p)) != before && before) gtk_widget_insert_after(GTK_WIDGET(p), window_view(), before);
-        tell(p, s, text);
+        } else if (gtk_widget_get_prev_sibling(GTK_WIDGET(p)) != *before && *before) gtk_widget_insert_after(GTK_WIDGET(p), up, *before);
+        tell(p, s, i + 1 < count ? s + 1 : NULL, text);
         p->kept = true;
-        before = GTK_WIDGET(p);
+        made[i] = *before = GTK_WIDGET(p);
     }
+    g_free(made);
     g_hash_table_foreach_remove(parts, drop, NULL);
     reader_place();
-    reader_focus();
+    focus();
     tell_caret();
+    desk_heard(say);
+    return true;
+}
+
+void reader_focus(void) {
+    static uint64_t last;
+    if (!parts) return;
+    const bool other = desk_ring() != last;
+    last = desk_ring();
+    // A reader says what it comes to, so that must be up to date. A ring that only moves needs no more than its place.
+    if (!other || !update()) focus();
+}
+
+static gboolean refresh(gpointer none) {
+    (void)none;
+    later = 0;
+    update();
     return G_SOURCE_REMOVE;
 }
 

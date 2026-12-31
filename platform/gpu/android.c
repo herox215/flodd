@@ -5,9 +5,26 @@
 #define EGL_EGLEXT_PROTOTYPES
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#ifdef CALL
+#include <GLES3/gl3.h>
+#include <GLES2/gl2ext.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#ifdef CALL
+// When the chip begins a picture and when it is done with it, for the last few pictures. The first ask for it opens this.
+enum { WATCHED = 4 };
+typedef struct {
+    bool open;
+    PFNGLQUERYCOUNTEREXTPROC mark; // NULL where the driver does not tell
+    PFNGLGETQUERYOBJECTUI64VEXTPROC read;
+    GLuint moments[2 * WATCHED];
+    uint32_t turn; // how many pictures there were
+    int64_t took;
+} FloddWatch;
+#endif
 
 struct FloddGpu {
     EGLDisplay display;
@@ -23,6 +40,9 @@ struct FloddGpu {
     PFNEGLGETFRAMETIMESTAMPSANDROIDPROC times;
     struct { EGLuint64KHR id; int64_t sent; } sent[4]; // the latest first
     int64_t busy;
+#ifdef CALL
+    FloddWatch watch;
+#endif
     FloddShare share;
     bool coarse; // the last picture has a space that is not in full
     int32_t past[3][4]; // what the last frames changed, the latest first: the buffer to draw into misses some of it
@@ -124,6 +144,41 @@ void flodd_gpu_ring(FloddGpu *g, const int32_t box[4], int32_t width) {
     g->ring_width = width;
 }
 
+#ifdef CALL
+int64_t flodd_gpu_work(FloddGpu *g) {
+    FloddWatch *w = &g->watch;
+    if (!w->open && g->gl && use(g)) {
+        w->open = true;
+        const char *can = (const char *)glGetString(GL_EXTENSIONS);
+        if (can && strstr(can, "GL_EXT_disjoint_timer_query")) {
+            w->read = (PFNGLGETQUERYOBJECTUI64VEXTPROC)eglGetProcAddress("glGetQueryObjectui64vEXT");
+            w->mark = w->read ? (PFNGLQUERYCOUNTEREXTPROC)eglGetProcAddress("glQueryCounterEXT") : NULL;
+            glGenQueries(2 * WATCHED, w->moments);
+        }
+    }
+    return w->took;
+}
+
+// Reads the oldest picture and gives its place to the one that begins.
+static void watch_begin(FloddWatch *w) {
+    if (!w->mark) return;
+    const GLuint *at = w->moments + w->turn % WATCHED * 2;
+    GLuint done = 0;
+    GLint torn = 0; // the clock of the chip jumped
+    if (w->turn >= WATCHED) glGetQueryObjectuiv(at[1], GL_QUERY_RESULT_AVAILABLE, &done);
+    glGetIntegerv(GL_GPU_DISJOINT_EXT, &torn);
+    if (done && !torn) {
+        GLuint64 from = 0, to = 0;
+        w->read(at[0], GL_QUERY_RESULT, &from);
+        w->read(at[1], GL_QUERY_RESULT, &to);
+        if (to > from) w->took = (int64_t)(to - from);
+    }
+    w->mark(at[0], GL_TIMESTAMP_EXT);
+}
+
+static void watch_end(FloddWatch *w) { if (w->mark) w->mark(w->moments[w->turn++ % WATCHED * 2 + 1], GL_TIMESTAMP_EXT); }
+#endif
+
 static int32_t min(int32_t a, int32_t b) { return a < b ? a : b; }
 static int32_t max(int32_t a, int32_t b) { return a > b ? a : b; }
 
@@ -152,8 +207,14 @@ bool flodd_gpu_draw(FloddGpu *g, uint64_t app, int32_t width, int32_t height, co
     memcpy(g->past[0], now, sizeof now);
     if (area[2] <= 0) area[2] = area[3] = 1; // no part at all would mean everything
     if (!whole && !g->limit(g->display, g->surface, (EGLint[4]){area[0], height - area[1] - area[3], area[2], area[3]}, 1)) whole = true;
+#ifdef CALL
+    watch_begin(&g->watch);
+#endif
     if (!flodd_gl_draw(g->gl, app, width, height, whole ? NULL : area)) return false;
     if (g->ring_width > 0) flodd_gl_ring(g->ring, g->ring_width, height);
+#ifdef CALL
+    watch_end(&g->watch);
+#endif
     EGLuint64KHR id = 0;
     if (g->next && g->next(g->display, g->surface, &id)) {
         memmove(g->sent + 1, g->sent, sizeof g->sent[0] * 3);

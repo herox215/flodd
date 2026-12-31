@@ -127,7 +127,7 @@ test "a menu has the name of the control that opened it" {
             p.tap(10.0, y)
             let list = Semantics { }
             p.app.semantics(mut list)
-            assert list.items[0].role == .Dialog && list.label(list.items[0]) == (if y < 300.0 { "top" } else { "low" })
+            assert list.items[0].role == .Menu && !list.items[0].taps && list.label(list.items[0]) == (if y < 300.0 { "top" } else { "low" })
             assert p.app.event(.Key(.Back), popped, pop_on)
             let _ = p.step(0.0)
             let _ = p.step(1000.0)

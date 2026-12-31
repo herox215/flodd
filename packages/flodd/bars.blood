@@ -35,7 +35,7 @@ priv fn tile_words<Msg>(mut ui: Ui<Msg>, tile: Tile, th: Theme) {
 @inline
 pub fn Ui.expander<Msg>(mut ui: Ui<Msg>, title: str, shown: bool, th: Theme, move msg: Msg, body: (mut Ui<Msg>) -> ()) {
     ui.column(Style { w: .Fill, gap: 6.0 }) { mut ui =>
-        ui.meaning(Meaning { role: .Switch, on: shown })
+        ui.opens(shown)
         ui.tile(Tile { title: title.clone() }, th, move msg) { mut ui =>
             ui.icon(if shown { flodd.icons.EXPAND_LESS } else { flodd.icons.EXPAND_MORE }, th.part(24.0), th.muted)
         }
@@ -136,6 +136,7 @@ pub fn Ui.nav_bar<Msg>(mut ui: Ui<Msg>, stops: [Stop], at: u64, th: Theme, send:
     let safe = ui.insets
     if safe.b >= KEYBOARD { ui.box(Style { w: .Fill, h: .Px(safe.b) }); return }
     let style = Style { w: .Fill, h: .Least(NAV_BAR + safe.b), pad: Insets { l: 6.0 + safe.l, t: 6.0, r: 6.0 + safe.r, b: 6.0 + safe.b }, bg: th.surface }
+    ui.meaning(Meaning { role: .Navigation })
     ui.row(style) { mut ui =>
         for i in 0..stops.len() { stop(mut ui, stops[i], i == at, Style { h: .Least(NAV_BAR - 12.0), grow: 1.0 }, th, send(i)) }
     }
@@ -146,6 +147,7 @@ pub fn Ui.nav_bar<Msg>(mut ui: Ui<Msg>, stops: [Stop], at: u64, th: Theme, send:
 pub fn Ui.nav_rail<Msg>(mut ui: Ui<Msg>, stops: [Stop], at: u64, th: Theme, send: (u64) -> Msg) {
     let safe = ui.insets
     let style = Style { w: .Px(84.0 + safe.l), h: .Fill, pad: Insets { l: 6.0 + safe.l, t: 12.0 + safe.t, r: 6.0, b: 12.0 + safe.b }, gap: 8.0, bg: th.surface }
+    ui.meaning(Meaning { role: .Navigation })
     ui.column(style) { mut ui =>
         for i in 0..stops.len() { stop(mut ui, stops[i], i == at, Style { w: .Fill, h: .Least(60.0) }, th, send(i)) }
     }
@@ -154,7 +156,9 @@ pub fn Ui.nav_rail<Msg>(mut ui: Ui<Msg>, stops: [Stop], at: u64, th: Theme, send
 /// The same destinations below each other as rows, for a [[Ui.drawer]].
 @inline
 pub fn Ui.stops<Msg>(mut ui: Ui<Msg>, stops: [Stop], at: u64, th: Theme, send: (u64) -> Msg) {
-    for i in 0..stops.len() { stop_row(mut ui, stops[i], i == at, th, send(i)) }
+    let gap = if ui.parent == NIL { 0.0 } else { ui.tree.nodes[ui.parent.to_u64()].style.gap }
+    ui.meaning(Meaning { role: .Navigation })
+    ui.column(Style { w: .Fill, gap }) { mut ui => for i in 0..stops.len() { stop_row(mut ui, stops[i], i == at, th, send(i)) } }
 }
 
 priv fn stop_row<Msg>(mut ui: Ui<Msg>, s: Stop, on: bool, th: Theme, move msg: Msg) {
@@ -188,6 +192,7 @@ priv fn stop<Msg>(mut ui: Ui<Msg>, s: Stop, on: bool, place: Style, th: Theme, m
 /// Tabs with a line under the current one. `send` turns the index of the tapped one into a message.
 @inline
 pub fn Ui.tabs<Msg>(mut ui: Ui<Msg>, labels: [str], at: u64, th: Theme, send: (u64) -> Msg) {
+    ui.meaning(Meaning { role: .Tabs })
     ui.column(Style { w: .Fill }) { mut ui =>
         ui.row(Style { w: .Fill }) { mut ui =>
             for i in 0..labels.len() { tab(mut ui, labels[i], i == at, th, send(i)) }

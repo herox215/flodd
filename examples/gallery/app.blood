@@ -2,7 +2,7 @@
 namespace gallery
 
 @derive(Eq, flodd.Keep)
-pub enum Msg { Start, Web, Find(str), Take(u64), Mail(str), Password(str), Code(str), Peek, Send, Page(u64), Dark, RightToLeft, Count, Filter(u64), Size(u64), Tab(u64), More, Turn(u64), Refresh, Fresh, Held, Remove(u64), AskDay(bool), Day(flodd.DateStep), AskTime(bool), Time(flodd.Time), Menu(bool), Sort(u64), Drawer(bool), Go(u64), Move(u64, u64), Archive, Undo, Quiet, Load, Zoom(flodd.Zoom), Tilt(f32), Sorted(flodd.Sorted), Prices(f32, f32) }
+pub enum Msg { Start, Web, Find(str), Take(u64), Mail(str), Password(str), Code(str), Peek, Send, Page(u64), Dark, RightToLeft, Count, Filter(u64), Size(u64), Tab(u64), More, Turn(u64), Refresh, Fresh, Held, Remove(u64), AskDay(bool), Day(flodd.DateStep), AskTime(bool), Time(flodd.Time), Menu(bool), Sort(u64), Drawer(bool), Go(u64), Move(u64, u64), Archive, Undo, Cut, Quiet, Load, Zoom(flodd.Zoom), Tilt(f32), Sorted(flodd.Sorted), Prices(f32, f32) }
 
 @derive(flodd.Keep)
 pub struct State {
@@ -33,6 +33,8 @@ pub struct State {
     archived: bool = false
     /// The message at the bottom and the order that ends it.
     note: bool = false
+    /// The same for what cannot wait.
+    cut: bool = false
     wait: u32 = 0
     loading: bool = false
     zoom: flodd.Zoom = flodd.Zoom { }
@@ -100,11 +102,13 @@ pub fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
             s.menu = false
             s.archived = true
             s.note = true
+            s.cut = false
             w.cancel(s.wait)
             s.wait = w.after(4000.0, .Quiet)
         }
         .Undo => { s.archived = false; s.note = false; w.cancel(s.wait) }
-        .Quiet => s.note = false
+        .Cut => { s.note = false; s.cut = true; w.cancel(s.wait); s.wait = w.after(4000.0, .Quiet) }
+        .Quiet => { s.note = false; s.cut = false }
         .Load => s.loading = !s.loading
         .Zoom(z) => s.zoom = z
         .Tilt(v) => s.tilt = v
@@ -114,7 +118,7 @@ pub fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
 pub fn view(s: State, mut ui: flodd.Ui<Msg>) {
     ui.right_to_left(s.rtl)
     let shade = ui.animate("theme", if s.dark { 1.0 } else { 0.0 }, 220.0)
-    let th = flodd.Theme.light().lerp(flodd.Theme.dark(), shade)
+    let th = flodd.Theme.light().lerp(flodd.Theme.dark(), shade).with_contrast(ui.wants_contrast())
     ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
         let wide = ui.window().w >= 600.0
         let stops = [
@@ -127,6 +131,7 @@ pub fn view(s: State, mut ui: flodd.Ui<Msg>) {
         ui.row(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
             if wide { ui.nav_rail(stops, s.page, th) { i => Msg.Page(i) } }
             ui.column(flodd.Style { h: .Fill, grow: 1.0 }) { mut ui =>
+                ui.meaning(flodd.Meaning { role: .Main })
                 ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
                     if s.page == 1 {
                         ui.column(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
@@ -144,7 +149,10 @@ pub fn view(s: State, mut ui: flodd.Ui<Msg>) {
                 if !wide { ui.nav_bar(stops, s.page, th) { i => Msg.Page(i) } }
             }
         }
-        ui.snackbar(s.note, "Note archived", if wide { 0.0 } else { flodd.NAV_BAR }, th) { mut ui => ui.snackbar_action("Undo", th, .Undo) }
+        let lift = if wide { 0.0 } else { flodd.NAV_BAR }
+        ui.snackbar(s.note, "Note archived", lift, th) { mut ui => ui.snackbar_action("Undo", th, .Undo) }
+        ui.meaning(flodd.Meaning { role: .Alert })
+        ui.snackbar(s.cut, "No connection", lift, th) { mut _ui => () }
         ui.dialog(s.asks_day, th, .AskDay(false)) { mut ui => ui.date_picker(s.dates, date_words(), th) { x => Msg.Day(x) } }
         ui.dialog(s.asks_time, th, .AskTime(false)) { mut ui =>
             ui.time_picker(s.time, 5, "Hour", "Minute", th) { x => Msg.Time(x) }
@@ -173,6 +181,7 @@ priv fn tools(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.label("Dark mode")
     ui.switch(s.dark, th, .Dark)
     ui.label("Menu")
+    ui.opens(s.menu)
     ui.icon_button(flodd.icons.MORE_VERT, th.text, .Menu(true))
 }
 
@@ -201,9 +210,12 @@ priv fn choices(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.card(th) { mut ui =>
         title("Size", th, mut ui)
         let names = ["Small", "Medium", "Large"]
-        for i in 0..3u64 {
-            ui.meaning(flodd.Meaning { role: .Choice, on: s.size == i })
-            ui.tile(flodd.Tile { title: names[i].clone() }, th, .Size(i)) { mut ui => ui.radio_mark(s.size == i, th) }
+        ui.label("Size")
+        ui.column(flodd.Style { w: .Fill, gap: 10.0 }) { mut ui =>
+            for i in 0..3u64 {
+                ui.meaning(flodd.Meaning { role: .Choice, on: s.size == i })
+                ui.tile(flodd.Tile { title: names[i].clone() }, th, .Size(i)) { mut ui => ui.radio_mark(s.size == i, th) }
+            }
         }
     }
 }
@@ -250,12 +262,15 @@ priv fn grids(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
         ui.text("From ${(s.cheapest * 10.0).round().to_u32()} to ${(s.dearest * 10.0).round().to_u32()} €", flodd.TextStyle { size: 14.0, color: th.muted })
         ui.range_slider(s.cheapest, s.dearest, ("Lowest price", "Highest price"), th) { from, to => Msg.Prices(from, to) }
         let shares = [2.0f32, 1.0, 1.0]
-        ui.sort_heads(["Item", "Amount", "Price"], shares, s.sorted, th) { to => Msg.Sorted(to) }
-        for (name, count, price) in wares(s) {
-            ui.divider(th)
-            ui.key(price.to_u64())
-            ui.cells(shares) { mut ui, col =>
-                ui.text(if col == 0 { name.clone() } else if col == 1 { "$count" } else { "${flodd.number_text(price.to_f64() / 100.0, 2, "GB")} €" }, flodd.TextStyle { color: th.text })
+        ui.meaning(flodd.Meaning { role: .Table })
+        ui.column(flodd.Style { w: .Fill, gap: 10.0 }) { mut ui =>
+            ui.sort_heads(["Item", "Amount", "Price"], shares, s.sorted, th) { to => Msg.Sorted(to) }
+            for (name, count, price) in wares(s) {
+                ui.divider(th)
+                ui.key(price.to_u64())
+                ui.cells(shares) { mut ui, col =>
+                    ui.text(if col == 0 { name.clone() } else if col == 1 { "$count" } else { "${flodd.number_text(price.to_f64() / 100.0, 2, "GB")} €" }, flodd.TextStyle { color: th.text })
+                }
             }
         }
     }
@@ -355,6 +370,7 @@ priv fn notes(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
         title("Message and side menu", th, mut ui)
         ui.wrap(flodd.Style { gap: 8.0 }) { mut ui =>
             ui.button("Archive", th, .Archive)
+            ui.tonal_button("Lose the connection", th, .Cut)
             ui.tonal_button("Side menu", th, .Drawer(true))
         }
     }
@@ -372,6 +388,7 @@ priv fn notes(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
         ui.suggestions(flodd.matches(LANDS, s.land, 4), th) { i => Msg.Take(i) }
         let wrong = if s.tried && !s.mail.contains("@") { "The @ is missing here." } else { "" }
         ui.entry(.Mail)
+        ui.needed()
         ui.checked_field(s.mail, "Email", wrong, th) { t => Msg.Mail(t.clone()) }
         ui.row(flodd.Style { w: .Fill, gap: 8.0, cross: .Center }) { mut ui =>
             ui.row(flodd.Style { grow: 1.0 }) { mut ui =>

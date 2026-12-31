@@ -12,13 +12,14 @@ struct Around {
     mouse: bool = false
     dark: bool = false
     still: bool = false
+    contrast: bool = false
     text_scale: f32 = 1.0
     /// Two letters of the language and two of the region, five bits each, `a` being 1.
     language: u32 = 0
 }
 
-/// True while the person has chosen a dark look for the system: `let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }`.
-/// It changes while the app runs, and the screen with it.
+/// True while the person has chosen a dark look for the system. It changes while the app runs, and the screen with it. [[Ui.theme]] is
+/// the theme for it.
 pub fn Ui.is_dark<Msg>(ui: Ui<Msg>) -> bool { ui.around.dark }
 
 /// How much larger the person wants texts in all apps, 1 for as they are. `th.with_text(ui.text_scale())` follows it.
@@ -30,6 +31,10 @@ pub fn Ui.is_still<Msg>(ui: Ui<Msg>) -> bool { ui.around.still }
 
 /// The language of the system as two small letters, such as `de`, and empty when it is not known.
 pub fn Ui.language<Msg>(ui: Ui<Msg>) -> str { device_language(ui.around.language >> 10, 96) }
+
+/// The same as [[Ui.language]] in `on`, such as for the title of [[Work.address]]. It is empty in the first message, `.Start`, because the host
+/// tells it right after that.
+pub fn Work.language<Msg>(w: Work<Msg>) -> str { device_language(w.language >> 10, 96) }
 
 /// The region of the system as two capitals, such as `AT`, which decides how people write dates and prices. Empty when it is not known.
 pub fn Ui.region<Msg>(ui: Ui<Msg>) -> str { device_language(ui.around.language & 1023, 64) }
@@ -66,6 +71,7 @@ fn App.choose_font<S, Msg>(mut app: App<S, Msg>) {
 
 /// What the host says of its system.
 fn App.look_around<S, Msg>(mut app: App<S, Msg>, now: Around) {
+    app.work.language = now.language
     if now != app.ui.around { app.ui.around = now; app.ui.anew() }
 }
 

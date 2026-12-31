@@ -67,3 +67,19 @@ priv fn text(name: str, value: str) -> str {
 priv fn part(name: str, kind: str, needs: str, fields: [str]) -> str {
     if needs.is_empty() { "" } else { "\"$name\":${object(kind, fields)}" }
 }
+
+/// Which elements of the last frame show which picture, for the texts of a website: the id of each, as in `flodd.Sense`, and one of `names`, or the
+/// address of a picture from the web. An effect counts with the first picture that it reads.
+pub fn pictures<S, Msg>(app: flodd.App<S, Msg>, names: [str]) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    for n in app.ui.tree.nodes {
+        if n.id == 0 || !(n.kind is .Image) { continue }
+        if !n.text.is_empty() { out.push((n.id, n.text.clone())); continue }
+        for name in names { if flodd.key_of(name) == n.media.key { out.push((n.id, name.clone())); break } }
+    }
+    for e in app.ui.tree.effects {
+        if e.pictures.is_empty() { continue }
+        for name in names { if flodd.key_of(name) == e.pictures[0] { out.push((e.id, name.clone())); break } }
+    }
+    out
+}

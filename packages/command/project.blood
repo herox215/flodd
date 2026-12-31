@@ -33,6 +33,12 @@ pub struct Project {
     /// The colour of the window until the app shows its first picture, such as `#fbf6f5`, and a second one for the dark look. Without
     /// any it is that of Flodd's own theme. Only iOS asks for it.
     launch: Vec<str> = []
+    /// Where the website will be, such as `https://example.com/`. Search engines and messengers want full addresses, see tools/found.blood.
+    site: str = ""
+    /// All languages of the website, such as `en` and `de`, if each should have pages of its own. `language` is the main one.
+    languages: Vec<str> = []
+    /// Addresses of pages that search engines leave out, such as `login`.
+    unlisted: Vec<str> = []
 }
 
 /// The project in `dir` or in a folder above it, and where that is.

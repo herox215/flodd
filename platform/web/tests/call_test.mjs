@@ -119,7 +119,8 @@ const tests = {
       const order = async (name, value) => {
         if (busy) throw new DOMException("GATT operation already in progress.", "NetworkError")
         busy = true
-        await new Promise(done => setTimeout(done, 20))
+        // The answer comes after the second tap, however long that takes, because the app then shows it last.
+        do await new Promise(done => setTimeout(done, 20)); while (name === "read" && !document.querySelector(".flodd-reader").textContent.includes("Connecting"))
         busy = false
         log.push(name)
         return value

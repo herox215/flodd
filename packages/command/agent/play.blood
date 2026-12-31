@@ -74,7 +74,7 @@ priv fn App.expect(mut a: App, text: str) needs { Agent } fails { Problem, std.s
         if pattern("^((?:\\w+ )?\".*?\"|\\w* ?#\\S+|\".*?\") (?:is )?(.+)$$").find(text) is .Some(line) { name = line.groups[0].clone(); wanted = line.groups[1].clone() }
     }
     if name.is_empty() {
-        let items = a.items()?.filter { i => i.role != "row" }
+        let items = a.items()?.filter { i => !i.is_silent() }
         fail missing("${quote(text)} is not on the screen${if text.char_count() > 2 { near(items, text) } else { "" }}")
     }
     let i = a.find_any(name)?

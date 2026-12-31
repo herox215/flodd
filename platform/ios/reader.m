@@ -31,7 +31,7 @@ static uint64_t id_of(const Sense *s) { return (uint64_t)s->id[1] << 32 | s->id[
     case ROLE_IMAGE: t = UIAccessibilityTraitImage; break;
     case ROLE_LINK: t = UIAccessibilityTraitLink; break;
     case ROLE_HEADING: t = UIAccessibilityTraitHeader; break;
-    case ROLE_TEXT: case ROLE_STATUS: t = UIAccessibilityTraitStaticText; break;
+    case ROLE_TEXT: case ROLE_STATUS: case ROLE_ALERT: case ROLE_CELL: case ROLE_HEAD: t = UIAccessibilityTraitStaticText; break;
     default: if (_sense.flags & TAPS) t = UIAccessibilityTraitButton; break;
     }
     return t;
@@ -41,10 +41,16 @@ static uint64_t id_of(const Sense *s) { return (uint64_t)s->id[1] << 32 | s->id[
     switch (_sense.role) {
     case ROLE_CHECKBOX: case ROLE_SWITCH: return _sense.flags & IS_ON ? @"1" : @"0"; // which VoiceOver reads as on and off
     case ROLE_SLIDER: case ROLE_PROGRESS: return [NSNumberFormatter localizedStringFromNumber:@(_sense.value) numberStyle:NSNumberFormatterPercentStyle];
-    case ROLE_FIELD: return self.content;
+    case ROLE_FIELD: case ROLE_CELL: return self.content;
     default: return nil;
     }
 }
+
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 180000
+- (UIAccessibilityExpandedStatus)accessibilityExpandedStatus {
+    return _sense.flags & IS_OPEN ? UIAccessibilityExpandedStatusExpanded : _sense.flags & IS_SHUT ? UIAccessibilityExpandedStatusCollapsed : UIAccessibilityExpandedStatusUnsupported;
+}
+#endif
 
 - (CGRect)accessibilityFrameInContainerSpace { return CGRectIntersection(CGRectMake(_sense.x, _sense.y, _sense.w, _sense.h), window_view().bounds); }
 - (CGRect)accessibilityFrame { return UIAccessibilityConvertFrameToScreenCoordinates(self.accessibilityFrameInContainerSpace, window_view()); }
@@ -83,13 +89,21 @@ static uint64_t id_of(const Sense *s) { return (uint64_t)s->id[1] << 32 | s->id[
 @end
 
 static NSMutableDictionary<NSNumber *, FloddPart *> *known;
-static NSArray<FloddPart *> *parts;
+static NSArray<FloddPart *> *parts, *told; // `told` is the list that they last heard of
 static bool waiting;
 
 static NSString *slice(const char *text, uint32_t at, uint32_t len) { return [[NSString alloc] initWithBytes:text + at length:len encoding:NSUTF8StringEncoding] ?: @""; }
 
 // Has nothing to say itself.
 static bool silent(const Sense *s) { return s->role == ROLE_HIDDEN || (!s->label_len && s->role >= ROLE_IMAGE && s->role != ROLE_LINK); }
+
+static void say(const char *text, size_t len, bool urgent) {
+    NSString *s = slice(text, 0, (uint32_t)len);
+    if (@available(iOS 17, *)) {
+        UIAccessibilityPriority how = urgent ? UIAccessibilityPriorityHigh : UIAccessibilityPriorityDefault;
+        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, [[NSAttributedString alloc] initWithString:s attributes:@{UIAccessibilitySpeechAttributeAnnouncementPriority: how}]);
+    } else UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, s);
+}
 
 NSArray *reader_parts(void) {
     const Sense *list;
@@ -98,19 +112,34 @@ NSArray *reader_parts(void) {
     if (!desk_senses(&list, &count, &text) && parts) return parts;
     NSMutableDictionary *now = [NSMutableDictionary dictionary];
     NSMutableArray *all = [NSMutableArray array];
+    FloddPart *last;
     for (uint32_t i = 0; i < count; i++) {
         const Sense *s = &list[i];
+        // Also an action of what is before it, for the list of actions that VoiceOver has.
+        if (s->flags & IS_ASIDE && s->flags & TAPS) {
+            const Sense button = *s;
+            UIAccessibilityCustomAction *one = [[UIAccessibilityCustomAction alloc] initWithName:slice(text, s->label, s->label_len) actionHandler:^BOOL(UIAccessibilityCustomAction *a) { (void)a; desk_act(&button, ACT_TAP, 0); return YES; }];
+            last.accessibilityCustomActions = [last.accessibilityCustomActions ?: @[] arrayByAddingObject:one];
+        }
         if (s->flags & IS_AWAY || silent(s)) continue;
         // The same object for the same part, so that VoiceOver keeps its place.
         FloddPart *p = known[@(id_of(s))] ?: [[FloddPart alloc] initWithAccessibilityContainer:window_view()];
         p.sense = *s;
         p.accessibilityLabel = slice(text, s->label, s->label_len);
-        p.content = slice(text, s->text, s->text_len);
+        p.accessibilityCustomActions = nil;
+        if (!(s->flags & IS_ASIDE)) last = p;
+        // The text right after a wrong field says why.
+        p.accessibilityHint = s->flags & IS_WRONG && i + 1 < count && s[1].role == ROLE_STATUS ? slice(text, s[1].label, s[1].label_len) : nil;
+        // A cell also says its column, without the arrow of the one that sorts.
+        const Sense *head = desk_column(list, count, s);
+        p.content = head ? [slice(text, head->label, head->label_len) stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" ↑↓"]] : slice(text, s->text, s->text_len);
         p.accessibilityIdentifier = slice(text, s->test_id, s->test_id_len);
         now[@(id_of(s))] = p;
         [all addObject:p];
     }
     known = now;
+    // What is there from the start is no news.
+    if (!parts) { told = all; desk_heard(say); }
     return parts = all;
 }
 
@@ -119,14 +148,10 @@ void reader_changed(void) {
     waiting = true;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, PAUSE * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         waiting = false;
-        NSMutableDictionary<NSNumber *, NSString *> *said = [NSMutableDictionary dictionary];
-        for (NSNumber *key in known) if (known[key].sense.role == ROLE_STATUS) said[key] = known[key].accessibilityLabel;
-        NSArray *before = parts;
-        if (reader_parts() == before) return;
+        // They may have asked for the new list already.
+        if (reader_parts() == told) return;
+        told = parts;
         UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
-        for (NSNumber *key in said) {
-            NSString *now = known[key].accessibilityLabel;
-            if (now && ![now isEqual:said[key]]) UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, now);
-        }
+        desk_heard(say);
     });
 }

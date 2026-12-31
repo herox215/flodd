@@ -4,7 +4,7 @@ namespace flodd
 @derive(Copy, Eq)
 priv enum Carrying { At(Finger), Drag(Drag), Open(u64), Land(u64, u64) }
 
-priv struct Lifting { pad: bool, seen: Vec<Finger> = [], drag: Drag = Drag { }, opened: u64 = 0, landed: Vec<(u64, u64)> = [], over: bool = false }
+priv struct Lifting { pad: bool, leaves: bool = false, seen: Vec<Finger> = [], drag: Drag = Drag { }, opened: u64 = 0, landed: Vec<(u64, u64)> = [], over: bool = false }
 
 priv fn lifting_on(mut s: Lifting, move m: Carrying, mut _w: Work<Carrying>) {
     match m {
@@ -20,7 +20,8 @@ priv fn lifting_view(s: Lifting, mut ui: Ui<Carrying>) {
     if s.pad {
         ui.scroll(Style { w: .Fill, h: .Fill }) { mut ui =>
             ui.box(Style { h: .Px(50.0) })
-            ui.touch(Style { w: .Fill, h: .Px(100.0) }, { f => .At(f) }) { mut _ui => }
+            let pad = Style { w: .Fill, h: .Px(100.0) }
+            if s.leaves { ui.touch_across(pad, { f => .At(f) }) { mut _ui => } } else { ui.touch(pad, { f => .At(f) }) { mut _ui => } }
             ui.box(Style { h: .Px(900.0) })
         }
         return
@@ -79,6 +80,44 @@ test "an area hears every step of a finger, also outside of it, and the page sta
         d.send(.Down { x: 20.0, y: 60.0, t: d.now })
         d.send(.Cancel)
         assert d.app.state.seen.len() == 6 && d.app.state.seen[4].phase is .Down && d.app.state.seen[5].phase is .Gone
+    }
+}
+
+test "an area on a page hears a finger from the start, and leaves it to the page when it goes up or down" {
+    provide { std.sys.Host } {
+        let d = desktop(true)?
+        d.app.state.leaves = true
+        d.app.refresh()
+        d.wait(0.0)
+        d.send(.Down { x: 50.0, y: 70.0, t: d.now })
+        d.wait(20.0)
+        d.send(.Move { x: 52.0, y: 55.0, t: d.now })
+        d.send(.Move { x: 52.0, y: 25.0, t: d.now + 10.0 })
+        d.wait(20.0)
+        d.send(.Up { x: 52.0, y: 25.0, t: d.now })
+        d.wait(500.0)
+        assert d.app.state.seen == [Finger { phase: .Down, x: 50.0, y: 20.0, w: 200.0, h: 100.0 }, Finger { phase: .Gone, x: 50.0, y: 20.0, w: 200.0, h: 100.0 }]
+        assert d.app.ui.tree.nodes[d.app.ui.tree.root.to_u64()].scroll > 20.0
+        // To the side first, and then wherever it goes. The mouse goes everywhere at once.
+        for (mouse, x) in [(false, 70.0f32), (true, 50.0)] {
+            d = desktop(true)?
+            d.app.state.leaves = true
+            d.app.refresh()
+            d.wait(0.0)
+            d.send(.Down { x: 50.0, y: 70.0, t: d.now, mouse })
+            d.send(.Move { x, y: 72.0, t: d.now })
+            d.send(.Move { x, y: 130.0, t: d.now })
+            d.send(.Up { x, y: 130.0, t: d.now })
+            d.wait(50.0)
+            let last = d.app.state.seen[d.app.state.seen.len() - 1]
+            assert last == Finger { phase: .Up, x, y: 80.0, w: 200.0, h: 100.0 } && d.app.ui.tree.nodes[d.app.ui.tree.root.to_u64()].scroll == 0.0
+        }
+        // A tap is heard with its end.
+        d.app.state.seen.clear()
+        d.send(.Down { x: 50.0, y: 70.0, t: d.now })
+        d.send(.Up { x: 50.0, y: 70.0, t: d.now + 50.0 })
+        d.wait(50.0)
+        assert d.app.state.seen[0].phase is .Down && d.app.state.seen[d.app.state.seen.len() - 1].phase is .Up
     }
 }
 

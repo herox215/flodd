@@ -7,6 +7,7 @@ namespace flodd
 pub fn Ui.page<Msg>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: Theme, body: (mut Ui<Msg>) -> ()) {
     let safe = ui.insets
     let bar = back is .Some(_)
+    ui.meaning(Meaning { role: .Main })
     let all = open(mut ui, .Column, Style { w: .Fill, h: .Fill, pad: Insets { t: if bar { 0.0 } else { safe.t } }, bg: th.page })
     if bar { ui.app_bar(title, move back, th) { mut _ui => } }
     let scroll = needs_scrollbars(mut ui, .Scroll, Style { w: .Fill, grow: 1.0, cross: .Center, pad: Insets { l: 20.0 + safe.l, t: if bar { 8.0 } else { 20.0 }, r: 20.0 + safe.r, b: 24.0 + safe.b } })

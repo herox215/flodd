@@ -40,7 +40,7 @@ fn Look.theme(l: Look, ui: flodd.Ui<Msg>) -> flodd.Theme {
     let th = if l.paint > 0 { flodd.Theme.from(flodd.Color.hex(PAINTS[l.paint]), dark) } else if dark { flodd.Theme.dark() } else { flodd.Theme.light() }
     if l.accent { th = th.with_accent(ui.system_accent()) }
     if ui.has_mouse() { th = th.compact() }
-    th.with_text(ui.text_scale())
+    ui.fitted(th)
 }
 
 fn look(l: Look, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {

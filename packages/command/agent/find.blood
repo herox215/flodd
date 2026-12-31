@@ -12,6 +12,7 @@ fn Item.line(i: Item, rects: bool = false) -> str {
     if (i.role == "field" || i.role == "link") && !i.content.is_empty() { out.push("${if i.role == "field" { "=" } else { "to" }} ${quote(i.content)}") }
     if i.is_switch() { out.push(if i.has(ON) { "on" } else { "off" }) }
     if i.is_scale() { out.push(fixed(i.value, 2)) }
+    for (flag, word) in [(OPEN, "open"), (SHUT, "shut"), (NEEDED, "needed"), (WRONG, "wrong")] { if i.has(flag) { out.push(word.clone()) } }
     if i.role == "list" { out.push("${i.row} rows") }
     if i.reach > 0.0 { out.push("scrolled ${whole(i.value)} of ${whole(i.reach)}") }
     if i.has(FOCUSED) { out.push("focused") }
@@ -33,8 +34,7 @@ fn App.screen(mut a: App, rects: bool = false, all: bool = true) -> str needs { 
     let (depth, out): (Vec<i64>, Vec<str>) = ([], [])
     for i in items {
         let deep = if i.parent == NIL { 0i64 } else { depth[i.parent.to_u64()] + 1 }
-        // A row says nothing by itself.
-        let silent = i.role == "row" && i.name.is_empty()
+        let silent = i.is_silent()
         depth.push(if silent { deep - 1 } else { deep })
         if silent || (away > FAR && i.has(AWAY)) { continue }
         out.push("${"  ".repeat(deep.to_u64())}${i.line(rects)}")
@@ -67,7 +67,7 @@ fn App.find(mut a: App, name: str, fits: |Item| -> bool, scroll: bool = true) ->
     let at = name.rfind("@") ?? 0
     if at > 0 {
         let number: u64 = name[at + 1..name.len()].clone().parse_u64() ?? 0
-        if number > 0 { text = name[0..at].clone(); nth = number }
+        if number > 0 { text = name[0..at].trim().clone(); nth = number }
     }
     let low = text.lower()
     let role = text.split(" ")[0].clone()
@@ -112,7 +112,7 @@ fn App.far(mut a: App) -> Vec<Box> needs { Agent } fails { Problem, std.sys.IoEr
     let (all, items) = (a.boxes()?, a.items()?)
     let told: Set<u64> = Set.new()
     let dialog: Option<u64> = .None
-    for i in items { let _ = told.insert(i.id); if i.role == "dialog" { dialog = .Some(i.id) } }
+    for i in items { let _ = told.insert(i.id); if i.covers() { dialog = .Some(i.id) } }
     let out: Vec<Box> = []
     for at in 0..all.len() {
         let b = all[at]

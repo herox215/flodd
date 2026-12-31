@@ -1,0 +1,23 @@
+namespace command.progress
+
+priv fn plain(text: str) -> str { text.replace("\x1b[K", "").replace("\x1b[0m", "").replace("\x1b[0;7m", "") }
+
+test "blood has its size at any time, in small windows too, and is plain without colour" {
+    for (wide, tall) in [(1i64, 1i64), (39, 5), (150, 12), (80, 0)] {
+        for t in [0.0f32, 0.4, 2.0, 7.3, 900.0] {
+            let lines = plain(blood(wide, tall, t, false)).lines()
+            assert lines.len().to_i64() == tall
+            for line in lines { assert std.text.char_count(line).to_i64() == wide && !line.contains("\x1b") }
+        }
+    }
+}
+
+test "blood begins at the upper edge, moves, and never fills everything" {
+    assert plain(blood(60, 10, 0.0, false)).trim().is_empty()
+    let first = plain(blood(60, 10, 1.0, false)).lines()
+    assert first[0].contains("█") && first[7].trim().is_empty()
+    assert blood(60, 10, 3.0, true) != blood(60, 10, 3.05, true)
+    assert pool(10.0, 3600.0) > 4.0 && pool(10.0, 5.0) > pool(10.0, 9.0)
+    // Something is dripping at any time.
+    for i in 4..40 { assert !plain(blood(60, 10, i.to_f32(), false)).lines()[2].trim().is_empty() }
+}

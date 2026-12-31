@@ -25,7 +25,9 @@ export function jobs({ e, app, canvas, lend, ask, decode, words, places, service
     run()
   }
 
+  // `DEVICE.decodes` counts those on their way to the screen.
   async function picture(id, w, h) {
+    DEVICE.decodes = (DEVICE.decodes ?? 0) + 1
     const size = Number(e.fl_file(app, id, 0, 0))
     const file = lend(new Uint8Array(size), (at, n) => { e.fl_file(app, id, at, n); return new Uint8Array(e.memory.buffer, at, n).slice() })
     const pixels = size ? await decode(file, w, h) : null
@@ -35,6 +37,7 @@ export function jobs({ e, app, canvas, lend, ask, decode, words, places, service
     try { shows = hand(pixels ?? NONE) } catch (err) { console.warn("a picture is not shown:", err.message); hand(NONE) }
     if (shows) ask()
     run()
+    DEVICE.decodes--
   }
 
   function carryOut(kind, id, ms, name, head, body) {

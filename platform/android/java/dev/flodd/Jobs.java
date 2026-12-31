@@ -433,7 +433,7 @@ final class Jobs {
     void shown(boolean on) { if (calls != null) calls.shown(on); }
 
     private Calls calls() {
-        if (calls == null) calls = new Calls(context, () -> closed ? 0 : Core.busy(host), (call, result, last) -> {
+        if (calls == null) calls = new Calls(context, () -> closed ? 0 : Core.work(host), (call, result, last) -> {
             if (last) finish(call, result); else if (running.containsKey(call)) answer(call, result);
         });
         return calls;

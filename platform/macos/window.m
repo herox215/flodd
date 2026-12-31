@@ -450,6 +450,7 @@ static void tell_around(void) {
     NSColor *color = [NSUserDefaults.standardUserDefaults objectForKey:@"AppleAccentColor"] ? [NSColor.controlAccentColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] : nil;
     int32_t rgb = color ? (int32_t)lround(color.redComponent * 255) << 16 | (int32_t)lround(color.greenComponent * 255) << 8 | (int32_t)lround(color.blueComponent * 255) : -1;
     uint32_t is = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? FL_STILL | FL_MOUSE : FL_MOUSE;
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast) is |= FL_CONTRAST;
     if ([[NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua]) is |= FL_DARK;
 #ifdef GLASS
     if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency) is |= FL_GLASS;

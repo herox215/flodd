@@ -28,7 +28,7 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
 fn State.lacks(mut s: State, call: u64, name: str) { s.calls[call] = 0; s.missing.push(name.clone()) }
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
-    let th = if ui.is_dark() { flodd.Theme.dark() } else { flodd.Theme.light() }
+    let th = ui.theme()
     ui.page("Tilt", .None, th) { mut ui =>
         ui.column(flodd.Style { w: .Fill, cross: .Center, gap: 16.0 }) { mut ui =>
             level(s.pull, th, mut ui)

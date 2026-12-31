@@ -20,6 +20,7 @@ blood pkg fetch
 if [ -n "${DEV:-}${RELOAD:-}" ]; then blood=(--dev); c=(-g -O1); uses=all
 else blood=(--opt z --lto off --strip-blame); c=(-Oz -flto -fvisibility=hidden); uses=$(sh tools/flodd parts "$name" macos-arm64); fi
 more=()
+if [ -n "${TEST:-}" ]; then more+=("$TEST"); fi # see tests/run.sh
 . platform/apple/parts.sh
 if [ "${uses/ device/}" != "$uses" ]; then more+=("$here/camera.m"); fi
 code=$made/app.a

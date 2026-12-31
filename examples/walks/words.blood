@@ -1,0 +1,47 @@
+/// The texts in both languages.
+namespace walks
+
+struct Words { title: str, lead: str, account: str, account_text: str, other: str, missing: str, missing_text: str }
+
+fn words(german: bool) -> Words {
+    if german {
+        Words {
+            title: "Zwei Wege", lead: "Zwei kurze Wege für einen Nachmittag im Grünen.", account: "Mein Konto", account_text: "Diese Seite geht nur dich etwas an, also steht sie in keiner Suche."
+            other: "English", missing: "Hier ist nichts", missing_text: "Unter dieser Adresse gibt es keine Seite. Vielleicht ist sie umgezogen."
+        }
+    } else {
+        Words {
+            title: "Two walks", lead: "Two short walks for an afternoon.", account: "My account", account_text: "This page is nobody's business but yours, so no search shows it."
+            other: "Deutsch", missing: "Nothing is here", missing_text: "There is no page at this address. Perhaps it has moved."
+        }
+    }
+}
+
+/// `shows` describes the picture, for a person who cannot see it and for a search for pictures.
+struct Walk { slug: str, picture: str, name: str, shows: str, text: str }
+
+fn walks(german: bool) -> Vec<Walk> {
+    if german {
+        [
+            Walk {
+                slug: "valley", picture: "valley.jpg", name: "Durch das Tal", shows: "Hinter den Bergen geht die Sonne unter"
+                text: "Der Weg folgt dem Bach bis zum letzten Hof und kommt am Hang zurück. Er dauert zwei Stunden und hat kaum Steigung."
+            }
+            Walk {
+                slug: "meadow", picture: "meadow.jpg", name: "Über die Wiesen", shows: "Das Gras einer Wiese aus der Nähe"
+                text: "Im Mai blüht hier alles. Der Weg ist eine Stunde lang, und auf der Bank oben ist Platz für vier."
+            }
+        ]
+    } else {
+        [
+            Walk {
+                slug: "valley", picture: "valley.jpg", name: "Along the valley", shows: "The sun goes down behind the mountains"
+                text: "The path follows the stream to the last farm and comes back along the slope. It takes two hours and hardly climbs."
+            }
+            Walk {
+                slug: "meadow", picture: "meadow.jpg", name: "Across the meadows", shows: "The grass of a meadow from close by"
+                text: "Everything is in flower here in May. The path takes an hour, and the bench at the top has room for four."
+            }
+        ]
+    }
+}

@@ -2,9 +2,12 @@
 // like pictures. Only an app with `Ui.effect` has this.
 import { DEVICE } from "./jobs.js"
 
+const ARRIVES = 200 // ms
+
 DEVICE.effect = (gl, core, link, done, redraw) => {
-  // `late` holds what waits for its shader, by slot. A box is empty until then, so that nothing on the page stops for the driver.
-  const all = new Map(), sizes = [], late = new Map()
+  // `late` holds what waits for its shader, by slot. A box is empty until then, so that nothing on the page stops for the driver, and
+  // then it fades in: `since` says when its shader was there.
+  const all = new Map(), sizes = [], late = new Map(), since = []
   let layout, frame
   // Answers undefined while the driver is at work, and null for a shader that it does not take: that box stays empty.
   const usable = one => {
@@ -41,7 +44,7 @@ DEVICE.effect = (gl, core, link, done, redraw) => {
     }
     const one = all.get(id), ok = usable(one)
     if (!ok) {
-      if (one && ok === undefined) late.set(slot, words)
+      if (one && ok === undefined) { late.set(slot, words); since[slot] = Infinity }
       gl.clearColor(0, 0, 0, 0)
       gl.clear(gl.COLOR_BUFFER_BIT)
       return
@@ -61,7 +64,17 @@ DEVICE.effect = (gl, core, link, done, redraw) => {
     gl.activeTexture(gl.TEXTURE1)
     if (places.length) gl.uniform1iv(one.pictures, [8, 9, 10, 11])
 //#endif
+    const now = performance.now(), part = (now + 16 - (since[slot] = Math.min(since[slot] ?? 0, now))) / ARRIVES
+    // Nobody sees it behind the ready-made first picture, which fades out itself.
+    if (part < 1 && !document.getElementById("first") && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      late.set(slot, words)
+      gl.enable(gl.BLEND)
+      gl.blendColor(0, 0, 0, part)
+      gl.blendFunc(gl.CONSTANT_ALPHA, gl.ZERO)
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3)
+    gl.disable(gl.BLEND)
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
   }
   // Draws what changed before the page is drawn, and leaves the state of WebGL as it was.
   const run = (steps, pictures, load) => {
