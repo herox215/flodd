@@ -5,7 +5,7 @@ namespace flodd.embed
 
 /// A plain count instead of a table, which every app would carry. `DECODE` and the two orders for words are no jobs of the app.
 priv fn code(j: flodd.Job) -> u32 {
-    let n: u32 = match j { .Fetch => 0, .Timer => 1, .Load => 2, .Save => 3, .Remove => 4, .Cancel => 5, .Open => 6, .Address => 7, .Visit => 8, .Texts => 9, .Share => 10, .File => 11, .Photo => 12, .Note => 13, .Query => 14, .Change => 15, .Place => 16, .Scan => 17, .Now => 18, .Pick => 19, .Clip => 20, .Buzz => 21, .Awake => 22, .Sound => 23, .Socket => 24, .Tell => 25, .Keys => 26, .Returned => 27, .Online => 28, .Views => 29, .Secret => 30, .Prove => 31, .Enter => 32, .Record => 33, .Recorded => 34, .Stream => 35, .Talk => 36, .Full => 37, .Call => 38, .Held => 39, .Compute => 40 }
+    let n: u32 = match j { .Fetch => 0, .Timer => 1, .Load => 2, .Save => 3, .Remove => 4, .Cancel => 5, .Open => 6, .Address => 7, .Visit => 8, .Texts => 9, .Share => 10, .File => 11, .Photo => 12, .Note => 13, .Query => 14, .Change => 15, .Place => 16, .Scan => 17, .Now => 18, .Pick => 19, .Clip => 20, .Buzz => 21, .Awake => 22, .Sound => 23, .Socket => 24, .Tell => 25, .Keys => 26, .Returned => 27, .Online => 28, .Views => 29, .Secret => 30, .Prove => 31, .Enter => 32, .Record => 33, .Recorded => 34, .Stream => 35, .Talk => 36, .Full => 37, .Call => 38, .Held => 39, .Compute => 40, .Catch => 41 }
     if n < FORGET { n + FETCH } else { n + OPEN - FORGET }
 }
 

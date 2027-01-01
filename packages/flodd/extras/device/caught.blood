@@ -1,0 +1,81 @@
+/// The mouse for a game alone: it is hidden and stays where it is, and the game only hears which way it goes. So one can look around without an end.
+namespace flodd
+
+/// The mouse of a game. The app keeps it, asks for it with [[Work.catch_mouse]] and hears each change:
+///
+/// ```blood
+/// mouse: flodd.CaughtMouse = flodd.CaughtMouse.new()           // in the state
+/// .Play => s.mouse = w.catch_mouse(.Mouse)                     // from a tap or a key
+/// .Mouse => {
+///     s.mouse.hear(mut w, .Mouse)
+///     s.turn_by(s.mouse.x * -0.2, s.mouse.y * -0.2)
+///     if s.mouse.hit(.Left) { s.shoot() }
+/// }
+/// if !s.mouse.is_caught() { ui.button("Play", th, .Play) }     // in `view`
+/// ```
+///
+/// Escape always gives it back to the person, and so does another window in front. The app hears of that as a change too, after which [[CaughtMouse.is_caught]] says no.
+/// As long as it is caught nothing on the screen can be pressed with it, and its buttons and its wheel come here.
+@derive(Copy, Eq, Keep)
+pub struct CaughtMouse {
+    /// How far it moved with this change, to the right and down, in pixels. Use it right after [[CaughtMouse.hear]].
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// How far its wheel turned with this change: a notch is about 100, and above 0 it goes the way that moves a page down.
+    wheel: f32 = 0.0
+    /// The system never gives the mouse to an app, as on a phone or in a terminal. Then the game needs another way to look around.
+    refused: bool = false
+    /// The number of the order, 0 without one.
+    priv id: u32 = 0
+    priv caught: bool = false
+    /// The bits of the buttons, and those before the last change.
+    priv down: u32 = 0
+    priv before: u32 = 0
+}
+
+@derive(Copy, Eq, Show, Keep)
+pub enum MouseButton { Left, Right, Middle, Back, Forward }
+
+/// A free mouse, for the state before [[Work.catch_mouse]].
+pub fn CaughtMouse.new() -> CaughtMouse { CaughtMouse { } }
+
+/// Asks for the mouse. `then` comes once the app has it and with each change, and [[CaughtMouse.hear]] takes it in. Call it for a tap or a key, because a browser allows it only
+/// then. What is pressed at that moment ends, and counts for nothing.
+pub fn Work.catch_mouse<Msg>(mut w: Work<Msg>, move then: Msg) -> CaughtMouse {
+    // A second tap can come before the answer to the first one.
+    for old in w.waiting { if old.job is .Catch { return CaughtMouse { id: old.id } } }
+    CaughtMouse { id: w.ask(device_catch(), move then) }
+}
+
+@inline(never)
+priv fn device_catch() -> Order { Order { job: .Catch } }
+
+/// Takes in what changed. Call it once each time that `then` comes.
+pub fn CaughtMouse.hear<Msg>(mut m: CaughtMouse, mut w: Work<Msg>, move then: Msg) {
+    match move w.reply() {
+        .Ok(r) if r.body.len() == 16 => {
+            w.waiting.push(Waiting { id: m.id, msg: move then, job: .Catch })
+            m = CaughtMouse { id: m.id, caught: true, x: length_at(r.body, 0), y: length_at(r.body, 4), wheel: length_at(r.body, 8), down: length_at(r.body, 12).to_u32(), before: m.down }
+        }
+        .Ok(_) => m = CaughtMouse { }
+        .Err(why) => m = CaughtMouse { refused: why is .Refused }
+    }
+}
+
+priv fn length_at(body: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(body, at)) }
+
+/// Gives the mouse back, such as when the game is over.
+pub fn CaughtMouse.free<Msg>(mut m: CaughtMouse, mut w: Work<Msg>) {
+    w.cancel(m.id)
+    m = CaughtMouse { refused: m.refused }
+}
+
+pub fn CaughtMouse.is_caught(m: CaughtMouse) -> bool { m.caught }
+
+/// Whether a button is down now.
+pub fn CaughtMouse.has(m: CaughtMouse, button: MouseButton) -> bool { m.down & bit_of(button) != 0 }
+
+/// Whether it went down with this change, for what happens once each time, such as a shot. Ask right after [[CaughtMouse.hear]].
+pub fn CaughtMouse.hit(m: CaughtMouse, button: MouseButton) -> bool { m.has(button) && m.before & bit_of(button) == 0 }
+
+priv fn bit_of(b: MouseButton) -> u32 { match b { .Left => 1, .Right => 2, .Middle => 4, .Back => 8, .Forward => 16 } }

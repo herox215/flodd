@@ -63,7 +63,7 @@ final class Numbers {
                 PHOTO = 16, NOTE = 17, QUERY = 18, CHANGE = 19, PLACE = 20, SCAN = 21, NOW = 22, PICK = 23,
                 CLIP = 24, BUZZ = 25, AWAKE = 26, SOUND = 27, SOCKET = 28, TELL = 29, SHORTCUTS = 30, RETURNED = 31,
                 ONLINE = 32, VIEWS = 33, SECRET = 34, PROVE = 35, ENTER = 36, RECORD = 37, RECORDED = 38, STREAM = 39,
-                TALK = 40, FULL = 41, CALL = 42, CONTROLS = 43, COMPUTE = 44;
+                TALK = 40, FULL = 41, CALL = 42, CONTROLS = 43, COMPUTE = 44, CATCH = 45;
     }
     // RESULT: how an order ends. From 100 on it is the status of an HTTP reply.
     static final class Result {

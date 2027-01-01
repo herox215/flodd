@@ -34,6 +34,7 @@ the line of a name in these tables, such as `flodd api GridView.builder`.
 | FragmentProgram, FragmentShader, the package flutter_shaders | `ui.effect`, from `flodd effect FILE.frag`; with a `sampler2D` (`setImageSampler`) `ui.picture_effect` |
 | InteractiveViewer | `ui.zoom` with a `Zoom` that the app keeps |
 | KeyboardListener, HardwareKeyboard, Ticker, gamepads, the package flame | `w.hold` for held keys and gamepads, `ui.every_frame`, `ui.touches`, `ui.stick`, `ui.trigger`, `Walls`, see "Games" in the guide |
+| The package pointer_lock | `w.catch_mouse` |
 | CustomPaint | `ui.draw`: lines, areas, circles, SVG paths and texts |
 | LinearGradient, RadialGradient | `Fade.line`, `Fade.round` for the shapes of `ui.draw`, between two colours |
 | `BorderRadius.only`, `Border` with four sides, SweepGradient, `BoxShadow` with colour and spread | `ui.look` with `Corners`, `Edges`, `Gradient` and `Shadow`; dashed borders and shadows inside as well |

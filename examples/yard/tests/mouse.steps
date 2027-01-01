@@ -1,0 +1,13 @@
+# The first click catches the mouse, and from then on it looks around without being pressed.
+system mouse
+expect Click to look around with the mouse
+finger 1 The yard
+lift 1
+wait 50
+expect Click to shoot, Escape to free the mouse
+mouse by -30,-110
+press Mouse Left
+wait 50
+expect 5 lamps left
+key Escape
+expect Click to look around with the mouse

@@ -1,4 +1,4 @@
-/// The steps for games: keys and buttons that stay down, the sticks of a gamepad, and fingers that rest on the screen.
+/// The steps for games: keys and buttons that stay down, the sticks of a gamepad, a mouse that the game has caught, and fingers that rest on the screen.
 namespace command.agent
 
 priv const HOVER: u32 = 12
@@ -6,6 +6,8 @@ priv const HOVER: u32 = 12
 const HELD_KEYS: [str; 25] = ["Space", "Enter", "Escape", "Tab", "Backspace", "Delete", "Up", "Down", "Left", "Right", "Shift", "Control", "Alt", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11",
     "F12"]
 priv const BUTTONS: [str; 17] = ["A", "B", "X", "Y", "L", "R", "L2", "R2", "Select", "Start", "L3", "R3", "Up", "Down", "Left", "Right", "Home"]
+/// By their place they have the bits 1, 2, 4, 8 and 16, see CATCH in host/numbers.blood.
+priv const MOUSE_BUTTONS: [str; 5] = ["Left", "Right", "Middle", "Back", "Forward"]
 
 /// What is held in an app without a window.
 pub struct Hands {
@@ -19,10 +21,13 @@ pub struct Hands {
     pad: bool = false
     /// The number of each finger that is down, and where it is.
     fingers: Vec<(u32, f64, f64)> = []
+    /// The order that has caught the mouse, and its buttons that are down.
+    caught: Option<u32> = .None
+    buttons: u32 = 0
 }
 
 /// Whether time only passes with `wait`, because the app is a game that never comes to rest.
-fn App.is_game(a: App) -> bool { a.host.hands.order is .Some(_) || !a.host.hands.fingers.is_empty() }
+fn App.is_game(a: App) -> bool { a.host.hands.order is .Some(_) || a.host.hands.caught is .Some(_) || !a.host.hands.fingers.is_empty() }
 
 fn App.tell_hands(mut a: App) needs { Agent } fails { Problem } {
     let .Some(order) = a.host.hands.order else { return }
@@ -42,8 +47,33 @@ priv fn App.asks_for_hands(mut a: App) fails { Problem } {
     if a.host.hands.order is .None { fail problem("the app does not ask what is held, see `flodd api Work.hold`; `key` presses a key for a moment") }
 }
 
+/// What the mouse does that the game has caught: how far it goes to the right and down, and how far its wheel turns.
+fn App.tell_mouse(mut a: App, x: f64, y: f64, wheel: f64) needs { Agent } fails { Problem } {
+    if a.is_live() { fail problem("a running app hears its real mouse; `mouse by`, `mouse wheel` and `press Mouse Left` work in `flodd run`") }
+    let id = a.host.hands.caught ?? fail problem("the app has not caught the mouse, see `flodd api Work.catch_mouse`")
+    let body: Vec<u8> = []
+    for n in [x, y, wheel, a.host.hands.buttons.to_f64()] { for i in 0..4u32 { body.push(((n.to_f32().to_bits() >> (8 * i)) & 255).to_u8()) } }
+    a.answer(id, 100, "", body)?
+}
+
+/// `press Mouse Left`
+priv fn App.hold_button(mut a: App, name: str, down: bool) needs { Agent } fails { Problem } {
+    for i in 0..MOUSE_BUTTONS.len() {
+        if MOUSE_BUTTONS[i].lower() != name.trim().lower() { continue }
+        let bit = 1u32 << i.to_u32()
+        if down == (a.host.hands.buttons & bit != 0) { fail problem("Mouse ${MOUSE_BUTTONS[i]} is ${if down { "already down" } else { "not down" }}") }
+        a.host.hands.buttons ^= bit
+        return a.tell_mouse(0.0, 0.0, 0.0)?
+    }
+    fail problem("a mouse has no button ${quote(name.trim())}, only ${std.text.join(MOUSE_BUTTONS.to_vec(), " ")}")
+}
+
+/// Escape and a cancelled order give the mouse back.
+fn App.free_mouse(mut a: App) { a.host.hands.caught = .None; a.host.hands.buttons = 0 }
+
 /// Puts a key or a button down, or lets it go.
 fn App.hold_key(mut a: App, key: str, down: bool) needs { Agent } fails { Problem } {
+    if key.trim().lower().starts_with("mouse ") { return a.hold_button(key.trim()[6..key.trim().len()], down)? }
     a.asks_for_hands()?
     let name = held_name(key.trim())?
     if down == a.host.hands.down.contains(name) { fail problem("$name is ${if down { "already down" } else { "not down" }}") }
@@ -61,7 +91,7 @@ fn held_name(key: str) -> str fails { Problem } {
     }
     for k in HELD_KEYS { if k.lower() == key.lower() { return k.clone() } }
     if key.len() == 1 && key != " " { return key.upper() }
-    fail problem("no key ${quote(key)}: a letter, a digit or a sign, ${std.text.join(HELD_KEYS.to_vec(), " ")}, or a button of a gamepad such as `Pad A`")
+    fail problem("no key ${quote(key)}: a letter, a digit or a sign, ${std.text.join(HELD_KEYS.to_vec(), " ")}, a button of a gamepad such as `Pad A`, or one of a mouse that the game has caught, such as `Mouse Left`")
 }
 
 /// `stick left 0 1` pushes it ahead.
@@ -87,8 +117,12 @@ fn App.put_finger(mut a: App, rest: str) needs { Agent } fails { Problem, std.sy
     let _ = a.event(if down { flodd.embed.MOVE } else { flodd.embed.DOWN }, x, y, 0.0, id)?
 }
 
-/// `mouse NAME 0,-40`: puts the mouse there without pressing it, `mouse away` takes it out of the window.
+/// `mouse NAME 0,-40`: puts the mouse there without pressing it, `mouse away` takes it out of the window. `mouse by 40,-10` and `mouse wheel 100` are for one that
+/// the game has caught.
 fn App.put_mouse(mut a: App, rest: str) needs { Agent } fails { Problem, std.sys.IoError } {
+    if pattern("^\\s*by\\s+(-?[\\d.]+)\\s*,\\s*(-?[\\d.]+)\\s*$$").find(rest) is .Some(way) { return a.tell_mouse(number(way.groups[0])?, number(way.groups[1])?, 0.0)? }
+    if pattern("^\\s*wheel\\s+(-?[\\d.]+)\\s*$$").find(rest) is .Some(way) { return a.tell_mouse(0.0, 0.0, number(way.groups[0])?)? }
+    if a.host.hands.caught is .Some(_) { fail problem("the game has caught the mouse, so it is nowhere: `mouse by 40,-10` moves it, `press Mouse Left` presses it, and `key Escape` frees it") }
     if rest.trim().is_empty() { fail problem("write `mouse NAME`, `mouse NAME 0,-40` for so far from its middle, `mouse 100,300`, or `mouse away`") }
     let (x, y) = if rest.trim() == "away" { (-1.0f64, -1.0f64) } else { a.spot(rest)? }
     let _ = a.event(HOVER, x, y)?

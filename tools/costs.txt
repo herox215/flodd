@@ -145,6 +145,7 @@ pick_file: w.pick_file(".csv", .Start)
 copy_text: w.copy_text("Text")
 buzz: w.buzz(.Tick)
 hold: { let c = w.hold(.Start); c.hear(mut w, .Start); if c.hit("F") { 1.0 } else { c.way().x } }
+catch_mouse: { let c = w.catch_mouse(.Start); c.hear(mut w, .Start); if c.hit(.Left) { 1.0 } else { c.x } }
 walk: { let all = flodd.Walls.new(); all.block(flodd.Solid { }); let who = flodd.Walker { }; all.walk(mut who, flodd.V3 { x: 1.0 }, 0.02); who.at.x }
 walls_ray: { let all = flodd.Walls.new(); all.block(flodd.Solid { }); if all.ray(flodd.V3 { x: s.count.to_f32() }, flodd.V3 { x: 1.0 }) is .Some(hit) { hit.far } else { 0.0 } }
 full_screen: w.full_screen(.On)

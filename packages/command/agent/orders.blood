@@ -47,6 +47,7 @@ fn App.carry_out(mut a: App, raw: [u8]) needs { Agent } fails { Problem, std.sys
             a.forget_timer(id)
             a.host.takes.retain { t => t != id }
             if a.host.hands.order == .Some(id) { a.host.hands.order = .None }
+            if a.host.hands.caught == .Some(id) { a.free_mouse(); a.says("gives the mouse back") }
             if a.host.lines.contains(id) { a.host.lines.retain { l => l != id }; a.says("closed the line") }
         }
         flodd.embed.DECODE => a.host.pictures.push([id, ms, std.bytes.load_u32_le(body, 0), std.bytes.load_u32_le(body, 4)])
@@ -78,6 +79,7 @@ fn App.carry_out(mut a: App, raw: [u8]) needs { Agent } fails { Problem, std.sys
         flodd.embed.COMPUTE => { let (code, found) = a.compute(body)?; a.answer(id, code, "", found)? }
         flodd.embed.SHORTCUTS => { let all = std.text.split_whitespace(lossy(body)); a.host.shortcuts_id = id; a.host.shortcuts = all.map { w => w.clone() } }
         flodd.embed.CONTROLS => { a.host.hands.order = .Some(id); a.tell_hands()? }
+        flodd.embed.CATCH => { a.says("caught the mouse"); a.host.hands.caught = .Some(id); a.tell_mouse(0.0, 0.0, 0.0)? }
         flodd.embed.ONLINE => a.answer(id, flodd.embed.DONE)?
         flodd.embed.VIEWS => for line in lossy(body).split("\u{1e}") {
             let cells = line.split("\u{1f}")

@@ -1093,13 +1093,19 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
 
 ## Games
 
-`examples/yard` is a small one with all of this: a figure walks through a yard, climbs, jumps and shoots out the lamps, with a keyboard, a gamepad or two thumbs.
+`examples/yard` is a small one with all of this: a figure walks through a yard, climbs, jumps and shoots out the lamps, with a keyboard and a mouse, a gamepad or two thumbs.
 
 ```blood
 .Start => { s.walls.block(GROUND); for b in HOUSES { s.walls.block(b) }; s.held = w.hold(.Held) }    // the same solids that `g.block` draws
 .Held => {                                                                   // comes with each key or button that goes down or up
     s.held.hear(mut w, .Held)                                                // call it once for each `.Held`
     if s.held.hit("Space") || s.held.hit("Pad A") { s.hero.jump(1.3) }       // `hit` once when it goes down, `has` as long as it is down
+}
+.Click => s.mouse = w.catch_mouse(.Mouse)                                    // it is gone from the screen until Escape or `s.mouse.free(mut w)`
+.Mouse => {                                                                  // comes when it has it, moves, clicks, turns its wheel or is free again
+    s.mouse.hear(mut w, .Mouse)                                              // call it once for each `.Mouse`
+    s.turn -= s.mouse.x * 0.15                                               // how far it went since the last one, without an edge
+    if s.mouse.hit(.Left) { s.shoot() }
 }
 .Stick(a) => s.stick = a
 .Tick(seconds) => s.walls.walk(mut s.hero, s.stick.plus(s.held.way()).over_ground(s.turn, 5.0), seconds)    // 5 metres a second
@@ -1116,16 +1122,22 @@ ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // 
   All keys are up when the window is no longer in front. On a Mac, iPhone and iPad they also are while Command is down, because the system does not say then when a key goes up.
 - `held.way()` is `W A S D`, the arrows, the left stick and the cross in one, and `held.look()` the right stick. Every button is there as `Pad A`, and `held.pads` has each gamepad by itself.
   The middle 15 % of a stick count as rest. A browser shows a gamepad only after a button was pressed on it. On Linux they come from `/dev/input/js*`.
+- `w.catch_mouse` is for a game in which the mouse looks around. Ask for it on a tap or a key, because a browser gives it only then, and only when `ui.has_mouse()`. While the game has it nothing else on the
+  screen can be pressed: `s.mouse.x` and `y` are pixels to the right and down since the last message, `wheel` is about 100 for a notch, and `has` and `hit` know `.Left`, `.Right`, `.Middle`, `.Back` and
+  `.Forward`. Escape and another window take it away, which comes as a `.Mouse` with `is_caught()` false. Say on the screen that Escape does it, show a menu then, and free it yourself before one comes.
+  Right after Escape a browser waits for about a second before it gives the mouse again. `s.mouse.refused` is true where it never does, such as on a phone, so keep another way to look around.
 - A figure is an upright pillar with round ends, `tall` and `wide`. It slides along walls, goes up steps of `step` and ramps of up to 50 degrees, stands on edges, and falls. Each step of stairs must be at least half as deep as
   the figure is wide. `hero.stands` says whether it does, and `hero.at` is the place of its feet. However few pictures a device shows, it never goes through a wall.
 - `walls.ball` is a round obstacle, `walls.move_block(i, solid)` moves one, such as a door, and `hero.ray(from, way)` says whether a shot meets a figure.
-- For tests and agents: `flodd run yard 'press W' 'wait 500' 'press F' 'release W'`, `'stick left 0 1'`, `'key Pad X'`, `'finger 1 Walk'`, `'finger 1 Walk 0,-60'`, `'finger 2 Shoot'`, `'lift 1'`. Time only
-  passes with `wait`. In the running app, `flodd use` has the fingers but not `press`, `release` and `stick`.
-- Compressed WebAssembly: the held keys and gamepads take 2.3 KB and 1.5 KB of script, `ui.touches`, `ui.trigger` and `ui.stick` together 1.9 KB, a figure among walls 2.3 KB, and `ui.every_frame` 0.4 KB. An app without them has none of it.
+- For tests and agents: `flodd run yard 'press W' 'wait 500' 'press F' 'release W'`, `'stick left 0 1'`, `'key Pad X'`, `'finger 1 Walk'`, `'finger 1 Walk 0,-60'`, `'finger 2 Shoot'`, `'lift 1'`. `'system mouse'` gives
+  the app a mouse, and once the game has caught it there are `'mouse by 40,-10'`, `'mouse wheel 100'`, `'press Mouse Left'`, `'release Mouse Left'` and `'key Escape'`. Time only
+  passes with `wait`. In the running app, `flodd use` has the fingers but not `press`, `release`, `stick` and `mouse by`.
+- Compressed WebAssembly: the held keys and gamepads take 2.3 KB and 1.5 KB of script, a caught mouse 0.2 KB and 1.4 KB of script, `ui.touches`, `ui.trigger` and `ui.stick` together 1.9 KB, a figure among walls 2.3 KB, and `ui.every_frame` 0.4 KB. An app without them has none of it.
 - What is missing: a wall is a block or a ball and never the shape of a model; the stones of `g.matter` are no walls; a lift does not carry who stands on it; two figures walk through each other;
-  gamepads do not tremble; a mouse is not caught.
+  gamepads do not tremble; on Android a mouse is not caught.
 - A terminal knows no gamepads. Ghostty and kitty say when a key goes up. Others only repeat the last key that is down, so there a figure cannot walk and turn at once.
-- Tried with made-up keys, gamepads and fingers in Chrome and on a Mac. Not tried: a real gamepad, two fingers on a phone, iPhones and Linux.
+- Tried with made-up keys, gamepads and fingers in Chrome and on a Mac, and with a made-up mouse in Chrome, on a Mac and on Linux with X11 and Wayland. Not tried: a real gamepad, two fingers on a phone, iPhones,
+  and a caught mouse in Firefox and Safari.
 
 ## Animations and effects from files
 
@@ -1655,6 +1667,7 @@ the same with each call. Where a platform lacks something it does nothing or ans
 | `ui.native_view` | yes | yes | no | no | no | no |
 | `w.find_bluetooth`, `w.read_bluetooth`, `w.write_bluetooth`, `w.follow_bluetooth` | yes | yes | no | no | no | no |
 | `w.call`, `w.call_bytes`, `w.called` | yes | yes | no | yes | no | no |
+| `w.catch_mouse` | yes | no | yes | no | yes | no |
 | `w.compute` | yes | yes | yes | yes | yes | no |
 | `w.share`, `w.share_file`, `w.photo`, `w.notify`, `w.remind`, `w.withdraw`, `w.locate`, `w.locate_exactly`, `w.scan` | yes | yes | yes | yes | yes | no |
 | `w.pick_file`, `w.copy_text` | yes | yes | yes | yes | yes | no |

@@ -57,7 +57,7 @@ const TESTS = [
   { name: "limits/android", run: "node tools/limits.mjs android/hello", first: "platform/android/build.sh hello", needs: ["android"], builds: true },
   { name: "limits/speed", run: "node tools/limits.mjs speed", first: "blood build bench.main --opt z --lto full --strip-blame -o out/bench", needs: ["valgrind"], builds: true, quick: true },
 
-  web("call", "code", "remote", "nearby", "tilt"), web("chat", "chat"), web("compute", "primes"), web("database", "notes"), web("decoder"), web("device", "device"),
+  web("call", "code", "remote", "nearby", "tilt"), web("catch", "yard"), web("chat", "chat"), web("compute", "primes"), web("database", "notes"), web("decoder"), web("device", "device"),
   web("effect", "effects"), web("found", "walks"), web("fox", "fox"), web("gear", "gear"), web("halves", "tasks", "hello"), web("install", "tasks", "walks"), web("lake", "lake"),
   web("letters", "notes"), web("look", "design"), web("matter", "tumble"), web("pictures", "tasks"), web("reader", "tasks", "gallery", "effects", "looks"), web("resize", "tasks"),
   web("site", "tasks", "gallery", "blog"), web("space", "space"), web("system", "native"), web("vault", "vault"), web("views", "cinema"), web("words", "scripts"),
@@ -65,9 +65,11 @@ const TESTS = [
   { name: "web/picture", run: "node platform/first/picture_test.mjs" },
 
   { name: "linux/window", run: "node platform/linux/tests/window_test.mjs", needs: ["gtk", "window"] },
+  { name: "linux/catch", run: "node platform/linux/tests/catch_test.mjs", needs: ["gtk", "window"] },
   { name: "linux/open", run: "platform/linux/tests/open_test.sh out/linux/showcase/showcase", first: "platform/linux/build.sh showcase", needs: ["gtk", "window"], builds: true },
   { name: "linux/bare", run: "platform/linux/tests/bare_test.sh", needs: ["linux", "window"], builds: true },
   { name: "macos/reader", run: "platform/macos/tests/run.sh", needs: ["mac"], builds: true, shows: true },
+  { name: "macos/catch", run: "platform/macos/tests/run.sh catch", needs: ["mac"], builds: true, shows: true },
   { name: "ios/reader", run: "FOR=mac platform/ios/tests/run.sh", needs: ["mac"], builds: true, shows: true },
   { name: "android/view", run: "platform/android/tests/run.sh", needs: ["linux", "java"], builds: true },
   { name: "android/open", run: "platform/android/tests/open_test.sh out/android/flodd.apk", first: "platform/android/build.sh showcase", needs: ["android", "phone"], builds: true },

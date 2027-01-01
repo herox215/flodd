@@ -1,0 +1,62 @@
+/// Tests of the mouse that a game has caught.
+namespace flodd
+
+@derive(Copy, Eq)
+priv enum Aiming { Play, Mouse, Over }
+priv struct Aimed { mouse: CaughtMouse = CaughtMouse { }, x: f32 = 0.0, shots: u64 = 0 }
+
+priv fn aiming(mut s: Aimed, move m: Aiming, mut w: Work<Aiming>) {
+    match m {
+        .Play => s.mouse = w.catch_mouse(.Mouse)
+        .Mouse => {
+            s.mouse.hear(mut w, .Mouse)
+            s.x += s.mouse.x
+            if s.mouse.hit(.Left) { s.shots += 1 }
+        }
+        .Over => s.mouse.free(mut w)
+    }
+}
+
+priv fn mouse_says(x: f32, y: f32, wheel: f32, down: f32) -> Result<Reply, Trouble> {
+    let body: Vec<u8> = []
+    for n in [x, y, wheel, down] { for i in 0..4u32 { body.push(((n.to_bits() >> (8 * i)) & 255).to_u8()) } }
+    .Ok(Reply { status: PIECE, body: move body })
+}
+
+test "a caught mouse says which way it goes, and a button counts once" {
+    provide { std.sys.Host } {
+        let app = App.new<Aimed, Aiming>(Aimed { }, test_fonts()?, 100.0, 100.0)
+        app.send(.Play, aiming)
+        app.send(.Play, aiming)
+        let .Some(o) = app.next_order() else { assert false; return }
+        // The second wish is the same order.
+        assert o.job == .Catch && app.next_order() is .None && !app.state.mouse.is_caught()
+        assert app.answer(o.id, mouse_says(0.0, 0.0, 0.0, 0.0), aiming)
+        assert app.state.mouse.is_caught() && app.state.x == 0.0
+        assert app.answer(o.id, mouse_says(12.5, -3.0, 0.0, 0.0), aiming)
+        assert app.answer(o.id, mouse_says(-2.0, 0.0, 100.0, 1.0), aiming)
+        assert app.state.x == 10.5 && app.state.mouse.wheel == 100.0 && app.state.mouse.has(.Left) && !app.state.mouse.has(.Right)
+        assert app.answer(o.id, mouse_says(1.0, 0.0, 0.0, 3.0), aiming)
+        assert app.state.shots == 1 && app.state.mouse.has(.Left) && app.state.mouse.hit(.Right)
+        assert app.answer(o.id, mouse_says(0.0, 0.0, 0.0, 16.0), aiming)
+        assert app.state.mouse.hit(.Forward) && !app.state.mouse.has(.Left)
+        app.send(.Over, aiming)
+        let .Some(c) = app.next_order() else { assert false; return }
+        assert c.job == .Cancel && c.id == o.id && !app.state.mouse.is_caught()
+        assert !app.answer(o.id, mouse_says(1.0, 0.0, 0.0, 0.0), aiming)
+    }
+}
+
+test "the person takes the mouse back, and a phone never gives it" {
+    provide { std.sys.Host } {
+        let app = App.new<Aimed, Aiming>(Aimed { }, test_fonts()?, 100.0, 100.0)
+        for (trouble, refused) in [(Trouble.Dismissed, false), (.Refused, true), (.Offline, false)] {
+            app.send(.Play, aiming)
+            let .Some(o) = app.next_order() else { assert false; return }
+            assert app.answer(o.id, mouse_says(0.0, 0.0, 0.0, 2.0), aiming) && app.state.mouse.has(.Right)
+            assert app.answer(o.id, .Err(trouble), aiming)
+            assert app.state.mouse == CaughtMouse { refused }
+            assert !app.answer(o.id, mouse_says(1.0, 0.0, 0.0, 0.0), aiming)
+        }
+    }
+}

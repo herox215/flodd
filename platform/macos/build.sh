@@ -23,6 +23,7 @@ more=()
 if [ -n "${TEST:-}" ]; then more+=("$TEST"); fi # see tests/run.sh
 . platform/apple/parts.sh
 if [ "${uses/ device/}" != "$uses" ]; then more+=("$here/camera.m"); fi
+case " $uses " in *" all "*|*" catch "*) c+=(-DCATCHES); more+=("$desk/catch.c" "$here/catch.m") ;; esac
 code=$made/app.a
 if [ -n "${RELOAD:-}" ]; then c+=(-DRELOAD -DMATTER -DCOMPUTES); more+=("$desk/compute.c"); code=
 else

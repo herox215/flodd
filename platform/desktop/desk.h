@@ -119,6 +119,16 @@ bool forget_controls(uint32_t id);
 void add_stick(char **at, const char *end, float x, float y);
 void face_controls(bool on); // calls desk_pads, soon and then with each change, until it is `false`
 #endif
+#ifdef CATCHES // catch.c, for packages/flodd/extras/device/caught.blood
+void desk_catch(uint32_t id);
+bool forget_catch(uint32_t id);
+void tell_mouse(void); // the way since the last time, before each picture
+void face_catch(bool on); // hides the mouse and holds it where it is, or gives it back. It calls desk_caught once that is so, or desk_freed
+void desk_caught(void);
+void desk_freed(uint32_t code); // the person or the system took it back, as RESULT_DISMISSED, or never gives it, as RESULT_REFUSED
+void desk_mouse(float x, float y, float wheel); // to the right and down in logical pixels, and the wheel as in desk_wheel
+void desk_button(uint32_t bit, bool down); // 1 left, 2 right, 4 middle, 8 back, 16 forward
+#endif
 void desk_act(const Sense *s, uint32_t kind, float value);
 
 #ifdef RELOAD // hot reload, see dev.c

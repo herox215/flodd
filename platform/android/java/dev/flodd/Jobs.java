@@ -291,7 +291,9 @@ final class Jobs {
                 Runnable stop = running.remove(id);
                 if (stop != null) stop.run();
                 break;
-            default: Log.w("Flodd", "unknown order " + kind);
+            default: // such as one that only a computer carries out
+                Log.w("Flodd", "unknown order " + kind);
+                main.post(() -> answer(id, new Reply(Result.REFUSED)));
         }
     }
 

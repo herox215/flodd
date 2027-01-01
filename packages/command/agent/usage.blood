@@ -18,13 +18,15 @@ It prints the screen after the last step. A step is one argument:
     stick left 0 1      pushes the left or right stick of a gamepad to the right and ahead, from -1 to 1
     finger 1 NAME 0,-40 puts one of several fingers down, so far from the middle of NAME, and then moves it; `lift 1` takes it away
     mouse NAME 0,-40    puts the mouse there without a press, to see what shows below it; `mouse away` takes it out of the window
+    mouse by 40,-10     moves the mouse so far that a game has caught with Work.catch_mouse. It also hears `mouse wheel 100`, `press Mouse Left` and
+                        `release Mouse Left`, and `key Escape` takes the mouse away from it
     hear TEXT           the server says it over an open line, see Work.connect
     scroll NAME 300     moves a list or page by pixels, up with a minus; without NAME the first one
     find NAME           scrolls until it is in sight
     wait 4000           lets time pass, in milliseconds, from when the step before started a timer; timers fire only so
     open notes/5        opens an address in the app
     size 844x390        changes the window
-    system dark de-AT   what the system says: dark or light, still or moves, contrast or plain, bold or regular, text 1.3, a language
+    system dark de-AT   what the system says: dark or light, still or moves, contrast or plain, bold or regular, mouse or touch, text 1.3, a language
     restart             starts the app again with what it saved
     expect TEXT         fails unless a name or text on the screen contains it; `gone TEXT` is the opposite, for whole words
     expect NAME is on   or off, focused, open, shut, needed, wrong, 0.50 (a slider), "Milk" (what a field holds)
@@ -39,7 +41,7 @@ It prints the screen after the last step. A step is one argument:
     page FILE.png       saves everything that scrolls as one picture, side by side at 320, 390 and 1280 px, or at sizes behind
                         FILE such as `390 1280`
 
-While a game asks for held keys or a finger is down, time passes only with `wait`, 16 ms a picture.
+While a game asks for held keys, has the mouse or a finger is down, time passes only with `wait`, 16 ms a picture.
 
 NAME is a name as printed, part of one, `#id`, or `X,Y`. A role before it, as in `tap button Delete`, leaves out the
 others, and `Delete@2` is the second match.
@@ -74,7 +76,7 @@ What is different in a running app:
 - It goes on from where it is, for the next call too. `restart` starts it again, with what it saved.
 - Time is real, and so are its requests and its storage. A name or a text that is not there yet gets a few seconds to come.
 - After a change to the code it waits until the app has it. If that does not compile, it uses the app as it was, says so and fails.
-- `size`, `open`, `page`, `hear`, `system`, `press`, `release`, `stick` and shortcuts of the app do not work, and an app in a terminal gives no picture.
+- `size`, `open`, `page`, `hear`, `system`, `press`, `release`, `stick`, `mouse by` and shortcuts of the app do not work, and an app in a terminal gives no picture.
 - The steps go into the app itself. They need no permission, and leave the mouse, the keyboard and the clipboard alone.
 
 Options:

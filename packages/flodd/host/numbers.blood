@@ -272,6 +272,11 @@ pub const CALL: u32 = 42
 pub const CONTROLS: u32 = 43
 /// Run `compute` of the app with the body beside it, and answer with what it gives back, see `platform/compute`. Cancelling it may stop it.
 pub const COMPUTE: u32 = 44
+/// Give the mouse to the app alone: it is hidden and stays where it is. Answer with the status 100 once that is so, and then with each change. The body
+/// has four numbers as `f32` with the lowest byte first: how far it moved to the right and down in logical pixels, how far the wheel turned down in them, and
+/// the buttons that are down, as a sum of 1 left, 2 right, 4 middle, 8 back and 16 forward. Only those count that went down since. With Escape, and when the window
+/// is no longer in front, it ends as [[DISMISSED]]. [[REFUSED]] means that it never works here. Cancelling it lets the mouse go.
+pub const CATCH: u32 = 45
 
 // RESULT: how an order ends. From 100 on it is the status of an HTTP reply.
 

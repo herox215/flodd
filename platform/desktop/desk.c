@@ -396,6 +396,9 @@ static bool forget_more(uint32_t id) {
 #ifdef HOLDS
     if (forget_controls(id)) return true;
 #endif
+#ifdef CATCHES
+    if (forget_catch(id)) return true;
+#endif
 #ifdef CALLS
     if (call_hang_up(id)) return true;
 #endif
@@ -457,6 +460,9 @@ static bool take_order(void) {
 #ifdef HOLDS
     case ORDER_CONTROLS: desk_controls(id); break;
 #endif
+#ifdef CATCHES
+    case ORDER_CATCH: desk_catch(id); break;
+#endif
 #ifdef COMPUTES
     case ORDER_COMPUTE: compute_order(id, (uint8_t *)body, size[2]); break;
 #endif
@@ -493,14 +499,17 @@ static bool take_order(void) {
 #ifdef CALLS
     case ORDER_CALL: face_call(id, name, (uint8_t *)body, size[2]); break;
 #endif
-    // What this app was built without. One branch for both, so that an app with neither does not grow.
+    // What this app was built without. One branch for all, so that an app with none of them does not grow.
 #ifndef PROVES
     case ORDER_PROVE:
 #endif
 #ifndef CALLS
     case ORDER_CALL:
 #endif
-#if !defined(PROVES) || !defined(CALLS)
+#ifndef CATCHES
+    case ORDER_CATCH:
+#endif
+#if !defined(PROVES) || !defined(CALLS) || !defined(CATCHES)
         fl_answer(desk_app, id, RESULT_REFUSED, NULL, 0, NULL, 0); break;
 #endif
 #ifdef ENTERS
@@ -974,6 +983,9 @@ void desk_hover(float x, float y) {
 
 uint32_t desk_frame(double now, uint32_t *pixels, size_t count, int32_t damage[4]) {
     glide_on(now);
+#ifdef CATCHES
+    tell_mouse();
+#endif
     uint32_t bits = FRAME_AGAIN;
     // Words come in a few rounds: measured, then drawn, and once more for rows that came into view.
     for (int round = 0; bits & FRAME_AGAIN && round < 8; round++) {
