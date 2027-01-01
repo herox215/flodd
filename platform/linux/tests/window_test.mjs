@@ -29,7 +29,7 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
         .Beat => {
             s.beats += 1
             let _ = w.after(50.0, .Beat)
-            let _ = w.save("said", std.bytes.of_str("{\\"beats\\":\${s.beats},\\"hurries\\":\${s.hurries},\\"text\\":\\"\${s.text}\\",\\"pressed\\":\\"\${s.pressed}\\",\\"secret\\":\\"\${s.secret}\\",\\"loaded\\":\\"\${s.loaded}\\",\\"way\\":\\"\${s.way}\\"}"))
+            let _ = w.save("said", std.bytes.of_str("{\\"beats\\":\${s.beats},\\"hurries\\":\${s.hurries},\\"text\\":\\"\${s.text}\\",\\"pressed\\":\\"\${s.pressed}\\",\\"secret\\":\\"\${s.secret}\\",\\"loaded\\":\\"\${s.loaded}\\",\\"way\\":\\"\${s.way}\\",\\"menu\\":\${s.menu}}"))
         }
         .Typed(t) => s.text = t
         .Pressed => s.pressed = if w.reply() is .Ok(r) { r.text() } else { "none" }
@@ -81,6 +81,8 @@ try {
   env.DISPLAY = `:${String((await once(screen.stdio[3], "data"))[0]).trim()}`
   app = spawn(join(dir, "build/debug/linux/windowed"), [], { env, stdio: ["ignore", "inherit", "inherit"] })
   await seen("the app does not run", s => s.beats)
+  // A development build can show a space or an effect at any time, so it has the graphics driver from the start, see slim.h.
+  assert.match(readFileSync(`/proc/${app.pid}/maps`, "utf8"), /libEGL_\w+\.so|_dri\.so/, "the GPU does not draw")
 
   // Each secret waits for the one before, and what the app orders with an answer happens once.
   await seen("secrets", s => s.secret === "kept")
@@ -103,6 +105,7 @@ try {
   await sleep(300)
   const press = async (...keys) => { for (const key of keys) { run("xdotool", "key", key); await sleep(150) } }
   await press("Tab", "Tab", "Return")
+  await seen("a menu", s => s.menu) // a busy computer takes longer to open it
   await sleep(400)
   await press("Down", "Return")
   await seen("a choice in a menu", s => s.way === "c2")

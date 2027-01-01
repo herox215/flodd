@@ -1,7 +1,8 @@
 #pragma once
 // Loading the graphics driver takes ten times as long as the rest of the start, and most of the memory. So the core draws, and
 // GTK without a GPU too, unless a screen asks for more than that. GTK decides before it knows the screens, so the program starts
-// again for the GPU, with FLODD_GPU. Set by a person, it does the same. An app with `Ui.space` has much to draw and starts with the GPU.
+// again for the GPU, with FLODD_GPU. Set by a person, it does the same. An app with a space or an effect has much to draw and starts with
+// the GPU, and so does a development build, which can show both.
 #include <gtk/gtk.h>
 #include <stdbool.h>
 #include <string.h>

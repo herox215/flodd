@@ -46,9 +46,12 @@ case " $uses " in *" compute "*) c+=(-DCOMPUTES); more+=($desk/compute.c); extra
 case " $uses " in *" all "*|*" secret "*) c+=(-DSECRETS); more+=($here/secrets.c); needs="$needs, libsecret-1-0" ;; esac
 case " $uses " in *" all "*|*" enter "*) c+=(-DENTERS); more+=($here/enter.c) ;; esac
 case " $uses " in *" all "*|*" stream "*) c+=(-DSTREAMS) ;; esac
-case " $uses " in *" all "*) c+=(-DSPACE) ;; *" space "*) c+=(-DSPACE -DGPU) ;; esac
+# These are a lot to draw, so the program starts with the GPU, see platform/linux/slim.h. A development build has them from the start,
+# because an app can come to use them while it runs.
+case " $uses " in *" all "*|*" space "*|*" effect "*) c+=(-DGPU) ;; esac
+case " $uses " in *" all "*|*" space "*) c+=(-DSPACE) ;; esac
 for part in surfaces shade figures crowds grains sky mirrors lamps bloom sprays samples turn; do case " $uses " in *" all "*|*" $part "*) c+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done
-case " $uses " in *" all "*) c+=(-DEFFECT) ;; *" effect "*) c+=(-DEFFECT -DGPU) ;; esac
+case " $uses " in *" all "*|*" effect "*) c+=(-DEFFECT) ;; esac
 case " $uses " in *" all "*|*" looks "*) c+=(-DLOOKS) ;; esac
 case " $uses " in *" all "*|*" behind "*) c+=(-DBEHIND) ;; esac
 case " $uses " in *" all "*|*" record "*) c+=(-DRECORDS); more+=($here/record.c) ;; esac

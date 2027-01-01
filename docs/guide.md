@@ -1697,7 +1697,7 @@ names the exports of the core for every host in C.
 | | Linux | macOS |
 |---|---|---|
 | Window, input, clipboard | GTK 4.10 or newer, on Wayland and X11 | AppKit, macOS 15 or newer, Apple chips |
-| Drawing | the CPU, and OpenGL ES on a screen with more pixels a second than 1920 x 1080 at 120 Hz | Metal |
+| Drawing | the CPU, and OpenGL ES for spaces, effects and a screen with more pixels a second than 1920 x 1080 at 120 Hz | Metal |
 | Network | libsoup 3 | NSURLSession, only `https` |
 | Screen reader | AT-SPI, through GTK | NSAccessibility |
 | Result, in `out/linux/APP` or `out/macos/APP` | the program `APP`, and `APP.deb` with icon and menu entry | `TITLE.app`, and `APP.zip` to pass on |
@@ -1712,7 +1712,8 @@ names the exports of the core for every host in C.
 - On a Mac the window comes before the system says that the start is finished, which saves 20 ms. An app with links of its own waits for that word, because
   the link that starts it comes with it.
 - On Linux the graphics driver would take most of the start and of the memory, so the program leaves it out where the core draws fast
-  enough. X11 gets half the pixels. `FLODD_GPU=1 APP` starts a program with the GPU on any screen.
+  enough. X11 gets half the pixels. `FLODD_GPU=1 APP` starts a program with the GPU on any screen. An app with a space or an effect always
+  starts with it, and so do `flodd dev` and debug builds, whatever the app shows.
 - On Linux a screen reader hears what is typed and where the caret is with GTK 4.14 or newer. `ui.test_id` reaches no UI test, because GTK does not pass ids on.
 - `device.c` and `device.m`, for sharing, photos and notifications, are only in an app that uses them. They add about 7 KB. So are `gear.c` and `gear.m`, for files, sounds and lines, `views.c` and `views.m`, for videos and web pages, and the files for places, codes, secrets, signing in and the microphone.
 - `DEV=1` builds with checks that say where a trap happened.
