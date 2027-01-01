@@ -39,5 +39,9 @@ test "the list crosses as numbers, once per change" {
         next_frame(mut h, 1000.0)
         assert h.semantics(mut words, mut text, mut info) == NEW
         assert words[3] == TAPS | ON | NAMED
+        // A browser also asks for all of a page, and hears that it went nowhere.
+        let more: [u32; 3] = [0, 0, 1]
+        assert h.semantics(mut words, mut text, mut more) == SAME
+        assert more[0] == 1 && more[2] == flodd.NIL && h.reader.list.whole
     }
 }

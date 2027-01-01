@@ -15,9 +15,19 @@ const site = await new Promise((done, fail) => {
 const browser = await chromium.launch()
 
 // `about` is what the head of the page says.
-async function open(path, options = {}) {
+// `person` is for what test tools get at once and everybody else later.
+async function open(path, { person, ...options } = {}) {
   const context = await browser.newContext({ viewport: { width: 420, height: 900 }, locale: "en-US", ...options }), page = await context.newPage(), asked = []
   page.on("pageerror", err => { throw err })
+  // `first` are the links of its first list.
+  if (person) await page.addInitScript(() => {
+    Object.defineProperty(navigator, "webdriver", { value: false })
+    new MutationObserver((_, all) => {
+      if (!document.querySelector(".flodd-reader a")) return
+      window.first = [...document.querySelectorAll(".flodd-reader a")].map(a => a.textContent)
+      all.disconnect()
+    }).observe(document, { childList: true, subtree: true })
+  })
   page.on("request", r => asked.push(r.url().slice(site.length)))
   const got = await page.goto(site + path)
   if (options.javaScriptEnabled !== false) await page.waitForFunction(() => window.flodd && document.querySelector(".flodd-reader [role=heading], .flodd-reader :is(h1, h2)"))
@@ -102,6 +112,22 @@ const tests = {
     await title("Two walks")
     assert.equal(await path(), "/")
   },
+  async "Back leads there on a slow device too"() {
+    const { page, title } = await open("valley/")
+    // Without a GPU, and with a clock that runs 10 ms at each look, one picture takes many frames.
+    await page.addInitScript(() => {
+      const now = performance.now.bind(performance), context = HTMLCanvasElement.prototype.getContext
+      let late = 0
+      performance.now = () => now() + (late += 10)
+      HTMLCanvasElement.prototype.getContext = function (kind, ...more) { return kind === "2d" ? context.call(this, kind, ...more) : null }
+    })
+    await page.goto(`${site}de/meadow/`)
+    await page.waitForFunction(() => window.flodd)
+    await page.waitForTimeout(500)
+    assert.equal(await page.evaluate(() => history.state.flodd), 0)
+    await page.goBack()
+    await title("Along the valley")
+  },
   async "a section of the start has an address and no page of its own"() {
     const { page, tap, title, path, status } = await open("way/")
     assert.equal(status, 404)
@@ -112,6 +138,49 @@ const tests = {
     await page.waitForFunction(() => location.hash === "#way")
     assert.equal(await path(), "/#way")
     assert.doesNotMatch(await (await fetch(site + "sitemap.xml")).text(), /way/)
+  },
+  async "a person gets all of a long page a moment after its start"() {
+    const { page } = await open("", { viewport: { width: 420, height: 300 }, person: true })
+    const last = page.locator(".flodd-reader").getByRole("link", { name: "My account" })
+    await last.waitFor({ state: "attached", timeout: 5000 })
+    const first = await page.evaluate(() => window.first)
+    assert.ok(first.includes("How to get there") && !first.includes("My account"), `${first}`)
+    assert.equal(await page.evaluate(() => scrollY + document.querySelector(".flodd-reader .scrolls").scrollTop), 0)
+    // The Tab key goes through the whole page and back.
+    const stops = async key => {
+      const names = []
+      for (let i = 0; i < 6; i++) { await page.keyboard.press(key); names.push(await page.evaluate(() => document.activeElement.textContent)) }
+      return names
+    }
+    const all = ["How to get there", "Along the valley", "Across the meadows", "My account", "Deutsch"]
+    assert.deepEqual((await stops("Tab")).slice(0, 5), all)
+    await last.focus()
+    assert.deepEqual((await stops("Shift+Tab")).slice(0, 3), all.slice(0, 3).reverse())
+  },
+  async "after a link to a section the keyboard goes on there"() {
+    const sees = page => page.evaluate(() => { const a = document.activeElement; return [a.getAttribute("role"), a.textContent] })
+    const settled = page => page.waitForFunction(() => document.activeElement.textContent === "How to get there" && document.activeElement.getAttribute("role") === "heading", null, { timeout: 5000 })
+    for (const person of [false, true]) {
+      const size = { viewport: { width: 420, height: 300 }, person }
+      for (const way of ["key", "mouse", "address"]) {
+        const { page, tap, title } = await open(way === "address" ? "#way" : "", size)
+        await title("Two walks")
+        if (way === "mouse") await tap("How to get there")
+        if (way === "key") { await page.keyboard.press("Tab"); assert.deepEqual(await sees(page), [null, "How to get there"]); await page.keyboard.press("Enter") }
+        await settled(page)
+        await page.keyboard.press("Tab")
+        assert.deepEqual(await sees(page), [null, "My account"], `${way}, ${person}`)
+      }
+    }
+  },
+  async "a heading that is a link is both at once, and the first is the title"() {
+    const { page } = await open("")
+    const headings = await page.locator(".flodd-reader [role=heading]").evaluateAll(all => all.map(h => [h.ariaLevel, h.textContent, h.querySelector("a")?.textContent]))
+    assert.deepEqual(headings, [["1", "Two walks", undefined], ["2", "Along the valley", "Along the valley"], ["2", "Across the meadows", "Across the meadows"], ["2", "How to get there", undefined]])
+    assert.equal(await page.locator(".flodd-reader").getByText("Along the valley", { exact: true }).count(), 1)
+    const plain = await open("", { javaScriptEnabled: false })
+    assert.equal(await plain.page.getByRole("heading", { level: 2 }).getByRole("link", { name: "Along the valley" }).count(), 1)
+    assert.equal(await plain.page.getByRole("link", { name: "Along the valley" }).count(), 1)
   },
   async "a page names its own address, and none after the app went on"() {
     const { page, tap, title, about } = await open("")

@@ -12,6 +12,7 @@ enum { PAUSE = 100 };
 @property(nonatomic) Sense sense;
 @property(nonatomic) uint64_t within; // the id of what it lies in
 @property(nonatomic, copy) NSString *content;
+@property(nonatomic) bool heads; // a button or link that is all of a heading
 @property(nonatomic) NSMutableArray<FloddPart *> *inside; // what a group, list or table holds, which is no stop itself
 @end
 
@@ -100,7 +101,7 @@ static bool scroll_to(Sense page, float to) {
     case ROLE_TEXT: case ROLE_ROW: case ROLE_STATUS: case ROLE_ALERT: case ROLE_CELL: case ROLE_HEAD: t = UIAccessibilityTraitStaticText; break;
     default: if (_sense.flags & FLAG_TAPS) t = UIAccessibilityTraitButton; break;
     }
-    return t;
+    return _heads ? t | UIAccessibilityTraitHeader : t;
 }
 
 - (NSString *)accessibilityValue {
@@ -240,12 +241,20 @@ static FloddPart *twin(const Sense *s, uint64_t within, NSString *label, NSStrin
     return nil;
 }
 
-// The control beside a text whose name has the same words, so nobody needs to hear them twice: the texts right before it, or the one behind
-// something to tick. NULL for any other entry.
+// The button or link that is all of this heading, such as one that opens what is below.
+static const Sense *heads(const Sense *list, uint32_t count, uint32_t i, const char *text) {
+    const Sense *s = &list[i], *to = s + 1;
+    return s->role == ROLE_HEADING && !s->test_id_len && i + 1 < count && to->flags & FLAG_TAPS && to->parent == s->parent && to->label_len == s->label_len
+        && !memcmp(text + to->label, text + s->label, s->label_len) ? to : NULL;
+}
+
+// The control beside a text whose name has the same words, so nobody needs to hear them twice: the texts right before it, the one behind
+// something to tick, or the heading that it is in. NULL for any other entry.
 static const Sense *echo_of(const Sense *list, uint32_t count, uint32_t i, const char *text) {
     const Sense *s = &list[i];
     // The month of a calendar stands in the button above it and is only said when it changes.
     if (s->role == ROLE_STATUS) for (uint32_t k = i; k-- && i - k < 4;) if (list[k].flags & FLAG_TAPS && list[k].label_len == s->label_len && !memcmp(text + list[k].label, text + s->label, s->label_len)) return &list[k];
+    if (s->role == ROLE_HEADING) return heads(list, count, i, text);
     if (s->role != ROLE_TEXT || s->test_id_len) return NULL;
     if (i && (s[-1].role == ROLE_CHECKBOX || s[-1].role == ROLE_SWITCH || s[-1].role == ROLE_CHOICE) && s[-1].label_len == s->label_len
         && !memcmp(text + s[-1].label, text + s->label, s->label_len)) return s - 1;
@@ -349,6 +358,7 @@ NSArray *reader_parts(void) {
         FloddPart *p = known[@(id_of(s))] ?: twin(s, within, label, test, list, count) ?: [[FloddPart alloc] initWithAccessibilityContainer:window_view()];
         p.sense = *s;
         p.within = within;
+        p.heads = i && heads(list, count, i - 1, text);
         p.accessibilityLabel = label;
         p.accessibilityCustomActions = nil;
         p.accessibilityContainer = in;
@@ -405,6 +415,12 @@ static void tell(void) {
     const Place next = next_place(id_of(&on), list, count, text);
     const bool news = is_news(id_of(&on), (Seen){list, count, text});
     FloddPart *to = next.to ? known[@(next.to)] : nil;
+    // What nobody hears twice is no part. Its button is.
+    for (uint32_t i = 0; next.to && !to && i < count; i++) if (id_of(&list[i]) == next.to) {
+        const Sense *echo = echo_of(list, count, i, text);
+        to = echo ? known[@(id_of(echo))] : nil;
+        break;
+    }
     while (to.inside) to = to.inside.firstObject;
     if (to) here = to;
     desk_go(next.to); // the keys of a keyboard come along

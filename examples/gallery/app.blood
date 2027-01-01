@@ -2,7 +2,7 @@
 namespace gallery
 
 @derive(Eq, flodd.Keep)
-pub enum Msg { Start, Web, Find(str), Take(u64), Mail(str), Password(str), Code(str), Peek, Send, Page(u64), Dark, RightToLeft, Count, Filter(u64), Size(u64), Tab(u64), More, Turn(u64), Refresh, Fresh, Held, Remove(u64), AskDay(bool), Day(flodd.DateStep), AskTime(bool), Time(flodd.Time), Menu(bool), Sort(u64), Drawer(bool), Go(u64), Move(u64, u64), Archive, Undo, Cut, Quiet, Load, Zoom(flodd.Zoom), Tilt(f32), Sorted(flodd.Sorted), Prices(f32, f32) }
+pub enum Msg { Start, Web, Find(str), Take(u64), Mail(str), Password(str), Code(str), Peek, Send, Page(u64), Dark, RightToLeft, Count, Filter(u64), Size(u64), Tab(u64), More, Older, Turn(u64), Refresh, Fresh, Held, Remove(u64), AskDay(bool), Day(flodd.DateStep), AskTime(bool), Time(flodd.Time), Menu(bool), Sort(u64), Drawer(bool), Go(u64), Move(u64, u64), Archive, Undo, Cut, Quiet, Load, Zoom(flodd.Zoom), Tilt(f32), Sorted(flodd.Sorted), Prices(f32, f32) }
 
 @derive(flodd.Keep)
 pub struct State {
@@ -15,6 +15,7 @@ pub struct State {
     size: u64 = 1
     tab: u64 = 0
     more: bool = false
+    older: bool = false
     turn: u64 = 0
     /// The list is loading again.
     fresh: bool = false
@@ -84,6 +85,7 @@ pub fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
         .Size(i) => s.size = i
         .Tab(i) => s.tab = i
         .More => s.more = !s.more
+        .Older => s.older = !s.older
         .Turn(i) => s.turn = i
         .Refresh => { s.menu = false; s.fresh = true; let _ = w.after(1200.0, .Fresh) }
         .Fresh => { s.fresh = false; s.refreshed += 1 }
@@ -237,6 +239,16 @@ priv fn lists(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
             ui.text_box("These rows exist only while they are open.", flodd.TextStyle { size: 15.0, color: th.muted }, flodd.Style { pad: flodd.Insets.xy(12.0, 4.0) })
         }
     }
+    // A title that opens what is below it is a heading and a button, which a reader says at once.
+    ui.meaning(flodd.Meaning { role: .Heading })
+    ui.column(flodd.Style { w: .Fill }) { mut ui =>
+        ui.opens(s.older)
+        ui.tappable(flodd.Style { w: .Fill, h: .Least(flodd.TOUCH), cross: .Center, main: .Between }, .Older) { mut ui =>
+            ui.text("Older", th.heading())
+            ui.icon(if s.older { flodd.icons.EXPAND_LESS } else { flodd.icons.EXPAND_MORE }, 24.0, th.muted)
+        }
+    }
+    if s.older { ui.text("There is nothing older.", th.body()) }
 }
 
 priv fn grids(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {

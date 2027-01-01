@@ -24,7 +24,7 @@ function pixelScreen(e, app, canvas) {
   const damage = e.blood_alloc(16, 16) >>> 0
   let px = 0, len = 0, wide, next, x, y, w, end = 0
   // The row to go on with, and the first `count` stripes of a picture that is not finished: nobody sees the half of one.
-  let top = 0, kept = [], count = 0
+  let top = 0, kept = [], count = 0, bits = 0
   const lay = (image, at) => {
     next = fit(canvas, next)
     paint.putImageData(image, 0, at, x, 0, w, Math.min(STRIPE, end - at))
@@ -58,8 +58,9 @@ function pixelScreen(e, app, canvas) {
     },
     frame(now, all) {
       const until = all ? Infinity : performance.now() + TURN
-      if (!draw(until)) return FRAME.animating
-      const bits = e.fl_frame(app, now, 0, 0, damage, 4)
+      // While a picture is still drawn, the app has as many screens as before.
+      if (!draw(until)) return bits & ~255 | FRAME.animating
+      bits = e.fl_frame(app, now, 0, 0, damage, 4)
       if (bits & FRAME.changed) {
         let h
         [x, y, w, h] = new Int32Array(e.memory.buffer, damage, 4)

@@ -6,13 +6,22 @@ import { lay } from "./screen.js"
 import { secrecy } from "./typing.js"
 
 const NOWHERE = 0xffffffff // an entry that lies in no other
+//#ifdef TEXTS
 // What a browser may fill in, by the purpose of a field, see `flodd.embed.Host.field`.
 const FILLS = ["off", "url", "email", "off", "tel", "current-password", "current-password", "username", "new-password", "off", "one-time-code"]
+const FIELDS = `
+.flodd-reader .field > * { width: 100%; height: 100%; font-size: 16px; cursor: text; user-select: text; -webkit-user-select: text }
+.flodd-reader .field > ::placeholder { color: transparent }
+.flodd-reader .field > ::selection { background: none }
+.flodd-reader .field > :autofill { opacity: 0 }`
+//#endif
 // While the picture moves, the elements wait until it rests this long, but not longer than the second. Making them takes
 // a slow phone some milliseconds, which would hold up a page that is pushed. So it waits for that page to rest, and counts the second
 // time only from COAST after the last push. A test tool would take the old places for those of a page that rests, and press what is
 // there now, so for one they are always new.
 const PAUSE = 100, LONGEST = 500, COAST = 1000
+// The first list has only what is near the window, so that the start of a slow phone stays short. All of the page follows this much later.
+const GROWS = 1000
 
 const ROLES = {
   [ROLE.heading]: "heading", [ROLE.status]: "status", [ROLE.checkbox]: "checkbox", [ROLE.switch]: "switch", [ROLE.progress]: "progressbar",
@@ -41,15 +50,13 @@ const CSS = `
 .flodd-reader button { padding: 0 16px; font-size: 16px; text-align: left; white-space: normal }
 .flodd-reader a { text-decoration: none; -webkit-touch-callout: default }
 .flodd-reader .words { white-space: pre-wrap; overflow-wrap: break-word }
-.flodd-reader .field > * { width: 100%; height: 100%; font-size: 16px; cursor: text; user-select: text; -webkit-user-select: text }
-.flodd-reader .field > ::placeholder { color: transparent }
-.flodd-reader .field > ::selection { background: none }
-.flodd-reader .field > :autofill { opacity: 0 }
 .flodd-reader .scrolls { overflow: hidden scroll; scrollbar-width: none; overscroll-behavior: contain; scroll-behavior: auto }
 .flodd-reader ::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: 24px; height: 100%; background: none }
 .flodd-reader ::-moz-range-thumb { width: 24px; height: 100%; border: 0; background: none }
 .flodd-reader ::-moz-range-track { background: none }
-.flodd-reader :is(a, button, input, textarea, .scrolls):focus-visible { outline: 2px solid #1a5fd0; outline-offset: -2px; box-shadow: inset 0 0 0 4px #fff }
+.flodd-reader :is(a, button, input, textarea, .scrolls):focus-visible { outline: 2px solid #1a5fd0; outline-offset: 2px; box-shadow: 0 0 0 2px #fff }
+.flodd-reader :is(.tight, .scrolls):focus-visible { outline-offset: -2px; box-shadow: inset 0 0 0 4px #fff }
+.flodd-reader :focus-within { overflow-clip-margin: 4px }
 .flodd-reader .typed > :focus-visible,
 .flodd-reader.pressed :is(a, button, .scrolls):focus-visible { outline: none; box-shadow: none }`
 
@@ -58,6 +65,9 @@ const CSS = `
 export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   const style = document.createElement("style")
   style.textContent = CSS
+//#ifdef TEXTS
+  style.textContent += FIELDS
+//#endif
   document.head.append(style)
   // Maestro turns the wheel only over an element of this name, and scrolls the page otherwise, which has nothing to scroll.
   const root = document.createElement("flutter-view")
@@ -70,18 +80,28 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   root.addEventListener("scroll", ev => { if (ev.target.scrollLeft) ev.target.scrollLeft = 0 }, true)
   // The elements say everything; the picture itself has nothing to add.
   root.setAttribute("aria-label", canvas.getAttribute("aria-label") ?? "")
-  root.setAttribute("role", "region")
   canvas.removeAttribute("aria-label")
   canvas.setAttribute("aria-hidden", "true")
 
   const known = new Map() // key of an entry: { el, tag, role, ... } as last written
-  const info = e.blood_alloc(8, 16) >>> 0
+  const info = e.blood_alloc(12, 16) >>> 0
   let words = 0, count = 0, text = 0, bytes = 0
   let dirty = true, last = 0, before = 0, pushed = -COAST, timer = 0, urgent = false, quiet = false
   // Keys of elements that had the focus when they went away, for the way back from a dialog or screen.
   const trail = []
   let order = [] // all of them, as in the list
   let editing = null, pressed = null
+  // The Tab key, the list of headings and the search of the browser reach only what is there. A test tool gets it at once.
+  let whole = navigator.webdriver
+//#ifdef GOALS
+  // What was pressed last, or `root` while the address of the page names a part of it, until the person does something else. Where the app
+  // scrolls to then, the keyboard and a reader go on, as after a link within any page.
+  let left = location.hash ? root : null, goal = NOWHERE
+  const leaves = node => { left = node; goal = NOWHERE }
+//#endif
+
+  // What was pressed says its new words once, such as "Copied". Later it may change for other reasons, such as the time on it.
+  const speaks = node => { node.news = 2; attribute(node, "aria-live", "polite") }
 
   const act = (id, kind, value = 0) => {
     urgent = true
@@ -93,8 +113,13 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   // Answers null when nothing changed.
   function read() {
     for (;;) {
-      const answer = e.fl_semantics(app, words, count * SENSE.words, text, bytes, info, 2)
-      const [items, length] = new Uint32Array(e.memory.buffer, info, 2)
+      new Uint32Array(e.memory.buffer, info, 3)[2] = whole ? 1 : 0
+      const answer = e.fl_semantics(app, words, count * SENSE.words, text, bytes, info, 3)
+      const [items, length, part] = new Uint32Array(e.memory.buffer, info, 3)
+//#ifdef GOALS
+      // It is told once.
+      if (part !== NOWHERE) goal = part
+//#endif
       if (answer === SENSE.new) return items
       if (answer !== SENSE.too_small) return null
       if (words) e.blood_free(words, count * SENSE.words * 4)
@@ -107,6 +132,12 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     }
   }
 
+  // What the input of typing.js says like the field that it stands for.
+  let likewise = []
+//#ifdef STATES
+  likewise = ["aria-invalid", "aria-required", "aria-describedby"]
+//#endif
+//#ifdef TEXTS
   // Puts the input of typing.js in the place of a field, or of none. Only one of both has the name.
   const ownName = keyboard.input().getAttribute("aria-label")
   let seat = keyboard.input()
@@ -122,14 +153,12 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     if (node) stand(node, true)
     const name = node?.label || ownName
     if (seat.getAttribute("aria-label") !== name) seat.setAttribute("aria-label", name)
-//#ifdef STATES
-    for (const state of ["aria-invalid", "aria-required", "aria-describedby"]) {
+    for (const state of likewise) {
       const value = node?.set[state] ?? null
       if (seat.getAttribute(state) === value) continue
       if (value === null) seat.removeAttribute(state)
       else seat.setAttribute(state, value)
     }
-//#endif
   }
   function stand(node, away) {
     attribute(node, "role", away ? "group" : null)
@@ -190,6 +219,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     own.addEventListener("change", filled)
     return type
   }
+//#endif
 
   // Only these may leave the app: an address can come from outside, and `javascript:` would run in the page.
   function address(text) {
@@ -203,16 +233,16 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   const forBrowser = ev => ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey || ev.button > 0
 
   // A cell of a table says its words itself, or holds elements that do.
-  const kind = (role, flags, said) => role === ROLE.field && flags & FLAG.lines ? `${role} lines` : (role === ROLE.cell || role === ROLE.head) && said ? `${role} words` : `${role}`
+  const kind = (role, flags, said, heads) => role === ROLE.field && flags & FLAG.lines ? `${role} lines` : (role === ROLE.cell || role === ROLE.head) && said ? `${role} words` : heads ? `${role} heads` : `${role}`
   const isText = role => role === ROLE.text || role === ROLE.heading || role === ROLE.status || role === ROLE.alert
 
-  function make(id, role, flags, said) {
+  function make(id, role, flags, said, heads) {
     const el = document.createElement(TAGS[role] ?? "div")
-    const node = { id, el, own: el, role, kind: kind(role, flags, said), set: {}, box: "", scroll: 0, spacer: null, parent: null }
+    const node = { id, el, own: el, role, kind: kind(role, flags, said, heads), set: {}, box: "", scroll: 0, spacer: null, parent: null }
     if (isText(role)) el.className = "words"
     if (ROLES[role]) el.setAttribute("role", node.set.role = ROLES[role])
     if (el.type === "submit") el.type = "button"
-    if (role === ROLE.heading) { el.setAttribute("aria-level", "2"); el.tabIndex = -1 }
+    if (role === ROLE.heading) el.tabIndex = -1
     if (role === ROLE.dialog) { el.setAttribute("aria-modal", "true"); el.tabIndex = -1 }
     if (role === ROLE.menu) el.tabIndex = -1
     if (role === ROLE.progress) { el.setAttribute("aria-valuemin", "0"); el.setAttribute("aria-valuemax", "100") }
@@ -223,7 +253,9 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       // The picture follows the finger; the browser's own slider must not.
       el.addEventListener("touchstart", ev => ev.preventDefault(), { passive: false })
     }
+//#ifdef TEXTS
     if (role === ROLE.field) node.type = makeField(node, flags & FLAG.lines)
+//#endif
     if (role === ROLE.scroll || role === ROLE.list) {
       el.classList.add("scrolls")
       el.tabIndex = -1
@@ -256,7 +288,13 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     }
     if (ev.detail !== 0) return
     if (node.type) node.type()
-    else if (node.taps) act(node.id, ACT.tap)
+    else if (node.taps) {
+      speaks(node)
+//#ifdef GOALS
+      leaves(node)
+//#endif
+      act(node.id, ACT.tap)
+    }
   })
   // A right click or the menu key. A finger that rests has reached the core already.
   root.addEventListener("contextmenu", ev => {
@@ -275,6 +313,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     if (value === null) el.removeAttribute(name)
     else el.setAttribute(name, value)
   }
+  const top = { el: root, set: {} }
   const words_of = (node, text) => { if (node.set.text !== text) node.el.textContent = node.el.said = node.set.text = text }
   const percent = v => `${Math.round(v * 100)}`
 
@@ -289,7 +328,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     attribute(node, "data-testid", s.testId || null, node.own)
     // The arrow keys move a slider the way it is seen.
     attribute(node, "dir", s.flags & FLAG.back ? "rtl" : null, node.own)
-    node.x = s.x; node.y = s.y; node.taps = !!(s.flags & FLAG.taps); node.holds = !!(s.flags & FLAG.holds)
+    node.x = s.x; node.y = s.y; node.h = s.h; node.taps = !!(s.flags & FLAG.taps); node.holds = !!(s.flags & FLAG.holds)
 //#ifdef STATES
     const wrong = !!(s.flags & FLAG.wrong)
     attribute(node, "aria-invalid", wrong ? "true" : null, node.own)
@@ -304,12 +343,13 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     node.wrong = wrong
 //#endif
     if (isText(role)) {
-      words_of(node, s.label)
+      if (!node.kind.endsWith("heads")) words_of(node, s.label)
       // In its size on the screen, the browser marks a word it finds at about the right place.
       if (node.font !== s.value) { node.font = s.value; el.style.fontSize = `${s.value}px` }
       return
     }
     // The name of a button is text, as everywhere on the web, so that tools and find in page see it.
+    if (node.news && node.set.text !== s.label && !--node.news) attribute(node, "aria-live", null)
     if (TAGS[role] === "button" || role === ROLE.link) words_of(node, s.label)
     else if (node.kind.endsWith("words")) words_of(node, s.label)
     else if (role !== ROLE.field) attribute(node, "aria-label", s.label || null)
@@ -363,6 +403,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       attribute(node, "aria-valuetext", s.row > 1 ? `${Math.round((1 - s.value) * (s.row - 1)) + 1}` : s.content || `${percent(s.value)} %`)
       if (el.value !== percent(s.value)) el.value = percent(s.value)
     }
+//#ifdef TEXTS
     if (role === ROLE.field) {
       node.label = s.label
       attribute(node, "placeholder", s.label || null, node.own)
@@ -374,6 +415,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       if (node.own.value !== s.content && node.own !== keyboard.input()) node.own.value = s.content
       if (editing !== node) stand(node, false)
     }
+//#endif
     if (role === ROLE.row) {
       attribute(node, "aria-posinset", `${s.row + 1}`)
       attribute(node, "aria-setsize", `${above?.rows ?? -1}`)
@@ -394,20 +436,30 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     last = performance.now()
     dirty = urgent = false
     const items = read()
-    if (items === null) return
+    if (items === null) {
+//#ifdef GOALS
+      arrive()
+//#endif
+      return
+    }
     const w = new Uint32Array(e.memory.buffer, words, items * SENSE.words)
     const f = new Float32Array(e.memory.buffer, words, items * SENSE.words)
     const utf8 = new Uint8Array(e.memory.buffer, text, bytes), decoder = new TextDecoder()
     const part = (at, length) => length ? decoder.decode(utf8.subarray(at, at + length)) : ""
+    // A heading can be all one button or link, such as one that opens what is below. It holds that here, so that a reader says both at once.
+    let heads = () => false
+//#ifdef HEADS
+    heads = (at, to = at + SENSE.words) => w[at + 2] === ROLE.heading && w[to + 3] & FLAG.taps && w[to + 4] === w[at + 4] && part(w[to + 11], w[to + 12]) === part(w[at + 11], w[at + 12])
+//#endif
     const active = document.activeElement
     let had = node_of(active)
     const past = order, line = order = [], cursor = new Map()
-    let typed = null
+    let typed = null, title = null
     // What is gone or became something else goes first. Then the rest is in order already and nothing with the focus has
     // to move.
     const key = at => BigInt(w[at + 1]) << 32n | BigInt(w[at])
     const stay = new Map()
-    for (let at = 0; at < w.length; at += SENSE.words) stay.set(key(at), kind(w[at + 2], w[at + 3], w[at + 12]))
+    for (let at = 0; at < w.length; at += SENSE.words) stay.set(key(at), kind(w[at + 2], w[at + 3], w[at + 12], heads(at)))
     for (const [id, node] of known) {
       if (stay.get(id) === node.kind) continue
       if (node === had && !stay.has(id)) trail.push(id)
@@ -415,20 +467,25 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       known.delete(id)
     }
     if (trail.length > 20) trail.shift()
+//#ifdef TEXTS
     // The field that is typed into went out of sight. Typing goes on without its element.
     if (had && had.own === keyboard.input() && !had.own.isConnected) { had = undefined; keyboard.mirror() }
+//#endif
     for (let i = 0, at = 0; i < items; i++, at += SENSE.words) {
       const id = key(at), role = w[at + 2]
       let node = known.get(id)
-      if (!node) known.set(id, node = make(id, role, w[at + 3], w[at + 12]))
+      if (!node) known.set(id, node = make(id, role, w[at + 3], w[at + 12], heads(at)))
       line.push(node)
-      const above = w[at + 4] === NOWHERE ? null : line[w[at + 4]]
+      const above = i && heads(at - SENSE.words) ? line[i - 1] : w[at + 4] === NOWHERE ? null : line[w[at + 4]]
+      if (role === ROLE.heading) { attribute(node, "aria-level", title ? "2" : "1"); title = node }
       write(node, {
         flags: w[at + 3], x: f[at + 5], y: f[at + 6], w: f[at + 7], h: f[at + 8], value: f[at + 9], reach: f[at + 10],
         label: part(w[at + 11], w[at + 12]), content: part(w[at + 13], w[at + 14]), row: w[at + 15],
         testId: part(w[at + 16], w[at + 17]),
       }, above, line[i - 1])
+//#ifdef TEXTS
       if (role === ROLE.field && w[at + 3] & FLAG.focused) typed = node
+//#endif
       // Moving an element would take its focus, so only those out of order are moved.
       const into = above?.el ?? root
       const before = cursor.has(into) ? cursor.get(into) : above?.spacer ? above.spacer.nextSibling : into.firstChild
@@ -441,7 +498,11 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       }
       node.parent = above
     }
+//#ifdef TEXTS
     standIn(typed)
+//#endif
+    // All of it is what the page is about, unless the app says which part.
+    attribute(top, "role", line.some(n => n.role === ROLE.main) ? "region" : "main")
 //#ifdef SETS
     // The Tab key stops once in a box of choices, at the one that is on or else the first. The arrows go on from there.
     const stops = new Map()
@@ -458,6 +519,10 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       node.shown = node.scroll = node.el.scrollTop
     }
     place(had, past)
+    if (!whole) { whole = true; setTimeout(() => { dirty = true; update() }, GROWS) }
+//#ifdef GOALS
+    arrive()
+//#endif
   }
 
   const focus = node => {
@@ -502,17 +567,40 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     if (!free || !(had || closed)) return
     // It was only moved.
     if (had && known.get(had.id) === had) return focus(had)
-    // What comes before it can give it another element.
-    const twin = had && order.find(n => !past.includes(n) && n.parent === had.parent && n.kind === had.kind && ["text", "aria-label", "data-testid"].every(name => n.set[name] === had.set[name]))
-    if (twin) return focus(twin)
+    // What comes before it can give it another element, and a switch for the look of all the boxes around it too. Another page may have a button of
+    // the same name, which is another one, and so may be each of several.
+    const heads = n => n.role === ROLE.heading, title = order.find(heads), same = title?.set.text === past.find(heads)?.set.text
+    const way = n => n && [n.kind, n.set.text, n.set["aria-label"], n.set["data-testid"], way(n.parent)] + ""
+    const old = way(had), twins = order.filter(n => way(n) === old && (same || n.parent === had.parent) && !past.includes(n))
+    const twin = twins.find(n => !twins[1] || n.parent === had.parent)
+    if (twin) {
+//#ifdef GOALS
+      if (left === had) left = twin
+//#endif
+      return focus(twin)
+    }
     // A row that scrolled away leaves the focus to its list.
     for (let up = had?.parent; up; up = up.parent) if (up.moved && known.get(up.id) === up) return focus(up)
     // A new page begins at its heading.
-    const title = order.find(n => n.role === ROLE.heading)
     if (closed && from && !known.has(from.id)) return focus(beside(from, below) ?? title)
-    for (let i = trail.length - 1; i >= 0; i--) if (known.has(trail[i])) return focus(known.get(trail.splice(i)[0]))
+    for (let i = trail.length; i--;) if (known.has(trail[i])) return focus(known.get(trail.splice(i)[0]))
     if (had) focus((past.includes(title) || !title) && beside(had, past) || title)
   }
+
+//#ifdef GOALS
+  // Something pressed that stays in sight keeps the focus, such as the button that sends a message and shows it, but not a link.
+  function arrive() {
+    if (!left || goal === NOWHERE) return
+    const to = order.slice(goal).find(n => n.role === ROLE.heading || n.own.tabIndex >= 0)
+    goal = NOWHERE
+    let page = left.parent
+    while (page && !page.spacer) page = page.parent
+    const here = left === root ? [document.body, canvas, root].includes(document.activeElement)
+      : left.role === ROLE.link || known.get(left.id) !== left || page && (left.y + left.h <= page.y || left.y >= page.y + page.h)
+    left = null
+    if (here && to) focus(to)
+  }
+//#endif
 
   // What to go on with when one of `past` is gone: the next control in the innermost box that is left, else the one before.
   function beside(gone, past) {
@@ -526,13 +614,24 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
 
   // The focus also moves without the user, such as after Back. Browsers would then show its ring to someone who only
   // uses a mouse or a finger. Fields keep theirs, as everywhere on the web.
-  document.addEventListener("pointerdown", () => root.classList.add("pressed"), true)
+  document.addEventListener("pointerdown", () => {
+    root.classList.add("pressed")
+//#ifdef GOALS
+    left = null
+//#endif
+  }, true)
   document.addEventListener("keydown", ev => {
+//#ifdef GOALS
+    left = null
+//#endif
     if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key !== "Shift") root.classList.remove("pressed")
   }, true)
 
   // The next row must be there before the next Tab, even while the key is held.
   root.addEventListener("focusin", ev => {
+    // The ring goes around it, off its letters, or inside what is as wide as the page.
+    const on = ev.target
+    on.classList.toggle("tight", on.offsetWidth > (on.parentNode.closest?.(".scrolls") ?? root).offsetWidth - 8)
     if (quiet) return
     const node = node_of(ev.target)
     for (let up = node?.parent; up; up = up.parent) if (up.spacer) {
@@ -540,6 +639,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       return now()
     }
   })
+//#ifdef TEXTS
   // Tab leaves the input as if the field itself had the focus.
   document.addEventListener("keydown", ev => {
     if (ev.key !== "Tab" || !editing || ev.target !== keyboard.input()) return
@@ -554,6 +654,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     const field = ev.target === keyboard.input() && editing
     if (field) queueMicrotask(() => { if (document.activeElement === document.body && document.hasFocus()) { standIn(null); focus(field) } })
   })
+//#endif
 
   return {
     root, update,
@@ -574,7 +675,12 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       timer = setTimeout(update, last && moving ? Math.max(0, Math.min(PAUSE, Math.max(last, pushed + COAST) + LONGEST - at)) : 0)
     },
     // A finger or a wheel moves something now.
-    push() { pushed = performance.now() },
+    push() {
+      pushed = performance.now()
+//#ifdef GOALS
+      left = null
+//#endif
+    },
     size: () => lay(root, canvas),
     // Answers true when a press on a link is for the browser and not for the app.
     leaves: ev => !!ev.target.closest?.(".flodd-reader a[href]") && forBrowser(ev),
@@ -591,6 +697,12 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
         quiet = true
         pressed.el.focus({ preventScroll: true, focusVisible: false })
         quiet = false
+      }
+      if (pressed?.taps) {
+        speaks(pressed)
+//#ifdef GOALS
+        leaves(pressed)
+//#endif
       }
       // The state must be right when the press is over: a test tool looks at once whether a checkbox is on, see `frame`. For everybody else the browser shows the answer first.
       if (pressed?.taps) {

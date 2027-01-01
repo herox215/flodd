@@ -14,11 +14,13 @@ priv struct Reader {
 /// upper half, role, flags, number of the entry it lies in (or `NIL`), x, y, w, h in logical
 /// pixels, value, reach, start and length of the name, start and length of a field's content, a link's address or the word for a tab, row,
 /// start and length of the test id. Places, value and reach are `f32`; names, contents and test ids are byte ranges of `text`. `info`
-/// receives the number of entries and of text bytes.
+/// receives the number of entries and of text bytes, and with room for a third number the entry that [[flodd.Ui.show]] has just scrolled to, or
+/// `NIL`. What stands there before says with 1 that the list should have all of a page, as a browser needs it for the Tab key and its search.
 ///
 /// Answers `SAME` and writes nothing when the list is what the host has already, and `TOO_SMALL`
 /// when `words` or `text` has no room for what `info` says.
 pub fn Host.semantics<S, Msg>(mut host: Host<S, Msg>, mut words: [u32], mut text: [u8], mut info: [u32], parts: flodd.Parts = flodd.Parts { }) -> u32 {
+    host.reader.list.whole = info.len() >= 3 && info[2] == 1
     host.app.semantics(mut host.reader.list, parts)
     host.reader.words.clear()
     for s in host.reader.list.items { push(mut host.reader.words, s) }
@@ -26,6 +28,7 @@ pub fn Host.semantics<S, Msg>(mut host: Host<S, Msg>, mut words: [u32], mut text
         info[0] = host.reader.list.items.len().to_u32()
         info[1] = host.reader.list.text.len().to_u32()
     }
+    if info.len() >= 3 { info[2] = host.reader.list.goal ?? flodd.NIL }
     if host.reader.words == host.reader.told && host.reader.list.text == host.reader.told_text { return SAME }
     if host.reader.words.len() > words.len() || host.reader.list.text.len() > text.len() { return TOO_SMALL }
     for i in 0..host.reader.words.len() { words[i] = host.reader.words[i] }

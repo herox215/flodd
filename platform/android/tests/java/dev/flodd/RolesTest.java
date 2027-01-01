@@ -196,6 +196,19 @@ public class RolesTest extends Reading {
     }
 
     @Test
+    public void aHeadingThatIsAButtonIsSaidOnce() {
+        act(find("Lists"), CLICK);
+        int found = 0;
+        for (int number : all()) {
+            AccessibilityNodeInfo one = reader.createAccessibilityNodeInfo(number);
+            if (!"Older".contentEquals(String.valueOf(one.getContentDescription())) && !"Older".contentEquals(String.valueOf(one.getText()))) continue;
+            if (one.isImportantForAccessibility()) { found++; assertTrue(one.isHeading() && one.isClickable()); }
+        }
+        assertEquals(1, found);
+        assertFalse(info("More details").isHeading());
+    }
+
+    @Test
     public void whatMovesToAnotherPlaceStaysTheSame() {
         act(find("Notices"), CLICK);
         int check = find("Check");

@@ -188,6 +188,30 @@ test "a list goes to a row, and a row above that grows does not push the others"
     }
 }
 
+test "a reader gets all of a page if it wants that, and learns once where the page went" {
+    provide { std.sys.Host } {
+        let r = feed_reader(Posts { rows: 0, feed: Feed { }, form: true })?
+        let list = Semantics { }
+        r.app.semantics(mut list)
+        for s in list.items { assert list.label(s) != "target" }
+        list.whole = true
+        r.app.semantics(mut list)
+        assert list.goal is .None && list.items.len() == 3
+        assert list.label(list.items[2]) == "target" && list.items[2].away
+        r.app.state.show = 1
+        r.frame()
+        r.app.semantics(mut list)
+        assert list.goal == .Some(2) && !list.items[2].away
+        r.app.semantics(mut list)
+        assert list.goal is .None
+        // A cursor that goes somewhere has the keyboard already.
+        r.app.state.focus = 1
+        r.frame()
+        r.app.semantics(mut list)
+        assert list.goal is .None
+    }
+}
+
 test "a turn moves the page to a widget and the cursor into a field, once each" {
     provide { std.sys.Host } {
         let r = feed_reader(Posts { rows: 0, feed: Feed { }, form: true })?

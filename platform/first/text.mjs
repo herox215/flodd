@@ -20,10 +20,14 @@ export function pageText(open, address, href, names) {
   const link = (to, name) => { const url = target(to); return url === null ? safe(name) : `<a href="${safe(url)}">${safe(name)}</a>` }
   const holds = (a, b) => a !== b && a.role === ROLE.text && b.role === ROLE.link && a.inside === b.inside && b.y >= a.y - 1 && b.y <= a.y + a.h && a.label.includes(b.label)
 
+  // A heading can be all one link, which is the entry after it.
+  const heads = (a, b) => a?.role === ROLE.heading && b?.role === ROLE.link && a.inside === b.inside && a.label === b.label
+
   let html = "", about = "", top = null, titles = 0
-  for (const e of entries) {
-    if (!e.label) continue
-    if (e.role === ROLE.heading) html += titles++ ? `\n<h2>${safe(e.label)}</h2>` : `\n<h1>${safe(e.label)}</h1>`
+  for (const [i, e] of entries.entries()) {
+    if (!e.label || heads(entries[i - 1], e)) continue
+    const next = entries[i + 1]
+    if (e.role === ROLE.heading) { const level = titles++ ? 2 : 1; html += `\n<h${level}>${heads(e, next) ? link(next.content, e.label) : safe(e.label)}</h${level}>` }
     else if (WORDS.includes(e.role)) {
       // The links of a paragraph follow it as entries of their own.
       let rest = e.label, words = ""

@@ -13,8 +13,11 @@ export function typing({ e, app, canvas, input: plain, lend, send, ask, now }) {
   // The element that has the focus: `plain`, or for a field with a purpose its own element from reader.js, because a browser
   // fills in a saved login only where it sees the real fields. `secret` is for a password that reader.js does not have yet.
   let input = plain, secret = null, own = () => null, taking = false
+  // While nobody types, a reader must not find it on the page.
+  const hide = () => plain.ariaHidden = !field.id || input !== plain || null
   const heard = new Set([plain])
   let field = { id: 0, text: "", lines: false, entry: 0 }, preview = "", composing = false, pending = null
+  hide()
   let room = 0, size = 0
   // A frame measures new words, and until then the core does not know the letters of those that the system draws.
   let measured = true
@@ -48,6 +51,7 @@ export function typing({ e, app, canvas, input: plain, lend, send, ask, now }) {
       if (!heard.has(input)) listen(input)
     }
     if (old !== input && (old === plain || old === secret)) old.value = ""
+    hide()
     input.enterKeyHint = field.lines ? "enter" : entry === 9 ? "search" : "done"
     input.inputMode = MODES[entry]
     input.autocapitalize = entry ? "none" : "sentences"
@@ -66,6 +70,7 @@ export function typing({ e, app, canvas, input: plain, lend, send, ask, now }) {
       if (document.activeElement === input) input.blur()
       if (input === plain || input === secret) input.value = ""
       input = plain
+      hide()
       return
     }
     // The own element of a field goes when the field is scrolled away.

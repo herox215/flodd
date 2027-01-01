@@ -236,7 +236,8 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
     const core = performance.now() - t0
     work()
     if (bits & FRAME.edited) keyboard?.mirror()
-    places.sync(bits >>> FRAME.backs)
+    // A frame that waits for words does not say how many screens there are.
+    if (!(bits & FRAME.again)) places.sync(bits >>> FRAME.backs)
     voice?.frame(bits & (FRAME.changed | FRAME.reworded))
     if (bits & FRAME.changed && mouse) hover()
     if (bits & FRAME.changed) looked = false

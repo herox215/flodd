@@ -86,8 +86,12 @@ priv fn card(walk: Walk, i: u64, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     ui.column(flodd.Style { w: .Fill, radius: 20.0, bg: th.surface }) { mut ui =>
         ui.label(walk.shows)
         ui.image(walk.picture, flodd.ImageStyle { }, flodd.Style { w: .Fill, h: .Px(160.0), radius: 20.0, bg: th.line })
-        ui.url("#${walk.slug}")
-        ui.tappable(flodd.Style { w: .Fill, h: .Least(flodd.TOUCH), pad: flodd.Insets.all(16.0), cross: .Center, radius: 20.0 }, .Open(i)) { mut ui => ui.text(walk.name, th.heading()) }
+        // The name of the walk is a heading and the link to its page.
+        ui.meaning(flodd.Meaning { role: .Heading })
+        ui.column(flodd.Style { w: .Fill }) { mut ui =>
+            ui.url("#${walk.slug}")
+            ui.tappable(flodd.Style { w: .Fill, h: .Least(flodd.TOUCH), pad: flodd.Insets.all(16.0), cross: .Center, radius: 20.0 }, .Open(i)) { mut ui => ui.text(walk.name, th.heading()) }
+        }
     }
 }
 

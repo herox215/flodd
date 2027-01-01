@@ -231,7 +231,8 @@ describe("flodd", { concurrency: Math.max(2, Math.floor(os.availableParallelism(
 
   it("what a person who cannot see it would miss is found", () => trial("crooked", "unseen", async () => {
     const out = await run("unseen", "system contrast", "tap Forget")
-    has(out, "a picture of 40x30 px has no name", "fix: say what it shows with `ui.label", 'the sign on "Pale" is hard to see: contrast 1.', "needed are 3", 'field "Name" needed wrong', 'button "Sort" shut', 'not: the sign on "Dark"')
+    has(out, "a picture of 40x30 px has no name", "fix: say what it shows with `ui.label", 'the sign on "Pale" is hard to see: contrast 1.', "needed are 3", 'field "Name" needed wrong', 'button "Sort" shut', 'not: the sign on "Dark"',
+      "3 rows of 3 texts look like a table", "fix: use `ui.table`, or say `.Table`", "not: 4 rows")
     assert.equal(out.split(" has no name").length, 2, out)
   }, text => `${text.split("fn view")[0]}fn view(s: State, mut ui: flodd.Ui<Msg>) {
     let th = ui.theme()
@@ -251,6 +252,19 @@ describe("flodd", { concurrency: Math.max(2, Math.floor(os.availableParallelism(
         ui.needed()
         ui.checked_field("", "Name", "Something is missing", th) { _t => Msg.Dark }
         ui.button("Forget", th, .Dark)
+        ui.column(flodd.Style { w: .Fill }) { mut ui => for i in 0..3u64 { loads(i, false, th, mut ui) } }
+        ui.meaning(flodd.Meaning { role: .Table })
+        ui.column(flodd.Style { w: .Fill }) { mut ui => for i in 0..4u64 { loads(i, true, th, mut ui) } }
+    }
+}
+
+priv fn loads(i: u64, told: bool, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    if told { ui.meaning(flodd.Meaning { role: .Row }) }
+    ui.row(flodd.Style { w: .Fill }) { mut ui =>
+        for text in ["Load $i", "$i s", "\${i * 3} s"] {
+            if told { ui.meaning(flodd.Meaning { role: .Cell }) }
+            ui.text_box(text, th.body(), flodd.Style { grow: 1.0 })
+        }
     }
 }
 `))

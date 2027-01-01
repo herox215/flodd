@@ -1437,7 +1437,10 @@ The widgets tell a screen reader what they are, and everything can be reached wi
 - `ui.markdown` tells headings, and a table with its rows and columns. A date picker says the month that one goes on to.
 - What goes by itself, such as a `snackbar`, stays six times as long with `w.linger(4000.0, ..)` for people who listen to the screen or asked Android for more time.
 - A finger that just misses a control smaller than 44 pixels still hits it, unless something else lies there.
-- `flodd check` warns of what is left: a control without a name, a picture without one, faint texts, small controls, and texts in another language than `flodd.json` says.
+- After a link to a section of a page, which calls `ui.show`, the keyboard and a reader go on there. That is on the web, where such links are usual.
+- A button that changes its words when it is pressed, such as "Copy" to "Copied", says the new ones.
+- `flodd check` warns of what is left: a control without a name, a picture without one, rows of texts that only the eye takes for a table, faint texts, small controls, and
+  texts in another language than `flodd.json` says.
 
 An app adds names where no text says it, or a better one:
 
@@ -1447,7 +1450,7 @@ ui.icon_button(flodd.icons.DELETE, th.text, .Remove(id))
 ui.meaning(flodd.Meaning { role: .Hidden })           // nobody needs to hear this
 ui.text("* * *", small)
 ui.heading("Tasks", big)                                // for a style of your own
-ui.meaning(flodd.Meaning { role: .Heading })          // before a box: its texts are the heading. Around the button of what opens, the button stays a button
+ui.meaning(flodd.Meaning { role: .Heading })          // before a box: its texts are the heading. Around a button or a link that is said once, as both
 ui.meaning(flodd.Meaning { role: .Status })           // read out when it changes
 ui.text("$done of $all done", small)
 ui.meaning(flodd.Meaning { role: .Choice, on })       // a control of your own
@@ -1473,7 +1476,7 @@ A role before a box tells what it holds. The ready blocks say theirs, so this is
 | :-- | :-- | :-- |
 | `.Tabs`, `.Choices` | exactly one of the `.Choice` controls in it is on | `ui.tabs`; any box that starts and ends with a choice is `.Choices`, and `ui.label` before it is what they choose |
 | `.Menu` | lies over the rest until something in it is picked | `ui.menu` |
-| `.Navigation`, `.Main` | parts of the screen that a reader jumps to | `ui.nav_bar`, `ui.nav_rail`, `ui.stops`; `ui.page` |
+| `.Navigation`, `.Main` | parts of the screen that a reader jumps to | `ui.nav_bar`, `ui.nav_rail`, `ui.stops`; `ui.page`. A web page without a `.Main` is one as a whole |
 | `.Table`, `.Row`, `.Cell`, `.Head` | a column of rows of cells, whose column a reader says | `ui.table`; `ui.cells` and `ui.sort_heads` in a column with `.Table`. A `.Head` with `on` is the one that the rows are sorted by, down with `value: 1.0` |
 | `.Status`, `.Alert` | a text that is read out when it comes or changes, after the current sentence or at once | `ui.snackbar`, the reason under `ui.checked_field` |
 | `.Actions` | buttons that belong to what is before them, such as those behind a swiped row: a reader also lists them as its actions | `ui.swipe_row` |
@@ -1492,7 +1495,8 @@ A role before a box tells what it holds. The ready blocks say theirs, so this is
 - On an iPhone VoiceOver goes on to what is below the edge, which then comes into sight, says the name of a group and the number of a tab, and jumps from one group, list or
   heading to the next with its rotor. Two fingers that draw a Z go back.
 - The list is made only when a host asks for it. On the web `reader.js` keeps invisible elements over the canvas, so
-  the browser does focus, keys and names. On Android `Reader.java` answers TalkBack, and does nothing without it.
+  the browser does focus, keys and names. The first ones are those near the window, and a second later come those of the whole page, for the Tab key, the list of headings and
+  the search of the browser. Rows of a `ui.list` come as somebody gets there. On Android `Reader.java` answers TalkBack, and does nothing without it.
 - In a field TalkBack offers to select, cut, copy and paste, and its gestures move the caret by letters, words and paragraphs, but not by lines.
   Texts are read in the same steps. A password is never read out or copied.
 

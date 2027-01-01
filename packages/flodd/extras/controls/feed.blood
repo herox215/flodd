@@ -148,7 +148,14 @@ pub fn Ui.on_show<Msg>(mut ui: Ui<Msg>, move msg: Msg) {
 /// Scrolls the pages around the widget built just before, just far enough to see it, whenever `turn` is another number, and not for 0.
 pub fn Ui.show<Msg>(mut ui: Ui<Msg>, turn: u32) {
     let n = ui.before()
-    if n != NIL && ui.turned_to(n, "show", turn) { into_sight(mut ui.tree, n) }
+    if n != NIL && ui.turned_to(n, "show", turn) { device_goals(mut ui.tree, n) }
+}
+
+/// The keyboard and a reader go on there, see [[Semantics.goal]].
+@inline(never)
+priv fn device_goals(mut t: Tree, n: u32) {
+    t.goal = t.nodes[n.to_u64()].id
+    into_sight(mut t, n)
 }
 
 /// Puts the cursor into the field built just before, and opens the keyboard, whenever `turn` is another number, and not for 0.

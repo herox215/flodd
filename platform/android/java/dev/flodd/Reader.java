@@ -97,6 +97,8 @@ final class Reader extends AccessibilityNodeProvider {
         String label = "", content = "", testId = "";
         /** The control beside a text whose name has the same words, so that nobody needs to hear them twice. */
         Entry echo;
+        /** A button or link that is all of a heading, which has it as its echo. */
+        boolean heads;
 
         boolean is(int flag) { return (flags & flag) != 0; }
         boolean secret() { return role == Role.FIELD && (value == Purpose.PASSWORD || value == Purpose.NEW_PASSWORD); }
@@ -285,10 +287,14 @@ final class Reader extends AccessibilityNodeProvider {
 
     private static ByteBuffer room(int bytes) { return ByteBuffer.allocateDirect(bytes).order(ByteOrder.LITTLE_ENDIAN); }
 
-    /** Finds the texts that the name of a control repeats: those right before it, or the one behind something to tick. */
+    /** Finds the texts that the name of a control repeats: those right before it, the one behind something to tick, or the heading that it is in. */
     private static void echo(List<Entry> list) {
         for (int i = 0; i < list.size(); i++) {
             Entry e = list.get(i), before = list.get(Math.max(0, i - 1));
+            if (e.role == Role.HEADING && e.testId.isEmpty() && i + 1 < list.size()) {
+                Entry of = list.get(i + 1);
+                if (of.is(Flag.TAPS) && of.parent == e.parent && of.label.equals(e.label)) { e.echo = of; of.heads = true; }
+            }
             if (e.role != Role.TEXT || !e.testId.isEmpty()) continue;
             if ((before.role == Role.CHECKBOX || before.role == Role.SWITCH || before.role == Role.CHOICE) && before.label.equals(e.label)) { e.echo = before; continue; }
             String all = "";
@@ -827,6 +833,7 @@ final class Reader extends AccessibilityNodeProvider {
             info.setLongClickable(true);
             info.addAction(AccessibilityAction.ACTION_LONG_CLICK);
         }
+        if (e.heads) info.setHeading(true);
         if (Has.SETS) count(e, info);
         if (Has.TABLES) place(e, info);
         if (Has.ACTIONS) offer(e, info);

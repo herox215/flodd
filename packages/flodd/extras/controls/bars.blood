@@ -119,7 +119,7 @@ priv fn bar_start<Msg: std.Clone>(mut ui: Ui<Msg>, title: str, move back: Option
         ui.icon_button(flodd.icons.ARROW_BACK, th.text, move msg, th.touch)
         left = 0.0
     }
-    ui.meaning(Meaning { role: .Heading })
+    ui.mean(Meaning { role: .Heading })
     ui.text_box(title, TextStyle { size: th.text_size * 1.375, color: th.text.dim(shown), bold: true, lines: if th.text_size > 22.0 { 2 } else { 1 } }, Style { grow: 1.0, pad: Insets { l: left } })
 }
 

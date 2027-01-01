@@ -406,7 +406,7 @@ priv fn Kit.open_bar<Msg>(k: Kit, mut ui: Ui<Msg>, title: str, move back: Option
             ui.icon_button(if k.apple { flodd.icons.CHEVRON_LEFT } else { flodd.icons.ARROW_BACK }, k.th.text, move msg, k.th.touch)
         }
     }
-    ui.meaning(Meaning { role: .Heading })
+    ui.mean(Meaning { role: .Heading })
     // As much room at the end as the button at the start takes.
     let look = if k.apple { Style { grow: 1.0, pad: Insets { r: if left == 4.0 { 44.0 } else { 0.0 } } } } else { Style { grow: 1.0, pad: Insets { l: left } } }
     ui.text_box(title, TextStyle { lines: 1, align: if k.apple { .Center } else { .Start }, ..k.font(22.0, 17.0, k.th.text, if k.apple { 600 } else { 400 }) }, look)

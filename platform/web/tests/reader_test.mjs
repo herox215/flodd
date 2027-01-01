@@ -42,6 +42,55 @@ const tests = {
       assert.equal(await get("tab", tab).getAttribute("aria-selected"), "true")
     }
   },
+  async "the input behind the fields is there only while somebody types"() {
+    const { page, reader, settle } = await open()
+    const spare = () => page.evaluate(() => document.querySelector("#input").ariaHidden)
+    assert.equal(await spare(), "true")
+    await reader.getByRole("textbox").first().focus()
+    await settle()
+    assert.equal(await spare(), null)
+    await page.keyboard.press("Tab")
+    await settle()
+    assert.equal(await spare(), "true")
+  },
+  async "a button that was pressed says its new words, and no other"() {
+    const { page, get, activate, settle } = await open({}, "effects")
+    const live = name => get("button", name).getAttribute("aria-live")
+    assert.equal(await live("Pause"), null)
+    await activate(get("button", "Pause"))
+    assert.equal(await live("Go on"), "polite")
+    assert.equal(await page.evaluate(() => document.querySelectorAll("[aria-live]").length), 1)
+    // By mouse as well.
+    await get("button", "Warm").click()
+    await settle()
+    assert.equal(await live("Cold"), "polite")
+  },
+  async "a heading that is a button is both at once"() {
+    const { get, activate, focus, press } = await open({}, "gallery")
+    await activate(get("button", "Lists"))
+    const older = get("heading", "Older").getByRole("button", { name: "Older" })
+    assert.equal(await get("button", "Older").count(), 1)
+    assert.equal(await older.getAttribute("aria-expanded"), "false")
+    await older.focus()
+    await press("Enter")
+    assert.equal(await focus(), "Older")
+    assert.equal(await older.getAttribute("aria-expanded"), "true")
+  },
+  async "a control that changes the look of all keeps the focus, though all is made anew"() {
+    const { page, get, press, focus, settle } = await open({}, "looks")
+    for (const [name, how] of [["Apple", "key"], ["Material", "mouse"], ["Apple", "mouse"], ["Material", "key"]]) {
+      const choice = get("radio", name)
+      await choice.evaluate(el => { window.old = el })
+      if (how === "mouse") await choice.click()
+      else { await choice.focus(); await press("Enter") }
+      await settle()
+      assert.deepEqual([await focus(), await page.evaluate(() => window.old.isConnected)], [name, false], `${name}, ${how}`)
+    }
+  },
+  async "all is the main part of a page that names none"() {
+    const roles = await Promise.all(["gallery", "effects"].map(async app => { const { page } = await open({}, app); return page.evaluate(() => [document.querySelector(".flodd-reader").getAttribute("role"), document.querySelectorAll("[role=main]").length]) }))
+    assert.deepEqual(roles, [["region", 1], ["main", 1]])
+  },
   async "keys press buttons and switches once"() {
     const { get, press, focus, shot } = await open()
     await press("Tab")

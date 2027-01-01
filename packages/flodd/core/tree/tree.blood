@@ -187,6 +187,8 @@ pub struct Tree {
     priv system_font: bool = false
     /// What the app itself says of movement, see [[Ui.hold_still]].
     priv still: Option<bool> = .None
+    /// What [[Ui.show]] has just scrolled to, until the next list for a reader says it, see [[Semantics.goal]].
+    priv goal: u64 = 0
     /// Pixels of the screen in one unit, or 0 while nobody said.
     priv scale: f32 = 0.0
     /// What floats over the page, and where in the window it can be, see `float.blood`. It has no width before the first one.

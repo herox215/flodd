@@ -171,6 +171,9 @@ priv fn flaws(all: Vec<Box>, items: Vec<Item>, lines: Lines) -> Vec<Flaw> {
         if dialog is .Some(d) && !above.any({ i => all[i].id == d }) { continue }
         l.add("picture", at, "a picture of ${px(b.wide)}x${px(b.high)} px has no name, so who cannot see it does not learn of it")
     }
+    let tables: Set<u64> = Set.new()
+    for i in items { if i.role == "table" { let _ = tables.insert(i.id) } }
+    for at in 0..all.len() { if all[at].in_sight() && !all[at].seen.inert { l.look_for_table(at, tables) } }
     for i in items {
         if !i.has(flodd.embed.TAPS) || i.has(flodd.embed.AWAY) || i.role == "row" || i.role == "link" || (i.w >= LEAST_TOUCH - SLACK && i.h >= LEAST_TOUCH - SLACK) { continue }
         for at in 0..all.len() {
@@ -185,6 +188,26 @@ priv fn flaws(all: Vec<Box>, items: Vec<Item>, lines: Lines) -> Vec<Flaw> {
     let seen: Set<str> = Set.new()
     for f in l.found { if seen.insert("${f.kind}\n${if f.where.is_empty() { f.key } else { f.where }}") { out.push(f.clone()) } }
     out
+}
+
+/// At least three rows of at least three texts below each other are a table for the eye. Two beside each other are as often a name and what it stands for.
+priv fn Look.look_for_table(mut l: Look, at: u64, tables: Set<u64>) {
+    let all = l.all.clone()
+    let rows = all[at].below.filter { i => all[i].kind == "Row" && all[i].below.len() >= 3 }
+    if rows.len() < 3 { return }
+    let first = all[rows[0]].below
+    for r in rows {
+        let cells = all[r].below
+        if cells.len() != first.len() { return }
+        for c in 0..cells.len() {
+            let (b, top) = (cells[c], first[c])
+            if all[b].kind != "Text" || (all[b].x - all[top].x).abs() > 1.0 || (all[b].wide - all[top].wide).abs() > 1.0 { return }
+        }
+    }
+    let above = all_above(all, at)
+    above.push(at)
+    if above.any({ i => tables.contains(all[i].id) || l.controls.contains(all[i].id) || all[i].seen.unsaid || !all[i].seen.label.is_empty() }) { return }
+    l.add("table", at, "${rows.len()} rows of ${first.len()} texts look like a table, but a screen reader only hears one text after the other")
 }
 
 /// What is wrong with a box that a person sees.
@@ -249,6 +272,7 @@ fn Flaw.fix(f: Flaw) -> str {
         "wide" => "use `ui.wrap` instead of `ui.row`, give the text a line of its own, or `TextStyle.lines` for an ellipsis"
         "unnamed" => "call `ui.label(\"..\")` right before it"
         "picture" => "say what it shows with `ui.label(\"..\")` right before it, or `ui.meaning(flodd.Meaning { role: .Hidden })` when it only decorates"
+        "table" => "use `ui.table`, or say `.Table` before the column, `.Row` before each row and `.Head` or `.Cell` before each text, see \"Screen readers and keyboard\" in the guide"
         "keys" => "give each item of the list its own `ui.key(..)`"
         "crash" => "the steps below lead there"
         "word" => "make room for it: `grow: 1.0` for a long text beside it, `ui.wrap` instead of `ui.row`, or a smaller size"

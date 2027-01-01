@@ -94,6 +94,7 @@ pub fn Ui.meaning<Msg>(mut ui: Ui<Msg>, m: Meaning) {
     if m.role is .Tabs | .Menu | .Choice | .Choices { needs_roles(mut ui); device_sets(mut ui) }
     if m.role is .Table | .Cell | .Head { needs_roles(mut ui); device_tables(mut ui) }
     if m.role is .Actions { needs_roles(mut ui); device_actions(mut ui) }
+    if m.role is .Heading { device_heads(mut ui) }
     ui.mean(m)
 }
 
@@ -109,11 +110,16 @@ priv fn device_tables<Msg>(mut ui: Ui<Msg>) { ui.told = true }
 @inline(never)
 priv fn device_actions<Msg>(mut ui: Ui<Msg>) { ui.told = true }
 
-priv fn Ui.mean<Msg>(mut ui: Ui<Msg>, m: Meaning) {
+/// The same without those parts. A heading that is only a text needs none.
+fn Ui.mean<Msg>(mut ui: Ui<Msg>, m: Meaning) {
     let notes = ui.next_meaning.notes | m.notes
     ui.next_meaning = Meaning { notes, ..m }
     ui.told = true
 }
+
+/// A heading around a button or a link.
+@inline(never)
+priv fn device_heads<Msg>(mut ui: Ui<Msg>) { ui.told = true }
 
 /// Says that the next control opens and closes something, such as a menu or more text, and whether that is open now.
 pub fn Ui.opens<Msg>(mut ui: Ui<Msg>, open: bool) { device_states(mut ui, if open { OPEN } else { SHUT }) }
@@ -131,7 +137,7 @@ priv fn device_states<Msg>(mut ui: Ui<Msg>, bit: u8) {
 }
 
 pub fn Ui.heading<Msg>(mut ui: Ui<Msg>, text: str, font: TextStyle) {
-    ui.meaning(Meaning { role: .Heading })
+    ui.mean(Meaning { role: .Heading })
     ui.text(text, font)
 }
 
@@ -240,6 +246,10 @@ pub struct Semantics {
     /// Controls without a name, which a screen reader can only call "button". An app's tests
     /// should expect 0.
     unnamed: u32 = 0
+    /// The entry where the part of the page begins that [[Ui.show]] has just scrolled to. Only the first list after that says it.
+    goal: Option<u32> = .None
+    /// Set it before the list is made to get all of a page, and not only what is near the window. Rows of a [[Ui.list]] still come as they are needed.
+    whole: bool = false
 }
 
 pub fn Semantics.label(s: Semantics, i: Sense) -> str { s.part(i.label_at, i.label_len) }
@@ -266,7 +276,7 @@ priv struct Spot {
     ox: f32
     oy: f32
     /// What is in sight, and that with one more view height above and below in scrolling regions,
-    /// so that a reader can move on to what comes next, or all of it, see [[Around.far]].
+    /// so that a reader can move on to what comes next, or all of it, see [[Around.far]] and [[Semantics.whole]].
     clip: Rect
     near: Rect
     /// The number of the row that the node is, for the children of a list.
@@ -280,6 +290,7 @@ pub fn App.semantics<S, Msg>(mut app: App<S, Msg>, mut out: Semantics, parts: Pa
     out.items.clear()
     out.text.clear()
     out.unnamed = 0
+    out.goal = .None
     // From now on lists keep a row ready on each side, or a reader would stop at the edge.
     if !app.ui.readers { app.ui.readers = true; app.ui.anew() }
     let top = if app.ui.modal == 0 { app.ui.tree.root } else { app.ui.tree.find(app.ui.modal) }
@@ -292,6 +303,7 @@ pub fn App.semantics<S, Msg>(mut app: App<S, Msg>, mut out: Semantics, parts: Pa
     let ox = x - own.x - dx
     let oy = y - own.y - dy
     describe(app.ui, top, Spot { parent: NIL, ox, oy, clip: window, near: window }, mut out, parts)
+    app.ui.tree.goal = 0
 }
 
 priv fn describe<Msg>(ui: Ui<Msg>, n: u32, spot: Spot, mut out: Semantics, parts: Parts) {
@@ -310,6 +322,7 @@ priv fn describe<Msg>(ui: Ui<Msg>, n: u32, spot: Spot, mut out: Semantics, parts
         x: spot.ox + ui.tree.nodes[i].x, y: spot.oy + ui.tree.nodes[i].y, w: size.w, h: size.h
     }
     if r.intersect(spot.near).is_empty() { return }
+    if ui.tree.nodes[i].id == ui.tree.goal { out.goal = .Some(out.items.len().to_u32()) }
     let inner = Spot { ox: r.x, oy: r.y, is_row: false, row: 0, ..spot }
     let kind = ui.tree.nodes[i].kind
     let (sx, sy) = ui.tree.shift(i)
@@ -317,7 +330,7 @@ priv fn describe<Msg>(ui: Ui<Msg>, n: u32, spot: Spot, mut out: Semantics, parts
     inner.oy -= sy
     if kind is .Scroll | .Side | .List {
         inner.clip = r.intersect(spot.clip)
-        let more = if ui.around.far { 1.0e6 } else if kind is .Side { r.w } else { r.h }
+        let more = if ui.around.far || out.whole && kind is .Scroll { 1.0e6 } else if kind is .Side { r.w } else { r.h }
         inner.near = if kind is .Side { Rect { x: r.x - more, y: r.y, w: r.w + more * 2.0, h: r.h } } else { Rect { x: r.x, y: r.y - more, w: r.w, h: r.h + more * 2.0 } }
     }
     let closed = false
