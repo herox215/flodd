@@ -396,7 +396,6 @@ const tests = {
   async "a mouse selects several paragraphs, and Ctrl and C copies them"() {
     const { page, get, settle } = await open("blog/#phone", { permissions: ["clipboard-read", "clipboard-write"] })
     const title = await get("heading", "The first comparison on a phone").boundingBox()
-    assert.equal(await page.evaluate(([x, y]) => getComputedStyle(document.elementFromPoint(x, y)).cursor, [title.x + 2, title.y + 9]), "auto")
     await page.mouse.move(title.x + 2, title.y + 9)
     assert.equal(await page.evaluate(([x, y]) => getComputedStyle(document.elementFromPoint(x, y)).cursor, [title.x + 2, title.y + 9]), "text")
     await page.mouse.down()

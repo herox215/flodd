@@ -723,13 +723,15 @@ w.address("notes/${s.open}", "Note ${s.open}")       // at the end of `on`: the 
   password manager of the phone does, and a code from a message is offered on every phone: `.Code`.
 - The keyboard of a phone makes the page smaller, so that nothing lies behind it, in Chrome and Firefox on Android and in Safari from
   iOS 27.3 on. The field that is typed in stays in sight.
-- Find in page finds what is on the screen, not the rows of a list that are further away.
+- Find in page marks each word on its letters. It finds what is on the screen, not the rows of a list that are further away.
+- Texts can be selected and copied as on any website, by mouse and by a finger that rests on them, and nothing has to be switched on. Controls take the mouse for themselves, and
+  what lies in a `ui.selection` has the app's own selection.
 - When the browser translates the page, the app draws the translation and lays itself out again, also for texts that come later.
   What a person typed stays. With `translate: false` in `PARTS` the app stays as it is, and the page takes `translate="no"` once somebody tries.
 - Printing gives the texts of the whole screen on as many pages as they take, up to 16,000 pixels of the app, without pictures and
   most buttons.
 - Checked in Chrome, Firefox 162 and WebKitGTK 2.52: start, also without a network, first picture, addresses, links, typing, the wheel,
-  selection, find in page and a simulated translation. Saved logins and printing in Chrome and Firefox only. Safari itself is not tested yet.
+  selection, find in page and a simulated translation. Saved logins and printing in Chrome and Firefox only, and selecting by finger only in Chrome that plays a phone. Safari itself is not tested yet.
 
 ### Found by search engines
 
@@ -1344,7 +1346,7 @@ ui.snackbar(s.gone, "Deleted", 0.0, th) { mut ui => ui.snackbar_action("Undo", t
   the field what is wrong with it, and `ui.on_enter(msg)` after a field sends `msg` for Enter.
 - `ui.selection(style) { .. }` is a column whose texts are selected as one, across paragraphs, headings and links, and copied with
   their line breaks: by mouse, by finger with handles, or all with Ctrl and A. `ui.selectable` is a single text on its own.
-  A right click offers the menu of the browser to copy it.
+  A right click offers the menu of the browser to copy it. A website needs neither, as the browser selects all other texts itself.
 - What can be tapped takes a light tint under the mouse, and the pointer becomes a hand, or a bar on text. A finger never sees it.
   The browser and Android have it, for a mouse on a tablet or a Chromebook, whose wheel scrolls too.
   `ui.hover = th.accent.alpha(30)` changes the tint for all that is built after it, and `flodd.CLEAR` removes it.
@@ -1507,7 +1509,7 @@ A role before a box tells what it holds. The ready blocks say theirs, so this is
 - On an iPhone VoiceOver goes on to what is below the edge, which then comes into sight, says the name of a group and the number of a tab, and jumps from one group, list or
   heading to the next with its rotor. Two fingers that draw a Z go back.
 - The list is made only when a host asks for it. On the web `reader.js` keeps invisible elements over the canvas, so
-  the browser does focus, keys and names. The first ones are those near the window, and a second later come those of the whole page, for the Tab key, the list of headings and
+  the browser does focus, keys and names. Their words lie letter on letter over those of the picture, in the fonts of the app, so the browser selects and marks them, too. The first ones are those near the window, and a second later come those of the whole page, for the Tab key, the list of headings and
   the search of the browser. Rows of a `ui.list` come as somebody gets there. On Android `Reader.java` answers TalkBack, and does nothing without it.
 - In a field TalkBack offers to select, cut, copy and paste, and its gestures move the caret by letters, words and paragraphs, but not by lines.
   Texts are read in the same steps. A password is never read out or copied.
@@ -1633,6 +1635,7 @@ roles and so on. `flodd tool numbers` writes them down for C, Java and JavaScrip
 | `fl_picture(handle, name, bytes)` | Stores an encoded picture for `ui.image` |
 | `fl_file(handle, id, bytes)`, `fl_pixels(handle, id, pixels)` | For a `DECODE` order: the file, and its pixels, made by the platform or by `fl_decode` of `packages/decoder` |
 | `fl_loaded(handle, id)` | Instead of `fl_pixels`, from a host that put the pixels into a texture itself, unless the third number of the order is 1: answers the texture's number in `fl_steps` plus 1, or 0 when nobody needs it |
+| `fl_font(handle, face, bytes)` | A font of the app as a TrueType file, for a host that lays its own text over the picture. Answers its length, also for empty `bytes` |
 | `fl_steps(handle, steps)`, `fl_load(handle, texture, pixels)` | After `fl_boxes`: which picture textures to free, fill and bind |
 
 An input method works on a copy of the field that the host keeps (`Editable` on Android, a hidden `<textarea>` on the

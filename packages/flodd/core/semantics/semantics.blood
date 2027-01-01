@@ -240,6 +240,26 @@ pub struct Sense {
     row: u64 = 0
 }
 
+/// One line of a text, or the part of it that has a look of its own.
+@derive(Copy, Eq, Show)
+pub struct SenseLine {
+    /// The entry of [[Semantics.items]] whose name has these words.
+    entry: u32
+    /// The place of their font in [[Fonts]], see [[Font.file]].
+    face: u32
+    /// Its words in [[Semantics.text]], without the space that a line breaks at.
+    at: u64
+    len: u64
+    /// Place in the window of the whole line, higher than its letters.
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+    size: f32
+    /// The space behind each letter.
+    gap: f32
+}
+
 pub struct Semantics {
     items: Vec<Sense> = []
     text: str = ""
@@ -250,6 +270,10 @@ pub struct Semantics {
     goal: Option<u32> = .None
     /// Set it before the list is made to get all of a page, and not only what is near the window. Rows of a [[Ui.list]] still come as they are needed.
     whole: bool = false
+    /// Where the words of the list stand, line by line, in the order of the list, once [[App.sense_lines]] has looked.
+    lines: Vec<SenseLine> = []
+    /// The texts that they come from, each with its start in `text`. The first one is none, and only a list of the whole page has it and the others.
+    places: Vec<(u32, u64)> = []
 }
 
 pub fn Semantics.label(s: Semantics, i: Sense) -> str { s.part(i.label_at, i.label_len) }
@@ -291,6 +315,9 @@ pub fn App.semantics<S, Msg>(mut app: App<S, Msg>, mut out: Semantics, parts: Pa
     out.text.clear()
     out.unnamed = 0
     out.goal = .None
+    out.lines.clear()
+    out.places.clear()
+    if out.whole { out.places.push((NIL, 0)) }
     // From now on lists keep a row ready on each side, or a reader would stop at the edge.
     if !app.ui.readers { app.ui.readers = true; app.ui.anew() }
     let top = if app.ui.modal == 0 { app.ui.tree.root } else { app.ui.tree.find(app.ui.modal) }
@@ -449,15 +476,16 @@ priv fn name<Msg>(ui: Ui<Msg>, n: u32, closed: bool, mut item: Sense, mut out: S
     if !ui.tree.nodes[i].label.is_empty() {
         out.text.push(ui.tree.nodes[i].label)
     } else if ui.tree.nodes[i].kind is .Text {
+        if !out.places.is_empty() { out.places.push((n, item.label_at)) }
         out.text.push(ui.tree.nodes[i].text)
     } else if ui.tree.nodes[i].kind.edits() {
         out.text.push(ui.tree.nodes[i].hint)
     } else if item.role is .Dialog {
-        let _ = gather(ui, n, item.label_at, true, false, mut out.text)
+        let _ = gather(ui, n, item.label_at, true, false, mut out.text, mut [])
     } else if closed && (!(item.role is .Progress | .Image) || ui.tree.nodes[i].drags) {
-        let _ = gather(ui, n, item.label_at, false, false, mut out.text)
+        let _ = gather(ui, n, item.label_at, false, false, mut out.text, mut out.places)
         // The heading of what opens and closes is often a button.
-        if item.role is .Heading && out.text.len() == item.label_at { let _ = gather(ui, n, item.label_at, false, true, mut out.text) }
+        if item.role is .Heading && out.text.len() == item.label_at { let _ = gather(ui, n, item.label_at, false, true, mut out.text, mut out.places) }
     }
     // An app without any of these parts is a page of texts and buttons, and stays 1 KB smaller.
     if (parts.texts || parts.icons || parts.roles || parts.scrollbars) && out.text.len() == item.label_at && item.role is .Switch | .Checkbox | .Slider | .Progress | .Field { out.text.push(call_beside(ui, n, item.role)) }
@@ -500,7 +528,7 @@ priv fn call_beside<Msg>(ui: Ui<Msg>, n: u32, role: Role) -> str {
                 before = ""
             } else if !(kind is .Column && (ui.tree.nodes[i].meaning.role is .Heading || ui.tree.nodes[i].font.look & HEADING != 0)) {
                 let words = ""
-                let _ = gather_one(ui, child, 0, false, false, mut words)
+                let _ = gather_one(ui, child, 0, false, false, mut words, mut [])
                 if words.is_empty() { } else if !passed { before = move words } else if after.is_empty() { after = move words }
             }
             child = ui.tree.nodes[i].next
@@ -512,23 +540,24 @@ priv fn call_beside<Msg>(ui: Ui<Msg>, n: u32, role: Role) -> str {
     ""
 }
 
-/// Appends the texts inside `n`, or only the first one, and with `all` also those of controls. `from` is where the name starts.
-priv fn gather<Msg>(ui: Ui<Msg>, n: u32, from: u64, one: bool, all: bool, mut out: str) -> bool {
+/// Appends the texts inside `n`, or only the first one, and with `all` also those of controls. `from` is where the name starts. `places` hears where each one starts, unless it is empty.
+priv fn gather<Msg>(ui: Ui<Msg>, n: u32, from: u64, one: bool, all: bool, mut out: str, mut places: Vec<(u32, u64)>) -> bool {
     let child = ui.tree.nodes[n.to_u64()].first
     while child != NIL {
-        if gather_one(ui, child, from, one, all, mut out) { return true }
+        if gather_one(ui, child, from, one, all, mut out, mut places) { return true }
         child = ui.tree.nodes[child.to_u64()].next
     }
     false
 }
 
 /// The same for `n` itself and what is in it.
-priv fn gather_one<Msg>(ui: Ui<Msg>, n: u32, from: u64, one: bool, all: bool, mut out: str) -> bool {
+priv fn gather_one<Msg>(ui: Ui<Msg>, n: u32, from: u64, one: bool, all: bool, mut out: str, mut places: Vec<(u32, u64)>) -> bool {
     let i = n.to_u64()
     if is_control(ui, n) && !all || ui.tree.nodes[i].meaning.role is .Hidden || ui.tree.nodes[i].layer.hidden { return false }
     let own: view str = if !ui.tree.nodes[i].label.is_empty() { ui.tree.nodes[i].label } else if ui.tree.nodes[i].kind is .Text { ui.tree.nodes[i].text } else { "" }
-    if own.is_empty() { return gather(ui, n, from, one, all, mut out) }
+    if own.is_empty() { return gather(ui, n, from, one, all, mut out, mut places) }
     if out.len() > from { out.push(", ") }
+    if !places.is_empty() && ui.tree.nodes[i].label.is_empty() { places.push((n, out.len())) }
     out.push(own)
     one
 }

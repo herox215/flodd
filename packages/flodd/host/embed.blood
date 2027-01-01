@@ -89,6 +89,7 @@ pub fn Host.event<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, kind
     let bits: u32 = if host.app.event(move e, view, on, parts) { USED } else { 0 }
     if host.app.copied is .Some(_) { bits |= COPY }
     if host.app.wants_paste { bits |= PASTE }
+    if kind == DOWN && host.app.nothing_held(parts) { bits |= FREE }
     bits
 }
 

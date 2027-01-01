@@ -24,7 +24,7 @@ final class Numbers {
     }
     // ANSWER: bits of the answer to an event.
     static final class Answer {
-        static final int USED = 1, COPY = 2, PASTE = 4, HELD = 8, HAND = 16, BEAM = 32;
+        static final int USED = 1, COPY = 2, PASTE = 4, HELD = 8, HAND = 16, BEAM = 32, FREE = 64;
     }
     // FRAME: bits of the answer to a frame.
     static final class Frame {

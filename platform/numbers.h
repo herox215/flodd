@@ -27,7 +27,7 @@ enum {
 
 // ANSWER: bits of the answer to an event.
 enum {
-    ANSWER_USED = 1, ANSWER_COPY = 2, ANSWER_PASTE = 4, ANSWER_HELD = 8, ANSWER_HAND = 16, ANSWER_BEAM = 32
+    ANSWER_USED = 1, ANSWER_COPY = 2, ANSWER_PASTE = 4, ANSWER_HELD = 8, ANSWER_HAND = 16, ANSWER_BEAM = 32, ANSWER_FREE = 64
 };
 
 // FRAME: bits of the answer to a frame.

@@ -1,0 +1,36 @@
+namespace flodd
+
+priv fn lined_page(_s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { }) { mut ui =>
+        ui.text_box("one two three four", TextStyle { }, Style { w: .Px(90.0) })
+        ui.tappable(Style { pad: Insets.all(10.0) }, .Swap) { mut ui => ui.text("Go", TextStyle { size: 20.0 }) }
+        let words = Rich.new()
+        words.add("Read ", TextStyle { })
+        words.add("more", TextStyle { weight: 700 })
+        ui.rich(words, TextStyle { }, Style { }) { _i => Say.Typed("") }
+    }
+}
+
+test "the list says where each line of its texts stands, for who asks" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 300.0, 200.0)
+        let _ = app.frame(0.0, lined_page, demo_on)
+        let out = Semantics { }
+        out.whole = true
+        app.semantics(mut out)
+        assert out.lines.is_empty()
+        app.sense_lines(mut out)
+        let said: Vec<str> = []
+        for l in out.lines { if l.len > 0 { said.push(out.text[l.at..l.at + l.len].clone()) } }
+        assert said == ["one two", "three four", "Go", "Read ", "more"]
+        let first = out.lines[0]
+        let second = out.lines[1]
+        let go = out.lines[2]
+        assert first.entry == second.entry && second.y == first.y + first.h && first.x == second.x
+        assert go.size == 20.0 && go.x == 10.0 && go.y == second.y + second.h + 10.0
+        assert out.label(out.items[go.entry.to_u64()]) == "Go"
+        // Another weight is another font, and goes on where the one before ends.
+        let (one, two) = (out.lines[out.lines.len() - 2], out.lines[out.lines.len() - 1])
+        assert one.face != two.face && one.y == two.y && (one.x + one.w - two.x).abs() < 0.01
+    }
+}

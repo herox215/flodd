@@ -9,6 +9,8 @@ body > :not(.flodd-reader), .flodd-reader :is(.printed, [aria-hidden], [title], 
 .flodd-reader, .flodd-reader * { position: static !important; width: auto !important; height: auto !important; overflow: visible !important;
   color: #000 !important; white-space: pre-wrap !important; border-radius: 0 }
 .flodd-reader :is(.words, a, button) { display: block; padding: 0; margin: 0 0 .6em; line-height: 1.5; break-inside: auto; orphans: 2; widows: 2 }
+.flodd-reader .words * { display: inline !important; font-size: inherit !important; letter-spacing: 0 !important; margin: 0 !important }
+.flodd-reader .words *::after { content: none !important }
 .flodd-reader [role=heading] { font-weight: bold; margin-top: 1em; break-after: avoid }
 .flodd-reader [aria-checked=false]::before { content: "☐ " }
 .flodd-reader [aria-checked=true]::before { content: "☑ " }

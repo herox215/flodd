@@ -22,7 +22,7 @@ export const KEY = {
 }
 // ANSWER: bits of the answer to an event.
 export const ANSWER = {
-  used: 1, copy: 2, paste: 4, held: 8, hand: 16, beam: 32
+  used: 1, copy: 2, paste: 4, held: 8, hand: 16, beam: 32, free: 64
 }
 // FRAME: bits of the answer to a frame.
 export const FRAME = {

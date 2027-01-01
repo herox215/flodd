@@ -6,6 +6,7 @@ import { lay } from "./screen.js"
 import { secrecy } from "./typing.js"
 
 const NOWHERE = 0xffffffff // an entry that lies in no other
+const PIECE = 10 // numbers of a line of text, see packages/flodd/host/reader.blood
 //#ifdef TEXTS
 // What a browser may fill in, by the purpose of a field, see `flodd.embed.Host.field`.
 const FILLS = ["off", "url", "email", "off", "tel", "current-password", "current-password", "username", "new-password", "off", "one-time-code"]
@@ -46,10 +47,17 @@ const TAGS = { [ROLE.button]: "button", [ROLE.checkbox]: "button", [ROLE.switch]
 const CSS = `
 .flodd-reader, .flodd-reader * { position: absolute; box-sizing: border-box; margin: 0; padding: 0; border: 0; background: none;
   color: transparent; font: 14px/1.2 sans-serif; white-space: nowrap; overflow: clip; outline: none; appearance: none; -webkit-appearance: none; border-radius: 8px;
-  caret-color: transparent; resize: none; touch-action: pinch-zoom; user-select: none; -webkit-user-select: none; cursor: inherit; forced-color-adjust: none; -webkit-tap-highlight-color: transparent }
+  caret-color: transparent; resize: none; touch-action: pinch-zoom; user-select: text; -webkit-user-select: text; cursor: inherit; forced-color-adjust: none; -webkit-tap-highlight-color: transparent }
 .flodd-reader button { padding: 0 16px; font-size: 16px; text-align: left; white-space: normal }
 .flodd-reader a { text-decoration: none; -webkit-touch-callout: default }
-.flodd-reader .words { white-space: pre-wrap; overflow-wrap: break-word }
+.flodd-reader :is(a, button, input, .fixed), .flodd-reader :is(a, button, .fixed) * { user-select: none; -webkit-user-select: none }
+.flodd-reader .words { white-space: pre-wrap; overflow-wrap: break-word; cursor: var(--over, text) }
+.flodd-reader .lines { white-space: pre; text-align: left; unicode-bidi: plaintext; text-rendering: geometricPrecision }
+.flodd-reader .lines, .flodd-reader .lines > span { border-radius: 0 }
+.flodd-reader .lines > span { position: static; white-space: pre; font: inherit }
+.flodd-reader .lines > .ends::after { content: "\\a" }
+.flodd-reader .lines > .gap { font-size: 0 }
+.flodd-reader ::selection { background: color-mix(in srgb, Highlight 45%, transparent) }
 .flodd-reader .scrolls { overflow: hidden scroll; scrollbar-width: none; overscroll-behavior: contain; scroll-behavior: auto }
 .flodd-reader ::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: 24px; height: 100%; background: none }
 .flodd-reader ::-moz-range-thumb { width: 24px; height: 100%; border: 0; background: none }
@@ -84,7 +92,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   canvas.setAttribute("aria-hidden", "true")
 
   const known = new Map() // key of an entry: { el, tag, role, ... } as last written
-  const info = e.blood_alloc(12, 16) >>> 0
+  const info = e.blood_alloc(16, 16) >>> 0
   let words = 0, count = 0, text = 0, bytes = 0
   let dirty = true, last = 0, before = 0, pushed = -COAST, timer = 0, urgent = false, quiet = false
   // Keys of elements that had the focus when they went away, for the way back from a dialog or screen.
@@ -113,18 +121,18 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   // Answers null when nothing changed.
   function read() {
     for (;;) {
-      new Uint32Array(e.memory.buffer, info, 3)[2] = whole ? 1 : 0
-      const answer = e.fl_semantics(app, words, count * SENSE.words, text, bytes, info, 3)
-      const [items, length, part] = new Uint32Array(e.memory.buffer, info, 3)
+      new Uint32Array(e.memory.buffer, info, 4)[2] = whole ? 1 : 0
+      const answer = e.fl_semantics(app, words, count * SENSE.words, text, bytes, info, 4)
+      const [items, length, part, lines] = new Uint32Array(e.memory.buffer, info, 4)
 //#ifdef GOALS
       // It is told once.
       if (part !== NOWHERE) goal = part
 //#endif
-      if (answer === SENSE.new) return items
+      if (answer === SENSE.new) return [items, lines]
       if (answer !== SENSE.too_small) return null
       if (words) e.blood_free(words, count * SENSE.words * 4)
       if (text) e.blood_free(text, bytes)
-      count = Math.max(64, items * 2)
+      count = Math.max(64, items * 2 + lines)
       bytes = Math.max(1024, length * 2)
       words = e.blood_alloc(count * SENSE.words * 4, 16) >>> 0
       text = e.blood_alloc(bytes, 16) >>> 0
@@ -276,7 +284,12 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   }
 
   // These listen to all elements at once: a screen reader calls each one "clickable" that has a listener of its own.
-  const node_of = el => [...known.values()].find(n => n.el === el || n.own === el)
+  const node_of = el => {
+    for (const all = [...known.values()]; el; el = el.parentNode) {
+      const node = all.find(n => n.el === el || n.own === el)
+      if (node) return node
+    }
+  }
   // Clicks with a finger or mouse have a count and reached the core as pointer events already.
   root.addEventListener("click", ev => {
     const node = node_of(ev.target)
@@ -314,15 +327,85 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     else el.setAttribute(name, value)
   }
   const top = { el: root, set: {} }
-  const words_of = (node, text) => { if (node.set.text !== text) node.el.textContent = node.el.said = node.set.text = text }
+  const words_of = (node, text) => { if (node.set.text !== text) { node.el.textContent = node.el.said = node.set.text = text; node.sign = "" } }
   const percent = v => `${Math.round(v * 100)}`
+
+  // `look` is what it has beside its place.
+  function dress(node, look = node.look ?? "") {
+    node.look = look
+    if (node.box !== node.place + look) node.el.style.cssText = node.box = node.place + look
+  }
+
+  // The fonts of the app, by their numbers in the core. The browser's own text lies over the picture in them, letter on letter, so that its search and
+  // its selection mark what one sees.
+  const faces = []
+  function bring(face) {
+    if (faces[face]) return
+    const length = Number(e.fl_font(app, face, 0, 0)), at = e.blood_alloc(length, 16) >>> 0
+    e.fl_font(app, face, at, length)
+    document.fonts.add(faces[face] = new FontFace(`flodd${face}`, new Uint8Array(e.memory.buffer, at, length).slice()))
+    e.blood_free(at, length)
+  }
+
+  // Lays the words of each entry on those of the picture. `w` has the entries, `l` and `f` the lines, and `part` reads their texts.
+  function align(w, l, f, part) {
+    for (let i = 0; i < l.length;) {
+      const from = i, node = order[l[i]], [start, length] = w.subarray(l[i] * SENSE.words + 11), own = isText(node.role)
+      let sign = ""
+      for (; l[i] === l[from]; i += PIECE) sign += [l[i + 1], l[i + 2] - start, l[i + 3], f[i + 4] - node.x, f[i + 5] - node.y, f.subarray(i + 6, i + PIECE)] + ";"
+      // What has its name in an attribute shows no text.
+      if (node.sign === sign || node.set.text === undefined) continue
+      node.sign = sign
+      let blocks = [], block = null, done = start, look, left, pen, row
+      // What the picture does not show, such as the comma between two texts of a button, takes no room, but the space at the end of a line stays in it.
+      const add = (to, kind, css = "") => {
+        const text = part(done, to - done)
+        done = to
+        if (!text) return ""
+        if (kind === "gap" && !text.trim() && block.lastChild) block.lastChild.append(text)
+        else {
+          const span = document.createElement("span")
+          span.textContent = text
+          span.className = kind
+          span.style.cssText = css
+          block.append(span)
+        }
+        return text
+      }
+      for (let at = from; at < i; at += PIECE) {
+        const [x, y, wide, high, size, gap] = f.subarray(at + 4), font = line => `font:${size}px/${line}px flodd${l[at + 1]},system-ui,sans-serif;`
+        const between = block && add(l[at + 2], "gap")
+        if (block && Math.abs(y - row - high) < .1) {
+          if (!between.includes("\n") && block.lastChild) block.lastChild.className = "ends"
+          pen = left
+        } else if (!block || Math.abs(y - row) > .1) {
+          look = font(high)
+          left = pen = x
+          if (own) {
+            block = node.el
+            block.textContent = ""
+            dress(node, `${look}padding:${y - node.y}px 0 0 ${x - node.x}px`)
+          } else {
+            blocks.push(block = document.createElement("div"))
+            block.style.cssText = `${look}left:${x - node.x}px;top:${y - node.y}px`
+          }
+          block.classList.add("lines")
+        }
+        row = y
+        add(l[at + 2] + l[at + 3], "", `${font(high) === look ? "" : font(0)}${gap ? `letter-spacing:${gap}px;` : ""}${Math.abs(x - pen) > .01 ? `margin-left:${x - pen}px` : ""}`)
+        pen = x + wide
+      }
+      add(start + length, "gap")
+      if (!own) node.el.replaceChildren(...blocks)
+    }
+  }
 
   // `ahead` is the one before it in the list.
   function write(node, s, above, ahead) {
     const { el, role } = node
     const [x, y] = above ? [s.x - above.x, s.y - above.y + above.scroll] : [s.x, s.y]
-    const box = `left:${x}px;top:${y}px;width:${s.w}px;height:${s.h}px`
-    if (node.box !== box) { node.box = box; el.style.cssText = box }
+    node.place = `left:${x}px;top:${y}px;width:${s.w}px;height:${s.h}px;`
+    dress(node)
     // Most tools look for `id`, Playwright's getByTestId for the other.
     if (!ahead?.wrong) attribute(node, "id", s.testId || null, node.own)
     attribute(node, "data-testid", s.testId || null, node.own)
@@ -344,8 +427,8 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
 //#endif
     if (isText(role)) {
       if (!node.kind.endsWith("heads")) words_of(node, s.label)
-      // In its size on the screen, the browser marks a word it finds at about the right place.
-      if (node.font !== s.value) { node.font = s.value; el.style.fontSize = `${s.value}px` }
+      // In its size on the screen, until its lines are there.
+      if (!node.sign) dress(node, `font-size:${s.value}px`)
       return
     }
     // The name of a button is text, as everywhere on the web, so that tools and find in page see it.
@@ -435,13 +518,17 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   function update() {
     last = performance.now()
     dirty = urgent = false
-    const items = read()
-    if (items === null) {
+    const [items, lines] = read() ?? []
+    if (items === undefined) {
 //#ifdef GOALS
       arrive()
 //#endif
       return
     }
+    const pieces = () => new Uint32Array(e.memory.buffer, words + items * SENSE.words * 4, lines * PIECE)
+    // Memory may grow here, so the rest is looked at only then.
+    for (let i = 0; i < lines; i++) bring(pieces()[i * PIECE + 1])
+    const l = pieces()
     const w = new Uint32Array(e.memory.buffer, words, items * SENSE.words)
     const f = new Float32Array(e.memory.buffer, words, items * SENSE.words)
     const utf8 = new Uint8Array(e.memory.buffer, text, bytes), decoder = new TextDecoder()
@@ -498,6 +585,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       }
       node.parent = above
     }
+    align(w, l, new Float32Array(l.buffer, l.byteOffset, l.length), part)
 //#ifdef TEXTS
     standIn(typed)
 //#endif
@@ -656,6 +744,22 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   })
 //#endif
 
+  const marked = () => { const s = getSelection(); return !s.isCollapsed && root.contains(s.anchorNode) }
+  // The browser would put texts that lie apart into one line.
+  root.addEventListener("copy", ev => {
+    if (!marked() || ev.defaultPrevented) return
+    const range = getSelection().getRangeAt(0), texts = []
+    for (const { el } of order) if (el.classList.contains("words") && range.intersectsNode(el)) {
+      const part = range.cloneRange()
+      if (!el.contains(part.startContainer)) part.setStart(el, 0)
+      if (!el.contains(part.endContainer)) part.setEnd(el, el.childNodes.length)
+      if (!part.collapsed) texts.push(part.toString())
+    }
+    if (!texts[0]) return
+    ev.clipboardData.setData("text/plain", texts.join("\n"))
+    ev.preventDefault()
+  })
+
   return {
     root, update,
     // How far each list is scrolled, or scrolls them there again.
@@ -670,7 +774,8 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       if (bits) dirty = true
       if (!dirty) return
       clearTimeout(timer)
-      if (urgent || navigator.webdriver) return update()
+      // What is marked goes along with the picture, also by the search of the browser, which has the focus then.
+      if (urgent || navigator.webdriver || whole && (marked() || !document.hasFocus())) return update()
       // After the frame, so that no picture waits for it, and in a movement only now and then.
       timer = setTimeout(update, last && moving ? Math.max(0, Math.min(PAUSE, Math.max(last, pushed + COAST) + LONGEST - at)) : 0)
     },
@@ -681,6 +786,31 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       left = null
 //#endif
     },
+    // Its fonts have more letters now.
+    fonts() {
+      for (const face of faces) if (face) document.fonts.delete(face)
+      faces.length = 0
+      for (const node of order) node.sign = ""
+      dirty = true
+    },
+    // Where a selection goes on beside the texts: at the nearest one. Some browsers would go back to the first one of the page. Answers null on a text.
+    beside({ target, clientX: x, clientY: y }) {
+      let least = Infinity, near = null
+      if (!target.closest(".words")) for (const { el } of order) if (el.classList.contains("words")) {
+        const r = el.getBoundingClientRect(), up = r.top - y, down = y - r.bottom, way = Math.max(up, down, 0) + Math.max(r.left - x, x - r.right, 0)
+        if (way >= least) continue
+        least = way
+        near = [el, down > 0 ? el.childNodes.length : 0]
+        if (up > 0 || down > 0) continue
+        const on = [Math.min(Math.max(x, r.left + 1), r.right - 1), y], at = document.caretPositionFromPoint?.(...on), range = at ? null : document.caretRangeFromPoint?.(...on)
+        // Neither is there for a text that lies outside the window.
+        if (at) near = [at.offsetNode, at.offset]
+        else if (range) near = [range.startContainer, range.startOffset]
+      }
+      return near
+    },
+    // A press or a tap takes the selection away.
+    clear() { if (marked()) getSelection().removeAllRanges() },
     size: () => lay(root, canvas),
     // Answers true when a press on a link is for the browser and not for the app.
     leaves: ev => !!ev.target.closest?.(".flodd-reader a[href]") && forBrowser(ev),

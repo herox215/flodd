@@ -116,6 +116,15 @@ pub fn fl_semantics(raw: u64, mut words: [u32], mut text: [u8], mut info: [u32])
     answer
 }
 
+/// The font `face` of the lines in that list as a TrueType file, see `flodd.Font.file`. The same rules as `fl_field`.
+@export("fl_font")
+pub fn fl_font(raw: u64, face: u32, mut out: [u8]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return 0 }
+    let file = h.host.font_file(face)
+    let _ = std.hot.try_box_put(raw, move h)
+    copy_out(file, mut out)
+}
+
 /// A request from a screen reader or the keyboard, see `flodd.embed.Host.act`. The same answer as `fl_event`.
 @export("fl_action")
 pub fn fl_action(raw: u64, id: u64, kind: u32, value: f32) -> u32 {

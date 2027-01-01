@@ -1,0 +1,43 @@
+namespace flodd
+
+priv fn file_number(file: Vec<u8>, at: u64, bytes: u64) -> u64 {
+    let v: u64 = 0
+    for i in 0..bytes { v = v * 256 + file[at + i].to_u64() }
+    v
+}
+
+/// Where a table begins, by the four letters of its name.
+priv fn table_at(file: Vec<u8>, name: str) -> u64 {
+    for i in 0..file_number(file, 4, 2) {
+        let at = 12 + i * 16
+        let same = true
+        for k in 0..4u64 { if file[at + k] != name.byte(k) { same = false } }
+        if !same { continue }
+        assert file_number(file, at + 8, 4) + file_number(file, at + 12, 4) <= file.len()
+        return file_number(file, at + 8, 4)
+    }
+    0
+}
+
+test "a font becomes a file with the same letters and widths" {
+    provide { std.sys.Host } {
+        let fonts = test_fonts()?
+        let f = fonts.pick(TextStyle { })
+        let file = f.file()
+        let (widths, map) = (table_at(file, "hmtx"), table_at(file, "cmap"))
+        for name in ["OS/2", "GPOS", "glyf", "head", "hhea", "loca", "maxp", "name", "post"] { assert table_at(file, name) > 0 }
+        let units = file_number(file, table_at(file, "head") + 18, 2)
+        assert units.to_f32() == f.units
+        // The list of letters begins after its own head: the first and the last one of each run, and its glyph.
+        let found: u64 = 0
+        for i in 0..file_number(file, map + 24, 4) {
+            let c = file_number(file, map + 28 + i * 12, 4).to_u32()
+            let glyph = file_number(file, map + 36 + i * 12, 4)
+            assert glyph == f.glyph(c).to_u64()
+            let wide = file_number(file, widths + glyph * 4, 2)
+            assert (wide.to_f32() / f.units - f.advance(f.glyph(c))).abs() < 0.001
+            if c == 65 { found += 1 }
+        }
+        assert found == 1
+    }
+}

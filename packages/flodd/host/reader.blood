@@ -16,19 +16,27 @@ priv struct Reader {
 /// start and length of the test id. Places, value and reach are `f32`; names, contents and test ids are byte ranges of `text`. `info`
 /// receives the number of entries and of text bytes, and with room for a third number the entry that [[flodd.Ui.show]] has just scrolled to, or
 /// `NIL`. What stands there before says with 1 that the list should have all of a page, as a browser needs it for the Tab key and its search.
+/// With room for a fourth number such a list has the lines of its texts behind the entries, so many as `info` says there. Each has 10 words: the number of
+/// its entry, the face for `fl_font`, start and length in `text`, x, y, w, h, the size of its letters and the space behind each of them, see [[flodd.SenseLine]].
 ///
 /// Answers `SAME` and writes nothing when the list is what the host has already, and `TOO_SMALL`
 /// when `words` or `text` has no room for what `info` says.
 pub fn Host.semantics<S, Msg>(mut host: Host<S, Msg>, mut words: [u32], mut text: [u8], mut info: [u32], parts: flodd.Parts = flodd.Parts { }) -> u32 {
     host.reader.list.whole = info.len() >= 3 && info[2] == 1
     host.app.semantics(mut host.reader.list, parts)
+    if host.reader.list.whole && info.len() >= 4 { host.app.sense_lines(mut host.reader.list, parts) }
     host.reader.words.clear()
     for s in host.reader.list.items { push(mut host.reader.words, s) }
+    for l in host.reader.list.lines {
+        for v in [l.entry, l.face, l.at.to_u32(), l.len.to_u32()] { host.reader.words.push(v) }
+        for v in [l.x, l.y, l.w, l.h, l.size, l.gap] { host.reader.words.push(v.to_bits()) }
+    }
     if info.len() >= 2 {
         info[0] = host.reader.list.items.len().to_u32()
         info[1] = host.reader.list.text.len().to_u32()
     }
     if info.len() >= 3 { info[2] = host.reader.list.goal ?? flodd.NIL }
+    if info.len() >= 4 { info[3] = host.reader.list.lines.len().to_u32() }
     if host.reader.words == host.reader.told && host.reader.list.text == host.reader.told_text { return SAME }
     if host.reader.words.len() > words.len() || host.reader.list.text.len() > text.len() { return TOO_SMALL }
     for i in 0..host.reader.words.len() { words[i] = host.reader.words[i] }
@@ -36,6 +44,11 @@ pub fn Host.semantics<S, Msg>(mut host: Host<S, Msg>, mut words: [u32], mut text
     std.mem.swap(mut host.reader.words, mut host.reader.told)
     std.mem.swap(mut host.reader.list.text, mut host.reader.told_text)
     NEW
+}
+
+/// The font of a line as a file that the host can draw and measure with, or nothing. After `FONTS` it has more letters.
+pub fn Host.font_file<S, Msg>(host: Host<S, Msg>, face: u32) -> Vec<u8> {
+    if face.to_u64() < host.app.fonts.faces.len() { host.app.fonts.faces[face.to_u64()].file() } else { [] }
 }
 
 priv fn push(mut out: Vec<u32>, s: flodd.Sense) {

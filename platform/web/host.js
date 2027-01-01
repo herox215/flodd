@@ -295,6 +295,7 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
   keyboard = typing({ e, app, canvas, input, lend, send, ask, now })
   voice = reader({ e, app, canvas, now, keyboard, link: places.link, acted: () => { work(); ask() }, leave: () => send(EVENT.key, 0, KEY.escape, 0, 0) })
   printing({ voice, resize: high => { send(EVENT.resize, 0, w, high ?? h, dense); now() } })
+  words.fresh = voice.fonts
   translated = translation({ e, app, lend, ask, root: voice.root })
   // Two fingers, or Ctrl and the wheel, zoom the browser's page, unless they are on something that the app zooms.
   let held = 0
@@ -305,11 +306,13 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
   function hover([x, y] = mouse) {
     const bits = e.fl_event(app, EVENT.hover, 0, x, y, 0, performance.now())
     const look = bits & ANSWER.hand ? "pointer" : bits & ANSWER.beam ? "text" : ""
-    for (const el of [canvas, voice.root]) if (el.style.cursor !== look) el.style.cursor = look
+    for (const el of [canvas, voice.root]) if (el.style.cursor !== look) { el.style.cursor = look; el.style.setProperty("--over", look || "text") }
     if (bits & ANSWER.used) ask()
   }
   // How large the browser shows the page when a second finger comes, 0 with one. A browser that zooms does not always say that it has taken the first one.
   let zoom = 0
+  // Whether what was pressed leaves the browser free to select text, and whether the mouse does that now.
+  let free = false, marks = false, finger
   const pointer = kind => ev => {
     if (ev.pointerType === "mouse") {
       const r = box()
@@ -332,8 +335,22 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
       voice.down(ev)
       // The click goes to what has the pointer. A browser offers saved logins only after a click on the field itself.
       const fills = ev.target.autocomplete && ev.target.autocomplete !== "off"
+      const bits = send(kind, ev.pointerId, ev.clientX - r.left, ev.clientY - r.top, ev.pointerType === "mouse" ? 1 : 0)
+      free = bits & ANSWER.free && ev.target !== canvas
+      finger = ev
+      marks = free && ev.pointerType === "mouse"
+      ev.target.closest(".words")?.classList.toggle("fixed", !free)
+      if (marks) {
+        send(EVENT.cancel, ev.pointerId, 0, 0, 0)
+        return keyboard.mirror()
+      }
+      if (ev.pointerType === "mouse") voice.clear()
       ;(fills ? ev.target : canvas).setPointerCapture(ev.pointerId)
+      ev.preventDefault()
+      held = bits & ANSWER.held
+      return keyboard.pointer(bits)
     }
+    if (marks) return
     if (kind === EVENT.move) voice.push()
     // The pointer must not take the focus from the text input.
     ev.preventDefault()
@@ -341,6 +358,16 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
     held = bits & ANSWER.held
     if (kind !== EVENT.move) keyboard.pointer(bits)
     if (kind === EVENT.up) voice.up()
+    // A tap takes the selection away, a swipe keeps it.
+    if (kind === EVENT.up && finger && Math.abs(ev.clientX - finger.clientX) + Math.abs(ev.clientY - finger.clientY) < 10) voice.clear()
+  }
+  // Where the mouse is beside the texts, the selection ends at the nearest one. Firefox puts its end elsewhere after this, so it is done once more before
+  // anybody sees it.
+  const ends = (ev, on) => {
+    const at = voice.beside(ev), chosen = getSelection(), put = () => on && chosen.rangeCount ? chosen.extend(...at) : chosen.collapse(...at)
+    if (!at) return
+    if (ev.type === "mousemove") { ev.preventDefault(); put() }
+    requestAnimationFrame(put)
   }
   // The reader's elements lie over the canvas, so a pointer meets either.
   for (const el of [canvas, voice.root]) {
@@ -350,9 +377,18 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
     el.addEventListener("pointercancel", pointer(EVENT.cancel))
     el.addEventListener("pointerleave", ev => { if (mouse && !voice.root.contains(ev.relatedTarget) && ev.relatedTarget !== canvas) { mouse = null; hover([-1, -1]) } })
     for (const type of ["touchstart", "touchmove"]) el.addEventListener(type, ev => { if (held && ev.cancelable) ev.preventDefault() }, { passive: false })
-    el.addEventListener("mousedown", ev => ev.preventDefault())
-    // Holding a finger selects a word; the browser's own menu would end the touch.
-    el.addEventListener("contextmenu", ev => { if (by !== "mouse") ev.preventDefault() })
+    el.addEventListener("mousedown", ev => {
+      if (marks) ends(ev, ev.shiftKey)
+      else ev.preventDefault()
+    })
+    el.addEventListener("mousemove", ev => { if (marks && ev.buttons) ends(ev, true) })
+    // A finger that rests selects a word, and then no longer moves the page. Elsewhere the browser's own menu would end the touch.
+    el.addEventListener("contextmenu", ev => { if (by !== "mouse" && !free) ev.preventDefault() })
+    el.addEventListener("selectstart", () => {
+      if (!free || !finger) return
+      send(EVENT.cancel, finger.pointerId, 0, 0, 0)
+      finger = null
+    })
     el.addEventListener("wheel", ev => {
       const r = box()
       const [x, y] = [ev.clientX - r.left, ev.clientY - r.top]

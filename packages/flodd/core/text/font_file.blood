@@ -1,0 +1,133 @@
+/// A font of the app as a TrueType file, for a host that lays text of its own over the picture, as the search and the selection of a browser need it: with
+/// the outlines, widths and kerning that the app draws with, each letter of both lies at the same place.
+namespace flodd
+
+/// The start of each file as numbers of two bytes: the directory of its tables, and those that are the same for all fonts but for some numbers.
+/// It tells where the others begin and how long they are once they are written. `OS/2` lies at 188, `head` at 268, `hhea` at 324, `maxp` at 360, `name`, which
+/// is empty, at 392 and `post` at 400.
+priv const FRAME: [u16; 216] = [
+    1, 0, 11, 128, 3, 48, 18256, 20307, 0, 0, 0, 0, 0, 0, 20307, 12082, 0, 0, 0, 188, 0, 78, 25453, 24944,
+    0, 0, 0, 0, 0, 0, 26476, 31078, 0, 0, 0, 0, 0, 0, 26725, 24932, 0, 0, 0, 268, 0, 54, 26728, 25953,
+    0, 0, 0, 324, 0, 36, 26733, 29816, 0, 0, 0, 0, 0, 0, 27759, 25441, 0, 0, 0, 0, 0, 0, 28001, 30832,
+    0, 0, 0, 360, 0, 32, 28257, 28005, 0, 0, 0, 392, 0, 6, 28783, 29556, 0, 0, 0, 400, 0, 32, 0, 0,
+    400, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 64, 32, 65535, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 24335, 15605, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 63488, 63488, 4096, 4096, 0, 0, 2, 1, 0, 0, 1, 0, 0, 0, 0, 4096,
+    0, 0, 4096, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 4096, 256, 0, 0, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 6, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+/// The feature `kern` for all languages, up to its table of pairs of classes.
+priv const KERN: [u16; 28] = [1, 0, 10, 30, 44, 1, 17478, 19540, 8, 4, 0, 0, 65535, 1, 0, 1, 27493, 29294, 8, 0, 1, 0, 1, 4, 2, 0, 1, 8]
+
+priv fn short(mut out: Vec<u8>, v: i32) {
+    out.push((v >> 8 & 255).to_u8())
+    out.push((v & 255).to_u8())
+}
+
+priv fn long(mut out: Vec<u8>, v: i32) {
+    short(mut out, v >> 16)
+    short(mut out, v)
+}
+
+priv fn set(mut out: Vec<u8>, at: u64, v: i32) {
+    out[at] = (v >> 8 & 255).to_u8()
+    out[at + 1] = (v & 255).to_u8()
+}
+
+priv fn set_long(mut out: Vec<u8>, at: u64, v: i32) {
+    set(mut out, at, v >> 16)
+    set(mut out, at + 2, v)
+}
+
+/// Writes down that the table, whose place and length stand at `at`, goes from `from` to the end of what there is.
+priv fn place_table(mut out: Vec<u8>, at: u64, from: u64) {
+    set_long(mut out, at, from.to_i32())
+    set_long(mut out, at + 4, (out.len() - from).to_i32())
+}
+
+/// The outline of `glyph` with its parts, moved by `x` and `y`.
+priv fn Font.knots_of(f: Font, glyph: u64, x: i32, y: i32, mut out: Vec<Knot>) {
+    let whole = glyph < f.letters.outlines
+    let from = if whole { glyph } else { glyph + 1 }
+    for i in f.starts[from]..f.starts[from + 1] {
+        if whole { out.push(Knot { x: f.knots[i].x + x, y: f.knots[i].y + y, ..f.knots[i] }) } else { f.knots_of(f.parts[i].glyph, x + f.parts[i].x, y + f.parts[i].y, mut out) }
+    }
+}
+
+/// The file. It has neither hints nor names.
+pub fn Font.file(f: Font) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for v in FRAME { short(mut out, v.to_i32()) }
+    let count = f.advances.len()
+    let up = std.f32.round(f.ascent * f.units).to_i32()
+    let down = std.f32.round(f.descent * f.units).to_i32()
+    for at in [256u64, 262, 328] { set(mut out, at, up) }
+    for at in [258u64, 330] { set(mut out, at, -down) }
+    set(mut out, 264, down)
+    set(mut out, 286, f.units.to_i32())
+    for at in [358u64, 364] { set(mut out, at, count.to_i32()) }
+
+    let from = out.len()
+    let chars = f.letters.chars.len()
+    for v in [0i32, 1, 3, 10, 0, 12, 12, 0] { short(mut out, v) }
+    for v in [chars.to_i32() * 12 + 16, 0, chars.to_i32()] { long(mut out, v) }
+    for i in 0..chars {
+        let c = f.letters.chars[i].to_i32()
+        for v in [c, c, f.letters.glyphs[i].to_i32()] { long(mut out, v) }
+    }
+    place_table(mut out, 52, from)
+
+    from = out.len()
+    let widths = from + count * 4
+    for _ in 0..count * 2 + 1 { long(mut out, 0) }
+    place_table(mut out, 132, widths)
+    set_long(mut out, 116, from.to_i32())
+    set_long(mut out, 120, count.to_i32() * 4)
+    let glyf = out.len()
+    for g in 0..count {
+        let knots: Vec<Knot> = []
+        f.knots_of(g, 0, 0, mut knots)
+        set(mut out, from + g * 4, f.wide(g).to_i32())
+        if !knots.is_empty() {
+            let least: i32 = 32767
+            let start = out.len()
+            // So many contours, then a box that none leaves but for its left side, which tells where the letter begins.
+            for v in [0i32, 0, -2048, 4096, 4096] { short(mut out, v) }
+            let ends: i32 = 0
+            for i in 0..knots.len() {
+                least = std.num.min(least, knots[i].x)
+                if knots[i].ends { ends += 1; short(mut out, i.to_i32()) }
+            }
+            set(mut out, start, ends)
+            set(mut out, start + 2, least)
+            set(mut out, from + g * 4 + 2, least)
+            short(mut out, 0)
+            for k in knots { out.push(if k.on { 1 } else { 0 }) }
+            // Each place is told from the one before.
+            let (x, y): (i32, i32) = (0, 0)
+            for k in knots { short(mut out, k.x - x); x = k.x }
+            for k in knots { short(mut out, k.y - y); y = k.y }
+            while out.len() % 4 != 0 { out.push(0) }
+        }
+        set_long(mut out, widths + g * 4 + 4, (out.len() - glyf).to_i32())
+    }
+    place_table(mut out, 68, glyf)
+
+    from = out.len()
+    let pairs = f.kerning.len()
+    // Offsets have two bytes. Without pairs, or with very many, there are no features, and the letters lie a little off.
+    if pairs == 0 || pairs > 16000 { for v in [1i32, 0, 10, 10, 10, 0] { short(mut out, v) } } else {
+        for v in KERN { short(mut out, v.to_i32()) }
+        let end = 16 + pairs.to_i32() * 2
+        let n = count.to_i32()
+        for v in [2i32, end, 4, 0, end + 10, end + 16 + n * 2, (pairs / f.columns).to_i32(), f.columns.to_i32()] { short(mut out, v) }
+        for k in f.kerning { short(mut out, std.f32.round(k * f.units).to_i32()) }
+        for v in [2i32, 1, 0, n - 1, 0, 1, 0, n] { short(mut out, v) }
+        for c in f.letters.left { short(mut out, c.to_i32()) }
+        for v in [1i32, 0, n] { short(mut out, v) }
+        for c in f.letters.right { short(mut out, c.to_i32()) }
+    }
+    place_table(mut out, 20, from)
+    out
+}

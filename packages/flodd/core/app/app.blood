@@ -393,6 +393,13 @@ priv fn App.down<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, t: f64, mouse: bo
     if touch.slider != 0 && (early || !touch.unsure) { app.touching.slide(mut app.ui, touch.slider, x, y, parts) }
 }
 
+/// Whether what is pressed now would do nothing but move the page.
+fn App.nothing_held<S, Msg>(app: App<S, Msg>, parts: Parts) -> bool {
+    if parts.scrollbars && !(app.touching.bar.grip is .None) || parts.texts && !(app.writing.grip is .Free) { return false }
+    let .Some(t) = app.touching.touch else { return false }
+    app.touching.pressed == 0 && t.slider == 0 && t.side == 0
+}
+
 priv fn App.drag_to<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, t: f64, parts: Parts) {
     if parts.scrollbars && app.touching.pull_bar(mut app.ui, y) { return }
     if parts.texts && app.pull(x, y, parts) { return }

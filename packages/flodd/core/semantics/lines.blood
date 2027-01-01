@@ -1,0 +1,37 @@
+/// Where the words of the list stand on the screen, for a host that lays its own text over the picture: the search of a browser marks a word there,
+/// and its selection begins and ends between two letters.
+namespace flodd
+
+/// Finds [[Semantics.lines]] for a list of the whole page that [[App.semantics]] has just made.
+pub fn App.sense_lines<S, Msg>(app: App<S, Msg>, mut out: Semantics, parts: Parts = Parts { }) {
+    let entry: u64 = 0
+    for (n, at) in out.places {
+        if n == NIL { continue }
+        while entry + 1 < out.items.len() && out.items[entry].label_at + out.items[entry].label_len <= at { entry += 1 }
+        // Turned letters stand elsewhere.
+        if parts.warps() && app.ui.tree.warp_of(n) < app.ui.tree.warps.len() { continue }
+        let i = n.to_u64()
+        let (x, y) = app.ui.tree.origin(n)
+        add_lines(app.ui.tree.nodes[i], app.fonts, x + app.ui.tree.nodes[i].style.pad.l, y + app.ui.tree.nodes[i].style.pad.t, SenseLine { entry: entry.to_u32(), face: 0, at, len: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, size: 0.0, gap: 0.0 }, mut out.lines)
+    }
+}
+
+priv fn add_lines(n: Node, fonts: Fonts, x: f32, y: f32, first: SenseLine, mut out: Vec<SenseLine>) {
+    let h = row_height(n, fonts.pick(n.font))
+    let mixed = !n.spans.is_empty() || n.font.align is .Stretch && !n.runs.is_empty()
+    for row in 0..n.lines.len() {
+        let l = n.lines[row]
+        let left = x + line_start(n, row)
+        let line = SenseLine { x: left, y: y + h * row.to_f32(), w: l.w, h, size: n.font.size, gap: n.font.spacing, face: fonts.face(n.font).to_u32(), at: first.at + l.from, len: l.to - l.from, ..first }
+        if !mixed { out.push(line); continue }
+        // Its parts stand on the line of the letters that the whole text has.
+        if row == 0 { out.push(SenseLine { len: 0, w: 0.0, ..line }) }
+        for p in visual(n, fonts, l.from, l.to) {
+            let font = n.look(p.run)
+            let part = SenseLine { x: left + p.x, w: p.w, size: font.size, gap: font.spacing, face: fonts.face(font).to_u32(), at: first.at + p.from, len: p.to - p.from, ..line }
+            // A wider space of a line that fills its column.
+            if p.run.word == SPREAD { part.gap = p.w - fonts.pick(font).width(" ", font.size) }
+            out.push(part)
+        }
+    }
+}

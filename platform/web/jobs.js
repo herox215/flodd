@@ -74,6 +74,7 @@ export function jobs({ e, app, canvas, lend, ask, decode, words, places, service
             await whole
             if (!lend(all, (b, bn) => e.fl_answer(app, id, RESULT.fonts, 0, 0, b, bn))) throw new Error(`the server answers ${got.status}`)
             more = null
+            words.fresh?.()
           })
           .catch(async err => { console.warn(`${file} is missing:`, err.message); await words.load(); reply() })
           .finally(() => { words.waits = false; ask() })
