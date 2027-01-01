@@ -23,6 +23,8 @@ const FIELDS = `
 const PAUSE = 100, LONGEST = 500, COAST = 1000
 // The first list has only what is near the window, so that the start of a slow phone stays short. All of the page follows this much later.
 const GROWS = 1000
+// How long the words of the page are laid on the picture at a time, in ms, so that nothing that moves waits for it.
+const LAYS = 4
 
 const ROLES = {
   [ROLE.heading]: "heading", [ROLE.status]: "status", [ROLE.checkbox]: "checkbox", [ROLE.switch]: "switch", [ROLE.progress]: "progressbar",
@@ -44,16 +46,18 @@ const SETS = {
 //#endif
 const TAGS = { [ROLE.button]: "button", [ROLE.checkbox]: "button", [ROLE.switch]: "button", [ROLE.choice]: "button", [ROLE.slider]: "input", [ROLE.link]: "a" }
 
+// Android draws a selection in pieces that round corners clip, so what holds words has none.
 const CSS = `
 .flodd-reader, .flodd-reader * { position: absolute; box-sizing: border-box; margin: 0; padding: 0; border: 0; background: none;
   color: transparent; font: 14px/1.2 sans-serif; white-space: nowrap; overflow: clip; outline: none; appearance: none; -webkit-appearance: none; border-radius: 8px;
   caret-color: transparent; resize: none; touch-action: pinch-zoom; user-select: text; -webkit-user-select: text; cursor: inherit; forced-color-adjust: none; -webkit-tap-highlight-color: transparent }
 .flodd-reader button { padding: 0 16px; font-size: 16px; text-align: left; white-space: normal }
 .flodd-reader a { text-decoration: none; -webkit-touch-callout: default }
-.flodd-reader :is(a, button, input, .fixed), .flodd-reader :is(a, button, .fixed) * { user-select: none; -webkit-user-select: none }
+.flodd-reader :is(button, input, .fixed), .flodd-reader :is(button, .fixed) * { user-select: none; -webkit-user-select: none }
 .flodd-reader .words { white-space: pre-wrap; overflow-wrap: break-word; cursor: var(--over, text) }
+.flodd-reader .flows { position: static; overflow: visible; font: inherit; white-space: inherit }
 .flodd-reader .lines { white-space: pre; text-align: left; unicode-bidi: plaintext; text-rendering: geometricPrecision }
-.flodd-reader .lines, .flodd-reader .lines > span { border-radius: 0 }
+.flodd-reader :is(.words, .lines, .lines > span) { border-radius: 0 }
 .flodd-reader .lines > span { position: static; white-space: pre; font: inherit }
 .flodd-reader .lines > .ends::after { content: "\\a" }
 .flodd-reader .lines > .gap { font-size: 0 }
@@ -98,9 +102,11 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   // Keys of elements that had the focus when they went away, for the way back from a dialog or screen.
   const trail = []
   let order = [] // all of them, as in the list
+  let laying = 0 // the timer of `align`
   let editing = null, pressed = null
   // The Tab key, the list of headings and the search of the browser reach only what is there. A test tool gets it at once.
-  let whole = navigator.webdriver
+  const tool = navigator.webdriver
+  let whole = tool
 //#ifdef GOALS
   // What was pressed last, or `root` while the address of the page names a part of it, until the person does something else. Where the app
   // scrolls to then, the keyboard and a reader go on, as after a link within any page.
@@ -327,7 +333,20 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     else el.setAttribute(name, value)
   }
   const top = { el: root, set: {} }
-  const words_of = (node, text) => { if (node.set.text !== text) { node.el.textContent = node.el.said = node.set.text = text; node.sign = "" } }
+  // A browser sees no end of a line between elements that have a place of their own, and a phone that is to select "Next" in "end.Next" takes that for an
+  // address. So what can be selected holds its words in paragraphs, but for a test tool, which may look for the words right in the element, as Maestro does.
+  const flows = node => node.el.localName !== "button"
+  const words_of = (node, text) => {
+    if (node.set.text === text) return
+    node.el.said = node.set.text = text
+    node.sign = ""
+    node.el.textContent = text
+    if (tool || !flows(node)) return
+    const own = document.createElement("div")
+    own.className = "flows"
+    own.append(...node.el.childNodes)
+    node.el.append(own)
+  }
   const percent = v => `${Math.round(v * 100)}`
 
   // `look` is what it has beside its place.
@@ -340,23 +359,37 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   // its selection mark what one sees.
   const faces = []
   function bring(face) {
-    if (faces[face]) return
+    if (faces[face]) return false
     const length = Number(e.fl_font(app, face, 0, 0)), at = e.blood_alloc(length, 16) >>> 0
     e.fl_font(app, face, at, length)
     document.fonts.add(faces[face] = new FontFace(`flodd${face}`, new Uint8Array(e.memory.buffer, at, length).slice()))
     e.blood_free(at, length)
+    return true
   }
 
-  // Lays the words of each entry on those of the picture. `w` has the entries, `l` and `f` the lines, and `part` reads their texts.
-  function align(w, l, f, part) {
+  const texts = () => {
+    const utf8 = new Uint8Array(e.memory.buffer, text, bytes), decoder = new TextDecoder()
+    return (at, length) => length ? decoder.decode(utf8.subarray(at, at + length)) : ""
+  }
+
+  // Lays the words of each entry on those of the picture, all of them `atOnce` or a few at a time. Behind `items` entries the list has `lines`. It stays in
+  // the memory until the next one, which begins this anew and skips what lies there already.
+  function align(items, lines, atOnce) {
+    const until = atOnce ? Infinity : performance.now() + LAYS
+    // Answers true when the time is over, and goes on a moment later.
+    const late = () => performance.now() > until && (laying = setTimeout(align, 0, items, lines))
+    const pieces = kind => new kind(e.memory.buffer, words + items * SENSE.words * 4, lines * PIECE)
+    // Memory may grow here, so the rest is looked at only then.
+    for (let i = 0; i < lines; i++) if (bring(pieces(Uint32Array)[i * PIECE + 1]) && late()) return
+    const w = new Uint32Array(e.memory.buffer, words, items * SENSE.words), l = pieces(Uint32Array), f = pieces(Float32Array), part = texts()
     for (let i = 0; i < l.length;) {
-      const from = i, node = order[l[i]], [start, length] = w.subarray(l[i] * SENSE.words + 11), own = isText(node.role)
+      const from = i, node = order[l[i]], [start, length] = w.subarray(l[i] * SENSE.words + 11), flow = flows(node)
       let sign = ""
       for (; l[i] === l[from]; i += PIECE) sign += [l[i + 1], l[i + 2] - start, l[i + 3], f[i + 4] - node.x, f[i + 5] - node.y, f.subarray(i + 6, i + PIECE)] + ";"
       // What has its name in an attribute shows no text.
       if (node.sign === sign || node.set.text === undefined) continue
       node.sign = sign
-      let blocks = [], block = null, done = start, look, left, pen, row
+      let blocks = [], block = null, done = start, look, left, pen, row, end = node.y
       // What the picture does not show, such as the comma between two texts of a button, takes no room, but the space at the end of a line stays in it.
       const add = (to, kind, css = "") => {
         const text = part(done, to - done)
@@ -381,22 +414,18 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
         } else if (!block || Math.abs(y - row) > .1) {
           look = font(high)
           left = pen = x
-          if (own) {
-            block = node.el
-            block.textContent = ""
-            dress(node, `${look}padding:${y - node.y}px 0 0 ${x - node.x}px`)
-          } else {
-            blocks.push(block = document.createElement("div"))
-            block.style.cssText = `${look}left:${x - node.x}px;top:${y - node.y}px`
-          }
-          block.classList.add("lines")
+          blocks.push(block = document.createElement("div"))
+          block.className = flow ? "flows lines" : "lines"
+          block.style.cssText = look + (flow ? `margin:${y - end}px 0 0 ${x - node.x}px` : `left:${x - node.x}px;top:${y - node.y}px`)
         }
         row = y
+        end = y + high
         add(l[at + 2] + l[at + 3], "", `${font(high) === look ? "" : font(0)}${gap ? `letter-spacing:${gap}px;` : ""}${Math.abs(x - pen) > .01 ? `margin-left:${x - pen}px` : ""}`)
         pen = x + wide
       }
       add(start + length, "gap")
-      if (!own) node.el.replaceChildren(...blocks)
+      node.el.replaceChildren(...blocks)
+      if (late()) return
     }
   }
 
@@ -525,14 +554,10 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
 //#endif
       return
     }
-    const pieces = () => new Uint32Array(e.memory.buffer, words + items * SENSE.words * 4, lines * PIECE)
-    // Memory may grow here, so the rest is looked at only then.
-    for (let i = 0; i < lines; i++) bring(pieces()[i * PIECE + 1])
-    const l = pieces()
+    clearTimeout(laying)
     const w = new Uint32Array(e.memory.buffer, words, items * SENSE.words)
     const f = new Float32Array(e.memory.buffer, words, items * SENSE.words)
-    const utf8 = new Uint8Array(e.memory.buffer, text, bytes), decoder = new TextDecoder()
-    const part = (at, length) => length ? decoder.decode(utf8.subarray(at, at + length)) : ""
+    const part = texts()
     // A heading can be all one button or link, such as one that opens what is below. It holds that here, so that a reader says both at once.
     let heads = () => false
 //#ifdef HEADS
@@ -585,7 +610,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       }
       node.parent = above
     }
-    align(w, l, new Float32Array(l.buffer, l.byteOffset, l.length), part)
+    if (!tool) align(items, lines, marked() || !document.hasFocus())
 //#ifdef TEXTS
     standIn(typed)
 //#endif
@@ -745,18 +770,10 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
 //#endif
 
   const marked = () => { const s = getSelection(); return !s.isCollapsed && root.contains(s.anchorNode) }
-  // The browser would put texts that lie apart into one line.
+  // Only the words, as the browser would also copy that nobody sees them.
   root.addEventListener("copy", ev => {
     if (!marked() || ev.defaultPrevented) return
-    const range = getSelection().getRangeAt(0), texts = []
-    for (const { el } of order) if (el.classList.contains("words") && range.intersectsNode(el)) {
-      const part = range.cloneRange()
-      if (!el.contains(part.startContainer)) part.setStart(el, 0)
-      if (!el.contains(part.endContainer)) part.setEnd(el, el.childNodes.length)
-      if (!part.collapsed) texts.push(part.toString())
-    }
-    if (!texts[0]) return
-    ev.clipboardData.setData("text/plain", texts.join("\n"))
+    ev.clipboardData.setData("text/plain", `${getSelection()}`.trim())
     ev.preventDefault()
   })
 
@@ -775,7 +792,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       if (!dirty) return
       clearTimeout(timer)
       // What is marked goes along with the picture, also by the search of the browser, which has the focus then.
-      if (urgent || navigator.webdriver || whole && (marked() || !document.hasFocus())) return update()
+      if (urgent || tool || whole && (marked() || !document.hasFocus())) return update()
       // After the frame, so that no picture waits for it, and in a movement only now and then.
       timer = setTimeout(update, last && moving ? Math.max(0, Math.min(PAUSE, Math.max(last, pushed + COAST) + LONGEST - at)) : 0)
     },
@@ -796,7 +813,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     // Where a selection goes on beside the texts: at the nearest one. Some browsers would go back to the first one of the page. Answers null on a text.
     beside({ target, clientX: x, clientY: y }) {
       let least = Infinity, near = null
-      if (!target.closest(".words")) for (const { el } of order) if (el.classList.contains("words")) {
+      if (!target.closest(".words, a")) for (const { el } of order) if (el.classList.contains("words")) {
         const r = el.getBoundingClientRect(), up = r.top - y, down = y - r.bottom, way = Math.max(up, down, 0) + Math.max(r.left - x, x - r.right, 0)
         if (way >= least) continue
         least = way

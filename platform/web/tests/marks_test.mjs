@@ -14,11 +14,11 @@ const site = await new Promise((done, fail) => {
 })
 const browser = await chromium.launch()
 
-// `person` is for what test tools get at once and everybody else later.
-async function open({ person, ...options } = {}) {
+async function open(options) {
   const context = await browser.newContext({ viewport: { width: 420, height: 500 }, permissions: ["clipboard-read", "clipboard-write"], ...options }), page = await context.newPage()
   page.on("pageerror", err => { throw err })
-  if (person) await page.addInitScript(() => Object.defineProperty(navigator, "webdriver", { value: false }))
+  // A test tool gets the texts in one piece.
+  await page.addInitScript(() => Object.defineProperty(navigator, "webdriver", { value: false }))
   await page.goto(site)
   const lead = page.locator(".flodd-reader .words", { hasText: "Two short walks for an afternoon." })
   await page.waitForFunction(() => [...document.fonts].some(f => /^flodd/.test(f.family) && f.status === "loaded"))
@@ -92,6 +92,11 @@ const tests = {
     await page.mouse.click(to.x + 1, to.y + 10)
     assert.equal(await selected(), "")
   },
+  async "a browser sees where each text ends, and so does a phone that looks for addresses around a word"() {
+    const { page, selected } = await open()
+    await page.keyboard.press("Control+a")
+    assert.match(await selected(), /^\s*Two walks\nTwo short walks for an afternoon\.\nHow to get there\n/)
+  },
   async "a press beside a text that lies outside the window selects nothing and breaks nothing"() {
     const { page, lead, selected } = await open(), box = await lead.boundingBox(), broken = []
     await page.addStyleTag({ content: ".flodd-reader .words { translate: 2000px }" })
@@ -103,8 +108,26 @@ const tests = {
     await page.mouse.up()
     assert.deepEqual([broken, await selected()], [[], ""])
   },
+  async "a slow phone lays the words a few at a time, and all of them come, also while the page moves"() {
+    const all = page => page.evaluate(() => [...document.querySelectorAll(".flodd-reader .lines")].map(el => el.textContent))
+    const { page } = await open(), cdp = await page.context().newCDPSession(page)
+    await page.addInitScript(() => {
+      window.steps = 0
+      const real = setTimeout
+      window.setTimeout = (run, wait, ...rest) => real((...what) => { if (run.name === "align") steps++; run(...what) }, wait, ...rest)
+    })
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 20 })
+    await page.reload()
+    await page.waitForFunction(() => steps > 0)
+    await page.mouse.move(200, 250)
+    await page.mouse.wheel(0, 100)
+    await page.waitForTimeout(2500)
+    const whole = await all((await open()).page)
+    assert.ok(whole.length > 5)
+    assert.deepEqual(await all(page), whole)
+  },
   async "what the search of the browser marks goes along while the page moves"() {
-    const { page } = await open({ person: true })
+    const { page } = await open()
     await page.waitForTimeout(1200) // all of the page, see GROWS in reader.js
     const steps = () => page.evaluate(async () => {
       const el = document.querySelector(".flodd-reader h1, .flodd-reader [role=heading]"), tops = new Set()

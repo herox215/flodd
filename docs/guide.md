@@ -1527,6 +1527,8 @@ ui.icon_button(flodd.icons.DELETE, th.muted, .Remove(id))
   real `<input>` and `<textarea>` elements, and an id is both `id` and `data-testid`. On Android it is the resource id.
 - `examples/tasks/maestro` has one flow for both platforms.
 - A control is one element with all its texts, `Row 60, 490` for a row with two, so Maestro needs `text: "Row 60, .*"`.
+- A test tool finds the words of an element right in it, as Maestro needs them. Only for it they are not laid on the letters of the picture, so look at what
+  the browser selects and its search marks without one.
 - A list has elements only for the rows in sight. `scrollUntilVisible` finds the others; add `speed: 80`, because at its usual
   speed Maestro scrolls further than most lists are high.
 - The elements lie in one named `flutter-view`: Maestro turns the wheel only over that and else scrolls the page itself.

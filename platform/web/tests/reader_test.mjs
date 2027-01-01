@@ -241,6 +241,12 @@ const tests = {
     await settle()
     assert.equal(await get("button", `Row 5001, ${5000 * 5000 % 997}`).count(), 1)
   },
+  async "the words of an element stand right in it for a test tool, as Maestro reads them"() {
+    const { page } = await open()
+    const words = await page.evaluate(() => [...document.querySelectorAll(".flodd-reader :is(.words, button, a)")].map(el => [el.textContent, [...el.childNodes].map(n => n.nodeType === 3 ? n.data : "").join("")]))
+    assert.ok(words.length > 5)
+    for (const [all, right] of words) assert.equal(right, all)
+  },
   async "a test uses the page like any other, without waits or a switch"() {
     const context = await browser.newContext({ viewport: { width: 420, height: 800 } })
     context.setDefaultTimeout(5000)
@@ -284,10 +290,12 @@ const tests = {
   },
   async "the elements wait until a page that is pushed rests"() {
     const { page, get, settle, activate } = await open()
+    await page.addInitScript(() => Object.defineProperty(navigator, "webdriver", { value: false })) // as for a person
+    await page.reload()
     await activate(get("tab", "Rows"))
+    await page.waitForTimeout(1200) // all of the page, see GROWS in reader.js
     const names = () => page.evaluate(() => document.querySelector(".flodd-reader").textContent)
     const before = await names()
-    await page.evaluate(() => Object.defineProperty(navigator, "webdriver", { value: false })) // as for a person
     await page.mouse.move(200, 500)
     // The wheel turns in the page itself, so that a busy computer makes no pause between two steps.
     await page.evaluate(() => new Promise(done => {

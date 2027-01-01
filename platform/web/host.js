@@ -361,12 +361,14 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
     // A tap takes the selection away, a swipe keeps it.
     if (kind === EVENT.up && finger && Math.abs(ev.clientX - finger.clientX) + Math.abs(ev.clientY - finger.clientY) < 10) voice.clear()
   }
-  // Where the mouse is beside the texts, the selection ends at the nearest one. Firefox puts its end elsewhere after this, so it is done once more before
-  // anybody sees it.
+  // Where the mouse is beside the texts, the selection begins or ends at the nearest one. Firefox puts its end elsewhere after this, so it is done once more
+  // before anybody sees it.
+  let start = null
   const ends = (ev, on) => {
-    const at = voice.beside(ev), chosen = getSelection(), put = () => on && chosen.rangeCount ? chosen.extend(...at) : chosen.collapse(...at)
+    const at = voice.beside(ev), chosen = getSelection(), put = () => start ? chosen.setBaseAndExtent(...start, ...at) : chosen.extend(...at)
+    if (!on || !chosen.rangeCount) start = at
     if (!at) return
-    if (ev.type === "mousemove") { ev.preventDefault(); put() }
+    if (on) { ev.preventDefault(); put() }
     requestAnimationFrame(put)
   }
   // The reader's elements lie over the canvas, so a pointer meets either.
