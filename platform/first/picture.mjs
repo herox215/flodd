@@ -22,6 +22,7 @@ const USUAL = [360, 375, 384, 390, 393, 402, 412, 414, 428, 430, 440, 744, 768, 
 let app, seen, twofold // whether the picture also serves in the dark
 let fixed // the shapes that are the same in windows of different widths
 let charts // whether drawings made for one width, such as charts, are in the picture
+let large // whether a range has more corners than CORNERS
 let files // the names of the app's pictures by their numbers
 let still // what stands for a shader in a range of widths, see still.mjs
 // A photo fades in, and begins with an opacity that counts as painted for a browser.
@@ -33,8 +34,11 @@ const COLOR = /<[^>]*>/g
 // The commands of the first frame in a window of that size. `key` is what stays the same in every window.
 function picture(w, h) {
   const name = `${w} ${h}`
-  if (!seen.has(name)) seen.set(name, draw(w, h))
-  return seen.get(name)
+  if (!seen.has(name)) {
+    const all = draw(w, h)
+    seen.set(name, [all.filter(x => x.kind !== "D"), all])
+  }
+  return seen.get(name)[+charts]
 }
 
 // A drawing counts in 64ths of a pixel, an icon in units of its own.
@@ -45,12 +49,10 @@ function shapes(w) {
   return new Set(app.commands().filter(l => l[0] === "I").map(shape))
 }
 
-// The commands in a system that is as `look` says.
+// The commands in a system that is as `look` says. It stays so until the next `resize`, which is a frame less for each window.
 function under(look) {
   app.system(look)
-  const lines = app.commands()
-  app.system()
-  return lines
+  return app.commands()
 }
 
 // Whether two frames differ in no more than their colours. For someone to whom the app shows something else the picture would be wrong.
@@ -82,7 +84,7 @@ function draw(w, h) {
     if (kind === "I" && drawn(n) && !fixed.has(shape(line))) {
       // Its corners have a place each, so they follow the width as all else does. One line runs through all outlines.
       const path = p.slice(8).join(" "), corners = path.match(/-?[\d.]+/g).map((v, k) => n[k % 2] + v / 64)
-      if (charts) items.push({ kind: "D", place: corners, clip, key: `D ${n.slice(3, 7)} ${path.replace(/[^A-Z]/g, "")}`, look: n.slice(3, 7), starts: path.match(/[ML]/g).map(l => l === "M"), dark: dark(4) })
+      items.push({ kind: "D", place: corners, clip, key: `D ${n.slice(3, 7)} ${path.replace(/[^A-Z]/g, "")}`, look: n.slice(3, 7), starts: path.match(/[ML]/g).map(l => l === "M"), dark: dark(4) })
     } else if (kind === "I") items.push({ kind, place: [n[0], n[1]], clip, key: line.replace(/^I \S+ \S+/, "I"), look: n.slice(2, 8), text: p.slice(8).join(" "), dark: dark(4) })
   }
   // What lies over a list is never taken for something in it.
@@ -138,15 +140,21 @@ function fits(laws, w, h) {
     const at = x.place.map(v => value(v, w, h)), clip = x.clip.map(v => value(v, w, h))
     if (partner[i] < 0) return at[1] - (x.kind === "T" ? above(x.look[0], x.look[5] >> 1) : 0) >= Math.min(h, clip[1] + clip[3]) - 1
     const there = real[partner[i]]
-    return [...at, ...clip].every((v, k) => Math.abs(v - [...there.place, ...there.clip][k]) <= CLOSE)
+    return at.every((v, k) => Math.abs(v - there.place[k]) <= CLOSE) && clip.every((v, k) => Math.abs(v - there.clip[k]) <= CLOSE)
   })
 }
 
+const corners = list => list.reduce((n, x) => n + (x.starts?.length ?? 0), 0)
+
 // Ranges of widths with one rule each, up to the height `most`.
 function ranges(a, b, most) {
-  if (!USUAL.some(w => w >= a && w <= b)) return []
+  if (large || !USUAL.some(w => w >= a && w <= b)) return []
   const high = Math.min(most, tall(b)), laws = rule(a, b, high)
-  if (laws && between(a, b).every(w => fits(laws, w, high))) return [{ a, b, laws, high }]
+  if (laws && between(a, b).every(w => fits(laws, w, high))) {
+    // Each window takes work, and there may be a thousand.
+    large = b - a > LEAST && corners(laws) > CORNERS
+    return [{ a, b, laws, high }]
+  }
   if (b - a <= LEAST) return []
   const half = (a + b) >> 1
   return [...ranges(a, half, most), ...ranges(half, b, most)]
@@ -290,12 +298,17 @@ export function firstPicture(open, letters, address, words, names = []) {
   sizes = letters
   // Between two pixels no window is wide, so a range of one is served by its neighbours. A page of long texts breaks its lines
   // elsewhere at every few pixels, so only the ranges with a usual screen are kept, or the page would become large.
-  const row = (from, to, most) => grown(joined(ranges(from, to, most)).filter((p, i, all) => p.b - p.a > 1 || all[i - 1]?.b !== p.a || all[i + 1]?.a !== p.b), from, to)
-    .filter(p => USUAL.some(w => w >= p.a && w <= p.b)).map((p, i, all) => ({ ...p, low: lowest(p), until: all[i + 1]?.a === p.b ? "<" : "<=" })).filter(p => p.low < p.high)
-  const small = list => !charts || list.flatMap(p => p.laws).reduce((n, x) => n + (x.starts?.length ?? 0), 0) <= CORNERS
+  const row = (from, to, most) => {
+    large = false
+    const list = ranges(from, to, most)
+    if (large) return []
+    return grown(joined(list).filter((p, i, all) => p.b - p.a > 1 || all[i - 1]?.b !== p.a || all[i + 1]?.a !== p.b), from, to)
+      .filter(p => USUAL.some(w => w >= p.a && w <= p.b)).map((p, i, all) => ({ ...p, low: lowest(p), until: all[i + 1]?.a === p.b ? "<" : "<=" })).filter(p => p.low < p.high)
+  }
+  const small = list => !large && corners(list.flatMap(p => p.laws)) <= CORNERS
+  seen = new Map()
   const found = all => {
     charts = all
-    seen = new Map()
     const list = row(NARROW, WIDE, TALL)
     if (!small(list)) return []
     for (const high of LOWER) {

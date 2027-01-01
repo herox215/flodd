@@ -7,7 +7,7 @@ import { ground } from "./still.mjs"
 const font = [1000, 930, 243, 1000, 930, 243] // of Work Sans: an em, and how far it reaches up and down
 const made = (draw, colors) => {
   let size, under = 0
-  const app = { resize(w, h) { size = [w, h] }, system(look = 0) { under = look }, commands: () => draw(...size, under), key: name => `${name.length}`, still: (from, to, box, across, down) => new Float32Array(across * down * 4).map((_, i) => from ? colors(i >> 2, across, down)[i & 3] : 0) }
+  const app = { resize(w, h) { size = [w, h]; under = 0 }, system(look = 0) { under = look }, commands: () => draw(...size, under), key: name => `${name.length}`, still: (from, to, box, across, down) => new Float32Array(across * down * 4).map((_, i) => from ? colors(i >> 2, across, down)[i & 3] : 0) }
   return firstPicture((_, w, h) => { size = [w, h]; return app }, font, "", false, ["a&b.jpg"])
 }
 const page = (w, h) => `F 0 0 ${w} ${h} 255 255 255 255 0 0 0 0 0 0`
@@ -27,6 +27,12 @@ console.log("ok   a look is CSS")
 const odd = made((w, h) => [page(w, h), ...rest, wide(w, `${Math.round(Math.sin(w * w) * 5000)} 0L 0 `.repeat(60))])
 assert.ok(odd.includes("Sales") && odd.includes("M1 1L2 2Z") && !odd.includes("polygon"))
 console.log("ok   a drawing that would need a picture for each width leaves the rest")
+
+// An ornament with thousands of corners, all of which follow the width of the window.
+const began = performance.now(), ornate = made((w, h) => [page(w, h), ...rest, wide(w, Array.from({ length: 4000 }, (_, i) => `${(w - 32) * 64 * (i % 50) / 50} ${i}L`).join(" ") + " 0")])
+assert.ok(ornate.includes("Sales") && ornate.includes("M1 1L2 2Z") && !ornate.includes("polygon"))
+assert.ok(performance.now() - began < 10000, "it takes far too long")
+console.log("ok   a drawing with thousands of corners is left out soon")
 
 assert.equal(made((w, h) => [page(w, h), `T 16 40 20 0 0 0 255 2 0 ${w} wide`]), "")
 console.log("ok   a page that differs in every window has none")

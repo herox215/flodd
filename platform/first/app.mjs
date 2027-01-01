@@ -24,7 +24,8 @@ export async function opener(module, fonts) {
     const text = (at, length) => new TextDecoder().decode(new Uint8Array(e.memory.buffer, at, length))
     const app = e.fl_open(w, h, scale, ...put(fonts))
     const around = look => e.fl_event(app, EVENT.around, look, -1, 0, tongue(language), 0)
-    around(0)
+    let looks = 0
+    around(looks)
     const waits = []
     const named = greet(e, app, put, text, address, waits)
     for (const [name, bytes] of files) e.fl_picture(app, ...put(new TextEncoder().encode(name)), ...put(bytes))
@@ -32,14 +33,15 @@ export async function opener(module, fonts) {
     return {
       // The address and the title that the app gave itself, if any.
       ...named,
-      // Much faster than another start.
+      // Much faster than another start. The system is as usual again.
       resize(w, h) {
+        if (looks) around(looks = 0)
         e.fl_event(app, EVENT.resize, 0, w, h, 1, 0)
         e.fl_frame(app, 0, 0, 0, 0, 0)
       },
       // Lets the system be as `look` says, such as AROUND.dark, or as usual again.
       system(look = 0) {
-        around(look)
+        around(looks = look)
         e.fl_frame(app, 0, 0, 0, 0, 0)
       },
       // The frame as lines, see embed_first.blood.
