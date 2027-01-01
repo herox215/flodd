@@ -1,0 +1,355 @@
+/// The retained element tree. Nodes live in one array and link by index, so an unchanged frame
+/// touches no allocator and a removed node's slot is used again.
+namespace flodd
+
+pub const NIL: u32 = 0xffffffff
+
+@derive(Copy, Eq, Show, Keep)
+pub enum Kind {
+    Row
+    Column
+    /// Children lie over each other, first one at the bottom.
+    Stack
+    /// A column taller than its box, moved by `Node.scroll`.
+    Scroll
+    /// A row wider than its box, moved sideways by `Node.scroll`.
+    Side
+    /// Children side by side in as many lines as they need. This and the next two are in `layouts.blood`.
+    Wrap
+    /// `Node.arg` times as wide as high.
+    Ratio
+    /// At most `Node.arg` wide.
+    Narrow
+    /// Its child hangs at the corner of its padding, with the share `Node.arg` of it to the left.
+    Spot
+    /// A scrolling column of equal rows of which only the visible ones exist.
+    List
+    /// A stack that can move, fade and hide as a whole, see `layers.blood`.
+    Layer
+    Text
+    /// One line of text the user can edit.
+    Field
+    /// Several lines of text the user can edit. It scrolls when they do not fit.
+    Area
+    /// `Node.text` holds the path data.
+    Icon
+    Image
+}
+
+/// True for text that takes typing.
+fn Kind.edits(k: Kind) -> bool { k is .Field | .Area }
+
+/// One line of wrapped text as a byte range. `back` when its paragraph reads from right to left.
+@derive(Copy, Eq)
+pub struct Line { from: u64, to: u64, w: f32, back: bool = false }
+
+/// A value on its way to `target`; see `Ui.animate`.
+@derive(Copy)
+priv struct Anim { key: u64, from: f32, target: f32, start: f64, ms: f64 }
+
+pub struct Node {
+    /// Hash of the parent's id, the kind and the key. It stays the same while the widget lives.
+    id: u64
+    kind: Kind
+    parent: u32 = NIL
+    first: u32 = NIL
+    last: u32 = NIL
+    next: u32 = NIL
+    prev: u32 = NIL
+    /// The build that last declared this node, to notice a key used twice.
+    priv epoch: u32 = 0
+    /// `style.pad` is as seen, so its sides have changed places when `back` is set.
+    style: Style = Style { }
+    /// Laid out from right to left, see [[Ui.right_to_left]].
+    back: bool = false
+    text: str = ""
+    /// Shown while a field is empty. Of something to tap, the web address it leads to.
+    hint: str = ""
+    font: TextStyle = TextStyle { }
+    /// Position in the parent, before the parent's scroll.
+    x: f32 = 0.0
+    y: f32 = 0.0
+    size: Size = Size { }
+    /// How far the content is moved: up in a scrolling node or area, left in a field or a sideways one.
+    scroll: f32 = 0.0
+    /// Height of everything inside a scrolling node, or the width in a sideways one.
+    content: f32 = 0.0
+    /// Width of the longest line of a text, of which `content` is the height. Either can be more than the box has.
+    /// Of a node that scrolls, how far it was scrolled when it was drawn last. They share this, as frames get slower with a larger node.
+    priv wide: f32 = 0.0
+    /// First built row, number of rows and row height of a list. The first is [[HEARS]] in what `float.blood` made.
+    row_at: u64 = 0
+    rows: u64 = 0
+    row_h: f32 = 0.0
+    lines: Vec<Line> = []
+    /// The text split for the system, see `script.blood`. Empty for text in the app's own font.
+    priv runs: Vec<Run> = []
+    /// Parts with a look of their own, see `rich.blood`.
+    priv spans: Vec<Span> = []
+    priv spots: Vec<LinkSpot> = []
+    /// Room that each line needs above and below the app's font.
+    priv up: f32 = 0.0
+    priv down: f32 = 0.0
+    /// Some of its words are not measured yet.
+    priv waits: bool = false
+    /// Width of the ellipsis that ends the last line, 0 without one.
+    priv more: f32 = 0.0
+    /// The number that a `Ratio`, `Narrow` or `Spot` works with, the page a pager shows, or the
+    /// offset up to which scrolling this node needs a build.
+    priv arg: f32 = 0.0
+    priv anims: Vec<Anim> = []
+    /// Revision a memo was built with.
+    priv rev: Option<u64> = .None
+    priv constraints: Constraints = Constraints { }
+    /// A dirty node's ancestors are dirty too, so layout finds it from the root.
+    priv dirty: bool = true
+    priv repaint: bool = true
+    /// Where the node was last drawn in the window, whole and cut to what was visible.
+    priv drawn: Rect = Rect { }
+    priv painted: Rect = Rect { }
+    /// How far a text or an icon reaches out of its box.
+    priv ink: Insets = Insets { }
+    media: Media = Media { }
+    /// Takes slider drags.
+    priv drags: bool = false
+    /// Comes to rest only where one of its children starts, see `gestures.blood`.
+    priv snaps: bool = false
+    /// Left by a finger, perhaps between two places.
+    priv loose: bool = false
+    /// Wants to know when a finger rests on it.
+    priv holds: bool = false
+    /// Can be pulled down beyond its start.
+    priv pulls: bool = false
+    /// Laid over it while the mouse is there and a tap does something.
+    priv hover: Color = CLEAR
+    /// Its text can be selected, or all texts in it as one.
+    priv selects: bool = false
+    /// What is selected of a text that shares the selection of another one.
+    priv mark: Selection = Selection { }
+    /// Least and most rows an area is high.
+    priv least: u32 = 1
+    priv most: u32 = 1
+    priv layer: Layer = Layer { }
+    /// What `Ui.label`, `Ui.meaning` and `Ui.test_id` said, see `semantics.blood`. `told` is false when none did.
+    label: str = ""
+    test_id: str = ""
+    meaning: Meaning = Meaning { }
+    priv told: bool = false
+    /// Rows a list builds beyond each edge. In a column 1 when its content depends on its room, see [[Ui.room]], or [[MEMO]]. In a stack 1 when it depends on its size, see [[hears_size]], or [[ACROSS]].
+    priv spare: u64 = 0
+}
+
+/// Work counters of the last frame. Tests and benchmarks read them.
+@derive(Copy, Eq, Show)
+pub struct Stats { built: u32 = 0, laid_out: u32 = 0, painted: u32 = 0, builds: u32 = 0 }
+
+pub struct Tree {
+    nodes: Vec<Node> = []
+    priv free: Vec<u32> = []
+    priv by_id: Index = Index { }
+    root: u32 = NIL
+    /// The pictures that exist, by the hash of their name, see `arrival.blood`.
+    priv known: Table<Known> = Table.new()
+    /// One of them fades in.
+    priv fades: bool = false
+    /// Nobody sees the app yet, see `flodd.embed.COVERED`.
+    covered: bool = false
+    /// Pictures from web addresses, see `web.blood`.
+    priv web: Web = Web { }
+    /// Window area that must be drawn again.
+    priv damage: Rect = Rect { }
+    /// While drawing: all of the box around is drawn again anyway, since what it holds was scrolled. After a box in it this is not known.
+    priv rolls: bool = false
+    /// The build or the layout asks for another build: a list became taller than the rows it has, links moved, or something needs the places of this round.
+    priv short_list: bool = false
+    /// The next build runs the body of every [[Ui.memo]], since something else than the app's state is another one.
+    priv deep: bool = false
+    /// How many rounds in a row asked for another one.
+    priv tries: u32 = 0
+    /// Not 0 when the layout found something else than the last build has seen, see [[Tree.tell]].
+    priv untold: u64 = 0
+    /// See `passing.blood`.
+    priv passers: Vec<Passer> = []
+    /// See `mouse.blood`. Where the mouse is in the window.
+    priv watchers: Vec<Watcher> = []
+    priv mouse: Option<(f32, f32)> = .None
+    /// Nodes whose inside is turned or scaled, by their id, see `warp.blood`.
+    priv warps: Vec<Warp> = []
+    /// Words that the host should measure.
+    priv wanted: Vec<WordOrder> = []
+    /// Texts to show in place of others, see `said.blood`.
+    priv said: Vec<Said> = []
+    /// Pages give way beyond their ends, and the id of the one that does now, see `bounce.blood`.
+    priv bounces: bool = false
+    priv stretched: u64 = 0
+    /// How far it is beyond its end while a [[Ui.feed]] that stays there is built.
+    priv over: f32 = 0.0
+    priv system_font: bool = false
+    /// What the app itself says of movement, see [[Ui.hold_still]].
+    priv still: Option<bool> = .None
+    /// Pixels of the screen in one unit, or 0 while nobody said.
+    priv scale: f32 = 0.0
+    /// What floats over the page, and where in the window it can be, see `float.blood`. It has no width before the first one.
+    priv floats: Vec<Float> = []
+    priv room: Rect = Rect { }
+    /// What the host knows of videos and web pages, see `views.blood`.
+    priv views: str = ""
+    /// The nodes with a picture from the web, a video or a web page, see `Tree.find_outside`.
+    priv outside: Vec<u32> = []
+    stats: Stats = Stats { }
+    /// What lies over the core keeps its own things here.
+    extras: Extras = Extras { }
+}
+
+@overflow(wrap)
+@inline
+priv fn mix(h: u64, v: u64) -> u64 {
+    let x = (h ^ v) * 0x9e3779b97f4a7c15
+    x ^ (x >> 29)
+}
+
+pub fn Tree.live(t: Tree) -> u64 { t.nodes.len() - t.free.len() }
+
+/// The node with this id, or `NIL`.
+pub fn Tree.find(t: Tree, id: u64) -> u32 {
+    t.by_id.get(id)
+}
+
+priv fn alloc(mut t: Tree, id: u64, kind: Kind) -> u32 {
+    let node = Node { id, kind }
+    let n: u32 = 0
+    if (try t.free.pop()).ok() is .Some(slot) {
+        n = slot
+        t.nodes[slot.to_u64()] = move node
+    } else {
+        n = t.nodes.len().to_u32()
+        t.nodes.push(move node)
+    }
+    t.by_id.put(id, n)
+    n
+}
+
+/// Links `n` into `parent` in front of `before`, or at the end for `NIL`.
+priv fn link(mut t: Tree, parent: u32, n: u32, before: u32) {
+    let p = parent.to_u64()
+    let i = n.to_u64()
+    let prev = if before == NIL { t.nodes[p].last } else { t.nodes[before.to_u64()].prev }
+    t.nodes[i].parent = parent
+    t.nodes[i].next = before
+    t.nodes[i].prev = prev
+    if prev == NIL { t.nodes[p].first = n } else { t.nodes[prev.to_u64()].next = n }
+    if before == NIL { t.nodes[p].last = n } else { t.nodes[before.to_u64()].prev = n }
+}
+
+priv fn unlink(mut t: Tree, n: u32) {
+    let i = n.to_u64()
+    let p = t.nodes[i].parent.to_u64()
+    let next = t.nodes[i].next
+    let prev = t.nodes[i].prev
+    if prev == NIL { t.nodes[p].first = next } else { t.nodes[prev.to_u64()].next = next }
+    if next == NIL { t.nodes[p].last = prev } else { t.nodes[next.to_u64()].prev = prev }
+}
+
+/// Whether the node with this id is there and was in the build `epoch` last. A box that had something then and has nothing now is drawn again.
+fn Tree.still_has(mut t: Tree, id: u64, epoch: u32) -> bool {
+    let n = t.find(id)
+    if n == NIL { return false }
+    let has = t.nodes[n.to_u64()].epoch == epoch
+    if !has { t.nodes[n.to_u64()].repaint = true }
+    has
+}
+
+/// Draws again where the node `i` has paint.
+fn Tree.stain(mut t: Tree, i: u64) {
+    let p = t.nodes[i].painted
+    let by = t.nodes[i].ink
+    if !p.is_empty() { t.damage = t.damage.union(Rect { x: p.x - by.l, y: p.y - by.t, w: p.w + by.l + by.r, h: p.h + by.t + by.b }) }
+}
+
+/// Unlinks and frees `n` with everything below it.
+priv fn remove(mut t: Tree, n: u32) {
+    // In a turned part it knows only its place in there, and not where that is in the window.
+    if !t.warps.is_empty() { t.nodes[t.nodes[n.to_u64()].parent.to_u64()].repaint = true }
+    unlink(mut t, n)
+    release(mut t, n)
+}
+
+priv fn release(mut t: Tree, n: u32) {
+    let i = n.to_u64()
+    let child = t.nodes[i].first
+    while child != NIL {
+        let next = t.nodes[child.to_u64()].next
+        release(mut t, child)
+        child = next
+    }
+    t.stain(i)
+    let _ = t.by_id.remove(t.nodes[i].id)
+    // Dropping the old value gives back its text and lines at once.
+    t.nodes[i] = Node { id: 0, kind: .Stack }
+    t.free.push(n)
+}
+
+/// Marks `n` and its ancestors for layout, stopping where they are marked already.
+priv fn mark(mut t: Tree, n: u32) {
+    let at = n
+    while at != NIL && !t.nodes[at.to_u64()].dirty {
+        t.nodes[at.to_u64()].dirty = true
+        at = t.nodes[at.to_u64()].parent
+    }
+}
+
+/// Top-left corner of `n` in the window, as if nothing around it turned, see [[Tree.local]].
+pub fn Tree.origin(t: Tree, n: u32) -> (f32, f32) {
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let at = n
+    while at != NIL {
+        let i = at.to_u64()
+        let (dx, dy) = t.slid(i)
+        x += t.nodes[i].x + dx
+        y += t.nodes[i].y + dy
+        at = t.nodes[i].parent
+        if at != NIL {
+            let (sx, sy) = t.shift(at.to_u64())
+            x -= sx
+            y -= sy
+        }
+    }
+    (x, y)
+}
+
+/// How far the children of a node are moved left and up. A page moves by whole pixels: a box and the text in it would else
+/// go on to the next one in different frames, and the page would tremble in itself while it scrolls.
+fn Tree.shift(t: Tree, i: u64) -> (f32, f32) {
+    let by = t.even(t.nodes[i].scroll)
+    if t.nodes[i].kind is .Side { (t.nodes[i].onward(by), 0.0) } else { (0.0, by) }
+}
+
+/// How far a layer is moved, for the same reason by whole pixels.
+fn Tree.slid(t: Tree, i: u64) -> (f32, f32) {
+    let l = t.nodes[i].layer
+    if l.dx == 0.0 && l.dy == 0.0 { return (0.0, 0.0) }
+    (t.even(l.dx * t.nodes[i].size.w), t.even(l.dy * t.nodes[i].size.h))
+}
+
+/// The nearest length that is whole on the screen.
+fn Tree.even(t: Tree, v: f32) -> f32 { if t.scale > 0.0 { std.f32.round(v * t.scale) / t.scale } else { v } }
+
+/// A way to the right as one from the start of `n` to its end, and the other way round.
+fn Node.onward(n: Node, by: f32) -> f32 { if n.back { -by } else { by } }
+
+/// Says in `Node.spare` that a column is a [[Ui.memo]].
+priv const MEMO: u64 = std.u64.MAX
+
+/// Says in `Node.spare` that an area leaves a finger that goes up or down to the page.
+priv const ACROSS: u64 = 2
+
+/// The next build runs the body of every [[Ui.memo]] around the node `n`.
+@inline(never)
+fn Tree.wake(mut t: Tree, n: u32) {
+    let at = t.nodes[n.to_u64()].parent
+    while at != NIL {
+        if t.nodes[at.to_u64()].spare == MEMO { t.nodes[at.to_u64()].rev = .None }
+        at = t.nodes[at.to_u64()].parent
+    }
+}

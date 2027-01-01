@@ -1,6 +1,6 @@
-// Where the device is, for the order PLACE of packages/flodd/embed_work.blood.
+// Where the device is, for the order PLACE of packages/flodd/host/embed_work.blood.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 DEVICE[ORDER.place] = ({ ms: exact }, done) => {
   if (!navigator.geolocation) return done(RESULT.refused)

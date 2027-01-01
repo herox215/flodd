@@ -31,7 +31,7 @@ static uint64_t words_of(Seen v, const Sense *s) {
 
 // Has nothing to say itself.
 static bool silent(const Sense *s) { return s->role == ROLE_HIDDEN || (!s->label_len && s->role >= ROLE_IMAGE && s->role != ROLE_LINK); }
-static bool can_stop(const Sense *s) { return s && !(s->flags & (IS_AWAY | IS_ASIDE)) && !silent(s); }
+static bool can_stop(const Sense *s) { return s && !(s->flags & (FLAG_AWAY | FLAG_ASIDE)) && !silent(s); }
 
 // Whether what one writes there stays secret. The value of a field is what it is for.
 __attribute__((unused)) static bool is_secret(const Sense *s) { return s->role == ROLE_FIELD && (s->value == PURPOSE_PASSWORD || s->value == PURPOSE_NEW_PASSWORD); }
@@ -91,10 +91,10 @@ static uint64_t start_of(Seen v, bool menu, const Sense **title) {
     for (uint32_t i = 0; i < v.n; i++) {
         const Sense *s = &v.list[i];
         if (!can_stop(s) || s->role == ROLE_DIALOG || s->role == ROLE_MENU) continue;
-        if (s->role == ROLE_FIELD && s->flags & IS_FOCUSED) { *title = title_of(v); return id_of(s); }
+        if (s->role == ROLE_FIELD && s->flags & FLAG_FOCUSED) { *title = title_of(v); return id_of(s); }
         if (!first) first = s;
-        if (!control && s->flags & TAPS) control = s;
-        if (!on && s->role == ROLE_CHOICE && s->flags & IS_ON) on = s;
+        if (!control && s->flags & FLAG_TAPS) control = s;
+        if (!on && s->role == ROLE_CHOICE && s->flags & FLAG_ON) on = s;
         if (!name && s->role == ROLE_HEADING) name = s;
     }
     const Sense *to = menu ? (on ? on : control) : name ? name : first && first->role != ROLE_TEXT ? on : NULL;

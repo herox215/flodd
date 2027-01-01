@@ -1,19 +1,11 @@
 // Screen readers, the Tab key, find in page, and test tools. The app is one picture, so this always keeps invisible
 // elements over it, one for each entry of the core's semantics list. The browser gives them focus, keys and names; what
 // they are asked to do goes back to the core. Touch and mouse still go to the core as before.
+import { ACT, FLAG, PURPOSE, ROLE, SENSE } from "./numbers.js"
 import { lay } from "./screen.js"
 import { secrecy } from "./typing.js"
 
-export const REWORDED = 128
-// Numbers of packages/flodd/reader.blood.
-const LIST = { words: 18, none: 0xffffffff, fresh: 1, small: 2 }
-const FLAG = { on: 1, taps: 2, focused: 4, lines: 16, holds: 32, named: 64, back: 128, shut: 256, open: 512, wrong: 1024, needed: 2048 }
-const ASK = { tap: 1, set: 2, scroll: 3, show: 4, focus: 5, hold: 6 }
-const ROLE = {
-  text: 2, heading: 3, status: 4, button: 5, checkbox: 6, switch: 7, choice: 8, slider: 9, progress: 10,
-  field: 11, image: 12, group: 13, scroll: 14, list: 15, row: 16, dialog: 17, link: 18,
-  tabs: 19, menu: 20, choices: 21, table: 22, cell: 23, head: 24, navigation: 25, main: 26, alert: 27,
-}
+const NOWHERE = 0xffffffff // an entry that lies in no other
 // What a browser may fill in, by the purpose of a field, see `flodd.embed.Host.field`.
 const FILLS = ["off", "url", "email", "off", "tel", "current-password", "current-password", "username", "new-password", "off", "one-time-code"]
 // While the picture moves, the elements wait until it rests this long, but not longer than the second. Making them takes
@@ -101,15 +93,15 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   // Answers null when nothing changed.
   function read() {
     for (;;) {
-      const answer = e.fl_semantics(app, words, count * LIST.words, text, bytes, info, 2)
+      const answer = e.fl_semantics(app, words, count * SENSE.words, text, bytes, info, 2)
       const [items, length] = new Uint32Array(e.memory.buffer, info, 2)
-      if (answer === LIST.fresh) return items
-      if (answer !== LIST.small) return null
-      if (words) e.blood_free(words, count * LIST.words * 4)
+      if (answer === SENSE.new) return items
+      if (answer !== SENSE.too_small) return null
+      if (words) e.blood_free(words, count * SENSE.words * 4)
       if (text) e.blood_free(text, bytes)
       count = Math.max(64, items * 2)
       bytes = Math.max(1024, length * 2)
-      words = e.blood_alloc(count * LIST.words * 4, 16) >>> 0
+      words = e.blood_alloc(count * SENSE.words * 4, 16) >>> 0
       text = e.blood_alloc(bytes, 16) >>> 0
       if (!words || !text) throw new Error("out of memory")
     }
@@ -159,7 +151,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     el.className = "field"
     el.append(own)
     const type = () => {
-      act(id, ASK.focus)
+      act(id, ACT.focus)
       keyboard.mirror()
       // The next Tab may come before the next list.
       standIn(node)
@@ -187,10 +179,10 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       if (editing === node || real()) { type(); return keyboard.replace(text) }
       // Filled in from outside. The focus stays where it is.
       const back = editing
-      act(id, ASK.focus)
+      act(id, ACT.focus)
       keyboard.put(text)
       node.set.value = text
-      if (back) act(back.id, ASK.focus)
+      if (back) act(back.id, ACT.focus)
       else leave()
       keyboard.mirror()
     }
@@ -227,7 +219,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     if (role === ROLE.slider) {
       Object.assign(el, { type: "range", min: 0, max: 100, step: 1 })
       // The app may round, and the next key goes on from there, however soon it comes.
-      el.addEventListener("input", () => { act(id, ASK.set, el.value / 100); now() })
+      el.addEventListener("input", () => { act(id, ACT.set, el.value / 100); now() })
       // The picture follows the finger; the browser's own slider must not.
       el.addEventListener("touchstart", ev => ev.preventDefault(), { passive: false })
     }
@@ -243,7 +235,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       node.follow = () => {
         if (Math.abs(el.scrollTop - node.scroll) < 1) return false
         node.shown = el.scrollTop
-        act(id, ASK.scroll, el.scrollTop)
+        act(id, ACT.scroll, el.scrollTop)
         return true
       }
       el.addEventListener("scroll", node.follow)
@@ -264,7 +256,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     }
     if (ev.detail !== 0) return
     if (node.type) node.type()
-    else if (node.taps) act(node.id, ASK.tap)
+    else if (node.taps) act(node.id, ACT.tap)
   })
   // A right click or the menu key. A finger that rests has reached the core already.
   root.addEventListener("contextmenu", ev => {
@@ -274,7 +266,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     while (node && !node.holds) node = node.parent
     if (!node || ev.pointerType === "touch") return
     ev.preventDefault()
-    act(node.id, ASK.hold)
+    act(node.id, ACT.hold)
   })
 
   const attribute = (node, name, value, el = node.el) => {
@@ -403,8 +395,8 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     dirty = urgent = false
     const items = read()
     if (items === null) return
-    const w = new Uint32Array(e.memory.buffer, words, items * LIST.words)
-    const f = new Float32Array(e.memory.buffer, words, items * LIST.words)
+    const w = new Uint32Array(e.memory.buffer, words, items * SENSE.words)
+    const f = new Float32Array(e.memory.buffer, words, items * SENSE.words)
     const utf8 = new Uint8Array(e.memory.buffer, text, bytes), decoder = new TextDecoder()
     const part = (at, length) => length ? decoder.decode(utf8.subarray(at, at + length)) : ""
     const active = document.activeElement
@@ -415,7 +407,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     // to move.
     const key = at => BigInt(w[at + 1]) << 32n | BigInt(w[at])
     const stay = new Map()
-    for (let at = 0; at < w.length; at += LIST.words) stay.set(key(at), kind(w[at + 2], w[at + 3], w[at + 12]))
+    for (let at = 0; at < w.length; at += SENSE.words) stay.set(key(at), kind(w[at + 2], w[at + 3], w[at + 12]))
     for (const [id, node] of known) {
       if (stay.get(id) === node.kind) continue
       if (node === had && !stay.has(id)) trail.push(id)
@@ -425,12 +417,12 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     if (trail.length > 20) trail.shift()
     // The field that is typed into went out of sight. Typing goes on without its element.
     if (had && had.own === keyboard.input() && !had.own.isConnected) { had = undefined; keyboard.mirror() }
-    for (let i = 0, at = 0; i < items; i++, at += LIST.words) {
+    for (let i = 0, at = 0; i < items; i++, at += SENSE.words) {
       const id = key(at), role = w[at + 2]
       let node = known.get(id)
       if (!node) known.set(id, node = make(id, role, w[at + 3], w[at + 12]))
       line.push(node)
-      const above = w[at + 4] === LIST.none ? null : line[w[at + 4]]
+      const above = w[at + 4] === NOWHERE ? null : line[w[at + 4]]
       write(node, {
         flags: w[at + 3], x: f[at + 5], y: f[at + 6], w: f[at + 7], h: f[at + 8], value: f[at + 9], reach: f[at + 10],
         label: part(w[at + 11], w[at + 12]), content: part(w[at + 13], w[at + 14]), row: w[at + 15],
@@ -488,7 +480,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     ev.preventDefault()
     ev.stopPropagation()
     // A choice is made by going there. It must be on by the time a reader comes to it.
-    if (moves(here) && all[to].role === ROLE.choice && !all[to].on) { act(all[to].id, ASK.tap); now() }
+    if (moves(here) && all[to].role === ROLE.choice && !all[to].on) { act(all[to].id, ACT.tap); now() }
     all[to].el.focus()
   })
 //#endif
@@ -544,7 +536,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     if (quiet) return
     const node = node_of(ev.target)
     for (let up = node?.parent; up; up = up.parent) if (up.spacer) {
-      act(node.id, ASK.show)
+      act(node.id, ACT.show)
       return now()
     }
   })
@@ -568,7 +560,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     // How far each list is scrolled, or scrolls them there again.
     places(to) {
       if (!to) return [...known.values()].filter(n => n.spacer).map(n => [n.id, n.scroll])
-      for (const [id, way] of to) act(id, ASK.scroll, way)
+      for (const [id, way] of to) act(id, ACT.scroll, way)
     },
     // Call it after each frame.
     frame(bits) {

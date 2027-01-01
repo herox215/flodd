@@ -1,0 +1,224 @@
+/// Layouts beyond rows, columns and stacks.
+namespace flodd
+
+/// Children side by side that go on in a new line when a line is full. `Style.gap` lies between
+/// them in both directions, `main` places a line and `cross` a child in its line.
+@inline
+pub fn Ui.wrap<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Wrap, style)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// A column whose `body` gets the width and height it has room for, to choose between layouts by its own place and not by that of the window:
+/// `if w >= 480.0 { .. }`. The same part then fits beside a sidebar, in a dialog and on a phone. What is inside does not change its room, so with
+/// `Style { }` it is as large as its content and still knows how far it could go. In a page that scrolls the height is [[UNBOUNDED]].
+///
+/// When the room is another one, `body` runs again before anything is drawn. That takes one more build, and none while the room stays.
+/// For the whole screen, [[Ui.window]] is enough and costs nothing.
+///
+/// ```blood
+/// ui.room(flodd.Style { grow: 1.0 }) { mut ui, w, _h => ui.grid(6, flodd.columns(w, 160.0), 12.0) { mut ui, i => card(i, th, mut ui) } }
+/// ```
+@inline
+pub fn Ui.room<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>, f32, f32) -> ()) {
+    let place = open(mut ui, .Column, style)
+    let room = needs_room(mut ui.tree, place.node)
+    // Nobody knows it before the first layout, and a guess could start animations or send messages of a layout that never shows.
+    if room.w >= 0.0 { body(mut ui, room.w, room.h) }
+    close(mut ui, place)
+}
+
+/// The room of a node in the last layout, or a negative one before the first. It is kept in `up` and `down`, which are free in a column.
+@inline(never)
+priv fn needs_room(mut t: Tree, n: u32) -> Size {
+    let i = n.to_u64()
+    if t.nodes[i].spare == 0 {
+        t.nodes[i].spare = 1
+        t.nodes[i].up = -1.0
+        mark(mut t, n)
+    }
+    Size { w: t.nodes[i].up, h: t.nodes[i].down }
+}
+
+/// The size of a stack in the last layout, for one whose content depends on it. When the next layout finds another one, the page is built again.
+@inline(never)
+priv fn hears_size(mut t: Tree, n: u32) -> Size {
+    let i = n.to_u64()
+    if t.nodes[i].spare == 0 { t.nodes[i].spare = 1; mark(mut t, n) }
+    t.nodes[i].size
+}
+
+/// What the last build has seen is kept in `rev`.
+priv fn tell_size(mut t: Tree, i: u64) {
+    let new = both(t.nodes[i].size.w, t.nodes[i].size.h)
+    t.tell(i, t.nodes[i].rev ?? 0, new)
+    t.nodes[i].rev = .Some(new)
+}
+
+priv fn tell_room(mut t: Tree, i: u64, room: Constraints) {
+    if t.nodes[i].up == room.max_w && t.nodes[i].down == room.max_h { return }
+    t.tell(i, both(t.nodes[i].up, t.nodes[i].down), both(room.max_w, room.max_h))
+    t.nodes[i].up = room.max_w
+    t.nodes[i].down = room.max_h
+}
+
+/// Keeps `body` at `ratio` times as wide as high, as wide as the parent allows.
+@inline
+pub fn Ui.ratio<Msg>(mut ui: Ui<Msg>, ratio: f32, style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = with_arg(mut ui, .Ratio, style, ratio)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// Lets `body` fill the space up to a width of `most`, so that text stays readable on a wide window.
+/// It starts at the left: put it in a column with `cross: .Center` for the middle.
+@inline
+pub fn Ui.at_most<Msg>(mut ui: Ui<Msg>, most: f32, body: (mut Ui<Msg>) -> ()) {
+    let place = with_arg(mut ui, .Narrow, Style { }, most)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// `count` equally wide cells in `columns` columns, see [[columns]]. What has `h: .Fill` in a cell is as high as the highest
+/// cell of its row. All of them exist, so use [[Ui.grid_list]] for many.
+@inline
+pub fn Ui.grid<Msg>(mut ui: Ui<Msg>, count: u64, columns: u64, gap: f32, body: (mut Ui<Msg>, u64) -> ()) {
+    let all = open(mut ui, .Column, Style { w: .Fill, gap })
+    for row in 0..rows_of(count, columns) {
+        let line = open(mut ui, .Row, Style { w: .Fill, gap, cross: .Stretch })
+        for i in row * columns..(row + 1) * columns {
+            let cell = open(mut ui, .Stack, Style { grow: 1.0 })
+            if i < count { body(mut ui, i) }
+            close(mut ui, cell)
+        }
+        close(mut ui, line)
+    }
+    close(mut ui, all)
+}
+
+/// A scrolling grid of which only the visible rows exist. Rows are `row_h` high.
+@inline
+pub fn Ui.grid_list<Msg>(mut ui: Ui<Msg>, count: u64, columns: u64, row_h: f32, gap: f32, style: Style, body: (mut Ui<Msg>, u64) -> ()) {
+    ui.list(rows_of(count, columns), row_h + gap, style) { mut ui, row =>
+        let line = open(mut ui, .Row, Style { w: .Fill, h: .Px(row_h), gap })
+        for i in row * columns..(row + 1) * columns {
+            let cell = open(mut ui, .Stack, Style { h: .Fill, grow: 1.0 })
+            if i < count { body(mut ui, i) }
+            close(mut ui, cell)
+        }
+        close(mut ui, line)
+    }
+}
+
+/// How many columns of at least `least` pixels fit into `width`, never fewer than one.
+pub fn columns(width: f32, least: f32) -> u64 { std.num.max((width / std.f32.max(least, 1.0)).to_u64(), 1) }
+
+priv fn rows_of(count: u64, columns: u64) -> u64 { if columns == 0 { 0 } else { (count + columns - 1) / columns } }
+
+priv fn with_arg<Msg>(mut ui: Ui<Msg>, kind: Kind, style: Style, arg: f32) -> Place {
+    let place = open(mut ui, kind, style)
+    let i = place.node.to_u64()
+    if ui.tree.nodes[i].arg != arg {
+        ui.tree.nodes[i].arg = arg
+        mark(mut ui.tree, place.node)
+    }
+    place
+}
+
+/// What comes into it hangs with its middle at `x`, and `y` is so far down in it as `down` says: 0.5 for the middle, 1 for the end.
+fn Ui.hang_at<Msg>(mut ui: Ui<Msg>, x: f32, y: f32, down: f32) -> Place {
+    let place = with_arg(mut ui, .Spot, Style { w: .Fill, h: .Fill, pad: Insets { l: x, t: y } }, 0.5)
+    ui.tree.nodes[place.node.to_u64()].up = down - 0.5
+    place
+}
+
+priv fn wrap_lines(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints) -> Size {
+    let i = n.to_u64()
+    let s = t.nodes[i].style
+    let gap = gap_of(s, true)
+    let below = gap_of(s, false)
+    let loose = Constraints { max_w: c.max_w, max_h: c.max_h }
+    let child = t.nodes[i].first
+    let widest: f32 = 0.0
+    let w: f32 = 0.0
+    // An empty child has its gap, too.
+    let any = false
+    while child != NIL {
+        let own = slot(measure(mut t, fonts, parts, child, loose).w, true)
+        if takes_room(t, parts, child) {
+            w = if any && w + gap + own <= c.max_w { w + gap + own } else { own }
+            any = true
+            widest = std.f32.max(widest, w)
+        }
+        child = t.nodes[child.to_u64()].next
+    }
+    let width = clampf(widest, c.min_w, c.max_w)
+    let y: f32 = 0.0
+    child = t.nodes[i].first
+    while child != NIL {
+        if y > 0.0 { y += below }
+        let (after, line, more) = line_from(t, parts, child, width, gap)
+        let free = std.f32.max(0.0, width - line.w)
+        let x = match s.main { .Start | .Between => 0.0, .Center => free * 0.5, .End => free }
+        let between = if s.main is .Between && more > 0.0 { free / more } else { 0.0 }
+        while child != after {
+            let z = t.nodes[child.to_u64()].size
+            place(mut t, child, s.pad.l + x, s.pad.t + y + align(s.cross, line.h - z.h))
+            if takes_room(t, parts, child) { x += slot(z.w, true) + gap + between }
+            child = t.nodes[child.to_u64()].next
+        }
+        y += slot(line.h, false)
+    }
+    c.clamp(Size { w: widest, h: y })
+}
+
+/// What floats takes no space, not even a gap.
+@inline
+priv fn takes_room(t: Tree, parts: Parts, child: u32) -> bool { !(parts.floats && t.room.w != 0.0 && t.nodes[child.to_u64()].floats()) }
+
+/// The children from `first` that share a line: the one after them, the size of the line, and how many follow the first.
+priv fn line_from(t: Tree, parts: Parts, first: u32, width: f32, gap: f32) -> (u32, Size, f32) {
+    let more: f32 = -1.0
+    let line = Size { }
+    let child = first
+    while child != NIL {
+        if takes_room(t, parts, child) {
+            let z = t.nodes[child.to_u64()].size
+            let w = if more < 0.0 { slot(z.w, true) } else { line.w + gap + slot(z.w, true) }
+            if more >= 0.0 && w > width { break }
+            line = Size { w, h: std.f32.max(line.h, z.h) }
+            more += 1.0
+        }
+        child = t.nodes[child.to_u64()].next
+    }
+    (child, line, more)
+}
+
+/// Lays every child out with `inner` in the upper left corner and answers the largest size.
+priv fn all_in(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, inner: Constraints) -> Size {
+    let pad = t.nodes[n.to_u64()].style.pad
+    let most = Size { }
+    let child = t.nodes[n.to_u64()].first
+    while child != NIL {
+        let z = measure(mut t, fonts, parts, child, inner)
+        place(mut t, child, pad.l, pad.t)
+        most = Size { w: std.f32.max(most.w, z.w), h: std.f32.max(most.h, z.h) }
+        child = t.nodes[child.to_u64()].next
+    }
+    most
+}
+
+priv fn keep_ratio(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints) -> Size {
+    let ratio = std.f32.max(t.nodes[n.to_u64()].arg, 0.001)
+    let w = std.f32.min(c.max_w, c.max_h * ratio)
+    // Without a limit on either side there is nothing to fill.
+    let size = if w < UNBOUNDED { c.clamp(Size { w, h: cells(w / ratio, CELL_H) }) } else { Size { w: c.min_w, h: cells(c.min_w / ratio, CELL_H) } }
+    let _ = all_in(mut t, fonts, parts, n, Constraints.tight(size.w, size.h))
+    size
+}
+
+priv fn keep_narrow(mut t: Tree, fonts: Fonts, parts: Parts, n: u32, c: Constraints) -> Size {
+    let w = std.f32.min(c.max_w, t.nodes[n.to_u64()].arg)
+    all_in(mut t, fonts, parts, n, Constraints { min_w: w, max_w: w, ..c })
+}

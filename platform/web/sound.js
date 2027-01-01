@@ -1,6 +1,6 @@
-// Sounds, for the order SOUND of packages/flodd/gear.blood.
+// Sounds, for the order SOUND of packages/flodd/extras/device/gear.blood.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 DEVICE[ORDER.sound] = ({ name, head, body }, done) => {
   const [volume, from, loops] = head.split("\n").map(Number)

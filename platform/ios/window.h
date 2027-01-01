@@ -11,6 +11,7 @@ UIViewController *window_top(void); // what a sheet or a camera opens over
 void window_full(bool on, bool sideways); // without the bars of the system, and a phone on its side
 void device_start(void);            // before the window opens, in an app with notes.m
 NSData *known_format(NSData *file); // the file of a photo, as a JPEG if the core cannot read what it is
+void share_items(uint32_t id, NSString *title, NSArray *items); // opens the share sheet, and answers the order
 NSArray *reader_parts(void);        // what is on the screen, for VoiceOver and test tools
 id reader_hit(CGPoint point);       // the part there, or nil
 NSArray *reader_tree(void);         // the same in its groups, lists and tables

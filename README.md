@@ -33,7 +33,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
 
 ## Start
 
-You need Blood 0.0.29, clang and lld. `flodd setup` finds what is missing and offers to install it.
+You need Blood 0.0.30, clang and lld. `flodd setup` finds what is missing and offers to install it.
 
 ```sh
 git clone https://github.com/herox215/flodd

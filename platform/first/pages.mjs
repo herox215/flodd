@@ -10,7 +10,8 @@
 // behind the #. The page with the address 404 is for those that do not exist. FIRST=0 leaves out the pictures, TEXT=0 the texts.
 import fs from "node:fs"
 import path from "node:path"
-import { DARK, opener } from "./app.mjs"
+import { AROUND } from "../web/numbers.js"
+import { opener } from "./app.mjs"
 import { firstPicture } from "./picture.mjs"
 import { png } from "./png.mjs"
 import { ground } from "./still.mjs"
@@ -72,7 +73,7 @@ function preview(address, how) {
 // The colour at the upper edge of the start on a phone, by day and in a dark system. The bar with the clock takes it on where the website is installed.
 function edges(language) {
   const app = open("", ...PHONE, { language, files })
-  const all = [0, DARK].map(look => {
+  const all = [0, AROUND.dark].map(look => {
     app.system(look)
     const [r, g, b, a] = app.still(0, 2 ** 32, [0, 0, PHONE[0], 1], 1, 1)
     return a > 0.99 && "#" + [r, g, b].map(v => Math.round(v * 255).toString(16).padStart(2, "0")).join("")

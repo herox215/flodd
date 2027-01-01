@@ -46,6 +46,10 @@ fn needed(platform: str, release: bool, system: System) -> Vec<Need> needs { std
                     out.push(Need { says: "The Android SDK in $sdk has no $name.", how: "Add it in Android Studio: Settings, Languages & Frameworks, Android SDK.", link: "$STUDIO/intro/update#sdk-manager" })
                 }
             }
+            let version = ndk_version(sdk)?
+            if version > 0 && version < OLDEST_NDK {
+                out.push(Need { says: "The newest NDK here is version $version, and Blood needs $OLDEST_NDK or newer.", how: "Add one in Android Studio: Settings, Languages & Frameworks, Android SDK, SDK Tools.", link: "$STUDIO/intro/update#sdk-manager" })
+            }
         }
         if java_bin()? is .None { out.push(Need { says: "A Java JDK is missing.", command: system.get("openjdk", "default-jdk", "java-25-openjdk-devel") }) }
     }
@@ -93,6 +97,26 @@ fn system_of(release: str) -> System {
 priv fn System.get(s: System, brew: str, apt: str, dnf: str) -> str {
     match s { .Mac => "brew install $brew", .Debian => "sudo apt install $apt", .Fedora => "sudo dnf install $dnf", .Other => "" }
 }
+
+/// Since 0.0.30 Blood builds for phones only with Clang 18 or newer, which this was the first NDK to have.
+priv const OLDEST_NDK: u64 = 27
+
+/// The first number of the version of the NDK that a build takes, which is the one the person chose, or else the newest in the SDK. 0 when it does not tell.
+priv fn ndk_version(sdk: str) -> u64 needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let chosen = var("ANDROID_NDK_HOME")
+    if !chosen.is_empty() {
+        for line in (std.sys.Fs.read_text("$chosen/source.properties") ?? "").lines() {
+            if line.starts_with("Pkg.Revision") { return first_number(line.replace("Pkg.Revision", "").replace("=", "").trim()) }
+        }
+        return 0
+    }
+    let newest: u64 = 0
+    // Android Studio names each folder after its version.
+    if std.sys.Fs.exists("$sdk/ndk")? { for e in std.sys.Fs.list("$sdk/ndk")? { newest = std.num.max(newest, first_number(e.name)) } }
+    newest
+}
+
+priv fn first_number(version: str) -> u64 { version.split(".")[0].parse_u64() ?? 0 }
 
 /// Where Android Studio puts the SDK, unless the person says otherwise.
 fn android_home() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {

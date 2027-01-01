@@ -1,5 +1,6 @@
 package dev.flodd;
 
+import static dev.flodd.Numbers.*;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -93,7 +94,7 @@ public class CallTest {
         Push.front = true;
         push(subtype, again, "{\"title\":\"Seen\"}");
         assertEquals("{\"title\":\"Seen\"}", new String(jobs.last().body, StandardCharsets.UTF_8));
-        assertEquals(Orders.PIECE, jobs.last().code);
+        assertEquals(Result.PIECE, jobs.last().code);
         jobs.send(4, "Push.off", "");
         assertEquals("1", asked(asked).getString("delete"));
         push(subtype, again, "{\"title\":\"Late\"}");
@@ -107,10 +108,10 @@ public class CallTest {
         answer(asked.subList(0, asked.size() - 1), "registration_id", "one");
         assertEquals(Push.ENDPOINT + "one", new JSONObject(new String(jobs.last().body, StandardCharsets.UTF_8)).getString("endpoint"));
         answer(asked, "error", "SERVICE_NOT_AVAILABLE");
-        assertEquals(Orders.OFFLINE, jobs.last().code);
+        assertEquals(Result.OFFLINE, jobs.last().code);
         jobs.send(7, "Push.on", "KEY");
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1));
-        assertEquals(Orders.REFUSED, jobs.last().code);
+        assertEquals(Result.REFUSED, jobs.last().code);
     }
 
     /** The newest question to the services. */
@@ -155,9 +156,9 @@ public class CallTest {
         shadowOf(Looper.getMainLooper()).idle();
         assertEquals(3, jobs.answers.size());
         jobs.send(3, "Echo.fails", "");
-        assertEquals(Orders.REFUSED, jobs.last().code);
+        assertEquals(Result.REFUSED, jobs.last().code);
         jobs.send(4, "Nobody.home", "");
-        assertEquals(Orders.REFUSED, jobs.last().code);
+        assertEquals(Result.REFUSED, jobs.last().code);
         assertArrayEquals(new byte[0], jobs.last().body);
         jobs.send(5, "Echo.opens", "");
         assertEquals("x.PICK", shadowOf(activity).getNextStartedActivityForResult().intent.getAction());

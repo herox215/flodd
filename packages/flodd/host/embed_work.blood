@@ -1,0 +1,81 @@
+/// The host's side of [[flodd.Work]]: orders and their results as plain bytes. After every call
+/// that can run the app the host takes orders until there is none, and hands in each result when
+/// it has it. Everything happens on the thread that drives the app.
+namespace flodd.embed
+
+/// A plain count instead of a table, which every app would carry. `DECODE` and the two orders for words are no jobs of the app.
+priv fn code(j: flodd.Job) -> u32 {
+    let n: u32 = match j { .Fetch => 0, .Timer => 1, .Load => 2, .Save => 3, .Remove => 4, .Cancel => 5, .Open => 6, .Address => 7, .Visit => 8, .Texts => 9, .Share => 10, .File => 11, .Photo => 12, .Note => 13, .Query => 14, .Change => 15, .Place => 16, .Scan => 17, .Now => 18, .Pick => 19, .Clip => 20, .Buzz => 21, .Awake => 22, .Sound => 23, .Socket => 24, .Tell => 25, .Keys => 26, .Returned => 27, .Online => 28, .Views => 29, .Secret => 30, .Prove => 31, .Enter => 32, .Record => 33, .Recorded => 34, .Stream => 35, .Talk => 36, .Full => 37, .Call => 38, .Held => 39, .Compute => 40 }
+    if n < FORGET { n + FETCH } else { n + OPEN - FORGET }
+}
+
+/// Three numbers and three lengths.
+priv const ORDER_HEAD: u64 = 24
+
+/// Writes the oldest order and answers its length, 0 without one. An `out` that is too short gets
+/// nothing, and the order waits for the next call. All numbers are `u32` with the lowest byte
+/// first: kind, number of the order, milliseconds; then name, head and body of
+/// [[flodd.Order]], each as its length and its bytes. Visible pictures without pixels come last.
+pub fn Host.order<S, Msg>(mut host: Host<S, Msg>, mut out: [u8], parts: flodd.Parts = flodd.Parts { }) -> u64 {
+    if !host.word_taken {
+        let words = host.word_order(mut out)
+        if words > 0 { return words }
+    }
+    if parts.translate && host.app.translates { host.app.order_texts() }
+    if host.app.work.orders.is_empty() { return if parts.pictures { host.decode_order(mut out) } else { 0 } }
+    let first = host.app.work.orders[0]
+    let len = ORDER_HEAD + first.name.len() + first.head.len() + first.body.len()
+    if len > out.len() { return len }
+    let .Some(o) = host.app.next_order() else { return 0 }
+    let at: u64 = 0
+    for n in [code(o.job), o.id, o.ms] { number_to(mut out, mut at, n) }
+    chunk_to(mut out, mut at, std.bytes.of_str(o.name))
+    chunk_to(mut out, mut at, std.bytes.of_str(o.head))
+    chunk_to(mut out, mut at, o.body)
+    len
+}
+
+priv fn number_to(mut out: [u8], mut at: u64, n: u32) {
+    for i in 0..4u64 { out[at + i] = ((n >> (8 * i.to_u32())) & 255).to_u8() }
+    at += 4
+}
+
+priv fn chunk_to(mut out: [u8], mut at: u64, from: [u8]) {
+    number_to(mut out, mut at, from.len().to_u32())
+    let _ = std.slice.copy_bytes(mut out[at..at + from.len()], from)
+    at += from.len()
+}
+
+/// Hands in the result of an order: a code from above or an HTTP status, for HTTP the headers as
+/// lines `Name: value`, and the bytes. Answers false when the app does not wait for it.
+pub fn Host.answer<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, id: u32, code: u32, head: [u8], body: [u8], on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts = flodd.Parts { }) -> bool {
+    if id & WORD_ORDER != 0 { return if code == FONTS { host.take_fonts(id, body) } else { host.words_done(id, body) } }
+    if id == SAID {
+        if parts.translate { host.app.say(flodd.text_from(head), flodd.text_from(body)) }
+        return parts.translate
+    }
+    host.app.answer(id, result(code, head, body), on, parts)
+}
+
+priv fn result(code: u32, head: [u8], body: [u8]) -> Result<flodd.Reply, flodd.Trouble> {
+    if code == OFFLINE { return .Err(.Offline) }
+    if code == TIMEOUT { return .Err(.Timeout) }
+    if code == MISSING { return .Err(.Missing) }
+    if code == STORAGE { return .Err(.Storage) }
+    if code == DISMISSED { return .Err(.Dismissed) }
+    if code == CONFLICT { return .Err(.Conflict) }
+    if code != DONE && code < 100 { return .Err(.Refused) }
+    let headers: Vec<flodd.Header> = []
+    let text = flodd.text_from(head)
+    let from: u64 = 0
+    let colon: u64 = 0
+    for at in 0..text.len() + 1 {
+        if at < text.len() && text.byte(at) != '\n' {
+            if colon <= from && text.byte(at) == ':' { colon = at }
+            continue
+        }
+        if colon > from { headers.push(flodd.Header { name: text[from..colon].trim(), value: text[colon + 1..at].trim() }) }
+        from = at + 1
+    }
+    .Ok(flodd.Reply { status: if code == DONE { 200 } else { code }, headers: move headers, body: body.to_vec() })
+}

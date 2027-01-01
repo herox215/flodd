@@ -1,4 +1,4 @@
-// Bluetooth Low Energy, for packages/flodd/bluetooth.blood. The browser's own dialog finds a device, and one connection for each carries out one thing after the other.
+// Bluetooth Low Energy, for packages/flodd/extras/device/bluetooth.blood. The browser's own dialog finds a device, and one connection for each carries out one thing after the other.
 import { CODE } from "./call.js"
 
 const KNOWN = new Map()

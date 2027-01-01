@@ -1,5 +1,5 @@
 #version 300 es
-// One instance is one box, glyph or picture; packages/flodd/gpu.blood describes the fields.
+// One instance is one box, glyph or picture; packages/flodd/core/paint/gpu.blood describes the fields.
 layout(location = 0) in vec4 a_quad;
 layout(location = 1) in vec4 a_box;
 layout(location = 2) in vec4 a_fill;

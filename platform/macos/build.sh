@@ -35,6 +35,11 @@ else
   fi
   to=$PWD/$code; (cd "$from" && blood build "$name" "${blood[@]}" --emit staticlib --target macos-arm64 -o "$to")
 fi
+# As on iPhone, for a faster first start on each Mac.
+if [ -z "${DEV:-}${RELOAD:-}" ]; then
+  sh $gpu/library.sh macosx "${target/arm64/air64}" "$made" "${c[@]}"
+  if [ -f "$made/shaders.metallib" ]; then c+=(-DBUILT); cp "$made/shaders.metallib" "$inside/Resources/"; fi
+fi
 common=(-target "$target" -Wall -Wextra -Werror "${c[@]}" -include "$made/app.h" -I"$made" -I"$here" -I"$desk" -I"$gpu")
 # The system's SQLite, only for an app with a database.
 files=("$desk/desk.c" "$made/files.c" "$gpu/batch.c"); sqlite=

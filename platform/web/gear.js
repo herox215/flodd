@@ -1,7 +1,7 @@
-// The orders of packages/flodd/gear.blood but for sounds: any file, the clipboard, a tremble, a screen that stays on, shortcuts, and word that
+// The orders of packages/flodd/extras/device/gear.blood but for sounds: any file, the clipboard, a tremble, a screen that stays on, shortcuts, and word that
 // the person or the network is back.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 const NOTHING = new Uint8Array(0)
 // An order for one event: listens until it comes or the app does not want it any more.

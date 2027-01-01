@@ -1,5 +1,7 @@
 package dev.flodd;
 
+import static dev.flodd.Numbers.*;
+
 import android.animation.ValueAnimator;
 import android.annotation.TargetApi;
 import android.app.Activity;
@@ -130,7 +132,7 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         if (host == 0) {
             if (!open(width / scale, height / scale)) return;
-        } else if (width != this.width || height != this.height) send(Core.RESIZE, 0, width / scale, height / scale, scale, now());
+        } else if (width != this.width || height != this.height) send(Event.RESIZE, 0, width / scale, height / scale, scale, now());
         this.width = width;
         this.height = height;
         Core.surface(host, holder.getSurface(), gpu);
@@ -156,7 +158,7 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
         }
         pace = new Pace(getContext());
         jobs = new Jobs((Activity) getContext(), host, new File(getContext().getFilesDir(), "flodd"), new Words(), this::ask);
-        send(Core.SYSTEM_TEXT, 0, scale, 0, 0, now());
+        send(Event.SYSTEM_TEXT, 0, scale, 0, 0, now());
         jobs.run();
         sendInsets();
         tellAround(getResources().getConfiguration());
@@ -170,11 +172,11 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
     private void tellAround(Configuration c) {
         // The colour that the system makes from the wallpaper, or the person chose.
         int accent = Build.VERSION.SDK_INT >= 31 ? getContext().getColor(android.R.color.system_accent1_600) & 0xffffff : -1;
-        int is = ((c.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES ? Core.DARK : 0) | (ValueAnimator.areAnimatorsEnabled() ? 0 : Core.STILL)
-            | (Has.CONTRAST && wantsContrast(getContext()) ? Core.CONTRAST : 0) | (Build.VERSION.SDK_INT >= 31 && c.fontWeightAdjustment >= 300 && c.fontWeightAdjustment <= 1000 ? Core.BOLD : 0)
-            | (Has.LINGER && wantsTime(getContext().getSystemService(AccessibilityManager.class)) ? Core.SLOW : 0);
+        int is = ((c.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES ? Around.DARK : 0) | (ValueAnimator.areAnimatorsEnabled() ? 0 : Around.STILL)
+            | (Has.CONTRAST && wantsContrast(getContext()) ? Around.CONTRAST : 0) | (Build.VERSION.SDK_INT >= 31 && c.fontWeightAdjustment >= 300 && c.fontWeightAdjustment <= 1000 ? Around.BOLD_TEXT : 0)
+            | (Has.LINGER && wantsTime(getContext().getSystemService(AccessibilityManager.class)) ? Around.SLOW : 0);
         Locale own = c.getLocales().get(0);
-        send(Core.AROUND, is, accent, c.fontScale, letters(own.getLanguage()) << 10 | letters(own.getCountry()), now());
+        send(Event.AROUND, is, accent, c.fontScale, letters(own.getLanguage()) << 10 | letters(own.getCountry()), now());
     }
 
     /** Whether the person listens to the screen, or asked the system for more time. */
@@ -208,8 +210,8 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
         if (host == 0) return;
         if (scale != before) {
             reader.scale = scale;
-            send(Core.SYSTEM_TEXT, 0, scale, 0, 0, now());
-            send(Core.RESIZE, 0, width / scale, height / scale, scale, now());
+            send(Event.SYSTEM_TEXT, 0, scale, 0, 0, now());
+            send(Event.RESIZE, 0, width / scale, height / scale, scale, now());
             sendInsets();
         }
         tellAround(now);
@@ -232,12 +234,12 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
         ask();
     }
 
-    void pause() { send(Core.PAUSE, 0, 0, 0, 0, now()); }
+    void pause() { send(Event.PAUSE, 0, 0, 0, 0, now()); }
 
-    boolean back() { return key(Core.BACK, false); }
+    boolean back() { return key(Key.BACK, false); }
 
     /** `step` is 0 while the Back gesture is `far` on its way, from 0 to 1, then 1 when it is done or 2 when not. Answers whether a screen follows. */
-    boolean swipeBack(int step, float far) { return send(Core.BACK_SWIPE, step, far, 0, 0, now()); }
+    boolean swipeBack(int step, float far) { return send(Event.BACK_SWIPE, step, far, 0, 0, now()); }
 
     void close() {
         Choreographer.getInstance().removeFrameCallback(this);
@@ -265,14 +267,14 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
         }
         sendInsets();
         // The person closed the keyboard, so the field gives up the focus. A tap on it opens both again.
-        if (keyboard && keyboardSeen && !seen) key(Core.ESCAPE, false);
+        if (keyboard && keyboardSeen && !seen) key(Key.ESCAPE, false);
         keyboardSeen = keyboard && seen;
         return insets;
     }
 
     private void sendInsets() {
-        send(Core.INSETS_START, 0, left / scale, top / scale, 0, now());
-        send(Core.INSETS_END, 0, right / scale, bottom / scale, 0, now());
+        send(Event.INSETS_START, 0, left / scale, top / scale, 0, now());
+        send(Event.INSETS_END, 0, right / scale, bottom / scale, 0, now());
     }
 
     // Frames
@@ -315,19 +317,19 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
         int bits = Core.frame(host, nanos / 1e6, showAt, again);
         jobs.run();
         // Words come in a few rounds: measured, then drawn, and once more for rows that came into view.
-        for (int round = 0; (bits & Core.AGAIN) != 0 && round < 8; round++) {
+        for (int round = 0; (bits & Frame.AGAIN) != 0 && round < 8; round++) {
             bits = Core.frame(host, nanos / 1e6, showAt, again);
             jobs.run();
         }
-        if ((bits & Core.AGAIN) != 0) ask();
-        still = (bits & Core.CHANGED) != 0 ? 0 : still + 1;
-        if ((bits & Core.ANIMATING) != 0 || finger && again) ask();
-        if (mouse && (bits & Core.CHANGED) != 0) hover();
+        if ((bits & Frame.AGAIN) != 0) ask();
+        still = (bits & Frame.CHANGED) != 0 ? 0 : still + 1;
+        if ((bits & Frame.ANIMATING) != 0 || finger && again) ask();
+        if (mouse && (bits & Frame.CHANGED) != 0) hover();
         reader.frame(bits);
-        colorBars(bits & (Core.DARK_TOP | Core.DARK_BOTTOM));
-        if ((bits & Core.EDITED) != 0) mirror();
+        colorBars(bits & (Frame.DARK_TOP | Frame.DARK_BOTTOM));
+        if ((bits & Frame.EDITED) != 0) mirror();
         if (!Has.TEXTS) return;
-        boolean wanted = (bits & Core.KEYBOARD) != 0;
+        boolean wanted = (bits & Frame.KEYBOARD) != 0;
         if (wanted == keyboard) return;
         keyboard = wanted;
         if (wanted) text.show();
@@ -352,7 +354,7 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
     private void colorBars(int now) {
         if (now == dark) return;
         dark = now;
-        boolean top = (now & Core.DARK_TOP) == 0, bottom = (now & Core.DARK_BOTTOM) == 0;
+        boolean top = (now & Frame.DARK_TOP) == 0, bottom = (now & Frame.DARK_BOTTOM) == 0;
         if (Build.VERSION.SDK_INT >= 30) {
             int status = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS, navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             getWindowInsetsController().setSystemBarsAppearance((top ? status : 0) | (bottom ? navigation : 0), status | navigation);
@@ -374,9 +376,9 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
         jobs.run();
         pace.end();
         ask();
-        if (kind != Core.MOVE) mirror();
-        if (Has.TEXTS && (bits & (Core.COPY | Core.PASTE)) != 0) clipboard(bits);
-        return (bits & Core.USED) != 0;
+        if (kind != Event.MOVE) mirror();
+        if (Has.TEXTS && (bits & (Answer.COPY | Answer.PASTE)) != 0) clipboard(bits);
+        return (bits & Answer.USED) != 0;
     }
 
     private void mirror() {
@@ -387,15 +389,15 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
     /** Whether the person writes in a field. */
     private boolean writes() { return Has.TEXTS && text.open(); }
 
-    boolean key(int key, boolean shift) { return send(Core.KEY, 0, key, shift ? 1 : 0, 0, now()); }
+    boolean key(int key, boolean shift) { return send(Event.KEY, 0, key, shift ? 1 : 0, 0, now()); }
 
     private void clipboard(int bits) {
         ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class);
-        if ((bits & Core.COPY) != 0) {
+        if ((bits & Answer.COPY) != 0) {
             byte[] utf8 = Core.copied(host);
             if (utf8 != null) clipboard.setPrimaryClip(ClipData.newPlainText("", new String(utf8, StandardCharsets.UTF_8)));
         }
-        if ((bits & Core.PASTE) != 0) {
+        if ((bits & Answer.PASTE) != 0) {
             ClipData clip = clipboard.getPrimaryClip();
             if (clip != null && clip.getItemCount() > 0) text.insert(clip.getItemAt(0).coerceToText(getContext()));
         }
@@ -408,12 +410,12 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
         if (action == MotionEvent.ACTION_DOWN) still = 0;
         switch (action) {
             case MotionEvent.ACTION_DOWN:
-            case MotionEvent.ACTION_POINTER_DOWN: pointer(Core.DOWN, e, e.getActionIndex()); return true;
+            case MotionEvent.ACTION_POINTER_DOWN: pointer(Event.DOWN, e, e.getActionIndex()); return true;
             case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_POINTER_UP: pointer(Core.UP, e, e.getActionIndex()); return true;
+            case MotionEvent.ACTION_POINTER_UP: pointer(Event.UP, e, e.getActionIndex()); return true;
             case MotionEvent.ACTION_MOVE:
             case MotionEvent.ACTION_CANCEL:
-                for (int i = 0; i < e.getPointerCount(); i++) pointer(action == MotionEvent.ACTION_MOVE ? Core.MOVE : Core.CANCEL, e, i);
+                for (int i = 0; i < e.getPointerCount(); i++) pointer(action == MotionEvent.ACTION_MOVE ? Event.MOVE : Event.CANCEL, e, i);
                 return true;
             default: return super.onTouchEvent(e);
         }
@@ -436,9 +438,9 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
 
     private void hover() {
         if (host == 0) return;
-        int bits = Core.event(host, Core.HOVER, 0, mouseX, mouseY, 0, now());
-        if ((bits & Core.USED) != 0) ask();
-        int now = (bits & Core.HAND) != 0 ? PointerIcon.TYPE_HAND : (bits & Core.BEAM) != 0 ? PointerIcon.TYPE_TEXT : PointerIcon.TYPE_ARROW;
+        int bits = Core.event(host, Event.HOVER, 0, mouseX, mouseY, 0, now());
+        if ((bits & Answer.USED) != 0) ask();
+        int now = (bits & Answer.HAND) != 0 ? PointerIcon.TYPE_HAND : (bits & Answer.BEAM) != 0 ? PointerIcon.TYPE_TEXT : PointerIcon.TYPE_ARROW;
         if (now == look) return;
         look = now;
         setPointerIcon(PointerIcon.getSystemIcon(getContext(), now));
@@ -455,7 +457,7 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
 
     /** `side` is 1 for a wheel that turns sideways. */
     private void wheel(MotionEvent e, int side, float way) {
-        if (way != 0) send(Core.WHEEL, side, e.getX() / scale, e.getY() / scale, way / scale, e.getEventTime());
+        if (way != 0) send(Event.WHEEL, side, e.getX() / scale, e.getY() / scale, way / scale, e.getEventTime());
     }
 
     @Override
@@ -474,25 +476,25 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
 
     private static int keyOf(int code, boolean ctrl, boolean shift) {
         switch (code) {
-            case KeyEvent.KEYCODE_DEL: return Core.BACKSPACE;
-            case KeyEvent.KEYCODE_FORWARD_DEL: return Core.DELETE;
-            case KeyEvent.KEYCODE_DPAD_LEFT: return ctrl ? Core.WORD_LEFT : Core.LEFT;
-            case KeyEvent.KEYCODE_DPAD_RIGHT: return ctrl ? Core.WORD_RIGHT : Core.RIGHT;
-            case KeyEvent.KEYCODE_DPAD_UP: return Core.LINE_UP;
-            case KeyEvent.KEYCODE_DPAD_DOWN: return Core.LINE_DOWN;
-            case KeyEvent.KEYCODE_MOVE_HOME: return ctrl ? Core.TOP : Core.HOME;
-            case KeyEvent.KEYCODE_MOVE_END: return ctrl ? Core.BOTTOM : Core.END;
-            case KeyEvent.KEYCODE_ENTER: return Core.ENTER;
-            case KeyEvent.KEYCODE_ESCAPE: return Core.ESCAPE;
-            case KeyEvent.KEYCODE_CUT: return Core.CUT_KEY;
-            case KeyEvent.KEYCODE_COPY: return Core.COPY_KEY;
-            case KeyEvent.KEYCODE_PASTE: return Core.PASTE_KEY;
-            case KeyEvent.KEYCODE_A: return ctrl ? Core.SELECT_ALL : -1;
-            case KeyEvent.KEYCODE_C: return ctrl ? Core.COPY_KEY : -1;
-            case KeyEvent.KEYCODE_X: return ctrl ? Core.CUT_KEY : -1;
-            case KeyEvent.KEYCODE_V: return ctrl ? Core.PASTE_KEY : -1;
-            case KeyEvent.KEYCODE_Z: return !ctrl ? -1 : shift ? Core.REDO : Core.UNDO;
-            case KeyEvent.KEYCODE_Y: return ctrl ? Core.REDO : -1;
+            case KeyEvent.KEYCODE_DEL: return Key.BACKSPACE;
+            case KeyEvent.KEYCODE_FORWARD_DEL: return Key.DELETE;
+            case KeyEvent.KEYCODE_DPAD_LEFT: return ctrl ? Key.WORD_LEFT : Key.LEFT;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return ctrl ? Key.WORD_RIGHT : Key.RIGHT;
+            case KeyEvent.KEYCODE_DPAD_UP: return Key.UP;
+            case KeyEvent.KEYCODE_DPAD_DOWN: return Key.DOWN;
+            case KeyEvent.KEYCODE_MOVE_HOME: return ctrl ? Key.TOP : Key.HOME;
+            case KeyEvent.KEYCODE_MOVE_END: return ctrl ? Key.BOTTOM : Key.END;
+            case KeyEvent.KEYCODE_ENTER: return Key.ENTER;
+            case KeyEvent.KEYCODE_ESCAPE: return Key.ESCAPE;
+            case KeyEvent.KEYCODE_CUT: return Key.CUT;
+            case KeyEvent.KEYCODE_COPY: return Key.COPY;
+            case KeyEvent.KEYCODE_PASTE: return Key.PASTE;
+            case KeyEvent.KEYCODE_A: return ctrl ? Key.SELECT_ALL : -1;
+            case KeyEvent.KEYCODE_C: return ctrl ? Key.COPY : -1;
+            case KeyEvent.KEYCODE_X: return ctrl ? Key.CUT : -1;
+            case KeyEvent.KEYCODE_V: return ctrl ? Key.PASTE : -1;
+            case KeyEvent.KEYCODE_Z: return !ctrl ? -1 : shift ? Key.REDO : Key.UNDO;
+            case KeyEvent.KEYCODE_Y: return ctrl ? Key.REDO : -1;
             default: return -1;
         }
     }

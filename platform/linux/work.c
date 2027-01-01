@@ -36,7 +36,7 @@ static void answer(Request *r, const void *body, size_t len) {
 
 static uint32_t trouble(const Request *r, const GError *error) {
     bool refused = g_error_matches(error, G_TLS_ERROR, G_TLS_ERROR_BAD_CERTIFICATE) || error->domain == SOUP_SESSION_ERROR;
-    return r->late ? TIMEOUT : refused ? REFUSED : OFFLINE;
+    return r->late ? RESULT_TIMEOUT : refused ? RESULT_REFUSED : RESULT_OFFLINE;
 }
 
 // Answers whether the app still waits for it. One that it does not wait for any more is not in the list.
@@ -79,11 +79,11 @@ static void piece_came(GObject *from, GAsyncResult *result, gpointer raw) {
     if (len) {
         if (r->clock) g_source_remove(r->clock);
         r->clock = g_timeout_add(r->ms, too_late, r);
-        if (g_list_find(requests, r)) desk_answer(r->id, PIECE, NULL, 0, bytes, len);
+        if (g_list_find(requests, r)) desk_answer(r->id, RESULT_PIECE, NULL, 0, bytes, len);
         // Should the app have hung up, this ends with an error.
         g_input_stream_read_bytes_async(G_INPUT_STREAM(from), 8192, G_PRIORITY_DEFAULT, r->stop, piece_came, r);
     } else {
-        if (close_request(r)) desk_answer(r->id, piece ? DONE : trouble(r, error), NULL, 0, NULL, 0);
+        if (close_request(r)) desk_answer(r->id, piece ? RESULT_DONE : trouble(r, error), NULL, 0, NULL, 0);
         g_object_unref(from);
         free_request(r);
     }
@@ -130,7 +130,7 @@ static void request(uint32_t id, uint32_t ms, const char *url, char *head, const
         g_bytes_unref(sent);
     }
     g_strfreev(lines);
-    if (!message) { fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0); return; }
+    if (!message) { fl_answer(desk_app, id, RESULT_REFUSED, NULL, 0, NULL, 0); return; }
     Request *r = g_new(Request, 1);
     *r = (Request){id, ms, g_cancellable_new(), 0, false, message};
     r->clock = g_timeout_add(ms, too_late, r);

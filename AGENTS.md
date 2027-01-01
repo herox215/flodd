@@ -4,7 +4,7 @@ Flodd is a UI framework in [Blood](https://github.com/anomalyco/blood), a young 
 to write an app; [docs/guide.md](docs/guide.md) has the details, by heading. Everything is in English: code, names, comments and texts.
 
 - `packages/flodd` is the framework, `examples/*` are apps, `platform/*` the hosts for web, Android, iOS, Linux, macOS and terminals.
-- Blood 0.0.29 lies in `~/.blood/bin`. If it is missing, `tools/install/install.sh` of https://github.com/anomalyco/blood installs it.
+- Blood 0.0.30 lies in `~/.blood/bin`. If it is missing, `tools/install/install.sh` of https://github.com/anomalyco/blood installs it.
 
 ## The loop
 
@@ -248,8 +248,12 @@ test "an item is added once and survives a restart" {
 
 ## Work on the framework
 
-- A new block lies over the existing primitives in a file of its own, with `///` above it, which is what `api` shows. It must not make `examples/hello` larger: `tools/size.sh`. Frames must not take more work: `tools/speed.sh`.
+- `packages/flodd/core` has what every app needs, and `packages/flodd/extras` all that lies over it, see `packages/flodd/package.blood`. A new block goes to `extras`, in a file of its own, with `///` above it, which is what `api` shows. It must not make `examples/hello` larger: `tools/size.sh`. Frames must not take more work: `tools/speed.sh`.
+- The core calls extras only in `packages/flodd/core/extras.blood`, and `node tools/borders.mjs` fails on any other way. `docs/guide.md`, "The core and its extras", has the steps for a new one.
 - `packages/flodd` has no native code and no capabilities; that belongs to `platform/`. The section "How a frame works" in `docs/guide.md` names the file for each stage.
-- A new `Cmd` needs a case in `paint.blood`, `raster.blood`, `gpu.blood` and the three shaders.
+- A number that the platforms need too goes into a group of `packages/flodd/host/numbers.blood`, and `flodd tool numbers` tells them. After a platform learned an order,
+  `flodd tool abilities` writes the table of the guide anew. `check` and the quick tests fail while one of them is old.
+- `pub` is what an app may use, and `flodd api` shows it. All else is `priv`. It has no mark only when Blood asks for that: a method that another file calls, and what another namespace or a host needs.
+- A new `Cmd` needs a case in `paint.blood`, `raster.blood`, `gpu.blood` and the three shaders. What an extra draws itself is a `.Film` and needs none.
 - `node tools/test.mjs quick` takes about a minute and has to pass before each commit. `node tools/test.mjs` runs all that this computer can test, `node tools/test.mjs web/space` one of them. A new file of tests gets a line there.
 - `tools/limits.txt` has limits for size and speed. Raise one only with a reason in the commit.

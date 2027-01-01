@@ -1,4 +1,4 @@
-// The same drawing as box.vert and box.frag. packages/flodd/gpu.blood describes the fields.
+// The same drawing as box.vert and box.frag. packages/flodd/core/paint/gpu.blood describes the fields.
 #include <metal_stdlib>
 using namespace metal;
 

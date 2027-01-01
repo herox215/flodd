@@ -75,7 +75,7 @@ static bool scroll_to(Sense page, float to) {
 
 // Said right after the name and the value, while the name stays the one that test tools look for.
 - (NSArray<AXCustomContent *> *)accessibilityCustomContent {
-    if (!(_sense.flags & IS_NEEDED)) return @[];
+    if (!(_sense.flags & FLAG_NEEDED)) return @[];
     AXCustomContent *one = [AXCustomContent customContentWithLabel:needed() value:@""];
     one.importance = AXCustomContentImportanceHigh;
     return @[one];
@@ -84,28 +84,28 @@ static bool scroll_to(Sense page, float to) {
 
 - (UIAccessibilityTraits)accessibilityTraits {
     UIAccessibilityTraits t = UIAccessibilityTraitNone;
-    const bool on = _sense.flags & IS_ON;
+    const bool on = _sense.flags & FLAG_ON;
     switch (_sense.role) {
-    case ROLE_BUTTON: t = UIAccessibilityTraitButton | (_sense.flags & TAPS ? 0 : UIAccessibilityTraitNotEnabled); break;
+    case ROLE_BUTTON: t = UIAccessibilityTraitButton | (_sense.flags & FLAG_TAPS ? 0 : UIAccessibilityTraitNotEnabled); break;
     case ROLE_CHECKBOX: case ROLE_SWITCH: t = UIAccessibilityTraitButton | UIAccessibilityTraitToggleButton; break;
     case ROLE_CHOICE: t = UIAccessibilityTraitButton | (on ? UIAccessibilityTraitSelected : 0); break;
     case ROLE_SLIDER: t = UIAccessibilityTraitAdjustable; break;
     case ROLE_PROGRESS: t = UIAccessibilityTraitUpdatesFrequently; break;
-    case ROLE_FIELD: t = FIELD | (is_secret(&_sense) ? secure() : 0) | (_sense.flags & IS_FOCUSED ? WRITTEN : 0); break;
+    case ROLE_FIELD: t = FIELD | (is_secret(&_sense) ? secure() : 0) | (_sense.flags & FLAG_FOCUSED ? WRITTEN : 0); break;
     case ROLE_IMAGE: t = UIAccessibilityTraitImage; break;
     case ROLE_LINK: t = UIAccessibilityTraitLink; break;
     case ROLE_HEADING: t = UIAccessibilityTraitHeader; break;
     case ROLE_TABS: t = UIAccessibilityTraitTabBar; break;
     case ROLE_NAVIGATION: t = _inside.firstObject.sense.role == ROLE_CHOICE ? UIAccessibilityTraitTabBar : 0; break;
     case ROLE_TEXT: case ROLE_ROW: case ROLE_STATUS: case ROLE_ALERT: case ROLE_CELL: case ROLE_HEAD: t = UIAccessibilityTraitStaticText; break;
-    default: if (_sense.flags & TAPS) t = UIAccessibilityTraitButton; break;
+    default: if (_sense.flags & FLAG_TAPS) t = UIAccessibilityTraitButton; break;
     }
     return t;
 }
 
 - (NSString *)accessibilityValue {
     switch (_sense.role) {
-    case ROLE_CHECKBOX: case ROLE_SWITCH: return _sense.flags & IS_ON ? @"1" : @"0"; // which VoiceOver reads as on and off
+    case ROLE_CHECKBOX: case ROLE_SWITCH: return _sense.flags & FLAG_ON ? @"1" : @"0"; // which VoiceOver reads as on and off
     case ROLE_SLIDER: case ROLE_PROGRESS:
         if (self.content.length) return self.content;
         // A handle that sorts rows by hand tells the place of its row.
@@ -118,21 +118,21 @@ static bool scroll_to(Sense page, float to) {
 
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 180000
 - (UIAccessibilityExpandedStatus)accessibilityExpandedStatus {
-    return _sense.flags & IS_OPEN ? UIAccessibilityExpandedStatusExpanded : _sense.flags & IS_SHUT ? UIAccessibilityExpandedStatusCollapsed : UIAccessibilityExpandedStatusUnsupported;
+    return _sense.flags & FLAG_OPEN ? UIAccessibilityExpandedStatusExpanded : _sense.flags & FLAG_SHUT ? UIAccessibilityExpandedStatusCollapsed : UIAccessibilityExpandedStatusUnsupported;
 }
 #endif
 
 // What is out of sight has its place there, and VoiceOver goes on to it as it does in any scroll view.
 - (CGRect)accessibilityFrameInContainerSpace {
     const CGRect box = CGRectMake(_sense.x, _sense.y, _sense.w, _sense.h), seen = CGRectIntersection(box, window_view().bounds);
-    return _sense.flags & IS_AWAY || CGRectIsEmpty(seen) ? box : seen;
+    return _sense.flags & FLAG_AWAY || CGRectIsEmpty(seen) ? box : seen;
 }
 - (CGRect)accessibilityFrame { return UIAccessibilityConvertFrameToScreenCoordinates(self.accessibilityFrameInContainerSpace, window_view()); }
 
 - (BOOL)accessibilityActivate {
     go(self);
     if (_sense.role == ROLE_FIELD) desk_act(&_sense, ACT_FOCUS, 0);
-    else if (_sense.flags & TAPS) desk_act(&_sense, ACT_TAP, 0);
+    else if (_sense.flags & FLAG_TAPS) desk_act(&_sense, ACT_TAP, 0);
     else return NO;
     return YES;
 }
@@ -142,7 +142,7 @@ static bool scroll_to(Sense page, float to) {
 // What VoiceOver reaches comes into sight, and away from the edge: a part that ends there is often taken for the last one.
 - (void)accessibilityElementDidBecomeFocused {
     go(self);
-    bool moved = _sense.flags & IS_AWAY;
+    bool moved = _sense.flags & FLAG_AWAY;
     desk_act(&_sense, ACT_SHOW, 0);
     // Under a finger that explores, the page stays where it is. VoiceOver asks what lies there right before, and before a step on by itself much earlier.
     if (touched == self && CACurrentMediaTime() - touched_at < 0.1) return;
@@ -245,13 +245,13 @@ static FloddPart *twin(const Sense *s, uint64_t within, NSString *label, NSStrin
 static const Sense *echo_of(const Sense *list, uint32_t count, uint32_t i, const char *text) {
     const Sense *s = &list[i];
     // The month of a calendar stands in the button above it and is only said when it changes.
-    if (s->role == ROLE_STATUS) for (uint32_t k = i; k-- && i - k < 4;) if (list[k].flags & TAPS && list[k].label_len == s->label_len && !memcmp(text + list[k].label, text + s->label, s->label_len)) return &list[k];
+    if (s->role == ROLE_STATUS) for (uint32_t k = i; k-- && i - k < 4;) if (list[k].flags & FLAG_TAPS && list[k].label_len == s->label_len && !memcmp(text + list[k].label, text + s->label, s->label_len)) return &list[k];
     if (s->role != ROLE_TEXT || s->test_id_len) return NULL;
     if (i && (s[-1].role == ROLE_CHECKBOX || s[-1].role == ROLE_SWITCH || s[-1].role == ROLE_CHOICE) && s[-1].label_len == s->label_len
         && !memcmp(text + s[-1].label, text + s->label, s->label_len)) return s - 1;
     uint32_t to = i;
     while (to < count && to < i + 8 && list[to].role == ROLE_TEXT) to++;
-    if (to == count || !(list[to].flags & TAPS || list[to].role == ROLE_SLIDER || list[to].role == ROLE_PROGRESS || list[to].role == ROLE_FIELD)) return NULL;
+    if (to == count || !(list[to].flags & FLAG_TAPS || list[to].role == ROLE_SLIDER || list[to].role == ROLE_PROGRESS || list[to].role == ROLE_FIELD)) return NULL;
     // Its name ends with all from here on, and there are commas between them.
     const uint32_t name = list[to].label;
     uint32_t at = name + list[to].label_len;
@@ -268,7 +268,7 @@ static const Sense *echo_of(const Sense *list, uint32_t count, uint32_t i, const
 
 // A row of a list that only holds texts is one stop, as one that can be tapped.
 static bool is_plain(const Sense *list, uint32_t count, uint32_t i) {
-    if (i >= count || list[i].role != ROLE_ROW || list[i].flags & TAPS || list[i].label_len) return false;
+    if (i >= count || list[i].role != ROLE_ROW || list[i].flags & FLAG_TAPS || list[i].label_len) return false;
     uint32_t k = i + 1;
     while (k < count && list[k].parent == i && list[k].role == ROLE_TEXT) k++;
     return k > i + 2 && (k == count || list[k].parent < i || list[k].parent >= count);
@@ -283,7 +283,7 @@ static NSString *name_of(const Sense *list, uint32_t count, uint32_t i, const ch
 // What swiping a row shows lies hidden under it until then, and is an action of the row.
 static bool is_hidden(const Sense *list, uint32_t count, uint32_t i, const char *text) {
     if (is_plain(list, count, i)) return false;
-    return is_plain(list, count, list[i].parent) || silent(&list[i]) || (list[i].flags & IS_AWAY && list[i].flags & IS_ASIDE) || echo_of(list, count, i, text);
+    return is_plain(list, count, list[i].parent) || silent(&list[i]) || (list[i].flags & FLAG_AWAY && list[i].flags & FLAG_ASIDE) || echo_of(list, count, i, text);
 }
 
 // Later ones lie above or inside earlier ones, and what scrolls cuts off what it holds.
@@ -296,7 +296,7 @@ id reader_hit(CGPoint point) {
     for (uint32_t i = count; i--;) {
         // The words beside a control are as good as the control.
         FloddPart *p = known[@(id_of(echo_of(list, count, i, text) ?: &list[i]))];
-        bool on = p && !p.inside && !(list[i].flags & IS_AWAY);
+        bool on = p && !p.inside && !(list[i].flags & FLAG_AWAY);
         for (uint32_t at = i; on && at < count; at = list[at].parent)
             if (at == i || list[at].role == ROLE_SCROLL || list[at].role == ROLE_LIST) on = CGRectContainsPoint(CGRectMake(list[at].x, list[at].y, list[at].w, list[at].h), point);
         if (on) { touched_at = CACurrentMediaTime(); return touched = p; }
@@ -312,7 +312,7 @@ static bool is_box(const Sense *list, uint32_t count, uint32_t at, const char *t
     case ROLE_LIST: case ROLE_DIALOG: case ROLE_MENU: case ROLE_TABS: case ROLE_CHOICES: case ROLE_TABLE: case ROLE_NAVIGATION: case ROLE_MAIN: break;
     default: return false;
     }
-    if (s->flags & TAPS) return false;
+    if (s->flags & FLAG_TAPS) return false;
     for (uint32_t i = at + 1; i < count && list[i].parent < count && list[i].parent >= at; i++) if (!is_hidden(list, count, i, text)) return true;
     return false;
 }
@@ -331,7 +331,7 @@ NSArray *reader_parts(void) {
     for (uint32_t i = 0; i < count; i++) {
         const Sense *s = &list[i];
         // Also an action of what is before it, for the list of actions that VoiceOver has.
-        if (s->flags & IS_ASIDE && s->flags & TAPS) {
+        if (s->flags & FLAG_ASIDE && s->flags & FLAG_TAPS) {
             const Sense button = *s;
             FloddPart *row = last;
             UIAccessibilityCustomAction *one = [[UIAccessibilityCustomAction alloc] initWithName:slice(text, s->label, s->label_len) actionHandler:^BOOL(UIAccessibilityCustomAction *a) { (void)a; go(row); desk_act(&button, ACT_TAP, 0); return YES; }];
@@ -355,12 +355,12 @@ NSArray *reader_parts(void) {
         p.inside = box ? [NSMutableArray array] : nil;
         [in == window_view() ? top : [in inside] addObject:p];
         if (box) around[i] = p;
-        else if (!(s->flags & IS_ASIDE)) last = p;
+        else if (!(s->flags & FLAG_ASIDE)) last = p;
         // The text right after a wrong field says why.
-        p.accessibilityHint = s->flags & IS_WRONG && i + 1 < count && s[1].role == ROLE_STATUS ? slice(text, s[1].label, s[1].label_len) : nil;
+        p.accessibilityHint = s->flags & FLAG_WRONG && i + 1 < count && s[1].role == ROLE_STATUS ? slice(text, s[1].label, s[1].label_len) : nil;
         // A cell also says its column, and the head that a table is sorted by which way. Every voice has a word for the arrow.
         if (head) p.content = slice(text, head->label, head->label_len);
-        else if (s->role == ROLE_BUTTON) p.content = up && up->role == ROLE_HEAD && up->flags & IS_ON ? (up->value ? @"↓" : @"↑") : nil;
+        else if (s->role == ROLE_BUTTON) p.content = up && up->role == ROLE_HEAD && up->flags & FLAG_ON ? (up->value ? @"↓" : @"↑") : nil;
         else p.content = slice(text, s->text, s->text_len);
         p.accessibilityIdentifier = test;
         now[@(id_of(s))] = p;
@@ -384,7 +384,7 @@ static bool is_news(uint64_t here, Seen now) {
     uint64_t sum = 0xcbf29ce484222325u, own = sum;
     for (uint32_t i = 0; i < now.n; i++) {
         const Sense *s = &now.list[i];
-        const uint32_t what[4] = {s->id[0], s->id[1], s->role, s->flags & ~(uint32_t)IS_AWAY};
+        const uint32_t what[4] = {s->id[0], s->id[1], s->role, s->flags & ~(uint32_t)FLAG_AWAY};
         sum = sum_of(sum_of(sum, what, sizeof what), now.text + s->label, s->label_len);
         if (id_of(s) == here) own = sum_of(sum_of(own, &s->x, 5 * sizeof(float)), now.text + s->text, s->text_len);
     }

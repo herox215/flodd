@@ -4,6 +4,7 @@
 # The cases are `JOBS` in examples/bench/main.blood, and BASE gets that file from the working tree, so both do the same work.
 # `blood profile --compare` counts instructions, allocations and copies, which hardly vary, unlike time. A processor that does not tell its
 # instructions, as in most virtual machines, is counted by valgrind if that is installed. Fails when a case takes over 2 % more.
+# Both are built like a finished app. In a plain build the same code takes more or less work when it only moves to another file.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 base=${1:-$(git rev-parse -q --verify --abbrev-ref origin/main || echo main)}; shift || true
@@ -13,8 +14,9 @@ git worktree remove --force "$old" 2>/dev/null || true
 git worktree add -q --detach "$old" "$base"
 trap 'git worktree remove --force "$old"' EXIT
 cp examples/bench/*.blood "$old/examples/bench/"
-(cd "$old" && blood build bench.main -o "$out/before" >&2) || { echo "$base does not build with the cases of today" >&2; exit 1; }
-blood build bench.main -o "$out/after" >&2
+finished=(--opt z --lto full --strip-blame)
+(cd "$old" && blood build bench.main "${finished[@]}" -o "$out/before" >&2) || { echo "$base does not build with the cases of today" >&2; exit 1; }
+blood build bench.main "${finished[@]}" -o "$out/after" >&2
 
 # Instructions of the program $1 in the case $2, by valgrind.
 count() { valgrind --tool=callgrind --callgrind-out-file=/dev/null "$1" "$fonts" "$2" 2>&1 >/dev/null | sed -n 's/.*Collected : //p'; }

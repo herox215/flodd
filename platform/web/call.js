@@ -1,7 +1,7 @@
-// Code of the app's own for browsers, for packages/flodd/call.blood. `flodd tool page` puts what each file in the app's folder web/ exports into CODE,
+// Code of the app's own for browsers, for packages/flodd/extras/device/call.blood. `flodd tool page` puts what each file in the app's folder web/ exports into CODE,
 // under the name of the file.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 export const CODE = {}
 const LATER = {}

@@ -18,7 +18,11 @@ moves=$(adb shell settings get global animator_duration_scale)
 scale=$(adb shell settings get system font_scale); night=$(adb shell cmd uimode night | sed 's/.*: //')
 known=$(adb shell pm list packages "$app" | tr -d '\r' | grep -xF "package:$app" || :)
 # What moves all the time cannot be read, so an app that does is read without animations.
-animate() { if [ "$1" = null ]; then adb shell settings delete global animator_duration_scale > /dev/null; else adb shell settings put global animator_duration_scale "$1"; fi; }
+# Where the setting was never made it goes back to 1 first: Android keeps the last one it heard of when it is deleted.
+animate() {
+  adb shell settings put global animator_duration_scale "${1/null/1}"
+  if [ "$1" = null ]; then adb shell settings delete global animator_duration_scale > /dev/null; fi
+}
 back() {
   animate "$moves"
   adb shell settings put system font_scale "${scale/null/1.0}"; adb shell cmd uimode night "$night" > /dev/null

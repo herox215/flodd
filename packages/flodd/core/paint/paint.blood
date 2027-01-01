@@ -1,0 +1,343 @@
+/// Painting: one walk over the visible nodes writes a display list and the area that changed.
+/// Backends (software today, a GPU later) read only the display list.
+namespace flodd
+
+/// How strong the hint of a field is, of 255. It often is the only name that can be seen, so it stays readable: a contrast of 4.5 in
+/// each theme here, and still paler than what is typed.
+priv const HINT: u8 = 162
+
+@derive(Copy, Eq, Show)
+pub enum Cmd {
+    /// A filled box with an optional inner border.
+    Fill { rect: Rect, color: Color, radius: f32, border: f32, border_color: Color }
+    /// A pixel pattern over a rounded box, denser towards its lower edge. See `grain.blood`.
+    Grain { rect: Rect, color: Color, radius: f32, flooded: bool }
+    /// `len` bytes at `at` in `DisplayList.text`; `y` is the baseline.
+    Text { x: f32, y: f32, size: f32, color: Color, face: u32, gap: f32, at: u64, len: u64 }
+    /// A piece of a word that the system drew, [[System.piece]]; `x` and `y` are the left end of the whole word's baseline.
+    Word { x: f32, y: f32, color: Color, key: u64 }
+    /// A square icon of `len` bytes of path data at `at` in `DisplayList.text`; `key` is their hash. `fade` counts from its corner.
+    Icon { x: f32, y: f32, size: f32, color: Color, unit: f32, key: u64, at: u64, len: u64, fade: Fade }
+    /// The picture with this key from `DisplayList.pictures`, cut to cover `rect` or stretched to it.
+    Picture { rect: Rect, key: u64, radius: f32, alpha: u8, stretch: bool }
+    /// A turned part of the page from `DisplayList.leaves`; `m` leads from its corner to the window.
+    Leaf { id: u64, lies: Plane, alpha: u8 }
+    /// The space, the animation or the effect with this id, see `extras.blood`.
+    Film { rect: Rect, id: u64, radius: f32, alpha: u8 }
+    /// The layer `at` of `DrawnExtras.coats` on `rect`, `k` times as large as it says there. See `look.blood`.
+    Look { rect: Rect, at: u64, k: f32, alpha: f32 }
+    /// Everything after this is cut to `rect`, which replaces the clip before it.
+    Clip { rect: Rect }
+}
+
+pub struct DisplayList {
+    cmds: Vec<Cmd> = []
+    text: str = ""
+    /// The part of the window that differs from the last frame. Empty when nothing changed.
+    damage: Rect = Rect { }
+    pictures: Pictures = Pictures { }
+    /// Turned parts, and how to draw them, see `leaf.blood`.
+    leaves: Vec<Leaf> = []
+    /// How many of them come first and are from the picture before.
+    old_leaves: u64 = 0
+    /// A graphics chip draws it, which takes the solids of spaces from the tree. Each copy of them counts when there are thousands.
+    chip: bool = false
+    /// How much larger than usual the page is painted right now.
+    zoom: f32 = 1.0
+    /// Pieces of words that the host should draw.
+    wanted: Vec<WordOrder> = []
+    /// What spaces, animations, effects and looks show.
+    extras: DrawnExtras = DrawnExtras { }
+}
+
+/// Whether the filled boxes and gradients at a point add up to a dark colour. Text, pictures and effects do not count, so what is
+/// painted below one of these should be as dark as it is.
+pub fn DisplayList.dark_at(l: DisplayList, x: f32, y: f32, parts: Parts = Parts { }) -> bool {
+    let light: f32 = 255.0
+    let clip = Rect { }
+    for c in l.cmds {
+        match c {
+            .Clip { rect } => clip = rect
+            .Fill { rect, color, .. } if rect.intersect(clip).contains(x, y) => {
+                let own = color.r.to_f32() * 0.299 + color.g.to_f32() * 0.587 + color.b.to_f32() * 0.114
+                light += (own - light) * color.a.to_f32() / 255.0
+            }
+            .Look { rect, at, k, alpha } if parts.looks && rect.intersect(clip).contains(x, y) => light = l.worn_light(at, rect, k, alpha, x, y, light)
+            _ => {}
+        }
+    }
+    light < 128.0
+}
+
+/// Words per command in [[DisplayList.encode]].
+pub const WIRE_WORDS: u64 = 12
+
+/// Writes the list for a renderer outside Blood: 12 little-endian words per command, namely op
+/// (0 fill, 1 text, 2 clip, 3 icon, 4 picture, 5 grain, 6 word), x, y, w, h, radius, border or text size, colour, border colour,
+/// 1 for letters to slant and twice the place of the face, text offset, text length. An icon has its side in w and h and its unit in place of the
+/// radius. A picture has its opacity in the colour's alpha, 1 for the face when it is stretched, and
+/// the two halves of its key in the last words, as has a word. Grain has 1 for the face when it is flooded. Lengths
+/// are `f32`, colours are RGBA bytes. A turned part, a space, an animation and a look are left out, and so is the fade of a drawing.
+pub fn DisplayList.encode(l: DisplayList, mut out: std.bytes.Bytes) {
+    out.clear()
+    for c in l.cmds {
+        match c {
+            .Fill { rect, color, radius, border, border_color } =>
+                wire(mut out, 0, rect, radius, border, color, border_color, 0, 0, 0)
+            .Text { x, y, size, color, face, at, len, .. } =>
+                wire(mut out, 1, Rect { x, y }, 0.0, size.abs(), color, CLEAR, face << 1 | (if size < 0.0 { 1u32 } else { 0 }), at, len)
+            .Icon { x, y, size, color, unit, at, len, .. } =>
+                wire(mut out, 3, Rect { x, y, w: size, h: size }, unit, 0.0, color, CLEAR, 0, at, len)
+            .Picture { rect, key, radius, alpha, stretch } =>
+                wire(mut out, 4, rect, radius, 0.0, CLEAR.alpha(alpha), CLEAR, if stretch { 1 } else { 0 }, key & 0xffffffff, key >> 32)
+            .Grain { rect, color, radius, flooded } =>
+                wire(mut out, 5, rect, radius, 0.0, color, CLEAR, if flooded { 1 } else { 0 }, 0, 0)
+            .Word { x, y, color, key } => wire(mut out, 6, Rect { x, y }, 0.0, 0.0, color, CLEAR, 0, key & 0xffffffff, key >> 32)
+            .Leaf { .. } | .Film { .. } | .Look { .. } => {}
+            .Clip { rect } => wire(mut out, 2, rect, 0.0, 0.0, CLEAR, CLEAR, 0, 0, 0)
+        }
+    }
+}
+
+priv fn wire(mut out: std.bytes.Bytes, op: u32, r: Rect, radius: f32, size: f32, color: Color, edge: Color, face: u32, at: u64, len: u64) {
+    out.push_u32_le(op)
+    out.push_u32_le(r.x.to_bits())
+    out.push_u32_le(r.y.to_bits())
+    out.push_u32_le(r.w.to_bits())
+    out.push_u32_le(r.h.to_bits())
+    out.push_u32_le(radius.to_bits())
+    out.push_u32_le(size.to_bits())
+    out.push_u32_le(color.packed())
+    out.push_u32_le(edge.packed())
+    out.push_u32_le(face)
+    out.push_u32_le(at.to_u32())
+    out.push_u32_le(len.to_u32())
+}
+
+/// R, G, B, A from the lowest byte up, the order of an RGBA8 texture.
+pub fn Color.packed(c: Color) -> u32 {
+    c.r.to_u32() | (c.g.to_u32() << 8) | (c.b.to_u32() << 16) | (c.a.to_u32() << 24)
+}
+
+/// What the painter draws on top of the tree: which node is held down or under the mouse, and what is selected.
+@derive(Copy)
+priv struct Overlay { pressed: u64 = 0, hovered: u64 = 0, focus: u64 = 0, sel: Selection = Selection { }, alpha: f32 = 1.0 }
+
+priv fn paint(mut t: Tree, fonts: Fonts, over: Overlay, window: Size, mut out: DisplayList, parts: Parts) {
+    assert parts.warps() || t.warps.is_empty()
+    if parts.turn { out.old_leaves = out.leaves.len() }
+    out.cmds.clear()
+    out.text.clear()
+    out.clear_extras(parts)
+    if parts.floats { t.floats.clear() }
+    if t.root != NIL {
+        let clip = Rect { w: window.w, h: window.h }
+        out.cmds.push(.Clip { rect: clip })
+        paint_node(mut t, fonts, over, t.root, 0.0, 0.0, clip, mut out, parts)
+    }
+    if parts.turn { out.keep_leaves(t) }
+    out.damage = t.damage.intersect(Rect { w: window.w, h: window.h })
+    t.damage = Rect { }
+}
+
+priv fn paint_node(mut t: Tree, fonts: Fonts, above: Overlay, n: u32, ox: f32, oy: f32, clip: Rect, mut out: DisplayList, parts: Parts) {
+    let i = n.to_u64()
+    let layer = t.nodes[i].layer
+    if layer.hidden { return }
+    let size = t.nodes[i].size
+    let (dx, dy) = t.slid(i)
+    let r = Rect { x: ox + t.nodes[i].x + dx, y: oy + t.nodes[i].y + dy, w: size.w, h: size.h }
+    if parts.warps() {
+        let k = t.warp(t.nodes[i].id)
+        if k < t.warps.len() { paint_warped(mut t, fonts, above, i, k, r, clip, mut out, parts); return }
+    }
+    let seen = r.intersect(clip)
+    if parts.shadows && t.nodes[i].shadow() > 0.0 { seen = shadow_reach(r, t.nodes[i].shadow()).intersect(clip) }
+    let dressed = t.wears(i, parts)
+    if dressed { seen = t.worn_reach(i, r).intersect(clip) }
+    if t.nodes[i].repaint || t.nodes[i].drawn != r || t.nodes[i].painted != seen {
+        if !t.rolls { t.stain(i) }
+        // How far it reaches stays the same while it is scrolled.
+        let still = t.rolls && !t.nodes[i].repaint && t.nodes[i].drawn.w == r.w && t.nodes[i].drawn.h == r.h
+        if !still && (t.nodes[i].kind is .Text || parts.icons && t.nodes[i].kind is .Icon) { t.nodes[i].ink = reach_of(t.nodes[i], r, above, parts) }
+        if seen.is_empty() && !t.nodes[i].painted.is_empty() { stain_inside(mut t, i) }
+        t.nodes[i].drawn = r
+        t.nodes[i].painted = seen
+        t.nodes[i].repaint = false
+        if !t.rolls { t.stain(i) }
+    }
+    if seen.is_empty() { return }
+    t.stats.painted += 1
+    let over = Overlay { alpha: above.alpha * layer.alpha, ..above }
+    let s = t.nodes[i].style
+    let kind = t.nodes[i].kind
+    if parts.texts && s.ring && over.focus != 0 {
+        let at = t.find(over.focus)
+        if at != NIL && (at == n || t.nodes[at.to_u64()].parent == n) { s.border += 1.0; s.border_color = t.nodes[at.to_u64()].font.mark }
+    }
+    if parts.shadows && t.nodes[i].shadow() > 0.0 { out.shadow(r, t.nodes[i].shadow(), s.radius, over.alpha) }
+    let bg = if parts.shadows && t.nodes[i].is_shaded() { out.shaded(t.nodes[i], r, clip, over.alpha); CLEAR } else { s.bg }
+    if dressed {
+        paint_worn(t, i, r, over.alpha, mut out)
+        if !parts.pictures || !(kind is .Image) { paint_worn_top(t, i, r, over.alpha, mut out) }
+    } else if bg.a > 0 || s.border > 0.0 {
+        out.cmds.push(.Fill { rect: r, color: bg.dim(over.alpha), radius: s.radius, border: s.border, border_color: s.border_color.dim(over.alpha) })
+    }
+    let pressed = over.pressed != 0 && over.pressed == t.nodes[i].id && !(t.nodes[i].kind is .Layer) && !(parts.space && t.nodes[i].kind is .Spot)
+    if s.grain.a > 0 {
+        out.cmds.push(.Grain { rect: r, color: s.grain.dim(over.alpha), radius: s.radius, flooded: pressed })
+    } else if pressed {
+        let shade = Color { a: 28 }.dim(over.alpha)
+        if dressed { paint_worn_flood(t, i, r, shade, mut out) } else { out.fill(r, shade, s.radius) }
+    }
+    if over.hovered != 0 && over.hovered == t.nodes[i].id && !pressed {
+        let shade = t.nodes[i].hover.dim(over.alpha)
+        if dressed { paint_worn_flood(t, i, r, shade, mut out) } else { out.fill(r, shade, s.radius) }
+    }
+    paint_extras(mut t, i, r, seen, clip, over.alpha, mut out, parts)
+    assert parts.texts || !t.nodes[i].selects
+    if kind is .Text | .Field | .Area {
+        let sel: Option<Selection> = if parts.texts { t.nodes[i].marked(over) } else { .None }
+        if parts.texts && kind is .Field { t.nodes[i].scroll = field_scroll(t.nodes[i], fonts, sel) }
+        paint_text(t.nodes[i], fonts, over, sel, r, clip, mut out, parts)
+        if parts.strokes && kind is .Text { paint_strokes(t.nodes[i], fonts, r.x + s.pad.l, r.y + s.pad.t, clip, over.alpha, mut out) }
+        return
+    }
+    if (parts.icons || parts.pictures) && kind is .Icon | .Image {
+        paint_media(t.nodes[i], t.known, over.alpha, r, mut out)
+        if parts.pictures && dressed && kind is .Image { round_worn(t, i, mut out); paint_worn_top(t, i, r, over.alpha, mut out) }
+        return
+    }
+    let inner = clip
+    let (sx, sy) = t.shift(i)
+    if kind is .Scroll | .Side | .List | .Layer {
+        inner = if dressed { r.intersect(clip) } else { seen }
+        out.cmds.push(.Clip { rect: inner })
+        if t.nodes[i].wide != sx + sy { t.nodes[i].wide = sx + sy; t.damage = t.damage.union(inner); t.rolls = true }
+    }
+    let child = t.nodes[i].first
+    let floats = parts.floats && t.room.w != 0.0
+    while child != NIL {
+        if floats && t.nodes[child.to_u64()].floats() {
+            hold_float(mut t, child, r.x - sx, r.y - sy)
+        } else {
+            // A dialog covers what floats on the page below it.
+            if floats && t.nodes[child.to_u64()].kind is .Layer && t.fills(i) { paint_floats(mut t, fonts, over, n, inner, mut out, parts) }
+            paint_node(mut t, fonts, over, child, r.x - sx, r.y - sy, inner, mut out, parts)
+        }
+        child = t.nodes[child.to_u64()].next
+    }
+    if floats && (kind is .Layer || n == t.root) && t.fills(i) { paint_floats(mut t, fonts, over, n, inner, mut out, parts) }
+    if layer.shade > 0.0 {
+        out.fill(r, Color { }.dim(layer.shade * over.alpha), 0.0)
+    }
+    if kind is .Scroll | .Side | .List | .Layer { out.cmds.push(.Clip { rect: clip }); t.rolls = false }
+}
+
+/// How far a text or an icon in the box `r` reaches out of it.
+priv fn reach_of(n: Node, r: Rect, over: Overlay, parts: Parts) -> Insets {
+    let p = n.style.pad
+    if parts.icons && n.kind is .Icon { return icon_reach(n, r) }
+    // Lines that need more room than the box has reach out of it to either side, and letters such as f and j a little out of their line.
+    let size = parts.size(n.font.size)
+    let least = 2.0 + size * 0.1
+    let side = least + std.f32.max(n.wide + p.l + p.r - r.w, 0.0)
+    if parts.texts && !(n.marked(over) is .None) { side += size * LINE_END }
+    Insets { l: side, t: least, r: side, b: least + std.f32.max(n.content + p.t - r.h, 0.0) }
+}
+
+/// Draws again where all below the node `i` was, which can be outside of its box, as if nothing of it showed any more.
+/// What is in a turned part stays as it is in there, so that this comes back without being drawn anew.
+priv fn stain_inside(mut t: Tree, i: u64) {
+    if !t.warps.is_empty() && t.warp(t.nodes[i].id) != t.warps.len() { return }
+    let child = t.nodes[i].first
+    while child != NIL {
+        let c = child.to_u64()
+        t.stain(c)
+        t.nodes[c].painted = Rect { }
+        stain_inside(mut t, c)
+        child = t.nodes[c].next
+    }
+}
+
+/// `parts` keeps what only a field needs out of other apps, however much code surrounds it.
+priv fn paint_text(n: Node, fonts: Fonts, over: Overlay, sel: Option<Selection>, r: Rect, clip: Rect, mut out: DisplayList, parts: Parts) {
+    let face = fonts.pick(n.font)
+    let size = n.font.size
+    let step = row_height(n, face)
+    let x = r.x + n.style.pad.l
+    let y = r.y + if parts.texts { text_top(n, face) } else { n.style.pad.t }
+    let base = y + n.up + std.f32.round(face.ascent * size)
+    if parts.texts && n.kind is .Field {
+        let area = r.intersect(clip)
+        out.cmds.push(.Clip { rect: area })
+        let left = x + line_start(n, 0) - n.scroll
+        if sel is .Some(s) { paint_marks(n, fonts, s, 0, n.text.len(), left, y, over.alpha, mut out) }
+        if n.text.is_empty() {
+            paint_line(n, fonts, 0, n.hint.len(), hint_start(n, fonts, x), base, area, n.font.color.alpha(HINT).dim(over.alpha), mut out)
+        } else {
+            paint_line(n, fonts, 0, n.text.len(), left, base, area, n.font.color.dim(over.alpha), mut out)
+        }
+        if sel is .Some(s) && s.is_empty() {
+            let bar = Rect { x: r.x + caret_spot(n, fonts, s.caret).0, y, w: CARET, h: step }
+            out.fill(bar, n.font.color.dim(over.alpha), 0.0)
+        }
+        out.cmds.push(.Clip { rect: clip })
+        return
+    }
+    let view = clip
+    if parts.texts && n.kind is .Area {
+        view = Rect { x: r.x, y, w: r.w, h: view_length(n) }.intersect(clip)
+        y -= n.scroll
+        base -= n.scroll
+        out.cmds.push(.Clip { rect: view })
+        if n.text.is_empty() { paint_line(n, fonts, 0, n.hint.len(), hint_start(n, fonts, x), base, view, n.font.color.alpha(HINT).dim(over.alpha), mut out) }
+    }
+    let row: f32 = 0.0
+    for at in 0..n.lines.len() {
+        let l = n.lines[at]
+        let x = x + line_start(n, at)
+        let top = y + row * step
+        if top < view.y + view.h && top + step > view.y {
+            if parts.texts && sel is .Some(s) { paint_marks(n, fonts, s, l.from, l.to, x, top, over.alpha, mut out) }
+            paint_line(n, fonts, l.from, l.to, x, base + row * step, view, n.font.color.dim(over.alpha), mut out)
+            if n.more > 0.0 && at + 1 == n.lines.len() {
+                push_text(mut out, fonts, MORE, if l.back { x - n.more } else { x + l.w - n.more }, base + row * step, n.font, n.font.color.dim(over.alpha))
+            }
+        }
+        row += 1.0
+    }
+    if parts.texts && n.kind is .Area {
+        if sel is .Some(s) && s.is_empty() {
+            let (left, top) = caret_spot(n, fonts, s.caret)
+            let bar = Rect { x: r.x + left, y: r.y + top, w: CARET, h: step }
+            out.fill(bar, n.font.color.dim(over.alpha), 0.0)
+        }
+        out.cmds.push(.Clip { rect: clip })
+    }
+}
+
+/// Draws the bytes `from..to` of the text of `n`, or of its hint while it is empty.
+priv fn paint_line(n: Node, fonts: Fonts, from: u64, to: u64, x: f32, y: f32, view: Rect, color: Color, mut out: DisplayList) {
+    if n.runs.is_empty() { push_text(mut out, fonts, n.shown()[from..to], x, y, n.font, color) } else { paint_runs(n, fonts, from, to, x, y, view, color, mut out) }
+}
+
+/// Where the hint of an empty field starts.
+priv fn hint_start(n: Node, fonts: Fonts, x: f32) -> f32 {
+    if !n.back && !reads_back(n, 0) { return x }
+    let w = if n.runs.is_empty() { fonts.pick(n.font).width(n.hint, n.font.size, n.font.spacing) } else { 0.0 }
+    for r in n.runs { w += r.w }
+    x + std.f32.max(0.0, n.size.w - n.style.pad.l - n.style.pad.r - w)
+}
+
+/// A box without a border.
+fn DisplayList.fill(mut l: DisplayList, rect: Rect, color: Color, radius: f32) {
+    l.cmds.push(.Fill { rect, color, radius, border: 0.0, border_color: CLEAR })
+}
+
+priv fn push_text(mut out: DisplayList, fonts: Fonts, text: str, x: f32, y: f32, font: TextStyle, color: Color) {
+    if text.is_empty() { return }
+    let face = fonts.face(font)
+    out.cmds.push(.Text { x, y, size: font.sign_size(fonts.faces[face]), color, face: face.to_u32(), gap: font.spacing, at: out.text.len(), len: text.len() })
+    out.text.push(text)
+}

@@ -1,0 +1,90 @@
+/// Reads QR codes and the bar codes on goods from camera pictures, where the platform cannot. Apps without `Work.scan` have
+/// none of it.
+namespace flodd.scan
+
+/// The text of the code in a picture of `w` by `h` bytes, one for the brightness of each pixel. It is UTF-8, and empty without a
+/// code. It keeps nothing, so any thread can call it.
+pub fn read(gray: [u8], w: i32, h: i32) -> Vec<u8> {
+    if w < 40 || h < 40 || w > 8192 || h > 8192 || gray.len() < w.to_u64() * h.to_u64() { return [] }
+    let page = Page.new(gray, w, h)
+    if find(page) is .Some(text) { return text }
+    if bars(page) is .Some(text) { return text }
+    // Light on dark, as many screens show it at night.
+    for dot in mut page.dots { dot = !dot }
+    find(page) ?? []
+}
+
+/// A picture in black and white.
+priv struct Page { w: i32, h: i32, dots: Vec<bool> }
+
+/// Side of the squares that share a threshold.
+priv const CELL: i32 = 8
+
+/// A pixel is dark when it is below the mean of its surroundings, so shadows across the code do no harm.
+fn Page.new(gray: [u8], w: i32, h: i32) -> Page {
+    let across = w / CELL
+    let down = h / CELL
+    let means: Vec<i32> = Vec.with_capacity((across * down).to_u64())
+    for cy in 0..down {
+        for cx in 0..across {
+            let sum = 0i32
+            let low = 255i32
+            let high = 0i32
+            for y in cy * CELL..(cy + 1) * CELL {
+                let at = (y * w + cx * CELL).to_u64()
+                for v in gray[at..at + CELL.to_u64()] {
+                    let v = v.to_i32()
+                    sum += v
+                    low = std.num.min(low, v)
+                    high = std.num.max(high, v)
+                }
+            }
+            let mean = sum / (CELL * CELL)
+            // One colour only: light, unless its neighbours say that such a brightness is dark.
+            if high - low <= 40 {
+                mean = low / 2
+                if cx > 0 && cy > 0 {
+                    let i = means.len()
+                    let near = (means[i - across.to_u64()] + 2 * means[i - 1] + means[i - across.to_u64() - 1]) / 4
+                    if low < near { mean = near }
+                }
+            }
+            means.push(mean)
+        }
+    }
+    let dots: Vec<bool> = Vec.with_capacity(w.to_u64() * h.to_u64())
+    let limits: Vec<i32> = Vec.with_capacity(across.to_u64())
+    for y in 0..h {
+        if y % CELL == 0 && y / CELL < down {
+            let cy = std.num.clamp(y / CELL, 2, down - 3)
+            limits.clear()
+            for x in 0..across {
+                let cx = std.num.clamp(x, 2, across - 3)
+                let sum = 0i32
+                for j in cy - 2..cy + 3 { for i in cx - 2..cx + 3 { sum += means[(j * across + i).to_u64()] } }
+                limits.push(sum / 25)
+            }
+        }
+        for x in 0..w { dots.push(gray[(y * w + x).to_u64()].to_i32() <= limits[std.num.min(x / CELL, across - 1).to_u64()]) }
+    }
+    Page { w, h, dots }
+}
+
+/// Whether the pixel is dark. Outside all is light.
+@inline(always)
+fn Page.dark(p: Page, x: i32, y: i32) -> bool { x >= 0 && y >= 0 && x < p.w && y < p.h && p.dots[(y * p.w + x).to_u64()] }
+
+fn Page.dark_at(p: Page, at: Point) -> bool { p.dark(std.f32.floor(at.x).to_i32(), std.f32.floor(at.y).to_i32()) }
+
+@derive(Copy)
+priv struct Point { x: f32, y: f32 }
+
+fn Point.to(a: Point, b: Point) -> Point { Point { x: b.x - a.x, y: b.y - a.y } }
+
+fn Point.plus(a: Point, d: Point, times: f32) -> Point { Point { x: a.x + d.x * times, y: a.y + d.y * times } }
+
+fn Point.length(a: Point) -> f32 { std.f32.sqrt(a.x * a.x + a.y * a.y) }
+
+/// A number without its sign.
+@inline(always)
+priv fn size(n: i32) -> i32 { if n < 0 { -n } else { n } }

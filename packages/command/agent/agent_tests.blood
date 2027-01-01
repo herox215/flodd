@@ -31,6 +31,17 @@ test "a name that was written wrongly finds those that were meant" {
     assert alike("same", "same") == 1.0
 }
 
+test "the names of keys and of roles are those of the core" {
+    provide { std.sys.Host } {
+        let groups = command.tools.groups_in(command.read_text(command.tools.NUMBERS)?)
+        for (group, names) in [("KEY", KEYS.to_vec()), ("ROLE", ROLES.to_vec())] {
+            let g = groups.find({ one => one.name == group }) ?? command.tools.Group { name: "", says: "" }
+            assert g.numbers.len() == names.len()
+            for i in 0..names.len() { assert g.numbers[i].1 == "$i" && g.numbers[i].0.replace("_", "") == std.text.upper(names[i]) }
+        }
+    }
+}
+
 test "tests on a phone leave what the person saved" {
     provide { std.sys.Host } {
         let home = "/tmp/flodd-storage-${std.sys.Process.pid()}"

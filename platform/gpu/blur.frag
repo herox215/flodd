@@ -1,5 +1,5 @@
 #version 300 es
-// Spreads what glows, first to the sides and then up and down, and lays it over the space. The same as in packages/flodd/space_effects.blood.
+// Spreads what glows, first to the sides and then up and down, and lays it over the space. The same as in packages/flodd/extras/space/space_effects.blood.
 precision highp float;
 in highp vec2 v_spot;
 uniform sampler2D u_from;

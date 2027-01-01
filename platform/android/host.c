@@ -61,7 +61,7 @@ static bool allocate(Host *h) {
 static bool use_cpu(Host *h) {
     // A window that EGL had forgets the size of its pixels, and would get half of the memory that `show` fills.
     ANativeWindow_setBuffersGeometry(h->window, 0, 0, WINDOW_FORMAT_RGBA_8888);
-    fl_event(h->core, FL_RESIZE, 0, h->w, h->h, h->scale, 0);
+    fl_event(h->core, EVENT_RESIZE, 0, h->w, h->h, h->scale, 0);
     check("fl_event");
     return allocate(h);
 }
@@ -192,7 +192,7 @@ JAVA(jint, event)(JNIEnv *env, jclass type, jlong raw, jint kind, jint id, jfloa
     Host *h = (Host *)(intptr_t)raw;
     uint32_t bits = fl_event(h->core, (uint32_t)kind, (uint32_t)id, a, b, c, time);
     check("fl_event");
-    if (kind == FL_RESIZE) {
+    if (kind == EVENT_RESIZE) {
         h->w = a;
         h->h = b;
         h->scale = c;
@@ -288,15 +288,15 @@ JAVA(jint, frame)(JNIEnv *env, jclass type, jlong raw, jdouble now, jlong show_a
 #endif
         bool loads = flodd_gpu_loads(h->gpu, h->core);
         int32_t part[4] = {0};
-        uint32_t bits = fl_frame(h->core, now, NULL, 0, part, 4) | (loads ? FL_ANIMATING : 0);
+        uint32_t bits = fl_frame(h->core, now, NULL, 0, part, 4) | (loads ? FRAME_ANIMATING : 0);
         check("fl_frame");
-        if (bits & FL_AGAIN) return (jint)bits;
+        if (bits & FRAME_AGAIN) return (jint)bits;
 #ifdef SPACE
-        const bool coarse = flodd_gpu_moves(h->gpu, bits & FL_ANIMATING);
+        const bool coarse = flodd_gpu_moves(h->gpu, bits & FRAME_ANIMATING);
 #else
         const bool coarse = false;
 #endif
-        if (!h->repaint && !(bits & FL_CHANGED) && !again && !coarse) return (jint)bits;
+        if (!h->repaint && !(bits & FRAME_CHANGED) && !again && !coarse) return (jint)bits;
         flodd_gpu_ring(h->gpu, h->ring, h->line);
         if (show_at) flodd_gpu_show_at(h->gpu, show_at);
         h->repaint = !flodd_gpu_draw(h->gpu, h->core, ANativeWindow_getWidth(h->window), ANativeWindow_getHeight(h->window), h->repaint || coarse ? NULL : part);
@@ -307,18 +307,18 @@ JAVA(jint, frame)(JNIEnv *env, jclass type, jlong raw, jdouble now, jlong show_a
         LOG("the GPU failed, going on with the CPU");
         drop_gpu(h);
         use_cpu(h);
-        return (jint)(bits | FL_ANIMATING);
+        return (jint)(bits | FRAME_ANIMATING);
     }
     if (!h->pixels) return 0;
     int32_t at[4] = {0};
     uint32_t bits = fl_frame(h->core, now, h->pixels, (size_t)h->width * h->height, at, 4);
     check("fl_frame");
-    if (bits & FL_AGAIN) return (jint)bits;
+    if (bits & FRAME_AGAIN) return (jint)bits;
     if (h->repaint) {
         h->repaint = false;
         show(h, (ARect){0, 0, h->width, h->height});
-    } else if (bits & FL_CHANGED && at[2] > 0 && at[3] > 0) {
+    } else if (bits & FRAME_CHANGED && at[2] > 0 && at[3] > 0) {
         show(h, (ARect){at[0], at[1], at[0] + at[2], at[1] + at[3]});
     }
-    return (jint)(h->repaint ? bits | FL_ANIMATING : bits);
+    return (jint)(h->repaint ? bits | FRAME_ANIMATING : bits);
 }

@@ -1,5 +1,5 @@
 // Moves grains on the chip and keeps them there, see grains.comp, and draws them. Part of space.h when the app is built with GRAINS. `Sand` in
-// packages/flodd/grains.blood describes the words from the core. A chip without OpenGL ES 3.1 cannot do this, and gl.c tells the core.
+// packages/flodd/extras/space/grains.blood describes the words from the core. A chip without OpenGL ES 3.1 cannot do this, and gl.c tells the core.
 #pragma once
 
 #include <GLES3/gl31.h>

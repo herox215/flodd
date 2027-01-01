@@ -1,5 +1,5 @@
 // Draws spaces into textures of their own, which then lie on the page like pictures: solids with a depth buffer and four samples a pixel.
-// Part of gl.c when the app is built with SPACE. packages/flodd/space_gpu.blood describes the numbers from the core.
+// Part of gl.c when the app is built with SPACE. packages/flodd/extras/space/space_gpu.blood describes the numbers from the core.
 #pragma once
 
 #include <EGL/egl.h>
@@ -11,7 +11,7 @@
 // How many words come before the runs of a space and the solids of a swarm.
 enum { SPACE_HEAD = 16 };
 // The programs for solids, for those that move on their own, for those of them that do all of it at once, for those with bones, for crowds, and for solids that the
-// chip turns, see `Shape.loose` in packages/flodd/space.blood. The same six draw the picture of the light.
+// chip turns, see `Shape.loose` in packages/flodd/extras/space/space.blood. The same six draw the picture of the light.
 enum { SOLIDS, SWARMS, FULL, HELD, CROWDED, TURNED, CASTS };
 // And all of them for corners that lie where they are, for blocks with three sides and for caps, see `Mesh.seen`.
 enum { SEEN = 3 };

@@ -1,7 +1,7 @@
-// Notifications, for the order NOTE of packages/flodd/embed_work.blood. Phones show them only through the worker sw.js,
+// Notifications, for the order NOTE of packages/flodd/host/embed_work.blood. Phones show them only through the worker sw.js,
 // which a website has and a single file has not.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 // Planned ones by their tag, and shown ones without a worker.
 const planned = new Map(), shown = new Map()

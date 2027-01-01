@@ -1,7 +1,7 @@
-// Answers in pieces, for packages/flodd/stream.blood.
+// Answers in pieces, for packages/flodd/extras/device/stream.blood.
 import { asked, headers } from "./fetch.js"
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 DEVICE[ORDER.stream] = ({ ms, name, head, body }, done) => {
   const stop = new AbortController()

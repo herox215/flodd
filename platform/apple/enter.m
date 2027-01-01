@@ -1,4 +1,4 @@
-// Signing in, for packages/flodd/safe.blood, in the window that the system has for this. It knows the passwords of the browser.
+// Signing in, for packages/flodd/extras/device/safe.blood, in the window that the system has for this. It knows the passwords of the browser.
 #import "../desktop/desk.h"
 #import "window.h"
 #import <AuthenticationServices/AuthenticationServices.h>
@@ -41,7 +41,7 @@ void face_enter(uint32_t id, const char *url, const char *done) {
     whole = [whole stringByReplacingOccurrencesOfString:@"{back}" withString:[back stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet]];
     whole = [[whole stringByReplacingOccurrencesOfString:@"{state}" withString:state] stringByReplacingOccurrencesOfString:@"{challenge}" withString:plain(hash)];
     NSURL *to = [NSURL URLWithString:whole];
-    if (![@[@"https", @"http"] containsObject:to.scheme.lowercaseString ?: @""]) { desk_answer(id, REFUSED, NULL, 0, NULL, 0); return; }
+    if (![@[@"https", @"http"] containsObject:to.scheme.lowercaseString ?: @""]) { desk_answer(id, RESULT_REFUSED, NULL, 0, NULL, 0); return; }
     FloddEntry *entry = [FloddEntry new];
     entry.order = id;
     entry.session = [[ASWebAuthenticationSession alloc] initWithURL:to callback:[ASWebAuthenticationSessionCallback callbackWithCustomScheme:scheme]
@@ -49,14 +49,14 @@ void face_enter(uint32_t id, const char *url, const char *done) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (current == entry) current = nil;
             NSString *address = came.absoluteString;
-            uint32_t code = came ? !checked || [address containsString:state] ? DONE : REFUSED : error.code == ASWebAuthenticationSessionErrorCodeCanceledLogin ? DISMISSED : REFUSED;
-            const char *text = code == DONE ? address.UTF8String : NULL, *head = text ? [NSString stringWithFormat:@"Back: %@\nVerifier: %@", back, verifier].UTF8String : NULL;
+            uint32_t code = came ? !checked || [address containsString:state] ? RESULT_DONE : RESULT_REFUSED : error.code == ASWebAuthenticationSessionErrorCodeCanceledLogin ? RESULT_DISMISSED : RESULT_REFUSED;
+            const char *text = code == RESULT_DONE ? address.UTF8String : NULL, *head = text ? [NSString stringWithFormat:@"Back: %@\nVerifier: %@", back, verifier].UTF8String : NULL;
             desk_answer(id, code, head, head ? strlen(head) : 0, text, text ? strlen(text) : 0);
         });
     }];
     entry.session.presentationContextProvider = entry;
     current = entry;
-    if (![entry.session start]) { current = nil; desk_answer(id, REFUSED, NULL, 0, NULL, 0); }
+    if (![entry.session start]) { current = nil; desk_answer(id, RESULT_REFUSED, NULL, 0, NULL, 0); }
 }
 
 bool enter_hang_up(uint32_t id) {

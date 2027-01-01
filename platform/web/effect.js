@@ -1,4 +1,4 @@
-// Draws the shaders that an app brings into the textures of their places, see packages/flodd/effect.blood, which then lie on the page
+// Draws the shaders that an app brings into the textures of their places, see packages/flodd/extras/effect/effect.blood, which then lie on the page
 // like pictures. Only an app with `Ui.effect` has this.
 import { DEVICE } from "./jobs.js"
 

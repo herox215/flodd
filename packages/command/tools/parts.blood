@@ -1,11 +1,11 @@
 /// Checks the PARTS of an app against what it shows: `flodd tool parts APP [TARGET]`.
 ///
-/// An app names its parts in examples/APP/embed.blood, see packages/flodd/parts.blood. Every part has a function `needs_NAME`
+/// An app names its parts in examples/APP/embed.blood, see packages/flodd/core/app/parts.blood. Every part has a function `needs_NAME`
 /// that all its blocks go through, and a finished program holds it only when `view` can reach it. So a part that is missing stops the
 /// build here, and one too many is named with a hint, but not to an app that has everything when a build script gives a TARGET.
 /// `flodd tool fill APP` writes the right PARTS into the file instead, for apps that `flodd` builds.
 ///
-/// It prints what the app uses of packages/flodd/device.blood and work.blood, found in the same way by `device_NAME`, and those of
+/// It prints what the app uses of packages/flodd/extras/device/device.blood and work.blood, found in the same way by `device_NAME`, and those of
 /// its parts that a host has code for. The build scripts then add only that to the host.
 ///
 /// One part shows in the files that an app names: `svg` is there when a picture is one of those.
@@ -19,15 +19,15 @@ priv const LINE: str = "const PARTS: flodd.Parts = flodd.Parts {"
 
 /// All parts, which are the fields of `Parts` but for `checks`, which development builds add.
 fn known() -> Vec<str> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
-    let source = command.read_text("packages/flodd/parts.blood")?
-    let .Some((from, to)) = between(source, "pub struct Parts {", "\n}") else { fail refuse("packages/flodd/parts.blood has no struct Parts") }
+    let source = command.read_text("packages/flodd/core/app/parts.blood")?
+    let .Some((from, to)) = between(source, "pub struct Parts {", "\n}") else { fail refuse("packages/flodd/core/app/parts.blood has no struct Parts") }
     let names: Vec<str> = []
     for line in source[from..to].lines() {
         let end = word_end(line, std.num.min(4, line.len()))
         if line.starts_with("    ") && end > 4 && rest(line, end).starts_with(": bool") && line[4..end] != "checks" { names.push(line[4..end].clone()) }
     }
     let markers: Set<str> = Set.new()
-    for path in listed("packages/flodd", ".blood")? { words_after(std.sys.Fs.read(path)?, "fn needs_", mut markers) }
+    for path in walk("packages/flodd", ".blood")? { words_after(std.sys.Fs.read(path)?, "fn needs_", mut markers) }
     let wrong = names.filter { n => !markers.contains(n) }
     for n in markers.items_view() { if !names.contains(n) { wrong.push(n.clone()) } }
     wrong.sort()

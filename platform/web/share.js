@@ -1,6 +1,6 @@
-// The system's share sheet, for the orders SHARE and FILE of packages/flodd/embed_work.blood.
+// The system's share sheet, for the orders SHARE and FILE of packages/flodd/host/embed_work.blood.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 // `instead` answers what it did in a browser that has no share sheet, or none for this.
 async function share(data, instead, done) {

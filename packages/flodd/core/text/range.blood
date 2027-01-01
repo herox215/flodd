@@ -1,0 +1,198 @@
+/// One selection over several texts, see [[Ui.selection]]. It starts in the text with the focus, whose part is `Ui.sel`
+/// as for a single text. The parts of the others are their `Node.mark`.
+namespace flodd
+
+/// The pointer pulls a selection beyond the edge of a page, which follows. `by` is how far beyond, 0 for not.
+@derive(Copy)
+priv struct Pulled { by: f32 = 0.0, x: f32 = 0.0, y: f32 = 0.0, t: f64 = 0.0 }
+
+/// How near to the edge of a page the pointer moves it, for a finger that cannot leave the screen.
+priv const RIM: f32 = 16.0
+
+/// The column that selects the text `n` with others, or `NIL`.
+fn Tree.area_of(tree: Tree, n: u32) -> u32 {
+    let at = tree.nodes[n.to_u64()].parent
+    while at != NIL && !tree.nodes[at.to_u64()].selects { at = tree.nodes[at.to_u64()].parent }
+    at
+}
+
+/// The texts in `n` from top to bottom, without those of buttons.
+priv fn gather_texts<Msg>(ui: Ui<Msg>, n: u32, mut out: Vec<u32>) {
+    let i = n.to_u64()
+    if ui.tree.nodes[i].kind is .Text { out.push(n) }
+    if ui.taps[i] is .Some(_) && ui.tree.nodes[i].hint.is_empty() { return }
+    let child = ui.tree.nodes[i].first
+    while child != NIL {
+        gather_texts(ui, child, mut out)
+        child = ui.tree.nodes[child.to_u64()].next
+    }
+}
+
+/// All texts that the one with the focus is selected with.
+priv fn Ui.mates<Msg>(ui: Ui<Msg>) -> Vec<u32> {
+    let n = ui.focused()
+    let area = if n == NIL { NIL } else { ui.tree.area_of(n) }
+    let out: Vec<u32> = []
+    if area != NIL && ui.typing() == NIL { gather_texts(ui, area, mut out) } else if n != NIL { out.push(n) }
+    out
+}
+
+/// The id of the text in `area` nearest to a point: in its line first, then beside it. 0 without any.
+fn App.nearest<S, Msg>(app: App<S, Msg>, area: u32, x: f32, y: f32, parts: Parts) -> u64 {
+    let texts: Vec<u32> = []
+    gather_texts(app.ui, area, mut texts)
+    let best: u64 = 0
+    let least = std.f32.INFINITY
+    for n in texts {
+        let (left, top) = app.ui.tree.origin(n)
+        let (ix, iy) = app.ui.tree.local(n, x, y, parts)
+        let size = app.ui.tree.nodes[n.to_u64()].size
+        let far = outside(iy - top, size.h) * 1000.0 + outside(ix - left, size.w)
+        if far < least { least = far; best = app.ui.tree.nodes[n.to_u64()].id }
+    }
+    best
+}
+
+priv fn outside(at: f32, length: f32) -> f32 { std.f32.max(0.0, std.f32.max(-at, at - length)) }
+
+/// Selects from the bytes `from..to` of the text `id` to a point, which can lie in another text.
+fn App.reach<S, Msg>(mut app: App<S, Msg>, id: u64, from: u64, to: u64, x: f32, y: f32, parts: Parts) {
+    let n = app.ui.tree.find(id)
+    if n == NIL { return }
+    let area = if app.ui.tree.nodes[n.to_u64()].kind.edits() { NIL } else { app.ui.tree.area_of(n) }
+    let far = if area == NIL { id } else { app.nearest(area, x, y, parts) }
+    // The text may have become shorter since the finger went down.
+    let start = fit(app.ui.tree.nodes[n.to_u64()].text, from)
+    let end = fit(app.ui.tree.nodes[n.to_u64()].text, to)
+    app.writing.reach_text(mut app.ui, id, start, end, far, app.ui.tree.offset(app.fonts, far, x, y, parts))
+    app.touching.near_edge(mut app.ui, n, x, y, parts)
+}
+
+priv fn Writing.reach_text<Msg>(mut writing: Writing, mut ui: Ui<Msg>, id: u64, from: u64, to: u64, far: u64, at: u64) {
+    writing.history.closed = true
+    if far == id {
+        // Between two handles one character stays selected, or they would vanish under the finger.
+        if writing.by_finger && from == to && at == from { return }
+        writing.focus_on(mut ui, id, if at < from { Selection { anchor: to, caret: at } } else { Selection { anchor: from, caret: std.num.max(at, to) } })
+        return
+    }
+    // The marks are written below, and only what changes is drawn again.
+    ui.wide = false
+    if ui.focus != id { writing.focus_on(mut ui, id, Selection { }) }
+    let texts = ui.mates()
+    // 0 before the selection, 1 in it, 2 behind it.
+    let stage: u64 = 0
+    for n in texts {
+        let i = n.to_u64()
+        let len = ui.tree.nodes[i].text.len()
+        let mine = ui.tree.nodes[i].id
+        let part = Selection { caret: if stage == 1 { len } else { 0 } }
+        if mine == id {
+            writing.focus_on(mut ui, id, if stage == 0 { Selection { anchor: from, caret: len } } else { Selection { anchor: to, caret: 0 } })
+            part = Selection { }
+        } else if mine == far {
+            part = if stage == 0 { Selection { anchor: at, caret: len } } else { Selection { caret: at } }
+        }
+        if mine == id || mine == far { stage += 1 }
+        ui.put_mark(i, part)
+    }
+    ui.wide = true
+}
+
+priv fn Ui.put_mark<Msg>(mut ui: Ui<Msg>, i: u64, part: Selection) {
+    if ui.tree.nodes[i].mark == part { return }
+    ui.tree.nodes[i].mark = part
+    ui.tree.nodes[i].repaint = true
+    ui.repaint = true
+}
+
+/// Leaves only the selection in the text with the focus.
+fn Ui.narrow<Msg>(mut ui: Ui<Msg>) {
+    if !ui.wide { return }
+    ui.wide = false
+    for i in 0..ui.tree.nodes.len() { ui.put_mark(i, Selection { }) }
+}
+
+fn Writing.select_all<Msg>(mut writing: Writing, mut ui: Ui<Msg>) {
+    let texts = ui.mates()
+    let first = ui.tree.nodes[texts[0].to_u64()].id
+    let last = texts[texts.len() - 1].to_u64()
+    writing.reach_text(mut ui, first, 0, 0, ui.tree.nodes[last].id, ui.tree.nodes[last].text.len())
+}
+
+/// What is selected of node `i`.
+priv fn Ui.part<Msg>(ui: Ui<Msg>, i: u64) -> Selection {
+    if ui.tree.nodes[i].id == ui.focus { ui.sel } else { ui.tree.nodes[i].mark }
+}
+
+/// Where the selection starts and ends, each as a node and a byte in it.
+fn Ui.ends<Msg>(ui: Ui<Msg>) -> ((u32, u64), (u32, u64)) {
+    let n = ui.focused()
+    let a = (n, ui.sel.start())
+    let b = (n, ui.sel.end())
+    if !ui.wide { return (a, b) }
+    let found = false
+    for m in ui.mates() {
+        let part = ui.part(m.to_u64())
+        if part.is_empty() { continue }
+        if !found { a = (m, part.start()) }
+        found = true
+        b = (m, part.end())
+    }
+    (a, b)
+}
+
+/// The selected text. Paragraphs are an empty line apart, close lines a break, and what stands side by side a space.
+fn App.selected_text<S, Msg>(app: App<S, Msg>) -> str {
+    let out = ""
+    let below: f32 = 0.0
+    for n in app.ui.mates() {
+        let i = n.to_u64()
+        let part = app.ui.part(i)
+        let text = app.ui.tree.nodes[i].text.clone()
+        // The app may have changed it since.
+        let (from, to) = (fit(text, part.start()), fit(text, part.end()))
+        if from >= to { continue }
+        let gap = app.ui.tree.origin(n).1 - below
+        if !out.is_empty() { out.push(if gap < 0.0 { " " } else if gap < app.ui.tree.nodes[i].font.size * 0.7 { "\n" } else { "\n\n" }) }
+        out.push(text[from..to])
+        below = app.ui.tree.origin(n).1 + app.ui.tree.nodes[i].size.h
+    }
+    out
+}
+
+priv fn Tree.page_of(tree: Tree, n: u32) -> u32 {
+    let at = n
+    while at != NIL && !(tree.nodes[at.to_u64()].kind is .Scroll) { at = tree.nodes[at.to_u64()].parent }
+    at
+}
+
+priv fn Touching.near_edge<Msg>(mut touching: Touching, mut ui: Ui<Msg>, n: u32, x: f32, y: f32, parts: Parts) {
+    let page = if ui.tree.nodes[n.to_u64()].kind.edits() { NIL } else { ui.tree.page_of(n) }
+    let by: f32 = 0.0
+    if page != NIL {
+        let top = ui.tree.origin(page).1 + RIM
+        let bottom = top + ui.tree.nodes[page.to_u64()].size.h - RIM * 2.0
+        let iy = ui.tree.local(page, x, y, parts).1
+        by = if iy < top { iy - top } else { std.f32.max(0.0, iy - bottom) }
+    }
+    touching.edge = Pulled { by, x, y, t: if touching.edge.by == 0.0 { ui.now } else { touching.edge.t } }
+}
+
+/// Moves the page on while the pointer rests beyond its edge.
+fn App.follow<S, Msg>(mut app: App<S, Msg>, now: f64, parts: Parts) {
+    let e = app.touching.edge
+    if e.by == 0.0 { return }
+    let n = app.ui.focused()
+    let busy = n != NIL && !(app.writing.grip is .Free | .Wait { .. } | .Press(_))
+    let dt = clampf((now - e.t).to_f32() / 1000.0, 0.0, 0.05)
+    app.touching.edge.t = now
+    if !busy || (dt > 0.0 && !app.touching.scroll_by(mut app.ui, app.ui.tree.page_of(n), e.by * dt * 12.0)) { app.touching.edge.by = 0.0; return }
+    let _ = app.pull(e.x, e.y, parts)
+}
+
+/// What is selected of a text, for the painter.
+fn Node.marked(n: Node, over: Overlay) -> Option<Selection> {
+    if over.focus != 0 && over.focus == n.id { return .Some(over.sel) }
+    if n.mark.is_empty() { .None } else { .Some(n.mark) }
+}

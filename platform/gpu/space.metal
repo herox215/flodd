@@ -1,11 +1,11 @@
-// The same solids as in solid.vert, space.vert, swarm.vert, crowd.vert and space.frag. packages/flodd/space_gpu.blood describes the numbers.
+// The same solids as in solid.vert, space.vert, swarm.vert, crowd.vert and space.frag. packages/flodd/extras/space/space_gpu.blood describes the numbers.
 #include <metal_stdlib>
 using namespace metal;
 
 // With CAST it draws the picture of the light, and with HELD bones move the corners.
 constant bool CAST [[function_constant(0)]];
 constant bool HELD [[function_constant(1)]];
-// `Mesh.seen`, see packages/flodd/space_mesh.blood.
+// `Mesh.seen`, see packages/flodd/extras/space/space_mesh.blood.
 constant int SEEN [[function_constant(2)]];
 constant bool FLAT = SEEN == 1;
 constant bool ROUND = SEEN != 1;
@@ -32,7 +32,7 @@ struct Lens {
     float wide, near; // the width for a height of 1, and the nearest distance
 };
 
-// See LightMap in packages/flodd/space_shade.blood.
+// See LightMap in packages/flodd/extras/space/space_shade.blood.
 struct Light {
     packed_float3 a, b, c, at;
     float dark, step, pixel, slack;
@@ -41,7 +41,7 @@ struct Light {
 
 // What the effects need. LIT is there for an app with any of them.
 struct More {
-    float4 all[30]; // see packages/flodd/space_effects.blood
+    float4 all[30]; // see packages/flodd/extras/space/space_effects.blood
     packed_float3 eye; // 0 but for the mirror, where it is behind it
     int pass; // 0 for the space, 1 for what its mirror shows, 2 for what glows
 };

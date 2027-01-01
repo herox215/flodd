@@ -2,6 +2,7 @@
 #include <jni.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "../../numbers.h"
 
 uint64_t fl_open(float w, float h, float scale, const uint8_t *fonts, size_t fonts_len);
 uint32_t fl_frame(uint64_t app, double now, uint32_t *px, size_t len, int32_t *damage, size_t damage_len);
@@ -15,7 +16,7 @@ JNIEXPORT jlong JNICALL Java_dev_flodd_WordsTest_open(JNIEnv *env, jclass type, 
     uint64_t app = fl_open(w, h, scale, (uint8_t *)bytes, (size_t)(*env)->GetArrayLength(env, fonts));
     (*env)->ReleaseByteArrayElements(env, fonts, bytes, JNI_ABORT);
     // The event SYSTEM_TEXT.
-    fl_event(app, 11, 0, scale, 0, 0, 0);
+    fl_event(app, EVENT_SYSTEM_TEXT, 0, scale, 0, 0, 0);
     return (jlong)app;
 }
 

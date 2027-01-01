@@ -61,7 +61,7 @@ static void ask(void (^then)(uint32_t code)) {
         dispatch_async(dispatch_get_main_queue(), ^{
             NSArray<void (^)(uint32_t)> *all = waiting;
             waiting = nil;
-            for (void (^next)(uint32_t) in all) next(allowed ? DONE : person ? DISMISSED : REFUSED);
+            for (void (^next)(uint32_t) in all) next(allowed ? RESULT_DONE : person ? RESULT_DISMISSED : RESULT_REFUSED);
         });
     }];
 }
@@ -80,10 +80,10 @@ void face_note(uint32_t id, const char *tag, double at, const char *title, const
     if (!wanted) wanted = [NSMutableDictionary dictionary];
     wanted[name] = @(id);
     ask(^(uint32_t code) {
-        if (code != DONE || ![wanted[name] isEqual:@(id)]) { answer(id, code); return; }
+        if (code != RESULT_DONE || ![wanted[name] isEqual:@(id)]) { answer(id, code); return; }
         UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:name content:content trigger:trigger_at(at)];
         [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:request withCompletionHandler:^(NSError *problem) {
-            dispatch_async(dispatch_get_main_queue(), ^{ answer(id, problem ? REFUSED : DONE); });
+            dispatch_async(dispatch_get_main_queue(), ^{ answer(id, problem ? RESULT_REFUSED : RESULT_DONE); });
         }];
     });
 }

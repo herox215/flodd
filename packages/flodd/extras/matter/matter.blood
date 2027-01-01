@@ -1,0 +1,594 @@
+/// Solids that fall, hit each other and come to rest: the physics behind [[flodd.Space.matter]].
+///
+/// Tens of thousands of them are possible because of four things:
+///
+/// - What lies still costs nothing. Each solid rests on its own, not only a whole pile, and wakes when something hits it or takes away what it lies on.
+/// - A step is linear: within it the solids move in straight lines, and each contact keeps its directions. So how the contacts push a solid is one
+///   sum per solid, which starts the next part of the step without a look at the contacts, and what happened to a contact follows from how
+///   both solids moved. Only a contact that slid or turned is worked out again.
+/// - Four contacts are solved at once, and no two of them share a solid.
+/// - A step is always a 60th of a second. The graphics chip draws what lies between two steps, so a display with 120 pictures gets them for one number each.
+///
+/// The same start and the same events give the same end, on the same kind of processor. `matter_meet.blood` finds the contacts, `matter_solve.blood`
+/// solves them.
+namespace flodd.matter
+
+
+/// A step in seconds.
+pub const STEP: f32 = 0.016666668
+/// Parts of a step. With fewer of them a high tower cannot carry itself.
+priv const PARTS: u64 = 5
+
+@inline(always)
+priv fn all(v: f32) -> simd<f32, 4> { std.simd.f32x4.splat(v) }
+@inline(always)
+priv fn four(x: f32, y: f32, z: f32, w: f32) -> simd<f32, 4> { std.simd.f32x4.from_array([x, y, z, w]) }
+@inline(always)
+priv fn vmin(a: simd<f32, 4>, b: simd<f32, 4>) -> simd<f32, 4> { std.simd.f32x4.select(a < b, a, b) }
+@inline(always)
+priv fn vmax(a: simd<f32, 4>, b: simd<f32, 4>) -> simd<f32, 4> { std.simd.f32x4.select(a > b, a, b) }
+@inline(always)
+priv fn pick(m: simd<bool, 4>, a: simd<f32, 4>, b: simd<f32, 4>) -> simd<f32, 4> { std.simd.f32x4.select(m, a, b) }
+/// `a * b + c`, in one step where the processor has that. WebAssembly has not, and would call a slow function.
+@inline(always)
+priv fn mad(a: simd<f32, 4>, b: simd<f32, 4>, c: simd<f32, 4>) -> simd<f32, 4> { if std.os.target() is .Wasm { a * b + c } else { std.simd.f32x4.fma(a, b, c) } }
+@inline(always)
+priv fn xyz(v: simd<f32, 4>) -> flodd.V3 { let a = std.simd.f32x4.to_array(v); flodd.V3 { x: a[0], y: a[1], z: a[2] } }
+@inline(always)
+priv fn vec(v: flodd.V3, w: f32) -> simd<f32, 4> { four(v.x, v.y, v.z, w) }
+@inline(always)
+priv fn minus(a: flodd.V3, b: flodd.V3) -> flodd.V3 { flodd.V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+@inline(always)
+priv fn plus(a: flodd.V3, b: flodd.V3) -> flodd.V3 { flodd.V3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+@inline(always)
+priv fn times(a: flodd.V3, k: f32) -> flodd.V3 { flodd.V3 { x: a.x * k, y: a.y * k, z: a.z * k } }
+@inline(always)
+priv fn dot(a: flodd.V3, b: flodd.V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline(always)
+priv fn cross(a: flodd.V3, b: flodd.V3) -> flodd.V3 { flodd.V3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+@inline(always)
+priv fn length(a: flodd.V3) -> f32 { dot(a, a).sqrt() }
+
+/// Rows become columns.
+@inline(always)
+priv fn turn(a: simd<f32, 4>, b: simd<f32, 4>, c: simd<f32, 4>, d: simd<f32, 4>) -> (simd<f32, 4>, simd<f32, 4>, simd<f32, 4>, simd<f32, 4>) {
+    let (p, q, r, s) = (std.simd.f32x4.to_array(a), std.simd.f32x4.to_array(b), std.simd.f32x4.to_array(c), std.simd.f32x4.to_array(d))
+    (four(p[0], q[0], r[0], s[0]), four(p[1], q[1], r[1], s[1]), four(p[2], q[2], r[2], s[2]), four(p[3], q[3], r[3], s[3]))
+}
+
+/// How a solid lies: its three directions, each with half of its side behind them, and its place with the radius of a ball or 0.
+@derive(Copy)
+priv struct Body { u: simd<f32, 4>, v: simd<f32, 4>, w: simd<f32, 4>, at: simd<f32, 4> }
+
+/// Two vectors of a solid, with a number behind each: how fast it moves and turns, with 1 by its mass and 1 by its inertia; or how far it came in this step.
+@derive(Copy)
+priv struct Twin { a: simd<f32, 4>, b: simd<f32, 4> }
+
+priv const REST: Twin = Twin { a: std.simd.f32x4.splat(0.0), b: std.simd.f32x4.splat(0.0) }
+
+/// Two solids that are close. The solid 0 is the ground.
+@derive(Copy)
+priv struct Pair {
+    a: u32
+    b: u32
+    /// How far both may still move, seen from each other, before they are looked at again.
+    slack: f32
+    /// In how many points they touch.
+    n: u8
+    /// Whether `b` was the one that looked for the other.
+    by: bool
+}
+
+/// Where they touch. `n` leads from `a` to `b`, with the names of the points as bits behind it. `slide` has what friction did along two directions and
+/// about `n`, and how far the points are from their middle. `push` is what each point did. The points are seen from the middle of `a`, each with the gap there.
+@derive(Copy)
+priv struct Touch { n: simd<f32, 4>, slide: simd<f32, 4>, push: simd<f32, 4>, p0: simd<f32, 4>, p1: simd<f32, 4>, p2: simd<f32, 4>, p3: simd<f32, 4> }
+
+priv const NO_TOUCH: Touch = Touch { n: std.simd.f32x4.splat(0.0), slide: std.simd.f32x4.splat(0.0), push: std.simd.f32x4.splat(0.0), p0: std.simd.f32x4.splat(0.0), p1: std.simd.f32x4.splat(0.0), p2: std.simd.f32x4.splat(0.0), p3: std.simd.f32x4.splat(0.0) }
+
+/// Lengths that depend on how large the solids are.
+@derive(Copy)
+priv struct Scale {
+    /// Half of the longest diagonal of what lies in the grid, and the side of a cell.
+    reach: f32 = 0.64
+    cell: f32 = 1.3
+    /// Closer than this, two solids are taken to touch, and they may sink into each other by `sink`.
+    near: f32 = 0.04
+    sink: f32 = 0.01
+    /// How far a solid may move before it looks for its neighbours again.
+    skin: f32 = 0.06
+    /// The size of an average solid, which all of this follows from.
+    unit: f32 = 1.0
+}
+
+/// All solids and what is known about them. The lists have a place for each solid, and the ground is the first.
+@derive(std.Default)
+pub struct World {
+    pub gravity: f32 = 9.81
+    pub friction: f32 = 0.6
+    /// How far the ground reaches along x and z.
+    pub ground: f32 = 1.0e9
+    scale: Scale = Scale { }
+    bodies: Vec<Body> = []
+    turns: Vec<simd<f32, 4>> = []
+    /// Half of the box around it.
+    spans: Vec<simd<f32, 4>> = []
+    /// 1 by the mass and 1 by the inertia, both 0 for what never moves.
+    light: Vec<(f32, f32)> = []
+    speeds: Vec<Twin> = []
+    moved: Vec<Twin> = []
+    /// Where it was when it looked for neighbours, with how far it turned since.
+    seen: Vec<simd<f32, 4>> = []
+    /// Where it was when it last took away the hold of what lies on it, with how long it has been calm.
+    held: Vec<simd<f32, 4>> = []
+    /// See the bits below.
+    flags: Vec<u8> = []
+    /// Those that move, and those too large for the grid.
+    awake: Vec<u32> = []
+    large: Vec<u32> = []
+    grid: Grid = Grid { }
+    cells: Vec<u32> = []
+    /// The pairs of this step and of the one before, and those where both lie still.
+    pairs: Vec<Pair> = []
+    touches: Vec<Touch> = []
+    old_pairs: Vec<Pair> = []
+    old_touches: Vec<Touch> = []
+    still_pairs: Vec<Pair> = []
+    still_touches: Vec<Touch> = []
+    /// Which old pairs belong to each solid that looked for them, and those that have to be found in another way.
+    from: Vec<u32> = []
+    to: Vec<u32> = []
+    odd: Vec<u32> = []
+    table: Vec<u32> = []
+    /// Who looks for neighbours in which job.
+    found: Vec<Found> = []
+    jobs: u64 = 0
+    /// What moves, divided for several cores, and what touches between them. `home` is where each solid is in there.
+    shares: Vec<Share> = []
+    between: Share = Share { }
+    home: Vec<u32> = []
+    marks: Vec<u32> = []
+    gone: Vec<u32> = []
+    /// Those that came to rest in this step.
+    calm: Vec<u32> = []
+    /// Those that came to rest since someone cleared this.
+    rested: Vec<u32> = []
+    woke: bool = false
+    /// The first half of a step is done.
+    pub half: bool = false
+    now: Now = Now.Meet
+    /// How many steps there were.
+    pub steps: u64 = 0
+}
+
+const AWAKE: u8 = 1
+priv const LARGE: u8 = 2
+/// It moved, so it looks for its neighbours in this step.
+priv const LOOKS: u8 = 4
+/// Something lies on it that has to be told.
+priv const GONE: u8 = 8
+/// Something touches it.
+priv const TOUCHES: u8 = 16
+
+@inline(always)
+fn World.has(w: World, i: u32, flag: u8) -> bool { w.flags[i.to_u64()] & flag != 0 }
+
+/// Adds a block with these half sides, or a ball where `radius` is not 0. `density` 0 stands for something that never moves. Answers its number.
+pub fn World.add(mut w: World, at: flodd.V3, quat: simd<f32, 4>, half: flodd.V3, radius: f32, density: f32, awake: bool) -> u32 {
+    if w.bodies.is_empty() { w.push_body(flodd.V3 { }, four(0.0, 0.0, 0.0, 1.0), flodd.V3 { }, 0.0, (0.0, 0.0)) }
+    let light = if density <= 0.0 { (0.0f32, 0.0f32) } else if radius > 0.0 {
+        let mass = 4.18879 * radius * radius * radius * density
+        (1.0 / mass, 2.5 / (mass * radius * radius))
+    } else {
+        let mass = std.f32.max(8.0 * half.x * half.y * half.z * density, 1.0e-12)
+        // One number for all directions, which spares a good part of the work and is hard to see.
+        (1.0 / mass, 4.5 / (mass * std.f32.max(dot(half, half), 1.0e-12)))
+    }
+    let i = w.bodies.len().to_u32()
+    w.push_body(at, quat, half, radius, light)
+    if awake && density > 0.0 { w.wake(i) }
+    i
+}
+
+priv fn World.push_body(mut w: World, at: flodd.V3, quat: simd<f32, 4>, half: flodd.V3, radius: f32, light: (f32, f32)) {
+    let i = w.bodies.len()
+    w.bodies.push(Body { u: vec(flodd.V3 { }, half.x), v: vec(flodd.V3 { }, half.y), w: vec(flodd.V3 { }, half.z), at: all(0.0) })
+    w.spans.push(all(0.0))
+    w.turns.push(quat)
+    w.light.push(light)
+    w.speeds.push(REST)
+    w.home.push(0)
+    w.moved.push(REST)
+    w.seen.push(all(0.0))
+    w.held.push(vec(at, 0.0))
+    w.flags.push(0)
+    w.from.push(0)
+    w.to.push(0)
+    w.marks.push(0)
+    put(mut w.bodies, mut w.spans, mut w.turns, i, at, radius, quat)
+    if i > 0 { w.sort_in(i) }
+}
+
+/// Into the grid, or to the large ones.
+priv fn World.sort_in(mut w: World, i: u64) {
+    if w.size(i) * 1.001 > w.scale.reach { w.flags[i] |= LARGE; w.large.push(i.to_u32()) }
+}
+
+/// From the middle to the farthest corner.
+priv fn World.size(w: World, i: u64) -> f32 {
+    let b = w.bodies[i]
+    let r = b.at.lane(3)
+    if r > 0.0 { r } else { let h = flodd.V3 { x: b.u.lane(3), y: b.v.lane(3), z: b.w.lane(3) }; length(h) }
+}
+
+/// Puts a solid to a place, with its directions from a quaternion.
+@inline(always)
+fn put(mut bodies: [Body], mut spans: [simd<f32, 4>], mut turns: [simd<f32, 4>], i: u64, at: flodd.V3, radius: f32, quat: simd<f32, 4>) {
+    let q = std.simd.f32x4.to_array(quat)
+    let (x, y, z, w) = (q[0], q[1], q[2], q[3])
+    let (x2, y2, z2) = (x + x, y + y, z + z)
+    let (xx, yy, zz, xy, xz, yz, wx, wy, wz) = (x * x2, y * y2, z * z2, x * y2, x * z2, y * z2, w * x2, w * y2, w * z2)
+    let old = bodies[i]
+    let (hx, hy, hz) = (old.u.lane(3), old.v.lane(3), old.w.lane(3))
+    let b = Body { u: four(1.0 - yy - zz, xy + wz, xz - wy, hx), v: four(xy - wz, 1.0 - xx - zz, yz + wx, hy), w: four(xz + wy, yz - wx, 1.0 - xx - yy, hz), at: vec(at, radius) }
+    bodies[i] = b
+    turns[i] = quat
+    spans[i] = if radius > 0.0 { all(radius) } else { std.simd.f32x4.abs(b.u) * all(hx) + std.simd.f32x4.abs(b.v) * all(hy) + std.simd.f32x4.abs(b.w) * all(hz) }
+}
+
+/// It looks for its neighbours in the next step.
+@inline
+priv fn World.look_again(mut w: World, i: u64) { w.flags[i] |= LOOKS; w.seen[i] = vec(xyz(w.bodies[i].at), 0.0) }
+
+pub fn World.wake(mut w: World, n: u32) {
+    let i = n.to_u64()
+    if w.flags[i] & AWAKE != 0 || w.light[i].0 == 0.0 { return }
+    w.flags[i] |= AWAKE
+    w.awake.push(n)
+    w.held[i] = vec(xyz(w.bodies[i].at), 0.0)
+    w.look_again(i)
+    w.woke = true
+}
+
+/// Lengths that fit most solids. Whatever is much larger is kept apart.
+pub fn World.fit(mut w: World) {
+    let sizes: Vec<f32> = []
+    // What never moves is often a floor, and has no say.
+    for i in 1..w.bodies.len() { if w.light[i].0 > 0.0 { sizes.push(w.size(i)) } }
+    if sizes.is_empty() { return }
+    sizes.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let middle = sizes[sizes.len() / 2]
+    let reach = middle
+    for s in sizes { if s <= middle * 1.8 { reach = std.f32.max(reach, s) } }
+    let unit = middle * 1.56
+    let reach = reach * 1.01
+    w.grid.keyed = 0
+    w.scale = Scale { reach, cell: reach * 2.02, near: unit * 0.04, sink: unit * 0.01, skin: unit * 0.06, unit }
+    w.large.clear()
+    for i in 1..w.bodies.len() { w.flags[i] &= ~LARGE; w.sort_in(i) }
+}
+
+/// Lets everything rest that something holds, with the load that each solid carries, so that a high tower stands from the first step on.
+pub fn World.settle(mut w: World) {
+    w.fit()
+    let count = w.bodies.len()
+    w.awake.clear()
+    for i in 1..count { w.flags[i] &= ~AWAKE; w.wake(i.to_u32()) }
+    w.share_out()
+    w.look(alone)
+    w.meet(alone)
+    let active: Vec<u32> = []
+    for c in 0..w.pairs.len() { if w.pairs[c].n > 0 { active.push(c.to_u32()) } }
+    // What holds a solid lies below it, and on both sides of its middle.
+    let box: Vec<simd<f32, 4>> = Vec.filled(count, four(1.0e9, 1.0e9, -1.0e9, -1.0e9))
+    let below: Vec<u32> = Vec.filled(count, 0)
+    for k in active {
+        let p = w.pairs[k.to_u64()]
+        let t = w.touches[k.to_u64()]
+        let y = t.n.lane(1)
+        if y.abs() < 0.5 { continue }
+        let up = if y > 0.0 { p.b } else { p.a }
+        let i = up.to_u64()
+        below[i] += 1
+        let base = minus(xyz(w.bodies[p.a.to_u64()].at), xyz(w.bodies[i].at))
+        let points = [t.p0, t.p1, t.p2, t.p3]
+        for q in 0..p.n.to_u64() {
+            let r = plus(xyz(points[q]), base)
+            box[i] = four(std.f32.min(box[i].lane(0), r.x), std.f32.min(box[i].lane(1), r.z), std.f32.max(box[i].lane(2), r.x), std.f32.max(box[i].lane(3), r.z))
+        }
+    }
+    let keyed: Vec<(f32, u32)> = []
+    for k in active {
+        let p = w.pairs[k.to_u64()]
+        let up = if w.touches[k.to_u64()].n.lane(1) > 0.0 { p.b } else { p.a }
+        keyed.push((w.bodies[up.to_u64()].at.lane(1), k))
+    }
+    keyed.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    // From the ground up: what holds on, and from the top down: what each carries.
+    let firm: Vec<bool> = Vec.filled(count, false)
+    for i in 0..count { firm[i] = w.light[i].0 == 0.0 }
+    let slop = w.scale.unit * 0.02
+    // On anything steeper it slides.
+    let level = std.f32.min(1.0 / (1.0 + w.friction * w.friction).sqrt(), 0.9999)
+    for (_, k) in keyed {
+        let p = w.pairs[k.to_u64()]
+        let y = w.touches[k.to_u64()].n.lane(1)
+        if y.abs() < 0.5 { continue }
+        let (up, down) = if y > 0.0 { (p.b.to_u64(), p.a.to_u64()) } else { (p.a.to_u64(), p.b.to_u64()) }
+        let b = box[up]
+        if firm[down] && y.abs() > level && b.lane(0) < slop && b.lane(1) < slop && b.lane(2) > -slop && b.lane(3) > -slop { firm[up] = true }
+    }
+    let load: Vec<f32> = Vec.filled(count, 0.0)
+    for i in 1..count { if firm[i] && w.light[i].0 > 0.0 { load[i] = w.gravity * STEP / PARTS.to_f32() / w.light[i].0 } }
+    let at = keyed.len()
+    while at > 0 {
+        at -= 1
+        let k = keyed[at].1.to_u64()
+        let p = w.pairs[k]
+        let y = w.touches[k].n.lane(1)
+        if y.abs() < 0.5 { continue }
+        let (up, down) = if y > 0.0 { (p.b.to_u64(), p.a.to_u64()) } else { (p.a.to_u64(), p.b.to_u64()) }
+        if !firm[up] || below[up] == 0 { continue }
+        let part = load[up] / below[up].to_f32()
+        load[down] += part
+        let each = part / p.n.to_f32()
+        w.touches[k].push = four(each, if p.n > 1 { each } else { 0.0 }, if p.n > 2 { each } else { 0.0 }, if p.n > 3 { each } else { 0.0 })
+    }
+    for n in w.awake { if firm[n.to_u64()] { w.flags[n.to_u64()] &= ~AWAKE; w.calm.push(n) } }
+    w.put_away()
+    w.woke = false
+}
+
+/// Moves pairs to the still ones where both lie still, and forgets who rests now. Whoever moves has its pairs, so those of the ones in `calm` are all there is to look at.
+fn World.put_away(mut w: World) {
+    let k: u64 = 0
+    for n in 0..w.awake.len() { let i = w.awake[n]; if w.has(i, AWAKE) { w.awake[k] = i; k += 1 } }
+    w.awake.truncate(k)
+    for n in 0..w.calm.len() {
+        let me = w.calm[n]
+        let i = me.to_u64()
+        for j in w.from[i].to_u64()..w.to[i].to_u64() {
+            let p = w.pairs[j]
+            let o = p.a ^ p.b ^ me
+            if w.has(o, AWAKE) {
+                // The one that looked for it rests now, so the other one has to look.
+                w.look_again(o.to_u64())
+                w.odd.push(j.to_u32())
+                continue
+            }
+            if p.n > 0 { w.still_pairs.push(p); w.still_touches.push(w.touches[j]) }
+            w.pairs[j].n = 0
+        }
+        w.from[i] = 0
+        w.to[i] = 0
+        w.home[i] = 0
+        w.speeds[i] = REST
+        w.moved[i] = REST
+        w.flags[i] &= ~LOOKS
+    }
+    w.calm.clear()
+}
+
+/// The first half of a step: who touches whom.
+pub fn World.begin(mut w: World, crew: |mut World, u64| -> ()) {
+    w.half = true
+    std.mem.swap(mut w.pairs, mut w.old_pairs)
+    std.mem.swap(mut w.touches, mut w.old_touches)
+    if w.woke {
+        // What woke takes its contacts along.
+        w.woke = false
+        let k: u64 = 0
+        for i in 0..w.still_pairs.len() {
+            let p = w.still_pairs[i]
+            if w.has(p.a, AWAKE) || w.has(p.b, AWAKE) {
+                w.odd.push(w.old_pairs.len().to_u32())
+                w.old_pairs.push(p)
+                if w.old_touches.len() < w.old_pairs.len() { w.old_touches.push(w.still_touches[i]) } else { w.old_touches[w.old_pairs.len() - 1] = w.still_touches[i] }
+            } else {
+                if k != i { w.still_pairs[k] = p; w.still_touches[k] = w.still_touches[i] }
+                k += 1
+            }
+        }
+        w.still_pairs.truncate(k)
+        w.still_touches.truncate(k)
+    }
+    if w.awake.is_empty() { w.odd.clear(); return }
+    w.share_out()
+    w.look(crew)
+    w.odd.clear()
+    w.meet(crew)
+}
+
+/// The second half: what follows from it.
+pub fn World.finish(mut w: World, crew: |mut World, u64| -> ()) {
+    w.half = false
+    w.steps += 1
+    if w.awake.is_empty() { return }
+    w.solve(crew)
+    w.go()
+}
+
+/// `crew` calls [[World.job]] with each number below the one it gets, in any order and at the same time if it can. [[alone]] is one that does not.
+pub fn World.step(mut w: World, crew: |mut World, u64| -> ()) {
+    if !w.half { w.begin(crew) }
+    w.finish(crew)
+}
+
+/// Does all jobs one after the other, for [[World.step]].
+pub fn alone(mut w: World, count: u64) { for i in 0..count { w.job(i) } }
+
+/// Brings the solids of a share to where they are now. What this wakes or lets go is only noted, because other shares may do the same.
+@inline(never)
+priv fn move_on(mut o: Share, mut key: [u32], g: Grid, s: Scale, mut bodies: [Body], mut spans: [simd<f32, 4>], mut turns: [simd<f32, 4>], mut seen: [simd<f32, 4>], mut held: [simd<f32, 4>], mut flags: [u8], mut speeds: [Twin], mut moved: [Twin], all_awake: bool) {
+    let unit = s.unit
+    let calm = 0.02 * unit * unit
+    let far = 0.0009 * unit * unit
+    let fastest = 150.0 * unit
+    o.gone.clear()
+    let k = 1.0 / s.cell
+    for n in 1..o.who.len() {
+        let i = o.who[n].to_u64()
+        let m = o.moved[n]
+        let v = o.speeds[n]
+        if !all_awake { look_ahead(mut o.hit, g, s, bodies[i].at + m.a, spans[i], xyz(v.a), flags) }
+        let r = bodies[i].at.lane(3)
+        let at = plus(xyz(bodies[i].at), xyz(m.a))
+        let t = xyz(m.b)
+        let bent = dot(t, t)
+        let q = turned(turns[i], t, bent)
+        put(mut bodies, mut spans, mut turns, i, at, r, q)
+        key[i] = key_of(bodies[i].at, k, g.mask)
+        let far_off = minus(at, xyz(seen[i]))
+        let bends = seen[i].lane(3) + bent * 0.5 * unit * unit
+        if dot(far_off, far_off) + bends > s.skin * s.skin * 0.25 || flags[i] & LARGE != 0 { flags[i] |= LOOKS; seen[i] = vec(at, 0.0) } else { flags[i] &= ~LOOKS; seen[i] = vec(xyz(seen[i]), bends) }
+        // The air. A ball also loses some while it rolls.
+        v.a = v.a * all(0.9995)
+        v.b = v.b * all(if r > 0.0 { 0.985 } else { 0.998 })
+        let fast = dot(xyz(v.a), xyz(v.a))
+        if fast > fastest * fastest { v.a = v.a * all(fastest / fast.sqrt()) }
+        speeds[i] = v
+        moved[i] = m
+        // Something in a pile may tremble as long as it stays where it is.
+        let time = if fast + dot(xyz(v.b), xyz(v.b)) * 0.1 * unit * unit < calm * 6.0 { held[i].lane(3) + STEP } else { 0.0 }
+        let d = minus(at, xyz(held[i]))
+        if dot(d, d) > far {
+            held[i] = vec(at, if fast < calm { time } else { 0.0 })
+            flags[i] |= GONE
+            o.gone.push(i.to_u32())
+        } else { held[i] = vec(xyz(held[i]), time) }
+    }
+}
+
+/// Wakes what the solids hit or no longer hold, and lets rest what is calm.
+priv fn World.go(mut w: World) {
+    let count = w.awake.len()
+    // Whatever pushes a solid at rest much harder than before wakes it. Deep in a pile all pushes are strong.
+    for s in 0..w.shares.len() {
+        for j in 0..w.shares[s].leans.len() {
+            let (k, f, before) = w.shares[s].leans[j]
+            let now = std.simd.f32x4.reduce_add(w.touches[k.to_u64()].push)
+            if (now - 1.5 * before) * w.light[f.to_u64()].0 > 6.0 * w.gravity * STEP / PARTS.to_f32() { w.wake(f) }
+        }
+    }
+    for s in 0..w.shares.len() {
+        for k in 0..w.shares[s].hit.len() { let f = w.shares[s].hit[k]; w.wake(f) }
+        for k in 0..w.shares[s].gone.len() { let f = w.shares[s].gone[k]; w.gone.push(f) }
+    }
+    if count + 1 < w.bodies.len() { w.let_go() }
+    for n in w.gone { w.flags[n.to_u64()] &= ~GONE }
+    w.gone.clear()
+    for n in 0..count {
+        let i = w.awake[n].to_u64()
+        if w.held[i].lane(3) > 0.4 && w.flags[i] & TOUCHES != 0 {
+            w.flags[i] &= ~AWAKE
+            w.calm.push(i.to_u32())
+            w.rested.push(i.to_u32())
+        }
+    }
+    if !w.calm.is_empty() { w.put_away() }
+}
+
+/// A quaternion after a turn by `t`, whose square is `bent`. A turn within a step is small, so the first parts of the series do.
+@inline(always)
+priv fn turned(quat: simd<f32, 4>, t: flodd.V3, bent: f32) -> simd<f32, 4> {
+    let q = std.simd.f32x4.to_array(quat)
+    let k = bent * 0.25
+    let s = 0.5 * (1.0 - k * 0.16666667 * (1.0 - k * 0.05))
+    let c = 1.0 - k * 0.5 * (1.0 - k * 0.083333336)
+    let (x, y, z) = (t.x * s, t.y * s, t.z * s)
+    let r = four(c * q[0] + x * q[3] + y * q[2] - z * q[1], c * q[1] - x * q[2] + y * q[3] + z * q[0], c * q[2] + x * q[1] - y * q[0] + z * q[3], c * q[3] - x * q[0] - y * q[1] - z * q[2])
+    r * all(1.0 / std.f32.max(std.simd.f32x4.reduce_add(r * r), 1.0e-12).sqrt())
+}
+
+/// What lay on something that went away wakes, a few layers in each step, as if the news took its time through a tower.
+priv fn World.let_go(mut w: World) {
+    if w.gone.is_empty() { return }
+    // At first only what touches something awake can lie on what went away.
+    for _ in 0..3u64 {
+        let before = w.gone.len()
+        for s in 0..w.shares.len() {
+            for j in 0..w.shares[s].leans.len() {
+                let k = w.shares[s].leans[j].0.to_u64()
+                w.drop_upper(w.pairs[k], w.touches[k].n.lane(1))
+            }
+        }
+        if w.gone.len() == before { return }
+        for k in 0..w.still_pairs.len() {
+            let p = w.still_pairs[k]
+            if (w.flags[p.a.to_u64()] ^ w.flags[p.b.to_u64()]) & GONE == 0 { continue }
+            w.drop_upper(p, w.still_touches[k].n.lane(1))
+        }
+    }
+}
+
+@inline
+priv fn World.drop_upper(mut w: World, p: Pair, y: f32) {
+    if p.n == 0 || p.a == 0 { return }
+    let (up, down) = if y > 0.3 { (p.b, p.a) } else if y < -0.3 { (p.a, p.b) } else { return }
+    if !w.has(down, GONE) || w.has(up, AWAKE) || w.light[up.to_u64()].0 == 0.0 { return }
+    w.wake(up)
+    w.flags[up.to_u64()] |= GONE
+    w.gone.push(up)
+}
+
+/// Throws all that is within `reach` of `at` away from there. `speed` is what something light gets in the middle.
+pub fn World.blast(mut w: World, at: flodd.V3, reach: f32, speed: f32) {
+    for i in 1..w.bodies.len() {
+        if w.light[i].0 == 0.0 { continue }
+        let d = minus(xyz(w.bodies[i].at), at)
+        let l = length(d)
+        if l > reach { continue }
+        w.wake(i.to_u32())
+        let k = speed * (1.0 - l / reach) / std.f32.max(l, 0.05 * reach)
+        let s = w.speeds[i]
+        s.a = s.a + vec(times(plus(d, flodd.V3 { y: 0.3 * l }), k), 0.0)
+        s.b = s.b + vec(times(cross(flodd.V3 { x: 0.3, y: 1.0, z: 0.2 }, d), k * 0.3 / w.scale.unit), 0.0)
+        w.speeds[i] = s
+    }
+}
+
+/// How fast something flies from now on.
+pub fn World.throw(mut w: World, i: u32, speed: flodd.V3) { w.speeds[i.to_u64()] = Twin { a: vec(speed, 0.0), b: all(0.0) } }
+
+/// Where a solid is.
+pub fn World.place(w: World, i: u64) -> flodd.V3 { xyz(w.bodies[i].at) }
+
+/// Takes a solid out for good. [[World.put_away]] must follow.
+fn World.remove(mut w: World, n: u32) {
+    let i = n.to_u64()
+    w.flags[i] &= ~(AWAKE | LARGE)
+    w.large.retain { k => k != n }
+    w.light[i] = (0.0, 0.0)
+    w.speeds[i] = REST
+    w.moved[i] = REST
+    w.bodies[i].at = four(0.0, -1.0e6, 0.0, w.bodies[i].at.lane(3))
+    w.grid.keyed = 0
+    w.calm.push(n)
+    w.rested.push(n)
+}
+
+/// How far from the middle any solid reaches, apart from what is beyond `edge` when that is not 0.
+fn World.reach(w: World, edge: f32) -> f32 {
+    let most: f32 = 0.0
+    let far = if edge > 0.0 { edge * edge * 1.1 } else { std.f32.INFINITY }
+    for i in 1..w.bodies.len() {
+        let p = xyz(w.bodies[i].at)
+        let d = dot(p, p)
+        if d > most && d < far { most = d }
+    }
+    let size: f32 = w.scale.reach
+    for i in w.large { size = std.f32.max(size, w.size(i.to_u64())) }
+    most.sqrt() + size
+}
+
+/// Writes the place and the turn as [[flodd.Crowd]] has them.
+@inline
+fn World.pose(w: World, i: u64, mut out: [u32], to: u64) {
+    let at = xyz(w.bodies[i].at)
+    let q = std.simd.f32x4.to_array(w.turns[i] * all(32767.0) + all(65536.5))
+    out[to] = at.x.to_bits()
+    out[to + 1] = at.y.to_bits()
+    out[to + 2] = at.z.to_bits()
+    out[to + 3] = q[0].to_u32() & 0xffff | q[1].to_u32() << 16
+    out[to + 4] = q[2].to_u32() & 0xffff | q[3].to_u32() << 16
+}

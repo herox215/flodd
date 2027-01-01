@@ -68,14 +68,20 @@ static NSString *string(const char *text, size_t len) { return [[NSString alloc]
 
 - (void)drawAt:(double)now again:(bool)again {
     uint32_t bits = desk_frame(now, NULL, 0, NULL);
-    if (bits & FL_AGAIN) return;
-    if (bits & FL_CHANGED || again) {
+    if (bits & FRAME_AGAIN) return;
+    if (bits & FRAME_CHANGED || again) {
         CGSize size = ((CAMetalLayer *)self.layer).drawableSize;
         if (!flodd_gpu_draw(gpu, desk_app, (int32_t)size.width, (int32_t)size.height, NULL)) NSLog(@"the GPU could not draw a frame");
         desk_work();
     }
-    if (bits & (FL_CHANGED | FL_REWORDED)) reader_changed();
-    int now_dark = (bits & FL_DARK_TOP) != 0;
+    [self follow:bits];
+}
+
+// What else a frame changes: what a screen reader is told, and how the frame of the window looks.
+- (void)follow:(uint32_t)bits {
+    if (bits & FRAME_AGAIN) return;
+    if (bits & (FRAME_CHANGED | FRAME_REWORDED)) reader_changed();
+    int now_dark = (bits & FRAME_DARK_TOP) != 0;
     if (now_dark == dark) return;
     // The frame of the window goes with the app.
     dark = now_dark;
@@ -126,10 +132,10 @@ static NSString *string(const char *text, size_t len) { return [[NSString alloc]
 
 - (void)mouseDown:(NSEvent *)event {
     if (event.modifierFlags & NSEventModifierFlagControl) { [self rightMouseDown:event]; return; }
-    [self send:FL_DOWN event:event];
+    [self send:EVENT_DOWN event:event];
 }
-- (void)mouseDragged:(NSEvent *)event { [self send:FL_MOVE event:event]; }
-- (void)mouseUp:(NSEvent *)event { [self send:FL_UP event:event]; }
+- (void)mouseDragged:(NSEvent *)event { [self send:EVENT_MOVE event:event]; }
+- (void)mouseUp:(NSEvent *)event { [self send:EVENT_UP event:event]; }
 
 - (void)hover:(NSEvent *)event {
     NSPoint at = [self place:event];
@@ -139,7 +145,7 @@ static NSString *string(const char *text, size_t len) { return [[NSString alloc]
 - (void)mouseEntered:(NSEvent *)event { [self hover:event]; }
 - (void)mouseExited:(NSEvent *)event { (void)event; desk_hover(-1, -1); }
 
-- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:look & FL_HAND ? NSCursor.pointingHandCursor : look & FL_BEAM ? NSCursor.IBeamCursor : NSCursor.arrowCursor]; }
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:look & ANSWER_HAND ? NSCursor.pointingHandCursor : look & ANSWER_BEAM ? NSCursor.IBeamCursor : NSCursor.arrowCursor]; }
 
 - (void)scrollWheel:(NSEvent *)event {
     NSPoint at = [self place:event];
@@ -148,7 +154,7 @@ static NSString *string(const char *text, size_t len) { return [[NSString alloc]
     double unit = smooth ? 1 : WHEEL_LINE;
     NSEventPhase fingers = event.phase;
     bool gone = fingers & (NSEventPhaseEnded | NSEventPhaseCancelled);
-    uint32_t pad = gone || event.momentumPhase ? FL_PAD_ROLLS : fingers ? FL_PAD_HELD : 0;
+    uint32_t pad = gone || event.momentumPhase ? WHEEL_ROLLS : fingers ? WHEEL_HELD : 0;
     // That fingers came or went counts without a distance too.
     if (gone || fingers & (NSEventPhaseMayBegin | NSEventPhaseBegan)) desk_wheel(false, pad, (float)at.x, (float)at.y, 0, 0);
     if (event.scrollingDeltaX) desk_wheel(true, pad, (float)at.x, (float)at.y, (float)(-event.scrollingDeltaX * unit), 0);
@@ -162,7 +168,7 @@ static NSString *string(const char *text, size_t len) { return [[NSString alloc]
 
 - (NSMenu *)menuForEvent:(NSEvent *)event {
     [self hover:event];
-    if (!(look & FL_BEAM) && !desk_field()->id) return nil;
+    if (!(look & ANSWER_BEAM) && !desk_field()->id) return nil;
     NSMenu *menu = [NSMenu new];
     [menu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@""];
     [menu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@""];
@@ -256,7 +262,7 @@ static const char *key_at(unsigned short code) {
 - (void)cut:(id)sender { (void)sender; desk_key(KEY_CUT, false); }
 - (void)copy:(id)sender { (void)sender; desk_key(KEY_COPY, false); }
 - (void)paste:(id)sender { (void)sender; desk_key(KEY_PASTE, false); }
-- (void)selectAll:(id)sender { (void)sender; desk_key(KEY_ALL, false); }
+- (void)selectAll:(id)sender { (void)sender; desk_key(KEY_SELECT_ALL, false); }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     return desk_field()->id != 0 || (item.action != @selector(cut:) && item.action != @selector(paste:) && item.action != @selector(undo:) && item.action != @selector(redo:));
@@ -358,8 +364,8 @@ static bool unseen; // a frame changed while nobody saw the window, so its pictu
 void face_frame(void) {
     if (window.occlusionState & NSWindowOcclusionStateVisible) { [view drawAt:face_now() again:false]; return; }
     uint32_t bits = desk_frame(face_now(), NULL, 0, NULL);
-    if (bits & (FL_CHANGED | FL_REWORDED)) reader_changed();
-    if (bits & FL_CHANGED) unseen = true;
+    if (bits & (FRAME_CHANGED | FRAME_REWORDED)) reader_changed();
+    if (bits & FRAME_CHANGED) unseen = true;
 }
 
 static void window_seen(void) {
@@ -449,12 +455,12 @@ void face_open(const char *url) {
 static void tell_around(void) {
     NSColor *color = [NSUserDefaults.standardUserDefaults objectForKey:@"AppleAccentColor"] ? [NSColor.controlAccentColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] : nil;
     int32_t rgb = color ? (int32_t)lround(color.redComponent * 255) << 16 | (int32_t)lround(color.greenComponent * 255) << 8 | (int32_t)lround(color.blueComponent * 255) : -1;
-    uint32_t is = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? FL_STILL | FL_MOUSE : FL_MOUSE;
-    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast) is |= FL_CONTRAST;
-    if (NSWorkspace.sharedWorkspace.voiceOverEnabled || NSWorkspace.sharedWorkspace.switchControlEnabled) is |= FL_SLOW;
-    if ([[NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua]) is |= FL_DARK;
+    uint32_t is = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? AROUND_STILL | AROUND_MOUSE : AROUND_MOUSE;
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast) is |= AROUND_CONTRAST;
+    if (NSWorkspace.sharedWorkspace.voiceOverEnabled || NSWorkspace.sharedWorkspace.switchControlEnabled) is |= AROUND_SLOW;
+    if ([[NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua]) is |= AROUND_DARK;
 #ifdef GLASS
-    if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency) is |= FL_GLASS;
+    if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency) is |= AROUND_GLASS;
 #endif
     desk_around(rgb, is, 1, NSLocale.preferredLanguages.firstObject.UTF8String);
 }
@@ -508,7 +514,7 @@ static bool left; // the start of the program is no return
 #endif
 
 #ifdef LINKS
-// A link that starts the program comes before the window.
+// A link that starts the program comes before the window, see OPENS.
 - (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls {
     (void)app;
     NSString *link = urls.firstObject.absoluteString;
@@ -518,7 +524,13 @@ static bool left; // the start of the program is no return
 }
 #endif
 
-- (void)applicationDidFinishLaunching:(NSNotification *)note {
+// The system takes a while until it says that the start is finished, and only a link has to be there before the window.
+#ifdef LINKS
+#define OPENS applicationDidFinishLaunching
+#else
+#define OPENS applicationWillFinishLaunching
+#endif
+- (void)OPENS:(NSNotification *)note {
     (void)note;
     make_menus();
 #ifdef DEVICE
@@ -576,6 +588,8 @@ static bool left; // the start of the program is no return
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:window queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *seen) { (void)seen; window_seen(); }];
 #endif
+    // Before the first picture: a new look of the window makes AppKit ask for another one, which would stay in memory beside it.
+    [view follow:desk_frame(face_now(), NULL, 0, NULL)];
     [window makeFirstResponder:view];
 #ifdef HOLDS
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification object:window queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *lost) { (void)lost; desk_drop(); }];
@@ -585,6 +599,7 @@ static bool left; // the start of the program is no return
     if (getenv("FLODD_BEHIND")) { [window orderBack:nil]; return; }
 #endif
     [window makeKeyAndOrderFront:nil];
+    [CATransaction flush]; // the first picture comes now, not after the rest of the start
     [NSApp activate];
 }
 

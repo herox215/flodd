@@ -1,5 +1,7 @@
 package dev.flodd;
 
+import static dev.flodd.Numbers.*;
+
 import android.annotation.TargetApi;
 import android.app.Activity;
 import android.content.ClipboardManager;
@@ -45,23 +47,10 @@ import java.util.function.Consumer;
  * service it only keeps Android's Back gesture away from sliders and serves password managers. All methods belong to the main thread.
  */
 final class Reader extends AccessibilityNodeProvider {
-    // Numbers of packages/flodd/embed.blood and reader.blood.
-    private static final int CHANGED = 1, REWORDED = 128;
-    private static final int NEW = 1, TOO_SMALL = 2, WORDS = 18;
-    static final int FOCUSED = 4;
-    private static final int ON = 1, TAPS = 2, AWAY = 8, LINES = 16, HOLDS = 32, SHUT = 256, OPEN = 512, WRONG = 1024, NEEDED = 2048,
-            ASIDE = 4096;
-    private static final int TAP = 1, SET = 2, SCROLL = 3, SHOW = 4, FOCUS = 5, HOLD = 6;
-    static final int FIELD = 11;
-    private static final int TEXT = 2, HEADING = 3, STATUS = 4, BUTTON = 5, CHECKBOX = 6, SWITCH = 7, CHOICE = 8, SLIDER = 9,
-            PROGRESS = 10, IMAGE = 12, GROUP = 13, REGION = 14, LIST = 15, ROW = 16, DIALOG = 17, LINK = 18, TABS = 19, MENU = 20, CHOICES = 21,
-            TABLE = 22, CELL = 23, HEAD = 24, NAVIGATION = 25, MAIN = 26, ALERT = 27;
     /** While the picture moves, services hear of it at most this often, in milliseconds. */
     private static final long PAUSE = 100;
     /** The same while no service listens and only the edges are kept. */
     private static final long LONG_PAUSE = 500;
-    /** The value of a field for a password, whose text the core keeps to itself. */
-    private static final int PASSWORD = 5, NEW_PASSWORD = 8;
     /** The height of the largest slider that keeps the finger from Android's Back gesture, in logical pixels. */
     private static final float LOW = 80;
     /** What one step on a slider changes. */
@@ -110,18 +99,18 @@ final class Reader extends AccessibilityNodeProvider {
         Entry echo;
 
         boolean is(int flag) { return (flags & flag) != 0; }
-        boolean secret() { return role == FIELD && (value == PASSWORD || value == NEW_PASSWORD); }
-        boolean news() { return role == STATUS || role == ALERT; }
-        boolean text() { return role == TEXT || role == HEADING || news() || Has.TABLES && (role == CELL || role == HEAD) && !label.isEmpty(); }
+        boolean secret() { return role == Role.FIELD && (value == Purpose.PASSWORD || value == Purpose.NEW_PASSWORD); }
+        boolean news() { return role == Role.STATUS || role == Role.ALERT; }
+        boolean text() { return role == Role.TEXT || role == Role.HEADING || news() || Has.TABLES && (role == Role.CELL || role == Role.HEAD) && !label.isEmpty(); }
         /** What a service reads letter by letter. */
-        String words() { return role == FIELD ? content : text() ? label : ""; }
-        boolean scrolls() { return role == REGION || role == LIST; }
+        String words() { return role == Role.FIELD ? content : text() ? label : ""; }
+        boolean scrolls() { return role == Role.SCROLL || role == Role.LIST; }
         /** Covers all else on the screen. */
-        boolean covers() { return role == DIALOG || role == MENU; }
+        boolean covers() { return role == Role.DIALOG || role == Role.MENU; }
         /** Holds others, which a service counts, or jumps to. */
-        boolean holds() { return role == TABS || role == CHOICES || role == NAVIGATION || role == MAIN || role == TABLE; }
+        boolean holds() { return role == Role.TABS || role == Role.CHOICES || role == Role.NAVIGATION || role == Role.MAIN || role == Role.TABLE; }
         /** Has nothing to say itself, or a control beside it does. The name of what covers all else is said when it opens. */
-        boolean silent() { return echo != null || holds() || covers() || label.isEmpty() && (scrolls() || role == ROW || role == GROUP || role == IMAGE || role == CELL || role == HEAD); }
+        boolean silent() { return echo != null || holds() || covers() || label.isEmpty() && (scrolls() || role == Role.ROW || role == Role.GROUP || role == Role.IMAGE || role == Role.CELL || role == Role.HEAD); }
         /** The same thing at another place of the app's tree. */
         boolean like(Entry e) {
             return role == e.role && label.equals(e.label) && testId.equals(e.testId) && (parent == null ? e.parent == null : e.parent != null && parent.id == e.parent.id);
@@ -145,7 +134,7 @@ final class Reader extends AccessibilityNodeProvider {
     private final AccessibilityManager manager;
     private final AccessibilityManager.AccessibilityStateChangeListener listener;
     private final int[] info = new int[2];
-    private ByteBuffer words = room(64 * WORDS * 4), text = room(4096);
+    private ByteBuffer words = room(64 * Sense.WORDS * 4), text = room(4096);
     /** What is there, and what the services were told of it. */
     private List<Entry> entries = new ArrayList<>(), told = entries;
     private SparseArray<Entry> byNumber = new SparseArray<>();
@@ -221,7 +210,7 @@ final class Reader extends AccessibilityNodeProvider {
 
     /** Call it with the answer of every frame. */
     void frame(int bits) {
-        if ((bits & (CHANGED | REWORDED)) != 0) dirty = true;
+        if ((bits & (Frame.CHANGED | Frame.REWORDED)) != 0) dirty = true;
         if (clicked != NOBODY) {
             // A service asks at once for the new state.
             read();
@@ -254,7 +243,7 @@ final class Reader extends AccessibilityNodeProvider {
         for (int i = entries.size() - 1; i >= 0; i--) {
             Entry e = entries.get(i);
             // The words beside a control are as good as the control.
-            if (!e.is(AWAY) && (!e.silent() || e.echo != null) && seen(e).contains(x, y)) return (e.echo == null ? e : e.echo).number;
+            if (!e.is(Flag.AWAY) && (!e.silent() || e.echo != null) && seen(e).contains(x, y)) return (e.echo == null ? e : e.echo).number;
         }
         return NOBODY;
     }
@@ -278,12 +267,12 @@ final class Reader extends AccessibilityNodeProvider {
         for (int i = 0; i < values.size(); i++) {
             Entry e = byNumber.get(values.keyAt(i));
             if (e == null || !values.valueAt(i).isText()) continue;
-            act(e, FOCUS, 0);
+            act(e, Act.FOCUS, 0);
             typing.write(values.valueAt(i).getTextValue());
             changed();
             filling.filled(e.number, values.valueAt(i));
         }
-        if (here != null) act(here, FOCUS, 0);
+        if (here != null) act(here, Act.FOCUS, 0);
     }
 
     // The list
@@ -300,14 +289,14 @@ final class Reader extends AccessibilityNodeProvider {
     private static void echo(List<Entry> list) {
         for (int i = 0; i < list.size(); i++) {
             Entry e = list.get(i), before = list.get(Math.max(0, i - 1));
-            if (e.role != TEXT || !e.testId.isEmpty()) continue;
-            if ((before.role == CHECKBOX || before.role == SWITCH || before.role == CHOICE) && before.label.equals(e.label)) { e.echo = before; continue; }
+            if (e.role != Role.TEXT || !e.testId.isEmpty()) continue;
+            if ((before.role == Role.CHECKBOX || before.role == Role.SWITCH || before.role == Role.CHOICE) && before.label.equals(e.label)) { e.echo = before; continue; }
             String all = "";
             int to = i;
-            while (to < list.size() && to < i + 8 && list.get(to).role == TEXT) all += ", " + list.get(to++).label;
+            while (to < list.size() && to < i + 8 && list.get(to).role == Role.TEXT) all += ", " + list.get(to++).label;
             if (to == list.size()) continue;
             Entry of = list.get(to);
-            if ((of.is(TAPS) || of.role == SLIDER || of.role == PROGRESS || of.role == FIELD) && (", " + of.label).endsWith(all)) e.echo = of;
+            if ((of.is(Flag.TAPS) || of.role == Role.SLIDER || of.role == Role.PROGRESS || of.role == Role.FIELD) && (", " + of.label).endsWith(all)) e.echo = of;
         }
     }
 
@@ -317,7 +306,7 @@ final class Reader extends AccessibilityNodeProvider {
      */
     private void listen(List<Entry> list) {
         StringBuilder all = new StringBuilder();
-        for (Entry e : list) if (e.role != FIELD && all.length() < 500) all.append(e.label.replaceAll("\\d", "")).append('\n');
+        for (Entry e : list) if (e.role != Role.FIELD && all.length() < 500) all.append(e.label.replaceAll("\\d", "")).append('\n');
         String now = all.toString();
         if (Build.VERSION.SDK_INT < 29 || now.length() < 40 || now.equals(judged)) return;
         judged = now;
@@ -344,15 +333,15 @@ final class Reader extends AccessibilityNodeProvider {
         if (!dirty || closed) return;
         dirty = false;
         int answer;
-        while ((answer = nativeRead(host, words, text, info)) == TOO_SMALL) {
-            words = room(Math.max(words.capacity(), info[0] * WORDS * 8));
+        while ((answer = nativeRead(host, words, text, info)) == Sense.TOO_SMALL) {
+            words = room(Math.max(words.capacity(), info[0] * Sense.WORDS * 8));
             text = room(Math.max(text.capacity(), info[1] * 2));
         }
-        if (answer != NEW) return;
+        if (answer != Sense.NEW) return;
         List<Entry> list = new ArrayList<>(info[0]);
         SparseArray<Entry> known = new SparseArray<>(info[0]);
         Map<Long, Entry> ids = new HashMap<>();
-        for (int i = 0, at = 0; i < info[0]; i++, at += WORDS * 4) {
+        for (int i = 0, at = 0; i < info[0]; i++, at += Sense.WORDS * 4) {
             Entry e = new Entry();
             e.id = words.getLong(at);
             Integer number = numbers.get(e.id);
@@ -399,15 +388,15 @@ final class Reader extends AccessibilityNodeProvider {
      * for which this answers true.
      */
     private static boolean line(Entry e) {
-        Entry table = e.within(TABLE), up = e.parent;
+        Entry table = e.within(Role.TABLE), up = e.parent;
         if (table == null) return false;
-        if (e.role == LIST) {
+        if (e.role == Role.LIST) {
             e.line = table.line;
             table.line += e.row;
-        } else if (e.role == ROW) {
-            e.line = up.role == LIST ? up.line + e.row : table.line++;
-            return e.silent() && !e.is(TAPS);
-        } else if (up.role == ROW && up.silent()) {
+        } else if (e.role == Role.ROW) {
+            e.line = up.role == Role.LIST ? up.line + e.row : table.line++;
+            return e.silent() && !e.is(Flag.TAPS);
+        } else if (up.role == Role.ROW && up.silent()) {
             e.line = up.line;
             e.row = up.row;
             e.column = up.column++;
@@ -452,7 +441,7 @@ final class Reader extends AccessibilityNodeProvider {
     @TargetApi(29)
     private void keepEdges() {
         List<Rect> kept = new ArrayList<>();
-        for (Entry e : entries) if (e.role == SLIDER && !e.is(AWAY) && e.height <= LOW) {
+        for (Entry e : entries) if (e.role == Role.SLIDER && !e.is(Flag.AWAY) && e.height <= LOW) {
             Rect box = seen(e);
             if (!box.isEmpty()) kept.add(box);
         }
@@ -477,7 +466,7 @@ final class Reader extends AccessibilityNodeProvider {
         boolean moved = past.isEmpty(), scrolled = false;
         for (Entry e : entries) {
             Entry o = before.get(e.id);
-            moved |= o == null && (e.covers() || e.role == HEADING);
+            moved |= o == null && (e.covers() || e.role == Role.HEADING);
             scrolled |= o != null && e.scrolls() && e.value != o.value;
         }
         boolean other = entitle(opened, scrolled);
@@ -495,13 +484,13 @@ final class Reader extends AccessibilityNodeProvider {
             boolean read = was != null && e.number == was.number;
             Entry o = read ? was : before.get(e.id);
             if (o == null) {
-                if (e.news() && !moved && !scrolled && !e.is(AWAY)) announce(e, AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT, e.label);
+                if (e.news() && !moved && !scrolled && !e.is(Flag.AWAY)) announce(e, AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT, e.label);
                 continue;
             }
             if (e.news() && !e.label.equals(o.label)) announce(e, AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT, e.label);
             if (e.scrolls() && e.value != o.value) scrolled(e);
-            if (e.is(FOCUSED) && !o.is(FOCUSED)) send(e.number, AccessibilityEvent.TYPE_VIEW_FOCUSED);
-            if (e.role == FIELD && e.is(FOCUSED) && !e.content.equals(o.content)) typed(e, o.content);
+            if (e.is(Flag.FOCUSED) && !o.is(Flag.FOCUSED)) send(e.number, AccessibilityEvent.TYPE_VIEW_FOCUSED);
+            if (e.role == Role.FIELD && e.is(Flag.FOCUSED) && !e.content.equals(o.content)) typed(e, o.content);
             if (read) answer(e, o);
         }
     }
@@ -515,12 +504,12 @@ final class Reader extends AccessibilityNodeProvider {
         if (opened) now = entries.get(0).label;
         else {
             Entry first = null;
-            for (Entry e : entries) if (e.role == HEADING) { first = e; break; }
+            for (Entry e : entries) if (e.role == Role.HEADING) { first = e; break; }
             if (!byId.containsKey(heading) && !scrolled && (first == null || !under.contains(first.id))) {
                 heading = first == null ? 0 : first.id;
                 page = first == null ? "" : pages.getOrDefault(first.id + first.label, first.label);
             }
-            for (Entry e : entries) if (e.role == HEADING) pages.put(e.id + e.label, page);
+            for (Entry e : entries) if (e.role == Role.HEADING) pages.put(e.id + e.label, page);
             under = byId.keySet();
             now = page;
         }
@@ -558,7 +547,7 @@ final class Reader extends AccessibilityNodeProvider {
             for (Entry e : old) {
                 passed |= e == gone;
                 Entry now = byId.get(e.id);
-                if (now == null || now.silent() || now.is(AWAY) || now.is(ASIDE)) continue;
+                if (now == null || now.silent() || now.is(Flag.AWAY) || now.is(Flag.ASIDE)) continue;
                 Entry up = e.parent;
                 while (up != box && up != null) up = up.parent;
                 if (up != box) continue;
@@ -580,11 +569,11 @@ final class Reader extends AccessibilityNodeProvider {
     /** Lets a service say what became of the element that it is on, such as after a tap. */
     private void answer(Entry e, Entry old) {
         int differs = e.flags ^ old.flags;
-        if ((differs & ON) != 0 && checks(e)) announce(e, CHECKED, e.label);
-        if (Has.STATES && (differs & (SHUT | OPEN)) != 0) announce(e, EXPANDED, e.label);
+        if ((differs & Flag.ON) != 0 && checks(e)) announce(e, CHECKED, e.label);
+        if (Has.STATES && (differs & (Flag.SHUT | Flag.OPEN)) != 0) announce(e, EXPANDED, e.label);
         if (!Objects.equals(state(e), state(old))) announce(e, AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION, state(e));
         // Other texts may change all the time, such as a clock.
-        if (e.is(TAPS) && !e.label.equals(old.label)) announce(e, AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION, e.label);
+        if (e.is(Flag.TAPS) && !e.label.equals(old.label)) announce(e, AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION, e.label);
     }
 
     /** Says where the caret is now. */
@@ -606,7 +595,7 @@ final class Reader extends AccessibilityNodeProvider {
     }
 
     private Entry focused() {
-        for (Entry e : entries) if (e.role == FIELD && e.is(FOCUSED)) return e;
+        for (Entry e : entries) if (e.role == Role.FIELD && e.is(Flag.FOCUSED)) return e;
         return null;
     }
 
@@ -624,10 +613,10 @@ final class Reader extends AccessibilityNodeProvider {
         event.setScrollable(true);
         event.setScrollY(Math.round(e.value * scale));
         event.setMaxScrollY(Math.round(e.reach * scale));
-        if (e.role == LIST && !e.children.isEmpty()) {
+        if (e.role == Role.LIST && !e.children.isEmpty()) {
             event.setItemCount(e.row);
             int from = -1, to = -1;
-            for (Entry row : e.children) if (!row.is(AWAY)) { if (from < 0) from = row.row; to = row.row; }
+            for (Entry row : e.children) if (!row.is(Flag.AWAY)) { if (from < 0) from = row.row; to = row.row; }
             event.setFromIndex(from);
             event.setToIndex(to);
         }
@@ -674,31 +663,31 @@ final class Reader extends AccessibilityNodeProvider {
 
     private static String kind(Entry e) {
         switch (e.role) {
-            case BUTTON: case LINK: return "android.widget.Button";
-            case CHOICE: return Has.SETS && one(e) ? "android.widget.RadioButton" : "android.widget.Button";
-            case CHECKBOX: return "android.widget.CheckBox";
-            case SWITCH: return "android.widget.Switch";
-            case SLIDER: return "android.widget.SeekBar";
-            case PROGRESS: return "android.widget.ProgressBar";
-            case FIELD: return "android.widget.EditText";
-            case IMAGE: return "android.widget.ImageView";
-            case REGION: return "android.widget.ScrollView";
-            case LIST: return Has.TABLES && e.within(TABLE) != null ? "android.widget.GridView" : "android.widget.ListView";
-            case TABLE: return "android.widget.GridView";
+            case Role.BUTTON: case Role.LINK: return "android.widget.Button";
+            case Role.CHOICE: return Has.SETS && one(e) ? "android.widget.RadioButton" : "android.widget.Button";
+            case Role.CHECKBOX: return "android.widget.CheckBox";
+            case Role.SWITCH: return "android.widget.Switch";
+            case Role.SLIDER: return "android.widget.SeekBar";
+            case Role.PROGRESS: return "android.widget.ProgressBar";
+            case Role.FIELD: return "android.widget.EditText";
+            case Role.IMAGE: return "android.widget.ImageView";
+            case Role.SCROLL: return "android.widget.ScrollView";
+            case Role.LIST: return Has.TABLES && e.within(Role.TABLE) != null ? "android.widget.GridView" : "android.widget.ListView";
+            case Role.TABLE: return "android.widget.GridView";
             default: return e.text() ? "android.widget.TextView" : "android.view.ViewGroup";
         }
     }
 
     /** A choice of which exactly one is on. */
-    private static boolean one(Entry e) { return e.within(CHOICES) != null || e.within(MENU) != null; }
+    private static boolean one(Entry e) { return e.within(Role.CHOICES) != null || e.within(Role.MENU) != null; }
 
     /** Is on or off, which a service says by itself. */
-    private static boolean checks(Entry e) { return e.role == CHECKBOX || e.role == SWITCH || Has.SETS && e.role == CHOICE && one(e); }
+    private static boolean checks(Entry e) { return e.role == Role.CHECKBOX || e.role == Role.SWITCH || Has.SETS && e.role == Role.CHOICE && one(e); }
 
     /** How it stands, in words that Android does not find itself, or null. */
     private static String state(Entry e) {
-        if (Has.TABLES && e.parent != null && e.parent.role == HEAD && e.parent.is(ON)) return e.parent.value > 0 ? "↓" : "↑";
-        if (e.role != SLIDER && e.role != PROGRESS) return null;
+        if (Has.TABLES && e.parent != null && e.parent.role == Role.HEAD && e.parent.is(Flag.ON)) return e.parent.value > 0 ? "↓" : "↑";
+        if (e.role != Role.SLIDER && e.role != Role.PROGRESS) return null;
         if (!e.content.isEmpty()) return e.content;
         // The handle of a row that can be moved says its place.
         return e.row > 1 ? String.valueOf(Math.round((1 - e.value) * (e.row - 1)) + 1) : NumberFormat.getPercentInstance().format(Math.round(e.value * 100) / 100.0);
@@ -707,69 +696,69 @@ final class Reader extends AccessibilityNodeProvider {
     /** Says which one of how many this is, or how many are in it. */
     @SuppressWarnings("deprecation") // the constructors need API 30
     private static void count(Entry e, AccessibilityNodeInfo info) {
-        boolean holds = e.role == TABS || e.role == CHOICES || e.role == NAVIGATION || e.role == MENU;
+        boolean holds = e.role == Role.TABS || e.role == Role.CHOICES || e.role == Role.NAVIGATION || e.role == Role.MENU;
         Entry box = holds ? e : e.parent;
         // What is in a menu can scroll.
-        if (box != null && box.role == REGION) box = box.parent;
-        if (box == null || !holds && (box.role != TABS && box.role != CHOICES && box.role != NAVIGATION && box.role != MENU)) return;
+        if (box != null && box.role == Role.SCROLL) box = box.parent;
+        if (box == null || !holds && (box.role != Role.TABS && box.role != Role.CHOICES && box.role != Role.NAVIGATION && box.role != Role.MENU)) return;
         int n = 0, at = -1;
         List<Entry> all = new ArrayList<>(box.children);
         for (int i = 0; i < all.size(); i++) {
             Entry child = all.get(i);
-            if (child.role == REGION) all.addAll(i + 1, child.children);
+            if (child.role == Role.SCROLL) all.addAll(i + 1, child.children);
             if (child == e) at = n;
-            if (box.role == MENU ? child.is(TAPS) : child.role == CHOICE) n++;
+            if (box.role == Role.MENU ? child.is(Flag.TAPS) : child.role == Role.CHOICE) n++;
         }
-        boolean across = box.role != MENU && box.box.width() > box.box.height();
+        boolean across = box.role != Role.MENU && box.box.width() > box.box.height();
         if (holds) info.setCollectionInfo(CollectionInfo.obtain(across ? 1 : n, across ? n : 1, false, CollectionInfo.SELECTION_MODE_SINGLE));
-        else if (box.role == MENU ? e.is(TAPS) : e.role == CHOICE) info.setCollectionItemInfo(CollectionItemInfo.obtain(across ? 0 : at, 1, across ? at : 0, 1, false, e.is(ON)));
+        else if (box.role == Role.MENU ? e.is(Flag.TAPS) : e.role == Role.CHOICE) info.setCollectionItemInfo(CollectionItemInfo.obtain(across ? 0 : at, 1, across ? at : 0, 1, false, e.is(Flag.ON)));
         // Android has no kind of button for these. The app says the word.
-        if (box.role == TABS && e.role == CHOICE) info.getExtras().putCharSequence("AccessibilityNodeInfo.roleDescription", box.content);
+        if (box.role == Role.TABS && e.role == Role.CHOICE) info.getExtras().putCharSequence("AccessibilityNodeInfo.roleDescription", box.content);
     }
 
     /** The same for a table and its cells. Of a long one only the lines near the window are here. */
     @SuppressWarnings("deprecation") // the constructors need API 30
     private static void place(Entry e, AccessibilityNodeInfo info) {
-        Entry table = e.role == TABLE ? e : e.within(TABLE);
+        Entry table = e.role == Role.TABLE ? e : e.within(Role.TABLE);
         if (table == null) return;
-        if (e.role == TABLE || e.role == LIST) info.setCollectionInfo(CollectionInfo.obtain(table.line, table.column, false));
-        if (e.role == ROW) info.setCollectionItemInfo(CollectionItemInfo.obtain(e.line, 1, 0, Math.max(1, table.column), false));
-        if (e.role != CELL && e.role != HEAD) return;
-        info.setCollectionItemInfo(Build.VERSION.SDK_INT >= 33 ? titled(e, table) : CollectionItemInfo.obtain(e.line, 1, e.column, 1, e.role == HEAD));
+        if (e.role == Role.TABLE || e.role == Role.LIST) info.setCollectionInfo(CollectionInfo.obtain(table.line, table.column, false));
+        if (e.role == Role.ROW) info.setCollectionItemInfo(CollectionItemInfo.obtain(e.line, 1, 0, Math.max(1, table.column), false));
+        if (e.role != Role.CELL && e.role != Role.HEAD) return;
+        info.setCollectionItemInfo(Build.VERSION.SDK_INT >= 33 ? titled(e, table) : CollectionItemInfo.obtain(e.line, 1, e.column, 1, e.role == Role.HEAD));
     }
 
     /** A cell with the name of its column, which a service does not find when the lines are a list of their own. */
     @TargetApi(33)
     private static CollectionItemInfo titled(Entry e, Entry table) {
-        CollectionItemInfo.Builder out = new CollectionItemInfo.Builder().setRowIndex(e.line).setRowSpan(1).setColumnIndex(e.column).setColumnSpan(1).setHeading(e.role == HEAD);
-        for (Entry head : table.children) if (head.role == HEAD && head.column == e.column && e.role == CELL)
+        CollectionItemInfo.Builder out = new CollectionItemInfo.Builder().setRowIndex(e.line).setRowSpan(1).setColumnIndex(e.column).setColumnSpan(1).setHeading(e.role == Role.HEAD);
+        for (Entry head : table.children) if (head.role == Role.HEAD && head.column == e.column && e.role == Role.CELL)
             out.setColumnTitle(head.label.isEmpty() && !head.children.isEmpty() ? head.children.get(0).label : head.label);
         return out.build();
     }
 
     /** The buttons that a service offers as actions of this one: those that follow it at once, or all in a row. */
     private void offer(Entry e, AccessibilityNodeInfo info) {
-        if (e.is(ASIDE)) return;
-        boolean row = e.role == ROW || e.role == GROUP;
+        if (e.is(Flag.ASIDE)) return;
+        boolean row = e.role == Role.ROW || e.role == Role.GROUP;
         for (int i = entries.indexOf(e) + 1; i < entries.size(); i++) {
             Entry next = entries.get(i);
-            if (next.is(ASIDE) && next.is(TAPS)) info.addAction(new AccessibilityAction(OWN + next.number, next.label));
+            if (next.is(Flag.ASIDE) && next.is(Flag.TAPS)) info.addAction(new AccessibilityAction(OWN + next.number, next.label));
             else if (row ? next.within(e.role) != e : true) return;
         }
     }
 
     /** What is said about a field, and about what opens something. */
     private void state(Entry e, AccessibilityNodeInfo info) {
-        if (e.is(SHUT)) info.addAction(AccessibilityAction.ACTION_EXPAND);
-        if (e.is(OPEN)) info.addAction(AccessibilityAction.ACTION_COLLAPSE);
+        if (e.is(Flag.SHUT)) info.addAction(AccessibilityAction.ACTION_EXPAND);
+        if (e.is(Flag.OPEN)) info.addAction(AccessibilityAction.ACTION_COLLAPSE);
         if (Build.VERSION.SDK_INT >= 36) {
             // By their names, so that an older SDK can build the app. A service on Android 16 only says after a tap what it finds here.
             try {
-                if (e.is(NEEDED)) AccessibilityNodeInfo.class.getMethod("setFieldRequired", boolean.class).invoke(info, true);
-                if (e.is(SHUT | OPEN)) AccessibilityNodeInfo.class.getMethod("setExpandedState", int.class).invoke(info, e.is(OPEN) ? 3 : 1);
+                if (e.is(Flag.NEEDED)) AccessibilityNodeInfo.class.getMethod("setFieldRequired", boolean.class).invoke(info, true);
+                if (e.is(Flag.SHUT | Flag.OPEN)) AccessibilityNodeInfo.class.getMethod("setExpandedState", int.class).invoke(info, e.is(Flag.OPEN) ? 3 : 1);
             } catch (ReflectiveOperationException x) { }
         }
-        if (!e.is(WRONG)) return;
+        if (!e.is(Flag.WRONG)) return;
         info.setContentInvalid(true);
         // The text right after it says why.
         int next = entries.indexOf(e) + 1;
@@ -807,12 +796,12 @@ final class Reader extends AccessibilityNodeProvider {
         info.setClassName(kind(e));
         if (!e.testId.isEmpty()) info.setViewIdResourceName(e.testId);
         info.setImportantForAccessibility(true);
-        info.setEnabled(e.role != BUTTON || e.is(TAPS));
+        info.setEnabled(e.role != Role.BUTTON || e.is(Flag.TAPS));
         if (e.parent == null) info.setParent(view); else info.setParent(view, e.parent.number);
         for (Entry child : e.children) info.addChild(view, child.number);
 
         Rect box = seen(e);
-        info.setVisibleToUser(!e.is(AWAY) && !box.isEmpty() && view.isShown());
+        info.setVisibleToUser(!e.is(Flag.AWAY) && !box.isEmpty() && view.isShown());
         int[] corner = new int[2];
         view.getLocationOnScreen(corner);
         box.offset(corner[0], corner[1]);
@@ -820,21 +809,21 @@ final class Reader extends AccessibilityNodeProvider {
 
         if (e.echo != null) info.setImportantForAccessibility(false);
         else if (e.text()) info.setText(spoken(e.label));
-        else if (e.role == MAIN && Build.VERSION.SDK_INT >= 34) { if (!e.label.isEmpty()) info.setContainerTitle(e.label); }
+        else if (e.role == Role.MAIN && Build.VERSION.SDK_INT >= 34) { if (!e.label.isEmpty()) info.setContainerTitle(e.label); }
         // A field has a hint, and what covers all else is the title of the whole.
-        else if (e.role != FIELD && !e.covers() && !e.label.isEmpty()) info.setContentDescription(spoken(e.label));
+        else if (e.role != Role.FIELD && !e.covers() && !e.label.isEmpty()) info.setContentDescription(spoken(e.label));
         if (Build.VERSION.SDK_INT >= 30) info.setStateDescription(state(e));
         if (!e.words().isEmpty()) {
             info.setMovementGranularities(STEPS);
             info.addAction(AccessibilityAction.ACTION_NEXT_AT_MOVEMENT_GRANULARITY);
             info.addAction(AccessibilityAction.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY);
         }
-        if (e.is(TAPS)) {
+        if (e.is(Flag.TAPS)) {
             info.setClickable(true);
             info.setFocusable(true);
             info.addAction(AccessibilityAction.ACTION_CLICK);
         }
-        if (e.is(HOLDS)) {
+        if (e.is(Flag.HOLDS)) {
             info.setLongClickable(true);
             info.addAction(AccessibilityAction.ACTION_LONG_CLICK);
         }
@@ -843,40 +832,40 @@ final class Reader extends AccessibilityNodeProvider {
         if (Has.ACTIONS) offer(e, info);
         if (Has.STATES) state(e, info);
         switch (e.role) {
-            case HEADING: info.setHeading(true); break;
-            case STATUS: info.setLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); break;
-            case ALERT: info.setLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE); break;
-            case CHECKBOX: case SWITCH: case CHOICE:
-                if (checks(e)) { info.setCheckable(true); info.setChecked(e.is(ON)); } else info.setSelected(e.is(ON));
+            case Role.HEADING: info.setHeading(true); break;
+            case Role.STATUS: info.setLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); break;
+            case Role.ALERT: info.setLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE); break;
+            case Role.CHECKBOX: case Role.SWITCH: case Role.CHOICE:
+                if (checks(e)) { info.setCheckable(true); info.setChecked(e.is(Flag.ON)); } else info.setSelected(e.is(Flag.ON));
                 break;
-            case ROW: if (!Has.TABLES || e.within(TABLE) == null) info.setCollectionItemInfo(CollectionItemInfo.obtain(e.row, 1, 0, 1, false)); break;
-            case SLIDER:
+            case Role.ROW: if (!Has.TABLES || e.within(Role.TABLE) == null) info.setCollectionItemInfo(CollectionItemInfo.obtain(e.row, 1, 0, 1, false)); break;
+            case Role.SLIDER:
                 info.setFocusable(true);
                 info.addAction(AccessibilityAction.ACTION_SET_PROGRESS);
                 if (e.value < 1) info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD);
                 if (e.value > 0) info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD);
                 info.setRangeInfo(percent(e));
                 break;
-            case PROGRESS: info.setRangeInfo(percent(e)); break;
-            case FIELD:
+            case Role.PROGRESS: info.setRangeInfo(percent(e)); break;
+            case Role.FIELD:
                 info.setText(e.content.isEmpty() ? e.label : e.content);
                 info.setHintText(spoken(e.label));
                 info.setShowingHintText(e.content.isEmpty());
                 info.setEditable(true);
                 info.setPassword(e.secret());
-                info.setMultiLine(e.is(LINES));
+                info.setMultiLine(e.is(Flag.LINES));
                 // Without the action to focus it: services ask for that when they only read it, and the keyboard would open.
                 info.setFocusable(true);
-                info.setFocused(e.is(FOCUSED));
+                info.setFocused(e.is(Flag.FOCUSED));
                 info.setClickable(true);
                 info.addAction(AccessibilityAction.ACTION_CLICK);
                 if (typing != null) editable(e, info);
                 break;
-            case REGION: case LIST:
+            case Role.SCROLL: case Role.LIST:
                 info.setScrollable(e.reach > 0);
                 if (e.value < e.reach) { info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD); info.addAction(AccessibilityAction.ACTION_SCROLL_DOWN); }
                 if (e.value > 0) { info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD); info.addAction(AccessibilityAction.ACTION_SCROLL_UP); }
-                if (e.role == LIST && !(Has.TABLES && e.within(TABLE) != null)) info.setCollectionInfo(CollectionInfo.obtain(e.row, 1, false));
+                if (e.role == Role.LIST && !(Has.TABLES && e.within(Role.TABLE) != null)) info.setCollectionInfo(CollectionInfo.obtain(e.row, 1, false));
                 break;
             default: break;
         }
@@ -890,7 +879,7 @@ final class Reader extends AccessibilityNodeProvider {
     private void editable(Entry e, AccessibilityNodeInfo info) {
         info.addAction(AccessibilityAction.ACTION_SET_TEXT);
         if (!e.content.isEmpty()) info.addAction(AccessibilityAction.ACTION_SET_SELECTION);
-        if (!e.is(FOCUSED)) return;
+        if (!e.is(Flag.FOCUSED)) return;
         info.setTextSelection(typing.anchor(), typing.caret());
         if (typing.anchor() != typing.caret() && !e.secret()) {
             info.addAction(AccessibilityAction.ACTION_COPY);
@@ -906,7 +895,7 @@ final class Reader extends AccessibilityNodeProvider {
     public AccessibilityNodeInfo findFocus(int focus) {
         read();
         if (focus == AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) return reading == NOBODY ? null : createAccessibilityNodeInfo(reading);
-        for (Entry e : entries) if (e.is(FOCUSED)) return createAccessibilityNodeInfo(e.number);
+        for (Entry e : entries) if (e.is(Flag.FOCUSED)) return createAccessibilityNodeInfo(e.number);
         return null;
     }
 
@@ -933,7 +922,7 @@ final class Reader extends AccessibilityNodeProvider {
         if (action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS) {
             if (reading == number) return false;
             reading = number;
-            if (e.is(AWAY)) act(e, SHOW, 0);
+            if (e.is(Flag.AWAY)) act(e, Act.SHOW, 0);
             mark();
             send(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED);
             return true;
@@ -946,31 +935,31 @@ final class Reader extends AccessibilityNodeProvider {
             return true;
         }
         if (action == AccessibilityNodeInfo.ACTION_CLICK) {
-            if (!act(e, e.role == FIELD ? FOCUS : TAP, 0)) return false;
+            if (!act(e, e.role == Role.FIELD ? Act.FOCUS : Act.TAP, 0)) return false;
             clicked = number;
             return true;
         }
-        if (Has.STATES && (action == AccessibilityNodeInfo.ACTION_EXPAND && e.is(SHUT) || action == AccessibilityNodeInfo.ACTION_COLLAPSE && e.is(OPEN))) return act(e, TAP, 0);
+        if (Has.STATES && (action == AccessibilityNodeInfo.ACTION_EXPAND && e.is(Flag.SHUT) || action == AccessibilityNodeInfo.ACTION_COLLAPSE && e.is(Flag.OPEN))) return act(e, Act.TAP, 0);
         if (Has.ACTIONS && action >= OWN) {
             Entry one = byNumber.get(action - OWN);
-            return one != null && act(one, TAP, 0);
+            return one != null && act(one, Act.TAP, 0);
         }
-        if (action == AccessibilityNodeInfo.ACTION_LONG_CLICK) return e.is(HOLDS) && act(e, HOLD, 0);
-        if (action == AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId()) return act(e, SHOW, 0);
+        if (action == AccessibilityNodeInfo.ACTION_LONG_CLICK) return e.is(Flag.HOLDS) && act(e, Act.HOLD, 0);
+        if (action == AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId()) return act(e, Act.SHOW, 0);
         if (action == AccessibilityAction.ACTION_SET_PROGRESS.getId()) {
-            if (e.role != SLIDER || arguments == null || !arguments.containsKey(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE)) return false;
-            return act(e, SET, arguments.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE) / 100);
+            if (e.role != Role.SLIDER || arguments == null || !arguments.containsKey(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE)) return false;
+            return act(e, Act.SET, arguments.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE) / 100);
         }
         boolean next = action == AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY;
         if (next || action == AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY) {
             return arguments != null && step(e, action, next, arguments.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT),
                     arguments.getBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN));
         }
-        if (e.role == FIELD && typing != null) {
+        if (e.role == Role.FIELD && typing != null) {
             switch (action) {
-                case AccessibilityNodeInfo.ACTION_COPY: return !e.secret() && key(e, Core.COPY_KEY);
-                case AccessibilityNodeInfo.ACTION_CUT: return !e.secret() && key(e, Core.CUT_KEY);
-                case AccessibilityNodeInfo.ACTION_PASTE: return key(e, Core.PASTE_KEY);
+                case AccessibilityNodeInfo.ACTION_COPY: return !e.secret() && key(e, Key.COPY);
+                case AccessibilityNodeInfo.ACTION_CUT: return !e.secret() && key(e, Key.CUT);
+                case AccessibilityNodeInfo.ACTION_PASTE: return key(e, Key.PASTE);
                 case AccessibilityNodeInfo.ACTION_SET_SELECTION: return select(e, arguments);
                 case AccessibilityNodeInfo.ACTION_SET_TEXT:
                     if (!enter(e)) return false;
@@ -984,16 +973,16 @@ final class Reader extends AccessibilityNodeProvider {
         boolean back = action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD || action == AccessibilityAction.ACTION_SCROLL_UP.getId();
         if (!on && !back) return false;
         // The end answers false, so that a service goes on to what follows.
-        if (on ? e.value >= (e.role == SLIDER ? 1 : e.reach) : e.value <= 0) return false;
+        if (on ? e.value >= (e.role == Role.SLIDER ? 1 : e.reach) : e.value <= 0) return false;
         float way = on ? 1 : -1;
-        if (e.role == SLIDER) return act(e, SET, e.value + way * STEP);
-        return e.scrolls() && act(e, SCROLL, Math.max(0, Math.min(e.reach, e.value + way * e.height)));
+        if (e.role == Role.SLIDER) return act(e, Act.SET, e.value + way * STEP);
+        return e.scrolls() && act(e, Act.SCROLL, Math.max(0, Math.min(e.reach, e.value + way * e.height)));
     }
 
     // Text
 
     /** Gives a field the focus that these requests need. */
-    private boolean enter(Entry e) { return e.is(FOCUSED) || act(e, FOCUS, 0); }
+    private boolean enter(Entry e) { return e.is(Flag.FOCUSED) || act(e, Act.FOCUS, 0); }
 
     private boolean changed() {
         dirty = true;
@@ -1001,7 +990,7 @@ final class Reader extends AccessibilityNodeProvider {
         return true;
     }
 
-    private boolean key(Entry e, int key) { return e.is(FOCUSED) && typing.key(key) && changed(); }
+    private boolean key(Entry e, int key) { return e.is(Flag.FOCUSED) && typing.key(key) && changed(); }
 
     /** Without places the selection ends where the caret is. */
     private boolean select(Entry e, Bundle arguments) {
@@ -1015,7 +1004,7 @@ final class Reader extends AccessibilityNodeProvider {
     /** Reads the next piece of a text. In the field with the focus the caret goes along. */
     private boolean step(Entry e, int action, boolean next, int unit, boolean extend) {
         String text = e.words();
-        boolean live = typing != null && e.role == FIELD && e.is(FOCUSED);
+        boolean live = typing != null && e.role == Role.FIELD && e.is(Flag.FOCUSED);
         int at = live ? typing.caret() : spotIn == e.number ? Math.min(spot, text.length()) : next ? 0 : text.length();
         int[] piece = piece(text, at, next, unit);
         if (piece == null) return false;

@@ -69,14 +69,14 @@ UIViewController *window_top(void) {
     // The system ends an app that draws where nobody sees it.
     if (away || !desk_app) return;
     uint32_t bits = desk_frame(now, NULL, 0, NULL);
-    if (bits & FL_AGAIN) return;
-    if (bits & FL_CHANGED || again) {
+    if (bits & FRAME_AGAIN) return;
+    if (bits & FRAME_CHANGED || again) {
         CGSize size = ((CAMetalLayer *)self.layer).drawableSize;
         if (!flodd_gpu_draw(gpu, desk_app, (int32_t)size.width, (int32_t)size.height, NULL)) NSLog(@"the GPU could not draw a frame");
         desk_work();
     }
-    if (bits & (FL_CHANGED | FL_REWORDED)) reader_changed();
-    bool now_dark = bits & FL_DARK_TOP, wanted = bits & FL_KEYBOARD;
+    if (bits & (FRAME_CHANGED | FRAME_REWORDED)) reader_changed();
+    bool now_dark = bits & FRAME_DARK_TOP, wanted = bits & FRAME_KEYBOARD;
     if (now_dark != dark) { dark = now_dark; [window.rootViewController setNeedsStatusBarAppearanceUpdate]; }
     if (wanted != keyboard_wanted) { keyboard_wanted = wanted; text_show(wanted); }
 }
@@ -116,12 +116,12 @@ void window_draw(void) { [view drawAt:face_now() again:false]; }
 - (void)send:(uint32_t)kind touches:(NSSet<UITouch *> *)touches {
     for (UITouch *touch in touches) {
         NSUInteger id = [fingers indexOfObjectIdenticalTo:touch];
-        if (kind == FL_DOWN && id == NSNotFound) {
+        if (kind == EVENT_DOWN && id == NSNotFound) {
             id = [fingers indexOfObject:NSNull.null];
             if (id == NSNotFound) { id = fingers.count; [fingers addObject:touch]; } else fingers[id] = touch;
         }
         if (id == NSNotFound) continue;
-        if (kind == FL_UP || kind == FL_CANCEL) fingers[id] = NSNull.null;
+        if (kind == EVENT_UP || kind == EVENT_CANCEL) fingers[id] = NSNull.null;
         CGPoint at = [touch locationInView:self];
         // The core reckons speeds with this, and iOS tells of several touches at once.
         touched = touch.timestamp * 1000;
@@ -130,10 +130,10 @@ void window_draw(void) { [view drawAt:face_now() again:false]; }
     }
 }
 
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)event; [self send:FL_DOWN touches:touches]; }
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)event; [self send:FL_MOVE touches:touches]; }
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)event; [self send:FL_UP touches:touches]; }
-- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)event; [self send:FL_CANCEL touches:touches]; }
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)event; [self send:EVENT_DOWN touches:touches]; }
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)event; [self send:EVENT_MOVE touches:touches]; }
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)event; [self send:EVENT_UP touches:touches]; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)event; [self send:EVENT_CANCEL touches:touches]; }
 
 // From the edge where a page began. In an app with `ui.swipe_back` the screen follows the finger, in others it goes back at the end.
 - (void)back:(UIScreenEdgePanGestureRecognizer *)pan {
@@ -157,13 +157,13 @@ void window_draw(void) { [view drawAt:face_now() again:false]; }
     CGPoint at = [pan locationInView:self], way = [pan translationInView:self], speed = [pan velocityInView:self];
     [pan setTranslation:CGPointZero inView:self];
     float x = (float)at.x, y = (float)at.y;
-    if (pan.state == UIGestureRecognizerStateBegan) desk_wheel(false, FL_PAD_HELD, x, y, 0, 0);
+    if (pan.state == UIGestureRecognizerStateBegan) desk_wheel(false, WHEEL_HELD, x, y, 0, 0);
     if (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged) {
-        if (way.x) desk_wheel(true, FL_PAD_HELD, x, y, (float)-way.x, 0);
-        if (way.y) desk_wheel(false, FL_PAD_HELD, x, y, (float)-way.y, 0);
+        if (way.x) desk_wheel(true, WHEEL_HELD, x, y, (float)-way.x, 0);
+        if (way.y) desk_wheel(false, WHEEL_HELD, x, y, (float)-way.y, 0);
     } else {
-        desk_wheel(false, FL_PAD_ROLLS, x, y, 0, 0);
-        if (pan.state == UIGestureRecognizerStateEnded && fabs(speed.y) > 50) desk_wheel(false, FL_PAD_ROLLS, x, y, (float)(-speed.y * ROLL / 1000), ROLL);
+        desk_wheel(false, WHEEL_ROLLS, x, y, 0, 0);
+        if (pan.state == UIGestureRecognizerStateEnded && fabs(speed.y) > 50) desk_wheel(false, WHEEL_ROLLS, x, y, (float)(-speed.y * ROLL / 1000), ROLL);
     }
 }
 
@@ -248,7 +248,7 @@ static bool press(UIKey *key) {
         return true;
     case UIKeyboardHIDUsageKeyboardReturnOrEnter: to = desk_field()->id ? -1 : KEY_ENTER; break;
     case UIKeyboardHIDUsageKeyboardSpacebar: to = desk_field()->id ? -1 : KEY_SPACE; break;
-    case UIKeyboardHIDUsageKeyboardA: to = command ? KEY_ALL : -1; break;
+    case UIKeyboardHIDUsageKeyboardA: to = command ? KEY_SELECT_ALL : -1; break;
     case UIKeyboardHIDUsageKeyboardC: to = command ? KEY_COPY : -1; break;
     case UIKeyboardHIDUsageKeyboardX: to = command ? KEY_CUT : -1; break;
     case UIKeyboardHIDUsageKeyboardV: to = command ? KEY_PASTE : -1; break;
@@ -294,7 +294,7 @@ static bool press(UIKey *key) {
 - (void)cut:(id)sender { (void)sender; desk_key(KEY_CUT, false); }
 - (void)copy:(id)sender { (void)sender; desk_key(KEY_COPY, false); }
 - (void)paste:(id)sender { (void)sender; desk_key(KEY_PASTE, false); }
-- (void)selectAll:(id)sender { (void)sender; desk_key(KEY_ALL, false); }
+- (void)selectAll:(id)sender { (void)sender; desk_key(KEY_SELECT_ALL, false); }
 
 // Screen readers. Videos and web pages speak for themselves, on top of what the app draws.
 
@@ -369,11 +369,11 @@ void face_open(const char *url) {
 // What the person chose for the phone. iOS has no accent colour that apps could ask for.
 static void tell_around(void) {
     UITraitCollection *now = window.traitCollection;
-    uint32_t is = FL_FAR | (UIAccessibilityIsReduceMotionEnabled() ? FL_STILL : 0) | (now.userInterfaceStyle == UIUserInterfaceStyleDark ? FL_DARK : 0)
-        | (now.accessibilityContrast == UIAccessibilityContrastHigh ? FL_CONTRAST : 0) | (UIAccessibilityIsBoldTextEnabled() ? FL_BOLD : 0)
-        | (UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning() ? FL_SLOW : 0);
+    uint32_t is = AROUND_FAR | (UIAccessibilityIsReduceMotionEnabled() ? AROUND_STILL : 0) | (now.userInterfaceStyle == UIUserInterfaceStyleDark ? AROUND_DARK : 0)
+        | (now.accessibilityContrast == UIAccessibilityContrastHigh ? AROUND_CONTRAST : 0) | (UIAccessibilityIsBoldTextEnabled() ? AROUND_BOLD_TEXT : 0)
+        | (UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning() ? AROUND_SLOW : 0);
 #if TARGET_OS_MACCATALYST
-    is |= FL_MOUSE;
+    is |= AROUND_MOUSE;
 #endif
     double text = [UIFontMetrics.defaultMetrics scaledValueForValue:100 compatibleWithTraitCollection:now] / 100;
     desk_around(-1, is, (float)text, NSLocale.preferredLanguages.firstObject.UTF8String);

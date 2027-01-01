@@ -1,0 +1,192 @@
+/// Pictures from a web address, for `Ui.web_image`. The app loads one when it first comes on the screen, a few at a time, and
+/// keeps the file while it is running. Nothing of this is in an app without the part `web`.
+namespace flodd
+
+/// What became of a picture from the web, see [[Ui.web_state]].
+@derive(Copy, Eq, Show)
+pub enum WebImage {
+    Loading
+    Here
+    /// There is no connection, no such file, or it is no picture. Without a connection the app goes on trying.
+    Failed
+}
+
+@derive(Copy)
+priv enum Loads {
+    /// The number of the request.
+    Under(u32)
+    /// The number of the order for the storage, see `offline.blood`.
+    Sought(u32)
+    /// The number of the timer after which it is tried again.
+    Rests(u32)
+    Here
+    /// Trying again would not help. It is forgotten when nothing shows it any more, so the next screen with it tries anew.
+    Failed
+}
+
+priv struct WebFile { key: u64, url: str, state: Loads, tries: u32 = 0 }
+
+/// The files in the order they were first asked for. Above `most` bytes, those that nothing shows are dropped.
+priv struct Web { priv all: Vec<WebFile> = [], most: u64 = MOST_BYTES }
+
+/// Requests for pictures at the same time.
+priv const AT_ONCE: u64 = 6
+priv const MOST_BYTES: u64 = 67108864
+/// Milliseconds before the second try. Each wait is twice as long as the last, up to the longest.
+priv const FIRST_REST: f64 = 2000.0
+priv const LONGEST_REST: f64 = 60000.0
+
+/// The picture at a web address. It is loaded once it comes on the screen. `style.bg` shows until it is there, and also when it
+/// cannot be loaded or the address is empty. Give it both sides in `style`, or what is around it moves when it comes. On the web
+/// the other site has to allow this page (CORS).
+pub fn Ui.web_image<Msg>(mut ui: Ui<Msg>, url: str, style: Style = Style { }, look: ImageStyle = ImageStyle { }) {
+    let n = touch(mut ui, .Image)
+    set_style(mut ui.tree, n, style)
+    needs_pictures(mut ui.tree, n, Media { key: key_of(url), look })
+    needs_web(mut ui.tree, n, url)
+}
+
+@inline(never)
+priv fn needs_web(mut t: Tree, n: u32, url: str) {
+    if t.nodes[n.to_u64()].text != url { t.nodes[n.to_u64()].text = url.clone() }
+}
+
+/// How far the picture of a [[Ui.web_image]] is, for an app that shows something else meanwhile or instead. The image itself has
+/// to be on the screen, because only that loads it.
+pub fn Ui.web_state<Msg>(ui: Ui<Msg>, url: str) -> WebImage { state_of(ui.tree, key_of(url)) }
+
+priv fn state_of(t: Tree, key: u64) -> WebImage {
+    if t.known.get(key) is .Some(_) { return .Here }
+    for f in t.web.all { if f.key == key { return if f.state is .Rests(_) | .Failed { .Failed } else { .Loading } } }
+    .Loading
+}
+
+/// Whether `key` is a picture that can be loaded again.
+fn Web.has(w: Web, key: u64) -> bool {
+    for f in w.all { if f.key == key { return true } }
+    false
+}
+
+/// Whether the last painting showed `n`. A picture without a size, and a box that has none because of it, count where they would start.
+fn Tree.reached(t: Tree, n: u32, window: Size, inside: u64) -> bool {
+    let at = n
+    // The painter does not go into a box without a size.
+    while t.nodes[at.to_u64()].repaint && t.nodes[at.to_u64()].parent != NIL { at = t.nodes[at.to_u64()].parent }
+    let r = t.nodes[at.to_u64()].drawn
+    if r.is_empty() {
+        if r.x < 0.0 || r.y < 0.0 || r.x >= window.w || r.y >= window.h { return false }
+    } else if at != n || t.nodes[at.to_u64()].painted.is_empty() { return false }
+    // What lies in something that is not painted any more was perhaps seen before.
+    at = n
+    let found = inside == 0
+    while at != NIL {
+        let above = t.nodes[at.to_u64()]
+        if above.layer.hidden || (above.painted.is_empty() && !above.drawn.is_empty()) { return false }
+        if above.id == inside { found = true }
+        at = above.parent
+    }
+    found
+}
+
+/// Finds after a build which nodes show something from outside. In a long page only few do, and every frame looks for them.
+fn Tree.find_outside(mut t: Tree) {
+    t.outside.clear()
+    for i in 0..t.nodes.len() { if t.nodes[i].kind is .Image | .Stack && !t.nodes[i].text.is_empty() { t.outside.push(i.to_u32()) } }
+}
+
+/// Orders the pictures on the screen that are not here, as many as may load at the same time.
+fn App.load_pictures<S, Msg>(mut app: App<S, Msg>, parts: Parts) {
+    let shown: Vec<u64> = []
+    let next: Vec<u32> = []
+    for n in app.ui.tree.outside {
+        let i = n.to_u64()
+        if !(app.ui.tree.nodes[i].kind is .Image) { continue }
+        let key = app.ui.tree.nodes[i].media.key
+        // A place that shows a picture of the app now still has the address from before.
+        if key_of(app.ui.tree.nodes[i].text) != key { continue }
+        shown.push(key)
+        if app.ui.tree.known.get(key) is .None && app.ui.tree.reached(n, app.ui.window, 0) { next.push(n) }
+    }
+    app.ui.tree.web.all.retain { f => f.state is .Under(_) | .Sought(_) | .Here || shown.contains(f.key) }
+    let running: u64 = 0
+    for f in app.ui.tree.web.all { if f.state is .Under(_) | .Sought(_) { running += 1 } }
+    for n in next {
+        if running >= AT_ONCE { return }
+        let key = app.ui.tree.nodes[n.to_u64()].media.key
+        let at = app.ui.tree.web.all.len()
+        for j in 0..app.ui.tree.web.all.len() { if app.ui.tree.web.all[j].key == key { at = j } }
+        // `Here` without a size: the app removed it, which asks for a new one.
+        if at == app.ui.tree.web.all.len() { app.ui.tree.web.all.push(WebFile { key, url: app.ui.tree.nodes[n.to_u64()].text.clone(), state: .Here }) }
+        else if !(app.ui.tree.web.all[at].state is .Here) { continue }
+        if parts.kept { app.find_picture(at) } else { app.load_picture(at) }
+        running += 1
+    }
+}
+
+priv fn App.load_picture<S, Msg>(mut app: App<S, Msg>, at: u64) {
+    let id = app.work.order(device_fetch(30000, app.ui.tree.web.all[at].url.clone(), "GET", []))
+    app.ui.tree.web.all[at].state = .Under(id)
+}
+
+/// Looks on the device first.
+priv fn App.find_picture<S, Msg>(mut app: App<S, Msg>, at: u64) {
+    let id = app.work.look_for(app.ui.tree.web.all[at].url)
+    app.ui.tree.web.all[at].state = .Sought(id)
+}
+
+priv fn WebFile.waits(f: WebFile, id: u32) -> bool { match f.state { .Under(order) | .Sought(order) | .Rests(order) => order == id, _ => false } }
+
+/// Whether an order of this file has the number `id`.
+fn Web.waits(w: Web, id: u32) -> bool {
+    for f in w.all { if f.waits(id) { return true } }
+    false
+}
+
+/// Takes the answer to such an order.
+fn App.took_picture<S, Msg>(mut app: App<S, Msg>, id: u32, move got: Result<Reply, Trouble>, parts: Parts) {
+    let at: u64 = 0
+    while !app.ui.tree.web.all[at].waits(id) { at += 1 }
+    // What is not on the device comes from the web.
+    let missing = app.ui.tree.web.all[at].state is .Sought(_) && got is .Err(_)
+    if missing || app.ui.tree.web.all[at].state is .Rests(_) { app.load_picture(at) } else { app.keep_picture(at, move got, parts.svg) }
+    app.load_pictures(parts)
+}
+
+priv fn App.keep_picture<S, Msg>(mut app: App<S, Msg>, at: u64, move got: Result<Reply, Trouble>, svg: bool) {
+    app.ui.anew()
+    let again = match move got {
+        .Ok(r) => {
+            let status = r.status
+            if r.is_ok() && (try Picture.read(move r.body, svg)).ok() is .Some(p) {
+                app.ui.tree.web.all[at].state = .Here
+                app.ui.tree.web.all[at].tries = 0
+                app.set_picture(app.ui.tree.web.all[at].key, .Some(move p), svg)
+                app.forget_pictures()
+                return
+            }
+            status >= 500 || status == 429
+        }
+        .Err(why) => why is .Offline | .Timeout
+    }
+    if !again { app.ui.tree.web.all[at].state = .Failed; return }
+    let rest = FIRST_REST
+    for _ in 0..std.num.min(app.ui.tree.web.all[at].tries, 5) { rest *= 2.0 }
+    app.ui.tree.web.all[at].tries += 1
+    app.ui.tree.web.all[at].state = .Rests(app.work.order(device_timer(whole_ms(std.f64.min(rest, LONGEST_REST)))))
+}
+
+/// Drops the oldest files that nothing shows while there are too many bytes.
+priv fn App.forget_pictures<S, Msg>(mut app: App<S, Msg>) {
+    let bytes: u64 = 0
+    for f in app.ui.tree.web.all { bytes += app.list.pictures.length(f.key) }
+    let at: u64 = 0
+    while bytes > app.ui.tree.web.most && at < app.ui.tree.web.all.len() {
+        let key = app.ui.tree.web.all[at].key
+        let used = !(app.ui.tree.web.all[at].state is .Here)
+        for n in app.ui.tree.nodes { if n.kind is .Image && n.media.key == key { used = true } }
+        if used { at += 1; continue }
+        bytes -= app.list.pictures.length(key)
+        app.set_picture(key, .None)
+        let _ = app.ui.tree.web.all.try_remove(at)
+    }
+}

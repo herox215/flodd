@@ -133,7 +133,7 @@ static unsigned characters(const char *s, int32_t units) {
 
 // Both ends of the selection, 0 in a field without the focus and in one for a password, whose text the core keeps to itself.
 static void ends(Part *p, unsigned *anchor, unsigned *caret) {
-    const Field *f = p->sense.flags & IS_FOCUSED ? desk_field() : NULL;
+    const Field *f = p->sense.flags & FLAG_FOCUSED ? desk_field() : NULL;
     *anchor = f && f->id ? characters(said(p), f->anchor) : 0;
     *caret = f && f->id ? characters(said(p), f->caret) : 0;
 }
@@ -202,7 +202,7 @@ static void tell_caret(void) {
     gpointer raw;
     for (g_hash_table_iter_init(&all, parts); g_hash_table_iter_next(&all, NULL, &raw); ) {
         const Sense *s = &((Part *)raw)->sense;
-        if (s->role != ROLE_FIELD || !(s->flags & IS_FOCUSED)) continue;
+        if (s->role != ROLE_FIELD || !(s->flags & FLAG_FOCUSED)) continue;
         gtk_accessible_text_update_caret_position(GTK_ACCESSIBLE_TEXT(raw));
         if (selects) gtk_accessible_text_update_selection_bound(GTK_ACCESSIBLE_TEXT(raw));
     }
@@ -254,18 +254,18 @@ static GtkAccessibleRole role_of(const Sense *list, const Sense *s) {
 }
 
 // The table is sorted by the column of this head.
-static bool sorts(const Sense *s) { return s->role == ROLE_HEAD && s->flags & IS_ON; }
+static bool sorts(const Sense *s) { return s->role == ROLE_HEAD && s->flags & FLAG_ON; }
 
 // `next` is the entry after it, or NULL.
 static void tell(Part *p, const Sense *list, const Sense *s, const Sense *next, const char *text) {
     GtkAccessible *a = GTK_ACCESSIBLE(p);
     p->sense = *s;
     // GTK has no name for what is out of sight, and tells nobody that it has one again. So the name comes after the part itself.
-    const bool away = s->flags & IS_AWAY, amount = s->role == ROLE_SLIDER || s->role == ROLE_PROGRESS;
+    const bool away = s->flags & FLAG_AWAY, amount = s->role == ROLE_SLIDER || s->role == ROLE_PROGRESS;
     gtk_widget_set_child_visible(GTK_WIDGET(p), !away);
     char *label = g_strndup(text + s->label, away ? 0 : s->label_len), *content = g_strndup(text + s->text, s->role == ROLE_TABS || amount ? 0 : s->text_len);
     // The text right after a wrong field says why. The button in the head of a column says how that is sorted, because GTK passes on no order.
-    char *why = s->flags & IS_WRONG && next && next->role == ROLE_STATUS ? g_strndup(text + next->label, next->label_len) : NULL;
+    char *why = s->flags & FLAG_WRONG && next && next->role == ROLE_STATUS ? g_strndup(text + next->label, next->label_len) : NULL;
     if (s->parent != UINT32_MAX && sorts(&list[s->parent])) why = g_strdup(list[s->parent].value > 0 ? "↓" : "↑");
     gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_LABEL, label, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, why ? why : content, -1);
     g_free(why);
@@ -277,10 +277,10 @@ static void tell(Part *p, const Sense *list, const Sense *s, const Sense *next, 
 #else
     g_free(content);
 #endif
-    bool on = s->flags & IS_ON;
+    bool on = s->flags & FLAG_ON;
     if (s->role == ROLE_CHECKBOX || s->role == ROLE_SWITCH || s->role == ROLE_CHOICE)
         gtk_accessible_update_state(a, p->as == GTK_ACCESSIBLE_ROLE_TAB ? GTK_ACCESSIBLE_STATE_SELECTED : GTK_ACCESSIBLE_STATE_CHECKED, on ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
-    if (s->flags & (IS_SHUT | IS_OPEN)) gtk_accessible_update_state(a, GTK_ACCESSIBLE_STATE_EXPANDED, (s->flags & IS_OPEN) != 0, -1);
+    if (s->flags & (FLAG_SHUT | FLAG_OPEN)) gtk_accessible_update_state(a, GTK_ACCESSIBLE_STATE_EXPANDED, (s->flags & FLAG_OPEN) != 0, -1);
     else gtk_accessible_reset_state(a, GTK_ACCESSIBLE_STATE_EXPANDED);
     // The handle of a row that can be moved says its place.
     if (amount) {
@@ -292,11 +292,11 @@ static void tell(Part *p, const Sense *list, const Sense *s, const Sense *next, 
         g_free(said);
     }
     if (s->role == ROLE_FIELD) {
-        gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_MULTI_LINE, (s->flags & HAS_LINES) != 0, GTK_ACCESSIBLE_PROPERTY_REQUIRED, (s->flags & IS_NEEDED) != 0, -1);
-        gtk_accessible_update_state(a, GTK_ACCESSIBLE_STATE_INVALID, s->flags & IS_WRONG ? GTK_ACCESSIBLE_INVALID_TRUE : GTK_ACCESSIBLE_INVALID_FALSE, -1);
+        gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_MULTI_LINE, (s->flags & FLAG_LINES) != 0, GTK_ACCESSIBLE_PROPERTY_REQUIRED, (s->flags & FLAG_NEEDED) != 0, -1);
+        gtk_accessible_update_state(a, GTK_ACCESSIBLE_STATE_INVALID, s->flags & FLAG_WRONG ? GTK_ACCESSIBLE_INVALID_TRUE : GTK_ACCESSIBLE_INVALID_FALSE, -1);
     }
     GtkWidget *w = GTK_WIDGET(p);
-    gtk_widget_action_set_enabled(w, "part.press", s->flags & TAPS || s->role == ROLE_FIELD);
+    gtk_widget_action_set_enabled(w, "part.press", s->flags & FLAG_TAPS || s->role == ROLE_FIELD);
     gtk_widget_action_set_enabled(w, "part.more", s->role == ROLE_SLIDER);
     gtk_widget_action_set_enabled(w, "part.less", s->role == ROLE_SLIDER);
 }
@@ -331,13 +331,13 @@ static void focus(void) {
     GtkWidget *to = NULL;
     for (g_hash_table_iter_init(&all, parts); g_hash_table_iter_next(&all, NULL, &raw); ) {
         const Sense *s = &((Part *)raw)->sense;
-        const bool keys = on ? id_of(s) == on : s->role == ROLE_FIELD && s->flags & IS_FOCUSED;
+        const bool keys = on ? id_of(s) == on : s->role == ROLE_FIELD && s->flags & FLAG_FOCUSED;
         if (keys) here = 0;
         if (keys || (!to && id_of(s) == here)) to = raw;
         if (keys) break;
     }
     // Out of sight it has no name to say. The next list has it in view.
-    if (to && ((Part *)to)->sense.flags & IS_AWAY) return;
+    if (to && ((Part *)to)->sense.flags & FLAG_AWAY) return;
     if (to) gtk_widget_set_focusable(to, TRUE);
     if (to) gtk_widget_grab_focus(to);
     else gtk_window_set_focus(GTK_WINDOW(gtk_widget_get_root(window_view())), NULL);

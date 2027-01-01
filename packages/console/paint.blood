@@ -120,9 +120,9 @@ priv fn Painter.sort(mut p: Painter, cmds: [flodd.Cmd], list: flodd.DisplayList,
             .Grain { rect, color, radius, flooded } => if flooded && !turned { shapes.push(.Fill { rect, color, radius, border: 0.0, border_color: flodd.CLEAR }) }
             .Word { .. } => {}
             .Picture { rect, alpha } => if !turned { p.cover(rect.intersect(clip), flodd.Color { a: alpha }); shapes.push(c) }
-            .Space { .. } | .Film { .. } => if !turned { shapes.push(c) }
+            .Film { .. } => if !turned { shapes.push(c) }
             .Look { rect, at } => if !turned {
-                let l = list.coats[at]
+                let l = list.extras.coats[at]
                 if l.what is .Fill { p.cover(rect.intersect(clip), if l.count > 0 || l.picture is .Some(_) { flodd.Color { } } else { l.color }) }
                 shapes.push(c)
             }

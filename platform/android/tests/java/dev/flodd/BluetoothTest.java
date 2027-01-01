@@ -1,5 +1,6 @@
 package dev.flodd;
 
+import static dev.flodd.Numbers.*;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
@@ -85,10 +86,10 @@ public class BluetoothTest {
         app.send(2, "Bluetooth.read", BELT + "\nnonsense\n");
         assertNull(app.last());
         connect();
-        assertEquals(Orders.MISSING, app.last().code);
+        assertEquals(Result.MISSING, app.last().code);
         assertEquals(2, app.answers.size());
         app.send(3, "Bluetooth.read", "nobody\n180f/2a19\n");
-        assertEquals(Orders.MISSING, app.last().code);
+        assertEquals(Result.MISSING, app.last().code);
     }
 
     @Test
@@ -99,7 +100,7 @@ public class BluetoothTest {
         BluetoothGatt gatt = connect();
         var hears = shadowOf(gatt).getGattCallback();
         if (app.answers.isEmpty()) hears.onCharacteristicRead(gatt, charge, BluetoothGatt.GATT_SUCCESS);
-        assertEquals(Orders.DONE, app.last().code);
+        assertEquals(Result.DONE, app.last().code);
         if (app.answers.size() == 1) hears.onCharacteristicWrite(gatt, charge, BluetoothGatt.GATT_SUCCESS);
         idle();
         assertEquals(2, app.answers.size());
@@ -114,7 +115,7 @@ public class BluetoothTest {
         app.send(2, "Bluetooth.follow", BEATS);
         BluetoothGatt gatt = shadowOf(adapter.getRemoteDevice(BELT)).getBluetoothGatts().get(0);
         shadowOf(gatt).getGattCallback().onConnectionStateChange(gatt, 133, BluetoothProfile.STATE_DISCONNECTED);
-        assertEquals(Orders.OFFLINE, app.last().code);
+        assertEquals(Result.OFFLINE, app.last().code);
         assertEquals(2, app.answers.size());
         app.send(3, "Bluetooth.read", CHARGE);
         assertEquals(2, shadowOf(adapter.getRemoteDevice(BELT)).getBluetoothGatts().size());
@@ -128,7 +129,7 @@ public class BluetoothTest {
         hears.onDescriptorWrite(gatt, beats.getDescriptor(Bluetooth.uuid("2902")), BluetoothGatt.GATT_SUCCESS);
         beats.setValue(new byte[] {0, 71});
         hears.onCharacteristicChanged(gatt, beats);
-        assertEquals(Orders.PIECE, app.last().code);
+        assertEquals(Result.PIECE, app.last().code);
         assertArrayEquals(new byte[] {0, 71}, app.last().body);
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(60));
         assertTrue(!shadowOf(gatt).isClosed());
@@ -145,7 +146,7 @@ public class BluetoothTest {
         app.send(1, "Bluetooth.find", "180d\n\n");
         assertEquals(BluetoothAdapter.ACTION_REQUEST_ENABLE, shadowOf(activity).getNextStartedActivity().getAction());
         assertTrue(app.brought(1, false, null));
-        assertEquals(Orders.DISMISSED, app.last().code);
+        assertEquals(Result.DISMISSED, app.last().code);
     }
 
     @Test

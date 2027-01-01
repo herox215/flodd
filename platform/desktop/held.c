@@ -1,4 +1,4 @@
-// What is held on the keyboard and on gamepads, for packages/flodd/held.blood. The window says what goes down and up.
+// What is held on the keyboard and on gamepads, for packages/flodd/core/input/held.blood. The window says what goes down and up.
 #include "desk.h"
 #include <math.h>
 #include <stdio.h>
@@ -24,7 +24,7 @@ static bool changed(void) {
 }
 
 static void tell(void) {
-    if (changed() && held.id) desk_answer(held.id, PIECE, NULL, 0, held.said, strlen(held.said));
+    if (changed() && held.id) desk_answer(held.id, RESULT_PIECE, NULL, 0, held.said, strlen(held.said));
 }
 
 bool desk_hold(const char *key, bool down) {
@@ -58,7 +58,7 @@ void desk_pads(const char *lines) {
 void desk_controls(uint32_t id) {
     held.id = id;
     changed();
-    fl_answer(desk_app, id, PIECE, NULL, 0, (const uint8_t *)held.said, strlen(held.said));
+    fl_answer(desk_app, id, RESULT_PIECE, NULL, 0, (const uint8_t *)held.said, strlen(held.said));
     face_controls(true);
 }
 

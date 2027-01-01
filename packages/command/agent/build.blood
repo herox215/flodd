@@ -38,7 +38,7 @@ priv fn copy_of(app: str, large: bool, numbered: bool) -> command.tools.Copy nee
     // With every part, so that a missing one does not look like a crash. `check` compares them.
     let embed = "${command.tools.package(app)?}/embed.blood"
     c.files.insert(embed.clone(), c.text(embed)?.replace(", ..flodd.Parts.none() }", " }"))
-    if large { c.swap("packages/flodd/widgets.blood", "    text_size: f32 = 16.0\n", "    text_size: f32 = $LARGE\n")? }
+    if large { c.swap("packages/flodd/core/tree/theme.blood", "    text_size: f32 = 16.0\n", "    text_size: f32 = $LARGE\n")? }
     c
 }
 

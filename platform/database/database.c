@@ -56,16 +56,16 @@ static bool refuse(flodd_database *db, uint32_t code, const char *why) {
     return false;
 }
 
-static bool wrong(flodd_database *db, const char *why) { return refuse(db, REFUSED, why); }
+static bool wrong(flodd_database *db, const char *why) { return refuse(db, RESULT_REFUSED, why); }
 
 // The last call of SQLite went wrong. Its words last only until the next call, so they are copied.
 static bool failed(flodd_database *db) {
     static _Thread_local char words[256];
     sqlite3_snprintf(sizeof words, words, "%s", sqlite3_errmsg(db->sql));
     switch (sqlite3_errcode(db->sql)) {
-        case SQLITE_CONSTRAINT: return refuse(db, CONFLICT, words);
+        case SQLITE_CONSTRAINT: return refuse(db, RESULT_CONFLICT, words);
         case SQLITE_ERROR: case SQLITE_MISMATCH: case SQLITE_RANGE: case SQLITE_TOOBIG: return wrong(db, words);
-        default: return refuse(db, STORAGE, words);
+        default: return refuse(db, RESULT_STORAGE, words);
     }
 }
 
@@ -94,7 +94,7 @@ static sqlite3_stmt *statement(flodd_database *db, const char *text, size_t len)
     sqlite3_stmt *run;
     if (!prepare(db, text, len, &run)) return NULL;
     char *copy = malloc(len + 1);
-    if (!copy) { sqlite3_finalize(run); refuse(db, STORAGE, "no memory"); return NULL; }
+    if (!copy) { sqlite3_finalize(run); refuse(db, RESULT_STORAGE, "no memory"); return NULL; }
     memcpy(copy, text, len);
     copy[len] = 0;
     sqlite3_finalize(db->kept[oldest].run);
@@ -130,7 +130,7 @@ static bool bind(flodd_database *db, sqlite3_stmt *run, uint32_t width, reader *
 // Adds the row that the statement stands on.
 static bool row(flodd_database *db, sqlite3_stmt *run, int columns) {
     uint8_t *cell = more(&db->cells, (size_t)columns * CELL);
-    if (!cell) return refuse(db, STORAGE, "no memory");
+    if (!cell) return refuse(db, RESULT_STORAGE, "no memory");
     for (int i = 0; i < columns; i++, cell += CELL) {
         uint32_t kind = 0;
         int64_t value = 0;
@@ -144,7 +144,7 @@ static bool row(flodd_database *db, sqlite3_stmt *run, int columns) {
                 size_t len = (size_t)sqlite3_column_bytes(run, i);
                 value = (int64_t)db->heap.len; // counted from the end of the cells
                 uint8_t *to = more(&db->heap, len);
-                if ((len && !from) || !to) return refuse(db, STORAGE, "no memory");
+                if ((len && !from) || !to) return refuse(db, RESULT_STORAGE, "no memory");
                 if (len) memcpy(to, from, len);
                 kind = (text ? TEXT : BLOB) | (uint32_t)len << 3;
             }
@@ -250,7 +250,7 @@ static bool grow(flodd_database *db, const uint8_t *steps, size_t len) {
 static bool order(flodd_database *db, const uint8_t *steps, size_t steps_len, bool change, uint32_t count, reader *r) {
     if (!grow(db, steps, steps_len)) return false;
     db->cells.len = db->heap.len = 0;
-    if (!more(&db->cells, HEAD)) return refuse(db, STORAGE, "no memory");
+    if (!more(&db->cells, HEAD)) return refuse(db, RESULT_STORAGE, "no memory");
     uint32_t head[4] = {0};
     if (change && !again(db, &db->begin, "BEGIN IMMEDIATE")) return false;
     bool good = statements(db, change, count, r, &head[0], &head[1], &head[2]);
@@ -262,7 +262,7 @@ static bool order(flodd_database *db, const uint8_t *steps, size_t steps_len, bo
     memcpy(db->cells.bytes, head, sizeof head);
     memcpy(db->cells.bytes + sizeof head, &last, sizeof last);
     uint8_t *to = more(&db->cells, db->heap.len);
-    if (!to) return refuse(db, STORAGE, "no memory");
+    if (!to) return refuse(db, RESULT_STORAGE, "no memory");
     if (db->heap.len) memcpy(to, db->heap.bytes, db->heap.len);
     return true;
 }
@@ -287,12 +287,12 @@ static flodd_database *start(const char *path, const char **why) {
 
 uint32_t flodd_database_run(flodd_database **db, const char *path, const uint8_t *steps, size_t steps_len, bool change,
                               uint32_t count, const uint8_t *body, size_t body_len, const uint8_t **answer, size_t *len, const char **why) {
-    if (!*db && !(*db = start(path, why))) return STORAGE;
+    if (!*db && !(*db = start(path, why))) return RESULT_STORAGE;
     reader r = {body, body + body_len, false};
     if (!order(*db, steps, steps_len, change, count, &r)) { *why = (*db)->why; return (*db)->code; }
     *answer = (*db)->cells.bytes;
     *len = (*db)->cells.len;
-    return DONE;
+    return RESULT_DONE;
 }
 
 void flodd_database_close(flodd_database *db) {

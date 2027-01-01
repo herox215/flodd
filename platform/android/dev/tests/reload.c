@@ -13,7 +13,7 @@ uint64_t fl_file(uint64_t app, uint32_t id, uint8_t *out, size_t len);
 uint32_t fl_pixels(uint64_t app, uint32_t id, const uint32_t *px, size_t count);
 uint32_t fl_loaded(uint64_t app, uint32_t id);
 
-enum { W = 400, H = 800, WHEEL = 5, TAP = 1, FOCUS = 5, LOAD = 3, SAVE = 4, DECODE = 7, WORDS = 8, PIECES = 9, MISSING = 3, SIDE = 1024 };
+enum { W = 400, H = 800, SIDE = 1024 };
 
 static uint64_t app;
 static double now = 1000;
@@ -29,7 +29,7 @@ static int measured, drawn; // words
 static void answer_words(void) {
     static uint8_t order[65536], reply[1 << 20];
     size_t len = (size_t)fl_work(app, order, sizeof order), at = 24, to = 0;
-    CHECK(len > at && len <= sizeof order && (order[0] == WORDS || order[0] == PIECES));
+    CHECK(len > at && len <= sizeof order && (order[0] == ORDER_WORDS || order[0] == ORDER_PIECES));
     uint32_t id;
     memcpy(&id, order + 4, 4);
     while (at < len) {
@@ -40,7 +40,7 @@ static void answer_words(void) {
         at += 16;
         memcpy(&text_len, order + at, 4);
         at += 4 + text_len;
-        if (order[0] == WORDS) {
+        if (order[0] == ORDER_WORDS) {
             memcpy(reply + to, (float[]){size, size, 0}, 12);
             memcpy(reply + to + 12, (uint32_t[]){0}, 4);
             to += 16;
@@ -59,15 +59,15 @@ static uint32_t frame(void) {
     int32_t at[4];
     now += 16;
     uint32_t bits = fl_frame(app, now, pixels, W * H, at, 4);
-    for (int i = 0; i < 8 && bits & FL_AGAIN; i++) {
+    for (int i = 0; i < 8 && bits & FRAME_AGAIN; i++) {
         answer_words();
         bits = fl_frame(app, now, pixels, W * H, at, 4);
     }
-    CHECK(!(bits & FL_AGAIN));
+    CHECK(!(bits & FRAME_AGAIN));
     return bits;
 }
 static void settle(void) {
-    for (int i = 0; i < 200 && frame() & FL_ANIMATING; i++) { }
+    for (int i = 0; i < 200 && frame() & FRAME_ANIMATING; i++) { }
 }
 
 // Puts a core into the folder like `flodd dev` does. A change waits for orders that nobody took, so a host takes them first.
@@ -93,7 +93,7 @@ static void tap(const char *name) {
     uint64_t id = find(name);
     if (!id) fprintf(stderr, "no %s\n", name);
     CHECK(id);
-    fl_action(app, id, TAP, 0);
+    fl_action(app, id, ACT_TAP, 0);
     settle();
 }
 
@@ -115,7 +115,7 @@ static uint32_t order(uint32_t kind) {
         uint32_t id;
         memcpy(&id, bytes + 4, 4);
         if (bytes[0] == kind) return id;
-        if (bytes[0] == SAVE) fl_answer(app, id, 0, text, 0, text, 0);
+        if (bytes[0] == ORDER_SAVE) fl_answer(app, id, 0, text, 0, text, 0);
     }
     return 0;
 }
@@ -141,16 +141,16 @@ int main(int argc, char **argv) {
     CHECK(app && fl_picture(app, (const uint8_t *)"drop.png", 8, drop, drop_len));
     free(fonts);
     free(drop);
-    fl_event(app, FL_SYSTEM_TEXT, 0, 1, 0, 0, now);
-    fl_event(app, FL_INSETS_START, 0, 0, 24, 0, now);
+    fl_event(app, EVENT_SYSTEM_TEXT, 0, 1, 0, 0, now);
+    fl_event(app, EVENT_INSETS_START, 0, 0, 24, 0, now);
 
     // The app waits for its storage, so the change waits too.
-    uint32_t load = order(LOAD);
+    uint32_t load = order(ORDER_LOAD);
     CHECK(load);
     settle();
     change("changed");
-    CHECK(frame() & FL_ANIMATING && find("Add") && !find("Put in"));
-    fl_answer(app, load, MISSING, text, 0, text, 0);
+    CHECK(frame() & FRAME_ANIMATING && find("Add") && !find("Put in"));
+    fl_answer(app, load, RESULT_MISSING, text, 0, text, 0);
     order(0);
     settle();
     CHECK(find("Put in"));
@@ -159,7 +159,7 @@ int main(int argc, char **argv) {
     CHECK(find("Add"));
 
     // The same code again shows the same pixels, and typing goes on.
-    fl_action(app, find("New task"), FOCUS, 0);
+    fl_action(app, find("New task"), ACT_FOCUS, 0);
     fl_text(app, (const uint8_t *)"Hello", 5);
     settle();
     CHECK(typed("Hello"));
@@ -176,7 +176,7 @@ int main(int argc, char **argv) {
     change("first");
     settle();
     CHECK(measured == 4 && drawn == 4 && typed("Hello 😀 सब") && memcmp(before, pixels, sizeof pixels) == 0);
-    for (int i = 0; i < 5; i++) fl_event(app, FL_KEY, 0, 0, 0, 0, now); // Backspace
+    for (int i = 0; i < 5; i++) fl_event(app, EVENT_KEY, 0, KEY_BACKSPACE, 0, 0, now);
     settle();
     CHECK(typed("Hello"));
 
@@ -212,17 +212,17 @@ int main(int argc, char **argv) {
     // A renderer on the GPU gets a whole new atlas. Pixels that the old core ordered are not used.
     uint32_t info[3];
     tap("Pictures");
-    fl_event(app, WHEEL, 0, 200, 400, 400, now); // to drop.png
+    fl_event(app, EVENT_WHEEL, 0, 200, 400, 400, now); // to drop.png
     settle();
     CHECK(fl_boxes(app, boxes, 200000, atlas, sizeof atlas, SIDE, 1, info, 3) == 0);
-    uint32_t old = order(DECODE);
+    uint32_t old = order(ORDER_DECODE);
     CHECK(old);
     memset(atlas, 0xAA, sizeof atlas);
     change("first");
     settle();
     CHECK(fl_boxes(app, boxes, 200000, atlas, sizeof atlas, SIDE, 0, info, 3) == 0);
     CHECK(info[0] > 0 && info[2] > info[1] && atlas[sizeof atlas - 1] == 0);
-    uint32_t new = order(DECODE);
+    uint32_t new = order(ORDER_DECODE);
     CHECK(new && new != old && fl_file(app, old, NULL, 0) == 0 && fl_file(app, new, text, 0) == drop_len);
     CHECK(fl_pixels(app, old, NULL, 0) == 0 && fl_loaded(app, old) == 0);
 

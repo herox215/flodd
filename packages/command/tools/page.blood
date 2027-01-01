@@ -123,7 +123,7 @@ priv fn template(app: str, name: str, extra: str, uses: Vec<str>) -> str needs {
     if about(app)? is .Some(facts) { text = text.replace("lang=\"en\"", "lang=\"${escaped(facts.language)}\"").replace("Flodd Demo", escaped(facts.title)) } else if app != "tasks" { text = text.replace("Flodd Demo", "Flodd $app") }
     let parts = named(app, known()?)?
     let lines: Vec<str> = []
-    let numbers = command.read_text(NUMBERS)?
+    let numbers = numbers_source()?
     let scripts = SCRIPTS.to_vec()
     for (file, by) in FOR_DEVICE { if by.split(" ").any({ use => uses.contains(use) }) { scripts.push(file.clone()) } }
     for file in scripts {

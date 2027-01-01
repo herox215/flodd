@@ -1,4 +1,4 @@
-// Pushes, for packages/flodd/push.blood. They reach the worker sw.js, see worker_push.js, which a website has and a single file has not.
+// Pushes, for packages/flodd/extras/device/push.blood. They reach the worker sw.js, see worker_push.js, which a website has and a single file has not.
 import { DEVICE } from "./jobs.js"
 import { CODE } from "./call.js"
 

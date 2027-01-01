@@ -44,7 +44,7 @@ reads_codes() { case " $uses " in *" scan "*) host+=("$here/scan.c") ;; esac; ca
 draws_spaces() { case " $uses " in *" space "*) native_host+=(-DSPACE) ;; esac; for part in surfaces shade figures crowds grains matter sky mirrors lamps bloom sprays samples turn; do case " $uses " in *" $part "*) native_host+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done; case " $uses " in *" effect "*) native_host+=(-DEFFECT) ;; esac; case " $uses " in *" call "*) native_host+=(-DCALL) ;; esac; case " $uses " in *" looks "*) native_host+=(-DLOOKS) ;; esac; case " $uses " in *" behind "*) native_host+=(-DBEHIND) ;; esac; }
 # What an app that scans or computes, or in which solids fall, has more of. All use the core from another thread.
 more() { case " $uses " in *" scan "*) echo platform/scan/embed_scan.blood ;; esac; case " $uses " in *" compute "*) echo platform/compute/embed_compute.blood ;; esac; case " $uses " in *" matter "*) echo platform/matter/embed_matter.blood platform/matter/embed_crew.blood ;; esac; }
-# What the app uses of packages/flodd/device.blood and database.blood. A development build has all, because the next change may use it.
+# What the app uses of packages/flodd/extras/device/device.blood and database.blood. A development build has all, because the next change may use it.
 uses="share file photo note reminder place exact scan now database pick clip buzz awake sound socket keys back online held compute view film own secret prove enter record stream talk full call push bluetooth fetch timer keep open texts pictures svg space surfaces shade figures crowds grains sky mirrors lamps bloom sprays effect samples turn looks behind matter fill sets tables states actions contrast"
 
 cp "$here/AndroidManifest.xml" "$manifest"

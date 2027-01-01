@@ -31,7 +31,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * Shows the camera until packages/flodd/scan.blood reads a code in its pictures. The camera and the reading have a thread of
+ * Shows the camera until packages/flodd/extras/scan/scan.blood reads a code in its pictures. The camera and the reading have a thread of
  * their own, so nothing closes a picture that is being read.
  */
 final class Scan extends Dialog implements SurfaceHolder.Callback {

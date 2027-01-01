@@ -2,48 +2,19 @@
 /// same screen. `App` is also the one that `flodd dev` shows, see live.blood: the steps of play.blood work in both.
 namespace command.agent
 
-// The numbers of packages/flodd/embed.blood, embed_work.blood and reader.blood.
-const DOWN: u32 = 1
-const UP: u32 = 3
-const KEY: u32 = 6
-priv const RESIZE: u32 = 7
-priv const AROUND: u32 = 13
+// The names of KEY and ROLE in packages/flodd/host/numbers.blood, by their numbers.
 const KEYS: [str; 21] = ["Backspace", "Delete", "Left", "Right", "Home", "End", "Enter", "Escape", "Back", "SelectAll", "Copy", "Cut", "Paste", "WordLeft", "WordRight",
     "Up", "Down", "Top", "Bottom", "Undo", "Redo"]
-const USED: u32 = 1
-const COPY: u32 = 2
-const PASTE: u32 = 4
-priv const ANIMATING: u32 = 2
-priv const AGAIN: u32 = 64
-
-// What `act` does.
-const TAP: u32 = 1
-const SET: u32 = 2
-const SCROLL: u32 = 3
-const SHOW: u32 = 4
-const FOCUS: u32 = 5
-const HOLD: u32 = 6
-
 const ROLES: [str; 29] = ["auto", "hidden", "text", "heading", "status", "button", "checkbox", "switch", "choice", "slider", "progress", "field", "image", "group", "scroll", "list",
     "row", "dialog", "link", "tabs", "menu", "choices", "table", "cell", "head", "navigation", "main", "alert", "actions"]
 /// Those that hold others, and are worth a line only with a name.
 priv const HOLDERS: [str; 7] = ["row", "tabs", "choices", "cell", "head", "navigation", "main"]
 const CONTROLS: [str; 7] = ["button", "checkbox", "switch", "choice", "slider", "field", "link"]
 
-// Flags of an item.
-const ON: u32 = 1
-const TAPS: u32 = 2
-const FOCUSED: u32 = 4
-const AWAY: u32 = 8
-const HOLDS: u32 = 32
-const SHUT: u32 = 256
-const OPEN: u32 = 512
-const WRONG: u32 = 1024
-const NEEDED: u32 = 2048
 /// The parent of what lies in nothing.
 const NIL: u32 = 0xffffffff
 
-// What `fl_dev_seen` answers instead of the screen, see packages/flodd/drive.blood.
+// What `fl_dev_seen` answers instead of the screen, see packages/flodd/dev/drive.blood.
 priv const SEEN_STATE: u32 = 0x80000006
 priv const SEEN_BOXES: u32 = 0x80000007
 priv const SEEN_STATS: u32 = 0x80000008
@@ -60,8 +31,6 @@ priv const PAGE: f64 = 12000.0
 /// Between two pictures side by side, as wide as `GAP` pixels.
 priv const GREY: u32 = 0xff808080
 priv const GAP: u64 = 24
-/// An item of the list that `flodd.embed.Host.semantics` describes, in numbers.
-priv const WORDS: u64 = 18
 
 /// What a screen reader is told of one element.
 @derive(Eq)
@@ -221,15 +190,15 @@ fn App.event(mut a: App, kind: u32, x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0, id
     if a.is_live() { return a.live_event(kind, x, y, z, id)? }
     let bits = Calls.event(a.at("fl_event"), a.host.handle, kind, id, x.to_f32(), y.to_f32(), z.to_f32(), a.now)
     a.crashed()?
-    if bits & COPY != 0 { a.clip = lossy(a.read("fl_copied")?) }
-    if bits & PASTE != 0 { a.write(a.clip.clone())? }
+    if bits & flodd.embed.COPY != 0 { a.clip = lossy(a.read("fl_copied")?) }
+    if bits & flodd.embed.PASTE != 0 { a.write(a.clip.clone())? }
     a.count()?
-    bits & USED != 0
+    bits & flodd.embed.USED != 0
 }
 
 fn App.act(mut a: App, id: u64, kind: u32, value: f64 = 0.0) -> bool needs { Agent } fails { Problem, std.sys.IoError } {
     if a.is_live() { return a.live_act(id, kind, value)? }
-    let used = Calls.action(a.at("fl_action"), a.host.handle, id, kind, value.to_f32()) & USED != 0
+    let used = Calls.action(a.at("fl_action"), a.host.handle, id, kind, value.to_f32()) & flodd.embed.USED != 0
     a.crashed()?
     a.count()?
     used
@@ -262,21 +231,21 @@ fn App.look_around(mut a: App, words: Vec<str>) needs { Agent } fails { Problem,
     let language: u64 = 0
     let letters = a.host.language.replace("-", "")
     for n in 0..4u64 { language = language << 5 | (if n < letters.len() { letters.byte(n).to_u64() & 31 } else { 0 }) }
-    let _ = a.event(AROUND, -1.0, a.host.text, language.to_f64(), (if a.host.dark { 4u32 } else { 0 }) | (if a.host.still { 8u32 } else { 0 }) | (if a.host.contrast { 16u32 } else { 0 }) | (if a.host.bold { 64u32 } else { 0 }))?
+    let _ = a.event(flodd.embed.AROUND, -1.0, a.host.text, language.to_f64(), (if a.host.dark { flodd.embed.DARK } else { 0 }) | (if a.host.still { flodd.embed.STILL } else { 0 }) | (if a.host.contrast { flodd.embed.CONTRAST } else { 0 }) | (if a.host.bold { flodd.embed.BOLD_TEXT } else { 0 }))?
 }
 
 fn App.resize(mut a: App, w: f64, h: f64) needs { Agent } fails { Problem, std.sys.IoError } {
     if a.is_live() { fail problem("a running app keeps its size; `flodd run --size` takes any") }
     a.w = w
     a.h = h
-    let _ = a.event(RESIZE, w, h, 1.0)?
+    let _ = a.event(flodd.embed.RESIZE, w, h, 1.0)?
 }
 
 fn App.touch(mut a: App, x: f64, y: f64) needs { Agent } fails { Problem, std.sys.IoError } {
     if a.is_live() { return a.live_touch(x, y)? }
-    let _ = a.event(DOWN, x, y)?
+    let _ = a.event(flodd.embed.DOWN, x, y)?
     a.now += FRAME
-    let _ = a.event(UP, x, y)?
+    let _ = a.event(flodd.embed.UP, x, y)?
 }
 
 fn App.visit(mut a: App, address: str) needs { Agent } fails { Problem } {
@@ -308,7 +277,7 @@ fn App.press(mut a: App, name: str) needs { Agent } fails { Problem, std.sys.IoE
         let _ = a.frame(mut none)?
         return a.hold_key(name, false)?
     }
-    for n in 0..KEYS.len() { if KEYS[n].lower() == name.lower() { let _ = a.event(KEY, n.to_f64())?; return } }
+    for n in 0..KEYS.len() { if KEYS[n].lower() == name.lower() { let _ = a.event(flodd.embed.KEY, n.to_f64())?; return } }
     let all = KEYS.to_vec()
     all.append_cloned(wanted)
     fail problem("no key \"$name\", there are ${std.text.join(all, ", ")}${if a.is_live() { "; shortcuts of the app work in `flodd run`" } else { "" }}")
@@ -357,8 +326,8 @@ priv fn App.run_on(mut a: App, least: f64) needs { Agent } fails { Problem, std.
         a.work()?
         let bits = a.frame(mut none)?
         a.work()?
-        if bits & AGAIN != 0 { continue }
-        let moving = bits & ANIMATING != 0
+        if bits & flodd.embed.AGAIN != 0 { continue }
+        let moving = bits & flodd.embed.ANIMATING != 0
         // A game moves all the time, so there it goes on only as long as a step says.
         if a.now >= (if moving && !a.is_game() { late } else { until }) { return }
         let step = a.now + FRAME
@@ -404,7 +373,7 @@ priv fn text_in(text: [u8], e: [u32], n: u64) -> str { lossy(text[e[n].to_u64().
 fn items_of(entries: [u32], count: u64, text: [u8]) -> Vec<Item> {
     let out: Vec<Item> = []
     for i in 0..count {
-        let e = entries[i * WORDS..(i + 1) * WORDS]
+        let e = entries[i * flodd.embed.SENSE_WORDS..(i + 1) * flodd.embed.SENSE_WORDS]
         out.push(Item {
             id: e[0].to_u64() | (e[1].to_u64() << 32), role: ROLES[e[2].to_u64()], flags: e[3], parent: e[4], x: float_at(e, 5), y: float_at(e, 6), w: float_at(e, 7), h: float_at(e, 8),
             value: float_at(e, 9), reach: float_at(e, 10), name: text_in(text, e, 11), content: text_in(text, e, 13), row: e[15], test_id: text_in(text, e, 16),
@@ -417,7 +386,7 @@ fn items_of(entries: [u32], count: u64, text: [u8]) -> Vec<Item> {
 fn App.items(mut a: App) -> Vec<Item> needs { Agent } fails { Problem } {
     if a.is_live() { return a.last.clone() }
     let info: Vec<u32> = [0, 0]
-    let (words, text) = (WORDS * 512, 1u64 << 16)
+    let (words, text) = (flodd.embed.SENSE_WORDS * 512, 1u64 << 16)
     loop {
         let entries: Vec<u32> = std.Vec.filled(words, 0u32)
         let room: Vec<u8> = std.Vec.filled(text, 0u8)
@@ -426,7 +395,7 @@ fn App.items(mut a: App) -> Vec<Item> needs { Agent } fails { Problem } {
         if got == 1 { a.last = items_of(entries, info[0].to_u64(), room) }
         // With 0 it is the same as last time.
         if got <= 1 { return a.last.clone() }
-        words = std.num.max(words, info[0].to_u64() * WORDS)
+        words = std.num.max(words, info[0].to_u64() * flodd.embed.SENSE_WORDS)
         text = std.num.max(text, info[1].to_u64())
     }
 }
@@ -442,7 +411,7 @@ fn App.twins(mut a: App) -> u32 needs { Agent } fails { Problem } {
     n
 }
 
-/// What packages/flodd/inspect.blood says of each box, as JSON.
+/// What packages/flodd/dev/inspect.blood says of each box, as JSON.
 fn App.boxes_text(mut a: App) -> Vec<u8> needs { Agent } fails { Problem, std.sys.IoError } { if a.is_live() { a.live_boxes()? } else { a.read("fl_dev_seen", .Some(SEEN_BOXES))? } }
 
 fn App.state(mut a: App) -> Value needs { Agent } fails { Problem, std.sys.IoError } { value_of(if a.is_live() { a.live_state()? } else { a.read("fl_dev_seen", .Some(SEEN_STATE))? }) }
@@ -491,7 +460,7 @@ fn App.picture(mut a: App) -> Vec<u8> needs { Agent } fails { Problem, std.sys.I
 /// The screen with so many pixels for each of the app's.
 priv fn App.pixels(mut a: App, scale: f64) -> Shot needs { Agent } fails { Problem, std.sys.IoError } {
     let (w, h) = (a.w, a.h)
-    let _ = a.event(RESIZE, w, h, scale)?
+    let _ = a.event(flodd.embed.RESIZE, w, h, scale)?
     let size = Calls.wide(a.at("fl_size"), a.host.handle)
     a.crashed()?
     let (wide, high) = (size >> 32, size & 0xffffffff)
@@ -502,7 +471,7 @@ priv fn App.pixels(mut a: App, scale: f64) -> Shot needs { Agent } fails { Probl
         if a.host.pictures.is_empty() { break }
         while !a.host.pictures.is_empty() { let next = a.host.pictures[0]; let _ = a.host.pictures.try_remove(0); a.decode(next)?; a.work()? }
     }
-    let _ = a.event(RESIZE, w, h, 1.0)?
+    let _ = a.event(flodd.embed.RESIZE, w, h, 1.0)?
     Shot { w: wide, h: high, pixels }
 }
 

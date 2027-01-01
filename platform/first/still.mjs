@@ -1,7 +1,7 @@
 // What only the app can draw, such as a shader, stands in the first picture as a few of its mean colours, which the browser blurs into each other. It
 // is 100 to 300 bytes, and nothing when it looks like what lies under it.
 
-import { DARK } from "./app.mjs"
+import { AROUND } from "../web/numbers.js"
 
 const SMALL = 0.25 // The mean colours are the same in a small window, which is drawn much faster.
 const FINE = 48 // spots along the longer side that everything is compared with
@@ -43,7 +43,7 @@ const hex = parts => "#" + Array.from(parts.slice(0, 3), v => Math.round(Math.mi
 // The colour of the page itself, by day and in a dark system, as CSS: most of what the window has at its sides, where cards and texts seldom reach. A photo or
 // a gradient gives its mean. "" when something shines through.
 export function ground(app, w, h) {
-  const [day, night] = [0, DARK].map(look => {
+  const [day, night] = [0, AROUND.dark].map(look => {
     app.system(look)
     const all = [0, w - 1].flatMap(x => { const drawn = app.still(0, 2 ** 32, [x, 0, 1, h], 1, FINE); return Array.from({ length: FINE }, (_, i) => drawn.slice(i * 4, i * 4 + 4)) })
     if (all.some(spot => spot[3] < 0.99)) return ""
@@ -61,7 +61,7 @@ export function stills(open) {
   const known = new Map(), made = []
   function draw(id, w, h) {
     const app = open(w, h, SMALL), seen = [false, true].map(dark => {
-      app.system(dark ? DARK : 0)
+      app.system(dark ? AROUND.dark : 0)
       const line = app.commands().map(l => l.split(" ")).find(l => l[0] === "S" && l[6] === id)
       if (!line) return null
       const box = line.slice(1, 5).map(Number), at = +line[5], [across, down] = spots(FINE, box[2], box[3])

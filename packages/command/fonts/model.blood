@@ -1,5 +1,5 @@
 /// The packed fonts of an app: the faces of one or more families, as one long number. `Coder` writes the bits, and this file is the
-/// format. It does both ways; packages/flodd/unpack.blood reads it in the app and follows it step by step.
+/// format. It does both ways; packages/flodd/core/text/unpack.blood reads it in the app and follows it step by step.
 ///
 /// The letters of a family's faces should have the same points: then each face is written as the way from the points of the one before,
 /// mostly the next lighter one. Other faces work and are larger. Kerning stays as it is.
@@ -83,7 +83,7 @@ fn unpack(bytes: [u8], known: Vec<Family> = []) -> Vec<Family> {
     out
 }
 
-/// How a file and a text style name a family, in 21 bits. packages/flodd/style.blood does the same.
+/// How a file and a text style name a family, in 21 bits. packages/flodd/core/tree/style.blood does the same.
 fn sign_of(name: str) -> u64 {
     let sign: u64 = 0
     for b in std.bytes.of_str(name) { sign = (sign * 31 + b.to_u64()) & 0x1fffff }

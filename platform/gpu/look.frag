@@ -1,5 +1,5 @@
 #version 300 es
-// The same formulas as in packages/flodd/look_draw.blood, which explains them.
+// The same formulas as in packages/flodd/extras/look/look_draw.blood, which explains them.
 precision highp float;
 precision highp int;
 uniform highp sampler2D u_atlas;
@@ -133,7 +133,7 @@ float one_mixed(int how, float b, float s) {
     return b + s;
 }
 
-// packages/flodd/behind.blood has the same.
+// packages/flodd/extras/look/behind.blood has the same.
 vec4 mingled(vec3 b, vec4 ink) {
     if (ink.a <= 0.0) return ink;
     vec3 s = min(ink.rgb / ink.a, 1.0), c;

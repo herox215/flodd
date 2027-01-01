@@ -73,7 +73,7 @@ static uint32_t *pixels_of(JNIEnv *env, jobject bitmap, jint w, jint h) {
     return AndroidBitmap_lockPixels(env, bitmap, &px) == ANDROID_BITMAP_RESULT_SUCCESS ? px : NULL;
 }
 
-// Not on the main thread. The core draws the file into the bitmap, see packages/flodd/svg.blood.
+// Not on the main thread. The core draws the file into the bitmap, see packages/flodd/extras/svg/svg.blood.
 JNIEXPORT jboolean JNICALL Java_dev_flodd_Jobs_nativeDrawing(JNIEnv *env, jclass type, jobject file, jobject bitmap, jint w, jint h) {
     (void)type;
     uint32_t *px = pixels_of(env, bitmap, w, h);

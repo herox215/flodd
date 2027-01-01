@@ -1,6 +1,6 @@
-// What is held on the keyboard and on gamepads, for packages/flodd/held.blood.
+// What is held on the keyboard and on gamepads, for packages/flodd/core/input/held.blood.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 const KEY_SIGNS = { Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Semicolon: ";", Quote: "'", Backquote: "`", Comma: ",", Period: ".", Slash: "/" }
 // The place of the key, so that W A S D lie together on every keyboard.

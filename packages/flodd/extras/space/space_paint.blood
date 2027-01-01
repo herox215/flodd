@@ -1,0 +1,353 @@
+/// A space on the CPU, for the first picture, tests, and computers without a graphics chip. The shaders `platform/gpu/space.*`
+/// do the same with the same numbers: four samples a pixel, light at its middle, and depth by one through the distance.
+namespace flodd
+
+/// So many pixels are drawn at most while something moves. The picture is then stretched, and sharp again once all stands still.
+priv const MOVING_PIXELS: f32 = 250000.0
+/// Rows drawn in one go, which keeps the buffers small.
+priv const BAND: i32 = 32
+
+/// Where in a pixel its four samples lie, in sixteenths from the middle: the places that graphics chips use too.
+priv const SAMPLES: [(f32, f32); 4] = [(-0.125, -0.375), (0.375, -0.125), (-0.375, 0.125), (0.125, 0.375)]
+
+/// A corner with all that lies between corners. `n`, `p` and `spot` are times `w`.
+@derive(Copy)
+priv struct Pin { x: f32, y: f32, w: f32, n: V3, p: V3, spot: Spot2 }
+
+priv struct Face { a: Pin, b: Pin, c: Pin, ink: V3, top: i32, end: i32, shape: u32 }
+
+fn lay_space(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8, parts: Parts) {
+    for s in list.extras.spaces { if s.id == id { s.lay(mut c, mut px, clip, list, rect, radius, alpha, parts) } }
+}
+
+priv fn SpaceView.lay(s: SpaceView, mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, rect: Rect, radius: f32, alpha: u8, parts: Parts) {
+    let box = rect.snap(c.scale)
+    let v = box.cut(clip)
+    if v.is_empty() { return }
+    let (at, due, covers) = s.due(mut c, list, box, parts)
+    if due { let (w, h) = (c.stills[at].w, c.stills[at].h); c.stills[at].px = s.pixels(w, h, covers, c.covers, parts) }
+    if c.lies_below(at, s.id) { return }
+    flodd.sample.draw(c, mut px, c.stills[at], box, v, box.fit_radius(radius * c.scale), alpha, true)
+}
+
+/// The place of its picture in `stills`, whether that has to be drawn, and what then covers each mesh.
+fn SpaceView.due(s: SpaceView, mut c: flodd.raster.Canvas, list: DisplayList, box: Box2, parts: Parts) -> (u64, bool, Vec<u64>) {
+    let w = (box.x1 - box.x0).to_f32()
+    let h = (box.y1 - box.y0).to_f32()
+    let k = if s.moves { std.f32.min(1.0, (MOVING_PIXELS / (w * h)).sqrt()) } else { 1.0 }
+    let w = std.f32.max(1.0, std.f32.round(w * k)).to_u32()
+    let h = std.f32.max(1.0, std.f32.round(h * k)).to_u32()
+    // A picture that has come makes it another space.
+    let (covers, sum) = if parts.surfaces { s.covers(mut c, list.pictures, parts) } else { (Vec.new<u64>(), 0u64) }
+    let (key, _) = list.scene_key(s.id, parts)
+    let (at, due) = c.still(key, s.stamp + (sum << 20), w, h)
+    (at, due, covers)
+}
+
+/// Whether only an effect shows the picture of this space, which then gets it like a photo.
+fn flodd.raster.Canvas.lies_below(mut c: flodd.raster.Canvas, at: u64, id: u64) -> bool {
+    let key = c.stills[at].key
+    if key == id { return false }
+    let (place, due) = c.shelf.renew(key, (c.stills[at].stamp ^ key).wrapping_mul(0x9e3779b97f4a7c15) | NO_PICTURE, c.stills[at].w, c.stills[at].h)
+    if due { c.shelf.places[place].px = c.stills[at].px.clone() }
+    true
+}
+
+/// The scene as premultiplied pixels. `covers` says which of the `pyramids` lies on each mesh, from 1 on.
+fn SpaceView.pixels(s: SpaceView, w: u32, h: u32, covers: [u64] = [], pyramids: [flodd.shelf.Shown] = [], parts: Parts = Parts { }) -> Vec<u32> {
+    if !s.swarms.is_empty() { return s.whole().pixels(w, h, covers, pyramids, parts) }
+    let shades = if parts.shade { s.depths(w, h) } else { Depths { } }
+    if parts.has_effects() { s.with_effects(w, h, covers, pyramids, shades, parts) } else { s.draw(w, h, covers, pyramids, shades, Effects { }, parts) }
+}
+
+/// One picture of it: with `more` what its mirror shows, or only what glows.
+@inline(never)
+fn SpaceView.draw(s: SpaceView, w: u32, h: u32, covers: [u64], pyramids: [flodd.shelf.Shown], shades: Depths, more: Effects, parts: Parts) -> Vec<u32> {
+    // Most spaces have solids of one colour in the light of the sun, and get code that asks for nothing else.
+    if s.is_rich(shades, more, parts) { s.draw_all(w, h, covers, pyramids, shades, more, RichScene { }, parts) } else { s.draw_all(w, h, [], [], Depths { }, Effects { }, PlainScene { }, parts) }
+}
+
+@inline
+fn SpaceView.is_rich(s: SpaceView, shades: Depths, more: Effects, parts: Parts) -> bool {
+    parts.surfaces && !s.meshes.all({ m => m.spots.is_empty() && m.tint == 0xffffff }) || parts.shade && shades.shade.side > 0 || parts.figures && !s.figures.is_empty() || parts.has_effects() && !more.fx.is_empty()
+}
+
+/// Each kind of scene gets code of its own. Called with the same `parts` everywhere, it keeps nothing that no app needs, and it asks
+/// `is_rich` first, as the compiler knows that answer where it no longer knows a whole `Parts`.
+trait SceneKind { fn is_rich(k: Self) -> bool }
+@derive(Copy)
+priv struct PlainScene { }
+@derive(Copy)
+priv struct RichScene { }
+impl SceneKind for PlainScene { @inline(always) fn is_rich(_k: PlainScene) -> bool { false } }
+impl SceneKind for RichScene { @inline(always) fn is_rich(_k: RichScene) -> bool { true } }
+
+@inline(never)
+priv fn SpaceView.draw_all<K: SceneKind>(s: SpaceView, w: u32, h: u32, covers: [u64], pyramids: [flodd.shelf.Shown], shades: Depths, more: Effects, kind: K, parts: Parts) -> Vec<u32> {
+    let rich = kind.is_rich()
+    let out: Vec<u32> = Vec.filled(w.to_u64() * h.to_u64(), 0)
+    let faces: Vec<Face> = []
+    let order = s.order()
+    for k in order.view_of() { s.add_faces(k, w.to_f32(), h.to_f32(), mut faces, rich && parts.mirrors && more.pass is .Mirrored, covers, pyramids, kind, parts) }
+    let drops = if rich && parts.sprays { more.drops(s.eye, w.to_f32(), h.to_f32()) } else { [] }
+    let cells = w.to_u64() * BAND.to_u64() * 4
+    let depth: Vec<f32> = Vec.filled(cells, 0.0)
+    let color: Vec<u32> = Vec.filled(cells, 0)
+    let top: i32 = 0
+    while top < h.to_i32() {
+        let end = std.num.min(top + BAND, h.to_i32())
+        let any = false
+        for f in faces {
+            if f.end <= top || f.top >= end { continue }
+            if !any { any = true; for i in 0..cells { depth[i] = 0.0; color[i] = 0 } }
+            let on = s.shapes[f.shape.to_u64()].mesh()
+            let cover = if rich && parts.surfaces && on < covers.len() && covers[on] > 0 { Option.Some(covers[on] - 1) } else { Option<u64>.None }
+            s.fill(f, w.to_i32(), top, end, pyramids, cover, shades, more, mut depth, mut color, kind, parts)
+        }
+        if rich && parts.sprays {
+            for d in drops {
+                if d.y + d.r <= top.to_f32() || d.y - d.r >= end.to_f32() { continue }
+                if !any { any = true; for i in 0..cells { depth[i] = 0.0; color[i] = 0 } }
+                d.fill(w.to_i32(), top, end, depth, mut color)
+            }
+        }
+        if any {
+            let from = top.to_u64() * w.to_u64()
+            settle(color, mut out[from..from + (end - top).to_u64() * w.to_u64()])
+        }
+        top = end
+    }
+    out
+}
+
+/// Makes one colour of the four samples of each pixel.
+@inline
+priv fn settle(color: [u32], mut out: [u32]) {
+    for i in 0..out.len() {
+        let (a, b, c, d) = (color[i * 4], color[i * 4 + 1], color[i * 4 + 2], color[i * 4 + 3])
+        out[i] = if a == b && a == c && a == d { a } else { mean(a, b, c, d) }
+    }
+}
+
+/// Each channel on its own, rounded like a graphics chip.
+priv fn mean(a: u32, b: u32, c: u32, d: u32) -> u32 {
+    let rb = (a & 0xff00ff) + (b & 0xff00ff) + (c & 0xff00ff) + (d & 0xff00ff) + 0x020002
+    let ga = ((a >> 8) & 0xff00ff) + ((b >> 8) & 0xff00ff) + ((c >> 8) & 0xff00ff) + ((d >> 8) & 0xff00ff) + 0x020002
+    ((rb >> 2) & 0xff00ff) | (((ga >> 2) & 0xff00ff) << 8)
+}
+
+/// The shapes in the order to draw them: opaque ones as they came, then the others from the furthest on.
+fn SpaceView.order(s: SpaceView) -> Vec<u64> {
+    let all: Vec<u64> = []
+    for i in 0..s.shapes.len() { if s.shapes[i].color >> 24 == 255 { all.push(i) } }
+    for k in s.clear { all.push(k.to_u64()) }
+    all
+}
+
+/// A dyed colour in linear light, which is about its square.
+priv fn ink_of(a: u32, b: u32) -> V3 {
+    let (red, green, blue) = (dye_of(a, b, 0), dye_of(a, b, 8), dye_of(a, b, 16))
+    V3 { x: red * red, y: green * green, z: blue * blue }
+}
+
+priv fn dye_of(a: u32, b: u32, by: u32) -> f32 { ((a >> by) & 255).to_f32() * ((b >> by) & 255).to_f32() / 65025.0 }
+
+/// Adds the faces of a shape that look at the eye. In a mirror they go round the other way, and `turned` turns them back.
+@inline(never)
+fn SpaceView.add_faces<K: SceneKind>(s: SpaceView, k: u64, w: f32, h: f32, mut out: Vec<Face>, turned: bool, covers: [u64], pyramids: [flodd.shelf.Shown], kind: K, parts: Parts) {
+    let rich = kind.is_rich()
+    let one = s.shapes[k]
+    let m = s.meshes[if parts.land { s.covering(one.mesh(), covers, pyramids) } else { one.mesh() }]
+    // Sides of something mirrored, as cross products tell them, point inwards.
+    let to = one.frame.facing(m.seen, V3 { }.plus(one.frame.at, if turned { 1.0 } else { -1.0 }), false)
+    let pins: Vec<Pin> = Vec.with_capacity(m.corners.len())
+    for i in 0..m.corners.len() {
+        let c = m.corners[i]
+        let (p, n) = if rich && parts.figures && one.figure() > 0 { let by = s.held(one, i); (one.frame.point(by.point(c.p)), to.n.way(by.way(c.n)).unit()) } else { (to.place(c), to.across(c)) }
+        pins.push(s.pin(p, n, if !rich || !parts.surfaces || m.spots.is_empty() { Spot2 { x: 0.0, y: 0.0 } } else { m.spots[i] }, w, h))
+    }
+    let i: u64 = 0
+    let last: u32 = 0
+    let known = false
+    let ink = V3 { }
+    while i < m.faces.len() {
+        let first = m.faces[i].to_u64()
+        let (second, third) = if turned { (m.faces[i + 2].to_u64(), m.faces[i + 1].to_u64()) } else { (m.faces[i + 1].to_u64(), m.faces[i + 2].to_u64()) }
+        i += 3
+        let whole = pins[first].w > 0.0 && pins[second].w > 0.0 && pins[third].w > 0.0
+        // Half of all faces look away.
+        if whole && twice(pins[first], pins[second], pins[third]) >= 0.0 || pins[first].w <= 0.0 && pins[second].w <= 0.0 && pins[third].w <= 0.0 { continue }
+        // Its first corner has the colour of a face.
+        let color = m.corners[first].color
+        if !known || color != last { ink = ink_of(one.color, color); last = color; known = true }
+        if whole && m.seen != THREE_SIDES { push_face(mut out, pins[first], pins[second], pins[third], w, h, ink, k.to_u32()); continue }
+        let t = [pins[first], pins[second], pins[third]]
+        if m.seen == THREE_SIDES {
+            // The last corner of a face has its normal.
+            let own = pins[m.faces[i - 1].to_u64()]
+            for j in 0..3u64 { t[j].n = V3 { }.plus(undone(own.n, own.w), if t[j].w > 0.0 { t[j].w } else { 1.0 }) }
+            if whole { push_face(mut out, t[0], t[1], t[2], w, h, ink, k.to_u32()); continue }
+        }
+        // It reaches behind the eye, so it is cut there.
+        let start: Option<Pin> = .None
+        let before = t[0]
+        for j in 0..3u64 {
+            let (a, b) = (t[j], t[(j + 1) % 3])
+            if a.w > 0.0 { push_next(mut out, mut start, mut before, a, w, h, ink, k.to_u32()) }
+            if (a.w > 0.0) != (b.w > 0.0) { push_next(mut out, mut start, mut before, s.cut(a, b, w, h), w, h, ink, k.to_u32()) }
+        }
+    }
+}
+
+/// Before the eye `n`, `p` and `spot` are times `w`. Behind it `w` is 0 and they are as they are.
+priv fn SpaceView.pin(s: SpaceView, p: V3, n: V3, spot: Spot2, w: f32, h: f32) -> Pin {
+    if p.z > -NEAREST { return Pin { x: 0.0, y: 0.0, w: 0.0, n, p, spot } }
+    let at = s.eye.see(p, w, h)
+    Pin { x: at.x, y: at.y, w: at.w, n: V3 { }.plus(n, at.w), p: V3 { }.plus(p, at.w), spot: Spot2 { x: spot.x * at.w, y: spot.y * at.w } }
+}
+
+/// Without `w`, see [[SpaceView.pin]].
+priv fn undone(v: V3, w: f32) -> V3 { if w > 0.0 { V3 { }.plus(v, 1.0 / w) } else { v } }
+
+/// Between two corners, where the nearest visible place is.
+priv fn SpaceView.cut(s: SpaceView, a: Pin, b: Pin, w: f32, h: f32) -> Pin {
+    let (pa, pb) = (undone(a.p, a.w), undone(b.p, b.w))
+    let (na, nb) = (undone(a.n, a.w), undone(b.n, b.w))
+    let t = (-NEAREST - pa.z) / (pb.z - pa.z)
+    let p = pa.plus(pb.plus(pa, -1.0), t)
+    let (ka, kb) = (if a.w > 0.0 { 1.0 / a.w } else { 1.0 }, if b.w > 0.0 { 1.0 / b.w } else { 1.0 })
+    let spot = Spot2 { x: a.spot.x * ka * (1.0 - t) + b.spot.x * kb * t, y: a.spot.y * ka * (1.0 - t) + b.spot.y * kb * t }
+    s.pin(V3 { z: -NEAREST, ..p }, na.plus(nb.plus(na, -1.0), t), spot, w, h)
+}
+
+/// The next corner of what is left of a cut face.
+priv fn push_next(mut out: Vec<Face>, mut first: Option<Pin>, mut before: Pin, next: Pin, w: f32, h: f32, ink: V3, shape: u32) {
+    if first is .Some(f) {
+        if before.x != f.x || before.y != f.y || before.w != f.w { push_face(mut out, f, before, next, w, h, ink, shape) }
+    } else { first = .Some(next) }
+    before = next
+}
+
+/// Twice the area of a face on the screen, below 0 when it looks at the eye.
+@inline(always)
+priv fn twice(a: Pin, b: Pin, c: Pin) -> f32 { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
+
+priv fn push_face(mut out: Vec<Face>, a: Pin, b: Pin, c: Pin, w: f32, h: f32, ink: V3, shape: u32) {
+    if twice(a, b, c) >= 0.0 { return }
+    let top = clampf(std.f32.floor(std.f32.min(a.y, std.f32.min(b.y, c.y))), 0.0, h).to_i32()
+    let end = clampf(std.f32.ceil(std.f32.max(a.y, std.f32.max(b.y, c.y))), 0.0, h).to_i32()
+    if end > top && std.f32.max(a.x, std.f32.max(b.x, c.x)) > 0.0 && std.f32.min(a.x, std.f32.min(b.x, c.x)) < w { out.push(Face { a, b, c, ink, top, end, shape }) }
+}
+
+/// Draws the part of a face in the rows `top` to `end`, with one of the `pyramids` on it if `cover` says so.
+@inline(never)
+fn SpaceView.fill<K: SceneKind>(s: SpaceView, f: Face, w: i32, top: i32, end: i32, pyramids: [flodd.shelf.Shown], cover: Option<u64>, shades: Depths, more: Effects, mut depth: [f32], mut color: [u32], kind: K, parts: Parts) {
+    let rich = kind.is_rich()
+    let cover = if rich && parts.surfaces { cover } else { Option<u64>.None }
+    let (a, b, c) = (f.a, f.b, f.c)
+    let r = 1.0 / ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x))
+    // How much of `b` and of `c` there is, and how that changes with a step to the right and one down.
+    let (bx, by) = ((c.y - a.y) * r, (a.x - c.x) * r)
+    let (cx, cy) = ((a.y - b.y) * r, (b.x - a.x) * r)
+    let (dw_b, dw_c) = (b.w - a.w, c.w - a.w)
+    let x0 = clampf(std.f32.floor(std.f32.min(a.x, std.f32.min(b.x, c.x))), 0.0, w.to_f32()).to_i32()
+    let x1 = clampf(std.f32.ceil(std.f32.max(a.x, std.f32.max(b.x, c.x))), 0.0, w.to_f32()).to_i32()
+    let one = s.shapes[f.shape.to_u64()]
+    let opaque = one.color >> 24 == 255
+    let tint = s.meshes[one.mesh()].tint
+    let none = Spot2 { x: 0.0, y: 0.0 }
+    // How the place in the picture changes with a step to the right and one down, still times `w`.
+    let (right, down) = if cover is .Some(_) {
+        let (bu, bv, cu, cv) = (b.spot.x - a.spot.x, b.spot.y - a.spot.y, c.spot.x - a.spot.x, c.spot.y - a.spot.y)
+        (Spot2 { x: bx * bu + cx * cu, y: bx * bv + cx * cv }, Spot2 { x: by * bu + cy * cu, y: by * bv + cy * cv })
+    } else { (none, none) }
+    // The furthest that a sample can be from the middle of its pixel, in shares.
+    let far_b = 0.375 * (bx.abs() + by.abs())
+    let far_c = 0.375 * (cx.abs() + cy.abs())
+    let off: [(f32, f32, f32); 4] = [(0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)]
+    for i in 0..4u64 {
+        let (sx, sy) = SAMPLES[i]
+        let (kb, kc) = (sx * bx + sy * by, sx * cx + sy * cy)
+        off[i] = (kb, kc, kb * dw_b + kc * dw_c)
+    }
+    for y in std.num.max(top, f.top)..std.num.min(end, f.end) {
+        let fy = y.to_f32() + 0.5 - a.y
+        let fx = 0.5 - a.x
+        let row = ((y - top) * w).to_u64()
+        for x in x0..x1 {
+            let dx = x.to_f32() + fx
+            let kb = dx * bx + fy * by
+            let kc = dx * cx + fy * cy
+            if kb < -far_b || kc < -far_c || kb + kc > 1.0 + far_b + far_c { continue }
+            let inside = kb >= far_b && kc >= far_c && kb + kc <= 1.0 - far_b - far_c
+            let d = a.w + kb * dw_b + kc * dw_c
+            let at = (row + x.to_u64()) * 4
+            let mask: u32 = 0
+            for i in 0..4u64 {
+                let (ob, oc, od) = off[i]
+                if (inside || (kb + ob >= 0.0 && kc + oc >= 0.0 && kb + ob + kc + oc <= 1.0)) && d + od > depth[at + i] { mask |= 1 << i.to_u32() }
+            }
+            if mask == 0 { continue }
+            let ka = 1.0 - kb - kc
+            let n = V3 { }.plus(a.n, ka).plus(b.n, kb).plus(c.n, kc)
+            let p = V3 { }.plus(a.p, ka).plus(b.p, kb).plus(c.p, kc)
+            let i = 1.0 / d
+            let p = V3 { }.plus(p, i)
+            if rich && parts.mirrors && more.hides(p) { continue }
+            let ink = f.ink
+            if cover is .Some(k) {
+                let (u, v) = ((a.spot.x + dx * right.x + fy * down.x) * i, (a.spot.y + dx * right.y + fy * down.y) * i)
+                let (wx, wy) = (bx * dw_b + cx * dw_c, by * dw_b + cy * dw_c)
+                let c = pyramids[k].at(u, v, Spot2 { x: (right.x - u * wx) * i, y: (right.y - v * wx) * i }, Spot2 { x: (down.x - u * wy) * i, y: (down.y - v * wy) * i })
+                ink = V3 { x: ink.x * c.x * c.x, y: ink.y * c.y * c.y, z: ink.z * c.z * c.z }
+            } else if rich && parts.surfaces && tint != 0xffffff { let c = rgb_of(tint, 1.0 / 255.0); ink = V3 { x: ink.x * c.x * c.x, y: ink.y * c.y * c.y, z: ink.z * c.z * c.z } }
+            let ink = if rich && parts.bloom && more.pass is .Glow { s.eye.glows(p, ink, one) } else { s.eye.light(n, p, ink, one, shades, more, (x.to_f32() + 0.5, y.to_f32() + 0.5), kind, parts) }
+            for i in 0..4u64 {
+                if mask & (1 << i.to_u32()) == 0 { continue }
+                depth[at + i] = d + off[i].2
+                color[at + i] = if opaque { ink } else { ink + weaken(color[at + i], 255 - (ink >> 24)) }
+            }
+        }
+    }
+}
+
+/// The colour of a place on a shape, premultiplied. The same formula as in the shaders.
+@inline(always)
+priv fn Eye.light<K: SceneKind>(e: Eye, across: V3, p: V3, ink: V3, one: Shape, shades: Depths, more: Effects, spot: (f32, f32), kind: K, parts: Parts) -> u32 {
+    let rich = kind.is_rich()
+    let n = across.unit()
+    let mirrors = rich && parts.mirrors && more.on_mirror(p, n)
+    let n = if mirrors { more.wave(p, n) } else { n }
+    let half = e.sun.plus(p.unit(), -1.0).unit()
+    let facing = std.f32.max(n.dot(e.sun), 0.0)
+    let open = if rich && parts.shade && shades.shade.side > 0 { shades.open(p, n, facing) } else { 1.0 }
+    let k = e.sky + (1.0 - e.sky) * facing * open
+    let k = k + (1.0 - k) * one.glow
+    let g = std.f32.max(n.dot(half), 0.0)
+    let g = g * g
+    let g = g * g
+    let g = g * g
+    let g = g * g
+    let shine = g * g * one.gloss * 0.5 * open
+    let there = e.there(p, one)
+    if rich && parts.has_effects() {
+        let l = more.on(e, p, n, one, facing, open, shine, if mirrors { .Some(spot) } else { .None }, parts)
+        let m = 1.0 - one.glow
+        let c = l.over(V3 { x: ink.x * (k + l.light.x * m), y: ink.y * (k + l.light.y * m), z: ink.z * (k + l.light.z * m) }, ink, one.gloss).plus(l.shine).plus(V3.all(shine))
+        return tone(c.x, there) | tone(c.y, there) << 8 | tone(c.z, there) << 16 | (there * 255.0 + 0.5).to_u32() << 24
+    }
+    tone(ink.x * k + shine, there) | tone(ink.y * k + shine, there) << 8 | tone(ink.z * k + shine, there) << 16 | (there * 255.0 + 0.5).to_u32() << 24
+}
+
+@inline(always)
+priv fn tone(v: f32, there: f32) -> u32 { (std.f32.min(v, 1.0).sqrt() * there * 255.0 + 0.5).to_u32() }
+
+/// How much of a shape is seen at a place, which mist may hide.
+@inline(always)
+priv fn Eye.there(e: Eye, p: V3, one: Shape) -> f32 { (one.color >> 24).to_f32() / 255.0 * (if e.mist > 0.0 { clampf(1.0 + p.z / e.mist, 0.0, 1.0) } else { 1.0 }) }
+
+/// Only what a place has without any light.
+priv fn Eye.glows(e: Eye, p: V3, ink: V3, one: Shape) -> u32 {
+    let there = e.there(p, one)
+    tone(ink.x * one.glow, there) | tone(ink.y * one.glow, there) << 8 | tone(ink.z * one.glow, there) << 16 | (there * 255.0 + 0.5).to_u32() << 24
+}

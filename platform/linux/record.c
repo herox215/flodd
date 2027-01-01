@@ -1,4 +1,4 @@
-// The microphone, for packages/flodd/record.blood. As in scan.c, GStreamer is looked for at run time.
+// The microphone, for packages/flodd/extras/device/record.blood. As in scan.c, GStreamer is looked for at run time.
 #include "../desktop/desk.h"
 #include "window.h"
 #include <dlfcn.h>
@@ -68,7 +68,7 @@ static gboolean look(gpointer raw) {
     if (!whole) g_printerr("no recording: the microphone does not start\n");
     drop(t);
     static const char head[] = "Type: audio/ogg";
-    if (whole) desk_answer(id, DONE, head, sizeof head - 1, sound, len); else desk_answer(id, REFUSED, NULL, 0, NULL, 0);
+    if (whole) desk_answer(id, RESULT_DONE, head, sizeof head - 1, sound, len); else desk_answer(id, RESULT_REFUSED, NULL, 0, NULL, 0);
     g_free(sound);
     return G_SOURCE_CONTINUE; // `drop` took the clock
 }
@@ -88,7 +88,7 @@ void face_record(uint32_t id, uint32_t longest) {
         if (made) g_object_unref(g_object_ref_sink(made));
         if (file) g_unlink(file);
         g_free(file);
-        desk_answer(id, REFUSED, NULL, 0, NULL, 0);
+        desk_answer(id, RESULT_REFUSED, NULL, 0, NULL, 0);
         return;
     }
     Take *t = g_new0(Take, 1);

@@ -13,7 +13,7 @@ import java.util.function.LongSupplier;
 /** Runs the code behind `w.call` and `ui.native_view`, see Native.java, and passes on what it answers. */
 final class Calls {
     /** Hears an answer on the main thread. More follow unless it is the last. */
-    interface Answers { void take(int id, Jobs.Result result, boolean last); }
+    interface Answers { void take(int id, Jobs.Reply result, boolean last); }
     /** Something that may throw, as code of an app may. */
     interface Risky { void run() throws Exception; }
 
@@ -81,7 +81,7 @@ final class Calls {
     }
 
     /** An answer from any thread. */
-    void answer(Call call, Jobs.Result result, boolean last) {
+    void answer(Call call, Jobs.Reply result, boolean last) {
         main.post(() -> {
             if (open.get(call.id) != call) return;
             if (last) open.remove(call.id);

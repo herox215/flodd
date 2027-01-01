@@ -1,4 +1,4 @@
-// The orders of packages/flodd/gear.blood that need the window. The others are in ../apple/gear.m.
+// The orders of packages/flodd/extras/device/gear.blood that need the window. The others are in ../apple/gear.m.
 #import "../desktop/desk.h"
 #import "../apple/gear.h"
 #import "window.h"
@@ -23,7 +23,7 @@ static FloddPick *current; // the system does not keep it
 @end
 
 void gear_pick(uint32_t id, NSArray<UTType *> *types) {
-    if (current) { desk_answer(id, REFUSED, NULL, 0, NULL, 0); return; }
+    if (current) { desk_answer(id, RESULT_REFUSED, NULL, 0, NULL, 0); return; }
     current = [FloddPick new];
     current.order = id;
     // The system copies the file for the app, so nothing has to be opened and closed for it.

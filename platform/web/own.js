@@ -1,4 +1,4 @@
-// The views of the app's own code in web/, for `ui.native_view` of packages/flodd/views.blood.
+// The views of the app's own code in web/, for `ui.native_view` of packages/flodd/core/pictures/views.blood.
 import { DEVICE } from "./jobs.js"
 import { CODE } from "./call.js"
 

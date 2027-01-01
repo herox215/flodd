@@ -1,5 +1,5 @@
 #version 300 es
-// The light on a solid. LIT is there for an app with any of the effects. The host puts the constants of solid.vert before it. The same formula as in packages/flodd/space_paint.blood. For the picture of the light, CAST is true and only depth counts.
+// The light on a solid. LIT is there for an app with any of the effects. The host puts the constants of solid.vert before it. The same formula as in packages/flodd/extras/space/space_paint.blood. For the picture of the light, CAST is true and only depth counts.
 precision highp float;
 in highp vec3 v_at;
 ACROSS in highp vec3 v_across;
@@ -20,7 +20,7 @@ uniform highp vec4 u_shade; // how dark, how far off the surface to look, how wi
 uniform highp sampler2DShadow u_depths;
 #endif
 #ifdef LIT
-uniform highp vec4 u_more[30]; // the numbers of the effects, see packages/flodd/space_effects.blood
+uniform highp vec4 u_more[30]; // the numbers of the effects, see packages/flodd/extras/space/space_effects.blood
 uniform highp int u_pass; // 0 for the space, 1 for what its mirror shows, 2 for what glows
 uniform highp vec3 u_eye; // 0 but for the mirror, where it is behind it
 #endif

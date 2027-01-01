@@ -1,7 +1,7 @@
-// SQLite, for the orders QUERY and CHANGE of packages/flodd/embed_work.blood. Browsers have none, so the first order
+// SQLite, for the orders QUERY and CHANGE of packages/flodd/host/embed_work.blood. Browsers have none, so the first order
 // loads it, and database_worker.js runs it beside the page.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 const waiting = new Map()
 let worker, count = 0

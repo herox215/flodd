@@ -21,7 +21,7 @@ static void end(Search *s, uint32_t code, const double *spot) {
     g_free(s);
 }
 
-static gboolean late(gpointer raw) { ((Search *)raw)->clock = 0; end(raw, TIMEOUT, NULL); return G_SOURCE_REMOVE; }
+static gboolean late(gpointer raw) { ((Search *)raw)->clock = 0; end(raw, RESULT_TIMEOUT, NULL); return G_SOURCE_REMOVE; }
 
 // A search that is over cancelled its calls, and is no longer there.
 static bool over(GError *error) {
@@ -34,7 +34,7 @@ static void failed(Search *s, GError *error) {
     bool refused = g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED);
     g_printerr("no location: %s\n", error->message);
     g_error_free(error);
-    end(s, refused ? DISMISSED : REFUSED, NULL);
+    end(s, refused ? RESULT_DISMISSED : RESULT_REFUSED, NULL);
 }
 
 static void read_spot(GObject *source, GAsyncResult *result, gpointer raw) {
@@ -51,7 +51,7 @@ static void read_spot(GObject *source, GAsyncResult *result, gpointer raw) {
         if (v) g_variant_unref(v);
     }
     g_object_unref(place);
-    end(raw, all ? DONE : MISSING, all ? spot : NULL);
+    end(raw, all ? RESULT_DONE : RESULT_MISSING, all ? spot : NULL);
 }
 
 static void heard(GDBusProxy *client, const char *sender, const char *name, GVariant *with, gpointer raw) {

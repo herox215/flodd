@@ -1,6 +1,6 @@
-// The app's `compute` for packages/flodd/compute.blood. Each task has a worker with the module of the app, so no picture waits for it, and several run at once.
+// The app's `compute` for packages/flodd/extras/device/compute.blood. Each task has a worker with the module of the app, so no picture waits for it, and several run at once.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 // The worker gets the text of this function, so it uses nothing outside. The app itself knows nothing of this copy of its module.
 async function compute(module, task) {

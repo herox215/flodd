@@ -1,0 +1,148 @@
+/// What the device around the app can do: share, take photos, notify, tell where it is and scan codes. Each is an order of [[Work]]
+/// that uses what the system brings: its share sheet, its camera app, its notifications.
+///
+/// An app gets the host's code for them, and on Android their permissions, only when it can reach the
+/// function `device_NAME` of a block. These are never inlined, and `flodd tool parts` finds them in the finished app.
+namespace flodd
+
+/// Something to pass on. `url` may be a link inside the app's own website, such as `#notes/7`.
+pub struct Share { text: str = "", url: str = "", title: str = "" }
+
+/// Opens the system's share sheet. Browsers allow it only in answer to a tap or key. A browser without one copies text and
+/// link instead, and [[Reply.text]] is then `copied`. `.Err(.Dismissed)` when the person closed it, which Android does not tell.
+pub fn Work.share<Msg>(mut w: Work<Msg>, what: Share, move then: Msg) -> u32 { w.ask(device_share(what), move then) }
+
+@inline(never)
+priv fn device_share(s: Share) -> Order {
+    Order { job: .Share, head: "${unbroken(s.title)}\n${unbroken(s.url)}\n${s.text}" }
+}
+
+/// Shares a file. `kind` is its type, such as `application/pdf`. A browser that cannot share it saves it as a
+/// download, and [[Reply.text]] is then `saved`.
+pub fn Work.share_file<Msg>(mut w: Work<Msg>, name: str, kind: str, bytes: [u8], move then: Msg) -> u32 {
+    w.ask(device_file(name, kind, bytes), move then)
+}
+
+@inline(never)
+priv fn device_file(name: str, kind: str, bytes: [u8]) -> Order {
+    Order { job: .File, name: name.clone(), head: kind.clone(), body: bytes.to_vec() }
+}
+
+/// Where a photo comes from.
+@derive(Copy, Eq, Show, Keep)
+pub enum Photos {
+    /// The system's camera app. A computer offers its files instead.
+    Camera
+    /// The photos that the person already has.
+    Library
+}
+
+/// Asks the person for one photo, without any permission. The body of the reply is the file, ready for [[Work.add_picture]]
+/// and [[Work.save]]. `.Err(.Dismissed)` when they took none.
+pub fn Work.photo<Msg>(mut w: Work<Msg>, from: Photos, move then: Msg) -> u32 { w.ask(device_photo(from), move then) }
+
+@inline(never)
+priv fn device_photo(from: Photos) -> Order { Order { job: .Photo, ms: if from is .Library { 1 } else { 0 } } }
+
+/// A notification. One with the same `tag` replaces it. A tap on it opens the app at `address`, see [[Work.visit]].
+pub struct Note { tag: str, title: str, text: str = "", address: str = "" }
+
+/// When a reminder comes.
+@derive(Copy, Eq, Show, Keep)
+pub enum Due {
+    /// In so many milliseconds.
+    In(f64)
+    /// At this time of the person's clock.
+    At(Day, Time)
+}
+
+/// Shows a notification. The first one asks the person for permission, so send it when they see why, and in a browser in answer
+/// to a tap. `.Err(.Dismissed)` when they said no, now or earlier.
+pub fn Work.notify<Msg>(mut w: Work<Msg>, note: Note, move then: Msg) -> u32 { w.ask(device_note(note, ""), move then) }
+
+@inline(never)
+priv fn device_note(n: Note, when: str) -> Order {
+    Order { job: .Note, name: n.address.clone(), head: "${unbroken(n.tag)}\n$when\n${unbroken(n.title)}\n${n.text}" }
+}
+
+/// Plans a notification, and answers once it is planned. Android shows it also when the app is closed or the phone was
+/// restarted, never early but up to an hour late when the phone rests. Browsers cannot do that: there it comes only
+/// while the page is open.
+pub fn Work.remind<Msg>(mut w: Work<Msg>, note: Note, when: Due, move then: Msg) -> u32 { w.ask(device_reminder(note, when), move then) }
+
+@inline(never)
+priv fn device_reminder(n: Note, when: Due) -> Order {
+    let at = match when { .In(ms) => "${std.f64.max(ms, 0.0).to_u64()}", .At(d, t) => "${d.year} ${d.month} ${d.day} ${t.hour} ${t.minute}" }
+    device_note(n, at)
+}
+
+/// Takes back the notification of that tag, whether it shows or is still planned.
+pub fn Work.withdraw<Msg>(mut w: Work<Msg>, tag: str) { let _ = w.order(device_note(Note { tag: tag.clone(), title: "" }, "")) }
+
+/// Where the device is, in degrees. The true place is most likely within `error` metres.
+@derive(Copy, Eq, Show, Keep)
+pub struct Position { lat: f64, lon: f64, error: f64 }
+
+/// Asks once where the device is, to about the part of the town, which is enough for the weather or shops nearby. The answer
+/// is in [[Reply.position]]. The first call asks the person for permission, so send it when they see why. `.Err(.Dismissed)` when
+/// they said no, and `.Missing` or `.Timeout` when the device does not know, for example because the person switched that off.
+pub fn Work.locate<Msg>(mut w: Work<Msg>, move then: Msg) -> u32 { w.ask(device_place(), move then) }
+
+@inline(never)
+priv fn device_place() -> Order { Order { job: .Place } }
+
+/// The same as exactly as the device can, often to a few metres. It takes longer, and the person can still allow only the rough place.
+pub fn Work.locate_exactly<Msg>(mut w: Work<Msg>, move then: Msg) -> u32 { w.ask(device_exact(), move then) }
+
+@inline(never)
+priv fn device_exact() -> Order { Order { job: .Place, ms: 1 } }
+
+/// The place that [[Work.locate]] brought.
+pub fn Reply.position(r: Reply) -> Option<Position> {
+    if r.body.len() != 24 { return .None }
+    let at: [f64; 3] = [0.0; 3]
+    for i in 0..3u64 {
+        let bits: u64 = 0
+        for j in 0..8u64 { bits = (bits << 8) | r.body[i * 8 + 7 - j].to_u64() }
+        at[i] = std.f64.from_bits(bits)
+    }
+    .Some(Position { lat: at[0], lon: at[1], error: at[2] })
+}
+
+/// The words on the screen while the camera looks for a code: what to do, and the button that closes it.
+pub struct Scan { hint: str = "", close: str = "Cancel" }
+
+/// Shows the camera until it sees a QR code or the bar code of goods (EAN and UPC), and answers with its text in [[Reply.text]].
+/// The first call asks the person for the camera. `.Err(.Dismissed)` when they said no or closed it. Never trust the text: anyone
+/// can print a code.
+pub fn Work.scan<Msg>(mut w: Work<Msg>, scan: Scan, move then: Msg) -> u32 { w.ask(device_scan(scan), move then) }
+
+@inline(never)
+priv fn device_scan(s: Scan) -> Order { Order { job: .Scan, name: s.close.clone(), head: s.hint.clone() } }
+
+/// A minute of the calendar and the clock on the wall.
+@derive(Copy, Eq, Show, Keep)
+pub struct Moment { day: Day, time: Time }
+
+/// Asks for the date and time of the device's clock, in its time zone. The answer is in [[Reply.moment]]. An app that stays open
+/// past midnight asks again, for example from [[Work.after]].
+pub fn Work.now<Msg>(mut w: Work<Msg>, move then: Msg) -> u32 { w.ask(device_now(), move then) }
+
+@inline(never)
+priv fn device_now() -> Order { Order { job: .Now } }
+
+/// The date and time that [[Work.now]] brought.
+pub fn Reply.moment(r: Reply) -> Option<Moment> {
+    let n: Vec<u32> = []
+    for part in r.text().split(" ") { n.push((try std.num.parse_u64(part)).ok()?.to_u32()) }
+    if n.len() != 5 || n[1] < 1 || n[1] > 12 || n[2] < 1 || n[2] > days_in_month(n[0], n[1]) || n[3] > 23 || n[4] > 59 { return .None }
+    .Some(Moment { day: Day { year: n[0], month: n[1], day: n[2] }, time: Time { hour: n[3], minute: n[4] } })
+}
+
+/// The host splits these at line breaks. Smaller than `tidy`, which most apps do not have.
+priv fn unbroken(s: str) -> str {
+    let from: [u8] = std.bytes.of_str(s)
+    let bytes = from.to_vec()
+    for i in 0..bytes.len() { if bytes[i] == '\n' { bytes[i] = ' ' } }
+    text_from(bytes)
+}

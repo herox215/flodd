@@ -11,7 +11,7 @@ static void answer(uint32_t id, uint32_t code, const char *said) { desk_answer(i
 // Closing a dialog is an answer of its own.
 static void failed(uint32_t id, GError *error, uint32_t code) {
     bool closed = g_error_matches(error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED) || g_error_matches(error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_CANCELLED);
-    answer(id, closed ? DISMISSED : code, "");
+    answer(id, closed ? RESULT_DISMISSED : code, "");
     g_error_free(error);
 }
 
@@ -20,7 +20,7 @@ void face_share(uint32_t id, const char *title, const char *url, const char *tex
     char *all = g_strconcat(text, *text && *url ? "\n" : "", url, NULL);
     face_copy(all, strlen(all));
     g_free(all);
-    answer(id, DONE, "copied");
+    answer(id, RESULT_DONE, "copied");
 }
 
 // A file to save
@@ -30,8 +30,8 @@ typedef struct { uint32_t id; GBytes *body; } Saving;
 static void saved(GObject *file, GAsyncResult *result, gpointer raw) {
     uint32_t id = GPOINTER_TO_UINT(raw);
     GError *error = NULL;
-    if (g_file_replace_contents_finish(G_FILE(file), result, NULL, &error)) answer(id, DONE, "saved");
-    else failed(id, error, STORAGE);
+    if (g_file_replace_contents_finish(G_FILE(file), result, NULL, &error)) answer(id, RESULT_DONE, "saved");
+    else failed(id, error, RESULT_STORAGE);
 }
 
 static void place_chosen(GObject *dialog, GAsyncResult *result, gpointer raw) {
@@ -41,7 +41,7 @@ static void place_chosen(GObject *dialog, GAsyncResult *result, gpointer raw) {
     if (file) {
         g_file_replace_contents_bytes_async(file, s->body, NULL, FALSE, G_FILE_CREATE_NONE, NULL, saved, GUINT_TO_POINTER(s->id));
         g_object_unref(file);
-    } else failed(s->id, error, REFUSED);
+    } else failed(s->id, error, RESULT_REFUSED);
     g_bytes_unref(s->body);
     g_free(s);
 }
@@ -65,22 +65,22 @@ static void photo_read(GObject *file, GAsyncResult *result, gpointer raw) {
     GError *error = NULL;
     char *bytes;
     gsize len;
-    if (!g_file_load_contents_finish(G_FILE(file), result, &bytes, &len, NULL, &error)) { failed(id, error, STORAGE); return; }
-    desk_answer(id, DONE, NULL, 0, bytes, len);
+    if (!g_file_load_contents_finish(G_FILE(file), result, &bytes, &len, NULL, &error)) { failed(id, error, RESULT_STORAGE); return; }
+    desk_answer(id, RESULT_DONE, NULL, 0, bytes, len);
     g_free(bytes);
 }
 
 static void photo_chosen(GObject *dialog, GAsyncResult *result, gpointer raw) {
     GError *error = NULL;
     GFile *file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(dialog), result, &error);
-    if (!file) { failed(GPOINTER_TO_UINT(raw), error, REFUSED); return; }
+    if (!file) { failed(GPOINTER_TO_UINT(raw), error, RESULT_REFUSED); return; }
     g_file_load_contents_async(file, NULL, photo_read, raw);
     g_object_unref(file);
 }
 
 void face_photo(uint32_t id, bool camera) {
     (void)camera;
-    // Those that packages/flodd/picture.blood knows.
+    // Those that packages/flodd/core/pictures/picture.blood knows.
     static const char *const types[] = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp", NULL};
     GtkFileFilter *filter = gtk_file_filter_new();
     for (int i = 0; types[i]; i++) gtk_file_filter_add_mime_type(filter, types[i]);
@@ -139,7 +139,7 @@ void face_note(uint32_t id, const char *tag, double at, const char *title, const
         show(tag, note);
         g_object_unref(note);
     }
-    answer(id, DONE, "");
+    answer(id, RESULT_DONE, "");
 }
 
 void face_withdraw(const char *tag) {

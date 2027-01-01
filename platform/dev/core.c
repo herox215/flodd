@@ -6,7 +6,7 @@
 // The host notices nothing. Everything runs on the main thread. A replaced core stays in memory, because
 // unloading a library with thread-local data is not safe.
 #include "../flodd_core.h"
-#include "../orders.h"
+#include "../numbers.h"
 #include <dirent.h>
 #include <dlfcn.h>
 #include <stdbool.h>
@@ -72,7 +72,7 @@ typedef struct {
     Given *pictures;
     size_t picture_count;
     float w, h, scale, insets[4];
-    uint32_t around; // what FL_AROUND said last
+    uint32_t around; // what EVENT_AROUND said last
     bool told;
     float accent, text_scale, language;
     float words;    // the scale for words that the system draws, 0 before the host said that it can
@@ -155,8 +155,8 @@ static bool open_app(Dev *d, Core *core) {
         const Given *p = &d->pictures[i];
         core->fl_picture(core->app, p->name.at, p->name.len, p->file.at, p->file.len);
     }
-    if (d->words > 0) core->fl_event(core->app, FL_SYSTEM_TEXT, 0, d->words, 0, 0, 0);
-    if (d->told) core->fl_event(core->app, FL_AROUND, d->around, d->accent, d->text_scale, d->language, 0);
+    if (d->words > 0) core->fl_event(core->app, EVENT_SYSTEM_TEXT, 0, d->words, 0, 0, 0);
+    if (d->told) core->fl_event(core->app, EVENT_AROUND, d->around, d->accent, d->text_scale, d->language, 0);
     return true;
 }
 
@@ -211,11 +211,11 @@ static bool reload(Dev *d, Frame f, uint32_t *bits, bool *again) {
     if (open_app(d, &core)) {
         continue_app(d, &core);
         // A failure is only known until the next call.
-        core.fl_event(core.app, FL_INSETS_START, 0, d->insets[0], d->insets[1], 0, f.now);
+        core.fl_event(core.app, EVENT_INSETS_START, 0, d->insets[0], d->insets[1], 0, f.now);
         bool well = !core.blood_last_trap_code();
-        if (well) core.fl_event(core.app, FL_INSETS_END, 0, d->insets[2], d->insets[3], 0, f.now);
+        if (well) core.fl_event(core.app, EVENT_INSETS_END, 0, d->insets[2], d->insets[3], 0, f.now);
         well = well && !core.blood_last_trap_code();
-        if (well) *bits = draw(&core, f) | FL_CHANGED;
+        if (well) *bits = draw(&core, f) | FRAME_CHANGED;
         if (well && !core.blood_last_trap_code()) {
             if (d->core.fl_matter_end) d->core.fl_matter_end(d->core.app);
             d->core.fl_close(d->core.app);
@@ -230,7 +230,7 @@ static bool reload(Dev *d, Frame f, uint32_t *bits, bool *again) {
     LOG("reload: the new code failed, the old one goes on: %s", core.blood_last_trap_msg());
     if (core.app) core.fl_close(core.app);
     // The failed frame may have drawn over the pixels.
-    d->core.fl_event(d->core.app, FL_RESIZE, 0, d->w, d->h, d->scale, f.now);
+    d->core.fl_event(d->core.app, EVENT_RESIZE, 0, d->w, d->h, d->scale, f.now);
     return false;
 }
 
@@ -338,11 +338,11 @@ uint32_t fl_picture(uint64_t app, const uint8_t *name, size_t name_len, const ui
 
 uint32_t fl_event(uint64_t app, uint32_t kind, uint32_t id, float a, float b, float c, double time_ms) {
     Dev *d = dev_of(app);
-    if (kind == FL_RESIZE) { d->w = a; d->h = b; d->scale = c; }
-    if (kind == FL_SYSTEM_TEXT) d->words = a;
-    if (kind == FL_AROUND) { d->told = true; d->around = id; d->accent = a; d->text_scale = b; d->language = c; }
-    if (kind == FL_INSETS_START) { d->insets[0] = a; d->insets[1] = b; }
-    if (kind == FL_INSETS_END) { d->insets[2] = a; d->insets[3] = b; }
+    if (kind == EVENT_RESIZE) { d->w = a; d->h = b; d->scale = c; }
+    if (kind == EVENT_SYSTEM_TEXT) d->words = a;
+    if (kind == EVENT_AROUND) { d->told = true; d->around = id; d->accent = a; d->text_scale = b; d->language = c; }
+    if (kind == EVENT_INSETS_START) { d->insets[0] = a; d->insets[1] = b; }
+    if (kind == EVENT_INSETS_END) { d->insets[2] = a; d->insets[3] = b; }
     uint32_t bits = d->core.fl_event(d->core.app, kind, id, a, b, c, time_ms);
     look_for_trap(d);
     return bits;
@@ -354,13 +354,13 @@ uint32_t fl_frame(uint64_t app, double now_ms, uint32_t *pixels, size_t pixels_l
     uint32_t bits = 0;
     bool again = false;
     // A request is for the newest code, and waits for the next frame when that has just come.
-    if (reload(d, f, &bits, &again)) return bits | FL_ANIMATING;
+    if (reload(d, f, &bits, &again)) return bits | FRAME_ANIMATING;
     if (!again) take_ask(d, now_ms);
     bits = draw(&d->core, f);
     look_for_trap(d);
-    if (d->ask && (d->trapped || !(bits & FL_AGAIN))) answer_ask(d);
-    if (bits & FL_CHANGED && !d->trapped) log_overflows(d);
-    return again ? bits | FL_ANIMATING : bits;
+    if (d->ask && (d->trapped || !(bits & FRAME_AGAIN))) answer_ask(d);
+    if (bits & FRAME_CHANGED && !d->trapped) log_overflows(d);
+    return again ? bits | FRAME_ANIMATING : bits;
 }
 
 uint32_t fl_boxes(uint64_t app, uint32_t *boxes, size_t boxes_len, uint8_t *atlas, size_t atlas_len, uint32_t side, uint32_t fresh, uint32_t *info, size_t info_len) {

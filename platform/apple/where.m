@@ -25,24 +25,24 @@
 - (void)locationManagerDidChangeAuthorization:(CLLocationManager *)manager {
     if (!self.orders.count) return;
     CLAuthorizationStatus status = manager.authorizationStatus;
-    if (status == kCLAuthorizationStatusDenied || status == kCLAuthorizationStatusRestricted) { [self end:DISMISSED at:nil]; return; }
+    if (status == kCLAuthorizationStatusDenied || status == kCLAuthorizationStatusRestricted) { [self end:RESULT_DISMISSED at:nil]; return; }
     if (status == kCLAuthorizationStatusNotDetermined) { [manager requestWhenInUseAuthorization]; return; }
     [manager startUpdatingLocation];
     __weak FloddWhere *me = self;
     // The time runs only once the person has answered.
-    if (!self.clock) self.clock = [NSTimer scheduledTimerWithTimeInterval:20 repeats:NO block:^(NSTimer *t) { (void)t; [me end:TIMEOUT at:nil]; }];
+    if (!self.clock) self.clock = [NSTimer scheduledTimerWithTimeInterval:20 repeats:NO block:^(NSTimer *t) { (void)t; [me end:RESULT_TIMEOUT at:nil]; }];
 }
 
 - (void)locationManager:(CLLocationManager *)manager didUpdateLocations:(NSArray<CLLocation *> *)spots {
     (void)manager;
     CLLocation *last = spots.lastObject;
-    if (last.horizontalAccuracy >= 0) [self end:DONE at:last];
+    if (last.horizontalAccuracy >= 0) [self end:RESULT_DONE at:last];
 }
 
 - (void)locationManager:(CLLocationManager *)manager didFailWithError:(NSError *)error {
     (void)manager;
     if (error.code == kCLErrorLocationUnknown) return; // it goes on looking
-    [self end:error.code == kCLErrorDenied ? DISMISSED : MISSING at:nil];
+    [self end:error.code == kCLErrorDenied ? RESULT_DISMISSED : RESULT_MISSING at:nil];
 }
 
 @end

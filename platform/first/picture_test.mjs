@@ -1,6 +1,6 @@
 // Tests the ready-made first picture with an app that is only a list of commands: node platform/first/picture_test.mjs
 import assert from "node:assert"
-import { DARK } from "./app.mjs"
+import { AROUND } from "../web/numbers.js"
 import { firstPicture } from "./picture.mjs"
 import { ground } from "./still.mjs"
 
@@ -63,7 +63,7 @@ console.log("ok   it stays away from a system in which the app shows something e
 // Pages of one app with colours of their own. `paint` answers red, green and blue at a height of the window from 0 to 1.
 const colored = paint => {
   let under = 0
-  return ground({ system(look = 0) { under = look }, still: (from, to, [x, , w], across, down) => new Float32Array(across * down * 4).map((_, i) => [...x === 0 || x + w === 390 ? paint(under === DARK, (i >> 2) / (down - 1)) : [1, 0, 0], 1][i & 3]) }, 390, 800)
+  return ground({ system(look = 0) { under = look }, still: (from, to, [x, , w], across, down) => new Float32Array(across * down * 4).map((_, i) => [...x === 0 || x + w === 390 ? paint(under === AROUND.dark, (i >> 2) / (down - 1)) : [1, 0, 0], 1][i & 3]) }, 390, 800)
 }
 const start = (dark, y) => y < 0.1 ? [0, 0, 1] : dark ? [0.0667, 0.0667, 0.0667] : [1, 1, 1], about = () => [0, 0.2, 0.4]
 assert.deepEqual([start, about].map(colored), ["light-dark(#ffffff,#111111)", "#003366"])

@@ -34,7 +34,7 @@ fn from_file(file: [u8]) -> (Vec<Family>, str) fails { command.Refused } {
     (unpack(made), std.text.from_utf8_lossy(file[START.len()..end]))
 }
 
-/// The same fonts in a file that opens faster, see packages/flodd/plain.blood.
+/// The same fonts in a file that opens faster, see packages/flodd/core/text/plain.blood.
 fn plain(file: [u8]) -> Vec<u8> fails { command.Refused } {
     let (_, notice) = from_file(file)?
     let fonts = try { flodd.Fonts.unpack(file)? } catch { flodd.BadFont { why } => fail command.Refused { why } }
@@ -42,6 +42,6 @@ fn plain(file: [u8]) -> Vec<u8> fails { command.Refused } {
     let out = fonts.to_plain(line)
     // An app with fonts that it cannot read does not start, so each file is read once here.
     let back = try { flodd.Fonts.plain(out)? } catch { flodd.BadFont { why } => fail command.Refused { why } }
-    if back.to_plain(line) != out { fail command.Refused { why: "the plain fonts are not the packed ones. | fix: report this, it is an error in packages/flodd/plain.blood" } }
+    if back.to_plain(line) != out { fail command.Refused { why: "the plain fonts are not the packed ones. | fix: report this, it is an error in packages/flodd/core/text/plain.blood" } }
     out
 }

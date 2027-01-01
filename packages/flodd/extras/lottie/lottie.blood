@@ -1,0 +1,158 @@
+/// Lottie animations on a page. `flodd lottie FILE.json` writes a file as a constant, and [[Ui.lottie]] plays it. Each picture is drawn on
+/// the CPU, see `lottie_scene.blood`, once for each frame of the file and only as large as it is seen. The renderers get it like a photo.
+namespace flodd
+
+/// How [[Ui.lottie]] plays. The shares count from 0, the first frame, to 1, the last one.
+@derive(Copy, Eq, Show)
+pub struct Play {
+    /// `false` holds the frame, for a pause.
+    runs: bool = true
+    /// It ends with its last frame instead of starting anew.
+    once: bool = false
+    /// Only a part of it, and backwards when `to` comes first.
+    from: f32 = 0.0
+    to: f32 = 1.0
+    speed: f32 = 1.0
+    /// Shows this frame and nothing else, for one that follows a finger, a page that scrolls or [[Ui.animate]].
+    at: Option<f32> = .None
+}
+
+/// An animation on the page. `stamp` is another number for another picture.
+priv struct Reel { id: u64, movie: Lottie, at: f32 = -1.0, stamp: u64 = 0, epoch: u32 = 0 }
+
+/// Plays an animation, as large as the file says or as `style` does. With one side given the other follows, and in a box of another shape it
+/// is as large as fits. It begins when it is built first, and again under another [[Ui.key]]. `ui.label` names it for a screen reader.
+/// Someone who wants no movement sees the last frame of one that plays once, and else the middle one.
+///
+/// `ui.lottie(HEART, flodd.Play { once: true }, flodd.Style { w: .Px(120.0) })`
+pub fn Ui.lottie<Msg>(mut ui: Ui<Msg>, l: Lottie, play: Play, style: Style) {
+    if !ui.next_label.is_empty() && ui.next_meaning.role is .Auto { ui.next_meaning.role = .Image }
+    let place = with_arg(mut ui, .Ratio, l.sized(style), l.w / std.f32.max(l.h, 1.0))
+    let others = ui.animating
+    let share = play.at ?? play.from
+    if play.at is .None && ui.is_still() {
+        share = play.from + (play.to - play.from) * (if play.once { 1.0 } else { 0.5 })
+    } else if play.at is .None {
+        let whole = std.f32.max(l.seconds * (play.to - play.from).abs() / std.f32.max(play.speed, 0.001), 0.001)
+        let t = ui.seconds(play.runs) / whole
+        if play.once && t >= 1.0 { ui.animating = others }
+        share = play.from + (play.to - play.from) * (if play.once { std.f32.min(t, 1.0) } else { t - std.f32.floor(t) })
+    }
+    needs_lottie(mut ui.tree, place.node, l, share)
+    close(mut ui, place)
+}
+
+priv fn Lottie.sized(l: Lottie, s: Style) -> Style {
+    if !(s.w is .Hug) || s.grow > 0.0 { return s }
+    if s.h is .Px(h) { return Style { w: .Px(h * l.w / std.f32.max(l.h, 1.0)), ..s } }
+    if s.h is .Hug { Style { w: .Px(l.w), ..s } } else { s }
+}
+
+@inline(never)
+priv fn needs_lottie(mut t: Tree, n: u32, l: Lottie, share: f32) {
+    let count = std.f32.max(std.f32.round(l.seconds * l.rate), 1.0)
+    let at = clampf(std.f32.floor(share * count + 0.001), 0.0, count - 1.0)
+    let id = t.nodes[n.to_u64()].id
+    let k: u64 = 0
+    while k < t.extras.reels.len() && t.extras.reels[k].id != id { k += 1 }
+    if k == t.extras.reels.len() { t.extras.reels.push(Reel { id, movie: l.clone() }) }
+    if t.extras.reels[k].movie.id != l.id { t.extras.reels[k] = Reel { id, movie: l.clone() } }
+    t.extras.reels[k].epoch = t.nodes[n.to_u64()].epoch
+    if t.extras.reels[k].at == at { return }
+    t.extras.reels[k].at = at
+    t.nodes[n.to_u64()].repaint = true
+}
+
+/// Drops those whose box is gone, or is there without an animation now.
+@inline(never)
+fn Tree.drop_reels(mut t: Tree) {
+    let k: u64 = 0
+    while k < t.extras.reels.len() {
+        if t.still_has(t.extras.reels[k].id, t.extras.reels[k].epoch) { k += 1; continue }
+        let last = t.extras.reels.len() - 1
+        t.extras.reels.swap(k, last)
+        t.extras.reels.truncate(last)
+    }
+}
+
+/// Puts the animation of a node into the list, if it has one.
+priv fn paint_lottie(t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList) {
+    let k: u64 = 0
+    while k < t.extras.reels.len() && t.extras.reels[k].id != t.nodes[i].id { k += 1 }
+    if k == t.extras.reels.len() { return }
+    let at: u64 = 0
+    while at < out.extras.reels.len() && out.extras.reels[at].id != t.extras.reels[k].id { at += 1 }
+    if at == out.extras.reels.len() {
+        // One that the tree has no more makes room.
+        at = 0
+        while at < out.extras.reels.len() && t.extras.reels.any({ r => r.id == out.extras.reels[at].id }) { at += 1 }
+        if at == out.extras.reels.len() { out.extras.reels.push(Reel { id: t.extras.reels[k].id, movie: Lottie { } }) } else { out.extras.reels[at] = Reel { id: t.extras.reels[k].id, movie: Lottie { } } }
+    }
+    let fresh = out.extras.reels[at].movie.id != t.extras.reels[k].movie.id
+    if fresh { out.extras.reels[at].movie = t.extras.reels[k].movie.clone() }
+    if fresh || out.extras.reels[at].at != t.extras.reels[k].at {
+        out.extras.reels[at].at = t.extras.reels[k].at
+        out.pictures.stamps += 1
+        out.extras.reels[at].stamp = out.pictures.stamps
+    }
+    let p = t.nodes[i].style.pad
+    let area = Rect { x: r.x + p.l, y: r.y + p.t, w: r.w - p.l - p.r, h: r.h - p.t - p.b }
+    let (w, h) = (t.extras.reels[k].movie.w, t.extras.reels[k].movie.h)
+    if area.is_empty() || w <= 0.0 || h <= 0.0 { return }
+    let by = std.f32.min(area.w / w, area.h / h)
+    let rect = Rect { x: area.x + (area.w - w * by) * 0.5, y: area.y + (area.h - h * by) * 0.5, w: w * by, h: h * by }
+    out.cmds.push(.Film { rect, id: t.extras.reels[k].id, radius: t.nodes[i].style.radius, alpha: (clampf(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() })
+}
+
+/// More pixels are drawn coarser, so that a large one moves as well.
+priv const MOST_PIXELS: f32 = 1500000.0
+
+priv fn film_size(b: Box2) -> (u32, u32) {
+    let (w, h) = ((b.x1 - b.x0).to_f32(), (b.y1 - b.y0).to_f32())
+    let k = std.f32.min(1.0, (MOST_PIXELS / std.f32.max(w * h, 1.0)).sqrt())
+    (std.f32.max(std.f32.round(w * k), 1.0).to_u32(), std.f32.max(std.f32.round(h * k), 1.0).to_u32())
+}
+
+priv fn Reel.pixels(f: Reel, w: u32, h: u32) -> Vec<u32> { lottie_pixels(f.movie, f.at, w.to_i32(), h.to_i32()) }
+
+/// The software renderer's way.
+fn lay_lottie(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8) {
+    for f in list.extras.reels {
+        if f.id != id { continue }
+        let box = rect.snap(c.scale)
+        let v = box.cut(clip)
+        if v.is_empty() { return }
+        let (w, h) = film_size(box)
+        let (at, due) = c.still(id, f.stamp, w, h)
+        if due { c.stills[at].px = f.pixels(w, h) }
+        flodd.sample.draw(c, mut px, c.stills[at], box, v, box.fit_radius(radius * c.scale), alpha, true)
+    }
+}
+
+/// Only rows that are seen get drawn and go to the graphics chip, in steps of so many, so that a page that moves does not ask for others all the time.
+priv const STRIP: i32 = 64
+
+/// The graphics chip's way: a texture that gets each new picture.
+fn place_lottie(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8, scale: f32) {
+    for f in list.extras.reels {
+        if f.id != id { continue }
+        let box = rect.snap(scale)
+        let seen = box.cut(clip)
+        if seen.is_empty() { return }
+        let (w, h) = film_size(box)
+        let high = h.to_i32()
+        let top: i32 = 0
+        // One that is drawn coarser or has round corners stays whole.
+        if w.to_i32() == box.x1 - box.x0 && h.to_i32() == box.y1 - box.y0 && radius <= 0.0 {
+            let from = (seen.y0 - box.y0) / STRIP * STRIP
+            let end = std.num.min((seen.y1 - box.y0 + STRIP - 1) / STRIP * STRIP, box.y1 - box.y0)
+            box = Box2 { y0: box.y0 + from, y1: box.y0 + end, ..box }
+            h = (end - from).to_u32()
+            top = from
+        }
+        let (at, due) = b.pictures.renew(id, f.stamp << 12 | (top / STRIP).to_u64(), w, h)
+        if due { b.pictures.places[at].px = lottie_rows(f.movie, f.at, w.to_i32(), high, top, top + h.to_i32()) }
+        b.bind(at)
+        b.push(mut boxes, seen, flodd.gpu.pair(flodd.gpu.near(box.x0), flodd.gpu.near(box.y0)), flodd.gpu.pair(flodd.gpu.near(box.x1), flodd.gpu.near(box.y1)), CLEAR.alpha(alpha), CLEAR, box.fit_radius(radius * scale), flodd.gpu.STRETCHED)
+    }
+}

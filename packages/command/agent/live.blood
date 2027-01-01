@@ -1,7 +1,7 @@
 /// An app that `flodd dev` shows right now, with the same calls as the one of host.blood. Each request goes into the app itself, not through
 /// the mouse or the keyboard of the system, so a person can go on with their work.
 ///
-/// A request is a file: a number of the caller, and then what packages/flodd/drive.blood reads. The answer begins with the same number and 1
+/// A request is a file: a number of the caller, and then what packages/flodd/dev/drive.blood reads. The answer begins with the same number and 1
 /// if the app has stopped with an error.
 namespace command.agent
 
@@ -135,9 +135,9 @@ priv fn App.use_it(mut a: App, kind: u32, id: u64 = 0, x: f64 = 0.0, y: f64 = 0.
     a.live.looked = true
     a.live.large = lossy(texts[1])
     // The clipboard of the system belongs to the person, so what the steps copy stays here.
-    if bits & COPY != 0 { a.clip = lossy(texts[2]) }
-    if bits & PASTE != 0 { a.live_write(a.clip.clone())? }
-    bits & USED != 0
+    if bits & flodd.embed.COPY != 0 { a.clip = lossy(texts[2]) }
+    if bits & flodd.embed.PASTE != 0 { a.live_write(a.clip.clone())? }
+    bits & flodd.embed.USED != 0
 }
 
 fn App.live_event(mut a: App, kind: u32, x: f64, y: f64, z: f64, id: u32) -> bool needs { Agent } fails { Problem, std.sys.IoError } { a.use_it(EVENT, kind.to_u64() | id.to_u64() << 32, x, y, z)? }

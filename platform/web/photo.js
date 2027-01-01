@@ -1,6 +1,6 @@
-// A photo from the camera app or the person's own ones, for the order PHOTO of packages/flodd/embed_work.blood.
+// A photo from the camera app or the person's own ones, for the order PHOTO of packages/flodd/host/embed_work.blood.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 DEVICE[ORDER.photo] = ({ ms: library }, done) => {
   const input = DEVICE.input = document.createElement("input") // held, or Safari may forget it while the camera is open

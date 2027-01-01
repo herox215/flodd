@@ -1,5 +1,6 @@
 package dev.flodd;
 
+import static dev.flodd.Numbers.*;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -89,6 +90,6 @@ public class SensorsTest {
     @Test
     public void aDeviceWithoutTheSensorSaysSo() {
         jobs.send(1, "Sensors.compass", "100");
-        assertEquals(Orders.MISSING, jobs.last().code);
+        assertEquals(Result.MISSING, jobs.last().code);
     }
 }

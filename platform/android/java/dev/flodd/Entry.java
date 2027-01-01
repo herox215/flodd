@@ -11,7 +11,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Locale;
 
-/** Signing in through the browser, for packages/flodd/safe.blood. The page leads back through SignedIn. */
+/** Signing in through the browser, for packages/flodd/extras/device/safe.blood. The page leads back through SignedIn. */
 final class Entry {
     final int id;
     private final String back, state = random(), verifier = random();

@@ -1,5 +1,13 @@
 /// `flodd`: the platform-independent core. No capabilities and no native code, so the same
 /// source runs on desktop, WebAssembly, iOS and Android; a host only moves events in and pixels out.
+///
+/// - `core` is what every app has: the tree of a screen, its layout, text, input, pictures, what screen readers are told, and both ways to draw.
+/// - `extras` lie over it, each in a folder of its own, and an app has only those that it uses: controls, 3D, physics, maps, Lottie, SVG, effects and more.
+///   The core calls them in one file, `core/extras.blood`.
+/// - `host` is the side that a platform drives. `dev` is only in development builds, and `tests` are those that belong to no single file.
+///
+/// A folder changes no name: all is `flodd.NAME`, and a file name occurs only once.
+///
 Package {
     name: "flodd"
     caps: []

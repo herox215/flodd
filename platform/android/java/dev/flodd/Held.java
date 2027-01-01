@@ -12,7 +12,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 
-/** What is held on a keyboard and on gamepads, for packages/flodd/held.blood. */
+/** What is held on a keyboard and on gamepads, for packages/flodd/core/input/held.blood. */
 final class Held implements InputManager.InputDeviceListener, ViewTreeObserver.OnWindowFocusChangeListener {
     /** Of the keys by their number in Linux, which is the place of a key and not its letter. "_" has no name. */
     private static final String[] KEYS = ("_ Escape 1 2 3 4 5 6 7 8 9 0 - = Backspace Tab Q W E R T Y U I O P [ ] Enter Control A S D F G H J K L ; ' ` Shift \\"

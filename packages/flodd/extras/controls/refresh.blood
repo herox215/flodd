@@ -1,0 +1,40 @@
+/// Pulling a list down to get the newest of it.
+namespace flodd
+
+/// Lets a finger pull the scrolling widget that `body` starts with down to send `msg`. The app
+/// answers by showing `busy` until the new content is there. Offer a button for it as well, because
+/// a keyboard and a screen reader cannot pull.
+@inline
+pub fn Ui.refresh<Msg>(mut ui: Ui<Msg>, busy: bool, th: Theme, move msg: Msg, body: (mut Ui<Msg>) -> ()) {
+    let all = open(mut ui, .Column, Style { w: .Fill, h: .Fill })
+    let t = ui.animate("busy", if busy { 1.0 } else { 0.0 }, 200.0)
+    let top = open(mut ui, .Stack, Style { w: .Fill, h: .Px(PULLED * t), main: .Center, cross: .Center })
+    if busy { ui.spinner(th) }
+    close(mut ui, top)
+    let rest = open(mut ui, .Stack, Style { w: .Fill, h: .Fill })
+    body(mut ui)
+    if pulled(mut ui, rest.node, busy, th) { ui.out.push(msg) }
+    close(mut ui, rest)
+    close(mut ui, all)
+}
+
+/// Shows how far the list is pulled and answers whether it was let go far enough.
+priv fn pulled<Msg>(mut ui: Ui<Msg>, stack: u32, busy: bool, th: Theme) -> bool {
+    let list = ui.tree.nodes[stack.to_u64()].first
+    if list == NIL { return false }
+    let i = list.to_u64()
+    ui.tree.nodes[i].pulls = true
+    let far = 0.0 - ui.tree.nodes[i].scroll
+    if far > 0.0 && !busy {
+        ui.stack(Style { w: .Fill, h: .Px(far), main: .Center, cross: .Center }) { mut ui =>
+            let ready = far >= PULLED
+            ui.icon(flodd.icons.REFRESH, 24.0, (if ready { th.accent_text() } else { th.muted }).dim((far - 20.0) / (PULLED - 20.0)))
+        }
+    }
+    let .Some(n) = ui.nudged(list) else { return false }
+    ui.send_home(list)
+    n.done && far >= PULLED && !busy
+}
+
+/// How far a list must be pulled to load again, and how far it goes at most.
+priv const PULLED: f32 = 56.0

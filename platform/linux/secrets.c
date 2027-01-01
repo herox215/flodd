@@ -1,4 +1,4 @@
-// The secrets of packages/flodd/safe.blood in the keyring of the desktop. libsecret is looked for at run time, so a program starts without it.
+// The secrets of packages/flodd/extras/device/safe.blood in the keyring of the desktop. libsecret is looked for at run time, so a program starts without it.
 #include "../desktop/desk.h"
 #include "window.h"
 #include <dlfcn.h>
@@ -60,7 +60,7 @@ static void done(GObject *source, GAsyncResult *result, gpointer raw) {
     if (w->what == READ) secret = ring.found(result, &error);
     else if (w->what == KEEP) ring.kept(result, &error);
     else ring.forgot(result, &error);
-    uint32_t code = error ? g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED) ? DISMISSED : REFUSED : w->what == READ && !secret ? MISSING : DONE;
+    uint32_t code = error ? g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED) ? RESULT_DISMISSED : RESULT_REFUSED : w->what == READ && !secret ? RESULT_MISSING : RESULT_DONE;
     if (error) { g_printerr("no secret: %s\n", error->message); g_error_free(error); }
     end(code, secret);
     if (secret) ring.wipe(secret);
@@ -68,7 +68,7 @@ static void done(GObject *source, GAsyncResult *result, gpointer raw) {
 
 static void next(void) {
     Wish *w = g_queue_peek_head(&wishes);
-    if (!find_all()) { g_printerr("no secret: libsecret is not installed\n"); end(REFUSED, NULL); return; }
+    if (!find_all()) { g_printerr("no secret: libsecret is not installed\n"); end(RESULT_REFUSED, NULL); return; }
     GHashTable *about = g_hash_table_new(g_str_hash, g_str_equal);
     g_hash_table_insert(about, (gpointer)"app", (gpointer)APP_ID);
     g_hash_table_insert(about, (gpointer)"key", w->key);

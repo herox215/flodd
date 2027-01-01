@@ -1,0 +1,290 @@
+/// Reads the packed fonts of an app. packages/command/fonts writes them and tells how; the two follow each other step by step.
+namespace flodd
+
+/// Places that remember how likely a bit is, 1024 for each kind of number.
+priv const PLACES: u64 = 45056
+
+priv struct Unpacker {
+    from: Vec<u8>
+    at: u64
+    range: u32 = 0xffffffff
+    code: u32 = 0
+    /// How likely a one is at each place, of 65536, times 32, and in the low five bits how often it was asked.
+    likely: Vec<u32>
+}
+
+/// Bytes behind the end are 0.
+priv fn Unpacker.more(mut u: Unpacker) {
+    u.code = (u.code << 8) | (if u.at < u.from.len() { u.from[u.at].to_u32() } else { 0 })
+    u.at += 1
+}
+
+priv fn Unpacker.bit(mut u: Unpacker, at: u64) -> bool {
+    let known = u.likely[at]
+    let p = (known >> 5).to_i32()
+    let n = known & 31
+    let bound = (u.range >> 12) * (known >> 9 | 1)
+    let one = u.code < bound
+    if one { u.range = bound } else { u.code -= bound; u.range -= bound }
+    let now = p + (((if one { 65535 } else { 0 }) - p) * (65536 / (n.to_i32() + 2)) >> 16)
+    u.likely[at] = now.to_u32() << 5 | std.num.min(n + 1, 29)
+    while u.range < 0x1000000 { u.range = u.range << 8; u.more() }
+    one
+}
+
+/// A number from 0.
+priv fn Unpacker.count(mut u: Unpacker, kind: u64) -> u32 {
+    let at = kind * 1024
+    let bits: u64 = 1
+    // More bits are only in a damaged file.
+    while bits < 18 && u.bit(at + 400 + bits) { bits += 1 }
+    let known: u64 = 1
+    for i in 1..bits { known = known * 2 + (if u.bit(at + 416 + bits * 32 + (if known < 8 { known } else { 7 + bits - i })) { 1 } else { 0 }) }
+    (known - 1).to_u32()
+}
+
+priv fn Unpacker.number(mut u: Unpacker, kind: u64, zero: u64, sign: u64) -> i32 {
+    if u.bit(kind * 1024 + zero) { return 0 }
+    let minus = u.bit(kind * 1024 + 384 + sign)
+    let size = u.count(kind).to_i32() + 1
+    if minus { -size } else { size }
+}
+
+priv fn one(yes: bool) -> u64 { if yes { 1 } else { 0 } }
+priv fn sign_of(v: i32) -> u64 { if v < 0 { 0 } else if v == 0 { 1 } else { 2 } }
+priv fn size_of(v: i32) -> u64 { if v == 0 { 0 } else { std.num.min(5, 33 - v.abs().to_u32().leading_zeros().to_u64()) } }
+
+/// Reads all faces.
+pub fn Fonts.unpack(data: [u8]) -> Fonts fails { BadFont } { (Fonts { faces: [] }).with_rest(data)? }
+
+/// The fonts with more letters, out of a file that has only what these fonts do not.
+fn Fonts.with_rest(known: Fonts, data: [u8]) -> Fonts fails { BadFont } {
+    let line: u64 = 0
+    while line < data.len() && data[line] != 10 { line += 1 }
+    // The checksum begins with the version of the format and with what the fonts have, so it refuses other files and damaged ones.
+    let sum: u64 = 2 + (if known.faces.is_empty() { 0 } else { known.faces[0].letters.outlines })
+    for i in line + 5..std.num.max(data.len(), line + 5) { sum = (sum * 31 + data[i].to_u64()) & 0xffffffff }
+    let u = Unpacker { from: data.to_vec(), at: line + 1, likely: Vec.filled(PLACES, 32768 << 5) }
+    for _ in 0..4u64 { u.more() }
+    if u.code.to_u64() != sum { fail BadFont { why: "this is no file of `flodd tool font`, or a damaged one" } }
+    for _ in 0..4u64 { u.more() }
+    let faces: Vec<Font> = []
+    for _ in 0..u.count(0) { u.family(mut faces, known) }
+    Fonts { faces }
+}
+
+/// The faces of a family that have the same letters.
+@inline(never)
+priv fn Unpacker.family(mut u: Unpacker, mut faces: Vec<Font>, known: Fonts) {
+    let family = u.count(0) << 10
+    family = (family | u.count(0)) * FAMILY
+    let count = u.count(0).to_u64()
+    let many = u.count(0)
+    let letters = Letters { outlines: u.count(0).to_u64() }
+    u.characters(mut letters)
+    let columns: u64 = 0
+    let kerning: Vec<i32> = []
+    let nothing = Font { }
+    // The known glyph of each outline, or 0. They are in the same order. Then for each class one that has it.
+    let same: Vec<u32> = Vec.filled(letters.outlines, 0)
+    let lefts: Vec<u32> = []
+    let rights: Vec<u32> = []
+    for i in 0..many {
+        let old = one_of(known.faces, faces.len(), nothing)
+        if i == 0 {
+            let next: u32 = 1
+            for at in 0..same.len() { if next.to_u64() < old.letters.outlines && u.bit(1) { same[at] = next; next += 1 } }
+        }
+        let f = Font { fit: family + u.count(0), units: u.count(0).to_f32() }
+        f.ascent = u.count(0).to_f32() / f.units
+        f.descent = u.count(0).to_f32() / f.units
+        u.glyphs(count, mut f, one_of(faces, faces.len() - one(i > 0), nothing), i > 0, old, same)
+        if i == 0 {
+            letters.left = u.classes(count, letters.outlines, f)
+            letters.right = u.classes(count, letters.outlines, f)
+            columns = most(letters.right) + 1
+            lefts = Vec.filled(most(letters.left) + 1, 0)
+            rights = Vec.filled(columns, 0)
+            for at in 0..same.len() {
+                if same[at] > 0 { lefts[letters.left[at].to_u64()] = same[at]; rights[letters.right[at].to_u64()] = same[at] }
+            }
+        }
+        kerning = u.distances(lefts, rights, kerning, i > 0, old)
+        f.columns = columns
+        // From font units to em.
+        for v in kerning { f.kerning.push(v.to_f32() / f.units) }
+        for at in 0..f.advances.len() { f.advances[at] = f.advances[at] / f.units }
+        f.letters = letters.clone()
+        faces.push(move f)
+    }
+}
+
+/// The face at this place, or `none` behind the end.
+priv fn one_of(faces: [Font], at: u64, none: Font) -> view Font { if at < faces.len() { faces[at] } else { none } }
+
+priv fn most(of: [u32]) -> u64 {
+    let most: u32 = 0
+    for v in of { most = std.num.max(most, v) }
+    most.to_u64()
+}
+
+/// The next character mostly has the next outline or the next glyph with parts.
+priv fn Unpacker.characters(mut u: Unpacker, mut l: Letters) {
+    let char: u32 = 0
+    let outline: i32 = 1
+    let joined = l.outlines.to_i32()
+    for _ in 0..u.count(0) {
+        char += u.count(2)
+        let joint = u.bit(2)
+        let glyph = (if joint { joined } else { outline }) + u.number(3, 0, 0)
+        if joint { joined = glyph + 1 } else { outline = glyph + 1 }
+        l.chars.push(char)
+        l.glyphs.push(glyph.to_u32())
+        char += 1
+    }
+    for c in 0..LATIN { l.latin.push(l.find(c.to_u32())) }
+}
+
+/// The advance of a finished face in font units again.
+fn Font.wide(f: Font, glyph: u64) -> f32 { std.f32.round(f.advances[glyph] * f.units) }
+
+/// A `bold` face is written as the way from the one before it, `thin`. What `old` has is not written.
+priv fn Unpacker.glyphs(mut u: Unpacker, count: u64, mut f: Font, thin: Font, bold: bool, old: Font, same: [u32]) {
+    let before: f32 = 0.0
+    let face = one(bold)
+    let outlines = same.len()
+    for at in 0..outlines {
+        f.starts.push(f.knots.len())
+        let k = same[at].to_u64()
+        let less = if bold { thin.wide(at) } else { 0.0 }
+        before = if k > 0 { old.wide(k) - less } else { before + u.number(13 + face, 0, 0).to_f32() }
+        f.advances.push(before + less)
+        if k > 0 { for i in old.starts[k]..old.starts[k + 1] { f.knots.push(old.knots[i]) } } else if bold && u.bit(3) { u.bolder(mut f, thin, thin.starts[at], thin.starts[at + 1]) } else { u.outline(mut f.knots) }
+    }
+    f.starts.push(f.knots.len())
+    for at in outlines..count {
+        f.starts.push(f.parts.len())
+        let from = if bold { thin.starts[at + 1] } else { 0 }
+        let parts = if bold { thin.starts[at + 2] - from } else { u.count(4).to_u64() }
+        for i in 0..parts {
+            let p = if bold { thin.parts[from + i] } else { Limb { glyph: u.count(5 + one(i > 0)).to_u64(), x: 0, y: 0 } }
+            p.x += u.number(7 + 2 * face, one(p.x == 0), 0)
+            p.y += u.number(8 + 2 * face, one((if bold { p.y } else { p.x }) == 0), 0)
+            f.parts.push(p)
+        }
+        let first = f.parts[f.starts[at + 1]].glyph
+        let guess = f.advances[first] + (if bold { thin.wide(at) - thin.wide(first) } else { 0.0 })
+        f.advances.push(guess + u.number(11 + face, 0, 0).to_f32())
+    }
+    f.starts.push(f.parts.len())
+}
+
+priv fn Unpacker.outline(mut u: Unpacker, mut out: Vec<Knot>) {
+    let x: i32 = 0
+    let y: i32 = 0
+    for _ in 0..u.count(15) {
+        let dx: i32 = 0
+        let dy: i32 = 0
+        // Whether the last two knots were on the line.
+        let last: u64 = 1
+        let older: u64 = 1
+        let count = u.count(16) + 1
+        for i in 0..count {
+            let came = sign_of(dx) * 3 + sign_of(dy)
+            let on = u.bit(4 + last * 2 + older)
+            let kind = 17 + one(on) + last * 2
+            dx = u.number(kind, came, sign_of(dx))
+            dy = u.number(kind + 4, came * 2 + one(dx == 0), came)
+            x += dx
+            y += dy
+            older = last
+            last = one(on)
+            out.push(Knot { x, y, on, ends: i + 1 == count })
+        }
+    }
+}
+
+/// Every knot moved: as far as another one in the same column or at the same height, or about as far as the one before.
+priv fn Unpacker.bolder(mut u: Unpacker, mut f: Font, thin: Font, from: u64, to: u64) {
+    let moved_x: i32 = 0
+    let moved_y: i32 = 0
+    let how_x: u64 = 1
+    let how_y: u64 = 1
+    let last = Knot { x: 0, y: 0, on: true, ends: false }
+    let begin = f.knots.len()
+    for i in from..to {
+        let s = thin.knots[i]
+        let again_x: Option<i32> = .None
+        let again_y: Option<i32> = .None
+        for j in from..i {
+            let other = thin.knots[j]
+            if other.x == s.x { again_x = .Some(f.knots[begin + j - from].x - s.x) }
+            if other.y == s.y { again_y = .Some(f.knots[begin + j - from].y - s.y) }
+        }
+        let step_x = u.move_by(0, s.x - last.x, s.on, again_x, moved_x, how_x)
+        let step_y = u.move_by(1, s.y - last.y, s.on, again_y, moved_y, how_y)
+        moved_x += step_x
+        moved_y += step_y
+        how_x = sign_of(step_x)
+        how_y = sign_of(step_y)
+        f.knots.push(Knot { x: s.x + moved_x, y: s.y + moved_y, on: s.on, ends: s.ends })
+        last = s
+    }
+}
+
+priv fn Unpacker.move_by(mut u: Unpacker, axis: u64, came: i32, on: bool, again: Option<i32>, moved: i32, how: u64) -> i32 {
+    let far = came.abs()
+    if came != 0 {
+        if again is .Some(move_) {
+            if u.bit(8 + axis * 8 + one(far > 40) * 4 + one(on) * 2 + one(move_ == moved)) { return move_ - moved }
+        }
+    }
+    u.number(25 + axis, (std.num.min(2, far / 40).to_u64() * 3 + how) * 4 + one(on) * 2 + one(came == 0), sign_of(came))
+}
+
+/// A letter with an accent kerns like the letter.
+priv fn Unpacker.classes(mut u: Unpacker, count: u64, outlines: u64, f: Font) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let last: i32 = 0
+    for at in 0..count {
+        let parts = at >= outlines
+        if parts { last = out[f.parts[f.starts[at + 1]].glyph].to_i32() }
+        last += u.number(27 + one(parts), 0, 0)
+        out.push(last.to_u32())
+    }
+    out
+}
+
+/// Mostly the distance of a class beside this one, or in a `bold` face the one of the face before it, `thin`. For two known classes `old` has it.
+priv fn Unpacker.distances(mut u: Unpacker, lefts: [u32], rights: [u32], thin: [i32], bold: bool, old: Font) -> Vec<i32> {
+    let columns = rights.len()
+    let rows = lefts.len()
+    let out: Vec<i32> = Vec.filled(rows * columns, 0)
+    for at in columns..rows * columns {
+        if at % columns == 0 { continue }
+        let known_left = lefts[at / columns]
+        let known_right = rights[at % columns]
+        if known_left > 0 && known_right > 0 { out[at] = std.f32.round(old.between(known_left, known_right) * old.units).to_i32(); continue }
+        let up = out[at - columns]
+        let left = out[at - 1]
+        let corner = out[at - columns - 1]
+        let delta: i32 = 0
+        let place: u64 = 40960
+        let guesses: (i32, i32, i32) = (up, left, 0)
+        let how = one(left == corner) * 4 + one(up == corner) * 2 + one(up == left)
+        if bold {
+            delta = thin[at]
+            place = 43008
+            let as_up = delta == thin[at - columns]
+            let as_left = delta == thin[at - 1]
+            guesses = if as_up { (up, delta, 0) } else if as_left { (left, delta, up) } else { (delta, up, left) }
+            how = one(as_up) * 4 + one(as_left) * 2 + one(up == thin[at - columns])
+        }
+        let (a, b, c) = guesses
+        place += (size_of(a) * 6 + size_of(b)) * 8 + how
+        out[at] = if u.bit(place) { a } else if b != a && u.bit(place + 288) { b } else if c != a && c != b && u.bit(place + 576) { c } else {
+            delta + u.number(29 + one(bold), 0, sign_of(a) * 3 + sign_of(b))
+        }
+    }
+    out
+}

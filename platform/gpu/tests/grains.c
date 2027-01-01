@@ -61,7 +61,7 @@ static void check_order(const FloddGrains *g, uint32_t count) {
     free(first);
 }
 
-// Words as the core sends them, see packages/flodd/grains.blood.
+// Words as the core sends them, see packages/flodd/extras/space/grains.blood.
 static void go_on(FloddGrains *g, uint32_t count, uint32_t half, float radius, float reach) {
     uint32_t words[GRAIN_WORDS] = {GRAIN_LIST, count, half};
     memcpy(words + 8, (float[]){radius, 0.6f, 1.45f, 0.96f, reach, 0.75f}, 24);

@@ -56,7 +56,7 @@ public class StreamTest {
         byte[] body = "Hi".getBytes(StandardCharsets.UTF_8);
         HttpURLConnection c = Jobs.prepare("http://127.0.0.1:" + server.getAddress().getPort() + path, "POST\nContent-Type: text/plain", body, ms);
         List<String> all = new ArrayList<>();
-        Jobs.Result last = Jobs.exchange(c, body, piece -> {
+        Jobs.Reply last = Jobs.exchange(c, body, piece -> {
             all.add(piece.code + " " + new String(piece.body, StandardCharsets.UTF_8) + (piece.head.toLowerCase().contains("x-said: hi") ? "+" : ""));
             if (piece.code == 100) heard.countDown();
         });

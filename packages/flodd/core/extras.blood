@@ -1,0 +1,223 @@
+/// The switchboard: the only file of the core that knows what lies over it. Spaces, animations, effects, particles, looks and SVGs are in folders of
+/// their own below `extras`, and each has a line in every function here that asks for what it can do. The core calls these functions and nothing else.
+///
+/// A line stands behind its part of [[Parts]], so an app without that part has neither the line nor what it calls. To add something new: a folder, a part,
+/// a list in [[Extras]] and [[DrawnExtras]], and its lines below.
+namespace flodd
+
+/// What a [[Tree]] keeps for its nodes, by their id.
+struct Extras {
+    /// What flies in a node, see `particles.blood`.
+    flurries: Vec<Flurry> = []
+    /// What a space has in it, see `space.blood`.
+    spaces: Vec<SpaceView> = []
+    /// What animations show, see `lottie.blood`.
+    reels: Vec<Reel> = []
+    /// What boxes with a shader show, see `effect.blood`.
+    effects: Vec<EffectView> = []
+    /// One of them got other inputs a moment ago.
+    turned: bool = false
+    /// What nodes wear, see `look.blood`.
+    looks: Table<Worn> = Table.new()
+}
+
+/// What a [[DisplayList]] has of them.
+struct DrawnExtras {
+    spaces: Vec<SpaceView> = []
+    reels: Vec<Reel> = []
+    effects: Vec<EffectView> = []
+    /// The layers of looks, and the colours of all their gradients.
+    coats: Vec<Coat> = []
+    stops: Vec<GradientStop> = []
+}
+
+/// What a turned part of the page keeps, see `warp.blood`.
+@derive(Copy)
+struct WarpExtras {
+    /// Where the map in it lies, see `land.blood`.
+    land: Option<MapView> = .None
+}
+
+/// Draws what the node `i` shows of them, after its own box.
+@inline(always)
+priv fn paint_extras(mut t: Tree, i: u64, r: Rect, seen: Rect, clip: Rect, alpha: f32, mut out: DisplayList, parts: Parts) {
+    if parts.space { paint_space(mut t, i, r, alpha, mut out, parts) }
+    if parts.lottie { paint_lottie(t, i, r, alpha, mut out) }
+    if parts.effects { paint_effect(t, i, r, alpha, mut out, parts) }
+    if parts.particles && !t.extras.flurries.is_empty() { paint_particles(t, i, r, seen, clip, alpha, mut out) }
+}
+
+/// The list begins anew. Spaces, animations and effects are kept, as their pictures are.
+@inline(always)
+fn DisplayList.clear_extras(mut l: DisplayList, parts: Parts) { if parts.looks { l.extras.coats.clear(); l.extras.stops.clear() } }
+
+/// Drops those whose node is gone.
+@inline(always)
+fn Tree.drop_extras(mut t: Tree, parts: Parts) {
+    if parts.effects { t.drop_effects() }
+    if parts.space { t.drop_spaces() }
+    if parts.particles { t.drop_flurries() }
+    if parts.lottie { t.drop_reels() }
+}
+
+/// Lets go of what hangs on swarms of a space besides: the worlds of `matter`.
+@inline(always)
+fn drop_swarms(w: [SwarmView]) { drop_heaps(w) }
+
+/// Moves them on to the time `now`, and answers whether something has to be drawn.
+@inline(always)
+fn Tree.move_extras(mut t: Tree, now: f64, parts: Parts) -> bool { parts.particles && !t.extras.flurries.is_empty() && t.fly(now) }
+
+/// Whether some move where the last picture was drawn.
+@inline(always)
+fn Tree.extras_move(t: Tree, parts: Parts) -> bool { parts.particles && t.flying() }
+
+/// Whether their clocks stand still while they are out of sight, see [[Ui.wake]].
+@inline(always)
+fn Parts.nap(parts: Parts) -> bool { parts.drawing || parts.space || parts.lottie || parts.effects }
+
+/// Whether some are drawn finer once they rest, which takes another frame.
+@inline(always)
+fn Tree.extras_rest(t: Tree, parts: Parts) -> bool { parts.effects && t.extras.turned }
+
+@inline(always)
+fn App.rest_extras<S, Msg>(mut app: App<S, Msg>, now: f64, parts: Parts) { if app.ui.tree.extras_rest(parts) { app.rest_effects(now) } }
+
+/// What changed reaches further where something reads the page around it.
+@inline(always)
+fn DisplayList.widen_extras(mut l: DisplayList, window: Size, parts: Parts) { if parts.behind { l.widen(window) } }
+
+/// Whether a touch at `x`, `y` of the window misses what the node `i` stands for in one of them.
+@inline(always)
+fn Ui.misses_extra<Msg>(ui: Ui<Msg>, i: u64, x: f32, y: f32, parts: Parts) -> bool {
+    parts.space && ui.tree.nodes[i].kind is .Spot && ui.taps[i] is .Some(_) && !ui.tree.meets(i, x, y, parts)
+}
+
+/// Whether one of them shows the picture `key`, also where nobody has scrolled to yet.
+fn Tree.extras_show(t: Tree, key: u64, parts: Parts) -> bool {
+    if parts.samples { for e in t.extras.effects { if e.pictures.contains(key) { return true } } }
+    if parts.surfaces { for s in t.extras.spaces { if s.meshes.any({ m => m.picture == key }) { return true } } }
+    false
+}
+
+/// The same for what the command [[Cmd.Film]] with this id draws.
+fn DisplayList.film_draws(l: DisplayList, id: u64, key: u64) -> bool {
+    l.extras.effects.any({ e => e.id == id && e.pictures.contains(key) }) || l.extras.spaces.any({ s => s.id == id && s.meshes.any({ m => m.picture == key }) })
+}
+
+/// The pixels of a picture arrived, or others.
+@inline(always)
+fn Tree.repaint_extras(mut t: Tree, key: u64, parts: Parts) {
+    if parts.samples { t.repaint_sampled(key) }
+    if parts.surfaces { t.repaint_covered(key) }
+}
+
+/// Draws one of them on the processor.
+@inline(always)
+fn lay_extra(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8, parts: Parts) {
+    if parts.space { lay_space(mut c, mut px, clip, list, id, rect, radius, alpha, parts) }
+    if parts.lottie { lay_lottie(mut c, mut px, clip, list, id, rect, radius, alpha) }
+    if parts.effects { lay_effect(mut c, mut px, clip, list, id, rect, radius, alpha, parts) }
+}
+
+/// Hands one of them to the graphics chip.
+@inline(always)
+fn place_extra(mut b: flodd.gpu.Batch, mut boxes: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8, scale: f32, parts: Parts) {
+    if parts.space { place_space(mut b, mut boxes, clip, list, id, rect, radius, alpha, scale, parts) }
+    if parts.lottie { place_lottie(mut b, mut boxes, clip, list, id, rect, radius, alpha, scale) }
+    if parts.effects { place_effect(mut b, mut boxes, clip, list, id, rect, radius, alpha, scale, parts) }
+}
+
+/// In the width of a texture that holds words: a shader is among them.
+const SHADER_WORDS: u32 = 1 << 31
+
+/// The chip got these words for a texture of that width.
+@inline(always)
+fn loaded_extra(mut b: flodd.gpu.Batch, w: u32, words: [u32], parts: Parts) { if parts.effects && w & SHADER_WORDS != 0 { b.know_shader(words) } }
+
+/// What to copy of the page drawn so far, and how to blur it.
+@derive(Copy, Eq, Show)
+struct Behind {
+    /// Whole steps of the smallest copy from the corner of the window on, so that it does not flicker while it moves.
+    area: Box2
+    /// How often the copy is halved.
+    halves: u32 = 0
+    /// The spread of the bell curve in pixels of the smallest copy. 0 does not blur.
+    sigma: f32 = 0.0
+}
+
+/// Whether one of them draws the box of the node `i` in place of the core: a look.
+@inline(always)
+fn Tree.wears(mut t: Tree, i: u64, parts: Parts) -> bool { parts.looks && t.dressed(i) }
+
+/// How far that is seen, with its shadows. The functions after it draw it: below what is inside, over it, a colour all over it, around the picture that
+/// was drawn last, and the layer that holds all inside.
+@inline(always)
+fn Tree.worn_reach(t: Tree, i: u64, r: Rect) -> Rect { t.look_reach(i, r) }
+@inline(always)
+fn paint_worn(t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList) { paint_look(t, i, r, alpha, mut out) }
+@inline(always)
+fn paint_worn_top(t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList) { paint_look_top(t, i, r, alpha, mut out) }
+@inline(always)
+fn paint_worn_flood(t: Tree, i: u64, r: Rect, color: Color, mut out: DisplayList) { paint_look_flood(t, i, r, color, mut out) }
+@inline(always)
+fn round_worn(t: Tree, i: u64, mut out: DisplayList) { round_picture(t, i, mut out) }
+@inline(always)
+fn paint_worn_layer(t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList) { paint_layer(t, i, r, alpha, mut out) }
+
+/// How light the point `x`, `y` is with the layer `at` of a look over `under`.
+@inline(always)
+fn DisplayList.worn_light(l: DisplayList, at: u64, rect: Rect, k: f32, alpha: f32, x: f32, y: f32, under: f32) -> f32 { l.look_light(at, rect, k, alpha, x, y, under) }
+
+/// Whether what is inside the node becomes one layer, see `group.blood`.
+@inline(always)
+fn Tree.is_layer(mut t: Tree, i: u64, parts: Parts) -> bool { parts.groups && t.grouped(i) }
+
+/// How a layer is cut.
+fn Tree.cut_of(t: Tree, id: u64) -> Option<Hole> { if t.extras.looks.get(id) is .Some(w) { w.look.cut.clone() } else { .None } }
+
+@inline(always)
+fn cut_extra(mut c: flodd.raster.Canvas, hole: Option<Hole>, mut px: [u32], parts: Parts) { if parts.groups && hole is .Some(h) { c.cut_leaf(h, mut px) } }
+
+/// Whether the layer `at` of a look reads the page around it.
+fn DisplayList.reads_behind(l: DisplayList, at: u64) -> bool { l.extras.coats[at].looks_around(1.0) is .Some(_) }
+
+/// Draws the layer `at` of a look on the processor.
+@inline(always)
+fn lay_worn(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, fonts: Fonts, at: u64, rect: Rect, k: f32, alpha: f32, parts: Parts) {
+    if parts.looks { for part in list.extras.coats[at].shown(rect, k, c.scale, clip) { lay_look(mut c, mut px, part, list, fonts, at, rect, k, alpha, parts) } }
+}
+
+/// Hands it to the graphics chip. The batch may be full before the end.
+@inline(always)
+fn place_worn(mut b: flodd.gpu.Batch, mut boxes: [u32], mut atlas: [u8], clip: Box2, list: DisplayList, at: u64, rect: Rect, k: f32, alpha: f32, scale: f32, view: Box2, parts: Parts) {
+    if parts.looks {
+        for part in list.extras.coats[at].shown(rect, k, scale, clip) { place_look(mut b, mut boxes, mut atlas, part, list, at, rect, k, alpha, scale, view, parts); if b.full { return } }
+    }
+}
+
+/// Whether a file is a picture that is drawn in place of decoded: an SVG.
+@inline(always)
+fn Picture.is_drawn(p: Picture, svg: bool) -> bool { svg && is_svg(p.bytes) }
+
+/// Whether it can become one, from its first byte.
+@inline(always)
+fn may_be_drawn(file: [u8]) -> bool { !file.is_empty() && (file[0] <= '<' || file[0] == 0xef) }
+
+@inline(always)
+fn read_drawn(move file: Vec<u8>) -> Picture fails { image.Error } { read_svg(move file)? }
+
+/// The size of a picture in the layout.
+@inline(always)
+fn Picture.lies(p: Picture, svg: bool) -> Size { p.shape(svg) }
+
+/// The number of the size in which a drawn picture has one pixel for each of the screen in the box `b`, and the sides by that number.
+@inline(always)
+fn Picture.drawn_level(p: Picture, b: Box2, stretch: bool) -> u32 { p.svg_level(b, stretch) }
+
+@inline(always)
+fn drawn_sides(level: u32) -> (u32, u32) { svg_sides(level) }
+
+/// Marks on the picture what a development build finds wrong with the page.
+@inline(always)
+fn App.paint_checks<S, Msg>(mut app: App<S, Msg>, parts: Parts) { if parts.checks { app.paint_overflows() } }

@@ -100,14 +100,14 @@ static void frame(double now) {
     if (!desk_app) return;
     int32_t damage[4] = {0};
     uint32_t bits = win.pixels ? desk_frame(now, win.pixels, (size_t)win.width * (size_t)win.height, damage) : desk_frame(now, NULL, 0, NULL);
-    if (bits & FL_AGAIN) return;
-    if (win.pixels && bits & FL_CHANGED) renew(damage[1], damage[1] + damage[3]);
-    if (settles(bits & FL_ANIMATING) || bits & FL_CHANGED) {
+    if (bits & FRAME_AGAIN) return;
+    if (win.pixels && bits & FRAME_CHANGED) renew(damage[1], damage[1] + damage[3]);
+    if (settles(bits & FRAME_ANIMATING) || bits & FRAME_CHANGED) {
         if (win.gl) gtk_gl_area_queue_render(GTK_GL_AREA(win.area));
         gtk_widget_queue_draw(win.view);
     }
-    if (bits & (FL_CHANGED | FL_REWORDED)) reader_changed();
-    int dark = (bits & FL_DARK_TOP) != 0;
+    if (bits & (FRAME_CHANGED | FRAME_REWORDED)) reader_changed();
+    int dark = (bits & FRAME_DARK_TOP) != 0;
     if (dark == win.dark) return;
     // The frame of the window goes with the app.
     win.dark = dark;
@@ -218,7 +218,7 @@ static void tell_around(void) {
         text = (float)g_settings_get_double(win.desktop, "text-scaling-factor");
     }
     if (win.eyes && g_settings_get_boolean(win.eyes, "high-contrast")) sharp = TRUE;
-    desk_around(-1, FL_MOUSE | (dark ? FL_DARK : 0) | (moves ? 0 : FL_STILL) | (sharp ? FL_CONTRAST : 0), text, language);
+    desk_around(-1, AROUND_MOUSE | (dark ? AROUND_DARK : 0) | (moves ? 0 : AROUND_STILL) | (sharp ? AROUND_CONTRAST : 0), text, language);
 }
 
 static void view_size_allocate(GtkWidget *view, int width, int height, int baseline) {
@@ -324,7 +324,7 @@ static void show_menu(void) {
 
 static void menu_action(GtkWidget *view, const char *name, GVariant *none) {
     (void)view; (void)none;
-    desk_key(!strcmp(name, "text.cut") ? KEY_CUT : !strcmp(name, "text.copy") ? KEY_COPY : !strcmp(name, "text.paste") ? KEY_PASTE : KEY_ALL, false);
+    desk_key(!strcmp(name, "text.cut") ? KEY_CUT : !strcmp(name, "text.copy") ? KEY_COPY : !strcmp(name, "text.paste") ? KEY_PASTE : KEY_SELECT_ALL, false);
 }
 
 static gboolean pointer(GtkEventControllerLegacy *controller, GdkEvent *event, gpointer none) {
@@ -335,24 +335,24 @@ static gboolean pointer(GtkEventControllerLegacy *controller, GdkEvent *event, g
     switch ((int)gdk_event_get_event_type(event)) {
     case GDK_BUTTON_PRESS:
         place(event, &x, &y);
-        if (gdk_button_event_get_button(event) == GDK_BUTTON_SECONDARY && (win.look & FL_BEAM || desk_field()->id)) show_menu();
+        if (gdk_button_event_get_button(event) == GDK_BUTTON_SECONDARY && (win.look & ANSWER_BEAM || desk_field()->id)) show_menu();
         if (gdk_button_event_get_button(event) != GDK_BUTTON_PRIMARY) return FALSE;
-        desk_pointer(FL_DOWN, 0, (float)x, (float)y, true);
+        desk_pointer(EVENT_DOWN, 0, (float)x, (float)y, true);
         return TRUE;
     case GDK_BUTTON_RELEASE:
         if (gdk_button_event_get_button(event) != GDK_BUTTON_PRIMARY) return FALSE;
         place(event, &x, &y);
-        desk_pointer(FL_UP, 0, (float)x, (float)y, true);
+        desk_pointer(EVENT_UP, 0, (float)x, (float)y, true);
         return TRUE;
     case GDK_MOTION_NOTIFY:
         place(event, &win.x, &win.y);
-        if (gdk_event_get_modifier_state(event) & GDK_BUTTON1_MASK) desk_pointer(FL_MOVE, 0, (float)win.x, (float)win.y, true);
+        if (gdk_event_get_modifier_state(event) & GDK_BUTTON1_MASK) desk_pointer(EVENT_MOVE, 0, (float)win.x, (float)win.y, true);
         else desk_hover((float)win.x, (float)win.y);
         return FALSE;
     case GDK_TOUCH_BEGIN: case GDK_TOUCH_UPDATE: case GDK_TOUCH_END: case GDK_TOUCH_CANCEL: {
         GdkEventType type = gdk_event_get_event_type(event);
         place(event, &x, &y);
-        desk_pointer(type == GDK_TOUCH_BEGIN ? FL_DOWN : type == GDK_TOUCH_UPDATE ? FL_MOVE : type == GDK_TOUCH_END ? FL_UP : FL_CANCEL, finger, (float)x, (float)y, false);
+        desk_pointer(type == GDK_TOUCH_BEGIN ? EVENT_DOWN : type == GDK_TOUCH_UPDATE ? EVENT_MOVE : type == GDK_TOUCH_END ? EVENT_UP : EVENT_CANCEL, finger, (float)x, (float)y, false);
         return TRUE;
     }
     case GDK_TOUCHPAD_PINCH: {
@@ -380,7 +380,7 @@ static gboolean wheel(GtkEventControllerScroll *controller, double dx, double dy
     float x = (float)win.x, y = (float)win.y;
     if (held & GDK_CONTROL_MASK) desk_zoom(x, y, (float)(dy * unit));
     else {
-        uint32_t pad = notches ? 0 : FL_PAD_HELD;
+        uint32_t pad = notches ? 0 : WHEEL_HELD;
         if (dx) desk_wheel(true, pad, x, y, (float)(dx * unit), 0);
         if (dy) desk_wheel(false, pad, x, y, (float)(dy * unit), notches ? GLIDE : 0);
     }
@@ -396,13 +396,13 @@ static void fingers(GtkEventControllerScroll *controller, gpointer pad) {
 // They left it while the page moved, at pixels per millisecond.
 static void roll_on(GtkEventControllerScroll *controller, double vx, double vy, gpointer none) {
     (void)controller; (void)vx; (void)none;
-    if (fabs(vy) > 0.05) desk_wheel(false, FL_PAD_ROLLS, (float)win.x, (float)win.y, (float)(vy * ROLL), ROLL);
+    if (fabs(vy) > 0.05) desk_wheel(false, WHEEL_ROLLS, (float)win.x, (float)win.y, (float)(vy * ROLL), ROLL);
 }
 
 void face_look(uint32_t bits) {
     if (bits == win.look) return;
     win.look = bits;
-    gtk_widget_set_cursor_from_name(win.view, bits & FL_HAND ? "pointer" : bits & FL_BEAM ? "text" : NULL);
+    gtk_widget_set_cursor_from_name(win.view, bits & ANSWER_HAND ? "pointer" : bits & ANSWER_BEAM ? "text" : NULL);
 }
 
 // Keys and input methods
@@ -595,8 +595,8 @@ static void view_init(View *self) {
     GtkEventController *scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES | GTK_EVENT_CONTROLLER_SCROLL_KINETIC);
     g_signal_connect(all, "event", G_CALLBACK(pointer), NULL);
     g_signal_connect(motion, "leave", G_CALLBACK(left), NULL);
-    g_signal_connect(scroll, "scroll-begin", G_CALLBACK(fingers), GUINT_TO_POINTER(FL_PAD_HELD));
-    g_signal_connect(scroll, "scroll-end", G_CALLBACK(fingers), GUINT_TO_POINTER(FL_PAD_ROLLS));
+    g_signal_connect(scroll, "scroll-begin", G_CALLBACK(fingers), GUINT_TO_POINTER(WHEEL_HELD));
+    g_signal_connect(scroll, "scroll-end", G_CALLBACK(fingers), GUINT_TO_POINTER(WHEEL_ROLLS));
     g_signal_connect(scroll, "scroll", G_CALLBACK(wheel), NULL);
     g_signal_connect(scroll, "decelerate", G_CALLBACK(roll_on), NULL);
     gtk_widget_add_controller(view, all);

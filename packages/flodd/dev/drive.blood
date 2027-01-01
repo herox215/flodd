@@ -1,0 +1,68 @@
+/// Lets an agent use the running app of a development build, see packages/command/agent/live.blood: a host hands in one request, draws a
+/// frame, and hands back what is on the screen then. Nothing of it is in an app that does not call it.
+namespace flodd.embed
+
+/// What a request begins with: a kind, 0 to only look, an id of 8 bytes and three `f32`, all with the lowest byte first. A text can follow.
+/// The id is the kind of the event, with the number of the finger in its upper half, and the three numbers are its own, see [[Host.event]].
+priv const EVENT: u32 = 1
+/// The first number is the kind of the action and the second its value, see [[Host.act]].
+priv const ACTION: u32 = 2
+priv const TYPE: u32 = 3
+/// A short touch at the place of the first two numbers.
+priv const TOUCH: u32 = 4
+
+/// These only ask, and [[Host.drive]] answers the question itself, for [[Host.seen]].
+priv const ASK_STATE: u32 = 6
+priv const ASK_BOXES: u32 = 7
+priv const ASK_STATS: u32 = 8
+pub const STATE: u32 = 0x80000006
+pub const BOXES: u32 = 0x80000007
+pub const STATS: u32 = 0x80000008
+
+/// Carries out a request. The answer belongs into [[Host.seen]]: the bits of the event, or `USED`.
+pub fn Host.drive<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, ask: [u8], now: f64, view: (S, mut flodd.Ui<Msg>) -> (), on: (mut S, move Msg, mut flodd.Work<Msg>) -> (), parts: flodd.Parts = flodd.Parts { }) -> u32 {
+    if ask.len() < 24 { return 0 }
+    let n: [u32; 6] = [0; 6]
+    for i in 0..24u64 { n[i / 4] |= ask[i].to_u32() << (i % 4 * 8).to_u32() }
+    let (a, b, c) = (std.f32.from_bits(n[3]), std.f32.from_bits(n[4]), std.f32.from_bits(n[5]))
+    match n[0] {
+        EVENT => host.event(n[1], n[2], a, b, c, now, view, on, parts)
+        ACTION => host.act(n[1].to_u64() | n[2].to_u64() << 32, a.to_u32(), b, view, on, parts)
+        TOUCH => host.event(DOWN, 0, a, b, 0.0, now, view, on, parts) | host.event(UP, 0, a, b, 0.0, now, view, on, parts)
+        TYPE => if host.app.event(.Text(flodd.text_from(ask[24..ask.len()])), view, on, parts) { USED } else { 0 }
+        ASK_STATE => STATE
+        ASK_BOXES => BOXES
+        ASK_STATS => STATS
+        _ => USED
+    }
+}
+
+/// The screen after a frame: 9 numbers, the list of [[Host.semantics]] and the texts. The numbers are what [[Host.drive]] answered,
+/// 1 while something moves, the size of the window as two `f32`, how often a key was given twice, how many entries the list has, and
+/// the bytes of its text, of what is larger than its box, and of what the app copied. The system does not get that, once the answer fits in `room`.
+///
+/// For `STATE`, `BOXES` and `STATS` it is what `inspect.blood` says instead.
+pub fn Host.seen<S: flodd.Keep, Msg>(mut host: Host<S, Msg>, bits: u32, room: u64, parts: flodd.Parts = flodd.Parts { }) -> Vec<u8> {
+    match bits {
+        STATE => return host.app.state_bytes()
+        BOXES => return std.bytes.of_str(host.app.inspect())
+        STATS => return host.app.stats_bytes()
+        _ => ()
+    }
+    let list = flodd.Semantics { }
+    host.app.semantics(mut list, parts)
+    let words: Vec<u32> = []
+    for s in list.items { push(mut words, s) }
+    let large = std.text.join(host.app.overflows().map { o => o.say() }, "\n")
+    let copied = if bits & COPY != 0 { host.app.copied.clone() ?? "" } else { "" }
+    let out: Vec<u8> = []
+    let size = host.app.ui.window
+    for n in [bits, if host.app.moves(parts) || host.app.ui.tree.extras_move(parts) { 1 } else { 0 }, size.w.to_bits(), size.h.to_bits(), host.app.ui.duplicate_keys, list.items.len().to_u32(), list.text.len().to_u32(), large.len().to_u32(), copied.len().to_u32()] { out.push_u32_le(n) }
+    for n in words { out.push_u32_le(n) }
+    for text in [list.text, large, copied] { out.push_str(text) }
+    if out.len() <= room {
+        if bits & COPY != 0 { host.app.copied = .None }
+        if bits & PASTE != 0 { host.app.wants_paste = false }
+    }
+    out
+}

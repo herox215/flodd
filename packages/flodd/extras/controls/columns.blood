@@ -1,0 +1,38 @@
+/// Tables.
+namespace flodd
+
+/// `rows` lines with one cell for each of `heads`, below a line with those. `shares` divides the width
+/// between the columns. `body` builds the cell of a row and a column. All rows exist; for thousands of
+/// them put [[Ui.cells]] into a `ui.list`, and `ui.meaning(flodd.Meaning { role: .Table })` before the column that holds the heads and that list.
+@inline
+pub fn Ui.table<Msg>(mut ui: Ui<Msg>, heads: [str], shares: [f32], rows: u64, th: Theme, body: (mut Ui<Msg>, u64, u64) -> ()) {
+    ui.meaning(Meaning { role: .Table })
+    let place = open(mut ui, .Column, Style { w: .Fill })
+    cells_as(mut ui, shares, .Head, Sorted { by: NEVER }) { mut ui, col => ui.text(heads[col], TextStyle { size: th.text_size * 0.875, color: th.muted, bold: true }) }
+    for row in 0..rows {
+        ui.divider(th)
+        ui.cells(shares) { mut ui, col => body(mut ui, row, col) }
+    }
+    close(mut ui, place)
+}
+
+/// One line of a table.
+@inline
+pub fn Ui.cells<Msg>(mut ui: Ui<Msg>, shares: [f32], body: (mut Ui<Msg>, u64) -> ()) { cells_as(mut ui, shares, .Cell, Sorted { by: NEVER }) { mut ui, col => body(mut ui, col) } }
+
+/// A column that no table has.
+priv const NEVER: u64 = 1 << 32
+
+@inline
+priv fn cells_as<Msg>(mut ui: Ui<Msg>, shares: [f32], role: Role, sorted: Sorted, body: (mut Ui<Msg>, u64) -> ()) {
+    ui.meaning(Meaning { role: .Row })
+    let place = open(mut ui, .Row, Style { w: .Fill, cross: .Center })
+    for col in 0..shares.len() {
+        let on = sorted.by == col
+        ui.meaning(Meaning { role, on, value: if on && sorted.down { 1.0 } else { 0.0 } })
+        let cell = open(mut ui, .Row, Style { grow: shares[col], pad: Insets.xy(8.0, 10.0), cross: .Center })
+        body(mut ui, col)
+        close(mut ui, cell)
+    }
+    close(mut ui, place)
+}

@@ -1,4 +1,4 @@
-// Draws the layers of looks, see packages/flodd/look_gpu.blood: gradients, soft shadows and borders. Only an app with `Ui.look` has this.
+// Draws the layers of looks, see packages/flodd/extras/look/look_gpu.blood: gradients, soft shadows and borders. Only an app with `Ui.look` has this.
 import { DEVICE } from "./jobs.js"
 
 DEVICE.looks = (gl, link, boxes) => {

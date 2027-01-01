@@ -1,0 +1,85 @@
+/// Repairs damaged bytes with the Reed-Solomon code of QR: half as many wrong ones as it has bytes for repairs.
+namespace flodd.scan
+
+/// Numbers from 0 to 255 in which every division works, by their powers of 2 and the logarithms.
+priv struct Field { power: Vec<u8>, log: Vec<u8> }
+
+fn Field.new() -> Field {
+    let power: Vec<u8> = Vec.with_capacity(512)
+    let log: Vec<u8> = Vec.filled(256, 0)
+    let x = 1u32
+    for i in 0..510u64 {
+        power.push(x.to_u8())
+        if i < 255 { log[x.to_u64()] = i.to_u8() }
+        x = (x << 1) ^ ((x >> 7) * 0x11d)
+    }
+    Field { power: move power, log: move log }
+}
+
+priv fn Field.times(f: Field, a: u8, b: u8) -> u8 {
+    if a == 0 || b == 0 { 0 } else { f.power[f.log[a.to_u64()].to_u64() + f.log[b.to_u64()].to_u64()] }
+}
+
+/// `b` is not 0.
+priv fn Field.over(f: Field, a: u8, b: u8) -> u8 {
+    if a == 0 { 0 } else { f.power[f.log[a.to_u64()].to_u64() + 255 - f.log[b.to_u64()].to_u64()] }
+}
+
+/// The value of a polynomial, its lowest power first, at 2 to the power of `at`.
+priv fn Field.value(f: Field, poly: [u8], at: u64) -> u8 {
+    let v = 0u8
+    for i in 0..poly.len() { v = f.times(v, f.power[at]) ^ poly[poly.len() - 1 - i] }
+    v
+}
+
+/// Answers false when there is too much damage.
+fn Field.repair(f: Field, mut word: Vec<u8>, extra: u64) -> bool {
+    let signs: Vec<u8> = []
+    let damaged = false
+    for i in 0..extra {
+        let v = 0u8
+        for b in word { v = f.times(v, f.power[i]) ^ b }
+        if v != 0 { damaged = true }
+        signs.push(v)
+    }
+    if !damaged { return true }
+    // Berlekamp and Massey: the shortest polynomial whose roots say where the wrong bytes are.
+    let places: Vec<u8> = Vec.filled(extra + 1, 0)
+    places[0] = 1
+    let old = places.clone()
+    let wrong: u64 = 0
+    let last = 1u8
+    let shift: u64 = 1
+    for n in 0..extra {
+        let d = signs[n]
+        for i in 1..wrong + 1 { d = d ^ f.times(places[i], signs[n - i]) }
+        if d == 0 { shift += 1; continue }
+        let before = places.clone()
+        let by = f.over(d, last)
+        for i in shift..extra + 1 { places[i] = places[i] ^ f.times(by, old[i - shift]) }
+        if 2 * wrong <= n { wrong = n + 1 - wrong; old = move before; last = d; shift = 1 } else { shift += 1 }
+    }
+    if 2 * wrong > extra { return false }
+    places.truncate(wrong + 1)
+    // Forney: how wrong they are.
+    let sizes: Vec<u8> = []
+    for i in 0..extra {
+        let v = 0u8
+        for j in 0..std.num.min(i, wrong) + 1 { v = v ^ f.times(places[j], signs[i - j]) }
+        sizes.push(v)
+    }
+    // The derivative has only the odd powers, each one lower.
+    let slope: Vec<u8> = []
+    for i in 1..wrong + 1 { slope.push(if i % 2 == 1 { places[i] } else { 0 }) }
+    let found: u64 = 0
+    for back in 0..word.len() {
+        let at = (255 - back) % 255
+        if f.value(places, at) != 0 { continue }
+        let down = f.value(slope, at)
+        if down == 0 { return false }
+        let i = word.len() - 1 - back
+        word[i] = word[i] ^ f.times(f.power[back], f.over(f.value(sizes, at), down))
+        found += 1
+    }
+    found == wrong
+}

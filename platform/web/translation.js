@@ -1,7 +1,9 @@
 // The translation that a browser offers. It changes the texts of the page, which nobody sees, because the app draws its
 // own. So as soon as the browser has changed one, this shows it every text of the app, each in an element of its own, and
-// hands the app what became of them. The app draws them and lays itself out again. See packages/flodd/said.blood.
-const SAID = 0x40000000, APART = "\u001e"
+// hands the app what became of them. The app draws them and lays itself out again. See packages/flodd/core/semantics/said.blood.
+import { ORDER } from "./numbers.js"
+
+const APART = "\u001e"
 const MOST = 2000 // texts that are kept, so that one that comes back needs no new translation
 
 // `root` holds the elements of reader.js. An element there knows as `said` what was written into it.
@@ -10,7 +12,7 @@ export function translation({ e, app, lend, ask, root }) {
   const known = new Map() // a text of the app: its element
   const source = new Map() // a translated text: the text of the app
   const bytes = text => new TextEncoder().encode(text)
-  const say = (old, now) => lend(bytes(old), (h, hn) => lend(bytes(now), (b, bn) => e.fl_answer(app, SAID, 0, h, hn, b, bn)))
+  const say = (old, now) => lend(bytes(old), (h, hn) => lend(bytes(now), (b, bn) => e.fl_answer(app, ORDER.said, 0, h, hn, b, bn)))
   // The element that holds what changed.
   const holder = (record, within) => {
     let el = record.target

@@ -1,17 +1,14 @@
 // Browser host for a Flodd app: moves events in and frames out, and sleeps while nothing moves.
-import { AGAIN, ANIMATING, CHANGED, earlyGpu } from "./screen.js"
-import { MAC, USED, typing } from "./typing.js"
+import { ANSWER, AROUND, EVENT, FRAME, KEY, WHEEL } from "./numbers.js"
+import { earlyGpu } from "./screen.js"
+import { MAC, typing } from "./typing.js"
 import { pages } from "./history.js"
 import { DEVICE, jobs } from "./jobs.js"
 import { decoder } from "./decoder.js"
 import { systemWords } from "./words.js"
-import { REWORDED, reader } from "./reader.js"
+import { reader } from "./reader.js"
 import { translation } from "./translation.js"
 import { printing } from "./print.js"
-const KIND = { down: 1, move: 2, up: 3, cancel: 4, wheel: 5, key: 6, resize: 7, pause: 10, system: 11, hover: 12, around: 13 }
-const ESCAPE = 7, BACK = 8
-const HELD = 8, HAND = 16, BEAM = 32
-const EDITED = 8, BACKS = 8
 const GLIDE = 45 // ms in which about two thirds of the way are done
 const LINE = 40, NOTCH = 120
 const WIDE = 700 // from here on a page loads the pictures of its wide form
@@ -19,7 +16,7 @@ const UNSEEN = 100 // ms after which the start goes on without a frame
 const SAVED = 200 // ms that the first frame waits for what is saved
 const FINER = 1.5 // times as many pixels across and down as the screen shows, for who zooms into a page that is larger than it
 const RESTS = 200 // ms after which the browser has zoomed
-const PAD_HELD = 4, PAD_ROLLS = 8, LULL = 100, MOUSE = 2, DARK = 4, STILL = 8, CONTRAST = 16, COVERED = 32 // see packages/flodd/embed.blood
+const LULL = 100 // ms without a wheel after which the fingers begin anew
 
 // A file is given as its bytes or as what `fetch` answers.
 async function bytesOf(file) {
@@ -129,7 +126,7 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
   // The first frame takes about as long as all before it, so the page can answer in between.
   await new Promise(done => setTimeout(done))
   const words = systemWords()
-  const useSystem = () => e.fl_event(app, KIND.system, 0, dense, 0, 0, 0)
+  const useSystem = () => e.fl_event(app, EVENT.system_text, 0, dense, 0, 0, 0)
   useSystem()
   const picture = (name, bytes) => lend(new TextEncoder().encode(name), (n, nn) => lend(bytes, (b, bn) => e.fl_picture(app, n, nn, b, bn)))
   const addPicture = (name, bytes) => { if (!bytes.length || !picture(name, bytes)) console.warn(`${name} is not a picture`) }
@@ -176,7 +173,7 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
   // A step of a wheel or a key moves the page smoothly, as browsers do. `rest` is what is left of the way.
   const calm = matchMedia("(prefers-reduced-motion: reduce)")
   let rest = 0, over = [0, 0], glided = 0, padded = -LULL
-  const roll = (id, x, y, way) => { voice.push(); return send(KIND.wheel, id, x, y, way) }
+  const roll = (id, x, y, way) => { voice.push(); return send(EVENT.wheel, id, x, y, way) }
   const glide = (x, y, way) => {
     voice.push()
     if (calm.matches) return roll(0, x, y, way)
@@ -189,7 +186,7 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
     const part = Math.abs(rest) < 1 ? rest : rest * (1 - Math.exp((glided - now) / GLIDE))
     rest -= part
     glided = now
-    e.fl_event(app, KIND.wheel, 0, ...over, part, performance.now())
+    e.fl_event(app, EVENT.wheel, 0, ...over, part, performance.now())
   }
 
   // What the system is like. Some browsers keep its accent colour to themselves.
@@ -204,9 +201,9 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
     ink.fillStyle = "#000001"
     ink.fillStyle = "AccentColor"
     const known = /^#(?!000001)(\w{6})$/.exec(ink.fillStyle)
-    const is = (fine.matches && MOUSE) | (night.matches && DARK) | (calm.matches && STILL) | (covered && COVERED)
+    const is = (fine.matches && AROUND.mouse) | (night.matches && AROUND.dark) | (calm.matches && AROUND.still) | (covered && AROUND.covered)
 //#ifdef CONTRAST
-      | (sharp.matches && CONTRAST)
+      | (sharp.matches && AROUND.contrast)
 //#endif
     // The size of texts that the person set in the browser, whose usual one is 16.
     const text = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
@@ -217,7 +214,7 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
     if (own) tongue = navigator.languages.find(one => one.startsWith(own)) ?? own
 //#endif
     const [language, ...more] = tongue.split("-")
-    e.fl_event(app, KIND.around, is, known ? parseInt(known[1], 16) : -1, text, letters(language) << 10 | letters(more.at(-1) ?? ""), 0)
+    e.fl_event(app, EVENT.around, is, known ? parseInt(known[1], 16) : -1, text, letters(language) << 10 | letters(more.at(-1) ?? ""), 0)
   }
   tellAround()
   const wishes = [fine, night, calm]
@@ -234,22 +231,22 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
     const t0 = performance.now()
     let bits = screen.frame(now, all)
     // Words come in a few rounds: measured, then drawn, and once more for rows that came into view.
-    for (let round = 0; bits & AGAIN && words.ready() && round < 8; round++) { work(); bits = screen.frame(now, all) }
-    if (bits & AGAIN) ask()
+    for (let round = 0; bits & FRAME.again && words.ready() && round < 8; round++) { work(); bits = screen.frame(now, all) }
+    if (bits & FRAME.again) ask()
     const core = performance.now() - t0
     work()
-    if (bits & EDITED) keyboard?.mirror()
-    places.sync(bits >>> BACKS)
-    voice?.frame(bits & (CHANGED | REWORDED))
-    if (bits & CHANGED && mouse) hover()
-    if (bits & CHANGED) looked = false
+    if (bits & FRAME.edited) keyboard?.mirror()
+    places.sync(bits >>> FRAME.backs)
+    voice?.frame(bits & (FRAME.changed | FRAME.reworded))
+    if (bits & FRAME.changed && mouse) hover()
+    if (bits & FRAME.changed) looked = false
     loadShown()
 //#ifdef MATTER
     fall ??= DEVICE.matter({ e, app, module: DEVICE.module }, ask)
     fall()
 //#endif
-    onFrame?.({ core, changed: !!(bits & CHANGED) })
-    if (bits & ANIMATING || rest) ask()
+    onFrame?.({ core, changed: !!(bits & FRAME.changed) })
+    if (bits & FRAME.animating || rest) ask()
   }
 
   const send = (kind, id, a, b, c) => {
@@ -264,8 +261,8 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
   let mouse = null
   const places = pages(() => {
     // Here Back leaves the screen, so the text field must not take it.
-    if (keyboard?.open()) send(KIND.key, 0, ESCAPE, 0, 0)
-    send(KIND.key, 0, BACK, 0, 0)
+    if (keyboard?.open()) send(EVENT.key, 0, KEY.escape, 0, 0)
+    send(EVENT.key, 0, KEY.back, 0, 0)
     keyboard?.mirror()
   }, paths)
   const work = jobs({ e, app, canvas, lend, ask, decode: decoder(), words, more, places, service, whole, texts: all => translated?.(all) })
@@ -295,8 +292,8 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
   if (!first) addEventListener("click", tapped)
   await Promise.all([whole, new Promise(done => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, UNSEEN) })])
   keyboard = typing({ e, app, canvas, input, lend, send, ask, now })
-  voice = reader({ e, app, canvas, now, keyboard, link: places.link, acted: () => { work(); ask() }, leave: () => send(KIND.key, 0, ESCAPE, 0, 0) })
-  printing({ voice, resize: high => { send(KIND.resize, 0, w, high ?? h, dense); now() } })
+  voice = reader({ e, app, canvas, now, keyboard, link: places.link, acted: () => { work(); ask() }, leave: () => send(EVENT.key, 0, KEY.escape, 0, 0) })
+  printing({ voice, resize: high => { send(EVENT.resize, 0, w, high ?? h, dense); now() } })
   translated = translation({ e, app, lend, ask, root: voice.root })
   // Two fingers, or Ctrl and the wheel, zoom the browser's page, unless they are on something that the app zooms.
   let held = 0
@@ -305,10 +302,10 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
   // That press is for the browser and its menu, up to its end: another button, or Ctrl with a click on a Mac.
   let theirs = false
   function hover([x, y] = mouse) {
-    const bits = e.fl_event(app, KIND.hover, 0, x, y, 0, performance.now())
-    const look = bits & HAND ? "pointer" : bits & BEAM ? "text" : ""
+    const bits = e.fl_event(app, EVENT.hover, 0, x, y, 0, performance.now())
+    const look = bits & ANSWER.hand ? "pointer" : bits & ANSWER.beam ? "text" : ""
     for (const el of [canvas, voice.root]) if (el.style.cursor !== look) el.style.cursor = look
-    if (bits & USED) ask()
+    if (bits & ANSWER.used) ask()
   }
   // How large the browser shows the page when a second finger comes, 0 with one. A browser that zooms does not always say that it has taken the first one.
   let zoom = 0
@@ -316,19 +313,19 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
     if (ev.pointerType === "mouse") {
       const r = box()
       mouse = ev.buttons ? null : [ev.clientX - r.left, ev.clientY - r.top]
-      if (kind === KIND.move && mouse) return hover()
+      if (kind === EVENT.move && mouse) return hover()
     }
-    if (kind === KIND.down) {
+    if (kind === EVENT.down) {
       by = ev.pointerType
       theirs = ev.button > 0 || (MAC && ev.ctrlKey)
     }
     if (theirs) {
-      if (kind === KIND.down && !voice.leaves(ev)) keyboard.offer(ev, voice.root)
+      if (kind === EVENT.down && !voice.leaves(ev)) keyboard.offer(ev, voice.root)
       return
     }
-    if (kind === KIND.down && voice.leaves(ev)) return
+    if (kind === EVENT.down && voice.leaves(ev)) return
     const r = box()
-    if (kind === KIND.down) {
+    if (kind === EVENT.down) {
       rest = 0
       zoom = ev.isPrimary ? 0 : visualViewport.scale
       voice.down(ev)
@@ -336,20 +333,20 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
       const fills = ev.target.autocomplete && ev.target.autocomplete !== "off"
       ;(fills ? ev.target : canvas).setPointerCapture(ev.pointerId)
     }
-    if (kind === KIND.move) voice.push()
+    if (kind === EVENT.move) voice.push()
     // The pointer must not take the focus from the text input.
     ev.preventDefault()
-    const bits = send(zoom && zoom !== visualViewport.scale ? KIND.cancel : kind, ev.pointerId, ev.clientX - r.left, ev.clientY - r.top, ev.pointerType === "mouse" ? 1 : 0)
-    held = bits & HELD
-    if (kind !== KIND.move) keyboard.pointer(bits)
-    if (kind === KIND.up) voice.up()
+    const bits = send(zoom && zoom !== visualViewport.scale ? EVENT.cancel : kind, ev.pointerId, ev.clientX - r.left, ev.clientY - r.top, ev.pointerType === "mouse" ? 1 : 0)
+    held = bits & ANSWER.held
+    if (kind !== EVENT.move) keyboard.pointer(bits)
+    if (kind === EVENT.up) voice.up()
   }
   // The reader's elements lie over the canvas, so a pointer meets either.
   for (const el of [canvas, voice.root]) {
-    el.addEventListener("pointerdown", pointer(KIND.down))
-    el.addEventListener("pointermove", pointer(KIND.move))
-    el.addEventListener("pointerup", pointer(KIND.up))
-    el.addEventListener("pointercancel", pointer(KIND.cancel))
+    el.addEventListener("pointerdown", pointer(EVENT.down))
+    el.addEventListener("pointermove", pointer(EVENT.move))
+    el.addEventListener("pointerup", pointer(EVENT.up))
+    el.addEventListener("pointercancel", pointer(EVENT.cancel))
     el.addEventListener("pointerleave", ev => { if (mouse && !voice.root.contains(ev.relatedTarget) && ev.relatedTarget !== canvas) { mouse = null; hover([-1, -1]) } })
     for (const type of ["touchstart", "touchmove"]) el.addEventListener(type, ev => { if (held && ev.cancelable) ev.preventDefault() }, { passive: false })
     el.addEventListener("mousedown", ev => ev.preventDefault())
@@ -361,7 +358,7 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
       const unit = [1, LINE, h][ev.deltaMode]
       // Two fingers on a touchpad come as a wheel with Ctrl held, too.
       if (ev.ctrlKey) {
-        if (send(KIND.wheel, 2, x, y, ev.deltaY * unit) & HELD) ev.preventDefault()
+        if (send(EVENT.wheel, WHEEL.zoom, x, y, ev.deltaY * unit) & ANSWER.held) ev.preventDefault()
         return
       }
       ev.preventDefault()
@@ -377,9 +374,9 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
         // What a first way as long as a notch has left goes along, unless they turn around.
         const left = !side && rest * way > 0 ? rest : 0
         rest = 0
-        if (ev.timeStamp - padded > LULL) { roll(PAD_HELD, x, y, 0); roll(PAD_ROLLS, x, y, 0) }
+        if (ev.timeStamp - padded > LULL) { roll(WHEEL.held, x, y, 0); roll(WHEEL.rolls, x, y, 0) }
         padded = ev.timeStamp
-        roll((side ? 1 : 0) | PAD_ROLLS, x, y, way + left)
+        roll((side ? 1 : 0) | WHEEL.rolls, x, y, way + left)
       }
     }, { passive: false })
   }
@@ -387,7 +384,7 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
   // The input hears keys only while a field has the focus.
   document.addEventListener("keydown", ev => {
     if (ev.defaultPrevented || ev.target === keyboard.input()) return
-    if (ev.key === "Escape" && send(KIND.key, 0, ESCAPE, 0, 0) & USED) ev.preventDefault()
+    if (ev.key === "Escape" && send(EVENT.key, 0, KEY.escape, 0, 0) & ANSWER.used) ev.preventDefault()
     // What lies over the canvas has its own keys, such as Space for a video.
     if (ev.target !== document.body && ev.target !== canvas && !voice.root.contains(ev.target)) return
     // The keys that scroll any page. A list with the focus scrolls by itself, and Space presses a control.
@@ -407,7 +404,7 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
     if (!width || !height || (width === w && height === h && scale() === dense)) return
     w = width; h = height; dense = scale()
     useSystem()
-    send(KIND.resize, 0, w, h, dense)
+    send(EVENT.resize, 0, w, h, dense)
     surface()
     voice.size()
     // The browser shows the new size right after this, so the picture for it cannot wait for the next frame.
@@ -420,16 +417,16 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
   // Nor does it hear of zooming. While that goes on, the browser stretches what is there.
   let zooms
   visualViewport.addEventListener("resize", () => { clearTimeout(zooms); zooms = setTimeout(resized, RESTS) })
-  document.addEventListener("visibilitychange", () => { if (document.hidden) send(KIND.pause, 0, 0, 0, 0) })
+  document.addEventListener("visibilitychange", () => { if (document.hidden) send(EVENT.pause, 0, 0, 0, 0) })
   voice.size()
   // What the first frame has said to them.
   keyboard.mirror()
-  voice.frame(CHANGED)
+  voice.frame(FRAME.changed)
   // A tap that came before the app was ready, at a place on the page.
   const tap = (x, y) => {
     const r = box()
-    send(KIND.down, 0, x - r.left, y - r.top, 0)
-    keyboard.pointer(send(KIND.up, 0, x - r.left, y - r.top, 0))
+    send(EVENT.down, 0, x - r.left, y - r.top, 0)
+    keyboard.pointer(send(EVENT.up, 0, x - r.left, y - r.top, 0))
   }
   removeEventListener("click", tapped)
   if (missed) tap(missed.clientX, missed.clientY)

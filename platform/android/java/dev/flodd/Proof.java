@@ -7,7 +7,7 @@ import android.os.Build;
 import android.os.CancellationSignal;
 import java.util.function.IntConsumer;
 
-/** Asks for a finger, the face or the code of the phone, for packages/flodd/safe.blood. */
+/** Asks for a finger, the face or the code of the phone, for packages/flodd/extras/device/safe.blood. */
 final class Proof {
     static final int YES = 0, NO = 1, CANNOT = 2;
 

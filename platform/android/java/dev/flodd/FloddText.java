@@ -1,5 +1,7 @@
 package dev.flodd;
 
+import static dev.flodd.Numbers.*;
+
 import android.os.Build;
 import android.text.Editable;
 import android.text.InputType;
@@ -16,9 +18,6 @@ import java.nio.charset.StandardCharsets;
  * difference to the core, and {@link #mirror} takes over what the core made of it. Positions are UTF-16 units.
  */
 final class FloddText implements Reader.Typing {
-    // What a field is for, as the core numbers it. SHOWN is a password that the person has made readable.
-    private static final int ADDRESS = 1, MAIL = 2, NUMBER = 3, PHONE = 4, PASSWORD = 5, SHOWN = 6, USER = 7, NEW_PASSWORD = 8, SEARCH = 9, CODE = 10;
-
     private final FloddView view;
     private final Editable copy = new SpannableStringBuilder();
     // What the core last said.
@@ -121,14 +120,14 @@ final class FloddText implements Reader.Typing {
 
     static int type(int purpose) {
         switch (purpose) {
-            case ADDRESS: return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
-            case MAIL: case USER: return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
-            case NUMBER: return InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED;
-            case PHONE: return InputType.TYPE_CLASS_PHONE;
-            case CODE: return InputType.TYPE_CLASS_NUMBER;
-            case PASSWORD: case NEW_PASSWORD: return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
-            case SHOWN: return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
-            case SEARCH: return InputType.TYPE_CLASS_TEXT;
+            case Purpose.ADDRESS: return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
+            case Purpose.MAIL: case Purpose.USER: return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
+            case Purpose.NUMBER: return InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED;
+            case Purpose.PHONE: return InputType.TYPE_CLASS_PHONE;
+            case Purpose.CODE: return InputType.TYPE_CLASS_NUMBER;
+            case Purpose.PASSWORD: case Purpose.NEW_PASSWORD: return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+            case Purpose.SHOWN: return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
+            case Purpose.SEARCH: return InputType.TYPE_CLASS_TEXT;
             default: return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT;
         }
     }
@@ -136,8 +135,8 @@ final class FloddText implements Reader.Typing {
     InputConnection connect(EditorInfo info) {
         if (id == 0) return null;
         info.inputType = type(purpose);
-        info.imeOptions = (purpose == SEARCH ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE) | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
-        boolean secret = purpose == PASSWORD || purpose == SHOWN || purpose == NEW_PASSWORD;
+        info.imeOptions = (purpose == Purpose.SEARCH ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE) | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+        boolean secret = purpose == Purpose.PASSWORD || purpose == Purpose.SHOWN || purpose == Purpose.NEW_PASSWORD;
         if (secret) info.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
         if (lines) {
             info.inputType |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
@@ -172,14 +171,14 @@ final class FloddText implements Reader.Typing {
             return done;
         }
 
-        @Override public boolean performEditorAction(int action) { return view.key(Core.ENTER, false); }
+        @Override public boolean performEditorAction(int action) { return view.key(Key.ENTER, false); }
 
         @Override
         public boolean performContextMenuAction(int action) {
-            if (action == android.R.id.selectAll) return view.key(Core.SELECT_ALL, false);
-            if (action == android.R.id.copy) return view.key(Core.COPY_KEY, false);
-            if (action == android.R.id.cut) return view.key(Core.CUT_KEY, false);
-            if (action == android.R.id.paste) return view.key(Core.PASTE_KEY, false);
+            if (action == android.R.id.selectAll) return view.key(Key.SELECT_ALL, false);
+            if (action == android.R.id.copy) return view.key(Key.COPY, false);
+            if (action == android.R.id.cut) return view.key(Key.CUT, false);
+            if (action == android.R.id.paste) return view.key(Key.PASTE, false);
             return false;
         }
     }

@@ -1,0 +1,242 @@
+/// The shapes that solids are made of: corners, and three of them for each face, counterclockwise as seen from outside.
+namespace flodd
+
+/// `color` dyes the shape at this corner, white for not at all.
+@derive(Copy)
+priv struct Corner { p: V3, n: V3, color: u32 = 0xffffffff }
+
+priv struct Mesh {
+    id: u64
+    corners: Vec<Corner> = []
+    faces: Vec<u32> = []
+    /// What covers it, see `space_cover.blood`: the key of a picture or 0, which place of it lies at each corner, and the colour until it is here.
+    picture: u64 = 0
+    spots: Vec<Spot2> = []
+    tint: u32 = 0xffffff
+    /// The mesh with the same corners and another picture that stands in until this one's is decoded, or 0. Only a map has such.
+    until: u32 = 0
+    /// Which bones hold each corner, and in the first mesh of a figure all that moves it, see `figure.blood`.
+    grips: Vec<Hold> = []
+    rig: Vec<f32> = []
+    /// The next mesh belongs to the same model.
+    more: bool = false
+    /// 0 for corners that lie where they are, or [[THREE_SIDES]] or [[CAP]].
+    seen: u32 = 0
+}
+
+/// Only the three sides of a block that meet at one corner. Whoever looks turns that corner to themselves, so the other three are never missed. The last
+/// corner of each face has its normal.
+priv const THREE_SIDES: u32 = 1
+/// Only the part of a ball that one sees, turned to whoever looks. In a corner `p.x` and `p.y` are its place across, from -1 to 1. `n` is the
+/// same without the little that the edge lies further out, to be as wide as a circle, and `n.z` is the length of the normal: the
+/// ones between two corners then come out nearly as on a real ball.
+priv const CAP: u32 = 2
+
+/// Places in [[SpaceView.meshes]], where every space has these. Those of models come after them.
+priv const BLOCK: u32 = 0
+priv const BALL: u32 = 1
+priv const SMALL_BALL: u32 = 2
+priv const TINY_BALL: u32 = 3
+priv const LITTLE_BALL: u32 = 4
+priv const GREAT_BALL: u32 = 5
+
+/// The ball with the fewest faces that is as round to the eye: its edge is nowhere further than a twelfth of a unit of the page from that of a
+/// real one, which is a quarter of a pixel on a phone. `wide` over `far` is how wide it is in these units.
+@inline
+priv fn fit_ball(wide: f32, far: f32) -> u32 {
+    if wide <= 0.0 || far <= 0.0 { return BALL }
+    // How many of the limits it is past says which, without a branch, as nobody can guess it for thousands of different balls.
+    let past = (if wide >= far * 4.9 { 1u32 } else { 0 }) + (if wide >= far * 8.7 { 1u32 } else { 0 }) + (if wide >= far * 19.4 { 1u32 } else { 0 }) + (if wide >= far * 108.0 { 1u32 } else { 0 })
+    (TINY_BALL | LITTLE_BALL << 4 | SMALL_BALL << 8 | BALL << 12 | GREAT_BALL << 16) >> past * 4 & 15
+}
+
+/// What a space draws for a block that has no picture on it: 7 corners and 6 faces in place of 24 and 12.
+priv fn three_sides() -> Mesh {
+    let m = Mesh { id: BLOCK.to_u64() + 1, seen: THREE_SIDES }
+    for (x, y, z, side) in [(0.5f32, 0.5f32, 0.5f32, 0u32), (0.5, 0.5, -0.5, 1), (0.5, -0.5, 0.5, 0), (-0.5, 0.5, 0.5, 2), (0.5, -0.5, -0.5, 0), (-0.5, 0.5, -0.5, 1), (-0.5, -0.5, 0.5, 2)] {
+        m.corners.push(Corner { p: V3 { x, y, z }, n: if side == 0 { V3 { x: 1.0 } } else if side == 1 { V3 { y: 1.0 } } else { V3 { z: 1.0 } } })
+    }
+    for i in [1u32, 0, 2, 4, 1, 2, 3, 0, 1, 5, 3, 1, 2, 0, 3, 6, 2, 3] { m.faces.push(i) }
+    m
+}
+
+/// What a space draws for a ball that has no picture on it: a corner in the middle and `rings` of so many around it, each with how far out it is and
+/// how long its normals are. The numbers keep the largest error of a normal small, 10 degrees with one ring, 2.2 with two, 0.9 with three and 0.6 with four.
+priv fn cap_mesh(id: u32, around: u32, rings: [(f32, f32)]) -> Mesh {
+    let n = around.to_u64() * rings.len()
+    let m = Mesh { id: id.to_u64() + 1, seen: CAP, corners: Vec.with_capacity(n + 1), faces: Vec.with_capacity(n * 6) }
+    m.corners.push(Corner { p: V3 { }, n: V3 { z: 1.0 } })
+    let step = 360.0 / around.to_f32()
+    // Half of the gap between the circle and the straight line lies on either side.
+    let (_, cos) = sines(V3 { x: step * 0.5 })
+    for k in 0..rings.len() {
+        let (far, long) = rings[k]
+        let out = if k + 1 == rings.len() { 1.0 / cos.x.sqrt() } else { 1.0 }
+        let first = m.corners.len().to_u32()
+        for i in 0..around {
+            let (sin, cos) = sines(V3 { x: i.to_f32() * step })
+            m.corners.push(Corner { p: V3 { x: cos.x * far * out, y: sin.x * far * out }, n: V3 { x: cos.x * far, y: sin.x * far, z: long } })
+            let (a, b) = (first + i, first + (i + 1) % around)
+            if k == 0 { for v in [0u32, a, b] { m.faces.push(v) }; continue }
+            for v in [a - around, a, b - around, b - around, a, b] { m.faces.push(v) }
+        }
+    }
+    m
+}
+
+/// The six that every space has.
+priv fn first_meshes() -> Vec<Mesh> {
+    let two = [(0.881f32, 0.708f32), (1.0, 0.204)]
+    [three_sides(), cap_mesh(BALL, 40, [(0.694f32, 0.838f32), (0.979, 0.467), (1.0, 0.132)]), cap_mesh(SMALL_BALL, 18, two), cap_mesh(TINY_BALL, 8, [(1.0f32, 0.367f32)]), cap_mesh(LITTLE_BALL, 12, two)
+        cap_mesh(GREAT_BALL, 96, [(0.392f32, 0.876f32), (0.854, 0.674), (0.991, 0.358), (1.0, 0.101)])]
+}
+
+/// The same with all its sides, for a picture on it.
+priv fn whole_mesh(mesh: u32) -> Mesh {
+    if mesh == BLOCK { return block_mesh() }
+    ball_mesh(mesh, if mesh == GREAT_BALL { 48 } else if mesh == BALL { 24 } else if mesh == SMALL_BALL { 12 } else if mesh == TINY_BALL { 6 } else { 8 })
+}
+
+/// Where the corners of a shape go once it is turned to whoever looks: `p` leads their places and `n` their normals before the eye. `sin` is how much of
+/// half the ball one sees.
+@derive(Copy)
+priv struct Facing { p: Pose3, n: Pose3, sin: f32 = 0.0, seen: u32 = 0 }
+
+/// The same as `turn_to` in `platform/gpu/solid.vert`. `to` leads from the shape to whoever looks, and with `far` they are endlessly far away.
+fn Pose3.facing(f: Pose3, seen: u32, to: V3, far: bool) -> Facing {
+    // A normal of something stretched leans the other way.
+    let turn = Pose3 { a: V3 { }.plus(f.a, 1.0 / f.a.dot(f.a)), b: V3 { }.plus(f.b, 1.0 / f.b.dot(f.b)), c: V3 { }.plus(f.c, 1.0 / f.c.dot(f.c)), at: V3 { } }
+    if seen == 0 { return Facing { p: f, n: turn } }
+    let side = V3 { x: to.dot(f.b.cross(f.c)), y: to.dot(f.c.cross(f.a)), z: to.dot(f.a.cross(f.b)) }
+    let none = V3 { }
+    if seen == THREE_SIDES {
+        let (x, y, z) = (if side.x < 0.0 { -1.0f32 } else { 1.0 }, if side.y < 0.0 { -1.0f32 } else { 1.0 }, if side.z < 0.0 { -1.0f32 } else { 1.0 })
+        // A mirror would turn the faces inside out, so x and y change places as well.
+        if x * y * z < 0.0 {
+            return Facing { seen, p: Pose3 { a: none.plus(f.b, y), b: none.plus(f.a, x), c: none.plus(f.c, z), at: f.at }, n: Pose3 { a: none.plus(turn.b, y), b: none.plus(turn.a, x), c: none.plus(turn.c, z), at: none } }
+        }
+        return Facing { seen, p: Pose3 { a: none.plus(f.a, x), b: none.plus(f.b, y), c: none.plus(f.c, z), at: f.at }, n: Pose3 { a: none.plus(turn.a, x), b: none.plus(turn.b, y), c: none.plus(turn.c, z), at: none } }
+    }
+    let long = std.f32.max(side.length(), 1.0e-20)
+    let cos = if far { 0.0 } else { std.f32.min(0.5 * f.a.dot(f.b.cross(f.c)).abs() / long, 1.0) }
+    let sin = (1.0 - cos * cos).sqrt()
+    let e = none.plus(side, 1.0 / long)
+    let s: f32 = if e.z < 0.0 { -1.0 } else { 1.0 }
+    let (a, u, v) = (-1.0 / (s + e.z), none, none)
+    let b = e.x * e.y * a
+    u = V3 { x: 1.0 + s * e.x * e.x * a, y: s * b, z: -s * e.x }
+    v = V3 { x: b, y: s + e.y * e.y * a, z: -e.y }
+    Facing { seen, sin, p: Pose3 { a: none.plus(f.way(u), 0.5 * sin), b: none.plus(f.way(v), 0.5 * sin), c: none.plus(f.way(e), 0.5), at: f.at }, n: Pose3 { a: none.plus(turn.way(u), sin), b: none.plus(turn.way(v), sin), c: turn.way(e), at: none } }
+}
+
+/// The place of a corner before the eye.
+@inline
+fn Facing.place(f: Facing, c: Corner) -> V3 { if f.seen == CAP { f.p.point(V3 { z: f.up(c), ..c.p }) } else { f.p.point(c.p) } }
+
+/// And its normal.
+@inline
+fn Facing.across(f: Facing, c: Corner) -> V3 { if f.seen == CAP { V3 { }.plus(f.n.way(V3 { z: f.up(c), ..c.n }).unit(), c.n.z) } else { f.n.way(c.n).unit() } }
+
+priv fn Facing.up(f: Facing, c: Corner) -> f32 { std.f32.max(1.0 - (c.n.x * c.n.x + c.n.y * c.n.y) * f.sin * f.sin, 0.0).sqrt() }
+
+priv fn block_mesh() -> Mesh {
+    let m = Mesh { id: BLOCK.to_u64() + 1 }
+    for side in 0..6u32 {
+        let s: f32 = if side < 3 { 0.5 } else { -0.5 }
+        let first = m.corners.len().to_u32()
+        for k in 0..4u32 {
+            // Counterclockwise on both of two opposite sides.
+            let u = if k & 1 == 0 { -s } else { s }
+            let v: f32 = if k < 2 { -0.5 } else { 0.5 }
+            let n = s * 2.0
+            m.corners.push(match side % 3 {
+                0 => Corner { p: V3 { x: s, y: u, z: v }, n: V3 { x: n } }
+                1 => Corner { p: V3 { x: v, y: s, z: u }, n: V3 { y: n } }
+                _ => Corner { p: V3 { x: u, y: v, z: s }, n: V3 { z: n } }
+            })
+        }
+        for i in [0u32, 1, 2, 2, 1, 3] { m.faces.push(first + i) }
+    }
+    m
+}
+
+/// A ball of so many rows, with twice as many columns.
+priv fn ball_mesh(id: u32, rows: u32) -> Mesh {
+    let m = Mesh { id: id.to_u64() + 1 }
+    let step = 180.0 / rows.to_f32()
+    let row = rows * 2 + 1
+    for r in 0..rows + 1 {
+        for c in 0..row {
+            let (sin, cos) = sines(V3 { x: r.to_f32() * step, y: c.to_f32() * step })
+            let n = V3 { x: sin.x * sin.y, y: cos.x, z: sin.x * cos.y }
+            m.corners.push(Corner { p: V3 { }.plus(n, 0.5), n })
+            if r == rows || c + 1 == row { continue }
+            let i = r * row + c
+            for d in [0u32, row, 1, 1, row, row + 1] { m.faces.push(i + d) }
+        }
+    }
+    m
+}
+
+/// Reads what `flodd model` wrote. A file that is cut short gives an empty shape.
+@inline(never)
+priv fn unpack_model(from: Model) -> Mesh {
+    let r = Digits { text: from.data.clone() }
+    r.mesh(from.id, false, false)
+}
+
+/// The next mesh, see `packages/command/model.blood`: numbers of twelve bits as two characters each, namely how many
+/// colours, corners and faces; the size of a step and the least x, y and z as bits of an `f32` in three numbers each; the colours in two
+/// numbers each; for each corner its place, its normal as two numbers and its colour; and for each corner of a face how far
+/// it is behind the highest one so far. With `painted` the step and the least place of a picture come after those of the corners, and each corner has
+/// its place there in four more numbers. With `held` a corner says at its end how many bones hold it, and which.
+fn Digits.mesh(mut r: Digits, id: u64, painted: bool, held: bool) -> Mesh {
+    let m = Mesh { id }
+    let (colors, corners, faces) = (r.next(), r.next() * 4096 + r.next(), r.next() * 4096 + r.next())
+    let (step, x, y, z) = (r.number(), r.number(), r.number(), r.number())
+    let (across, left, top) = if painted { (r.number(), r.number(), r.number()) } else { (0.0f32, 0.0f32, 0.0f32) }
+    if r.text.len() < r.at + (colors * 2 + corners * 6 + faces * 3).to_u64() * 2 { r.at = r.text.len(); return m }
+    let inks: Vec<u32> = []
+    for _ in 0..colors { let high = r.next(); inks.push(0xff000000 | high << 12 | r.next()) }
+    for _ in 0..corners {
+        let p = V3 { x: x + r.next().to_f32() * step, y: y + r.next().to_f32() * step, z: z + r.next().to_f32() * step }
+        // A normal is a point on a ball unfolded to a square.
+        let u = r.next().to_f32() / 2047.0 - 1.0
+        let v = r.next().to_f32() / 2047.0 - 1.0
+        let k = 1.0 - u.abs() - v.abs()
+        let fold = std.f32.max(-k, 0.0)
+        let n = V3 { x: if u < 0.0 { u + fold } else { u - fold }, y: if v < 0.0 { v + fold } else { v - fold }, z: k }.unit()
+        let ink = r.next().to_u64()
+        m.corners.push(Corner { p, n, color: if ink < inks.len() { inks[ink] } else { 0xffffffff } })
+        if painted { m.spots.push(Spot2 { x: left + r.wide().to_f32() * across, y: top + r.wide().to_f32() * across }) }
+        if held { m.grips.push(r.grip()) }
+    }
+    let next: u32 = 0
+    for _ in 0..faces * 3 {
+        let back = r.next()
+        // Far behind, it says the corner itself in the two numbers after it.
+        let at = if back == 4095 { r.wide() } else { next - std.num.min(back, next) }
+        if at >= corners { m.faces.clear(); return m }
+        if at == next { next += 1 }
+        m.faces.push(at)
+    }
+    m
+}
+
+priv struct Digits { text: str, at: u64 = 0 }
+
+/// 24 bits.
+fn Digits.wide(mut d: Digits) -> u32 { let high = d.next(); high << 12 | d.next() }
+
+/// Twelve bits. The characters start at `0`, and leave out the backslash.
+fn Digits.next(mut d: Digits) -> u32 {
+    if d.at + 2 > d.text.len() { return 0 }
+    let v = digit(d.text.byte(d.at)) * 64 + digit(d.text.byte(d.at + 1))
+    d.at += 2
+    v & 4095
+}
+
+fn Digits.number(mut d: Digits) -> f32 {
+    let bits = d.next() << 24 | d.next() << 12
+    std.f32.from_bits(bits | d.next())
+}

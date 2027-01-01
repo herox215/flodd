@@ -1,6 +1,6 @@
-// The videos, moving pictures, web pages and own views of packages/flodd/views.blood. They lie over the canvas, and each order says where all of them are.
+// The videos, moving pictures, web pages and own views of packages/flodd/core/pictures/views.blood. They lie over the canvas, and each order says where all of them are.
 import { DEVICE } from "./jobs.js"
-import { ORDER } from "./orders.js"
+import { ORDER, VIEW } from "./numbers.js"
 
 const views = new Map()
 let ground
@@ -30,15 +30,15 @@ DEVICE[ORDER.views] = ({ body }) => {
     if (!line) continue
     const [numbers, url, name] = line.split("\x1f"), [id, ...rest] = numbers.split(" ")
     const [flags, x, y, w, h, left, top, right, bottom] = rest.map(Number)
-    const page = flags & 1, image = flags & 64, plays = !!(flags & 4)
+    const page = flags & VIEW.page, image = flags & VIEW.picture, plays = !!(flags & VIEW.plays)
     let el = views.get(id)
 //#ifdef OWN
     // The app's own view is made for its text, and anew for another one.
-    const own = flags & 128
+    const own = flags & VIEW.own
     if (own && el && el.from !== url) { drop(id); el = undefined }
 //#endif
     if (!el) {
-      el = document.createElement(page ? "iframe" : image ? "img" : flags & 128 ? "div" : "video")
+      el = document.createElement(page ? "iframe" : image ? "img" : flags & VIEW.own ? "div" : "video")
       el.style.cssText = "position:absolute;border:0;object-fit:contain"
       if (page) el.allow = "fullscreen; geolocation; autoplay"
       else if (image) el.style.pointerEvents = "none"
@@ -48,7 +48,7 @@ DEVICE[ORDER.views] = ({ body }) => {
     }
     gone.delete(id)
     Object.assign(el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px`,
-      clipPath: left || top || right || bottom ? `inset(${top}px ${right}px ${bottom}px ${left}px)` : "", visibility: flags & 32 ? "hidden" : "" })
+      clipPath: left || top || right || bottom ? `inset(${top}px ${right}px ${bottom}px ${left}px)` : "", visibility: flags & VIEW.covered ? "hidden" : "" })
 //#ifdef OWN
     if (own) {
       if (!el.end) { el.from = url; el.end = DEVICE.own(el, url) }
@@ -59,9 +59,9 @@ DEVICE[ORDER.views] = ({ body }) => {
     else if (image) el.alt = name
     else {
       el.setAttribute("aria-label", name)
-      el.controls = !!(flags & 2)
-      el.loop = !!(flags & 8)
-      el.muted = !!(flags & 16)
+      el.controls = !!(flags & VIEW.controls)
+      el.loop = !!(flags & VIEW.loops)
+      el.muted = !!(flags & VIEW.muted)
     }
     // Setting it again would load it again.
     if (el.from !== url) { el.from = url; el.src = loads(url) ? url : "about:blank"; el.plays = false }

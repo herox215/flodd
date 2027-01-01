@@ -36,7 +36,7 @@ priv fn moves(items: Vec<Item>) -> Vec<Vec<str>> {
     // Each kind with its number, and those of a role in a list.
     let (seen, same): (Map<str, u64>, Map<str, u64>) = (Map.new(), Map.new())
     for i in items {
-        if !i.is_control() && !i.has(TAPS) { continue }
+        if !i.is_control() && !i.has(flodd.embed.TAPS) { continue }
         let place = "${i.role} ${i.parent}"
         let kind = "$place ${plain(if i.test_id.is_empty() { i.name } else { i.test_id })}"
         let n = seen.get_cloned(kind) ?? 0
@@ -52,7 +52,7 @@ priv fn moves(items: Vec<Item>) -> Vec<Vec<str>> {
         }
         let name = if i.test_id.is_empty() { i.name.clone() } else { "#${i.test_id}" }
         if name.is_empty() {
-            if i.has(AWAY) || i.role == "slider" || i.role == "field" { continue }
+            if i.has(flodd.embed.AWAY) || i.role == "slider" || i.role == "field" { continue }
             name = "${whole(i.x + i.w / 2.0)},${whole(i.y + i.h / 2.0)}"
         } else if twins.len() > 1 {
             let nth: u64 = 0
@@ -62,7 +62,7 @@ priv fn moves(items: Vec<Item>) -> Vec<Vec<str>> {
         match i.role {
             "field" => found.push(["tap $name", "type $LONG", "key Enter"])
             "slider" => { found.push(["set $name 0"]); found.push(["set $name 1"]) }
-            _ => if i.has(TAPS) { found.push(["tap $name"]) }
+            _ => if i.has(flodd.embed.TAPS) { found.push(["tap $name"]) }
         }
     }
     // A form often wants all of its fields, one of them a number.
@@ -75,7 +75,7 @@ priv fn moves(items: Vec<Item>) -> Vec<Vec<str>> {
     found.push(sent)
     let buttons: u64 = 0
     for i in items {
-        if i.role != "button" || i.name.is_empty() || !i.has(TAPS) || buttons == 4 || items.filter({ o => o.name == i.name }).len() != 1 { continue }
+        if i.role != "button" || i.name.is_empty() || !i.has(flodd.embed.TAPS) || buttons == 4 || items.filter({ o => o.name == i.name }).len() != 1 { continue }
         buttons += 1
         let sent = filled.clone()
         sent.push("tap ${i.name}")
@@ -90,7 +90,7 @@ priv fn shape_of(items: Vec<Item>) -> str {
     let out = ""
     for i in items {
         if one_of(["text", "status", "alert", "cell", "head"], i.role) { texts += 1; continue }
-        out.push("\n${i.role} ${plain(i.name)} ${i.has(ON)} ${!i.content.is_empty()}")
+        out.push("\n${i.role} ${plain(i.name)} ${i.has(flodd.embed.ON)} ${!i.content.is_empty()}")
     }
     "$texts$out"
 }

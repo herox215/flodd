@@ -22,7 +22,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 
-/** Google Play for packages/flodd/purchases.blood. Only an app that sells something has this file and the library that it needs. */
+/** Google Play for packages/flodd/extras/device/purchases.blood. Only an app that sells something has this file and the library that it needs. */
 public final class Purchases implements Native {
     /** Another one stands in for it in a test. */
     BillingClient play;

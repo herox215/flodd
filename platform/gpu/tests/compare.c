@@ -3,6 +3,7 @@
 // other a thread puts them into textures. Needs no window: Mesa draws into a framebuffer object.
 //   compare FONTS PHOTO LOGO [frame.ppm]
 #include "../gl.h"
+#include "../../numbers.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -31,7 +32,7 @@ uint32_t fl_decode(const uint8_t *, size_t, uint32_t level, uint32_t *, size_t);
 #ifndef SLACK
 #define SLACK 1
 #endif
-enum { DECODE = 7, DOWN = 1, MOVE = 2, UP = 3, WHEEL = 5, KEY = 6, BACK = 8, MISSING = 3, W = 390, H = 720, WORST = 3 };
+enum { W = 390, H = 720, WORST = 3 };
 
 typedef struct { uint8_t *data; size_t len; } File;
 
@@ -121,7 +122,7 @@ static bool pictures(uint64_t app, FloddGl *gl) {
         need(n <= sizeof order, "short order");
         uint32_t w[9];
         memcpy(w, order, sizeof w);
-        if (w[0] != DECODE) continue;
+        if (w[0] != ORDER_DECODE) continue;
         Picture d = {.level = w[2], .len = fl_file(app, w[1], order, 0), .count = (size_t)w[6] * w[7]};
         d.file = malloc(d.len);
         d.px = malloc(d.count * 4);
@@ -158,9 +159,9 @@ static void event(Run *r, uint32_t kind, uint32_t id, float a, float b, float c)
 }
 
 static void tap(Run *r, float x, float y) {
-    event(r, DOWN, 0, x, y, 0);
+    event(r, EVENT_DOWN, 0, x, y, 0);
     rest(r);
-    event(r, UP, 0, x, y, 0);
+    event(r, EVENT_UP, 0, x, y, 0);
     rest(r);
 }
 
@@ -183,7 +184,7 @@ static void start_empty(uint64_t app) {
     uint64_t len = fl_work(app, order, sizeof order);
     need(len >= 8 && len <= sizeof order, "the order that loads the tasks");
     uint32_t id = order[4] | order[5] << 8 | order[6] << 16 | (uint32_t)order[7] << 24;
-    need(fl_answer(app, id, MISSING, order, 0, order, 0), "fl_answer");
+    need(fl_answer(app, id, RESULT_MISSING, order, 0, order, 0), "fl_answer");
 }
 
 static uint64_t open_app(File fonts, File photo, File logo, float scale) {
@@ -223,26 +224,26 @@ static bool play(File fonts, File photo, File logo, float scale, const char *pic
     tap(&r, 340, 42);  // dark mode
     tap(&r, 150, 265); // a task slides in
     tap(&r, 65, 359);  // a dialog fades in
-    event(&r, KEY, 0, BACK, 0, 0);
+    event(&r, EVENT_KEY, 0, KEY_BACK, 0, 0);
     rest(&r);
-    event(&r, KEY, 0, BACK, 0, 0);
+    event(&r, EVENT_KEY, 0, KEY_BACK, 0, 0);
     rest(&r);
     tap(&r, 155, 100); // the list of 10,000 rows
-    event(&r, WHEEL, 0, 200, 400, 260003);
+    event(&r, EVENT_WHEEL, 0, 200, 400, 260003);
     rest(&r);
     tap(&r, 200, 400);
     tap(&r, 240, 100); // pictures and icons
     for (int i = 0; i < 4; i++) tap(&r, 108, 512); // a card turns
-    event(&r, DOWN, 1, 170, 230, 0); // two fingers on the photo
-    event(&r, DOWN, 2, 190, 230, 0);
+    event(&r, EVENT_DOWN, 1, 170, 230, 0); // two fingers on the photo
+    event(&r, EVENT_DOWN, 2, 190, 230, 0);
     for (int i = 0; i < 4; i++) {
-        event(&r, MOVE, 2, 200 + 13 * i, 230, 0);
+        event(&r, EVENT_MOVE, 2, 200 + 13 * i, 230, 0);
         rest(&r);
     }
-    event(&r, UP, 1, 170, 230, 0);
-    event(&r, UP, 2, 239, 230, 0);
+    event(&r, EVENT_UP, 1, 170, 230, 0);
+    event(&r, EVENT_UP, 2, 239, 230, 0);
     for (int i = 0; i < 4; i++) {
-        event(&r, WHEEL, 0, 200, 400, 41);
+        event(&r, EVENT_WHEEL, 0, 200, 400, 41);
         rest(&r);
     }
     if (picture) save(&r, picture);

@@ -30,7 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 
-/** The small orders of packages/flodd/gear.blood. */
+/** The small orders of packages/flodd/extras/device/gear.blood. */
 final class Gear {
 
     // Any file

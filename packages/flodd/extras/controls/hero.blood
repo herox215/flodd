@@ -1,0 +1,117 @@
+/// One thing on two screens, such as the picture of a card and the same picture at the head of its page: when the screen changes,
+/// it moves from one place to the other instead of leaving and coming.
+namespace flodd
+
+/// `Node.arg` of the box around such a thing. The field is free in a column.
+priv const HERO: f32 = -8.0e8
+
+/// Marks what is the same thing on another screen, where it has the same `name`. On one screen each name is there once. The movement
+/// needs [[Ui.flight]] behind [[Ui.screens]]. The radius says how round the thing is on this screen, which rounds it on its way; at rest
+/// `body` does that itself, as `ui.image` does with its own style.
+///
+/// `ui.hero(card.id, flodd.Style { w: .Fill, h: .Px(120.0), radius: 12.0 }) { mut ui => cover(card, mut ui) }`
+@inline
+pub fn Ui.hero<Msg>(mut ui: Ui<Msg>, name: u64, style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Column, style)
+    let i = place.node.to_u64()
+    ui.tree.nodes[i].arg = HERO
+    ui.tree.nodes[i].rev = .Some(name)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// Shows the thing of [[Ui.hero]] on its way while one screen takes the place of another. Call it on every build, right after [[Ui.screens]],
+/// in a `ui.stack` that fills the window. `body` gets the name, and what it shows fills the box it is given, which changes its size and its corners.
+///
+/// `ui.flight { mut ui, name => cover(s.cards[name], mut ui) }`
+@inline
+pub fn Ui.flight<Msg>(mut ui: Ui<Msg>, body: (mut Ui<Msg>, u64) -> ()) {
+    if take_off(mut ui) is .Some(f) {
+        let sky = open(mut ui, .Layer, Style { w: .Fill, h: .Fill, pad: Insets { l: f.at.x, t: f.at.y } })
+        set_layer(mut ui.tree, sky.node, Layer { inert: true })
+        let thing = open(mut ui, .Layer, Style { w: .Px(f.at.w), h: .Px(f.at.h), radius: f.radius })
+        body(mut ui, f.name)
+        close(mut ui, thing)
+        close(mut ui, sky)
+    } else {
+        // It keeps its place among its siblings.
+        ui.auto += 1
+        ui.next_key = .None
+    }
+}
+
+@derive(Copy)
+priv struct Flight { name: u64, at: Rect, radius: f32 }
+
+/// Where the thing is now, if there is one on the screen that is on top and on one that still moves.
+priv fn take_off<Msg>(mut ui: Ui<Msg>) -> Option<Flight> {
+    let from = NIL
+    let to = NIL
+    // A finger that moves the screen may still change its mind.
+    if ui.sliding && ui.swiped == 0.0 && !ui.is_still() {
+        for n in 0..ui.tree.nodes.len() {
+            if !ui.tree.nodes[n].is_hero() || !(sight(ui.tree, n.to_u32()) is .Moving) { continue }
+            for k in 0..ui.tree.nodes.len() {
+                if ui.tree.nodes[k].is_hero() && ui.tree.nodes[k].rev == ui.tree.nodes[n].rev && sight(ui.tree, k.to_u32()) is .Top { from = n.to_u32(); to = k.to_u32() }
+            }
+        }
+    }
+    let name: Option<u64> = if to == NIL { .None } else { ui.tree.nodes[to.to_u64()].rev }
+    for n in 0..ui.tree.nodes.len() {
+        if !ui.tree.nodes[n].is_hero() { continue }
+        let away = name is .Some(_) && ui.tree.nodes[n].rev == name
+        set_layer(mut ui.tree, n.to_u32(), Layer { alpha: if away { 0.0 } else { 1.0 } })
+    }
+    let .Some(flying) = name else { return .None }
+    let goal = ui.tree.nodes[to.to_u64()].size
+    // The new screen has its places only after the layout of this build.
+    if goal.w == 0.0 && goal.h == 0.0 { ui.tree.short_list = true; return .None }
+    let (fx, fy) = ui.tree.origin(from)
+    let (tx, ty) = resting(ui.tree, to)
+    let old = ui.tree.nodes[from.to_u64()].size
+    let r = (ui.tree.nodes[from.to_u64()].style.radius, ui.tree.nodes[to.to_u64()].style.radius)
+    let sky = ui.tree.find(slot_id(ui, .Layer))
+    if sky == NIL {
+        sky = touch(mut ui, .Layer)
+        ui.cursor = sky
+        ui.auto -= 1
+    }
+    let at = Rect {
+        x: animate_on(mut ui, sky, 1, fx, tx, SCREEN_MS), y: animate_on(mut ui, sky, 2, fy, ty, SCREEN_MS)
+        w: animate_on(mut ui, sky, 3, old.w, goal.w, SCREEN_MS), h: animate_on(mut ui, sky, 4, old.h, goal.h, SCREEN_MS)
+    }
+    if ui.turned { at.x = ui.window.w - at.x - at.w }
+    .Some(Flight { name: flying, at, radius: animate_on(mut ui, sky, 5, r.0, r.1, SCREEN_MS) })
+}
+
+priv fn Node.is_hero(n: Node) -> bool { n.arg == HERO && n.kind is .Column }
+
+@derive(Copy)
+priv enum Sight { Top, Moving, Hidden }
+
+/// Whether `n` is on a screen that is covered, on its way, or neither.
+priv fn sight(t: Tree, n: u32) -> Sight {
+    let found: Sight = .Top
+    let at = n
+    while at != NIL {
+        let l = t.nodes[at.to_u64()].layer
+        if l.hidden { return .Hidden }
+        if l.inert { found = .Moving }
+        at = t.nodes[at.to_u64()].parent
+    }
+    found
+}
+
+/// [[Tree.origin]] of `n` once all layers around it have come to rest.
+priv fn resting(t: Tree, n: u32) -> (f32, f32) {
+    let (x, y) = t.origin(n)
+    let at = n
+    while at != NIL {
+        let i = at.to_u64()
+        let (dx, dy) = t.slid(i)
+        x -= dx
+        y -= dy
+        at = t.nodes[i].parent
+    }
+    (x, y)
+}

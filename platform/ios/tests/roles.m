@@ -50,16 +50,16 @@ static void places(void) {
     desk_key(KEY_TAB, false);
     rest(0.1);
     CHECK(ring_on(@"Tonal"));
-    desk_pointer(FL_DOWN, 1, 1, 1, false);
-    desk_pointer(FL_UP, 1, 1, 1, false);
+    desk_pointer(EVENT_DOWN, 1, 1, 1, false);
+    desk_pointer(EVENT_UP, 1, 1, 1, false);
     rest(0.1);
     [part(@"Tonal") accessibilityElementDidBecomeFocused];
     CHECK(!desk_ring());
     desk_key(KEY_TAB, false);
     rest(0.1);
     CHECK(ring_on(@"Outlined"));
-    desk_pointer(FL_DOWN, 1, 1, 1, false);
-    desk_pointer(FL_UP, 1, 1, 1, false);
+    desk_pointer(EVENT_DOWN, 1, 1, 1, false);
+    desk_pointer(EVENT_UP, 1, 1, 1, false);
     rest(0.1);
 }
 

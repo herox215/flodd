@@ -1,4 +1,4 @@
-// The secrets of packages/flodd/safe.blood in the keychain of a Mac, iPhone and iPad.
+// The secrets of packages/flodd/extras/device/safe.blood in the keychain of a Mac, iPhone and iPad.
 #import "../desktop/desk.h"
 #import "window.h"
 #import <Security/Security.h>
@@ -14,10 +14,10 @@ static dispatch_queue_t worker(void) {
 
 static uint32_t meaning(OSStatus status) {
     switch (status) {
-    case errSecSuccess: return DONE;
-    case errSecItemNotFound: return MISSING;
-    case errSecUserCanceled: case errSecAuthFailed: return DISMISSED;
-    default: return REFUSED;
+    case errSecSuccess: return RESULT_DONE;
+    case errSecItemNotFound: return RESULT_MISSING;
+    case errSecUserCanceled: case errSecAuthFailed: return RESULT_DISMISSED;
+    default: return RESULT_REFUSED;
     }
 }
 

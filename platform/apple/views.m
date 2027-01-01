@@ -1,10 +1,9 @@
-// The videos, moving pictures and web pages of packages/flodd/views.blood, in an app that shows one. They lie over the picture of the app.
+// The videos, moving pictures and web pages of packages/flodd/core/pictures/views.blood, in an app that shows one. They lie over the picture of the app.
 #include "../desktop/desk.h"
 #include "window.h"
 #import <AVKit/AVKit.h>
 #import <WebKit/WebKit.h>
 
-enum { PAGE = 1, CONTROLS = 2, PLAYS = 4, LOOPS = 8, MUTED = 16, COVERED = 32, PICTURE = 64, OWN = 128 };
 
 #if TARGET_OS_OSX
 
@@ -153,7 +152,7 @@ static void hear(void) {
     [said removeObjectAtIndex:0];
     ear = 0;
     NSData *head = [[@"From: " stringByAppendingString:one[0]] dataUsingEncoding:NSUTF8StringEncoding], *text = [one[1] dataUsingEncoding:NSUTF8StringEncoding];
-    desk_answer(id, DONE, head.bytes, head.length, text.bytes, text.length);
+    desk_answer(id, RESULT_DONE, head.bytes, head.length, text.bytes, text.length);
 }
 
 static NSString *site(NSURL *url) {
@@ -201,14 +200,14 @@ static FloddCut *make(NSString *url, int flags) {
     cut.clipsToBounds = YES;
     NSURL *to = [NSURL URLWithString:url];
     if (![@[@"http", @"https"] containsObject:to.scheme.lowercaseString ?: @""]) to = nil;
-    if (flags & PICTURE) {
+    if (flags & VIEW_PICTURE) {
         FloddMoving *moving = moving_view();
         if (to) [[NSURLSession.sharedSession dataTaskWithURL:to completionHandler:^(NSData *file, NSURLResponse *head, NSError *error) {
             (void)head; (void)error;
             dispatch_async(dispatch_get_main_queue(), ^{ set_moving(moving, file); });
         }] resume];
         cut.seen = moving;
-    } else if (flags & PAGE) {
+    } else if (flags & VIEW_PAGE) {
         WKWebViewConfiguration *look = [WKWebViewConfiguration new];
 #ifdef TALKS
         [look.userContentController addScriptMessageHandler:[FloddEar new] name:@"flodd"];
@@ -240,7 +239,7 @@ void views_order(const uint8_t *body, size_t len) {
         if (part.count < 3 || n.count < 10) continue;
         NSString *id = n[0];
         int flags = n[1].intValue;
-        if (flags & OWN) continue; // only Android and browsers have code of an app
+        if (flags & VIEW_OWN) continue; // only Android and browsers have code of an app
         if (cuts[id] && ![urls[id] isEqual:part[1]]) remove_cut(id);
         FloddCut *cut = cuts[id] ?: (cuts[id] = make(part[1], flags));
         urls[id] = part[1];
@@ -251,16 +250,16 @@ void views_order(const uint8_t *body, size_t len) {
         cut.seen.frame = CGRectMake(-left, -top, w, h);
         cut.seen.accessibilityLabel = part[2].length ? part[2] : nil;
 #if TARGET_OS_OSX
-        cut.hidden = (flags & COVERED) != 0;
+        cut.hidden = (flags & VIEW_COVERED) != 0;
 #else
-        cut.alpha = flags & COVERED ? 0 : 1; // a film that was `hidden` comes back as a still picture, while its sound goes on
+        cut.alpha = flags & VIEW_COVERED ? 0 : 1; // a film that was `hidden` comes back as a still picture, while its sound goes on
 #endif
-        if (flags & (PAGE | PICTURE)) continue;
+        if (flags & (VIEW_PAGE | VIEW_PICTURE)) continue;
         FloddFilm *film = (FloddFilm *)cut.seen;
-        [film controls:flags & CONTROLS];
-        film.loops = flags & LOOPS;
-        film.player.muted = (flags & MUTED) != 0;
-        bool plays = flags & PLAYS;
+        [film controls:flags & VIEW_CONTROLS];
+        film.loops = flags & VIEW_LOOPS;
+        film.player.muted = (flags & VIEW_MUTED) != 0;
+        bool plays = flags & VIEW_PLAYS;
         if (plays != film.plays) { film.plays = plays; if (plays) [film.player play]; else [film.player pause]; }
     }
     for (NSString *id in gone) { remove_cut(id); [urls removeObjectForKey:id]; }

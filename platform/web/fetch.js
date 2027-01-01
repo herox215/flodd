@@ -1,6 +1,6 @@
-// The requests of `Work.fetch` in packages/flodd/work.blood and of `Ui.web_image`: order 1.
+// The requests of `Work.fetch` in packages/flodd/core/app/work.blood and of `Ui.web_image`: order 1.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 // The request that an order means. It throws for one that no page may send.
 export function asked(url, head, body, signal) {

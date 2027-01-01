@@ -7,7 +7,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 
-/** What the microphone hears, for packages/flodd/record.blood. */
+/** What the microphone hears, for packages/flodd/extras/device/record.blood. */
 final class Recording {
     private final MediaRecorder recorder;
     private final File file;

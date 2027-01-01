@@ -1,0 +1,186 @@
+/// The fonts of an app: character lookup, advances, kerning and outlines. They come from one packed file, see `unpack.blood`.
+/// Shaping is one glyph per character plus kerning; what needs more goes to the system, see `words.blood`.
+namespace flodd
+
+priv const LATIN: u64 = 384
+
+pub struct BadFont { why: str }
+
+/// A knot, a point of an outline, in font units, y up.
+@derive(Copy)
+priv struct Knot { x: i32, y: i32, on: bool, ends: bool }
+
+/// Another glyph inside of a glyph, such as the accent of a letter.
+@derive(Copy)
+priv struct Limb { glyph: u64, x: i32, y: i32 }
+
+/// Characters and glyphs, the same for faces that belong together.
+priv struct Letters {
+    /// Sorted, with the glyph of each beside it.
+    chars: Vec<u32> = []
+    glyphs: Vec<u32> = []
+    /// Glyphs of the first `LATIN` characters, so common text skips the search.
+    latin: Vec<u32> = []
+    /// So many glyphs are outlines. The others have parts.
+    outlines: u64 = 0
+    /// The classes of each glyph for kerning, as the left and as the right one of a pair. Class 0 has none.
+    left: Vec<u32> = []
+    right: Vec<u32> = []
+}
+
+pub struct Font {
+    /// Its weight, with `SLANTED` for a slanted one, and above both the sign of its name, see [[TextStyle.family]]. The font that comes with
+    /// Flodd has the sign 0.
+    fit: u32 = 0
+    /// Distances from the baseline in em; `descent` is positive.
+    ascent: f32 = 0.0
+    descent: f32 = 0.0
+    units: f32 = 0.0
+    letters: Letters = Letters { }
+    advances: Vec<f32> = []
+    /// Where the knots of each outline begin, and their end; then the same for the parts of the other glyphs.
+    starts: Vec<u64> = []
+    knots: Vec<Knot> = []
+    parts: Vec<Limb> = []
+    /// What to add between two classes in em, row by row for the left one.
+    columns: u64 = 0
+    kerning: Vec<f32> = []
+}
+
+/// The faces for all text of an app. The family of the first one is that of texts that name none.
+/// With `bold`, for someone who asked the system for bold text, each text is drawn three weights heavier.
+pub struct Fonts { faces: Vec<Font>, system: System = System { }, bold: bool = false }
+
+/// The place of the face that fits a text best.
+pub fn Fonts.face(f: Fonts, font: TextStyle) -> u64 {
+    // Of two weights that are as near the heavier one wins.
+    let want = (font.look & ~STROKES) + (if f.bold { std.num.min(font.strength() + 300, 900) } else { font.strength() }) + 1
+    if want < FAMILY { want += f.faces[0].fit & ~(FAMILY - 1) }
+    let best: u64 = 0
+    let least = std.u32.MAX
+    for i in 0..f.faces.len() {
+        let fit = f.faces[i].fit
+        // Another family counts most, and then whether it is slanted.
+        let apart = (fit ^ want) & ~(SLANTED - 1) | ((fit % SLANTED).to_i32() - (want % SLANTED).to_i32()).abs().to_u32()
+        if apart < least { least = apart; best = i }
+    }
+    best
+}
+
+pub fn Fonts.pick(f: Fonts, font: TextStyle) -> view Font { f.faces[f.face(font)] }
+
+fn Letters.find(l: Letters, c: u32) -> u32 {
+    let lo: u64 = 0
+    let hi = l.chars.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if l.chars[mid] < c { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < l.chars.len() && l.chars[lo] == c { l.glyphs[lo] } else { 0 }
+}
+
+/// Glyph 0 is the font's "missing character" box.
+pub fn Font.glyph(f: Font, c: u32) -> u32 {
+    if c.to_u64() < LATIN { f.letters.latin[c.to_u64()] } else { f.letters.find(c) }
+}
+
+/// Advance width in em.
+@inline
+pub fn Font.advance(f: Font, glyph: u32) -> f32 { f.advances[glyph.to_u64()] }
+
+fn Font.between(f: Font, left: u32, right: u32) -> f32 {
+    f.kerning[f.letters.left[left.to_u64()].to_u64() * f.columns + f.letters.right[right.to_u64()].to_u64()]
+}
+
+/// What to add to the pen between the characters `a` and `b`, in em. `a` is 0 at the start of a line.
+pub fn Font.kern(f: Font, a: u32, b: u32) -> f32 { if a == 0 { 0.0 } else { f.between(f.glyph(a), f.glyph(b)) } }
+
+/// How far the pen moves for `c` after `before`, in em.
+@inline
+pub fn Font.step(f: Font, before: u32, c: u32) -> f32 {
+    let glyph = f.glyph(c)
+    (if before == 0 { 0.0 } else { f.between(f.glyph(before), glyph) }) + f.advance(glyph)
+}
+
+/// The width of a text with `spacing` behind each of its letters.
+pub fn Font.width(f: Font, text: str, size: f32, spacing: f32 = 0.0) -> f32 {
+    let w: f32 = 0.0
+    let before: std.text.Char = 0
+    for c in text.chars() {
+        w += f.step(before, c) * size + spacing
+        before = c
+    }
+    w
+}
+
+pub fn Font.line_height(f: Font, size: f32) -> f32 { std.f32.ceil((f.ascent + f.descent) * size) }
+
+@derive(Copy)
+priv struct Dot { x: f32, y: f32, on: bool }
+
+/// Appends the outline of `glyph` with curves flattened into `steps` pieces each.
+pub fn Font.outline(f: Font, glyph: u32, steps: u32, mut out: Vec<Edge>) { f.outline_at(glyph.to_u64(), steps, 0, 0, mut out) }
+
+priv fn Font.outline_at(f: Font, glyph: u64, steps: u32, x: i32, y: i32, mut out: Vec<Edge>) {
+    if glyph >= f.letters.outlines {
+        // A part is an earlier glyph, so this ends.
+        for i in f.starts[glyph + 1]..f.starts[glyph + 2] {
+            let p = f.parts[i]
+            f.outline_at(p.glyph, steps, x + p.x, y + p.y, mut out)
+        }
+        return
+    }
+    let dots: Vec<Dot> = []
+    for i in f.starts[glyph]..f.starts[glyph + 1] {
+        let s = f.knots[i]
+        dots.push(Dot { x: (s.x + x).to_f32() / f.units, y: -(s.y + y).to_f32() / f.units, on: s.on })
+        if s.ends {
+            if dots.len() > 1 { contour(dots, steps, mut out) }
+            dots.clear()
+        }
+    }
+}
+
+priv fn halfway(a: Dot, b: Dot) -> Dot { Dot { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, on: true } }
+
+/// Two off-curve points in a row imply an on-curve point halfway between them.
+priv fn contour(dots: [Dot], steps: u32, mut out: Vec<Edge>) {
+    let n = dots.len()
+    let start = if dots[0].on { dots[0] } else if dots[n - 1].on { dots[n - 1] } else { halfway(dots[0], dots[n - 1]) }
+    let pen = start
+    let bend: Option<Dot> = .None
+    for i in 0..n + 1 {
+        let p = if i == n { start } else { dots[i] }
+        if p.on {
+            if bend is .Some(q) { curve(pen, q, p, steps, mut out) } else { line(pen, p, mut out) }
+            pen = p
+            bend = .None
+        } else {
+            if bend is .Some(q) {
+                let mid = halfway(q, p)
+                curve(pen, q, mid, steps, mut out)
+                pen = mid
+            }
+            bend = .Some(p)
+        }
+    }
+}
+
+priv fn line(a: Dot, b: Dot, mut out: Vec<Edge>) {
+    if a.y != b.y { out.push(Edge { x0: a.x, y0: a.y, x1: b.x, y1: b.y }) }
+}
+
+priv fn curve(a: Dot, q: Dot, b: Dot, steps: u32, mut out: Vec<Edge>) {
+    let pen = a
+    for i in 1..steps + 1 {
+        let t = i.to_f32() / steps.to_f32()
+        let u = 1.0 - t
+        let p = Dot {
+            x: u * u * a.x + 2.0 * u * t * q.x + t * t * b.x
+            y: u * u * a.y + 2.0 * u * t * q.y + t * t * b.y
+            on: true
+        }
+        line(pen, p, mut out)
+        pen = p
+    }
+}

@@ -1,5 +1,5 @@
 // Grains that the chip moves on its own: how one of them is packed, what the app says about them, and the numbers of a step. All programs of grains.h begin with this.
-// `Grains` in packages/flodd/grains.blood says what an app writes. Its text comes right after this one.
+// `Grains` in packages/flodd/extras/space/grains.blood says what an app writes. Its text comes right after this one.
 precision highp float;
 precision highp int;
 

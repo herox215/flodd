@@ -1,0 +1,77 @@
+/// Layout in whole character cells, for a host that shows text as characters, see `packages/console`.
+/// Everything here depends on two constants. They are 0 in the sources, so that an app that draws pixels
+/// carries none of it, and `platform/terminal/build.sh` sets them in its copy.
+namespace flodd
+
+/// The size of a character cell in logical pixels, or 0 for a host that draws pixels.
+pub const CELL_W: f32 = 0.0
+pub const CELL_H: f32 = 0.0
+
+/// The nearest whole number of cells. Half a cell is none, so that small gaps don't tear a page apart.
+@inline
+priv fn cells(v: f32, cell: f32) -> f32 {
+    if cell == 0.0 || v >= UNBOUNDED { v } else { std.f32.ceil(v / cell - 0.5) * cell }
+}
+
+/// The height of a control: an odd number of rows, so that a line of text has its middle. What is thinner than a
+/// row, such as a divider, stays as it is.
+@inline
+priv fn odd(v: f32) -> f32 {
+    if CELL_H == 0.0 || v < CELL_H || v >= UNBOUNDED { v } else { (std.f32.floor(v / CELL_H * 0.5) * 2.0 + 1.0) * CELL_H }
+}
+
+@inline
+priv fn wide(v: f32) -> f32 { if CELL_W == 0.0 || v < CELL_W { v } else { std.f32.round(v / CELL_W) * CELL_W } }
+
+/// The room that a child of a row or column takes up. The next one starts in a new cell.
+@inline
+priv fn slot(v: f32, horizontal: bool) -> f32 {
+    let cell = if horizontal { CELL_W } else { CELL_H }
+    if cell == 0.0 { v } else { std.f32.ceil(v / cell - 0.01) * cell }
+}
+
+@inline
+fn Style.in_cells(s: Style) -> Style {
+    if CELL_H == 0.0 { return s }
+    let w: Dim = match s.w { .Px(v) => .Px(wide(v)), .Least(v) => .Least(wide(v)), _ => s.w }
+    let h: Dim = match s.h { .Px(v) => .Px(odd(v)), .Least(v) => .Least(odd(v)), _ => s.h }
+    let pad = Insets { l: cells(s.pad.l, CELL_W), r: cells(s.pad.r, CELL_W), t: cells(s.pad.t, CELL_H), b: cells(s.pad.b, CELL_H) }
+    Style { w, h, pad, ..s }
+}
+
+/// The size of a drawing: all cells that it touches, and an odd number of rows as any height.
+@inline
+priv fn drawn_in_cells(w: f32, h: f32) -> Size { if CELL_H == 0.0 { Size { w, h } } else { Size { w: slot(w, true), h: odd(h + CELL_H * 0.99) } } }
+
+/// What a child gets of the room that the growing ones share, in whole cells. `free` and `shares` are left for the rest.
+priv fn share_out(mut free: f32, mut shares: f32, share: f32, horizontal: bool) -> f32 {
+    let part = if share >= shares { free } else { cells(free * share / shares, if horizontal { CELL_W } else { CELL_H }) }
+    free -= part
+    shares -= share
+    part
+}
+
+/// Where a child lies in its parent. What is thinner than a cell, such as a line, can lie within one.
+@inline
+priv fn spot(v: f32, size: f32, cell: f32) -> f32 { if cell == 0.0 || size < cell { v } else { cells(v, cell) } }
+
+/// The gap of a row or column.
+@inline
+priv fn gap_of(s: Style, horizontal: bool) -> f32 { cells(s.gap, if horizontal { CELL_W } else { CELL_H }) }
+
+/// The height of a row in a list.
+@inline
+priv fn row_cells(h: f32) -> f32 { odd(h) }
+
+/// A terminal has one size of letters.
+@inline
+fn TextStyle.in_cells(f: TextStyle) -> TextStyle { if CELL_H == 0.0 { f } else { TextStyle { size: CELL_H, lead: 0.0, ..f } } }
+
+/// An icon in a line of text is one character.
+@inline
+priv fn sign_size(size: f32) -> f32 { if CELL_H == 0.0 || size >= CELL_H * 2.0 { size } else { CELL_H } }
+
+/// How many dots a host with cells draws for a unit of the page, two for each cell. It is 1 for pixels, however many there are. Balls that are drawn
+/// with few dots get by with fewer faces.
+@inline(always)
+priv fn dots_per_unit() -> f32 { if CELL_W == 0.0 { 1.0 } else { 2.0 / CELL_W } }

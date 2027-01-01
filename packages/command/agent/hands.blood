@@ -1,7 +1,6 @@
 /// The steps for games: keys and buttons that stay down, the sticks of a gamepad, and fingers that rest on the screen.
 namespace command.agent
 
-priv const MOVE: u32 = 2
 priv const HOVER: u32 = 12
 
 const HELD_KEYS: [str; 25] = ["Space", "Enter", "Escape", "Tab", "Backspace", "Delete", "Up", "Down", "Left", "Right", "Shift", "Control", "Alt", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11",
@@ -85,7 +84,7 @@ fn App.put_finger(mut a: App, rest: str) needs { Agent } fails { Problem, std.sy
     let down = a.host.hands.fingers.any { f => f.0 == id }
     a.host.hands.fingers.retain { f => f.0 != id }
     a.host.hands.fingers.push((id, x, y))
-    let _ = a.event(if down { MOVE } else { DOWN }, x, y, 0.0, id)?
+    let _ = a.event(if down { flodd.embed.MOVE } else { flodd.embed.DOWN }, x, y, 0.0, id)?
 }
 
 /// `mouse NAME 0,-40`: puts the mouse there without pressing it, `mouse away` takes it out of the window.
@@ -115,7 +114,7 @@ fn App.lift_finger(mut a: App, rest: str) needs { Agent } fails { Problem, std.s
     for f in a.host.hands.fingers.clone() {
         if f.0 != id { continue }
         a.host.hands.fingers.retain { f => f.0 != id }
-        let _ = a.event(UP, f.1, f.2, 0.0, id)?
+        let _ = a.event(flodd.embed.UP, f.1, f.2, 0.0, id)?
         return
     }
     fail problem("finger $id is not down")

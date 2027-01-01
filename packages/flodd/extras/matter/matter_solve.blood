@@ -1,0 +1,553 @@
+/// How the contacts push the solids: four at a time, in several small parts of a step.
+namespace flodd.matter
+
+/// A point of four contacts: how a push turns each solid, the gap at the start of the step, what one unit of speed takes to stop, and the push so far.
+@derive(Copy)
+priv struct Point { ax: simd<f32, 4>, ay: simd<f32, 4>, az: simd<f32, 4>, bx: simd<f32, 4>, by: simd<f32, 4>, bz: simd<f32, 4>, gap: simd<f32, 4>, mass: simd<f32, 4>, push: simd<f32, 4> }
+
+/// Four contacts, of which no two have a moving solid in common. `n` is their direction and `t` one at a right angle to it. The rest is what friction needs.
+@derive(Copy)
+priv struct Bundle {
+    a: [u32; 4]
+    b: [u32; 4]
+    /// The number of each contact and 1, or 0 where there is none.
+    c: [u32; 4]
+    nx: simd<f32, 4>, ny: simd<f32, 4>, nz: simd<f32, 4>
+    tx: simd<f32, 4>, ty: simd<f32, 4>, tz: simd<f32, 4>
+    p0: Point, p1: Point, p2: Point, p3: Point
+    a1x: simd<f32, 4>, a1y: simd<f32, 4>, a1z: simd<f32, 4>, a2x: simd<f32, 4>, a2y: simd<f32, 4>, a2z: simd<f32, 4>
+    b1x: simd<f32, 4>, b1y: simd<f32, 4>, b1z: simd<f32, 4>, b2x: simd<f32, 4>, b2y: simd<f32, 4>, b2z: simd<f32, 4>
+    m1: simd<f32, 4>, m2: simd<f32, 4>, mt: simd<f32, 4>
+    l1: simd<f32, 4>, l2: simd<f32, 4>, lt: simd<f32, 4>
+    arm: simd<f32, 4>
+}
+
+priv const NONE: Point = Point { ax: std.simd.f32x4.splat(0.0), ay: std.simd.f32x4.splat(0.0), az: std.simd.f32x4.splat(0.0), bx: std.simd.f32x4.splat(0.0), by: std.simd.f32x4.splat(0.0), bz: std.simd.f32x4.splat(0.0), gap: std.simd.f32x4.splat(0.0), mass: std.simd.f32x4.splat(0.0), push: std.simd.f32x4.splat(0.0) }
+priv const EMPTY: Bundle = Bundle { a: [0; 4], b: [0; 4], c: [0; 4], nx: NONE.ax, ny: NONE.ax, nz: NONE.ax, tx: NONE.ax, ty: NONE.ax, tz: NONE.ax, p0: NONE, p1: NONE, p2: NONE, p3: NONE
+    a1x: NONE.ax, a1y: NONE.ax, a1z: NONE.ax, a2x: NONE.ax, a2y: NONE.ax, a2z: NONE.ax, b1x: NONE.ax, b1y: NONE.ax, b1z: NONE.ax, b2x: NONE.ax, b2y: NONE.ax, b2z: NONE.ax
+    m1: NONE.ax, m2: NONE.ax, mt: NONE.ax, l1: NONE.ax, l2: NONE.ax, lt: NONE.ax, arm: NONE.ax }
+
+/// How many bundles wait for more contacts at the same time.
+priv const OPEN: u64 = 32
+
+/// A part of all that moves, with the contacts inside of it, which a processor core solves on its own. The lists have a place for each solid of the
+/// share, and the first is for what does not move.
+@derive(std.Default)
+priv struct Share {
+    who: Vec<u32> = []
+    speeds: Vec<Twin> = []
+    /// What the contacts do to it in a part of the step.
+    kept: Vec<Twin> = []
+    moved: Vec<Twin> = []
+    marks: Vec<u32> = []
+    /// Pairs that touch, with the places of both in this share, and the same in fours.
+    links: Vec<(u32, u32, u32)> = []
+    bundles: Vec<Bundle> = []
+    /// The jobs of [[World.look]] that belong to this share, and contacts with other shares.
+    from: u64 = 0
+    to: u64 = 0
+    beyond: Vec<u32> = []
+    /// Contacts of something that moves with something at rest, which one that is, and how hard it was pushed before.
+    leans: Vec<(u32, u32, f32)> = []
+    /// What went away from where it was, and what at rest is hit or will be soon.
+    gone: Vec<u32> = []
+    hit: Vec<u32> = []
+}
+
+priv fn Share.empty(mut s: Share) { s.who.clear(); s.who.push(0) }
+
+/// Puts the contacts into fours. A solid has a bit for each open bundle that it is in.
+@inline(never)
+priv fn Share.bundle(mut w: Share) {
+    w.marks.clear()
+    for _ in w.who { w.marks.push(0) }
+    w.bundles.clear()
+    let slot: [u64; 32] = [0; 32]
+    let count: [u64; 32] = [0; 32]
+    let used: u32 = 0
+    for (c, a, b) in w.links {
+        let free = used & ~(w.marks[a.to_u64()] | w.marks[b.to_u64()])
+        let s: u64 = 0
+        if free != 0 { s = free.trailing_zeros().to_u64() } else {
+            if used == std.u32.MAX {
+                for j in 1..OPEN { if count[j] > count[s] { s = j } }
+                close(w.bundles[slot[s]], mut w.marks, s, count[s])
+                used &= ~(1u32 << s.to_u32())
+            }
+            s = (~used).trailing_zeros().to_u64()
+            used |= 1u32 << s.to_u32()
+            slot[s] = w.bundles.len()
+            count[s] = 0
+            w.bundles.push(EMPTY)
+        }
+        let at = slot[s]
+        let l = count[s]
+        w.bundles[at].a[l] = a
+        w.bundles[at].b[l] = b
+        w.bundles[at].c[l] = c + 1
+        count[s] = l + 1
+        let bit = 1u32 << s.to_u32()
+        if a != 0 { w.marks[a.to_u64()] |= bit }
+        if b != 0 { w.marks[b.to_u64()] |= bit }
+        if l == 3 { close(w.bundles[at], mut w.marks, s, 4); used &= ~bit }
+    }
+}
+
+@inline
+priv fn close(k: Bundle, mut marks: [u32], s: u64, count: u64) {
+    let keep = ~(1u32 << s.to_u32())
+    for l in 0..count { marks[k.a[l].to_u64()] &= keep; marks[k.b[l].to_u64()] &= keep }
+}
+
+@inline(always)
+priv fn load(from: [Twin], i: [u32; 4]) -> (simd<f32, 4>, simd<f32, 4>, simd<f32, 4>, simd<f32, 4>, simd<f32, 4>, simd<f32, 4>, simd<f32, 4>, simd<f32, 4>) {
+    let (p, q, r, s) = (from[i[0].to_u64()], from[i[1].to_u64()], from[i[2].to_u64()], from[i[3].to_u64()])
+    let (x, y, z, m) = turn(p.a, q.a, r.a, s.a)
+    let (u, v, w, k) = turn(p.b, q.b, r.b, s.b)
+    (x, y, z, m, u, v, w, k)
+}
+
+@inline(always)
+priv fn store(mut to: [Twin], i: [u32; 4], x: simd<f32, 4>, y: simd<f32, 4>, z: simd<f32, 4>, m: simd<f32, 4>, u: simd<f32, 4>, v: simd<f32, 4>, w: simd<f32, 4>, k: simd<f32, 4>) {
+    let (a, b, c, d) = turn(x, y, z, m)
+    let (e, f, g, h) = turn(u, v, w, k)
+    to[i[0].to_u64()] = Twin { a: a, b: e }
+    to[i[1].to_u64()] = Twin { a: b, b: f }
+    to[i[2].to_u64()] = Twin { a: c, b: g }
+    to[i[3].to_u64()] = Twin { a: d, b: h }
+}
+
+@inline(always)
+priv fn sum3(ax: simd<f32, 4>, ay: simd<f32, 4>, az: simd<f32, 4>, x: simd<f32, 4>, y: simd<f32, 4>, z: simd<f32, 4>) -> simd<f32, 4> { mad(az, z, mad(ay, y, ax * x)) }
+
+/// Works out all that stays the same during the step, and adds what the contacts did last to each solid.
+@inline(never)
+priv fn prepare(mut bundles: [Bundle], pairs: [Pair], touches: [Touch], bodies: [Body], speeds: [Twin], mut kept: [Twin]) {
+    let one = all(1.0)
+    let none = all(0.0)
+    let tiny = all(1.0e-9)
+    for i in 0..bundles.len() {
+        let k = bundles[i]
+        let t: [Touch; 4] = [NO_TOUCH, NO_TOUCH, NO_TOUCH, NO_TOUCH]
+        let n: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        let far: [simd<f32, 4>; 4] = [none, none, none, none]
+        for l in 0..4u64 {
+            if k.c[l] == 0 { continue }
+            let c = k.c[l].to_u64() - 1
+            let p = pairs[c]
+            t[l] = touches[c]
+            n[l] = p.n.to_u32().to_f32()
+            far[l] = bodies[p.b.to_u64()].at - bodies[p.a.to_u64()].at
+        }
+        let count = std.simd.f32x4.from_array(n)
+        let (_, _, _, ma, _, _, _, ia) = load(speeds, k.a)
+        let (_, _, _, mb, _, _, _, ib) = load(speeds, k.b)
+        let (nx, ny, nz, _) = turn(t[0].n, t[1].n, t[2].n, t[3].n)
+        let (l1, l2, lt, arm) = turn(t[0].slide, t[1].slide, t[2].slide, t[3].slide)
+        let (dx, dy, dz, _) = turn(far[0], far[1], far[2], far[3])
+        let (u0, u1, u2, u3) = turn(t[0].push, t[1].push, t[2].push, t[3].push)
+        let side = std.simd.f32x4.abs(nx) < all(0.6)
+        let (tx, ty, tz) = (pick(side, none, none - nz), pick(side, nz, none), pick(side, none - ny, nx))
+        let s = one / std.simd.f32x4.sqrt(vmax(tx * tx + ty * ty + tz * tz, tiny))
+        let (tx, ty, tz) = (tx * s, ty * s, tz * s)
+        let (vx, vy, vz) = (ny * tz - nz * ty, nz * tx - nx * tz, nx * ty - ny * tx)
+        let m = ma + mb
+        let on = count > none
+        let (p0, x0, y0, z0) = point(t[0].p0, t[1].p0, t[2].p0, t[3].p0, u0, on, nx, ny, nz, dx, dy, dz, m, ia, ib)
+        let on1 = count > one
+        let (p1, x1, y1, z1) = point(t[0].p1, t[1].p1, t[2].p1, t[3].p1, u1, on1, nx, ny, nz, dx, dy, dz, m, ia, ib)
+        let on2 = count > all(2.0)
+        let (p2, x2, y2, z2) = point(t[0].p2, t[1].p2, t[2].p2, t[3].p2, u2, on2, nx, ny, nz, dx, dy, dz, m, ia, ib)
+        let on3 = count > all(3.0)
+        let (p3, x3, y3, z3) = point(t[0].p3, t[1].p3, t[2].p3, t[3].p3, u3, on3, nx, ny, nz, dx, dy, dz, m, ia, ib)
+        // Friction works in the middle of the points.
+        let q = one / vmax(count, one)
+        let (cx, cy, cz) = ((x0 + x1 + x2 + x3) * q, (y0 + y1 + y2 + y3) * q, (z0 + z1 + z2 + z3) * q)
+        let (ex, ey, ez) = (cx - dx, cy - dy, cz - dz)
+        let (a1x, a1y, a1z) = (cy * tz - cz * ty, cz * tx - cx * tz, cx * ty - cy * tx)
+        let (a2x, a2y, a2z) = (cy * vz - cz * vy, cz * vx - cx * vz, cx * vy - cy * vx)
+        let (b1x, b1y, b1z) = (ey * tz - ez * ty, ez * tx - ex * tz, ex * ty - ey * tx)
+        let (b2x, b2y, b2z) = (ey * vz - ez * vy, ez * vx - ex * vz, ex * vy - ey * vx)
+        let m1 = m + ia * (a1x * a1x + a1y * a1y + a1z * a1z) + ib * (b1x * b1x + b1y * b1y + b1z * b1z)
+        let m2 = m + ia * (a2x * a2x + a2y * a2y + a2z * a2z) + ib * (b2x * b2x + b2y * b2y + b2z * b2z)
+        let load_ = u0 + u1 + u2 + u3
+        let fx = nx * load_ + tx * l1 + vx * l2
+        let fy = ny * load_ + ty * l1 + vy * l2
+        let fz = nz * load_ + tz * l1 + vz * l2
+        let ax = p0.ax * u0 + p1.ax * u1 + p2.ax * u2 + p3.ax * u3 + a1x * l1 + a2x * l2 + nx * lt
+        let ay = p0.ay * u0 + p1.ay * u1 + p2.ay * u2 + p3.ay * u3 + a1y * l1 + a2y * l2 + ny * lt
+        let az = p0.az * u0 + p1.az * u1 + p2.az * u2 + p3.az * u3 + a1z * l1 + a2z * l2 + nz * lt
+        let bx = p0.bx * u0 + p1.bx * u1 + p2.bx * u2 + p3.bx * u3 + b1x * l1 + b2x * l2 + nx * lt
+        let by = p0.by * u0 + p1.by * u1 + p2.by * u2 + p3.by * u3 + b1y * l1 + b2y * l2 + ny * lt
+        let bz = p0.bz * u0 + p1.bz * u1 + p2.bz * u2 + p3.bz * u3 + b1z * l1 + b2z * l2 + nz * lt
+        let (sx, sy, sz, sm, su, sv, sw, sk) = load(kept, k.a)
+        store(mut kept, k.a, sx - fx * ma, sy - fy * ma, sz - fz * ma, sm, su - ax * ia, sv - ay * ia, sw - az * ia, sk)
+        let (sx, sy, sz, sm, su, sv, sw, sk) = load(kept, k.b)
+        store(mut kept, k.b, sx + fx * mb, sy + fy * mb, sz + fz * mb, sm, su + bx * ib, sv + by * ib, sw + bz * ib, sk)
+        bundles[i] = Bundle { a: k.a, b: k.b, c: k.c, nx, ny, nz, tx, ty, tz, p0, p1, p2, p3, a1x, a1y, a1z, a2x, a2y, a2z, b1x, b1y, b1z, b2x, b2y, b2z
+            m1: pick(on, one / vmax(m1, tiny), none), m2: pick(on, one / vmax(m2, tiny), none), mt: pick(on, one / vmax(ia + ib, tiny), none), l1, l2, lt, arm }
+    }
+}
+
+@inline(always)
+priv fn point(a: simd<f32, 4>, b: simd<f32, 4>, c: simd<f32, 4>, d: simd<f32, 4>, push: simd<f32, 4>, on: simd<bool, 4>, nx: simd<f32, 4>, ny: simd<f32, 4>, nz: simd<f32, 4>, dx: simd<f32, 4>, dy: simd<f32, 4>, dz: simd<f32, 4>, m: simd<f32, 4>, ia: simd<f32, 4>, ib: simd<f32, 4>) -> (Point, simd<f32, 4>, simd<f32, 4>, simd<f32, 4>) {
+    let (x, y, z, gap) = turn(a, b, c, d)
+    let none = all(0.0)
+    let (ax, ay, az) = (y * nz - z * ny, z * nx - x * nz, x * ny - y * nx)
+    let (u, v, w) = (x - dx, y - dy, z - dz)
+    let (bx, by, bz) = (v * nz - w * ny, w * nx - u * nz, u * ny - v * nx)
+    let q = m + ia * (ax * ax + ay * ay + az * az) + ib * (bx * bx + by * by + bz * bz)
+    let p = Point { ax, ay, az, bx, by, bz, gap, mass: pick(on, all(1.0) / vmax(q, all(1.0e-9)), none), push }
+    (p, pick(on, x, none), pick(on, y, none), pick(on, z, none))
+}
+
+/// The speeds of the two solids of each of four contacts.
+@derive(Copy)
+priv struct Four { ax: simd<f32, 4>, ay: simd<f32, 4>, az: simd<f32, 4>, au: simd<f32, 4>, av: simd<f32, 4>, aw: simd<f32, 4>, bx: simd<f32, 4>, by: simd<f32, 4>, bz: simd<f32, 4>, bu: simd<f32, 4>, bv: simd<f32, 4>, bw: simd<f32, 4>, ma: simd<f32, 4>, ia: simd<f32, 4>, mb: simd<f32, 4>, ib: simd<f32, 4> }
+
+/// What the push of a point does to the turning of both, to how fast they come closer, and to the sum of all pushes.
+@derive(Copy)
+priv struct Spin { au: simd<f32, 4>, av: simd<f32, 4>, aw: simd<f32, 4>, bu: simd<f32, 4>, bv: simd<f32, 4>, bw: simd<f32, 4>, near: simd<f32, 4>, sum: simd<f32, 4> }
+
+/// How stiff a contact is.
+@derive(Copy)
+priv struct Soft { rate: simd<f32, 4>, mass: simd<f32, 4>, keep: simd<f32, 4>, by_time: simd<f32, 4>, most: simd<f32, 4>, sink: simd<f32, 4> }
+
+/// One point: with `soft`, solids that are in each other go apart slowly, and those with a gap may close it.
+@inline(always)
+priv fn press(mut k: Point, s: Spin, m: simd<f32, 4>, ia: simd<f32, 4>, ib: simd<f32, 4>, soft: bool, h: Soft, moved: simd<f32, 4>, du: simd<f32, 4>, dv: simd<f32, 4>, dw: simd<f32, 4>, eu: simd<f32, 4>, ev: simd<f32, 4>, ew: simd<f32, 4>) -> Spin {
+    let none = all(0.0)
+    let v = s.near + sum3(k.bx, k.by, k.bz, s.bu, s.bv, s.bw) - sum3(k.ax, k.ay, k.az, s.au, s.av, s.aw)
+    let l = if soft {
+        let gap = k.gap + moved + sum3(k.bx, k.by, k.bz, eu, ev, ew) - sum3(k.ax, k.ay, k.az, du, dv, dw)
+        let apart = gap > none
+        let bias = pick(apart, gap * h.by_time, vmin(none, vmax(h.rate * (gap + h.sink), h.most)))
+        k.push - k.mass * pick(apart, all(1.0), h.mass) * (v + bias) - pick(apart, none, h.keep) * k.push
+    } else { k.push - k.mass * v }
+    let l = vmax(l, none)
+    let d = l - k.push
+    k.push = l
+    let (da, db) = (d * ia, d * ib)
+    Spin { au: s.au - k.ax * da, av: s.av - k.ay * da, aw: s.aw - k.az * da, bu: mad(k.bx, db, s.bu), bv: mad(k.by, db, s.bv), bw: mad(k.bz, db, s.bw), near: mad(d, m, s.near), sum: s.sum + d }
+}
+
+/// Goes over all contacts once.
+@inline(never)
+priv fn pass(mut bundles: [Bundle], mut speeds: [Twin], moved: [Twin], soft: bool, h: Soft, friction: f32) {
+    let none = all(0.0)
+    let one = all(1.0)
+    let mu = all(friction)
+    for k in mut bundles {
+        let (ax, ay, az, ma, au, av, aw, ia) = load(speeds, k.a)
+        let (bx, by, bz, mb, bu, bv, bw, ib) = load(speeds, k.b)
+        let far = none
+        let (du, dv, dw, eu, ev, ew) = (none, none, none, none, none, none)
+        if soft {
+            let (x, y, z, _, u, v, w, _) = load(moved, k.a)
+            let (p, q, r, _, s, t, o, _) = load(moved, k.b)
+            far = sum3(k.nx, k.ny, k.nz, p - x, q - y, r - z)
+            du = u; dv = v; dw = w; eu = s; ev = t; ew = o
+        }
+        let m = ma + mb
+        // Friction first: it can hold as much as the contact carried last.
+        let most = mu * (k.p0.push + k.p1.push + k.p2.push + k.p3.push)
+        let (vx, vy, vz) = (k.ny * k.tz - k.nz * k.ty, k.nz * k.tx - k.nx * k.tz, k.nx * k.ty - k.ny * k.tx)
+        let twist = sum3(k.nx, k.ny, k.nz, bu - au, bv - av, bw - aw)
+        let limit = most * k.arm
+        let l = vmax(none - limit, vmin(limit, k.lt - k.mt * twist))
+        let d = l - k.lt
+        k.lt = l
+        let (da, db) = (d * ia, d * ib)
+        au = au - k.nx * da; av = av - k.ny * da; aw = aw - k.nz * da
+        bu = mad(k.nx, db, bu); bv = mad(k.ny, db, bv); bw = mad(k.nz, db, bw)
+        let (rx, ry, rz) = (bx - ax, by - ay, bz - az)
+        let v1 = sum3(k.tx, k.ty, k.tz, rx, ry, rz) + sum3(k.b1x, k.b1y, k.b1z, bu, bv, bw) - sum3(k.a1x, k.a1y, k.a1z, au, av, aw)
+        let v2 = sum3(vx, vy, vz, rx, ry, rz) + sum3(k.b2x, k.b2y, k.b2z, bu, bv, bw) - sum3(k.a2x, k.a2y, k.a2z, au, av, aw)
+        let l1 = k.l1 - k.m1 * v1
+        let l2 = k.l2 - k.m2 * v2
+        let s = vmin(one, most / (std.simd.f32x4.sqrt(l1 * l1 + l2 * l2) + all(1.0e-9)))
+        let l1 = l1 * s
+        let l2 = l2 * s
+        let (d1, d2) = (l1 - k.l1, l2 - k.l2)
+        k.l1 = l1; k.l2 = l2
+        let (fx, fy, fz) = (k.tx * d1 + vx * d2, k.ty * d1 + vy * d2, k.tz * d1 + vz * d2)
+        ax = ax - fx * ma; ay = ay - fy * ma; az = az - fz * ma
+        bx = mad(fx, mb, bx); by = mad(fy, mb, by); bz = mad(fz, mb, bz)
+        let (a1, a2, b1, b2) = (d1 * ia, d2 * ia, d1 * ib, d2 * ib)
+        let spin = Spin {
+            au: au - k.a1x * a1 - k.a2x * a2, av: av - k.a1y * a1 - k.a2y * a2, aw: aw - k.a1z * a1 - k.a2z * a2
+            bu: mad(k.b1x, b1, mad(k.b2x, b2, bu)), bv: mad(k.b1y, b1, mad(k.b2y, b2, bv)), bw: mad(k.b1z, b1, mad(k.b2z, b2, bw))
+            near: sum3(k.nx, k.ny, k.nz, bx - ax, by - ay, bz - az), sum: none
+        }
+        let spin = press(mut k.p0, spin, m, ia, ib, soft, h, far, du, dv, dw, eu, ev, ew)
+        let spin = press(mut k.p1, spin, m, ia, ib, soft, h, far, du, dv, dw, eu, ev, ew)
+        let spin = press(mut k.p2, spin, m, ia, ib, soft, h, far, du, dv, dw, eu, ev, ew)
+        let spin = press(mut k.p3, spin, m, ia, ib, soft, h, far, du, dv, dw, eu, ev, ew)
+        let (pa, pb) = (spin.sum * ma, spin.sum * mb)
+        store(mut speeds, k.a, ax - k.nx * pa, ay - k.ny * pa, az - k.nz * pa, ma, spin.au, spin.av, spin.aw, ia)
+        store(mut speeds, k.b, mad(k.nx, pb, bx), mad(k.ny, pb, by), mad(k.nz, pb, bz), mb, spin.bu, spin.bv, spin.bw, ib)
+    }
+}
+
+/// Remembers what each contact did, for the next step.
+@inline(never)
+priv fn put_back(bundles: [Bundle], mut touches: [Touch]) {
+    for k in bundles {
+        let (u0, u1, u2, u3) = turn(k.p0.push, k.p1.push, k.p2.push, k.p3.push)
+        let (s0, s1, s2, s3) = turn(k.l1, k.l2, k.lt, k.arm)
+        if k.c[0] != 0 { let c = k.c[0].to_u64() - 1; touches[c].push = u0; touches[c].slide = s0 }
+        if k.c[1] != 0 { let c = k.c[1].to_u64() - 1; touches[c].push = u1; touches[c].slide = s1 }
+        if k.c[2] != 0 { let c = k.c[2].to_u64() - 1; touches[c].push = u2; touches[c].slide = s2 }
+        if k.c[3] != 0 { let c = k.c[3].to_u64() - 1; touches[c].push = u3; touches[c].slide = s3 }
+    }
+}
+
+/// Gets the solids and the contacts of a share ready.
+@inline(never)
+priv fn Share.open(mut s: Share, pairs: [Pair], touches: [Touch], bodies: [Body], speeds: [Twin], light: [(f32, f32)]) {
+    s.speeds.clear()
+    s.kept.clear()
+    s.moved.clear()
+    for n in s.who {
+        let i = n.to_u64()
+        let (m, k) = light[i]
+        let v = speeds[i]
+        s.speeds.push(if n == 0 { REST } else { Twin { a: vec(xyz(v.a), m), b: vec(xyz(v.b), k) } })
+        s.kept.push(REST)
+        s.moved.push(REST)
+    }
+    s.bundle()
+    prepare(mut s.bundles, pairs, touches, bodies, s.speeds, mut s.kept)
+}
+
+/// The part of the step up to the contacts with other shares: from the end of the part before, if there was one, over all contacts once.
+@inline(never)
+priv fn Share.push_on(mut s: Share, part: u64, gravity: f32, soft: Soft, friction: f32) {
+    let h = STEP / PARTS.to_f32()
+    let down = four(0.0, -gravity * h, 0.0, 0.0)
+    let time = four(h, h, h, 0.0)
+    if part > 0 { s.drift(time) }
+    if part == PARTS { pass(mut s.bundles, mut s.speeds, s.moved, false, soft, friction); return }
+    if part > 0 { s.note() }
+    for i in 1..s.speeds.len() {
+        // What the contacts did in the last part of the step happens again before the next one looks at them. `kept` is then what the speed was
+        // without that, so that [[Share.note]] can tell what they do now.
+        let (v, k) = (s.speeds[i], s.kept[i])
+        let (a, b) = (v.a + down + k.a, v.b + k.b)
+        s.speeds[i] = Twin { a, b }
+        s.kept[i] = Twin { a: k.a - a, b: k.b - b }
+    }
+    pass(mut s.bundles, mut s.speeds, s.moved, true, soft, friction)
+}
+
+priv fn Share.drift(mut s: Share, time: simd<f32, 4>) {
+    for i in 1..s.moved.len() { let (v, m) = (s.speeds[i], s.moved[i]); s.moved[i] = Twin { a: mad(v.a, time, m.a), b: mad(v.b, time, m.b) } }
+}
+
+priv fn Share.note(mut s: Share) {
+    let only = four(1.0, 1.0, 1.0, 0.0)
+    for i in 1..s.kept.len() { let (v, k) = (s.speeds[i], s.kept[i]); s.kept[i] = Twin { a: (k.a + v.a) * only, b: (k.b + v.b) * only } }
+}
+
+/// Where a solid is among the shares: its place in one of them, and which one above that.
+priv const PLACE: u32 = 0x03ff_ffff
+
+/// Contacts between two shares have their solids in a share of their own, which takes them over for a moment.
+priv fn borrow(mut c: Share, home: [u32], shares: [Share], far: bool) {
+    for i in 1..c.who.len() {
+        let h = home[c.who[i].to_u64()]
+        let (k, j) = ((h >> 26).to_u64(), (h & PLACE).to_u64())
+        c.speeds[i] = shares[k].speeds[j]
+        if far { c.moved[i] = shares[k].moved[j] }
+    }
+}
+
+priv fn hand_back(c: Share, home: [u32], mut shares: [Share]) {
+    for i in 1..c.who.len() {
+        let h = home[c.who[i].to_u64()]
+        shares[(h >> 26).to_u64()].speeds[(h & PLACE).to_u64()] = c.speeds[i]
+    }
+}
+
+@inline(always)
+priv fn bin(v: f32, low: f32, k: f32) -> u64 { std.f32.min(std.f32.max((v - low) * k, 0.0), 255.0).to_u64() }
+
+/// Divides what moves into shares of the same size that lie beside each other, and the contacts with them. How many there are depends only on
+/// how much moves, so that the end is the same with any number of cores.
+fn World.share_out(mut w: World) {
+    let count = w.awake.len()
+    let many: u64 = if count < 400 { 1 } else if count < 1600 { 4 } else { 8 }
+    while w.shares.len() < many { w.shares.push(Share { }) }
+    w.shares.truncate(many)
+    for s in mut w.shares { s.empty() }
+    let bounds: [u8; 256] = [0; 256]
+    let (low, k, axis) = (0.0f32, 0.0f32, 0u64)
+    if many > 1 {
+        // Across the longest side, where the fewest contacts are cut. What flew far away does not count much.
+        let sum = all(0.0)
+        for n in w.awake { sum = sum + w.bodies[n.to_u64()].at }
+        let middle = sum * all(1.0 / count.to_f32())
+        let wide = all(0.0)
+        for n in w.awake { wide = wide + std.simd.f32x4.abs(w.bodies[n.to_u64()].at - middle) }
+        let wide = xyz(wide * all(3.0 / count.to_f32()))
+        axis = if wide.y > wide.x * 1.3 && wide.y > wide.z * 1.3 { 1 } else if wide.z > wide.x { 2 } else { 0 }
+        let wide = std.f32.max(std.f32.max(wide.x, wide.y), std.f32.max(wide.z, w.scale.unit))
+        low = middle.lane(axis) - wide
+        k = 128.0 / wide
+        let bins: [u32; 256] = [0; 256]
+        for n in w.awake { bins[bin(w.bodies[n.to_u64()].at.lane(axis), low, k)] += 1 }
+        let sum: u64 = 0
+        for i in 0..256u64 {
+            let here = bins[i].to_u64()
+            bounds[i] = std.num.min((sum + here / 2) * many / count, many - 1).to_u8()
+            sum += here
+        }
+    }
+    if many == 1 {
+        for n in w.awake { w.shares[0].who.push(n) }
+    } else {
+        for n in w.awake { w.shares[bounds[bin(w.bodies[n.to_u64()].at.lane(axis), low, k)].to_u64()].who.push(n) }
+        w.awake.clear()
+    }
+    w.jobs = 0
+    let first: u64 = 0
+    for s in 0..many {
+        let own = w.shares[s].who.len()
+        for j in 1..own {
+            let n = w.shares[s].who[j]
+            w.home[n.to_u64()] = j.to_u32() | s.to_u32() << 26
+            if many > 1 { w.awake.push(n) }
+        }
+        let last = first + own - 1
+        w.shares[s].from = w.jobs
+        while first < last {
+            if w.found.len() == w.jobs { w.found.push(Found { }) }
+            w.found[w.jobs].first = first
+            first = std.num.min(first + CROWD, last)
+            w.found[w.jobs].last = first
+            w.jobs += 1
+        }
+        w.shares[s].to = w.jobs
+    }
+}
+
+/// Collects the contacts of a share, and notes what lies still and is hit in this step. The hit itself wakes nothing yet.
+@inline(never)
+priv fn Share.link(mut o: Share, found: [Found], pairs: [Pair], touches: [Touch], bodies: [Body], speeds: [Twin], light: [(f32, f32)], home: [u32], mut flags: [u8], slow: f32) {
+    o.links.clear()
+    o.beyond.clear()
+    o.leans.clear()
+    o.hit.clear()
+    for j in 1..o.who.len() { flags[o.who[j].to_u64()] &= ~TOUCHES }
+    for f in found[o.from..o.to] {
+        for c in f.start..f.start + f.pairs.len() {
+            let p = pairs[c]
+            if p.n == 0 { continue }
+            let (a, b) = (home[p.a.to_u64()], home[p.b.to_u64()])
+            if a != 0 && b != 0 {
+                if a >> 26 != b >> 26 { o.beyond.push(c.to_u32()); continue }
+                flags[p.a.to_u64()] |= TOUCHES
+                flags[p.b.to_u64()] |= TOUCHES
+                o.links.push((c.to_u32(), a & PLACE, b & PLACE))
+                continue
+            }
+            if a | b == 0 { continue }
+            o.links.push((c.to_u32(), a & PLACE, b & PLACE))
+            let (still, moves) = if a != 0 { (p.b.to_u64(), p.a.to_u64()) } else { (p.a.to_u64(), p.b.to_u64()) }
+            flags[moves] |= TOUCHES
+            if light[still].0 == 0.0 { continue }
+            o.leans.push((c.to_u32(), still.to_u32(), std.simd.f32x4.reduce_add(touches[c].push)))
+            let r = xyz(touches[c].p0)
+            let r = if a != 0 { r } else { minus(r, minus(xyz(bodies[p.b.to_u64()].at), xyz(bodies[p.a.to_u64()].at))) }
+            let s = speeds[moves]
+            let v = dot(plus(xyz(s.a), cross(xyz(s.b), r)), xyz(touches[c].n))
+            let v = if a != 0 { v } else { -v }
+            if v > slow && v * light[still].0 > 0.2 * slow * light[moves].0 { o.hit.push(still.to_u32()) }
+        }
+    }
+}
+
+/// The place of a solid among those that touch another share.
+priv fn World.lend(mut w: World, n: u32) -> u32 {
+    let m = w.marks[n.to_u64()]
+    if m.to_u64() < w.between.who.len() && w.between.who[m.to_u64()] == n { return m }
+    let m = w.between.who.len().to_u32()
+    w.marks[n.to_u64()] = m
+    w.between.who.push(n)
+    m
+}
+
+/// Finds out how fast everything is after the step, and how far it comes.
+fn World.solve(mut w: World, crew: |mut World, u64| -> ()) {
+    let h = STEP / PARTS.to_f32()
+    let unit = w.scale.unit
+    // As stiff as the parts of the step allow. https://box2d.org/posts/2024/02/solver2d/ explains it.
+    let turns = 6.2831855 * std.f32.min(30.0, 0.25 / h)
+    let a1 = 20.0 + h * turns
+    let a2 = h * turns * a1
+    let a3 = 1.0 / (1.0 + a2)
+    let soft = Soft { rate: all(turns / a1), mass: all(a2 * a3), keep: all(a3), by_time: all(1.0 / h), most: all(-4.0 * unit), sink: all(w.scale.sink * 0.5) }
+    let count = w.shares.len()
+    w.now = .Link
+    crew(mut w, count)
+    w.between.empty()
+    w.between.links.clear()
+    for s in 0..count {
+        for k in 0..w.shares[s].beyond.len() {
+            let c = w.shares[s].beyond[k]
+            let p = w.pairs[c.to_u64()]
+            w.flags[p.a.to_u64()] |= TOUCHES
+            w.flags[p.b.to_u64()] |= TOUCHES
+            let (a, b) = (w.lend(p.a), w.lend(p.b))
+            w.between.links.push((c, a, b))
+        }
+    }
+    let any = w.between.who.len() > 1
+    w.now = .Open
+    crew(mut w, count + if any { 1 } else { 0 })
+    if any {
+        for i in 1..w.between.who.len() {
+            let at = w.home[w.between.who[i].to_u64()]
+            let (s, j) = ((at >> 26).to_u64(), (at & PLACE).to_u64())
+            let k = w.shares[s].kept[j]
+            w.shares[s].kept[j] = Twin { a: k.a + w.between.kept[i].a, b: k.b + w.between.kept[i].b }
+        }
+    }
+    // One more time than there are parts, without what pushes solids apart, so that nothing keeps that speed.
+    for part in 0..=PARTS {
+        w.now = .Push(part, soft)
+        crew(mut w, count)
+        if !any { continue }
+        borrow(mut w.between, w.home, w.shares, part < PARTS)
+        pass(mut w.between.bundles, mut w.between.speeds, w.between.moved, part < PARTS, soft, w.friction)
+        hand_back(w.between, w.home, mut w.shares)
+    }
+    if any { put_back(w.between.bundles, mut w.touches) }
+    w.now = .Close
+    crew(mut w, count)
+}
+
+/// What is there to do for several cores at the same time.
+@derive(Copy)
+priv enum Now { Fill, Look, Meet, Link, Open, Push(u64, Soft), Close }
+
+/// Does one of the jobs that [[World.step]] asks for. Two different ones never change the same number, so they may run at the same time.
+pub fn World.job(mut w: World, i: u64) {
+    match w.now {
+        .Fill => fill_cells(i, w.grid.rank, w.bodies, w.spans, w.flags, mut w.grid.who, mut w.grid.x, mut w.grid.y, mut w.grid.z, mut w.grid.dx, mut w.grid.dy, mut w.grid.dz)
+        .Look => {
+            let f = std.mem.take(mut w.found[i])
+            w.look_some(mut f)
+            w.found[i] = move f
+        }
+        .Meet => meet_some(w.found[i], w.awake, mut w.from, mut w.to, mut w.pairs, mut w.touches, w.old_touches, w.bodies, w.moved, w.scale)
+        .Link => w.shares[i].link(w.found, w.pairs, w.touches, w.bodies, w.speeds, w.light, w.home, mut w.flags, 0.6 * w.scale.unit)
+        .Open => if i < w.shares.len() { w.shares[i].open(w.pairs, w.touches, w.bodies, w.speeds, w.light) } else { w.between.open(w.pairs, w.touches, w.bodies, w.speeds, w.light) }
+        .Push(part, soft) => w.shares[i].push_on(part, w.gravity, soft, w.friction)
+        .Close => {
+            put_back(w.shares[i].bundles, mut w.touches)
+            let all_awake = w.awake.len() + 1 >= w.bodies.len()
+            move_on(mut w.shares[i], mut w.cells, w.grid, w.scale, mut w.bodies, mut w.spans, mut w.turns, mut w.seen, mut w.held, mut w.flags, mut w.speeds, mut w.moved, all_awake)
+        }
+    }
+}

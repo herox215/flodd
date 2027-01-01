@@ -5,7 +5,7 @@ layout(location = 1) in uvec2 a_way;
 uniform mat4x3 u_frame; // to the eye
 uniform vec3 u_lens; // as in solid.vert
 uniform vec2 u_air; // the light in the shade, and the mist
-uniform vec4 u_more[30]; // see packages/flodd/space_effects.blood
+uniform vec4 u_more[30]; // see packages/flodd/extras/space/space_effects.blood
 uniform vec4 u_dot; // half the height of the picture, 1 when only what glows is drawn, and for how many grains each one stands
 uniform int u_pass;
 flat out vec4 v_ink;

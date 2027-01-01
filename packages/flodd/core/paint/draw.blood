@@ -1,0 +1,237 @@
+/// Drawing by hand: lines, curves, shapes and texts in the units of the page, with the start at the top left.
+/// Each shape becomes an icon of its own and each text a text of the page, so all that works for those works here,
+/// and an app that does not draw carries none of this.
+namespace flodd
+
+/// What `Ui.draw` hands to its body. Later parts lie above earlier ones.
+pub struct Drawing {
+    /// The paths and texts of all parts, and the end of each.
+    priv path: str = ""
+    priv parts: Vec<(Stroke, u64)> = []
+    /// Where the path stands, in 64ths of a unit.
+    priv x: i32 = 0
+    priv y: i32 = 0
+    /// Moves the middle of the drawing to the middle of the square that an icon fills.
+    priv dx: f32 = 0.0
+    priv dy: f32 = 0.0
+    /// The least and the most that a shape reaches to, down or to the right, in 64ths of a unit.
+    priv low: i32 = 0
+    priv high: i32 = 0
+}
+
+@derive(Copy)
+priv enum Stroke { Shape(Color, Fade), Words { font: TextStyle, x: f32, y: f32 } }
+
+/// A free drawing, `w` wide and `h` high. It is made in each build, and only a part that changed is
+/// drawn again. `ui.label` names it for a screen reader, which else hears only its texts.
+@inline
+pub fn Ui.draw<Msg>(mut ui: Ui<Msg>, w: f32, h: f32, body: (mut Drawing) -> ()) {
+    let size = drawn_in_cells(w, h)
+    let side = std.f32.max(size.w, size.h)
+    let d = Drawing { dx: (side - size.w) * 0.5, dy: (side - size.h) * 0.5 }
+    body(mut d)
+    ui.show_drawing(size.w, size.h, d)
+}
+
+priv fn Ui.show_drawing<Msg>(mut ui: Ui<Msg>, w: f32, h: f32, d: Drawing) {
+    if !ui.next_label.is_empty() && ui.next_meaning.role is .Auto { ui.next_meaning.role = .Image }
+    let place = open(mut ui, .Stack, Style { w: .Px(w), h: .Px(h) })
+    // Its places count from the left in every layout.
+    let turned = ui.turned
+    ui.turn_to(false)
+    let side = std.f32.max(w, h)
+    let beyond = std.num.max(-d.low, d.high - (side * 64.0).to_i32()).to_f32() / 64.0
+    let from: u64 = 0
+    for p in d.parts {
+        let own = needs_drawing(d, from, p.1)
+        from = p.1
+        match p.0 {
+            .Shape(color, fade) => {
+                // It hangs at the middle, which stays where it is when a box around the drawing leaves it less room.
+                let spot = with_arg(mut ui, .Spot, Style { w: .Fill, h: .Fill, pad: Insets { l: w * 0.5, t: h * 0.5 } }, 0.5)
+                ui.faded_icon(Icon { path: own, unit: side * 64.0 }, side, color, fade)
+                let icon = ui.tree.nodes[spot.node.to_u64()].first
+                ui.tree.nodes[icon.to_u64()].content = beyond
+                close(mut ui, spot)
+            }
+            .Words { font, x, y } => ui.words_at(own, font, x, y)
+        }
+    }
+    ui.turn_to(turned)
+    close(mut ui, place)
+}
+
+@inline(never)
+priv fn needs_drawing(d: Drawing, from: u64, to: u64) -> str { d.path[from..to].clone() }
+
+/// A text hangs at a point of the box around it, which is as large as the drawing.
+priv fn Ui.words_at<Msg>(mut ui: Ui<Msg>, text: str, font: TextStyle, x: f32, y: f32) {
+    let k = match font.align { .Start | .Stretch => 0.0, .Center => 0.5, .End => 1.0 }
+    // A terminal rounds to whole rows. Half a row more makes that the row in which `y` lies.
+    let place = with_arg(mut ui, .Spot, Style { w: .Fill, h: .Fill, pad: Insets { l: x, t: y + CELL_H * 0.5 } }, k)
+    ui.text(text, font)
+    close(mut ui, place)
+}
+
+/// Lays out what hangs at a point. It may reach out of the drawing on all sides.
+priv fn hang(mut t: Tree, fonts: Fonts, parts: Parts, n: u32) {
+    let child = t.nodes[n.to_u64()].first
+    if child == NIL { return }
+    let z = measure(mut t, fonts, parts, child, Constraints { })
+    let at = t.nodes[n.to_u64()].style.pad
+    place(mut t, child, at.l - z.w * t.nodes[n.to_u64()].arg, at.t - z.h * (0.5 + t.nodes[n.to_u64()].up))
+}
+
+/// Writes a text. `TextStyle.align` says whether it starts at `x`, has its middle there or ends there, and `y` is the
+/// middle of its height. It breaks only at `\n`.
+pub fn Drawing.text(mut d: Drawing, text: str, x: f32, y: f32, font: TextStyle) {
+    d.path.push(text)
+    d.parts.push((.Words { font, x, y }, d.path.len()))
+}
+
+/// Fills an SVG path, see [[Icon]]: `M` moves, `L` draws a line, `C` and `Q` curves, `A` an arc, `Z` closes.
+pub fn Drawing.fill(mut d: Drawing, path: str, color: Color, fade: Fade = Fade { }) {
+    let edges: Vec<Edge> = []
+    icon_outline(path, 1.0, CURVE, false, mut edges)
+    d.begin(color, fade)
+    for e in edges { d.edge(e.x0, e.y0, e.x1, e.y1) }
+}
+
+/// Draws along an SVG path with a round pen.
+pub fn Drawing.stroke(mut d: Drawing, path: str, width: f32, color: Color, fade: Fade = Fade { }) {
+    let edges: Vec<Edge> = []
+    icon_outline(path, 1.0, CURVE, true, mut edges)
+    d.begin(color, fade)
+    let points: Vec<(f32, f32)> = []
+    for e in edges {
+        if points.is_empty() || points[points.len() - 1] != (e.x0, e.y0) {
+            d.pull(points, width * 0.5)
+            points.clear()
+            points.push((e.x0, e.y0))
+        }
+        points.push((e.x1, e.y1))
+    }
+    d.pull(points, width * 0.5)
+}
+
+/// Joins `points` with a round pen.
+pub fn Drawing.line(mut d: Drawing, points: [(f32, f32)], width: f32, color: Color, fade: Fade = Fade { }) {
+    d.begin(color, fade)
+    d.pull(points, width * 0.5)
+}
+
+/// Fills the area between `points`.
+pub fn Drawing.area(mut d: Drawing, points: [(f32, f32)], color: Color, fade: Fade = Fade { }) {
+    d.begin(color, fade)
+    for i in 0..points.len() {
+        let next = points[(i + 1) % points.len()]
+        d.edge(points[i].0, points[i].1, next.0, next.1)
+    }
+}
+
+pub fn Drawing.circle(mut d: Drawing, x: f32, y: f32, radius: f32, color: Color, fade: Fade = Fade { }) {
+    d.begin(color, fade)
+    d.round(x, y, radius)
+}
+
+/// Straight pieces per curve.
+priv const CURVE: u32 = 24
+
+priv fn Drawing.begin(mut d: Drawing, color: Color, fade: Fade) {
+    d.parts.push((.Shape(color, Fade { x: fade.x + d.dx, y: fade.y + d.dy, ..fade }), d.path.len()))
+    // Nowhere, so that the next edge starts with a move.
+    d.x = std.i32.MIN
+}
+
+/// Writes one edge as path data. Edges that follow each other become one outline.
+priv fn Drawing.edge(mut d: Drawing, x0: f32, y0: f32, x1: f32, y1: f32) {
+    d.put("M", x0, y0)
+    d.put("L", x1, y1)
+}
+
+priv fn Drawing.put(mut d: Drawing, op: str, x: f32, y: f32) {
+    let ax = ((x + d.dx) * 64.0).to_i32()
+    let ay = ((y + d.dy) * 64.0).to_i32()
+    if d.x == ax && d.y == ay { return }
+    d.x = ax
+    d.y = ay
+    d.low = std.num.min(d.low, std.num.min(ax, ay))
+    d.high = std.num.max(d.high, std.num.max(ax, ay))
+    d.path.push(op)
+    d.number(ax)
+    d.number(ay)
+    let i = d.parts.len() - 1
+    d.parts[i].1 = d.path.len()
+}
+
+/// Most apps can write an unsigned number anyway, a signed one is another kilobyte.
+priv fn Drawing.number(mut d: Drawing, v: i32) {
+    d.path.push(if v < 0 { "-" } else { " " })
+    d.path.push("${v.abs().to_u64()}")
+}
+
+/// Pulls a round pen along `points`. What bends only a little becomes one outline, and a sharper corner starts another with a circle
+/// between the two. All run the same way round, so they add up to one shape.
+priv fn Drawing.pull(mut d: Drawing, points: [(f32, f32)], r: f32) {
+    if points.len() < 2 { return }
+    d.round(points[0].0, points[0].1, r)
+    // The other side of the outline, which is written on the way back.
+    let back: Vec<(f32, f32)> = []
+    let (from, side, far) = (points[0], (0.0f32, 0.0f32), 0.0f32)
+    // Where the outline starts, and where it stands.
+    let (first, last) = (from, from)
+    for i in 1..points.len() {
+        let to = points[i]
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1)
+        let length = (dx * dx + dy * dy).sqrt()
+        if length <= 0.0 { continue }
+        let next = (-dy / length * r, dx / length * r)
+        let (along, across) = (side.0 * next.0 + side.1 * next.1, side.0 * next.1 - side.1 * next.0)
+        // Its two sides meet where both pieces are long enough for that.
+        if along > 0.8 * r * r && across.abs() * r < 0.5 * std.f32.min(far, length) * (along + r * r) {
+            let k = r * r / (along + r * r)
+            let (x, y) = ((side.0 + next.0) * k, (side.1 + next.1) * k)
+            d.edge(last.0, last.1, from.0 + x, from.1 + y)
+            last = (from.0 + x, from.1 + y)
+            back.push((from.0 - x, from.1 - y))
+        } else {
+            if !back.is_empty() { d.turn_back(first, last, from, side, mut back, r) }
+            first = (from.0 + next.0, from.1 + next.1)
+            last = first
+            back.push((from.0 - next.0, from.1 - next.1))
+        }
+        from = to
+        side = next
+        far = length
+    }
+    if !back.is_empty() { d.turn_back(first, last, from, side, mut back, r) }
+}
+
+/// Ends an outline of [[Drawing.pull]] at `at`.
+priv fn Drawing.turn_back(mut d: Drawing, first: (f32, f32), last: (f32, f32), at: (f32, f32), side: (f32, f32), mut back: Vec<(f32, f32)>, r: f32) {
+    d.edge(last.0, last.1, at.0 + side.0, at.1 + side.1)
+    back.push((at.0 - side.0, at.1 - side.1))
+    let from = (at.0 + side.0, at.1 + side.1)
+    for i in 0..back.len() {
+        let to = back[back.len() - 1 - i]
+        d.edge(from.0, from.1, to.0, to.1)
+        from = to
+    }
+    d.edge(from.0, from.1, first.0, first.1)
+    back.clear()
+    d.round(at.0, at.1, r)
+}
+
+priv fn Drawing.round(mut d: Drawing, x: f32, y: f32, r: f32) {
+    // The sine and cosine of a 16th and a 64th of a turn.
+    let (n, s, c) = if r < 6.0 { (16u32, 0.38268343f32, 0.9238795f32) } else { (64u32, 0.09801714f32, 0.9951847f32) }
+    let px = r
+    let py: f32 = 0.0
+    for _ in 0..n {
+        let qx = px * c + py * s
+        let qy = py * c - px * s
+        d.edge(x + px, y + py, x + qx, y + qy)
+        px = qx
+        py = qy
+    }
+}

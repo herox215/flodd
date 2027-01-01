@@ -38,7 +38,7 @@ static bool dressed(File fonts, float scale, const char *picture) {
         count_far(&r, &far);
     }
     // Glass, a star, and all the ways to mix are further down.
-    event(&r, WHEEL, 0, 200, 400, 600);
+    event(&r, EVENT_WHEEL, 0, 200, 400, 600);
     rest(&r);
     count_far(&r, &far);
     for (int i = 0; i < 2; i++) {

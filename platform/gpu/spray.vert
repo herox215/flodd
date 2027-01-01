@@ -1,7 +1,7 @@
 #version 300 es
-// One of the small soft things of a spray, as a square that looks at the eye. The same as Effects.drop in packages/flodd/space_spray.blood.
+// One of the small soft things of a spray, as a square that looks at the eye. The same as Effects.drop in packages/flodd/extras/space/space_spray.blood.
 uniform highp vec4 u_spray[10];
-uniform highp vec4 u_more[30]; // see packages/flodd/space_effects.blood
+uniform highp vec4 u_more[30]; // see packages/flodd/extras/space/space_effects.blood
 uniform highp vec3 u_lens; // as in solid.vert
 uniform highp float u_mist;
 uniform highp int u_pass;

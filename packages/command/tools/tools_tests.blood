@@ -60,14 +60,36 @@ test "an embed.blood of an older Flodd lacks exports, but may call their values 
     assert lacking(hello, hello.replace("mut px", "px")) == ["fl_rows"] && lacking(hello, hello.replace("-> u64 ", "")) == ["fl_open"]
 }
 
-test "the hosts have the numbers of the source, orders apart from how they end" {
-    let source = "/// First.\npub const FETCH: u32 = 1\nconst SAID: u32 = 0x40000000\npub const FULL: u32 = 41\npub const DONE: u32 = 0\npub const PIECE: u32 = 100\n"
+test "the hosts have the numbers of the source, group by group" {
+    let source = "/// First.\n// ORDER: kinds of an order.\npub const FETCH: u32 = 1\npriv const SAID: u32 = 0x40000000\n// Not a group: a remark.\npub const ORDER_FULL: u32 = 41\n\n// KEY: the keys.\n\npriv const KEYS: [flodd.Key; 3] = [\n    .Up, .Down\n    .SelectAll\n]\n// ROLE: roles.\n        .Auto => 0, .Row => 16\n    }\n}\npriv fn other() { .Else }\npub const MORE: u32 = 9\n"
     let files = host_numbers(source)
-    assert files[0].1.contains("    ORDER_FETCH = 1, ORDER_FULL = 41\n") && files[0].1.contains("    DONE = 0, PIECE = 100\n")
-    assert files[1].1.contains("int FETCH = 1, FULL = 41;") && files[2].1.contains("  fetch: 1, full: 41\n")
-    assert !files.any { one => one.1.contains("SAID") }
-    assert put(source, "DEVICE[ORDER.full] = done => done(RESULT.piece)") == "DEVICE[41] = done => done(100)"
+    assert files[0].1.contains("    ORDER_FETCH = 1, ORDER_SAID = 0x40000000, ORDER_FULL = 41\n") && files[0].1.contains("    KEY_UP = 0, KEY_DOWN = 1, KEY_SELECT_ALL = 2\n") && files[0].1.contains("    ROLE_AUTO = 0, ROLE_ROW = 16\n};\n") && !files[0].1.contains("MORE")
+    assert files[1].1.contains("class Order {\n        static final int FETCH = 1, SAID = 0x40000000, FULL = 41;") && files[2].1.contains("  fetch: 1, said: 0x40000000, full: 41\n") && files[2].1.contains("  up: 0, down: 1, select_all: 2\n")
+    assert put(source, "DEVICE[ORDER.full] = key => key === KEY.select_all && MY_KEY.down") == "DEVICE[41] = key => key === 2 && MY_KEY.down"
     assert put(source, "ORDER.fly").contains("has no FLY")
+}
+
+test "a platform can do what its code answers with more than a refusal" {
+    let desk = "    case ORDER_OPEN: face_open(name); break;\n#ifdef GEAR\n    case ORDER_PICK: case ORDER_BUZZ:\n        gear_order(kind, id);\n#endif\n#ifdef PROVES\n    case ORDER_PROVE: face_prove(id); break;\n#endif\n#ifndef PROVES\n    case ORDER_PROVE:\n#endif\n#ifdef DATABASE\n    case ORDER_QUERY: ask(id); break;\n#endif"
+    let (linux, mac) = ("c+=(-DGEAR)\nif grep -q DATABASE app.h\n case ORDER_PICK: pick();", "c+=(-DGEAR)\nc+=(-DPROVES)\n case ORDER_PICK: case ORDER_BUZZ: buzz();")
+    assert ["OPEN", "PICK", "BUZZ", "PROVE", "QUERY", "SCAN"].to_vec().map { o => desktop_answers(desk, linux, o) } == [true, true, false, false, true, false]
+    assert ["OPEN", "PICK", "BUZZ", "PROVE", "QUERY", "SCAN"].to_vec().map { o => desktop_answers(desk, mac, o) } == [true, true, true, true, false, false]
+    let page = "DEVICE[ORDER.prove] = (_, done) => done(RESULT.refused)\nDEVICE[ORDER.recorded] = end\nif (kind === ORDER.timer) wait()"
+    assert ["PROVE", "RECORDED", "RECORD", "TIMER"].to_vec().map { o => web_answers(page, o) } == [false, true, false, true]
+    let jobs = "    .Open => open(o.name)\n    .Talk | .Full => {}\n    .Share | .Photo => { let _ = host.answer(o.id, flodd.embed.REFUSED, []) }"
+    assert ["Open", "Talk", "Share", "Photo"].to_vec().map { j => terminal_answers(jobs, j) } == [true, false, false, false]
+    let (here, there) = (Ability { call: "w.open", file: "a", on: [true, true, true, true, true, true] }, Ability { call: "w.buzz", file: "a", on: [true, true, true, true, false, false] })
+    assert here.where().is_empty() && there.where().ends_with("Not on: Linux, Terminal.")
+    let more = there.clone()
+    more.call = "w.tell"
+    assert ability_table([here, there, more]).ends_with("|\n| `w.buzz`, `w.tell` | yes | yes | yes | yes | no | no |\n")
+}
+
+test "the platforms answer what every app needs" {
+    provide { std.sys.Host } {
+        let all = abilities()?
+        for call in ["w.fetch", "w.after", "w.load", "w.save", "w.open", "w.now", "w.query"] { assert all.any { a => a.call == call && !a.on.contains(false) } }
+    }
 }
 
 priv fn put(source: str, script: str) -> str { try { with_numbers(script, source)? } catch { command.Refused { why, .. } => why } }

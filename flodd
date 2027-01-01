@@ -27,7 +27,7 @@ wave() {
   done
 }
 
-if [ ! -x "$tool" ] || [ -n "$(find "$FLODD_HOME/packages/command" "$FLODD_HOME"/packages/flodd/lottie_*.blood "$FLODD_HOME/packages/flodd/effect_code.blood" "$FLODD_HOME/packages/flodd/mocks.blood" "$FLODD_HOME/workspace.blood" -newer "$tool")" ]; then
+if [ ! -x "$tool" ] || [ -n "$(find "$FLODD_HOME/packages/command" "$FLODD_HOME"/packages/flodd/extras/lottie/lottie_*.blood "$FLODD_HOME/packages/flodd/extras/effect/effect_code.blood" "$FLODD_HOME/packages/flodd/dev/mocks.blood" "$FLODD_HOME/workspace.blood" -newer "$tool")" ]; then
   if ! command -v blood >/dev/null; then
     version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' "$FLODD_HOME/workspace.blood")
     offer "the language Blood" "curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh | sh -s -- --version $version"

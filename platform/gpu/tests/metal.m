@@ -1,5 +1,6 @@
 // Compares the Metal renderer with the software renderer, as space.c does for OpenGL. metal.sh builds it for each app, and says with which flags.
 #import "flodd_gpu.h"
+#include "../../numbers.h"
 #import <Foundation/Foundation.h>
 #import <QuartzCore/CAMetalLayer.h>
 #include <stdlib.h>
@@ -19,7 +20,7 @@ uint32_t fl_frame(uint64_t, double now, uint32_t *px, size_t, int32_t *damage, s
 #define ROW 102
 #endif
 
-enum { DOWN = 1, UP = 3, WHEEL = 5, W = 390, H = 720 };
+enum { W = 390, H = 720 };
 #if defined(SPACE) && defined(SAMPLES)
 enum { FEW = 500 }; // see space.c
 #else
@@ -90,18 +91,18 @@ static bool still(NSData *fonts, float scale, const char *picture) {
     int frames = 0;
     for (int i = 0; i < 200; i++, now += 16) {
         if (i == 30) for (int k = 0; k < 2; k++) { // Pause
-            fl_event(k ? twin : app, DOWN, 0, W / 2 + PAUSE, H - 45, 0, now);
-            fl_event(k ? twin : app, UP, 0, W / 2 + PAUSE, H - 45, 0, now);
+            fl_event(k ? twin : app, EVENT_DOWN, 0, W / 2 + PAUSE, H - 45, 0, now);
+            fl_event(k ? twin : app, EVENT_UP, 0, W / 2 + PAUSE, H - 45, 0, now);
         }
 #ifdef SAMPLES // the button that shows an effect over a photo or a space
         if (i == 60) for (int k = 0; k < 2; k++) {
-            fl_event(k ? twin : app, DOWN, 0, W / 2 + SAMPLES, H - ROW, 0, now);
-            fl_event(k ? twin : app, UP, 0, W / 2 + SAMPLES, H - ROW, 0, now);
+            fl_event(k ? twin : app, EVENT_DOWN, 0, W / 2 + SAMPLES, H - ROW, 0, now);
+            fl_event(k ? twin : app, EVENT_UP, 0, W / 2 + SAMPLES, H - ROW, 0, now);
         }
 #endif
 #ifdef LOOKS
         // The glass and the mixed layers are at the end of the page.
-        if (i == 100) for (int k = 0; k < 2; k++) fl_event(k ? twin : app, WHEEL, 0, 200, 400, 600, now);
+        if (i == 100) for (int k = 0; k < 2; k++) fl_event(k ? twin : app, EVENT_WHEEL, 0, 200, 400, 600, now);
 #endif
 #if defined(SURFACES) || defined(SAMPLES)
         if (!pictures(app) || !pictures(twin)) { puts("a picture is broken"); return false; }

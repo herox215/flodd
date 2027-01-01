@@ -137,12 +137,12 @@ static void make_folders(char *path) {
 
 static uint32_t load(const char *path, Bytes *out) {
     FILE *f = fopen(path, "rb");
-    if (!f) return errno == ENOENT ? MISSING : STORAGE;
+    if (!f) return errno == ENOENT ? RESULT_MISSING : RESULT_STORAGE;
     uint8_t part[16384];
     for (size_t n; (n = fread(part, 1, sizeof part, f)) > 0; ) add_bytes(out, part, n);
     bool ok = !ferror(f);
     fclose(f);
-    return ok ? DONE : STORAGE;
+    return ok ? RESULT_DONE : RESULT_STORAGE;
 }
 
 // A crash leaves the old file or the new one.
@@ -151,17 +151,17 @@ static uint32_t save(char *path, const uint8_t *bytes, size_t len) {
     make_folders(path);
     snprintf(fresh, sizeof fresh, "%s.new", path);
     FILE *f = fopen(fresh, "wb");
-    if (!f) return STORAGE;
+    if (!f) return RESULT_STORAGE;
     bool ok = fwrite(bytes, 1, len, f) == len;
     ok = fclose(f) == 0 && ok;
-    return ok && rename(fresh, path) == 0 ? DONE : STORAGE;
+    return ok && rename(fresh, path) == 0 ? RESULT_DONE : RESULT_STORAGE;
 }
 
 static void keep(uint32_t kind, uint32_t id, const char *key, size_t key_len, const uint8_t *body, size_t len) {
     char path[PATH];
     Bytes found = {0};
     path_of(path, sizeof path, key, key_len);
-    uint32_t code = kind == ORDER_LOAD ? load(path, &found) : kind == ORDER_SAVE ? save(path, body, len) : remove(path) == 0 || errno == ENOENT ? DONE : STORAGE;
+    uint32_t code = kind == ORDER_LOAD ? load(path, &found) : kind == ORDER_SAVE ? save(path, body, len) : remove(path) == 0 || errno == ENOENT ? RESULT_DONE : RESULT_STORAGE;
     fl_answer(desk_app, id, code, NULL, 0, found.at, found.len);
     free(found.at);
 }
@@ -239,7 +239,7 @@ void desk_wake(void) {
         for (size_t i = 0; i < desk.timer_count; i++) if (desk.timers[i].at <= ripe.at) ripe = desk.timers[i];
         if (!ripe.id) break;
         drop_timer(ripe.id);
-        desk_answer(ripe.id, DONE, NULL, 0, NULL, 0);
+        desk_answer(ripe.id, RESULT_DONE, NULL, 0, NULL, 0);
     }
     set_alarm();
 }
@@ -264,7 +264,7 @@ static void words(uint32_t kind, uint32_t id, const uint8_t *at, size_t len) {
         else face_draw_word(&out, size, look, (const char *)at, n, left, right);
         at += n;
     }
-    fl_answer(desk_app, id, DONE, NULL, 0, out.at, out.len);
+    fl_answer(desk_app, id, RESULT_DONE, NULL, 0, out.at, out.len);
     free(out.at);
 }
 
@@ -303,7 +303,7 @@ void desk_visit(const char *link) {
     char *address = inside(link);
     uint32_t id = desk.visit;
     desk.visit = 0;
-    if (id) { desk_answer(id, DONE, NULL, 0, address, strlen(address)); free(address); }
+    if (id) { desk_answer(id, RESULT_DONE, NULL, 0, address, strlen(address)); free(address); }
     else desk.address = address;
 }
 
@@ -355,7 +355,7 @@ bool desk_shortcut(bool mod, bool alt, bool shift, const char *key) {
             if (n != stop - wanted || memcmp(want, wanted, (size_t)n)) continue;
             uint32_t id = gear.shortcuts;
             gear.shortcuts = 0;
-            desk_answer(id, DONE, NULL, 0, want, (size_t)n);
+            desk_answer(id, RESULT_DONE, NULL, 0, want, (size_t)n);
             return true;
         }
     }
@@ -365,7 +365,7 @@ bool desk_shortcut(bool mod, bool alt, bool shift, const char *key) {
 void desk_back(void) {
     uint32_t id = gear.returned;
     gear.returned = 0;
-    if (id) desk_answer(id, DONE, NULL, 0, NULL, 0);
+    if (id) desk_answer(id, RESULT_DONE, NULL, 0, NULL, 0);
 }
 
 static bool forget_gear(uint32_t id) {
@@ -421,7 +421,7 @@ static bool take_order(void) {
     case ORDER_FETCH: case ORDER_STREAM:
         // A GET with a body is refused everywhere, because a browser refuses it.
         if ((strncasecmp(name, "https://", 8) && strncasecmp(name, "http://", 7)) || (size[2] && (!strncmp(head, "GET", 3) || !strncmp(head, "HEAD", 4))))
-            fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0);
+            fl_answer(desk_app, id, RESULT_REFUSED, NULL, 0, NULL, 0);
 #ifdef STREAMS
         else if (kind == ORDER_STREAM) face_stream(id, ms, name, head, (uint8_t *)body, size[2]);
 #endif
@@ -435,7 +435,7 @@ static bool take_order(void) {
     case ORDER_OPEN: if (may_open(name)) face_open(name); break;
     case ORDER_ADDRESS: dev_title(*head ? head : TITLE); break;
     case ORDER_VISIT:
-        if (desk.address) fl_answer(desk_app, id, DONE, NULL, 0, (const uint8_t *)desk.address, strlen(desk.address));
+        if (desk.address) fl_answer(desk_app, id, RESULT_DONE, NULL, 0, (const uint8_t *)desk.address, strlen(desk.address));
         else desk.visit = id;
         desk.address = NULL;
         break;
@@ -475,7 +475,7 @@ static bool take_order(void) {
         char text[64];
         localtime_r(&seconds, &now);
         int length = snprintf(text, sizeof text, "%d %d %d %d %d", now.tm_year + 1900, now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min);
-        fl_answer(desk_app, id, DONE, NULL, 0, (const uint8_t *)text, (size_t)length);
+        fl_answer(desk_app, id, RESULT_DONE, NULL, 0, (const uint8_t *)text, (size_t)length);
         break;
     }
 #ifdef PLACES
@@ -501,7 +501,7 @@ static bool take_order(void) {
     case ORDER_CALL:
 #endif
 #if !defined(PROVES) || !defined(CALLS)
-        fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0); break;
+        fl_answer(desk_app, id, RESULT_REFUSED, NULL, 0, NULL, 0); break;
 #endif
 #ifdef ENTERS
     case ORDER_ENTER: face_enter(id, name, head); break;
@@ -596,7 +596,7 @@ void desk_paste(const char *text, size_t len) {
 
 static uint32_t after(uint32_t bits) {
     check("fl_event");
-    if (bits & FL_COPY) {
+    if (bits & ANSWER_COPY) {
         Bytes text = {0};
         while ((text.len = fl_copied(desk_app, text.at, text.room)) > text.room) grow(&text, text.len);
         face_copy((const char *)text.at, text.len);
@@ -605,7 +605,7 @@ static uint32_t after(uint32_t bits) {
     desk_work();
     look_at_field();
     face_ask();
-    if (bits & FL_PASTE) face_paste();
+    if (bits & ANSWER_PASTE) face_paste();
     return bits;
 }
 
@@ -686,9 +686,9 @@ void desk_heard(void (*say)(const char *text, size_t len, bool urgent)) {
         for (uint32_t k = 0; !o && k < before; k++) if (id_of(&old[(i + k) % before]) == id_of(s)) o = &old[(i + k) % before];
         const char *text = (const char *)desk.names.at + s->label;
         if (!round) moved |= o ? !page && s->value != o->value : page;
-        else if (o ? s->label_len != o->label_len || memcmp(text, names->at + o->label, s->label_len) : !moved && !(s->flags & IS_AWAY)) {
+        else if (o ? s->label_len != o->label_len || memcmp(text, names->at + o->label, s->label_len) : !moved && !(s->flags & FLAG_AWAY)) {
             // With the button that came with it, such as "Undo".
-            const Sense *button = !o && i + 1 < n && s[1].flags & TAPS && s[1].parent == s->parent ? s + 1 : NULL;
+            const Sense *button = !o && i + 1 < n && s[1].flags & FLAG_TAPS && s[1].parent == s->parent ? s + 1 : NULL;
             for (uint32_t k = 0; button && k < before; k++) if (id_of(&old[k]) == id_of(button)) button = NULL;
             words.len = 0;
             add_bytes(&words, text, s->label_len);
@@ -710,7 +710,7 @@ void desk_act(const Sense *s, uint32_t kind, float value) { after(fl_action(desk
 
 // The ring around the control that the keys are on
 
-static bool is_control(const Sense *s) { return s->flags & TAPS || s->role == ROLE_FIELD || s->role == ROLE_SLIDER; }
+static bool is_control(const Sense *s) { return s->flags & FLAG_TAPS || s->role == ROLE_FIELD || s->role == ROLE_SLIDER; }
 
 static const Sense *find(uint64_t id) {
     for (uint32_t i = 0; id && i < desk.sense_count; i++) if (id_of(&senses()[i]) == id) return &senses()[i];
@@ -735,7 +735,7 @@ static void keep_place(void) {
     if (over && !desk.over) {
         desk.opener = s ? (Stop){0} : desk.on;
         uint32_t first = NONE;
-        for (uint32_t i = 0; menu && !s && i < n; i++) if (is_control(&senses()[i]) && (first == NONE || (senses()[i].flags & IS_ON && !(senses()[first].flags & IS_ON)))) first = i;
+        for (uint32_t i = 0; menu && !s && i < n; i++) if (is_control(&senses()[i]) && (first == NONE || (senses()[i].flags & FLAG_ON && !(senses()[first].flags & FLAG_ON)))) first = i;
         if (first != NONE) s = &senses()[first];
     } else if (!over && desk.over && !s) s = find((desk.on = desk.opener).id);
     desk.over = over;
@@ -756,7 +756,7 @@ static void show_ring(void) {
     }
     const Sense *s = find(desk.ring);
     float box[4] = {0};
-    if (s && !(s->flags & IS_AWAY)) memcpy(box, &s->x, sizeof box);
+    if (s && !(s->flags & FLAG_AWAY)) memcpy(box, &s->x, sizeof box);
     // The two ends of a stretch lie in the same place.
     if (desk.ringed == desk.ring && !memcmp(box, desk.ring_box, sizeof box)) return;
     desk.ringed = desk.ring;
@@ -798,7 +798,7 @@ static bool is_stop(uint32_t i, uint32_t from) {
     uint32_t first = NONE;
     for (uint32_t k = set; k < desk.sense_count; k++) {
         if (senses()[k].role != ROLE_CHOICE || set_of(k) != set) continue;
-        if (senses()[k].flags & IS_ON) return k == i;
+        if (senses()[k].flags & FLAG_ON) return k == i;
         if (first == NONE) first = k;
     }
     return first == i;
@@ -818,7 +818,7 @@ static bool step_in_set(uint32_t at, int key) {
     if (before == NONE) before = last;
     if (after == NONE) after = first;
     uint32_t role = senses()[set].role;
-    bool turned = senses()[at].flags & IS_TURNED;
+    bool turned = senses()[at].flags & FLAG_BACK;
     if (key == KEY_HOME) to = first;
     if (key == KEY_END) to = last;
     if (role != ROLE_TABS && key == KEY_UP) to = before;
@@ -828,7 +828,7 @@ static bool step_in_set(uint32_t at, int key) {
     if (to == NONE) return false;
     Sense next = senses()[to];
     desk_act(&next, ACT_SHOW, 0);
-    if (role != ROLE_MENU && next.role == ROLE_CHOICE && !(next.flags & IS_ON)) {
+    if (role != ROLE_MENU && next.role == ROLE_CHOICE && !(next.flags & FLAG_ON)) {
         // It must be on by the time a reader comes to it.
         desk_act(&next, ACT_TAP, 0);
         desk.on = stop_at(to);
@@ -847,7 +847,7 @@ static void step(bool back) {
     if (desk.on.in && find(desk.on.in) && desk.on.at <= n) at = back ? desk.on.at : desk.on.at - 1;
     for (uint32_t i = 0; i < n; i++) {
         const Sense *s = &senses()[i];
-        if (desk.field.id ? s->role == ROLE_FIELD && s->flags & IS_FOCUSED : desk.on.id && id_of(s) == desk.on.id) at = from = i;
+        if (desk.field.id ? s->role == ROLE_FIELD && s->flags & FLAG_FOCUSED : desk.on.id && id_of(s) == desk.on.id) at = from = i;
     }
     for (uint32_t i = 0; i < n; i++) {
         at = (at + (back ? n - 1 : 1)) % n;
@@ -860,7 +860,7 @@ static void step(bool back) {
         set_ring(0);
         desk_act(&next, ACT_FOCUS, 0);
     } else {
-        if (desk.field.id) event(FL_KEY, 0, KEY_ESCAPE, 0, 0); // the field gives up the focus
+        if (desk.field.id) event(EVENT_KEY, 0, KEY_ESCAPE, 0, 0); // the field gives up the focus
         set_ring(id_of(&next));
     }
 }
@@ -882,16 +882,16 @@ static void glide_on(double now) {
     float part = fabsf(desk.rest) < 1 ? desk.rest : desk.rest * (1 - expf((float)fmin(0, desk.glided - now) / desk.tau));
     desk.rest -= part;
     desk.glided = now;
-    fl_event(desk_app, FL_WHEEL, desk.rest_pad, desk.rest_x, desk.rest_y, part, now);
+    fl_event(desk_app, EVENT_WHEEL, desk.rest_pad, desk.rest_x, desk.rest_y, part, now);
 }
 
 void desk_wheel(bool side, uint32_t pad, float x, float y, float way, float ms) {
     if (ms && !side) { glide(pad, x, y, way, ms); return; }
     desk.rest = 0;
-    event(FL_WHEEL, side | pad, x, y, way);
+    event(EVENT_WHEEL, side | pad, x, y, way);
 }
 
-void desk_zoom(float x, float y, float way) { event(FL_WHEEL, 2, x, y, way); }
+void desk_zoom(float x, float y, float way) { event(EVENT_WHEEL, 2, x, y, way); }
 
 // The keys scroll what the ring is in, or else the largest region.
 static void scroll(float way) {
@@ -901,7 +901,7 @@ static void scroll(float way) {
     float at_x = on ? on->x + on->w / 2 : -1, at_y = on ? on->y + on->h / 2 : -1;
     for (uint32_t i = 0; i < desk.sense_count; i++) {
         const Sense *s = &senses()[i];
-        if ((s->role != ROLE_SCROLL && s->role != ROLE_LIST) || s->flags & IS_AWAY) continue;
+        if ((s->role != ROLE_SCROLL && s->role != ROLE_LIST) || s->flags & FLAG_AWAY) continue;
         if (at_x >= s->x && at_x < s->x + s->w && at_y >= s->y && at_y < s->y + s->h) { x = at_x; y = at_y; break; }
         if (s->w * s->h > most) { most = s->w * s->h; x = s->x + s->w / 2; y = s->y + s->h / 2; }
     }
@@ -915,7 +915,7 @@ bool desk_key(int key, bool shift) {
     bool typing = desk.field.id != 0;
     if (key == KEY_TAB) { step(shift); return true; }
     if (key == KEY_ESCAPE) {
-        if (event(FL_KEY, 0, KEY_ESCAPE, 0, 0) & FL_USED || event(FL_KEY, 0, KEY_BACK, 0, 0) & FL_USED) return true;
+        if (event(EVENT_KEY, 0, KEY_ESCAPE, 0, 0) & ANSWER_USED || event(EVENT_KEY, 0, KEY_BACK, 0, 0) & ANSWER_USED) return true;
         set_ring(0);
         return false;
     }
@@ -925,12 +925,12 @@ bool desk_key(int key, bool shift) {
         read_senses();
         const Sense *on = find(desk.ring);
         if (key == KEY_ENTER || key == KEY_SPACE) {
-            if (on && on->flags & TAPS) desk_act(&(Sense){.id = {on->id[0], on->id[1]}}, ACT_TAP, 0);
+            if (on && on->flags & FLAG_TAPS) desk_act(&(Sense){.id = {on->id[0], on->id[1]}}, ACT_TAP, 0);
             else if (key == KEY_SPACE) scroll(shift ? -page : page);
             return true;
         }
         // The handle of a row is a slider too, with the most at the top.
-        const bool turned = on && on->flags & IS_TURNED;
+        const bool turned = on && on->flags & FLAG_BACK;
         const bool more = key == KEY_UP || key == (turned ? KEY_LEFT : KEY_RIGHT), less = key == KEY_DOWN || key == (turned ? KEY_RIGHT : KEY_LEFT);
         if (on && on->role == ROLE_SLIDER && (more || less)) {
             desk_act(&(Sense){.id = {on->id[0], on->id[1]}}, ACT_SET, on->value + (more ? 0.05f : -0.05f));
@@ -942,7 +942,7 @@ bool desk_key(int key, bool shift) {
         if (!shift && (key == KEY_HOME || key == KEY_TOP)) { scroll(-1e7f); return true; }
         if (!shift && (key == KEY_END || key == KEY_BOTTOM)) { scroll(1e7f); return true; }
     }
-    return key < KEY_TAB && event(FL_KEY, 0, (float)key, shift, 0) & FL_USED;
+    return key < KEY_TAB && event(EVENT_KEY, 0, (float)key, shift, 0) & ANSWER_USED;
 }
 
 void desk_erase(int key) {
@@ -953,8 +953,8 @@ void desk_erase(int key) {
 
 void desk_pointer(uint32_t kind, uint32_t id, float x, float y, bool mouse) {
     desk.mouse = false;
-    if (kind == FL_DOWN) { desk.rest = 0; set_ring(0); }
-    if (kind == FL_MOVE) {
+    if (kind == EVENT_DOWN) { desk.rest = 0; set_ring(0); }
+    if (kind == EVENT_MOVE) {
         // Nothing it does changes the field but the selection, which the next frame tells.
         fl_event(desk_app, kind, id, x, y, mouse, face_now());
         check("fl_event");
@@ -967,27 +967,27 @@ void desk_hover(float x, float y) {
     desk.mouse = x >= 0;
     desk.mouse_x = x;
     desk.mouse_y = y;
-    uint32_t bits = fl_event(desk_app, FL_HOVER, 0, x, y, 0, face_now());
-    if (bits & FL_USED) face_ask();
-    face_look(bits & (FL_HAND | FL_BEAM));
+    uint32_t bits = fl_event(desk_app, EVENT_HOVER, 0, x, y, 0, face_now());
+    if (bits & ANSWER_USED) face_ask();
+    face_look(bits & (ANSWER_HAND | ANSWER_BEAM));
 }
 
 uint32_t desk_frame(double now, uint32_t *pixels, size_t count, int32_t damage[4]) {
     glide_on(now);
-    uint32_t bits = FL_AGAIN;
+    uint32_t bits = FRAME_AGAIN;
     // Words come in a few rounds: measured, then drawn, and once more for rows that came into view.
-    for (int round = 0; bits & FL_AGAIN && round < 8; round++) {
+    for (int round = 0; bits & FRAME_AGAIN && round < 8; round++) {
         bits = fl_frame(desk_app, now, pixels, count, damage, damage ? 4 : 0);
         check("fl_frame");
         desk_work();
     }
-    if (bits & (FL_CHANGED | FL_REWORDED)) desk.stale = true;
-    if (bits & (FL_CHANGED | FL_REWORDED) || desk.ring_later) show_ring();
+    if (bits & (FRAME_CHANGED | FRAME_REWORDED)) desk.stale = true;
+    if (bits & (FRAME_CHANGED | FRAME_REWORDED) || desk.ring_later) show_ring();
     desk.ring_later = false;
-    if (bits & FL_EDITED) look_at_field();
+    if (bits & FRAME_EDITED) look_at_field();
     // What lies under the mouse also changes when the page moves.
-    if (desk.mouse && bits & FL_CHANGED) desk_hover(desk.mouse_x, desk.mouse_y);
-    if (bits & (FL_ANIMATING | FL_AGAIN) || desk.rest) face_ask();
+    if (desk.mouse && bits & FRAME_CHANGED) desk_hover(desk.mouse_x, desk.mouse_y);
+    if (bits & (FRAME_ANIMATING | FRAME_AGAIN) || desk.rest) face_ask();
     return bits;
 }
 
@@ -997,21 +997,21 @@ void desk_resize(float w, float h, float scale) {
     desk.w = w;
     desk.h = h;
     desk_scale = scale;
-    if (dense && !BARE) event(FL_SYSTEM_TEXT, 0, scale, 0, 0);
-    event(FL_RESIZE, 0, w, h, scale);
+    if (dense && !BARE) event(EVENT_SYSTEM_TEXT, 0, scale, 0, 0);
+    event(EVENT_RESIZE, 0, w, h, scale);
 }
 
 void desk_insets(float left, float top, float right, float bottom) {
     float now[4] = {left, top, right, bottom};
     if (!memcmp(now, desk.insets, sizeof now)) return;
     memcpy(desk.insets, now, sizeof now);
-    event(FL_INSETS_START, 0, left, top, 0);
-    event(FL_INSETS_END, 0, right, bottom, 0);
+    event(EVENT_INSETS_START, 0, left, top, 0);
+    event(EVENT_INSETS_END, 0, right, bottom, 0);
 }
 
-void desk_pause(void) { event(FL_PAUSE, 0, 0, 0, 0); }
+void desk_pause(void) { event(EVENT_PAUSE, 0, 0, 0, 0); }
 
-bool desk_back_swipe(uint32_t step, float far) { return event(FL_BACK_SWIPE, step, far, 0, 0) & FL_USED; }
+bool desk_back_swipe(uint32_t step, float far) { return event(EVENT_BACK_SWIPE, step, far, 0, 0) & ANSWER_USED; }
 
 // Two letters as ten bits, or 0 when there are other signs or a third letter.
 static uint32_t two_letters(const char *t) {
@@ -1025,7 +1025,7 @@ void desk_around(int32_t accent, uint32_t is, float text, const char *language) 
     const char *last = first ? language + 2 : "";
     for (const char *t = last; *t && *t != '.' && *t != '@'; t++) if (*t == '-' || *t == '_') last = t;
     uint32_t region = first && *last && *last != '.' && *last != '@' ? two_letters(last + 1) : 0;
-    event(FL_AROUND, is, (float)accent, text, (float)(first << 10 | region));
+    event(EVENT_AROUND, is, (float)accent, text, (float)(first << 10 | region));
 }
 
 bool desk_open(float w, float h, float scale, const char *address) {
@@ -1042,7 +1042,7 @@ bool desk_open(float w, float h, float scale, const char *address) {
     desk_scale = scale;
     desk.address = inside(address);
     for (f++; f->name; f++) fl_picture(desk_app, (const uint8_t *)f->name, strlen(f->name), f->from, (size_t)(f->to - f->from));
-    if (!BARE) event(FL_SYSTEM_TEXT, 0, scale, 0, 0);
+    if (!BARE) event(EVENT_SYSTEM_TEXT, 0, scale, 0, 0);
 #ifdef RELOAD
     dev_start();
 #endif

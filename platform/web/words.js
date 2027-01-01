@@ -1,6 +1,7 @@
 // Measures and draws the words that the app's own font cannot, such as emoji, Arabic or Hindi, with the fonts of the
-// system. packages/flodd/embed_words.blood describes the bytes.
-const LOOK = { bold: 1, back: 2, openLeft: 4, openRight: 8 }, MAY_BREAK = 0x80000000
+// system. packages/flodd/host/embed_words.blood describes the bytes.
+import { WORD } from "./numbers.js"
+
 const TALLEST = 4096
 // Scripts without spaces between their words, and scripts whose letters join.
 const UNSPACED = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u1950-\u1aad]/
@@ -16,8 +17,8 @@ export function systemWords() {
   }
   let speech
   const use = ({ size, flags }) => {
-    paint.font = `${flags & LOOK.bold ? 700 : 400} ${size}px system-ui, sans-serif`
-    paint.direction = flags & LOOK.back ? "rtl" : "ltr"
+    paint.font = `${flags & WORD.bold ? 700 : 400} ${size}px system-ui, sans-serif`
+    paint.direction = flags & WORD.back ? "rtl" : "ltr"
     paint.textAlign = "left"
   }
 
@@ -54,7 +55,7 @@ export function systemWords() {
       let at = 0, x = 0
       if (parts.length > 1) for (const { index, segment } of parts) {
         if (index) x = Math.min(all.width, Math.max(x, paint.measureText(text.slice(0, index) + joiner).width))
-        marks.push([at + (index && cuts.has(index) ? MAY_BREAK : 0), x])
+        marks.push([at + (index && cuts.has(index) ? WORD.cut : 0), x])
         at += bytesOf(segment)
       }
       out.push({ all, marks })
@@ -121,8 +122,8 @@ export function systemWords() {
     for (const p of entries(body)) {
       use(p)
       const box = paint.measureText(p.text)
-      p.left = p.flags & LOOK.openLeft ? Math.min(p.x0, Math.floor(-box.actualBoundingBoxLeft) - 1) : p.x0
-      const right = p.flags & LOOK.openRight ? Math.max(p.x1, Math.ceil(box.actualBoundingBoxRight) + 1) : p.x1
+      p.left = p.flags & WORD.open_left ? Math.min(p.x0, Math.floor(-box.actualBoundingBoxLeft) - 1) : p.x0
+      const right = p.flags & WORD.open_right ? Math.max(p.x1, Math.ceil(box.actualBoundingBoxRight) + 1) : p.x1
       p.up = Math.max(0, Math.ceil(box.actualBoundingBoxAscent) + 1)
       p.w = Math.max(1, right - p.left)
       p.h = Math.max(1, p.up + Math.ceil(box.actualBoundingBoxDescent) + 1)

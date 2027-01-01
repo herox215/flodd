@@ -1,13 +1,8 @@
 // Runs an app without a browser, to see what a website shows at first. The module is a build with `embed_first.blood`.
 import fs from "node:fs"
-import { ORDER, RESULT } from "../web/orders.js"
+import { EVENT, FRAME, ORDER, RESULT, SENSE } from "../web/numbers.js"
 
-// The numbers of the events are those of reader.js.
-const RESIZE = 7, AROUND = 13
-// What a system can be like, as in embed.blood.
-export const DARK = 4, STILL = 8, CONTRAST = 16
-const WORDS = 18, MOST = 20000, NONE = 0xffffffff
-const CHANGED = 1, ANIMATING = 2, AGAIN = 64 // what a frame answers, see screen.js
+const MOST = 20000, NONE = 0xffffffff
 const SOON = 1000 // ms of a timer that belongs to how a page appears
 
 // Two letters as ten bits, as host.js has them.
@@ -28,7 +23,7 @@ export async function opener(module, fonts) {
     }
     const text = (at, length) => new TextDecoder().decode(new Uint8Array(e.memory.buffer, at, length))
     const app = e.fl_open(w, h, scale, ...put(fonts))
-    const around = look => e.fl_event(app, AROUND, look, -1, 0, tongue(language), 0)
+    const around = look => e.fl_event(app, EVENT.around, look, -1, 0, tongue(language), 0)
     around(0)
     const waits = []
     const named = greet(e, app, put, text, address, waits)
@@ -39,10 +34,10 @@ export async function opener(module, fonts) {
       ...named,
       // Much faster than another start.
       resize(w, h) {
-        e.fl_event(app, RESIZE, 0, w, h, 1, 0)
+        e.fl_event(app, EVENT.resize, 0, w, h, 1, 0)
         e.fl_frame(app, 0, 0, 0, 0, 0)
       },
-      // Lets the system be as `look` says, such as DARK, or as usual again.
+      // Lets the system be as `look` says, such as AROUND.dark, or as usual again.
       system(look = 0) {
         around(look)
         e.fl_frame(app, 0, 0, 0, 0, 0)
@@ -102,33 +97,33 @@ export async function opener(module, fonts) {
         const wide = Math.round(w * scale), high = Math.round(h * scale), shown = new Uint32Array(wide * high)
         const [damage] = put(new Uint8Array(16)), [px] = put(new Uint8Array(wide * high * 4))
         // The first frame was drawn for nobody, so all of it comes once more.
-        for (const wider of [1, 0]) e.fl_event(app, RESIZE, 0, w + wider, h, scale, 0)
-        let bits = ANIMATING
-        for (let time = 0; time < 3000 && (bits & ANIMATING || waits.length); time += 100) {
+        for (const wider of [1, 0]) e.fl_event(app, EVENT.resize, 0, w + wider, h, scale, 0)
+        let bits = FRAME.animating
+        for (let time = 0; time < 3000 && (bits & FRAME.animating || waits.length); time += 100) {
           for (const id of waits.splice(0)) e.fl_answer(app, id, RESULT.done, 0, 0, 0, 0)
           bits = e.fl_frame(app, time, 0, 0, damage, 4)
           // Letters that only the system has.
-          if (bits & AGAIN) return null
-          if (bits & CHANGED) {
+          if (bits & FRAME.again) return null
+          if (bits & FRAME.changed) {
             // The core draws only what is new, and finds there which pictures it needs.
             const [left, top, across, down] = new Int32Array(e.memory.buffer, damage, 4)
             e.fl_rows(app, top, px, wide * down)
             const rows = new Uint32Array(e.memory.buffer, px, wide * down)
             for (let y = 0; y < down; y++) shown.set(rows.subarray(y * wide + left, y * wide + left + across), (top + y) * wide + left)
           }
-          if (e.fl_decode(app)) bits |= ANIMATING
+          if (e.fl_decode(app)) bits |= FRAME.animating
           greet(e, app, put, text, null, waits)
         }
         return { w: wide, h: high, bytes: new Uint8Array(shown.buffer) }
       },
       // What a screen reader is told, see reader.blood.
       entries() {
-        const [words] = put(new Uint8Array(MOST * WORDS * 4)), [info] = put(new Uint8Array(8)), [letters, room] = put(new Uint8Array(1 << 22))
-        if (e.fl_semantics(app, words, MOST * WORDS, letters, room, info, 2) !== 1) return []
+        const [words] = put(new Uint8Array(MOST * SENSE.words * 4)), [info] = put(new Uint8Array(8)), [letters, room] = put(new Uint8Array(1 << 22))
+        if (e.fl_semantics(app, words, MOST * SENSE.words, letters, room, info, 2) !== SENSE.new) return []
         const [count] = new Uint32Array(e.memory.buffer, info, 1)
-        const n = new Uint32Array(e.memory.buffer, words, count * WORDS), f = new Float32Array(e.memory.buffer, words, count * WORDS)
+        const n = new Uint32Array(e.memory.buffer, words, count * SENSE.words), f = new Float32Array(e.memory.buffer, words, count * SENSE.words)
         return Array.from({ length: count }, (_, i) => {
-          const at = i * WORDS, part = k => text(letters + n[at + k], n[at + k + 1])
+          const at = i * SENSE.words, part = k => text(letters + n[at + k], n[at + k + 1])
           return { id: `${BigInt(n[at + 1]) << 32n | BigInt(n[at])}`, role: n[at + 2], inside: n[at + 4] === NONE ? -1 : n[at + 4], y: f[at + 6], w: f[at + 7], h: f[at + 8], label: part(11), content: part(13) }
         })
       },

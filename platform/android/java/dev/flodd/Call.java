@@ -1,5 +1,7 @@
 package dev.flodd;
 
+import static dev.flodd.Numbers.*;
+
 import android.app.Activity;
 import android.content.Intent;
 import android.content.IntentSender;
@@ -34,23 +36,23 @@ public final class Call {
     /** {@code head} holds lines {@code Name: value}, which {@code r.header("Name")} finds in the app. */
     public void answer(String text, String head) { answer(text.getBytes(StandardCharsets.UTF_8), head); }
     public void answer(byte[] bytes) { answer(bytes, ""); }
-    public void answer(byte[] bytes, String head) { calls.answer(this, new Jobs.Result(Orders.DONE, head, bytes), true); }
+    public void answer(byte[] bytes, String head) { calls.answer(this, new Jobs.Reply(Result.DONE, head, bytes), true); }
 
     /** An answer after which others follow. The app takes them with {@code w.called}. */
     public void more(String text) { more(text, ""); }
     public void more(String text, String head) { more(text.getBytes(StandardCharsets.UTF_8), head); }
     public void more(byte[] bytes) { more(bytes, ""); }
-    public void more(byte[] bytes, String head) { calls.answer(this, new Jobs.Result(Orders.PIECE, head, bytes), false); }
+    public void more(byte[] bytes, String head) { calls.answer(this, new Jobs.Reply(Result.PIECE, head, bytes), false); }
 
     /** {@code .Err(.Refused)}: it does not work here. */
-    public void refuse() { fail(Orders.REFUSED); }
+    public void refuse() { fail(Result.REFUSED); }
     /** {@code .Err(.Dismissed)}: the person did not want it. */
-    public void dismiss() { fail(Orders.DISMISSED); }
+    public void dismiss() { fail(Result.DISMISSED); }
     /** {@code .Err(.Missing)}: there is no such thing. */
-    public void missing() { fail(Orders.MISSING); }
+    public void missing() { fail(Result.MISSING); }
     /** {@code .Err(.Offline)}: no connection. */
-    public void offline() { fail(Orders.OFFLINE); }
-    private void fail(int code) { calls.answer(this, new Jobs.Result(code), true); }
+    public void offline() { fail(Result.OFFLINE); }
+    private void fail(int code) { calls.answer(this, new Jobs.Reply(code), true); }
 
     /** Runs when the app cancels the call or closes before the last answer. */
     public void onCancel(Runnable stop) { this.stop = stop; }

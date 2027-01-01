@@ -1,5 +1,5 @@
 // Draws the shaders that an app brings into the textures of their places, which then lie on the page like pictures.
-// Part of gl.c when the app is built with EFFECT. packages/flodd/effect.blood describes the words from the core.
+// Part of gl.c when the app is built with EFFECT. packages/flodd/extras/effect/effect.blood describes the words from the core.
 #pragma once
 
 #include <stdio.h>

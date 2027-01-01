@@ -1,11 +1,11 @@
-/// A video and a web page between things that the app draws itself, see `flodd/views.blood`.
+/// A video and a web page between things that the app draws itself, see `flodd/core/pictures/views.blood`.
 namespace cinema
 
 @derive(Copy, Eq, flodd.Keep) enum Msg { Start, Went, Plays, Page, Asks, Said }
 
 @derive(flodd.Keep) struct State { video: str = "https://media.w3.org/2010/05/sintel/trailer.mp4", moving: str = "https://upload.wikimedia.org/wikipedia/commons/2/2c/Rotating_earth_%28large%29.gif", plays: bool = false, page: bool = false, asks: bool = false, said: str = "" }
 
-/// A page made for the app would tell it here what was bought, see `flodd/talk.blood`.
+/// A page made for the app would tell it here what was bought, see `flodd/extras/device/talk.blood`.
 const TICKETS: str = "https://example.com/"
 
 fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {

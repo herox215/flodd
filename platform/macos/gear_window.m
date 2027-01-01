@@ -1,4 +1,4 @@
-// The orders of packages/flodd/gear.blood that need the window. The others are in ../apple/gear.m.
+// The orders of packages/flodd/extras/device/gear.blood that need the window. The others are in ../apple/gear.m.
 #import "../desktop/desk.h"
 #import "../apple/gear.h"
 #import "window.h"

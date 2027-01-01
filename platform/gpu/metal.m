@@ -185,7 +185,7 @@ struct FloddGpu {
 }
 
 #ifdef LOOKS
-// The layers of looks, see packages/flodd/look_gpu.blood. `boxes` holds them among all others, three places for each.
+// The layers of looks, see packages/flodd/extras/look/look_gpu.blood. `boxes` holds them among all others, three places for each.
 - (bool)openLooks { [self waitFor:OF_LOOKS]; return self.looks != nil; }
 
 - (void)compileLooks {
@@ -206,7 +206,7 @@ struct FloddGpu {
 #endif
 
 #ifdef BEHIND
-// Copies what is drawn so far, for glass and for layers that mix with it, see packages/flodd/behind.blood.
+// Copies what is drawn so far, for glass and for layers that mix with it, see packages/flodd/extras/look/behind.blood.
 - (bool)openBlur { [self waitFor:OF_GLASS]; return self.blur != nil; }
 
 - (void)compileBlur {
@@ -268,7 +268,7 @@ struct FloddGpu {
 #endif
 
 #ifdef SPACE
-// Spaces, see packages/flodd/space_gpu.blood: drawn into pictures of their own, with a depth buffer and four samples a pixel.
+// Spaces, see packages/flodd/extras/space/space_gpu.blood: drawn into pictures of their own, with a depth buffer and four samples a pixel.
 - (bool)openSpaces { [self waitFor:OF_SPACES]; return self.depth != nil; }
 
 - (void)compileSpaces {
@@ -599,7 +599,7 @@ struct FloddGpu {
 #endif
 
 #ifdef EFFECT
-// Shaders that the app brings, see packages/flodd/effect.blood: drawn into pictures of their own.
+// Shaders that the app brings, see packages/flodd/extras/effect/effect.blood: drawn into pictures of their own.
 - (bool)loadEffect:(const FloddStep *)step app:(uint64_t)app {
     uint32_t *words = flodd_batch_pixels(app, step);
     if (!words) return false;
@@ -815,10 +815,16 @@ struct FloddGpu {
 @end
 
 static FloddRenderer *early;
+static dispatch_group_t warming;
 
-void flodd_gpu_warm(void) { early = [FloddRenderer new]; }
+// On a thread of its own: the driver first reads a large file, and the system builds up the program meanwhile.
+void flodd_gpu_warm(void) {
+    warming = dispatch_group_create();
+    dispatch_group_async(warming, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ early = [FloddRenderer new]; });
+}
 
 FloddGpu *flodd_gpu_open(void *layer) {
+    if (warming) dispatch_group_wait(warming, DISPATCH_TIME_FOREVER);
     FloddRenderer *renderer = early ?: [FloddRenderer new];
     early = nil;
     FloddGpu *g = [renderer showIn:(__bridge CAMetalLayer *)layer] ? calloc(1, sizeof *g) : NULL;

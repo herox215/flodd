@@ -1,8 +1,8 @@
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 import { rested } from "./decoder.js"
 
 // Carries out what the app orders: timers and addresses of `flodd.Work`, pictures to decode, and all that other files add.
-// The other orders of packages/flodd/work.blood, device.blood, gear.blood, safe.blood, record.blood, stream.blood, talk.blood, views.blood and database.blood by their number. Their files, such as fetch.js, keep.js and share.js, add themselves here,
+// The other orders of packages/flodd/core/app/work.blood, device.blood, gear.blood, safe.blood, record.blood, stream.blood, talk.blood, views.blood and database.blood by their number. Their files, such as fetch.js, keep.js and share.js, add themselves here,
 // and `flodd tool page` takes only those that the app uses.
 export const DEVICE = {}
 const NONE = new Uint8Array(0)

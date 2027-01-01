@@ -1,0 +1,158 @@
+/// Text in several styles, with links. All of it is one paragraph: lines break across the parts, and
+/// a screen reader hears it as one text and each link as a button.
+namespace flodd
+
+/// The look of a text up to the byte `to`, from where the one before it ends.
+@derive(Copy, Eq)
+priv struct Span { to: u64, font: TextStyle, link: Option<u64> = .None }
+
+/// A text in the making. `add` and `link` put a part at its end.
+pub struct Rich { priv text: str = "", priv spans: Vec<Span> = [], priv urls: Vec<(u64, str)> = [] }
+
+pub fn Rich.new() -> Rich { Rich { } }
+
+/// Of `font` this uses the size, the colour and whether it is bold.
+pub fn Rich.add(mut r: Rich, text: str, font: TextStyle) { r.put(text, Span { to: 0, font: font.in_cells() }) }
+
+/// An underlined part that can be tapped. `id` comes back when it is.
+pub fn Rich.link(mut r: Rich, text: str, font: TextStyle, id: u64) { r.put(text, Span { to: 0, font: font.in_cells(), link: .Some(id) }) }
+
+/// A link to a web address, which a browser treats as one of its own, see [[Ui.url]].
+pub fn Rich.link_to(mut r: Rich, text: str, font: TextStyle, id: u64, address: str) {
+    if text.is_empty() { return }
+    r.urls.push((r.spans.len(), address.clone()))
+    r.link(text, font, id)
+}
+
+priv fn Rich.put(mut r: Rich, text: str, s: Span) {
+    if text.is_empty() { return }
+    r.text.push(text)
+    r.spans.push(Span { to: r.text.len(), ..s })
+}
+
+/// Shows a [[Rich]] text. `font` decides how it wraps, how it is aligned and how many lines it has;
+/// `send` turns the id of a tapped link into a message.
+pub fn Ui.rich<Msg>(mut ui: Ui<Msg>, rich: Rich, font: TextStyle, style: Style, send: (u64) -> Msg) {
+    if ui.tree.said.is_empty() { rich_box(mut ui, rich, font, style, send) } else { let said = rich.saying(ui.tree); rich_box(mut ui, said, font, style, send) }
+}
+
+priv fn rich_box<Msg>(mut ui: Ui<Msg>, rich: Rich, font: TextStyle, style: Style, send: (u64) -> Msg) {
+    let place = open(mut ui, .Stack, style)
+    let n = rich_text(mut ui, rich, font, style.w)
+    // The spots are in the order of the parts.
+    let k: u64 = 0
+    for i in 0..rich.spans.len() {
+        let first = true
+        while k < ui.tree.nodes[n.to_u64()].spots.len() && ui.tree.nodes[n.to_u64()].spots[k].span == i {
+            if rich.spans[i].link is .Some(id) { link_area(mut ui, n, k, rich, i, first, send(id)) }
+            first = false
+            k += 1
+        }
+    }
+    close(mut ui, place)
+}
+
+/// The same with what stands for each part.
+@inline(never)
+fn Rich.saying(r: Rich, t: Tree) -> Rich {
+    let out = Rich { urls: r.urls.clone() }
+    for i in 0..r.spans.len() { out.put(t.saying(r.link_text(i)), r.spans[i]) }
+    out
+}
+
+/// The web address of the part `i`, empty without one.
+fn Rich.address_of(r: Rich, i: u64) -> str {
+    for u in r.urls { if u.0 == i { return u.1.clone() } }
+    ""
+}
+
+priv fn Rich.link_text(r: Rich, i: u64) -> str { r.text[if i == 0 { 0 } else { r.spans[i - 1].to }..r.spans[i].to].clone() }
+
+/// The part of a link on one line of its text. `x` counts from the side where the text starts, and `line` says how far down it is underlined.
+@derive(Copy, Eq)
+priv struct LinkSpot { span: u64, x: f32, y: f32, w: f32, h: f32, line: f32 }
+
+priv fn rich_text<Msg>(mut ui: Ui<Msg>, rich: Rich, font: TextStyle, w: Dim) -> u32 {
+    // No plain text gets this node, which would keep the spans.
+    ui.key(key_of("rich"))
+    let n = touch(mut ui, .Text)
+    let i = n.to_u64()
+    // Lines can only be placed in a box that is wider than they are.
+    set_style(mut ui.tree, n, Style { w: if w is .Hug { .Hug } else { .Fill } })
+    set_text(mut ui.tree, n, rich.text, font)
+    if !same_spans(ui.tree.nodes[i].spans, rich.spans) {
+        ui.tree.nodes[i].spans.clear()
+        for s in rich.spans { ui.tree.nodes[i].spans.push(s) }
+        ui.tree.nodes[i].repaint = true
+        mark(mut ui.tree, n)
+    }
+    n
+}
+
+priv fn same_spans(a: [Span], b: [Span]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+/// Something to tap over spot number `k` of the text `n`.
+priv fn link_area<Msg>(mut ui: Ui<Msg>, n: u32, k: u64, rich: Rich, i: u64, first: bool, move msg: Msg) {
+    let s = ui.tree.nodes[n.to_u64()].spots[k]
+    ui.stack(Style { pad: Insets { l: s.x, t: s.y } }) { mut ui =>
+        // A link over two lines is still one link.
+        if first { ui.label(rich.link_text(i)); for u in rich.urls { if u.0 == i { ui.url(u.1) } } } else { ui.meaning(Meaning { role: .Hidden }) }
+        ui.tappable(Style { w: .Px(s.w), h: .Px(s.h), pad: Insets { t: s.line }, radius: 3.0 }, move msg) { mut ui =>
+            let font = rich.spans[i].font
+            ui.box(Style { w: .Fill, h: .Px(std.f32.max(1.0, std.f32.round(font.size * 0.07))), bg: font.color })
+        }
+    }
+}
+
+/// Notes where the links of the node `i` lie.
+priv fn find_spots(mut t: Tree, i: u64, fonts: Fonts) {
+    let n = t.nodes[i]
+    let row_h = row_height(n, fonts.pick(n.font))
+    let spots: Vec<LinkSpot> = []
+    let hash: u64 = 0
+    let from: u64 = 0
+    // The first line that this part or a later one can be on.
+    let start: u64 = 0
+    for k in 0..n.spans.len() {
+        let to = n.spans[k].to
+        while start < n.lines.len() && n.lines[start].to <= from { start += 1 }
+        if n.spans[k].link is .Some(_) {
+            // Just below the baseline.
+            let line = n.up + std.f32.round(fonts.pick(n.font).ascent * n.font.size + n.spans[k].font.size * 0.14)
+            for row in start..n.lines.len() {
+                let l = n.lines[row]
+                if l.from >= to { break }
+                for b in bands(n, fonts, l.from, l.to, std.num.max(from, l.from), std.num.min(to, l.to)) {
+                    let x = b.0 + line_start(n, row)
+                    if n.back { x = n.size.w - x - b.1 }
+                    spots.push(LinkSpot { span: k, x, y: row.to_f32() * row_h, w: b.1, h: row_h, line })
+                    for part in [row.to_f32() * row_h, line, x, b.1] { hash = mix(hash, part.to_bits().to_u64()) }
+                }
+            }
+        }
+        from = to
+    }
+    t.tell(i, n.rev ?? 0, hash)
+    t.nodes[i].rev = .Some(hash)
+    t.nodes[i].spots = move spots
+}
+
+/// Cuts the app's own text where its look changes. A word that the system draws keeps the look it starts with.
+priv fn split_runs(runs: [Run], spans: [Span]) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let k: u64 = 0
+    for r in runs {
+        let from = r.from
+        while from < r.to {
+            while k + 1 < spans.len() && spans[k].to <= from { k += 1 }
+            let to = if r.word == 0 && k + 1 < spans.len() { std.num.min(r.to, spans[k].to) } else { r.to }
+            out.push(Run { from, to, span: k.to_u16() + 1, ..r })
+            from = to
+        }
+    }
+    out
+}

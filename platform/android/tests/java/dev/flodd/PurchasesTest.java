@@ -1,5 +1,6 @@
 package dev.flodd;
 
+import static dev.flodd.Numbers.*;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
@@ -97,9 +98,9 @@ public class PurchasesTest {
         app.send(3, "Purchases.owned", "");
         assertEquals("coffee\ttoken-coffee\topen\tnew\npro\ttoken-pro\tpaid\tfinished\n", text(app));
         app.send(4, "Purchases.keep", "token-pro");
-        assertEquals(Orders.DONE, app.last().code);
+        assertEquals(Result.DONE, app.last().code);
         app.send(5, "Purchases.use", "gone");
-        assertEquals(Orders.MISSING, app.last().code);
+        assertEquals(Result.MISSING, app.last().code);
         assertEquals(List.of("keep token-pro", "use gone"), done);
     }
 
@@ -113,7 +114,7 @@ public class PurchasesTest {
         assertNull(app.last());
         assertEquals(List.of("open"), done);
         shop.bought(result(BillingResponseCode.USER_CANCELED), null);
-        assertEquals(Orders.DISMISSED, app.last().code);
+        assertEquals(Result.DISMISSED, app.last().code);
         app.send(2, "Purchases.buy", "coffee");
         shop.bought(result(BillingResponseCode.OK), List.of(purchase("coffee", 0, false)));
         assertEquals("coffee\ttoken-coffee\tpaid\tnew\n", text(app));
@@ -123,7 +124,7 @@ public class PurchasesTest {
         assertEquals("coffee\ttoken-coffee\topen\tnew\npro\ttoken-pro\tpaid\tfinished\n", text(app));
         opens = BillingResponseCode.NETWORK_ERROR;
         app.send(4, "Purchases.buy", "coffee");
-        assertEquals(Orders.OFFLINE, app.last().code);
+        assertEquals(Result.OFFLINE, app.last().code);
         assertEquals(4, app.answers.size());
     }
 }

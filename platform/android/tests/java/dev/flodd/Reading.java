@@ -1,5 +1,6 @@
 package dev.flodd;
 
+import static dev.flodd.Numbers.*;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
@@ -47,7 +48,7 @@ abstract class Reading {
         @Override public void write(CharSequence s) {
             edit(app, s.toString().getBytes(StandardCharsets.UTF_8), new int[] {0, 1 << 20, s.length(), s.length(), 0, 0, at(7)});
         }
-        @Override public boolean key(int key) { return (Reading.key(app, key) & Core.USED) != 0; }
+        @Override public boolean key(int key) { return (Reading.key(app, key) & Answer.USED) != 0; }
     };
 
     /** Opens the app of the library and shows its first frame. */

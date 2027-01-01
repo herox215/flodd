@@ -29,7 +29,7 @@ static int key_of(uint32_t value, bool *held, bool ctrl, bool alt, bool writes) 
     }
     if (!ctrl) return -1;
     switch (value | 32) {
-    case 'a': return KEY_ALL;
+    case 'a': return KEY_SELECT_ALL;
     case 'c': return KEY_COPY;
     case 'x': return KEY_CUT;
     case 'v': return KEY_PASTE;

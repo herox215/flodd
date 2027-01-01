@@ -1,13 +1,11 @@
 // Keyboard, input methods and clipboard. A hidden <textarea> holds a copy of the focused field, the browser and its
 // input method work on that copy, and every difference goes to the core as one edit. Positions are UTF-16 units.
-export const USED = 1
-const KEY = 6, COPY = 2, PASTE = 4
-const SELECT_ALL = 9, COPY_KEY = 10, CUT_KEY = 11, WORD_LEFT = 13, WORD_RIGHT = 14
-const TOP = 17, BOTTOM = 18, UNDO = 19, REDO = 20, ENTER = 6
-const KEYS = { ArrowLeft: 2, ArrowRight: 3, Home: 4, End: 5, Enter: ENTER, Escape: 7, ArrowUp: 15, ArrowDown: 16 }
+import { ANSWER, EVENT, KEY, PURPOSE } from "./numbers.js"
+
+const KEYS = { ArrowLeft: KEY.left, ArrowRight: KEY.right, Home: KEY.home, End: KEY.end, Enter: KEY.enter, Escape: KEY.escape, ArrowUp: KEY.up, ArrowDown: KEY.down }
 // The keyboard for each purpose of a field that `fl_field` names. A password that is shown (6) uses the textarea.
 const MODES = ["", "url", "email", "decimal", "tel", "", "", "email", "", "search", "numeric"]
-export const secrecy = entry => entry === 5 || entry === 8
+export const secrecy = entry => entry === PURPOSE.password || entry === PURPOSE.new_password
 export const MAC = /Mac|iP(hone|ad)/.test(navigator.platform)
 
 // `lend` copies bytes into the module, `send` passes an event to the core, `ask` requests a frame and `now` draws one at once.
@@ -127,18 +125,18 @@ export function typing({ e, app, canvas, input: plain, lend, send, ask, now }) {
 
   // The clipboard for the menu that the core draws. Call it while the user's tap is being handled.
   function clipboard(bits) {
-    if (bits & COPY) {
+    if (bits & ANSWER.copy) {
       const text = copied()
       const old = () => { pending = text; document.execCommand("copy"); pending = null }
       if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(old)
       else old()
     }
-    if (bits & PASTE) navigator.clipboard?.readText?.().then(insert, err => console.warn("paste was refused:", err.message))
+    if (bits & ANSWER.paste) navigator.clipboard?.readText?.().then(insert, err => console.warn("paste was refused:", err.message))
   }
 
   const key = (k, shift) => {
     if (!measured) now()
-    const bits = send(KEY, 0, k, shift ? 1 : 0, 0)
+    const bits = send(EVENT.key, 0, k, shift ? 1 : 0, 0)
     mirror()
     return bits
   }
@@ -150,7 +148,7 @@ export function typing({ e, app, canvas, input: plain, lend, send, ask, now }) {
   twin.addEventListener("copy", ev => { ev.clipboardData.setData("text/plain", twin.textContent); ev.preventDefault(); ev.stopPropagation() })
   for (const type of ["pointerdown", "keydown"]) document.addEventListener(type, () => twin.remove(), true)
   function offer({ clientX = 0, clientY = 0 }, root = canvas.parentNode) {
-    if (field.id || !(send(KEY, 0, COPY_KEY, 0, 0) & COPY)) return
+    if (field.id || !(send(EVENT.key, 0, KEY.copy, 0, 0) & ANSWER.copy)) return
     twin.textContent = copied()
     const r = root.getBoundingClientRect()
     Object.assign(twin.style, { left: `${clientX - r.left - 1}px`, top: `${clientY - r.top - 1}px` })
@@ -165,20 +163,20 @@ export function typing({ e, app, canvas, input: plain, lend, send, ask, now }) {
     // On a Cyrillic or Greek keyboard it is the Latin one on the same key.
     const letter = command && !ev.altKey ? (ev.key > "\u036f" && ev.code.startsWith("Key") ? ev.code[3] : ev.key).toLowerCase() : ""
     if (letter === "c") offer({})
-    if (letter === "a") k = SELECT_ALL
-    else if (letter === "z") k = ev.shiftKey ? REDO : UNDO
-    else if (letter === "y" && !MAC) k = REDO
-    else if (command && (ev.key === (MAC ? "ArrowUp" : "Home"))) k = TOP
-    else if (command && (ev.key === (MAC ? "ArrowDown" : "End"))) k = BOTTOM
-    else if ((MAC ? ev.altKey : ev.ctrlKey) && (k === 2 || k === 3)) k = k === 2 ? WORD_LEFT : WORD_RIGHT
-    else if (MAC && command && (k === 2 || k === 3)) k += 2
+    if (letter === "a") k = KEY.select_all
+    else if (letter === "z") k = ev.shiftKey ? KEY.redo : KEY.undo
+    else if (letter === "y" && !MAC) k = KEY.redo
+    else if (command && (ev.key === (MAC ? "ArrowUp" : "Home"))) k = KEY.top
+    else if (command && (ev.key === (MAC ? "ArrowDown" : "End"))) k = KEY.bottom
+    else if ((MAC ? ev.altKey : ev.ctrlKey) && (k === KEY.left || k === KEY.right)) k = k === KEY.left ? KEY.word_left : KEY.word_right
+    else if (MAC && command && (k === KEY.left || k === KEY.right)) k += 2
     else if (ev.ctrlKey || ev.metaKey || ev.altKey) return
     // Everything else edits the input, and sync() sees the result.
-    if (k !== undefined && key(k, ev.shiftKey) & USED) ev.preventDefault()
+    if (k !== undefined && key(k, ev.shiftKey) & ANSWER.used) ev.preventDefault()
   }
 
   const copy = k => ev => {
-    if (pending === null && !(key(k) & COPY)) return
+    if (pending === null && !(key(k) & ANSWER.copy)) return
     ev.clipboardData.setData("text/plain", pending ?? copied())
     ev.preventDefault()
   }
@@ -187,8 +185,8 @@ export function typing({ e, app, canvas, input: plain, lend, send, ask, now }) {
   const hear = (el, type, use) => el.addEventListener(type, ev => { if (el === input || el === canvas) use(ev) })
   function keys(el) {
     hear(el, "keydown", keydown)
-    hear(el, "copy", copy(COPY_KEY))
-    hear(el, "cut", copy(CUT_KEY))
+    hear(el, "copy", copy(KEY.copy))
+    hear(el, "cut", copy(KEY.cut))
   }
   function listen(el) {
     heard.add(el)
@@ -196,8 +194,8 @@ export function typing({ e, app, canvas, input: plain, lend, send, ask, now }) {
     hear(el, "paste", ev => { ev.preventDefault(); insert(ev.clipboardData.getData("text/plain")) })
     hear(el, "beforeinput", ev => {
       // The browser's undo list does not know what the core changed, and only an area has line breaks.
-      const k = { historyUndo: UNDO, historyRedo: REDO, insertLineBreak: ENTER, insertParagraph: ENTER }[ev.inputType]
-      if (k === undefined || (k === ENTER && field.lines)) return
+      const k = { historyUndo: KEY.undo, historyRedo: KEY.redo, insertLineBreak: KEY.enter, insertParagraph: KEY.enter }[ev.inputType]
+      if (k === undefined || (k === KEY.enter && field.lines)) return
       ev.preventDefault()
       key(k)
     })
@@ -219,7 +217,7 @@ export function typing({ e, app, canvas, input: plain, lend, send, ask, now }) {
   return {
     mirror, offer,
     // Both are for the field with the focus.
-    selectAll: () => key(SELECT_ALL),
+    selectAll: () => key(KEY.select_all),
     replace(text) { input.value = text; sync() },
     // The same without a visit of the browser's focus.
     put(text) {

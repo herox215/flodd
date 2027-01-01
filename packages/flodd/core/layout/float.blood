@@ -1,0 +1,172 @@
+/// What the mouse rests on, and what floats beside it over the rest of the page: hover cards, menus, words to choose from.
+/// See `popups.blood` for what takes the whole screen until it is closed.
+namespace flodd
+
+/// Something that floats, as the last picture has it.
+@derive(Copy)
+priv struct Float {
+    id: u64
+    /// The screen or dialog that it belongs to, whatever part of it holds it. It lies over that and below the next one. 0 until that is painted.
+    over: u64 = 0
+    /// Where its place in the layout starts, which has no size.
+    x: f32
+    y: f32
+}
+
+/// How far it stays from the edges of the window, and from what it stands beside.
+priv const OFF_EDGE: f32 = 8.0
+priv const FROM_IT: f32 = 4.0
+/// How long the mouse rests before a [[Ui.tip]].
+priv const TIP_MS: f64 = 500.0
+
+/// A row that sends `send(true)` when the mouse comes to it and `send(false)` when it leaves. A finger never does, so what shows
+/// then needs another way as well. What floats beside something in it with [[Ui.float]] belongs to it: the mouse can go there.
+@inline
+pub fn Ui.hoverable<Msg: std.Storable>(mut ui: Ui<Msg>, style: Style, send: (bool) -> Msg, body: (mut Ui<Msg>) -> ()) {
+    ui.apart()
+    let place = open(mut ui, .Row, style)
+    let old = ui.tree.nodes[place.node.to_u64()].rev is .Some(_)
+    let on = needs_floats(mut ui.tree, place.node, ui.over)
+    if on != old { ui.out.push(send(on)) }
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// Floats over the page beside what was built just before, while `shown` is true: below it, or above where there is more room, and always
+/// inside the window. It takes no space, is cut off by nothing, and moves along when the page scrolls. The rest of the page stays in use, unlike
+/// under a [[Ui.menu]]. It is at most about half as high as the window, so put a [[Ui.scroll]] into it for more.
+@inline
+pub fn Ui.float<Msg>(mut ui: Ui<Msg>, shown: bool, style: Style, body: (mut Ui<Msg>) -> ()) {
+    if shown {
+        let (spot, layer) = open_float(mut ui)
+        let panel = open(mut ui, .Column, style)
+        body(mut ui)
+        close(mut ui, panel)
+        close(mut ui, layer)
+        close(mut ui, spot)
+    } else {
+        ui.auto += 1
+        ui.next_key = .None
+        ui.forget_meaning()
+    }
+}
+
+/// Says in a few words what the first thing in `body` is, to a mouse that rests on it and to a screen reader. For a button with only an icon.
+@inline
+pub fn Ui.tip<Msg>(mut ui: Ui<Msg>, text: str, th: Theme, body: (mut Ui<Msg>) -> ()) {
+    ui.apart()
+    let place = open(mut ui, .Row, Style { })
+    let on = needs_floats(mut ui.tree, place.node, ui.over)
+    let rested = animate_on(mut ui, place.node, 0, 0.0, if on { 1.0 } else { 0.0 }, if on { TIP_MS } else { 0.0 })
+    ui.label(text)
+    body(mut ui)
+    ui.float(on && rested == 1.0, Style { pad: Insets.xy(10.0, 6.0), radius: 6.0, bg: th.text }) { mut ui =>
+        ui.meaning(Meaning { role: .Hidden })
+        ui.text(text, TextStyle { size: th.text_size * 0.85, color: th.page })
+    }
+    close(mut ui, place)
+}
+
+/// Opens the place in the layout, and what keeps the distance: the mouse meets that on its way there as well.
+@inline(never)
+priv fn open_float<Msg>(mut ui: Ui<Msg>) -> (Place, Place) {
+    ui.apart()
+    let spot = open(mut ui, .Spot, Style { })
+    let _ = needs_floats(mut ui.tree, spot.node, [])
+    let safe = ui.insets
+    ui.tree.room = Rect { x: (if ui.turned { safe.r } else { safe.l }) + OFF_EDGE, y: safe.t + OFF_EDGE, w: ui.window.w - safe.l - safe.r - OFF_EDGE * 2.0, h: ui.window.h - safe.t - safe.b - OFF_EDGE * 2.0 }
+    // The room can be another one, which nobody else tells it.
+    mark(mut ui.tree, spot.node)
+    (spot, open(mut ui, .Layer, Style { pad: Insets.xy(0.0, FROM_IT) }))
+}
+
+/// What such a node has for its first row, as frames get slower with a larger node.
+priv const HEARS: u64 = ~0
+
+/// Gives the next node a key that only this file uses, so it never was anything else.
+priv fn Ui.apart<Msg>(mut ui: Ui<Msg>) { ui.key(mix(ui.next_key ?? ui.auto, 0x5bd1e995)) }
+
+/// Marks a node that the mouse can rest on, or a `Spot` whose child floats. Answers whether the mouse is there.
+@inline(never)
+priv fn needs_floats(mut t: Tree, n: u32, over: [u64]) -> bool {
+    let i = n.to_u64()
+    t.nodes[i].row_at = HEARS
+    let on = std.slice.any(over, { id => id == t.nodes[i].id })
+    // It remembers what it heard last.
+    t.nodes[i].rev = if on { .Some(1) } else { .None }
+    on
+}
+
+/// Wants to know whether the mouse is on it, or floats.
+@inline
+fn Node.hears(n: Node) -> bool { n.row_at == HEARS }
+
+@inline
+fn Node.floats(n: Node) -> bool { n.kind is .Spot && n.hears() }
+
+/// The mouse is over the node `at` and all that is around it. The next build tells those that want to know.
+fn App.rest_on<S, Msg>(mut app: App<S, Msg>, from: u32) {
+    let at = from
+    let over: Vec<u64> = []
+    while at != NIL {
+        if app.ui.tree.nodes[at.to_u64()].hears() { over.push(app.ui.tree.nodes[at.to_u64()].id) }
+        at = app.ui.tree.nodes[at.to_u64()].parent
+    }
+    if over != app.ui.over { app.ui.over = move over; app.ui.anew() }
+}
+
+/// Lays out what floats, in at most half of the room beside a control of the usual height.
+priv fn lay_out_float(mut t: Tree, fonts: Fonts, parts: Parts, child: u32) {
+    let room = t.room
+    let _ = measure(mut t, fonts, parts, child, Constraints { max_w: room.w, max_h: std.f32.max(96.0, room.h * 0.5 - 32.0) })
+}
+
+/// Keeps the floating child of the node `n` until the screen it belongs to is painted. `x` and `y` are where its parent starts.
+@inline(never)
+priv fn hold_float(mut t: Tree, n: u32, x: f32, y: f32) {
+    let i = n.to_u64()
+    let k = t.nodes[i].first.to_u64()
+    let before = (if t.nodes[i].prev == NIL { t.nodes[i].parent } else { t.nodes[i].prev }).to_u64()
+    let beside = t.nodes[before].drawn
+    let size = t.nodes[k].size
+    let room = t.room
+    let left = if t.nodes[i].back { beside.x + beside.w - size.w } else { beside.x }
+    let below = beside.y + beside.h
+    let up = below + size.h > room.y + room.h && beside.y - room.y > room.y + room.h - below
+    let top = std.f32.max(room.y, if up { beside.y - size.h } else { below })
+    // It goes out of sight with what it stands beside.
+    if t.nodes[before].painted.is_empty() { top = -9999.0 }
+    t.nodes[k].x = t.even(clampf(left, room.x, std.f32.max(room.x, room.x + room.w - size.w))) - x - t.nodes[i].x
+    t.nodes[k].y = t.even(top) - y - t.nodes[i].y
+    t.floats.push(Float { id: t.nodes[k].id, x: x + t.nodes[i].x, y: y + t.nodes[i].y })
+}
+
+/// Paints what floats over the screen `n`, the last one at the top. Something in it can float as well.
+@inline(never)
+priv fn paint_floats(mut t: Tree, fonts: Fonts, over: Overlay, n: u32, clip: Rect, mut out: DisplayList, parts: Parts) {
+    let id = t.nodes[n.to_u64()].id
+    let k: u64 = 0
+    while k < t.floats.len() {
+        let f = t.floats[k]
+        if f.over == 0 {
+            t.floats[k].over = id
+            paint_node(mut t, fonts, over, t.find(f.id), f.x, f.y, clip, mut out, parts)
+        }
+        k += 1
+    }
+}
+
+/// What floats over the screen `n` at this point, `NIL` for nothing.
+priv fn hit_floats<Msg>(ui: Ui<Msg>, n: u32, x: f32, y: f32, parts: Parts) -> u32 {
+    let k = ui.tree.floats.len()
+    while k > 0 {
+        k -= 1
+        if ui.tree.floats[k].over != ui.tree.nodes[n.to_u64()].id { continue }
+        let hit = hit_test(ui, ui.tree.find(ui.tree.floats[k].id), x, y, parts)
+        if hit != NIL { return hit }
+    }
+    NIL
+}
+
+/// Whether the node `i` is as large as the window, like a screen or what darkens the page behind a dialog.
+fn Tree.fills(t: Tree, i: u64) -> bool { t.nodes[i].size == t.nodes[t.root.to_u64()].size }

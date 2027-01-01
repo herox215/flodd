@@ -7,8 +7,8 @@
 #include <math.h>
 
 static void press(Run *r, float x, float y) {
-    fl_event(r->twin, DOWN, 0, x, y, 0, r->now);
-    fl_event(r->twin, UP, 0, x, y, 0, r->now);
+    fl_event(r->twin, EVENT_DOWN, 0, x, y, 0, r->now);
+    fl_event(r->twin, EVENT_UP, 0, x, y, 0, r->now);
 }
 
 static uint32_t next(Run *r, bool draw) {
@@ -84,10 +84,10 @@ static void look(File fonts, const char *folder, bool fine, double parts[2]) {
     press(&r, places[1], row);
     for (int k = 0; k < 12; k++) next(&r, true);
     const double calm = light(&r, finger, NULL, NULL);
-    fl_event(r.twin, DOWN, 0, 360, 200, 0, r.now);
+    fl_event(r.twin, EVENT_DOWN, 0, 360, 200, 0, r.now);
     for (int k = 0; k < 12; k++) next(&r, true);
     const double stirred = light(&r, finger, folder, "stirred");
-    fl_event(r.twin, UP, 0, 360, 200, 0, r.now);
+    fl_event(r.twin, EVENT_UP, 0, 360, 200, 0, r.now);
     printf("a finger leaves %.2f %% of light where there was %.2f %%\n", stirred, calm);
     need(stirred < calm * 0.8, "a finger that pushes them away");
     press(&r, rest, row);

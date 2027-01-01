@@ -11,7 +11,7 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.spec.GCMParameterSpec;
 
-/** Encrypts the secrets of packages/flodd/safe.blood with a key that the phone does not give out, not even to this app. */
+/** Encrypts the secrets of packages/flodd/extras/device/safe.blood with a key that the phone does not give out, not even to this app. */
 final class Secrets {
     private static final String KIND = "AES/GCM/NoPadding";
     private static final int START = 12, TAG = 128;

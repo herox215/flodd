@@ -2,11 +2,8 @@
 // Both offer size(width, height) for a new canvas size and frame(now, all), which answers the bits of fl_frame. Without `all` it may leave a part of a
 // picture for the next call.
 import { DEVICE } from "./jobs.js"
+import { FRAME } from "./numbers.js"
 
-export const CHANGED = 1
-export const ANIMATING = 2
-// Nothing to draw yet: the frame waits for words of the system.
-export const AGAIN = 64
 // The core draws so many rows at a time, which need little memory and stay in the cache of the processor. An effect can take long for each of them.
 const STRIPE = 16
 // After so many ms the rest of the picture waits for the next frame, so that the page answers in between.
@@ -61,15 +58,15 @@ function pixelScreen(e, app, canvas) {
     },
     frame(now, all) {
       const until = all ? Infinity : performance.now() + TURN
-      if (!draw(until)) return ANIMATING
+      if (!draw(until)) return FRAME.animating
       const bits = e.fl_frame(app, now, 0, 0, damage, 4)
-      if (bits & CHANGED) {
+      if (bits & FRAME.changed) {
         let h
         [x, y, w, h] = new Int32Array(e.memory.buffer, damage, 4)
         top = y
         end = w && y + h
         // The first picture is waited for.
-        if (!draw(next ? Infinity : until)) return bits | ANIMATING
+        if (!draw(next ? Infinity : until)) return bits | FRAME.animating
       }
       return bits
     },
@@ -78,9 +75,9 @@ function pixelScreen(e, app, canvas) {
   }
 }
 
-const BOX = 32 // bytes per box, see packages/flodd/gpu.blood
+const BOX = 32 // bytes per box, see packages/flodd/core/paint/gpu.blood
 const DROP = 0, LOAD = 1, BIND = 2, LAYERS = 4, BEHIND = 5, INTO = 6, CUT = 7, STEP = 16 // bytes per step for the textures of pictures
-const LEAVES = 1, LATE = 4, EARLY = 8, WINDOW = 0xffffffff // what this host can do and what it lacked, see packages/flodd/leaf_gpu.blood, and the place that is none
+const LEAVES = 1, LATE = 4, EARLY = 8, WINDOW = 0xffffffff // what this host can do and what it lacked, see packages/flodd/core/paint/leaf_gpu.blood, and the place that is none
 
 // Hands the shaders to the graphics driver, which compiles them beside the page. Answers null without a graphics chip: then
 // the browser has no WebGL 2, or plays one on the processor, which takes several times as long as the pixels of the core.
@@ -189,7 +186,7 @@ function quickScreen(core, canvas, shaders, redraw, gpu) {
       const from = performance.now()
       if (rests && from - shown < REST) return last
       const bits = screen.frame(now, all)
-      if (bits & AGAIN) return bits
+      if (bits & FRAME.again) return bits
       if (!shown) {
         shown = performance.now()
         canvas.after(over)
@@ -207,9 +204,9 @@ function quickScreen(core, canvas, shaders, redraw, gpu) {
         over.width = 0 // gives its memory back now
       }
       const at = performance.now()
-      if (!ready && gpu !== null && !rests && bits & ANIMATING && !screen.late() && at - from > SLOW) {
+      if (!ready && gpu !== null && !rests && bits & FRAME.animating && !screen.late() && at - from > SLOW) {
         rests = true
-        last = bits & ~255 | ANIMATING
+        last = bits & ~255 | FRAME.animating
       }
       return bits
     },
@@ -342,7 +339,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
   }
 
 //#ifdef TURN
-  // Parts of the page with a texture of their own, see packages/flodd/leaf_gpu.blood: what follows goes into that of `slot`, or into the window again.
+  // Parts of the page with a texture of their own, see packages/flodd/core/paint/leaf_gpu.blood: what follows goes into that of `slot`, or into the window again.
   // Answers the first box that is still to draw.
   const into = (slot, first, size) => {
     if (slot === WINDOW) {
@@ -438,8 +435,8 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
     },
     frame(now) {
       const bits = e.fl_frame(app, now, 0, 0, 0, 0)
-      const coarse = !lost && gpu.space?.moves(bits & ANIMATING)
-      if (!lost && !(bits & AGAIN) && (stale || coarse || bits & CHANGED || gpu.effect?.more || gpu.space?.away.size)) {
+      const coarse = !lost && gpu.space?.moves(bits & FRAME.animating)
+      if (!lost && !(bits & FRAME.again) && (stale || coarse || bits & FRAME.changed || gpu.effect?.more || gpu.space?.away.size)) {
         stale = false
         next = fit(canvas, next)
         draw()

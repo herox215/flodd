@@ -1,0 +1,171 @@
+/// Finds what is larger than its box and marks it while an app is developed: a dithered edge where the
+/// content leaves the box, with the number of pixels. A released app draws no marks and does not contain this file.
+///
+/// A test finds the same with [[App.overflows]], best with the largest text the app allows.
+namespace flodd
+
+/// Content that is larger than its box.
+@derive(Eq, Show)
+pub struct Overflow {
+    /// The test id, label or text of the box, or of the first thing inside that has one.
+    name: str
+    /// The box in the window.
+    rect: Rect
+    /// How far the content reaches past the right and the lower edge, in logical pixels. In a layout from right to
+    /// left it is the left edge.
+    right: f32 = 0.0
+    down: f32 = 0.0
+    priv back: bool = false
+    /// What of the window the box can be seen in.
+    priv clip: Rect = Rect { }
+}
+
+/// One line for people, such as `"Buy milk" is 22 px too tall for its box`.
+pub fn Overflow.say(o: Overflow) -> str {
+    let wide = "${std.f32.ceil(o.right).to_u32()} px too wide"
+    let tall = "${std.f32.ceil(o.down).to_u32()} px too tall"
+    let much = if o.right <= 0.0 { tall } else if o.down <= 0.0 { wide } else { "$wide and $tall" }
+    "\"${o.name}\" is $much for its box"
+}
+
+/// Everything in sight that is larger than its box, as of the last frame. What scrolls has room for all
+/// of its content, and what an app turns, zooms or draws may leave its place, so none of these counts.
+pub fn App.overflows<S, Msg>(app: App<S, Msg>) -> Vec<Overflow> {
+    let found: Vec<Overflow> = []
+    let window = Rect { w: app.ui.window.w, h: app.ui.window.h }
+    if app.ui.tree.root != NIL { look(app.ui.tree, app.fonts, app.ui.tree.root, 0.0, 0.0, window, mut found) }
+    found
+}
+
+/// Less than this is rounding.
+priv const SLACK: f32 = 0.5
+
+priv fn look(t: Tree, fonts: Fonts, n: u32, ox: f32, oy: f32, clip: Rect, mut found: Vec<Overflow>) {
+    let i = n.to_u64()
+    let layer = t.nodes[i].layer
+    if layer.hidden || layer.inert { return }
+    // A large title folds away while the page scrolls, and the bar above it says the same.
+    if t.nodes[i].kind is .Stack && t.nodes[i].meaning.role is .Hidden { return }
+    let size = t.nodes[i].size
+    let (dx, dy) = t.slid(i)
+    let rect = Rect { x: ox + t.nodes[i].x + dx, y: oy + t.nodes[i].y + dy, w: size.w, h: size.h }
+    let need = needed(t, fonts, i)
+    let right = need.w - size.w
+    let down = need.h - size.h
+    // A box may be closed on purpose, and shows nothing then.
+    if (right > SLACK || down > SLACK) && !rect.intersect(clip).is_empty() {
+        found.push(Overflow { name: name_of(t, n), rect, right: if right > SLACK { right } else { 0.0 }, down: if down > SLACK { down } else { 0.0 }, back: t.nodes[i].back, clip })
+    }
+    if t.warp(t.nodes[i].id) < t.warps.len() { return }
+    let inner = if t.nodes[i].kind is .Scroll | .Side | .List | .Layer { rect.intersect(clip) } else { clip }
+    let (sx, sy) = t.shift(i)
+    let child = t.nodes[i].first
+    while child != NIL {
+        look(t, fonts, child, rect.x - sx, rect.y - sy, inner, mut found)
+        child = t.nodes[child.to_u64()].next
+    }
+}
+
+/// The size that would hold everything in node `i`.
+priv fn needed(t: Tree, fonts: Fonts, i: u64) -> Size {
+    let kind = t.nodes[i].kind
+    let pad = t.nodes[i].style.pad
+    let most = Size { }
+    if kind is .Text {
+        for l in t.nodes[i].lines { most.w = std.f32.max(most.w, l.w) }
+        return Size { w: most.w + pad.l + pad.r, h: t.nodes[i].content + pad.t + pad.b }
+    }
+    if kind is .Field { return Size { h: row_height(t.nodes[i], fonts.pick(t.nodes[i].font)) + pad.t + pad.b } }
+    if kind is .Area | .Icon | .Image | .List | .Spot || t.warp(t.nodes[i].id) < t.warps.len() { return most }
+    let child = t.nodes[i].first
+    while child != NIL {
+        let k = child.to_u64()
+        if !t.nodes[k].layer.hidden {
+            most.w = std.f32.max(most.w, if t.nodes[i].back { t.nodes[i].size.w - t.nodes[k].x } else { t.nodes[k].x + t.nodes[k].size.w })
+            most.h = std.f32.max(most.h, t.nodes[k].y + t.nodes[k].size.h)
+        }
+        child = t.nodes[k].next
+    }
+    if kind is .Side { most.w = 0.0 }
+    if kind is .Scroll { most.h = 0.0 }
+    most
+}
+
+priv fn name_of(t: Tree, n: u32) -> str {
+    let name = own_name(t, n)
+    // Often the text itself has no name, but the button around it does.
+    if name.is_empty() && t.nodes[n.to_u64()].parent != NIL { own_name(t, t.nodes[n.to_u64()].parent) } else { name }
+}
+
+priv fn own_name(t: Tree, n: u32) -> str {
+    let i = n.to_u64()
+    if !t.nodes[i].test_id.is_empty() { return t.nodes[i].test_id.clone() }
+    if !t.nodes[i].label.is_empty() { return t.nodes[i].label.clone() }
+    if t.nodes[i].kind is .Text { return t.nodes[i].text.clone() }
+    let child = t.nodes[i].first
+    while child != NIL {
+        let name = own_name(t, child)
+        if !name.is_empty() { return name }
+        child = t.nodes[child.to_u64()].next
+    }
+    ""
+}
+
+priv const OVER: Color = Color { r: 214, g: 16, b: 48, a: 255 }
+priv const OVER_FONT: TextStyle = TextStyle { size: 11.0, color: Color { r: 255, g: 255, b: 255, a: 255 }, bold: true }
+/// The side of a dot, how many rows of them a mark has, and the height of the number.
+priv const GRAIN_DOT: f32 = 2.0
+priv const GRAIN_ROWS: i32 = 6
+priv const TAG: f32 = 17.0
+
+/// Draws the marks on top of the finished list.
+fn App.paint_overflows<S, Msg>(mut app: App<S, Msg>) {
+    for o in app.overflows() { app.mark(o) }
+    // Marks move with their boxes and go away. To remember where they were would cost released apps a field.
+    let window = Rect { w: app.ui.window.w, h: app.ui.window.h }
+    app.list.damage = window
+    app.list.cmds.push(.Clip { rect: window })
+}
+
+priv fn App.mark<S, Msg>(mut app: App<S, Msg>, o: Overflow) {
+    let r = o.rect
+    // The mark may reach out of its box, but not over the bar that a page scrolls under.
+    app.list.cmds.push(.Clip { rect: o.clip })
+    let much: f32 = 0.0
+    if o.down > 0.0 {
+        app.dither(Rect { x: r.x, y: r.y + r.h, w: r.w, h: GRAIN_DOT * GRAIN_ROWS.to_f32() }, false)
+        much = o.down
+    }
+    if o.right > 0.0 {
+        app.dither(Rect { x: if o.back { r.x - GRAIN_DOT * GRAIN_ROWS.to_f32() } else { r.x + r.w }, y: r.y, w: GRAIN_DOT * GRAIN_ROWS.to_f32(), h: r.h }, true)
+        much = std.f32.max(much, o.right)
+    }
+    let face = app.fonts.pick(OVER_FONT)
+    let text = "+${std.f32.ceil(much).to_u32()}"
+    let w = face.width(text, OVER_FONT.size) + 12.0
+    // Behind the end of the edge, where it hides little, and always in sight.
+    let x = clampf(if o.back { r.x - w - 3.0 } else { r.x + r.w + 3.0 }, o.clip.x, std.f32.max(o.clip.x, o.clip.x + o.clip.w - w))
+    let y = clampf(r.y + r.h - TAG * 0.5, o.clip.y, std.f32.max(o.clip.y, o.clip.y + o.clip.h - TAG))
+    let tag = Rect { x, y, w, h: TAG }
+    app.list.fill(tag, OVER, TAG * 0.5)
+    let base = y + std.f32.round((TAG - face.line_height(OVER_FONT.size)) * 0.5 + face.ascent * OVER_FONT.size)
+    push_text(mut app.list, app.fonts, text, x + 6.0, base, OVER_FONT, OVER_FONT.color)
+}
+
+/// A hairline and dots in the order of [[grain_rank]], fewer with each row away from the edge, so that the text
+/// below stays readable. A row runs along the
+/// right edge when `upright`, else along the lower one.
+priv fn App.dither<S, Msg>(mut app: App<S, Msg>, r: Rect, upright: bool) {
+    let seen = r.intersect(Rect { w: app.ui.window.w, h: app.ui.window.h })
+    let count = ((if upright { seen.h } else { seen.w }) / GRAIN_DOT).to_i32()
+    app.list.fill(if upright { Rect { w: 1.0, ..seen } } else { Rect { h: 1.0, ..seen } }, OVER, 0.0)
+    for row in 0..GRAIN_ROWS {
+        let level = 7 - row
+        for at in 0..count {
+            if grain_rank(at, row) >= level { continue }
+            let far = row.to_f32() * GRAIN_DOT
+            let along = at.to_f32() * GRAIN_DOT
+            app.list.fill(if upright { Rect { x: r.x + far, y: seen.y + along, w: GRAIN_DOT, h: GRAIN_DOT } } else { Rect { x: seen.x + along, y: r.y + far, w: GRAIN_DOT, h: GRAIN_DOT } }, OVER.alpha(120), 0.0)
+        }
+    }
+}

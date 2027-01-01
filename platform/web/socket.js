@@ -1,6 +1,6 @@
-// Lines that stay open, for the orders SOCKET and TELL of packages/flodd/gear.blood.
+// Lines that stay open, for the orders SOCKET and TELL of packages/flodd/extras/device/gear.blood.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 const lines = new Map()
 

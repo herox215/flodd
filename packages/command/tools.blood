@@ -10,7 +10,8 @@ flodd tool NAME ..., in the folder of the workspace:
   parts APP [TARGET]            checks the PARTS of an app, and prints what its host needs
   fill APP                      gives an app just the parts that it shows
   embeds                        gives all examples the exports of `hello`
-  orders                        tells the hosts the numbers of embed_work.blood
+  numbers                       tells the hosts the numbers of host/numbers.blood
+  abilities                     tells the guide what each platform can do
   letters APP [first]           the file with the fonts of an app, or that with those that a website begins with
   piece FILE.fonts              how large the letters of each face are
   plain FILE.fonts OUT          the same fonts for a program that lies on the device, where they open faster
@@ -48,7 +49,8 @@ fn tool(args: Vec<str>) -> u8 needs { command.live.Outside } fails { Refused, st
         ("pictures", 1) => command.tools.pack_pictures(given[0])?
         ("fill", 1) => command.tools.fill(given[0])?
         ("embeds", 0) => for path in command.tools.write_all(command.tools.strays()?)? { print(path)? }
-        ("orders", 0) => for path in command.tools.write_all(command.tools.old_numbers()?)? { print(path)? }
+        ("abilities", 0) => for path in command.tools.write_all(command.tools.old_abilities()?)? { print(path)? }
+        ("numbers", 0) => for path in command.tools.write_all(command.tools.old_numbers()?)? { print(path)? }
         ("letters", 1) => print(command.fonts.fonts_of(given[0])?)?
         ("letters", 2) if given[1] == "first" => { let (first, _, _) = command.fonts.first_of(given[0], command.fonts.fonts_of(given[0])?)?; print(first)? }
         ("piece", 1) => {

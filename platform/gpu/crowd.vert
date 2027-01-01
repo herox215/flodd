@@ -1,5 +1,5 @@
 #version 300 es
-// One corner of a solid between two steps of a simulation. The same formula as SwarmView.crowded in packages/flodd/crowd.blood; solid.vert draws it.
+// One corner of a solid between two steps of a simulation. The same formula as SwarmView.crowded in packages/flodd/extras/space/crowd.blood; solid.vert draws it.
 layout(location = 3) in vec3 a_size;
 layout(location = 4) in vec3 a_from;
 layout(location = 5) in vec4 a_turned;

@@ -1,4 +1,4 @@
-// The same drawing as look.vert and look.frag. packages/flodd/look_gpu.blood describes the numbers.
+// The same drawing as look.vert and look.frag. packages/flodd/extras/look/look_gpu.blood describes the numbers.
 #include <metal_stdlib>
 using namespace metal;
 
@@ -174,7 +174,7 @@ static float one_mixed(int how, float b, float s) {
     return b + s;
 }
 
-// packages/flodd/behind.blood has the same.
+// packages/flodd/extras/look/behind.blood has the same.
 static float4 mingled(int mode, float3 b, float4 ink) {
     if (ink.a <= 0) return ink;
     float3 s = min(ink.rgb / ink.a, 1.0), c;

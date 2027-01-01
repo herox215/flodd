@@ -34,7 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Bluetooth Low Energy, for packages/flodd/bluetooth.blood. The system's own dialog finds a device, and one connection for each carries out one thing after the other. */
+/** Bluetooth Low Energy, for packages/flodd/extras/device/bluetooth.blood. The system's own dialog finds a device, and one connection for each carries out one thing after the other. */
 @SuppressLint("MissingPermission")
 final class Bluetooth implements Native {
     private static final long REST = 10_000;

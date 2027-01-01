@@ -31,7 +31,7 @@ static void rest(double seconds) {
     NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
     while (end.timeIntervalSinceNow > 0) {
         const bool seen = window_view().window.occlusionState & NSWindowOcclusionStateVisible;
-        if (!seen && desk_frame(face_now(), NULL, 0, NULL) & (FL_CHANGED | FL_REWORDED)) reader_changed();
+        if (!seen && desk_frame(face_now(), NULL, 0, NULL) & (FRAME_CHANGED | FRAME_REWORDED)) reader_changed();
         [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     }
 }
@@ -59,8 +59,8 @@ static bool tells(NSAccessibilityElement *one, SEL what) { return [one isAccessi
 
 // Where nothing is, which also ends the use of the keys.
 static void click(void) {
-    desk_pointer(FL_DOWN, 1, 1, 1, true);
-    desk_pointer(FL_UP, 1, 1, 1, true);
+    desk_pointer(EVENT_DOWN, 1, 1, 1, true);
+    desk_pointer(EVENT_UP, 1, 1, 1, true);
     rest(0.1);
     CHECK(!desk_ring());
 }
@@ -105,9 +105,9 @@ static void groups(void) {
 
 static void needs(void) {
     FloddPart *box = [FloddPart new];
-    box.sense = (Sense){.role = ROLE_CHECKBOX, .flags = TAPS};
+    box.sense = (Sense){.role = ROLE_CHECKBOX, .flags = FLAG_TAPS};
     CHECK(!tells(box, @selector(isAccessibilityRequired)));
-    box.sense = (Sense){.role = ROLE_CHECKBOX, .flags = TAPS | IS_NEEDED};
+    box.sense = (Sense){.role = ROLE_CHECKBOX, .flags = FLAG_TAPS | FLAG_NEEDED};
     CHECK(tells(box, @selector(isAccessibilityRequired)) && box.accessibilityRequired);
 }
 

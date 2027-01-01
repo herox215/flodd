@@ -39,16 +39,16 @@ priv fn App.tap(mut a: App, name: str) needs { Agent } fails { Problem, std.sys.
     if pattern("^\\s*(\\d+)\\s*,\\s*(\\d+)\\s*$$").find(name) is .Some(at) { return a.touch(number(at.groups[0])?, number(at.groups[1])?)? }
     let found = a.find_any(name)?
     let i = a.bring(found)?
-    if i.role != "field" && !i.has(TAPS) {
+    if i.role != "field" && !i.has(flodd.embed.TAPS) {
         // A field and the text above it often share a name.
-        let other: Option<Item> = try { .Some(a.find(name, { o => o.role == "field" || o.has(TAPS) }, false)?) } catch { Problem { why, missing } => { if !missing { fail problem(why) }; .None }, _ => ? }
+        let other: Option<Item> = try { .Some(a.find(name, { o => o.role == "field" || o.has(flodd.embed.TAPS) }, false)?) } catch { Problem { why, missing } => { if !missing { fail problem(why) }; .None }, _ => ? }
         if other is .Some(o) { i = a.bring(o)? }
     }
-    if i.role == "field" { let _ = a.act(i.id, FOCUS)?; return }
-    if !i.has(TAPS) { fail problem("${i.line()} cannot be tapped") }
+    if i.role == "field" { let _ = a.act(i.id, flodd.embed.FOCUS)?; return }
+    if !i.has(flodd.embed.TAPS) { fail problem("${i.line()} cannot be tapped") }
     let (x, y) = (i.x + i.w / 2.0, i.y + i.h / 2.0)
     // Another control can lie in its middle.
-    if a.items()?.any({ o => o.id != i.id && o.has(TAPS) && o.x <= x && x < o.x + o.w && o.y <= y && y < o.y + o.h }) { let _ = a.act(i.id, TAP)? } else { a.touch(x, y)? }
+    if a.items()?.any({ o => o.id != i.id && o.has(flodd.embed.TAPS) && o.x <= x && x < o.x + o.w && o.y <= y && y < o.y + o.h }) { let _ = a.act(i.id, flodd.embed.TAP)? } else { a.touch(x, y)? }
 }
 
 /// Fails unless what `expect` wants is on the screen, with what is there instead.
@@ -98,17 +98,17 @@ fn App.play(mut a: App, step: str) needs { Agent } fails { Problem, std.sys.IoEr
         "hold" => {
             let found = a.find_any(rest)?
             let i = a.bring(found)?
-            if !a.act(i.id, HOLD)? { fail problem("${i.line()} does nothing when held") }
+            if !a.act(i.id, flodd.embed.HOLD)? { fail problem("${i.line()} does nothing when held") }
         }
         "set" => {
             let (name, value) = last_of(rest)
             let found = a.find(name) { i => i.role == "slider" }?
             let i = a.bring(found)?
-            let _ = a.act(i.id, SET, number(value)?)?
+            let _ = a.act(i.id, flodd.embed.SET, number(value)?)?
         }
         "type" => {
             let items = a.items()?
-            if !items.any({ i => i.has(FOCUSED) }) {
+            if !items.any({ i => i.has(flodd.embed.FOCUSED) }) {
                 let fields = items.filter({ i => i.role == "field" }).map { i => i.line() }
                 fail problem("no field is focused; a tap elsewhere takes the focus away. ${if fields.is_empty() { "There is none here" } else { "`tap` one first (${std.text.join(first_of(fields, 4), ", ")}), or let the app give it back with `ui.focus`" }}")
             }
@@ -125,7 +125,7 @@ fn App.play(mut a: App, step: str) needs { Agent } fails { Problem, std.sys.IoEr
         "scroll" => {
             let (name, by) = last_of(rest)
             let i = a.scroller(name)? ?? fail problem("nothing here scrolls")
-            let _ = a.act(i.id, SCROLL, i.value + number(by)?)?
+            let _ = a.act(i.id, flodd.embed.SCROLL, i.value + number(by)?)?
         }
         "find" => a.seek(rest)?
         "wait" => {

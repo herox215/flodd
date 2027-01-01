@@ -2,7 +2,7 @@
 // windows of many sizes and writes down how each position follows from the width and height. A size where that does not
 // work out gets no picture and waits for the app, as it would without all this.
 
-import { CONTRAST, DARK, STILL } from "./app.mjs"
+import { AROUND } from "../web/numbers.js"
 import { stills } from "./still.mjs"
 import { safe } from "./text.mjs"
 
@@ -64,7 +64,7 @@ function draw(w, h) {
   let clip = [0, 0, w, h]
   app.resize(w, h)
   const lines = app.commands()
-  const night = under(DARK)
+  const night = under(AROUND.dark)
   if (!alike(lines, night)) twofold = false
   for (const [i, line] of lines.entries()) {
     const [kind, ...p] = line.split(" "), n = p.map(Number)
@@ -320,7 +320,7 @@ export function firstPicture(open, letters, address, words, names = []) {
   console.error(`first picture of "${address}": ${parts.map(p => `${p.a} to ${p.b} wide, ${p.low} to ${p.high} high, ${p.laws.length} pieces`).join("; ") || "none, because this app fits no rule"}`)
   if (!parts.length) return ""
   const serves = look => [400, 1000].every(w => { app.resize(w, TALL); return alike(app.commands(), under(look)) })
-  const wrong = [...twofold ? [] : ["(prefers-color-scheme: dark)"], ...serves(STILL) ? [] : ["(prefers-reduced-motion: reduce)"], ...serves(CONTRAST) ? [] : ["(prefers-contrast: more), (forced-colors: active)"]].join(", ")
+  const wrong = [...twofold ? [] : ["(prefers-color-scheme: dark)"], ...serves(AROUND.still) ? [] : ["(prefers-reduced-motion: reduce)"], ...serves(AROUND.contrast) ? [] : ["(prefers-contrast: more), (forced-colors: active)"]].join(", ")
   const made = stills((w, h, scale) => open(address, w, h, scale)), screens = parts.map(p => `<div>${screen(p, made)}</div>`).join(""), photos = screens.includes("<img")
   // Photos and shaders are not the same in the app at once, so they fade over.
   const soft = parts.some(p => p.laws.some(x => "PS".includes(x.kind)))

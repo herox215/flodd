@@ -1,6 +1,6 @@
-// Signing in, for packages/flodd/safe.blood: a window of its own, until it is back at the address of this page.
+// Signing in, for packages/flodd/extras/device/safe.blood: a window of its own, until it is back at the address of this page.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 const plain = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")
 const random = () => plain(crypto.getRandomValues(new Uint8Array(32)))

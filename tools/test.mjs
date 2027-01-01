@@ -2,7 +2,8 @@
 // Every test of Flodd behind one command:
 //   tools/test.mjs              all that this computer can run; the rest is named with what it lacks
 //   tools/test.mjs quick        what a push waits for, see tools/hooks/pre-push: compiler, lint, tests, sizes and speed
-//   tools/test.mjs NAME...      only these; a name also stands for all below it, so `web` is all of `web/...`
+//   tools/test.mjs NAME...      only these; a name also stands for all below it, so `web` is all of `web/...`. Only a name runs those with
+//                               `shows`, which open a window on the screen of whoever sits there
 //   tools/test.mjs --list       what there is
 // Each one leaves what it said in out/tests/NAME.log. Ends with 1 when one failed. With STRICT=1 a test that cannot run fails too.
 //
@@ -38,7 +39,8 @@ const NEEDS = {
   valgrind: [() => has("valgrind"), "valgrind, which only Linux has: apt install valgrind"],
   android: [() => existsSync(`${process.env.ANDROID_HOME}/ndk`) && answers("javac", "-version"), "ANDROID_HOME with an NDK, build-tools and a platform, and a JDK"],
   // The tests install apps and change settings, so they leave a real phone alone unless it is named.
-  phone: [() => has("adb") && (!!process.env.ANDROID_SERIAL || /^emulator-.*\tdevice$/m.test(execFileSync("adb", ["devices"], { encoding: "utf8" }))), "an emulator that runs, or a phone that ANDROID_SERIAL names"]
+  phone: [() => has("adb") && (!!process.env.ANDROID_SERIAL || /^emulator-.*\tdevice$/m.test(execFileSync("adb", ["devices"], { encoding: "utf8" }))), "an emulator that runs, or a phone that ANDROID_SERIAL names"],
+  name: [() => false, "its name after tools/test.mjs, because it opens windows on this screen"]
 }
 
 // `web` names the websites that are built first, and `first` another command before it. What builds in this folder has `builds`, as only one
@@ -48,11 +50,12 @@ const TESTS = [
   { name: "check", run: "blood check", builds: true, quick: true },
   { name: "lint", run: "blood lint", builds: true, quick: true },
   { name: "blood", run: "blood test", builds: true, quick: true },
+  { name: "borders", run: "node tools/borders.mjs", quick: true },
   ...["written", "guide"].map(job => ({ name: job, run: `./flodd agent job ${job} | tee /dev/stderr | grep -q '"lines":\\[\\]'`, quick: true })),
   { name: "limits/web", run: "node tools/limits.mjs web/hello web/tasks", web: ["hello", "tasks"], builds: true, quick: true },
   { name: "limits/bare", run: "node tools/limits.mjs bare/hello", first: "BARE=1 platform/linux/build.sh hello", needs: ["linux"], builds: true },
   { name: "limits/android", run: "node tools/limits.mjs android/hello", first: "platform/android/build.sh hello", needs: ["android"], builds: true },
-  { name: "limits/speed", run: "node tools/limits.mjs speed", first: "blood build bench.main -o out/bench", needs: ["valgrind"], builds: true, quick: true },
+  { name: "limits/speed", run: "node tools/limits.mjs speed", first: "blood build bench.main --opt z --lto full --strip-blame -o out/bench", needs: ["valgrind"], builds: true, quick: true },
 
   web("call", "code", "remote", "nearby", "tilt"), web("chat", "chat"), web("compute", "primes"), web("database", "notes"), web("decoder"), web("device", "device"),
   web("effect", "effects"), web("found", "walks"), web("fox", "fox"), web("gear", "gear"), web("halves", "tasks", "hello"), web("install", "tasks", "walks"), web("lake", "lake"),
@@ -64,8 +67,8 @@ const TESTS = [
   { name: "linux/window", run: "node platform/linux/tests/window_test.mjs", needs: ["gtk", "window"] },
   { name: "linux/open", run: "platform/linux/tests/open_test.sh out/linux/showcase/showcase", first: "platform/linux/build.sh showcase", needs: ["gtk", "window"], builds: true },
   { name: "linux/bare", run: "platform/linux/tests/bare_test.sh", needs: ["linux", "window"], builds: true },
-  { name: "macos/reader", run: "platform/macos/tests/run.sh", needs: ["mac"], builds: true },
-  { name: "ios/reader", run: "FOR=mac platform/ios/tests/run.sh", needs: ["mac"], builds: true },
+  { name: "macos/reader", run: "platform/macos/tests/run.sh", needs: ["mac"], builds: true, shows: true },
+  { name: "ios/reader", run: "FOR=mac platform/ios/tests/run.sh", needs: ["mac"], builds: true, shows: true },
   { name: "android/view", run: "platform/android/tests/run.sh", needs: ["linux", "java"], builds: true },
   { name: "android/open", run: "platform/android/tests/open_test.sh out/android/flodd.apk", first: "platform/android/build.sh showcase", needs: ["android", "phone"], builds: true },
   { name: "android/reload", run: "platform/android/dev/tests/run.sh" },
@@ -98,12 +101,15 @@ if (forgotten.length) { console.error(`no line in tools/test.mjs runs ${forgotte
 
 const wanted = process.argv.slice(2)
 if (wanted.includes("--list")) { for (const t of TESTS) console.log(t.name.padEnd(18), t.run); process.exit() }
-const chosen = TESTS.filter(t => !wanted.length || wanted.some(w => w === "quick" ? t.quick : t.name === w || t.name.startsWith(`${w}/`)))
-const unknown = wanted.filter(w => w !== "quick" && !TESTS.some(t => t.name === w || t.name.startsWith(`${w}/`)))
+const names = (w, t) => t.name === w || t.name.startsWith(`${w}/`)
+const chosen = TESTS.filter(t => !wanted.length || wanted.some(w => w === "quick" ? t.quick : names(w, t)))
+const unknown = wanted.filter(w => w !== "quick" && !TESTS.some(t => names(w, t)))
 if (unknown.length) { console.error(`no test ${unknown.join(", ")}; --list names them`); process.exit(2) }
 mkdirSync(logs, { recursive: true })
 
-const lacks = t => (t.needs ?? []).filter(n => { const need = NEEDS[n]; need.there ??= need[0](); return !need.there })
+// Where nobody sits, as on a server, STRICT=1 runs all.
+const hidden = t => t.shows && !process.env.STRICT && !wanted.some(w => names(w, t))
+const lacks = t => [...t.needs ?? [], ...hidden(t) ? ["name"] : []].filter(n => { const need = NEEDS[n]; need.there ??= need[0](); return !need.there })
 const here = chosen.filter(t => !lacks(t).length), missing = chosen.filter(t => lacks(t).length)
 
 // Runs a command of the shell and answers whether it went well. What it says goes into the log.

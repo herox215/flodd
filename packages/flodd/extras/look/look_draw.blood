@@ -1,0 +1,425 @@
+/// The layers of a look on the CPU. `platform/gpu/look.frag` has the same formulas.
+namespace flodd
+
+/// Slices of a soft shadow from above to below.
+priv const SLICES: u64 = 8
+
+/// Lays one layer over the pixels. Rows that are covered as the one before are worked out once.
+fn lay_look(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, fonts: Fonts, at: u64, rect: Rect, k: f32, alpha: f32, parts: Parts) {
+    let l = list.extras.coats[at]
+    let s = l.cut(rect, k, c.scale)
+    let place: u64 = 0
+    if parts.groups && l.leaf != 0 {
+        let .Some(i) = list.leaf(l.leaf) else { return }
+        place = i
+        s.fit(list.leaves[i].w, list.leaves[i].h)
+    }
+    let v = s.reach.cut(clip)
+    if v.is_empty() { return }
+    let back = Blurred { w: 0, h: 0, px: [] }
+    if parts.behind && l.frost > 0.0 {
+        let window = Box2 { x0: 0, y0: 0, x1: c.w.to_i32(), y1: c.h.to_i32() }
+        let what = behind(s.box.cut(window), l.frost * 0.5 * k * c.scale, window)
+        back = c.backdrop(what, px, list, fonts, at, parts)
+        s.map = what.map()
+    }
+    if parts.pictures && l.picture is .Some(key) {
+        let .Some(p) = list.pictures.all.get(key) else { return }
+        let .Some(there) = c.shelf.place(p, key, s.box, l.stretch, parts) else { return }
+        place = there
+        s.source = FROM_PICTURE
+        s.map = picture_map(s.box, c.shelf.places[there].w, c.shelf.places[there].h, l.stretch)
+    }
+    let stops = list.extras.stops[l.from..l.from + l.count]
+    let own = l.color.alpha(255).packed()
+    let strong = clampf(alpha, 0.0, 1.0) * if s.source == FROM_COLOR { l.color.a.to_f32() / 255.0 } else { 1.0 }
+    let wide = (v.x1 - v.x0).to_u64()
+    let cover: Vec<f32> = Vec.filled(wide, 0.0)
+    // The same as shares of 255, and the colours of the row.
+    let shares: Vec<u32> = Vec.filled(wide, 0)
+    let inks: Vec<u32> = Vec.filled(wide, 0)
+    // One colour for the whole row.
+    let level = s.source == FROM_COLOR || s.source == FROM_LINE && s.map.a == 0.0
+    // A leaf of just this size needs no weighing of neighbours.
+    let exact = parts.groups && l.leaf != 0 && s.box.x1 - s.box.x0 == list.leaves[place].w.to_i32() && s.box.y1 - s.box.y0 == list.leaves[place].h.to_i32()
+    // In one colour, a row that is covered as the one before has its colours too.
+    let same = s.source == FROM_COLOR && !exact && !(parts.behind && l.mix != .Normal)
+    let whole = false
+    for y in v.y0..v.y1 {
+        let row = c.index(v.x0, y)
+        let again = y > v.y0 && s.repeats(y)
+        if again && same { lay_inks(inks, mut px[row..row + wide]); continue }
+        if !again { s.row(y, v.x0, mut cover); whole = as_shares(cover, strong, mut shares) }
+        if exact {
+            let from = (y - s.box.y0).to_u64() * list.leaves[place].w.to_u64() + (v.x0 - s.box.x0).to_u64()
+            let _ = std.slice.copy_from(mut inks[0..wide], list.leaves[place].px[from..from + wide])
+        } else if level {
+            let ink = if s.source == FROM_COLOR { own } else { shade(stops, s.along(v.x0, y)) }
+            for i in 0..wide { inks[i] = ink }
+        } else if s.source < FROM_PICTURE {
+            s.shades(stops, v.x0, y, shares[0..if whole { 0 } else { wide }], mut inks)
+        } else {
+            for i in 0..wide {
+                if shares[i] == 0 { continue }
+                let (u, w) = s.map.at(v.x0.to_f32() + i.to_f32() + 0.5, y.to_f32() + 0.5)
+                inks[i] = if parts.behind && s.source == FROM_BEHIND {
+                    read_at(back.px, back.w, back.h, u, w)
+                } else if parts.groups && l.leaf != 0 {
+                    read_at(list.leaves[place].px, list.leaves[place].w, list.leaves[place].h, u, w)
+                } else if parts.pictures {
+                    read_at(c.shelf.places[place].px, c.shelf.places[place].w, c.shelf.places[place].h, u, w)
+                } else { 0 }
+            }
+        }
+        if !whole { weaken_all(mut inks, shares) }
+        if parts.behind && l.mix != .Normal { mingle_row(l.mix, px[row..row + wide], mut inks) }
+        lay_inks(inks, mut px[row..row + wide])
+    }
+}
+
+/// Writes `strong` of each number as a share of 255, and answers whether all are the whole.
+priv fn as_shares(cover: [f32], strong: f32, mut out: [u32]) -> bool {
+    let all = std.simd.u32x4.splat(255)
+    let i: u64 = 0
+    while i + 4 <= out.len() {
+        let four = std.simd.f32x4.to_u32(std.simd.f32x4.load_slice(cover, i) * std.simd.f32x4.splat(strong) * std.simd.f32x4.splat(255.0) + std.simd.f32x4.splat(0.5))
+        all = all & four
+        std.simd.u32x4.store_slice(four, mut out, i)
+        i += 4
+    }
+    let whole = std.simd.u32x4.reduce_min(all) == 255
+    while i < out.len() { out[i] = (cover[i] * strong * 255.0 + 0.5).to_u32(); whole = whole && out[i] == 255; i += 1 }
+    whole
+}
+
+/// [[weaken]] for each colour of a row.
+priv fn weaken_all(mut inks: [u32], shares: [u32]) {
+    let i: u64 = 0
+    while i + 4 <= inks.len() {
+        std.simd.u32x4.store_slice(weaken_four(std.simd.u32x4.load_slice(inks, i), std.simd.u32x4.load_slice(shares, i)), mut inks, i)
+        i += 4
+    }
+    while i < inks.len() { inks[i] = weaken(inks[i], shares[i]); i += 1 }
+}
+
+/// The colour at `u`, `v`, where 0 to 1 is the whole picture.
+priv fn read_at(px: [u32], w: u32, h: u32, u: f32, v: f32) -> u32 { read_between(px, w, h, u * w.to_f32() - 0.5, v * h.to_f32() - 0.5) }
+
+/// How far along the gradient a pixel is.
+fn Cut.along(s: Cut, x: i32, y: i32) -> f32 { std.simd.f32x4.lane(s.along_four(x, y), 0) }
+
+/// The same for four pixels from `x` on.
+@inline(always)
+priv fn Cut.along_four(s: Cut, x: i32, y: i32) -> simd<f32, 4> {
+    let right = std.simd.f32x4.splat(x.to_f32() + 0.5) + std.simd.f32x4.from_array([0.0, 1.0, 2.0, 3.0])
+    let down = y.to_f32() + 0.5
+    let u = std.simd.f32x4.splat(s.map.a) * right + std.simd.f32x4.splat(s.map.c * down + s.map.x)
+    if s.source == FROM_LINE { return u }
+    let v = std.simd.f32x4.splat(s.map.b) * right + std.simd.f32x4.splat(s.map.d * down + s.map.y)
+    if s.source == FROM_ROUND { return std.simd.f32x4.sqrt(u * u + v * v) }
+    if s.source == FROM_DIAMOND { return std.simd.f32x4.abs(u) + std.simd.f32x4.abs(v) }
+    let (us, vs) = (std.simd.f32x4.to_array(u), std.simd.f32x4.to_array(v))
+    let out: [f32; 4] = [0.0; 4]
+    for i in 0..4u64 {
+        let turn = angle(vs[i], us[i]) / (2.0 * std.f32.PI)
+        out[i] = if turn < 0.0 { turn + 1.0 } else { turn }
+    }
+    std.simd.f32x4.from_array(out)
+}
+
+/// The gradient from one stop to the next. The share of the second colour has 255 steps, as a channel.
+@derive(Copy)
+priv struct Stretch { from: f32, to: f32, by: f32, a: u32, b: u32 }
+
+priv fn stretch_at(stops: [GradientStop], t: f32) -> Stretch {
+    let i: u64 = 0
+    while i < stops.len() && t >= stops[i].at { i += 1 }
+    let (a, b) = (stops[std.num.max(i, 1) - 1], stops[std.num.min(i, stops.len() - 1)])
+    if i == 0 { return Stretch { from: -1.0e9, to: b.at, by: 0.0, a: b.color, b: b.color } }
+    if i == stops.len() { return Stretch { from: a.at, to: 1.0e9, by: 0.0, a: a.color, b: a.color } }
+    Stretch { from: a.at, to: b.at, by: 255.0 / (b.at - a.at), a: a.color, b: b.color }
+}
+
+/// The colours of four places on it.
+@inline(always)
+priv fn Stretch.shade(s: Stretch, t: simd<f32, 4>) -> simd<u32, 4> {
+    let most = std.simd.u32x4.splat(255)
+    // The masks say that no product is too large, so that nothing has to check it.
+    let k = std.simd.f32x4.to_u32((t - std.simd.f32x4.splat(s.from)) * std.simd.f32x4.splat(s.by) + std.simd.f32x4.splat(0.5)) & most
+    let rest = most - k & most
+    let rb = std.simd.u32x4.wrapping_add(std.simd.u32x4.splat(s.a & 0xff00ff) * rest, std.simd.u32x4.splat(s.b & 0xff00ff) * k)
+    let ga = std.simd.u32x4.wrapping_add(std.simd.u32x4.splat(s.a >> 8 & 0xff00ff) * rest, std.simd.u32x4.splat(s.b >> 8 & 0xff00ff) * k)
+    by_255(rb, ga)
+}
+
+/// The premultiplied colour at `t`.
+priv fn shade(stops: [GradientStop], t: f32) -> u32 { std.simd.u32x4.lane(stretch_at(stops, t).shade(std.simd.f32x4.splat(t)), 0) }
+
+/// The colours of a row from `x0` on, where something of them shows. Without `shares` all of it does.
+priv fn Cut.shades(s: Cut, stops: [GradientStop], x0: i32, y: i32, shares: [u32], mut out: [u32]) {
+    let now = stretch_at(stops, 0.0)
+    let i: u64 = 0
+    while i < out.len() {
+        let n = std.num.min(out.len() - i, 4)
+        if i + n <= shares.len() {
+            let seen = 0u32
+            for k in i..i + n { seen = seen | shares[k] }
+            if seen == 0 { i += n; continue }
+        }
+        let t = s.along_four(x0 + i.to_i32(), y)
+        // Most rows cross a stop only now and then.
+        let within = n == 4 && std.simd.f32x4.reduce_min(t) >= now.from && std.simd.f32x4.reduce_max(t) < now.to
+        if within { std.simd.u32x4.store_slice(now.shade(t), mut out, i); i += 4; continue }
+        let each = std.simd.f32x4.to_array(t)
+        for k in 0..n { out[i + k] = shade(stops, each[k]) }
+        now = stretch_at(stops, each[n - 1])
+        i += n
+    }
+}
+
+/// How light a point is, from 0 to 255, with the layer `at` over what is as light as `under`. A picture and what lies behind glass do not count.
+fn DisplayList.look_light(l: DisplayList, at: u64, rect: Rect, k: f32, alpha: f32, x: f32, y: f32, under: f32) -> f32 {
+    let c = l.extras.coats[at]
+    if !(c.what is .Fill) || c.picture is .Some(_) || c.leaf != 0 || c.frost > 0.0 { return under }
+    let ink = if c.count == 0 { weaken(c.color.alpha(255).packed(), c.color.a.to_u32()) } else { shade(l.extras.stops[c.from..c.from + c.count], c.cut(rect, k, 1.0).along(x.to_i32(), y.to_i32())) }
+    let own = (ink & 255).to_f32() * 0.299 + (ink >> 8 & 255).to_f32() * 0.587 + (ink >> 16 & 255).to_f32() * 0.114
+    let by = clampf(alpha, 0.0, 1.0)
+    own * by + under * (1.0 - by * (ink >> 24).to_f32() / 255.0)
+}
+
+/// The angle of a direction, from -PI to PI, right to three digits.
+priv fn angle(y: f32, x: f32) -> f32 {
+    let (a, b) = (x.abs(), y.abs())
+    let most = std.f32.max(a, b)
+    if most == 0.0 { return 0.0 }
+    let t = std.f32.min(a, b) / most
+    let q = t * t
+    let r = ((-0.0464964749 * q + 0.15931422) * q - 0.327622764) * q * t + t
+    if b > a { r = std.f32.PI * 0.5 - r }
+    if x < 0.0 { r = std.f32.PI - r }
+    if y < 0.0 { -r } else { r }
+}
+
+/// A box with round corners, each an ellipse of its own.
+@derive(Copy)
+priv struct Shape4 { x0: f32, y0: f32, x1: f32, y1: f32, rx: [f32; 4], ry: [f32; 4] }
+
+fn Cut.outside(s: Cut) -> Shape4 {
+    Shape4 { x0: s.box.x0.to_f32(), y0: s.box.y0.to_f32(), x1: s.box.x1.to_f32(), y1: s.box.y1.to_f32(), rx: s.round, ry: s.round }
+}
+
+/// What an edge leaves open. A corner with a side at least as wide as its radius is square there.
+fn Cut.hole(s: Cut) -> Shape4 {
+    let o = s.outside()
+    let w = s.wide
+    let sides = [(w[0], w[1]), (w[2], w[1]), (w[2], w[3]), (w[0], w[3])]
+    let out = Shape4 { x0: o.x0 + w[0], y0: o.y0 + w[1], x1: o.x1 - w[2], y1: o.y1 - w[3], ..o }
+    for i in 0..4u64 { out.rx[i] = o.rx[i] - sides[i].0; out.ry[i] = o.ry[i] - sides[i].1 }
+    out
+}
+
+/// The shape that a shadow is a soft copy of.
+fn Cut.thrown(s: Cut) -> Shape4 {
+    let o = s.outside()
+    let by = if s.what is .Inside { -s.wide[3] } else { s.wide[3] }
+    let r = o.rx
+    for i in 0..4u64 { r[i] = if r[i] > 0.0 { std.f32.max(0.0, r[i] + by) } else { 0.0 } }
+    Shape4 { x0: o.x0 + s.wide[0] - by, y0: o.y0 + s.wide[1] - by, x1: o.x1 + s.wide[0] + by, y1: o.y1 + s.wide[1] + by, rx: r, ry: r }
+}
+
+/// The box without its outermost pixel, which a shadow leaves out. So none of the page shines through between the two.
+fn Shape4.within(b: Shape4) -> Shape4 {
+    let out = Shape4 { x0: b.x0 + 1.0, y0: b.y0 + 1.0, x1: b.x1 - 1.0, y1: b.y1 - 1.0, ..b }
+    for i in 0..4u64 { out.rx[i] = b.rx[i] - 1.0; out.ry[i] = b.ry[i] - 1.0 }
+    out
+}
+
+/// How much of the pixel around `x`, `y` lies inside, 0 to 1.
+fn Shape4.cover(b: Shape4, x: f32, y: f32) -> f32 {
+    let (l, t, r, d) = (x - b.x0, y - b.y0, b.x1 - x, b.y1 - y)
+    if l <= 0.0 || t <= 0.0 || r <= 0.0 || d <= 0.0 { return 0.0 }
+    // Two corners that lie across from each other may reach past the middle and both cut a pixel.
+    std.f32.min(
+        std.f32.min(rounded(b.rx[0] - l, b.ry[0] - t, b.rx[0], b.ry[0]), rounded(b.rx[1] - r, b.ry[1] - t, b.rx[1], b.ry[1])),
+        std.f32.min(rounded(b.rx[2] - r, b.ry[2] - d, b.rx[2], b.ry[2]), rounded(b.rx[3] - l, b.ry[3] - d, b.rx[3], b.ry[3])),
+    )
+}
+
+/// The same for the pixels from `x0` on in the row around `y`. Only the corners need a look at each pixel.
+fn Shape4.row(b: Shape4, y: f32, x0: i32, mut out: Vec<f32>) {
+    // Beside a row between the corners there are none.
+    let round = y - b.y0 < std.f32.max(b.ry[0], b.ry[1]) || b.y1 - y < std.f32.max(b.ry[2], b.ry[3])
+    let left = if round { b.x0 + std.f32.max(b.rx[0], b.rx[3]) } else { b.x0 }
+    let right = if round { b.x1 - std.f32.max(b.rx[1], b.rx[2]) } else { b.x1 }
+    // From the first pixel on that is covered as a whole, seen from each side, all are up to the one from the other side.
+    let from = x0.to_f32() + 0.5
+    let i: u64 = 0
+    let end = out.len()
+    let x = from
+    while i < end && (x <= b.x0 || x < left) {
+        out[i] = b.cover(x, y)
+        i += 1
+        x += 1.0
+        if out[i - 1] == 1.0 { break }
+    }
+    x = from + end.to_f32() - 1.0
+    while i < end && (x >= b.x1 || x > right) {
+        end -= 1
+        out[end] = b.cover(x, y)
+        x -= 1.0
+        if out[end] == 1.0 { break }
+    }
+    let within: f32 = if y > b.y0 && y < b.y1 { 1.0 } else { 0.0 }
+    for k in i..end { out[k] = within }
+}
+
+/// The same for one corner, an ellipse with the radii `rx` and `ry`, at `x`, `y` from its middle outwards.
+priv fn rounded(x: f32, y: f32, rx: f32, ry: f32) -> f32 {
+    if x <= 0.0 || y <= 0.0 { return 1.0 }
+    let (u, v) = (x / rx, y / ry)
+    let (gu, gv) = (u / rx, v / ry)
+    let k = (u * u + v * v).sqrt()
+    let slope = (gu * gu + gv * gv).sqrt()
+    if slope <= 0.0 { 1.0 } else { clampf(0.5 - k * (k - 1.0) / slope, 0.0, 1.0) }
+}
+
+/// Whether row `y` is covered as the one above it.
+priv fn Cut.repeats(s: Cut, y: i32) -> bool {
+    if s.dash[0] > 0.0 { return false }
+    let above = std.f32.max(s.round[0], s.round[1])
+    let below = std.f32.max(s.round[2], s.round[3])
+    let far: f32 = 1.0
+    match s.what {
+        .Fill => {}
+        .Edge => { above = std.f32.max(above, s.wide[1]); below = std.f32.max(below, s.wide[3]) }
+        .Shadow | .Inside => { above += std.f32.max(0.0, s.wide[3]); below += std.f32.max(0.0, s.wide[3]); far += s.wide[2] * 3.0 + s.wide[1].abs() + s.wide[3].abs() }
+    }
+    y.to_f32() - 1.0 > s.box.y0.to_f32() + above + far && y.to_f32() + 1.0 < s.box.y1.to_f32() - below - far
+}
+
+/// Writes how much of each pixel from `x0` on in row `y` the layer covers.
+fn Cut.row(s: Cut, y: i32, x0: i32, mut out: Vec<f32>) {
+    let py = y.to_f32() + 0.5
+    let box = s.outside()
+    match s.what {
+        .Fill => box.row(py, x0, mut out)
+        .Edge => {
+            let open: Vec<f32> = Vec.filled(out.len(), 0.0)
+            box.row(py, x0, mut out)
+            s.hole().row(py, x0, mut open)
+            for i in 0..out.len() {
+                out[i] = std.f32.max(0.0, out[i] - open[i])
+                if out[i] > 0.0 && s.dash[0] > 0.0 { out[i] *= s.dashed(x0.to_f32() + i.to_f32() + 0.5, py) }
+            }
+        }
+        .Shadow | .Inside => {
+            let thrown = s.thrown()
+            if s.what is .Shadow { box = box.within() }
+            let slices = thrown.slices(py, s.wide[2])
+            // Between two places that are close for so soft a shadow it runs straight.
+            let apart = std.f32.max(1.0, std.f32.floor(s.wide[2] * 0.25)).to_u64()
+            let step = 1.0 / apart.to_f32()
+            // From `flat` to `ends` no side is near enough to count.
+            let (flat, ends) = (-1.0e9f32, 1.0e9f32)
+            for (share, from, to) in slices { if share > 0.0 { flat = std.f32.max(flat, from + 3.5 * s.wide[2]); ends = std.f32.min(ends, to - 3.5 * s.wide[2]) } }
+            let full = soft(slices, (flat + ends) * 0.5, s.wide[2])
+            let i: u64 = 0
+            let next = 0.0f32
+            while i < out.len() {
+                let x = x0.to_f32() + i.to_f32() + 0.5
+                if s.wide[2] <= 0.0 { out[i] = thrown.cover(x, py); i += 1; continue }
+                let dark = if i == 0 { soft(slices, x, s.wide[2]) } else { next }
+                let far = x + apart.to_f32()
+                next = if far >= flat && far <= ends { full } else { soft(slices, far, s.wide[2]) }
+                for k in 0..std.num.min(apart, out.len() - i) { out[i + k] = dark + (next - dark) * (k.to_f32() * step) }
+                i += apart
+            }
+            // The box itself, which the shadow stays out of or, inside, keeps to.
+            let own: Vec<f32> = Vec.filled(out.len(), 0.0)
+            box.row(py, x0, mut own)
+            for i in 0..out.len() { out[i] = if s.what is .Inside { own[i] * (1.0 - out[i]) } else { (1.0 - own[i]) * out[i] } }
+        }
+    }
+}
+
+/// A shape near one row, cut into slices: how much each counts, and from where to where it reaches.
+fn Shape4.slices(b: Shape4, y: f32, sigma: f32) -> [(f32, f32, f32); 8] {
+    let out: [(f32, f32, f32); 8] = [(0.0, 0.0, 0.0); 8]
+    let from = std.f32.max(b.y0, y - 3.0 * sigma)
+    let to = std.f32.min(b.y1, y + 3.0 * sigma)
+    if sigma <= 0.0 || to <= from || b.x1 <= b.x0 { return out }
+    let step = (to - from) / SLICES.to_f32()
+    let last: u64 = 0
+    for i in 0..SLICES {
+        let at = from + (i.to_f32() + 0.5) * step
+        let d = (at - y) / sigma
+        let share = std.f32.exp(-0.5 * d * d) * step / (sigma * 2.5066283)
+        let left = std.f32.max(back_from(b.rx[0], at - b.y0), back_from(b.rx[3], b.y1 - at))
+        let right = std.f32.max(back_from(b.rx[1], at - b.y0), back_from(b.rx[2], b.y1 - at))
+        // Beside the corners all slices are as wide, and count as one.
+        if i > 0 && out[last].1 == b.x0 + left && out[last].2 == b.x1 - right { out[last].0 += share } else { last = i; out[i] = (share, b.x0 + left, b.x1 - right) }
+    }
+    out
+}
+
+/// How far a corner of radius `r` steps back at `d` below its top.
+priv fn back_from(r: f32, d: f32) -> f32 { if d >= r { 0.0 } else { r - std.f32.max(0.0, r * r - (r - d) * (r - d)).sqrt() } }
+
+priv fn soft(slices: [(f32, f32, f32); 8], x: f32, sigma: f32) -> f32 {
+    let at = std.simd.f32x4.splat(x)
+    let k = std.simd.f32x4.splat(0.70710678 / sigma)
+    let sum = std.simd.f32x4.splat(0.0)
+    for half in 0..2u64 {
+        let (a, b, c, d) = (slices[half * 4], slices[half * 4 + 1], slices[half * 4 + 2], slices[half * 4 + 3])
+        let from = bell((at - std.simd.f32x4.from_array([a.1, b.1, c.1, d.1])) * k)
+        let to = bell((at - std.simd.f32x4.from_array([a.2, b.2, c.2, d.2])) * k)
+        sum = sum + std.simd.f32x4.from_array([a.0, b.0, c.0, d.0]) * (from - to)
+    }
+    clampf(std.simd.f32x4.reduce_add(sum) * 0.5, 0.0, 1.0)
+}
+
+/// The error function of four numbers, right to three digits.
+@inline(always)
+priv fn bell(v: simd<f32, 4>) -> simd<f32, 4> {
+    let one = std.simd.f32x4.splat(1.0)
+    let a = std.simd.f32x4.abs(v)
+    let d = one + (std.simd.f32x4.splat(0.278393) + (std.simd.f32x4.splat(0.230389) + std.simd.f32x4.splat(0.078108) * a * a) * a) * a
+    let q = d * d
+    let r = one - one / (q * q)
+    std.simd.f32x4.select(v < std.simd.f32x4.splat(0.0), std.simd.f32x4.splat(0.0) - r, r)
+}
+
+/// How much of a pixel of the edge lies on a dash.
+fn Cut.dashed(s: Cut, x: f32, y: f32) -> f32 {
+    let b = s.outside()
+    let (l, t, r, d) = (x - b.x0, y - b.y0, b.x1 - x, b.y1 - y)
+    let w = s.wide
+    let (at, period) = if s.dash[2] > 0.0 {
+        if t < w[1] || d < w[3] || w[0] + w[2] == 0.0 { (l, s.dash[1]) } else { (t, s.dash[2]) }
+    } else { (s.around(l, t, r, d), s.dash[1]) }
+    let on = s.dash[0] * period
+    let m = at - std.f32.floor(at / period) * period
+    clampf(std.f32.min(m, on - m) + 0.5, 0.0, 1.0) + clampf(m - period + 0.5, 0.0, 1.0)
+}
+
+/// The way along the middle of the outline, clockwise from the end of the upper left corner. The four numbers are the distances to the sides.
+fn Cut.around(s: Cut, l: f32, t: f32, r: f32, d: f32) -> f32 {
+    let (w, h) = (l + r, t + d)
+    let (a, b, c, e) = (s.round[0], s.round[1], s.round[2], s.round[3])
+    // The radii of the middle line.
+    let m = Corners { tl: a, tr: b, br: c, bl: e }.less(s.wide[0] * 0.5)
+    let quarter = std.f32.PI * 0.5
+    // Where two corners overlap, the nearer one counts.
+    if l < a && t < a && l + t < r + d { return 2.0 * (w + h) - 2.0 * (b + c + e) - 2.0 * a + quarter * (m.tr + m.br + m.bl) + angle(a - t, a - l) * m.tl }
+    let at = w - a - b
+    if r < b && t < b && r + t < l + d { return at + angle(b - r, b - t) * m.tr }
+    let nearest = std.f32.min(std.f32.min(l, t), std.f32.min(r, d))
+    if t == nearest { return l - a }
+    at += quarter * m.tr
+    if r < c && d < c { return at + h - b - c + angle(c - d, c - r) * m.br }
+    if r == nearest { return at + t - b }
+    at += h - b - c + quarter * m.br
+    if l < e && d < e { return at + w - c - e + angle(e - l, e - d) * m.bl }
+    if d == nearest { return at + r - c }
+    at + w - c - e + quarter * m.bl + d - e
+}

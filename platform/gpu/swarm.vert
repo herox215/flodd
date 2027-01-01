@@ -1,5 +1,5 @@
 #version 300 es
-// One corner of a solid that moves on its own. The same formula as Body.shape in packages/flodd/swarm.blood, whose Body.words says what the numbers are.
+// One corner of a solid that moves on its own. The same formula as Body.shape in packages/flodd/extras/space/swarm.blood, whose Body.words says what the numbers are.
 // With FULL it has more of them. solid.vert draws it.
 layout(location = 3) in uvec4 a_a;
 layout(location = 4) in uvec4 a_b;

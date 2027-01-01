@@ -147,7 +147,7 @@ priv fn flaws(all: Vec<Box>, items: Vec<Item>, lines: Lines) -> Vec<Flaw> {
     for i in items {
         let _ = told.insert(i.id)
         if i.is_control() { let _ = controls.insert(i.id) }
-        if i.is_control() && !i.has(TAPS) && i.role != "field" { let _ = idle.insert(i.id) }
+        if i.is_control() && !i.has(flodd.embed.TAPS) && i.role != "field" { let _ = idle.insert(i.id) }
     }
     let l = Look { all: all.clone(), lines: lines.clone(), idle, told, controls }
     for at in 0..all.len() {
@@ -166,13 +166,13 @@ priv fn flaws(all: Vec<Box>, items: Vec<Item>, lines: Lines) -> Vec<Flaw> {
         if b.kind != "Image" || !b.in_sight() || !b.seen.label.is_empty() || b.seen.unsaid || b.seen.inert || !all_still(all, at) { continue }
         let above = all_above(all, at)
         // A control or anything else that has a name speaks for what is in it.
-        let named = items.filter({ i => !i.name.is_empty() && (i.is_control() || i.has(TAPS)) }).map { i => i.id }
+        let named = items.filter({ i => !i.name.is_empty() && (i.is_control() || i.has(flodd.embed.TAPS)) }).map { i => i.id }
         if above.any({ i => all[i].seen.unsaid || named.contains(all[i].id) }) { continue }
         if dialog is .Some(d) && !above.any({ i => all[i].id == d }) { continue }
         l.add("picture", at, "a picture of ${px(b.wide)}x${px(b.high)} px has no name, so who cannot see it does not learn of it")
     }
     for i in items {
-        if !i.has(TAPS) || i.has(AWAY) || i.role == "row" || i.role == "link" || (i.w >= LEAST_TOUCH - SLACK && i.h >= LEAST_TOUCH - SLACK) { continue }
+        if !i.has(flodd.embed.TAPS) || i.has(flodd.embed.AWAY) || i.role == "row" || i.role == "link" || (i.w >= LEAST_TOUCH - SLACK && i.h >= LEAST_TOUCH - SLACK) { continue }
         for at in 0..all.len() {
             let b = all[at]
             if b.id != i.id { continue }

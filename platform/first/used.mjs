@@ -44,7 +44,7 @@ globalThis.window = globalThis
 // Node starts modules of its own, too.
 WebAssembly.instantiate = async (given, ...more) => { const all = await start_of(given, ...more); if (given === code) instance = all.instance; return all }
 
-const { DEVICE } = await import("../web/jobs.js"), { ORDER, RESULT } = await import("../web/orders.js"), { start } = await import("../web/host.js")
+const { DEVICE } = await import("../web/jobs.js"), { ORDER, RESULT } = await import("../web/numbers.js"), { start } = await import("../web/host.js")
 for (const file of ["now", "gear"]) await import(`../web/${file}.js`)
 let loads
 DEVICE[ORDER.load] = (_, done) => { loads.push(() => done(RESULT.missing)) }

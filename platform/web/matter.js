@@ -1,5 +1,5 @@
 // Falling solids beside the page: a worker does the steps, so that no picture waits for one. It runs the module of the app, with a copy of the page's memory
-// for each new tower, see packages/flodd/matter_far.blood. Where a browser or the rules of a website allow no such worker, the page does the steps itself.
+// for each new tower, see packages/flodd/extras/matter/matter_far.blood. Where a browser or the rules of a website allow no such worker, the page does the steps itself.
 import { DEVICE } from "./jobs.js"
 
 // The worker, which gets its text from here and so must not use anything outside.

@@ -1,5 +1,5 @@
 // Copies what is drawn so far, for glass and for layers that mix with it. Part of gl.c when the app is built with BEHIND.
-// packages/flodd/behind.blood has the same blur.
+// packages/flodd/extras/look/behind.blood has the same blur.
 #pragma once
 
 static bool behind_open(FloddGl *gl) {

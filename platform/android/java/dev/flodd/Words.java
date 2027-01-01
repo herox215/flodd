@@ -1,5 +1,7 @@
 package dev.flodd;
 
+import static dev.flodd.Numbers.*;
+
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -15,10 +17,9 @@ import java.util.List;
 
 /**
  * Measures and draws the words that the app's own font cannot, such as emoji, Arabic or Hindi, with the fonts of
- * Android. packages/flodd/embed_words.blood describes the bytes.
+ * Android. packages/flodd/host/embed_words.blood describes the bytes.
  */
 final class Words {
-    private static final int BOLD = 1, BACK = 2, OPEN_LEFT = 4, OPEN_RIGHT = 8, MAY_BREAK = 0x80000000;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
     private final Canvas canvas = new Canvas();
@@ -36,7 +37,7 @@ final class Words {
     private int use(ByteBuffer from) {
         paint.setTextSize(from.getFloat());
         int flags = from.getInt();
-        paint.setTypeface((flags & BOLD) != 0 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        paint.setTypeface((flags & Word.BOLD) != 0 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         return flags;
     }
 
@@ -51,7 +52,7 @@ final class Words {
         // An entry has 20 bytes and its text, the answer 16 and at most 8 for each byte of the text.
         ByteBuffer out = ByteBuffer.allocate(body.length * 8).order(ByteOrder.LITTLE_ENDIAN);
         while (from.hasRemaining()) {
-            boolean back = (use(from) & BACK) != 0;
+            boolean back = (use(from) & Word.BACK) != 0;
             from.getLong(); // the columns
             String text = text(from);
             int end = text.length();
@@ -70,7 +71,7 @@ final class Words {
             for (int at = letters.first(), next; (next = letters.next()) != BreakIterator.DONE; at = next) {
                 // A word that is a single letter needs no places inside it.
                 if (at == 0 && next == end) break;
-                out.putInt(first | (at > 0 && unspaced && speech.isBoundary(at) ? MAY_BREAK : 0));
+                out.putInt(first | (at > 0 && unspaced && speech.isBoundary(at) ? Word.CUT : 0));
                 out.putFloat(paint.getRunAdvance(text, 0, end, 0, end, back, at));
                 first += text.substring(at, next).getBytes(StandardCharsets.UTF_8).length;
                 marks++;
@@ -93,9 +94,9 @@ final class Words {
             int flags = use(from), left = from.getInt(), right = from.getInt();
             String text = text(from);
             paint.getTextBounds(text, 0, text.length(), ink);
-            if ((flags & OPEN_LEFT) != 0) left = Math.min(left, ink.left - 1);
-            if ((flags & OPEN_RIGHT) != 0) right = Math.max(right, ink.right + 1);
-            byte[] piece = piece(text, (flags & BACK) != 0, left, ink.top - 1, Math.max(1, right - left), ink.height() + 2);
+            if ((flags & Word.OPEN_LEFT) != 0) left = Math.min(left, ink.left - 1);
+            if ((flags & Word.OPEN_RIGHT) != 0) right = Math.max(right, ink.right + 1);
+            byte[] piece = piece(text, (flags & Word.BACK) != 0, left, ink.top - 1, Math.max(1, right - left), ink.height() + 2);
             pieces.add(piece);
             size += piece.length;
         }

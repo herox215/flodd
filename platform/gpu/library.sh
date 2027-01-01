@@ -5,8 +5,10 @@
 # its shaders itself, as on a Mac without Xcode.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); sdk=$1; target=$2; made=$3; shift 3
-if ! xcrun --sdk "$sdk" metal --version >/dev/null 2>&1; then
-  # The path is only there when xcode.sh had to find it.
+metal() { xcrun --sdk "$sdk" metal --version >/dev/null 2>&1; }
+# Where only the command line tools are chosen, Xcode can still be there.
+if [ -z "${DEVELOPER_DIR:-}" ] && ! metal && [ -d /Applications/Xcode.app/Contents/Developer ]; then export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer; fi
+if ! metal; then
   echo "Shaders: the app compiles them when it first starts. The build does it, for a faster first start, after: ${DEVELOPER_DIR:+DEVELOPER_DIR=$DEVELOPER_DIR }xcodebuild -downloadComponent MetalToolchain"
   exit
 fi

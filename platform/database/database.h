@@ -1,9 +1,9 @@
-// SQLite for the orders QUERY and CHANGE of packages/flodd/embed_work.blood, where a host can call it from C.
+// SQLite for the orders QUERY and CHANGE of packages/flodd/host/embed_work.blood, where a host can call it from C.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "../orders.h"
+#include "../numbers.h"
 
 typedef struct flodd_database flodd_database;
 

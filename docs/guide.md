@@ -9,7 +9,7 @@ guide to write an app. All commands run in the main folder of the repository.
 
 ```sh
 node tools/test.mjs quick                            # before each push, about a minute: compiler, lint, tests, names, guide, and the limits of size and speed
-node tools/test.mjs                                  # everything that this computer can test; names what is missing for the rest
+node tools/test.mjs                                  # everything that this computer can test; names what is missing for the rest, and what would open windows on a Mac
 node tools/test.mjs web/space android                # one test, or all whose name begins so; `--list` shows each with its command
 git config core.hooksPath tools/hooks                # once for each copy of the repository: no push without the quick tests
 blood test
@@ -65,7 +65,7 @@ An app lies in its own folder: `app.blood`, its tests, and `flodd.json` with its
 - An app with an `embed.blood` of its own keeps it. Without one, the build makes it and fills in `PARTS`. A file of an older Flodd whose
   exports no longer fit is refused, with what to do.
 - Before a build, `flodd` names every program that is missing and how to get it: lld for the web and for each release, the Android SDK
-  with an NDK and a JDK for Android, the files of GTK for Linux. `packages/command/needs.blood` holds the list, also for a new platform.
+  with an NDK (27 or newer) and a JDK for Android, the files of GTK for Linux. `packages/command/needs.blood` holds the list, also for a new platform.
   In a terminal it offers to install them, with Homebrew, apt or dnf, and runs nothing without a yes. On other systems it only names them. `flodd setup` does the same for all platforms of an app at any time.
   A release for Linux also builds without `llvm-dis`, which Fedora has in the package `llvm`, but is then up to three times as large. The build says so.
 - `build` and `check` show in a terminal how far they are: each step is a part of the shore that the water covers when it went well, and a rock
@@ -352,7 +352,7 @@ permission, only for those. `examples/device` shows them all. What each adds, co
 - In a terminal all of these but `w.now` answer `.Err(.Refused)`.
 - Linux asks GeoClue for the place, the service of its desktops, and reads codes from the camera through GStreamer. A system without them answers
   `.Err(.Refused)`. macOS and iOS ask the person for both, and read the codes themselves.
-- `packages/flodd/scan.blood` reads the codes, because Android and most browsers bring nothing for it. Where a browser does, as
+- `packages/flodd/extras/scan/scan.blood` reads the codes, because Android and most browsers bring nothing for it. Where a browser does, as
   Chrome on Android, that is used and the 19 KB stay on the server. It reads QR codes, also light on dark, tilted or partly
   damaged, and EAN-13, EAN-8 and UPC-A; other bar codes, and QR codes in the Japanese short form, are not read.
 - `w.now` answers on every platform. `flodd run` and `flodd check` always start on Wednesday, 7 January 2026 at 9:00.
@@ -1530,10 +1530,10 @@ They live in `packages/command/agent`, and nothing of them is in an app.
 - Emoji and scripts that the fonts of the app lack are empty boxes in a picture, and sharing, photos and notifications answer `.Err(.Refused)`.
 - `use.blood` plays the steps of `run.blood` in the app that `flodd dev` shows, in a browser, a window, a terminal or on a phone, and `live.blood` brings them
   there. A request is a file in the folder that the app watches for new code anyway. The app carries it out before its next frame, and
-  answers with the screen after it (`packages/flodd/drive.blood`). On Android the files go through adb into the app's own folder, and on the web `flodd dev`
+  answers with the screen after it (`packages/flodd/dev/drive.blood`). On Android the files go through adb into the app's own folder, and on the web `flodd dev`
   hands them to the page that was opened last.
 - `mcp.blood` is the server behind `flodd mcp`: each of its tools calls a command of `flodd`, and it reads and writes only below the folder that it was given. Pictures come as images.
-- `mocks.blood` reads prepared answers and hands them to the app, which gives them to itself (`packages/flodd/mocks.blood`), without a window as well as in a running app.
+- `mocks.blood` reads prepared answers and hands them to the app, which gives them to itself (`packages/flodd/dev/mocks.blood`), without a window as well as in a running app.
 - `test.blood` plays files with the steps of `run.blood`, and saves them. `use.blood` writes down each step that worked, in `out/dev/APP-PLATFORM/steps`, so that they can
   become a test later. With `--on`, `flodd dev` opens the app with a storage for tests: another folder on a computer, other names in the browser (`/test/` in place of
   `/app/`), and on Android the files of the person lie in `flodd-kept` meanwhile.
@@ -1543,6 +1543,8 @@ They live in `packages/command/agent`, and nothing of them is in an app.
 - What large text means here is a `Theme.text_size` of 24. A size that an app writes as a number stays as it is.
 
 ## How a frame works
+
+The files are in `packages/flodd`, below `core`, apart from `widgets.blood` in `extras/controls` and `reader.blood` in `host`.
 
 | Stage | File | What it does |
 |---|---|---|
@@ -1573,11 +1575,29 @@ Decisions that differ from Flutter:
   to tell a scroll from a tap is left out, so a page starts without a jump.
 - **Idle costs nothing.** Without input or animation no frame is requested, and an idle frame allocates nothing (tested).
 
+### The core and its extras
+
+The folders of `packages/flodd` lie over each other. `core` knows only itself. The `extras`, such as spaces, maps, effects and Lottie, know the core, and of
+each other only what they build on. `host` and `dev` know all of them. `tools/borders.mjs` asks the compiler who uses whom and fails when a border is crossed.
+
+What the core asks for stands in one file, `core/extras.blood`, the switchboard. To add an extra that the core has to call, for a kind of block that draws
+itself:
+
+1. Make a folder below `extras`. A block that only puts others together is a file in `extras/controls` and is done here.
+2. Give it a part in `Parts` and a function `needs_NAME`, so that an app without it stays as small as before.
+3. Add a list for what it keeps to `Extras`, and one to `DrawnExtras` for what a picture shows of it.
+4. Add its line, behind its part, to the functions it takes part in: `paint_extras`, `drop_extras`, `lay_extra` for the processor, `place_extra` for the chip.
+5. Add a test beside it, an example, and a line in `tools/costs.txt`.
+
+An extra that builds on another one gets a line in `BESIDE` of `tools/borders.mjs`. What several need belongs into the core. That command also counts the
+files of the core that need each other in a circle, and that number may only go down.
+
 ## Platforms
 
 A host owns the loop and the pixel buffer. It sends events, asks for a frame and sleeps when the
-answer has no `ANIMATING` bit. `packages/flodd/embed.blood` documents event kinds and answer bits;
-`examples/tasks/embed.blood` exports them:
+answer has no `ANIMATING` bit. `packages/flodd/host/numbers.blood` has every number that both sides agree on, with what it means: events, keys, answers, orders,
+roles and so on. `flodd tool numbers` writes them down for C, Java and JavaScript, with the same names: `EVENT_DOWN`, `Event.DOWN` and `EVENT.down`.
+`examples/tasks/embed.blood` exports the calls:
 
 | Export | Purpose |
 |---|---|
@@ -1605,20 +1625,45 @@ web). The host sends each difference with `fl_edit` and reads `fl_field` again a
 
 `platform/android` is the Android host: Android 9 or newer on arm64. `FloddView` owns the window, input and frames,
 draws into the window itself instead of a layer above it, and starts the GPU and reads the fonts on other threads while Android opens the window;
-`host.c` passes them to the core and picks the renderer. The build needs a JDK, `zip`, and `ANDROID_HOME` with an NDK,
+`host.c` passes them to the core and picks the renderer. The build needs a JDK, `zip`, and `ANDROID_HOME` with an NDK (27 or newer),
 build-tools and a platform. `adb shell am start -n dev.flodd.tasks/dev.flodd.FloddActivity --ez cpu true` tests the CPU renderer.
 
 While something moves, `Pace.java` tells Android how long each picture took, so that the processor runs faster in time (Android 13 or newer).
 If two pictures in a row still need more than the time that is left, all of them come one turn of the display later until the app has
 rested, which keeps them even. `examples/stress` is made to measure this: an endless feed whose Storm changes numbers, bars and a chart in every frame.
 
-`fl_semantics` and `fl_action` serve screen readers; `packages/flodd/reader.blood` documents them. Read the list again
+`fl_semantics` and `fl_action` serve screen readers; `packages/flodd/host/reader.blood` documents them. Read the list again
 after a frame that answers `CHANGED` or `REWORDED`.
 
-`packages/flodd/embed_work.blood` documents orders and codes, `platform/android/device.txt` what an order adds to the manifest, `embed_pictures.blood` the order for a picture. `platform/web/jobs.js` with `fetch.js` and `keep.js` carries them out in the browser,
+`packages/flodd/host/embed_work.blood` documents how an order crosses, `platform/android/device.txt` what an order adds to the manifest, `embed_pictures.blood` the order for a picture. `platform/web/jobs.js` with `fetch.js` and `keep.js` carries them out in the browser,
 `platform/android/java/dev/flodd/Jobs.java` with `jobs.c` on Android.
 
 Native hosts do not call `fl_boxes`, `fl_steps` and `fl_load` themselves; `platform/gpu/flodd_gpu.h` has open, draw and close.
+
+### What each platform can do
+
+The calls of `w` and `ui` that are not in this table work everywhere. `flodd tool abilities` writes it from the code of the platforms, and `flodd api NAME` says
+the same with each call. Where a platform lacks something it does nothing or answers `.Err(.Refused)`, so `update` needs no question for the platform.
+
+| | Web | Android | macOS | iPhone and iPad | Linux | Terminal |
+|---|---|---|---|---|---|---|
+| `ui.video`, `ui.web_page`, `ui.moving_image` | yes | yes | yes | yes | yes | no |
+| `ui.native_view` | yes | yes | no | no | no | no |
+| `w.find_bluetooth`, `w.read_bluetooth`, `w.write_bluetooth`, `w.follow_bluetooth` | yes | yes | no | no | no | no |
+| `w.call`, `w.call_bytes`, `w.called` | yes | yes | no | yes | no | no |
+| `w.compute` | yes | yes | yes | yes | yes | no |
+| `w.share`, `w.share_file`, `w.photo`, `w.notify`, `w.remind`, `w.withdraw`, `w.locate`, `w.locate_exactly`, `w.scan` | yes | yes | yes | yes | yes | no |
+| `w.pick_file`, `w.copy_text` | yes | yes | yes | yes | yes | no |
+| `w.buzz` | yes | yes | yes | yes | no | no |
+| `w.stay_awake`, `w.full_screen`, `w.play` | yes | yes | yes | yes | yes | no |
+| `w.products`, `w.buy`, `w.purchases`, `w.finish_purchase` | no | yes | no | no | no | no |
+| `w.push_on`, `w.push_off`, `w.hear_pushes` | yes | yes | no | no | no | no |
+| `w.record`, `w.finish_recording` | yes | yes | yes | yes | yes | no |
+| `w.keep_secret`, `w.secret`, `w.forget_secret` | yes | yes | yes | yes | yes | no |
+| `w.confirm_person` | no | yes | yes | yes | no | no |
+| `w.sign_in` | yes | yes | yes | yes | yes | no |
+| `w.connect`, `w.hear`, `w.say`, `w.say_bytes` | yes | yes | yes | yes | yes | no |
+| `w.page_says`, `w.tell_page` | yes | yes | yes | yes | no | no |
 
 ### Linux and macOS
 
@@ -1640,6 +1685,10 @@ names the exports of the core for every host in C.
 - What an app saves lies in the same folder as that of the terminal program, so both show the same data.
 - On macOS the build signs only for the Mac it runs on. `SIGN="Developer ID Application: .."` signs for others, which Apple must
   also notarize.
+- A released app for a Mac brings its shaders compiled where the build finds Metal's toolchain, see [iPhone and iPad](#iphone-and-ipad). It has 15 KB more
+  for that, and the first start on each Mac is faster.
+- On a Mac the window comes before the system says that the start is finished, which saves 20 ms. An app with links of its own waits for that word, because
+  the link that starts it comes with it.
 - On Linux the graphics driver would take most of the start and of the memory, so the program leaves it out where the core draws fast
   enough. X11 gets half the pixels. `FLODD_GPU=1 APP` starts a program with the GPU on any screen.
 - On Linux a screen reader hears what is typed and where the caret is with GTK 4.14 or newer. `ui.test_id` reaches no UI test, because GTK does not pass ids on.
@@ -1693,13 +1742,13 @@ cannot ask where it runs: a terminal is a third renderer of the display list, `p
 become characters, and the software renderer draws the rest at 2 x 4 dots per cell. An own "font" gives each character the width
 of its cells, so the core measures and breaks texts as the terminal shows them.
 
-- The build sets the size of a cell in its copy of `packages/flodd/cells.blood`, 8 x 16 points. From then on paddings, gaps and
+- The build sets the size of a cell in its copy of `packages/flodd/core/layout/cells.blood`, 8 x 16 points. From then on paddings, gaps and
   controls take whole cells, and all letters have one size. In other builds the size is 0, and none of this is left.
 - Tab, the arrows, Enter and Space work with what the app says to screen readers. The mouse works like on the web. Ctrl+C copies, and
   without a selection it ends the program, as Ctrl+Q does.
 - Requests go through `curl`, and what an app saves lies in `~/Library/Application Support/flodd` or `~/.local/share/flodd`.
 - An address as the first argument opens the app there, like a link on the web.
-- Spaces and shaders are drawn with all processor cores, and the screen changes up to 60 times a second. `packages/flodd/space_crew.blood` shares the work out.
+- Spaces and shaders are drawn with all processor cores, and the screen changes up to 60 times a second. `packages/flodd/extras/space/space_crew.blood` shares the work out.
 - An app follows the terminal: it is dark where the background is, and has the language of the shell (`LANG`). `w.shortcuts`, `w.when_back` and `w.hold` work.
 - What a terminal cannot do answers `.Err(.Refused)`: sound, photos, files, sharing, notifications, web sockets, the place, codes, secrets, sign-in, the microphone, `w.compute` and `w.call`. A video stays black.
 - Terminals with octants (Ghostty, kitty, WezTerm) show finer shapes; others get quarters of a cell. `BLOOD_TERM_GLYPHS=octant` forces them.
@@ -1747,7 +1796,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
   anything named in a table of all widgets are in every app.
 - `tools/flodd costs` builds one app per block and shows what each adds to `hello`: a divider or a card 0.1 KB, most controls 0.3 to
   1.4 KB and the part they need, such as icons. `tools/flodd costs NAME` does one. A new block gets a line in `tools/costs.txt`.
-- What every app reaches keeps to an [`Index`](../packages/flodd/index.blood) or a [`Table`](../packages/flodd/table.blood) instead
+- What every app reaches keeps to an [`Index`](../packages/flodd/core/tree/index.blood) or a [`Table`](../packages/flodd/core/tree/table.blood) instead
   of `Map`, and looks for single bytes with a loop: `str.replace`, `find`, `lines` and `contains` bring 14 KB of code with
   them (uncompressed), `std.text.fold_char` 14 KB, `sin_cos` and `atan2` 9 KB. An app may use them freely.
 - Released builds use `--opt z --lto full --strip-blame`. Such a build does not unroll, vectorise or inline by itself, so
@@ -1765,9 +1814,9 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
   translates the Java names in a crash report.
 - `assets/WorkSans.fonts` has the regular and the bold font in 20 KB, instead of 39 KB for two compressed TrueType files. It loses
   nothing: every outline, width and kerning pair is the same. `tools/flodd font REGULAR.ttf BOLD.ttf OUT.fonts` makes such a file, `packages/command/fonts/model.blood` explains the
-  format, and `packages/flodd/unpack.blood` reads it, faster than the TrueType files before: `hello` opens in 3.3 ms instead of 8.0. Every further font of a
+  format, and `packages/flodd/core/text/unpack.blood` reads it, faster than the TrueType files before: `hello` opens in 3.3 ms instead of 8.0. Every further font of a
   family is kept as what differs from the one before it.
-- An app for Android and a bare window carry plain fonts instead, which `packages/flodd/plain.blood` reads: the same glyphs in 38 KB, or 24 KB inside of an APK. Unpacking took most of
+- An app for Android and a bare window carry plain fonts instead, which `packages/flodd/core/text/plain.blood` reads: the same glyphs in 38 KB, or 24 KB inside of an APK. Unpacking took most of
   the time in which a small app starts: `hello` in a bare window is complete after 4 ms instead of 7. `tools/flodd plain FILE.fonts OUT` makes such a file, and the builds do it by themselves.
 - `"fonts": ["assets/Inter-Regular.ttf", "assets/Inter-Bold.ttf", "assets/Lora-Regular.ttf"]` in `flodd.json` gives an app fonts of its own, as many families,
   weights and slants as it names. The files say their family and weight themselves, and the first one's family is what a text has without `.family(..)`.

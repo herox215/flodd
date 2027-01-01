@@ -1,6 +1,6 @@
-// What `Work.save` of packages/flodd/work.blood keeps: orders 3 to 5, in the database of the browser.
+// What `Work.save` of packages/flodd/core/app/work.blood keeps: orders 3 to 5, in the database of the browser.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 // Keys and bytes in the browser's database `name`. Each step waits for the one before.
 export function storage(name) {

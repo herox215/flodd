@@ -1,4 +1,4 @@
-// The orders of packages/flodd/gear.blood, in an app that uses one of them: any file, the clipboard, sounds, lines to a server and more.
+// The orders of packages/flodd/extras/device/gear.blood, in an app that uses one of them: any file, the clipboard, sounds, lines to a server and more.
 #import "../desktop/desk.h"
 #import "window.h"
 #import "gear.h"
@@ -40,13 +40,13 @@ static void pick(uint32_t id, NSString *kinds) {
 }
 
 void gear_picked(uint32_t id, NSURL *url) {
-    if (!url) { answer(id, DISMISSED, nil, nil); return; }
+    if (!url) { answer(id, RESULT_DISMISSED, nil, nil); return; }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSData *file = [NSData dataWithContentsOfURL:url];
         NSString *type = [UTType typeWithFilenameExtension:url.pathExtension].preferredMIMEType ?: @"";
         NSString *name = [url.lastPathComponent stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
         NSData *head = [[NSString stringWithFormat:@"Name: %@\nType: %@", name, type] dataUsingEncoding:NSUTF8StringEncoding];
-        dispatch_async(dispatch_get_main_queue(), ^{ answer(id, file ? DONE : STORAGE, head, file); });
+        dispatch_async(dispatch_get_main_queue(), ^{ answer(id, file ? RESULT_DONE : RESULT_STORAGE, head, file); });
     });
 }
 
@@ -61,7 +61,7 @@ void gear_picked(uint32_t id, NSURL *url) {
 - (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)well {
     (void)player;
     uint32_t id = self.order;
-    dispatch_async(dispatch_get_main_queue(), ^{ over(id, well ? DONE : REFUSED); });
+    dispatch_async(dispatch_get_main_queue(), ^{ over(id, well ? RESULT_DONE : RESULT_REFUSED); });
 }
 
 @end
@@ -75,17 +75,17 @@ static void stream(uint32_t id, NSURL *url, float volume, double from, bool loop
     NSMutableArray *ears = [NSMutableArray array];
     [ears addObject:[center addObserverForName:AVPlayerItemDidPlayToEndTimeNotification object:item queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         (void)note;
-        if (!loops) { over(id, DONE); return; }
+        if (!loops) { over(id, RESULT_DONE); return; }
         [player seekToTime:kCMTimeZero];
         [player play];
     }]];
     [ears addObject:[center addObserverForName:AVPlayerItemFailedToPlayToEndTimeNotification object:item queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         (void)note;
-        over(id, OFFLINE);
+        over(id, RESULT_OFFLINE);
     }]];
     // A file that cannot be opened at all sends no notification.
     __block NSTimer *look = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
-        if (item.status == AVPlayerItemStatusFailed) over(id, [item.error.domain isEqual:NSURLErrorDomain] ? OFFLINE : REFUSED);
+        if (item.status == AVPlayerItemStatusFailed) over(id, [item.error.domain isEqual:NSURLErrorDomain] ? RESULT_OFFLINE : RESULT_REFUSED);
         else if (item.status == AVPlayerItemStatusReadyToPlay) [timer invalidate];
     }];
     begin(id, ^{
@@ -105,11 +105,11 @@ static void play(uint32_t id, NSString *url, NSString *head, NSData *bytes) {
     if (!bytes.length) {
         NSURL *at = [NSURL URLWithString:url];
         if (at.scheme) stream(id, at, volume, from, loops);
-        else answer(id, REFUSED, nil, nil);
+        else answer(id, RESULT_REFUSED, nil, nil);
         return;
     }
     AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithData:bytes error:nil];
-    if (!player) { answer(id, REFUSED, nil, nil); return; }
+    if (!player) { answer(id, RESULT_REFUSED, nil, nil); return; }
     FloddSound *ear = [FloddSound new];
     ear.order = id;
     player.delegate = ear;
@@ -139,7 +139,7 @@ static void hear(NSURLSessionWebSocketTask *line) {
     [line receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *message, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (lines[@(id)] != line) return;
-            if (error) { lost(id, OFFLINE); return; }
+            if (error) { lost(id, RESULT_OFFLINE); return; }
             bool text = message.type == NSURLSessionWebSocketMessageTypeString;
             answer(id, text ? 200 : 202, nil, text ? [message.string dataUsingEncoding:NSUTF8StringEncoding] : message.data);
             hear(line);
@@ -159,7 +159,7 @@ static void hear(NSURLSessionWebSocketTask *line) {
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)line didCompleteWithError:(NSError *)error {
     (void)session;
     if (lines[@(order_of(line))] != line) return;
-    lost(order_of(line), error.code == NSURLErrorServerCertificateUntrusted || error.code == NSURLErrorAppTransportSecurityRequiresSecureConnection ? REFUSED : OFFLINE);
+    lost(order_of(line), error.code == NSURLErrorServerCertificateUntrusted || error.code == NSURLErrorAppTransportSecurityRequiresSecureConnection ? RESULT_REFUSED : RESULT_OFFLINE);
 }
 
 @end
@@ -167,7 +167,7 @@ static void hear(NSURLSessionWebSocketTask *line) {
 static void call(uint32_t id, NSString *url) {
     static NSURLSession *session;
     NSURL *to = [NSURL URLWithString:url];
-    if (!to.host || !([to.scheme isEqual:@"wss"] || [to.scheme isEqual:@"ws"])) { answer(id, REFUSED, nil, nil); return; }
+    if (!to.host || !([to.scheme isEqual:@"wss"] || [to.scheme isEqual:@"ws"])) { answer(id, RESULT_REFUSED, nil, nil); return; }
     if (!session) {
         session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration delegate:[FloddLine new] delegateQueue:NSOperationQueue.mainQueue];
         lines = [NSMutableDictionary dictionary];
@@ -194,7 +194,7 @@ static void say(uint32_t id, bool text, NSData *body) {
 static void online(uint32_t id) {
     nw_path_monitor_t monitor = nw_path_monitor_create();
     nw_path_monitor_set_queue(monitor, dispatch_get_main_queue());
-    nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) { if (nw_path_get_status(path) == nw_path_status_satisfied) over(id, DONE); });
+    nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) { if (nw_path_get_status(path) == nw_path_status_satisfied) over(id, RESULT_DONE); });
     begin(id, ^{ nw_path_monitor_cancel(monitor); });
     nw_path_monitor_start(monitor);
 }

@@ -1,6 +1,6 @@
-// The camera until it sees a code, for the order SCAN of packages/flodd/embed_work.blood.
+// The camera until it sees a code, for the order SCAN of packages/flodd/host/embed_work.blood.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 // The module of packages/scanner. Only browsers without a reader of their own load it, such as Safari and Firefox.
 const READER = "/*SCANNER*/"

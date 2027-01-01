@@ -1,0 +1,167 @@
+/// Many small soft things that fly: dust, smoke, sparks, fire, snow. Where each of them is follows from its number and the time alone, so a graphics
+/// chip works that out by itself, and a spray of thousands costs the processor as much as one of ten.
+///
+/// Each spray is a list of [[SPRAY]] words behind those of the effects. The chip's way is `platform/gpu/spray.vert`, with the same formulas.
+namespace flodd
+
+/// Dust where something hits the ground, smoke over a chimney, sparks, snow. `t` is the time in seconds.
+@derive(Copy, Eq, Show)
+pub struct Spray {
+    at: V3 = V3 { }
+    /// How wide, high and deep the place is where they start.
+    from: V3 = V3 { }
+    /// The seconds since it began.
+    t: f32 = 0.0
+    /// All start at once and are gone after `lasts` seconds, as with a bang. Without it new ones come all the time.
+    once: bool = false
+    /// How many there are, at the most [[MOST_DROPS]].
+    count: u32 = 100
+    /// How many seconds one of them stays.
+    lasts: f32 = 1.0
+    /// How far they fly in a second, and where to.
+    way: V3 = V3 { y: 1.0 }
+    /// How much they fly apart: 0 for a line, 0.5 for a fountain, 3 for all directions.
+    spread: f32 = 0.5
+    /// How fast they fall more and more, 9.8 as on earth. Below 0 they rise like smoke.
+    fall: f32 = 0.0
+    /// How much the air holds them back: 0 for sparks, 3 for dust.
+    slow: f32 = 0.0
+    size: f32 = 0.1
+    /// How many times as large they are at the end.
+    grows: f32 = 1.0
+    color: Color = Color { r: 170, g: 160, b: 148 }
+    /// The colour at the end, on the way to which they fade.
+    fades: Color = Color { r: 170, g: 160, b: 148 }
+    /// Light, such as sparks and fire. It adds to what is behind it, and [[Space.bloom]] makes it glow.
+    bright: bool = false
+    /// How high the ground lies, if there is any. What comes near it fades and nothing is below it, so that no edge shows where a cloud meets a floor.
+    ground: Option<f32> = .None
+    /// Another number for another one that looks the same but for chance.
+    seed: u32 = 0
+}
+
+/// More of them in one spray are left out.
+pub const MOST_DROPS: u32 = 20000
+
+/// So many words has each spray. In fours they are: 0 the place and `t`; 1 `way` and `spread`; 2 the way it falls and `lasts`; 3 to 5 the three sides
+/// of `from`, with `size`, `grows` and `count`; 6 and 7 the two colours; 8 `once`, `bright`, `seed` and `slow`;
+/// 9 the plane of the ground.
+priv const SPRAY: u64 = 40
+
+/// Lets many small soft things fly.
+///
+/// `g.spray(flodd.Spray { t: ui.seconds(true), way: flodd.V3.of(0.0, 1.0, 0.0), lasts: 3.0, size: 0.4, grows: 3.0, color: flodd.Color.hex(0x60606a).alpha(90) })`
+///
+/// They hide behind solids and show in a mirror, but cast no shadow and cannot be tapped.
+pub fn Space.spray<Msg>(mut g: Space<Msg>, s: Spray) { needs_sprays(mut g.fx, g.pile.inside, s) }
+
+// The names of the next two tell the build that an app has it.
+@inline(never)
+priv fn needs_sprays(mut fx: Vec<f32>, f: Pose3, s: Spray) { device_sprays(mut fx, f, s) }
+@inline(never)
+priv fn device_sprays(mut fx: Vec<f32>, f: Pose3, s: Spray) {
+    if s.count == 0 || s.lasts <= 0.0 { return }
+    room(mut fx)
+    let none = V3 { }
+    let (first, last) = (tint_of(s.color), tint_of(s.fades))
+    let up = f.b.unit()
+    let ground = if s.ground is .Some(y) { (up, -up.dot(f.point(V3 { y }))) } else { (none, 1.0e6f32) }
+    for (v, w) in [
+        (f.point(s.at), s.t), (f.way(s.way), s.spread), (f.way(V3 { y: -s.fall }), s.lasts),
+        (none.plus(f.a, s.from.x), s.size * f.a.length()), (none.plus(f.b, s.from.y), s.grows), (none.plus(f.c, s.from.z), std.num.min(s.count, MOST_DROPS).to_f32()),
+        (first, s.color.a.to_f32() / 255.0), (last, s.fades.a.to_f32() / 255.0),
+        (V3 { x: if s.once { 1.0 } else { 0.0 }, y: if s.bright { 1.0 } else { 0.0 }, z: (s.seed & 0xffff).to_f32() }, s.slow), ground,
+    ] { for n in [v.x, v.y, v.z, w] { fx.push(n) } }
+}
+
+/// One of a spray on the picture: its middle, half its width, how near it is as in [[Pin]], and its colour, premultiplied. `bright` says that it adds light. `ground` and
+/// `mirror` say how high it is over them: how much more so half a width to the right, how much half a width further down, and in its middle. It fades below
+/// 1 over the first and ends at 0 over the second.
+@derive(Copy)
+priv struct Drop { x: f32, y: f32, r: f32, w: f32, ink: V3, a: f32, bright: bool, ground: V3, mirror: V3 }
+
+/// All that a picture of `w` by `h` shows of the sprays, in the order to draw them.
+@inline(never)
+fn Effects.drops(e: Effects, eye: Eye, w: f32, h: f32) -> Vec<Drop> {
+    let out: Vec<Drop> = []
+    let k = FX
+    while k + SPRAY <= e.fx.len() {
+        for i in 0..e.fx[k + 23].to_u32() { if e.drop(eye, k, i, w, h) is .Some(d) { out.push(d) } }
+        k += SPRAY
+    }
+    out
+}
+
+priv fn Effects.drop(e: Effects, eye: Eye, k: u64, i: u32, w: f32, h: f32) -> Option<Drop> {
+    let fx = e.fx.view_of()
+    let (way, fall) = (get3(fx, k + 4), get3(fx, k + 8))
+    let bright = fx[k + 33] > 0.0
+    if e.pass is .Glow && !bright { return .None }
+    let dice = Luck { next: i.wrapping_mul(1973).wrapping_add(fx[k + 34].to_u32().wrapping_mul(9277)).wrapping_add(1) }
+    let life = fx[k + 11] * (1.0 - 0.4 * dice.roll())
+    let age = fx[k + 3]
+    if fx[k + 32] == 0.0 {
+        let turns = age / life + dice.roll()
+        let whole = std.f32.floor(turns)
+        dice.next = dice.next.wrapping_add((whole.to_i64() & 0xffff).to_u32().wrapping_mul(26699))
+        age = (turns - whole) * life
+    }
+    if age < 0.0 || age >= life { return .None }
+    let t = age / life
+    let p = get3(fx, k)
+    for j in 0..3u64 { p = p.plus(get3(fx, k + 12 + j * 4), dice.roll() - 0.5) }
+    let (z, around, far) = (dice.roll() * 2.0 - 1.0, dice.roll() * 6.2831853, dice.roll())
+    let r = std.f32.max(1.0 - z * z, 0.0).sqrt()
+    let gone = if fx[k + 35] > 0.0 { (1.0 - (-fx[k + 35] * age).exp()) / fx[k + 35] } else { age }
+    p = p.plus(way.plus(V3 { x: r * around.cos(), y: r * around.sin(), z }, way.length() * fx[k + 7] * far), gone).plus(fall, 0.5 * age * age)
+    let size = fx[k + 15] * (1.0 + (fx[k + 19] - 1.0) * t) * (0.35 + 0.3 * dice.roll())
+    let up = get3(fx, k + 36)
+    let low = p.dot(up) + fx[k + 39]
+    let mirror = V3 { z: 1.0 }
+    if e.pass is .Mirrored {
+        let n = get3(fx, 16)
+        let high = p.dot(n) + fx[19]
+        p = p.plus(n, -2.0 * high)
+        up = up.plus(n, -2.0 * up.dot(n))
+        mirror = V3 { x: -n.x * size, y: n.y * size, z: high }
+    }
+    if -p.z <= std.f32.max(size, NEAREST) { return .None }
+    let a = (fx[k + 27] + (fx[k + 31] - fx[k + 27]) * t) * (1.0 - t) * (if bright { 1.0 } else { std.f32.min(t * 8.0, 1.0) }) * (if eye.mist > 0.0 { clampf(1.0 + p.z / eye.mist, 0.0, 1.0) } else { 1.0 })
+    if a <= 0.0 { return .None }
+    let at = eye.see(p, w, h)
+    let ink = V3 { }.plus(get3(fx, k + 24), (1.0 - t) * a).plus(get3(fx, k + 28), t * a)
+    .Some(Drop { x: at.x, y: at.y, r: size * eye.focus * h * 0.5 * at.w, w: at.w, ink, a: if bright { std.f32.max(ink.x, std.f32.max(ink.y, ink.z)) } else { a }, bright, ground: V3 { x: up.x * 1.5, y: up.y * -1.5, z: low * 1.5 / size }, mirror })
+}
+
+/// Lays the part of it in the rows `top` to `end` over what is behind it. A picture has `w` pixels in a row and four samples in each.
+fn Drop.fill(d: Drop, w: i32, top: i32, end: i32, depth: [f32], mut color: [u32]) {
+    let x0 = clampf(std.f32.floor(d.x - d.r), 0.0, w.to_f32()).to_i32()
+    let x1 = clampf(std.f32.ceil(d.x + d.r), 0.0, w.to_f32()).to_i32()
+    let y0 = clampf(std.f32.floor(d.y - d.r), top.to_f32(), end.to_f32()).to_i32()
+    let y1 = clampf(std.f32.ceil(d.y + d.r), top.to_f32(), end.to_f32()).to_i32()
+    let k = 1.0 / d.r
+    for y in y0..y1 {
+        let dy = (y.to_f32() + 0.5 - d.y) * k
+        for x in x0..x1 {
+            let dx = (x.to_f32() + 0.5 - d.x) * k
+            let q = 1.0 - dx * dx - dy * dy
+            if q <= 0.0 { continue }
+            if dx * d.mirror.x + dy * d.mirror.y + d.mirror.z <= 0.0 { continue }
+            let q = q * q * 255.0 * clampf(dx * d.ground.x + dy * d.ground.y + d.ground.z, 0.0, 1.0)
+            let (r, g, b, a) = ((d.ink.x * q + 0.5).to_u32(), (d.ink.y * q + 0.5).to_u32(), (d.ink.z * q + 0.5).to_u32(), (d.a * q + 0.5).to_u32())
+            if r | g | b | a == 0 { continue }
+            let at = (((y - top) * w + x) * 4).to_u64()
+            for i in 0..4u64 {
+                if d.w <= depth[at + i] { continue }
+                let old = color[at + i]
+                // Light on light never gets brighter than white, and never more than its alpha.
+                let (kr, kg, kb) = if d.bright { (255 - r, 255 - g, 255 - b) } else { (255 - a, 255 - a, 255 - a) }
+                color[at + i] = r + under(old & 255, kr) | g + under(old >> 8 & 255, kg) << 8 | b + under(old >> 16 & 255, kb) << 16 | a + under(old >> 24, 255 - a) << 24
+            }
+        }
+    }
+}
+
+/// What is left of a channel below something, rounded.
+@inline(always)
+priv fn under(c: u32, k: u32) -> u32 { (c * k + 127) / 255 }

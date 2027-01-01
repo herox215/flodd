@@ -254,7 +254,7 @@ static void frame(void) {
     win.framed = face_now();
     int32_t d[4] = {0};
     uint32_t bits = desk_frame(win.framed, win.pixels, (size_t)win.width * (size_t)win.height, d);
-    if (bits & FL_CHANGED) show(d[0], d[1], d[2], d[3]);
+    if (bits & FRAME_CHANGED) show(d[0], d[1], d[2], d[3]);
 }
 
 static void size(int w, int h) {
@@ -287,7 +287,7 @@ void face_look(uint32_t bits) {
     win.look = bits;
     uint32_t cursor = 0;
     if (bits) {
-        int i = !(bits & FL_HAND), letter = i ? 152 : 60;
+        int i = !(bits & ANSWER_HAND), letter = i ? 152 : 60;
         if (!win.font) request(OPEN_FONT, 0, (uint32_t[]){win.font = fresh(), 6}, 2, "cursor", 6);
         if (!win.cursors[i]) ASK(GLYPH_CURSOR, 0, win.cursors[i] = fresh(), win.font, win.font, PAIR(letter, letter + 1), 0, PAIR(0, 0xffff), PAIR(0xffff, 0xffff));
         cursor = win.cursors[i];
@@ -422,7 +422,7 @@ void face_draw_word(Bytes *out, float size, uint32_t look, const char *text, siz
 static void button(const uint8_t *e, float x, float y) {
     bool down = (*e & 127) == BUTTON_PRESS;
     uint32_t held = u16(e + 28);
-    if (e[1] == 1) { desk_pointer(down ? FL_DOWN : FL_UP, 0, x, y, true); return; }
+    if (e[1] == 1) { desk_pointer(down ? EVENT_DOWN : EVENT_UP, 0, x, y, true); return; }
     if (!down || e[1] < 4 || e[1] > 7) return;
     float way = e[1] & 1 ? NOTCH : -NOTCH;
     if (held & 4) desk_zoom(x, y, way);
@@ -440,7 +440,7 @@ static void heard(const uint8_t *e) {
         // Only the last one of several.
         const uint8_t *after = win.in.at + win.read;
         if (win.in.len - win.read >= 32 && (*after & 127) == MOTION) break;
-        if (u16(e + 28) & 1 << 8) desk_pointer(FL_MOVE, 0, x, y, true); else desk_hover(x, y);
+        if (u16(e + 28) & 1 << 8) desk_pointer(EVENT_MOVE, 0, x, y, true); else desk_hover(x, y);
         break;
     }
     case LEAVE: desk_hover(-1, -1); break;
@@ -492,7 +492,7 @@ int main(int count, char **words) {
     win.soon = eventfd(0, EFD_CLOEXEC);
     open_window();
     if (!desk_open((float)win.width / win.scale, (float)win.height / win.scale, win.scale, count > 1 ? words[1] : "")) fail("the app did not open");
-    desk_around(-1, FL_MOUSE, win.text, desk_language());
+    desk_around(-1, AROUND_MOUSE, win.text, desk_language());
     frame();
     for (;;) {
         for (size_t at = 0; at < win.kept.len; at += 32) { uint8_t e[32]; memcpy(e, win.kept.at + at, 32); heard(e); }

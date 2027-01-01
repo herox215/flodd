@@ -161,7 +161,7 @@ priv fn units(apps: Vec<str>) -> (str, u64) needs { command.tools.System } fails
 /// Where the tests of apps lie: in their folders and in the packages that a project brings. The copies of Flodd's own packages in it have none.
 fn tested(apps: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Vec<str> = apps.map { a => "examples/$a" }
-    if apps.is_empty() || std.sys.Fs.exists("packages/flodd/work_tests.blood")? { return out }
+    if apps.is_empty() || std.sys.Fs.exists("packages/flodd/core/app/work_tests.blood")? { return out }
     for path in command.tools.walk("packages", "_tests.blood")? {
         let folder = "packages/${path.split("/")[1]}"
         if !out.contains(folder) { out.push(folder) }

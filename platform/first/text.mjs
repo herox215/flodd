@@ -1,6 +1,7 @@
 // The texts of a screen as plain HTML, for search engines and for people without JavaScript. It comes from what the app
 // tells a screen reader, in a window so high that nothing has to be scrolled.
-const ROLE = { text: 2, heading: 3, status: 4, image: 12, row: 16, link: 18, cell: 23, head: 24, alert: 27 }
+import { ROLE } from "../web/numbers.js"
+
 const WORDS = [ROLE.text, ROLE.status, ROLE.cell, ROLE.head, ROLE.alert]
 const WIDTH = 1000, HEIGHT = 16000
 const ABOUT = 155 // letters that search engines show below a title

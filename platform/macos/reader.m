@@ -28,7 +28,7 @@ static NSAccessibilityRole role_of(const Sense *s) {
     case ROLE_CHOICE: return NSAccessibilityRadioButtonRole;
     case ROLE_SLIDER: return NSAccessibilitySliderRole;
     case ROLE_PROGRESS: return NSAccessibilityProgressIndicatorRole;
-    case ROLE_FIELD: return s->flags & HAS_LINES ? NSAccessibilityTextAreaRole : NSAccessibilityTextFieldRole;
+    case ROLE_FIELD: return s->flags & FLAG_LINES ? NSAccessibilityTextAreaRole : NSAccessibilityTextFieldRole;
     case ROLE_IMAGE: return NSAccessibilityImageRole;
     case ROLE_LINK: return NSAccessibilityLinkRole;
     case ROLE_HEADING: return @"AXHeading";
@@ -60,7 +60,7 @@ static bool only_text(const Sense *s) { return s->role == ROLE_TEXT || s->role =
 - (id)accessibilityValue {
     if (only_text(&_sense)) return self.label;
     switch (_sense.role) {
-    case ROLE_CHECKBOX: case ROLE_SWITCH: case ROLE_CHOICE: return @((_sense.flags & IS_ON) != 0);
+    case ROLE_CHECKBOX: case ROLE_SWITCH: case ROLE_CHOICE: return @((_sense.flags & FLAG_ON) != 0);
     case ROLE_SLIDER: case ROLE_PROGRESS: return is_handle(&_sense) ? @(place_of(&_sense)) : @(_sense.value);
     case ROLE_FIELD: return self.content;
     default: return nil;
@@ -72,14 +72,14 @@ static bool only_text(const Sense *s) { return s->role == ROLE_TEXT || s->role =
 
 // Only of what has these at all.
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)what {
-    if (what == @selector(isAccessibilityExpanded)) return (_sense.flags & (IS_SHUT | IS_OPEN)) != 0;
-    if (what == @selector(isAccessibilityRequired)) return _sense.role == ROLE_FIELD || _sense.flags & IS_NEEDED;
+    if (what == @selector(isAccessibilityExpanded)) return (_sense.flags & (FLAG_SHUT | FLAG_OPEN)) != 0;
+    if (what == @selector(isAccessibilityRequired)) return _sense.role == ROLE_FIELD || _sense.flags & FLAG_NEEDED;
     if (what == @selector(accessibilityValueDescription)) return self.accessibilityValueDescription != nil;
     if (what == @selector(accessibilitySortDirection)) return self.sorts != NSAccessibilitySortDirectionUnknown;
     return [super isAccessibilitySelectorAllowed:what];
 }
-- (BOOL)isAccessibilityExpanded { return (_sense.flags & IS_OPEN) != 0; }
-- (BOOL)isAccessibilityRequired { return (_sense.flags & IS_NEEDED) != 0; }
+- (BOOL)isAccessibilityExpanded { return (_sense.flags & FLAG_OPEN) != 0; }
+- (BOOL)isAccessibilityRequired { return (_sense.flags & FLAG_NEEDED) != 0; }
 - (NSString *)accessibilityHelp { return self.why; }
 
 - (NSRect)accessibilityFrame {
@@ -94,12 +94,12 @@ static bool only_text(const Sense *s) { return s->role == ROLE_TEXT || s->role =
     go(self);
     if (_sense.role == ROLE_FIELD) desk_act(&_sense, ACT_FOCUS, 0);
 }
-- (BOOL)isAccessibilityEnabled { return _sense.role != ROLE_BUTTON || _sense.flags & TAPS; }
+- (BOOL)isAccessibilityEnabled { return _sense.role != ROLE_BUTTON || _sense.flags & FLAG_TAPS; }
 
 - (BOOL)accessibilityPerformPress {
     go(self);
     if (_sense.role == ROLE_FIELD) desk_act(&_sense, ACT_FOCUS, 0);
-    else if (_sense.flags & TAPS) desk_act(&_sense, ACT_TAP, 0);
+    else if (_sense.flags & FLAG_TAPS) desk_act(&_sense, ACT_TAP, 0);
     else return NO;
     return YES;
 }
@@ -141,9 +141,9 @@ static void tell_state(FloddPart *p, bool news) {
     p.heard_sorts = p.sorts;
     if (!news || was.role != is.role) return;
     const uint32_t turned = was.flags ^ is.flags;
-    if ((is.role == ROLE_CHECKBOX || is.role == ROLE_SWITCH || is.role == ROLE_CHOICE) ? turned & IS_ON : (is.role == ROLE_SLIDER || is.role == ROLE_PROGRESS) && was.value != is.value)
+    if ((is.role == ROLE_CHECKBOX || is.role == ROLE_SWITCH || is.role == ROLE_CHOICE) ? turned & FLAG_ON : (is.role == ROLE_SLIDER || is.role == ROLE_PROGRESS) && was.value != is.value)
         NSAccessibilityPostNotification(p, NSAccessibilityValueChangedNotification);
-    if (turned & (IS_OPEN | IS_SHUT)) NSAccessibilityPostNotification(p, @"AXExpandedChanged"); // as WebKit calls it, AppKit has no name for it
+    if (turned & (FLAG_OPEN | FLAG_SHUT)) NSAccessibilityPostNotification(p, @"AXExpandedChanged"); // as WebKit calls it, AppKit has no name for it
     // No notice is for this. Every voice has a word for the arrow.
     if (p == here && p.sorts && p.sorts != sorted) p.sorts == NSAccessibilitySortDirectionDescending ? say("↓", 3, false) : say("↑", 3, false);
 }
@@ -168,15 +168,15 @@ NSArray *reader_parts(void) {
     for (uint32_t i = 0; i < count; i++) {
         const Sense *s = &list[i];
         // Also an action of what is before it, for a list that VoiceOver has.
-        if (s->flags & IS_ASIDE && s->flags & TAPS) {
+        if (s->flags & FLAG_ASIDE && s->flags & FLAG_TAPS) {
             const Sense button = *s;
             FloddPart *row = last;
             NSAccessibilityCustomAction *one = [[NSAccessibilityCustomAction alloc] initWithName:slice(text, s->label, s->label_len) handler:^BOOL{ go(row); desk_act(&button, ACT_TAP, 0); return YES; }];
             last.accessibilityCustomActions = [last.accessibilityCustomActions ?: @[] arrayByAddingObject:one];
         }
         // What follows a row out of sight is not for the one before it.
-        if (s->flags & IS_AWAY && !(s->flags & IS_ASIDE) && !silent(s)) last = nil;
-        if (s->flags & IS_AWAY || silent(s)) continue;
+        if (s->flags & FLAG_AWAY && !(s->flags & FLAG_ASIDE) && !silent(s)) last = nil;
+        if (s->flags & FLAG_AWAY || silent(s)) continue;
         // The same object for the same part, so that VoiceOver keeps its place.
         const Sense *up = s->parent < count ? &list[s->parent] : NULL, *head = desk_column(list, count, s);
         NSString *label = slice(text, s->label, s->label_len), *test = slice(text, s->test_id, s->test_id_len);
@@ -185,12 +185,12 @@ NSArray *reader_parts(void) {
         p.sense = *s;
         p.within = within;
         p.column = head ? slice(text, head->label, head->label_len) : nil;
-        p.sorts = !up || up->role != ROLE_HEAD || !(up->flags & IS_ON) ? NSAccessibilitySortDirectionUnknown : up->value ? NSAccessibilitySortDirectionDescending : NSAccessibilitySortDirectionAscending;
+        p.sorts = !up || up->role != ROLE_HEAD || !(up->flags & FLAG_ON) ? NSAccessibilitySortDirectionUnknown : up->value ? NSAccessibilitySortDirectionDescending : NSAccessibilitySortDirectionAscending;
         p.box = desk_box(list, s);
         p.accessibilityCustomActions = nil;
-        if (!(s->flags & IS_ASIDE)) last = p;
+        if (!(s->flags & FLAG_ASIDE)) last = p;
         // The text right after a wrong field says why.
-        p.why = s->flags & IS_WRONG && i + 1 < count && s[1].role == ROLE_STATUS ? slice(text, s[1].label, s[1].label_len) : nil;
+        p.why = s->flags & FLAG_WRONG && i + 1 < count && s[1].role == ROLE_STATUS ? slice(text, s[1].label, s[1].label_len) : nil;
         p.label = label;
         p.content = slice(text, s->text, s->text_len);
         p.accessibilityIdentifier = test;
@@ -218,7 +218,7 @@ id reader_focus(void) {
     uint64_t on = desk_ring();
     for (FloddPart *p in reader_parts()) {
         Sense s = p.sense;
-        if (on ? id_of(&s) == on : s.role == ROLE_FIELD && s.flags & IS_FOCUSED) return p;
+        if (on ? id_of(&s) == on : s.role == ROLE_FIELD && s.flags & FLAG_FOCUSED) return p;
     }
     return here && [parts containsObject:here] ? here : nil;
 }
@@ -229,7 +229,7 @@ void reader_focused(void) {
     const bool ring = desk_ring(), keys = ring || desk_field()->id;
     FloddPart *on = reader_focus();
     // The list shows a field that just got the keys with the next frame, and `tell` comes back then.
-    if (keys && !ring && !(on.sense.flags & IS_FOCUSED)) return;
+    if (keys && !ring && !(on.sense.flags & FLAG_FOCUSED)) return;
     if (on) here = on;
     // The ring also comes here with each picture in which its place moves, and that is no other part.
     const bool again = on == focused && (used || !keys);

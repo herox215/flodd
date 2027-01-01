@@ -2,6 +2,7 @@
 #include <jni.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "../../numbers.h"
 
 uint64_t fl_open(float w, float h, float scale, const uint8_t *fonts, size_t fonts_len);
 uint32_t fl_frame(uint64_t app, double now, uint32_t *px, size_t len, int32_t *damage, size_t damage_len);
@@ -54,7 +55,7 @@ JNIEXPORT void JNICALL Java_dev_flodd_Reading_edit(JNIEnv *env, jclass type, jlo
 // The event KEY.
 JNIEXPORT jint JNICALL Java_dev_flodd_Reading_key(JNIEnv *env, jclass type, jlong app, jint key) {
     (void)env; (void)type;
-    return (jint)fl_event((uint64_t)app, 6, 0, (float)key, 0, 0, 0);
+    return (jint)fl_event((uint64_t)app, EVENT_KEY, 0, (float)key, 0, 0, 0);
 }
 
 JNIEXPORT jstring JNICALL Java_dev_flodd_Reading_copied(JNIEnv *env, jclass type, jlong app) {

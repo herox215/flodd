@@ -1,11 +1,10 @@
-// The videos, moving pictures and web pages of packages/flodd/views.blood, in an app that shows one. They lie over the picture of the app.
+// The videos, moving pictures and web pages of packages/flodd/core/pictures/views.blood, in an app that shows one. They lie over the picture of the app.
 // A web page is a link here: a browser inside a program would need WebKitGTK, which few systems have.
 #include "../desktop/desk.h"
 #include "window.h"
 #include <libsoup/soup.h>
 #include <string.h>
 
-enum { PAGE = 1, CONTROLS = 2, PLAYS = 4, LOOPS = 8, MUTED = 16, COVERED = 32, PICTURE = 64, OWN = 128 };
 
 // `cut` shows the part of `inside` that is in sight.
 typedef struct { char *url; GtkWidget *cut, *inside; GtkMediaStream *film; bool controls, plays, kept; } View;
@@ -79,10 +78,10 @@ static void drop(gpointer raw) {
 static View *make(const char *url, unsigned flags) {
     View *v = g_new0(View, 1);
     v->url = g_strdup(url);
-    v->controls = flags & CONTROLS;
+    v->controls = flags & VIEW_CONTROLS;
     bool web = g_ascii_strncasecmp(url, "http://", 7) == 0 || g_ascii_strncasecmp(url, "https://", 8) == 0;
-    if (flags & PAGE) v->inside = web ? gtk_link_button_new(url) : gtk_label_new(url);
-    else if (flags & PICTURE) v->inside = web ? moving(url) : gtk_picture_new();
+    if (flags & VIEW_PAGE) v->inside = web ? gtk_link_button_new(url) : gtk_label_new(url);
+    else if (flags & VIEW_PICTURE) v->inside = web ? moving(url) : gtk_picture_new();
     else {
         if (web && media_here()) {
             GFile *file = g_file_new_for_uri(url);
@@ -99,7 +98,7 @@ static View *make(const char *url, unsigned flags) {
     gtk_widget_set_halign(v->cut, GTK_ALIGN_START);
     gtk_widget_set_valign(v->cut, GTK_ALIGN_START);
     gtk_fixed_put(GTK_FIXED(v->cut), v->inside, 0, 0);
-    if (flags & PICTURE) gtk_widget_set_can_target(v->cut, FALSE); // the app gets the clicks
+    if (flags & VIEW_PICTURE) gtk_widget_set_can_target(v->cut, FALSE); // the app gets the clicks
     gtk_overlay_add_overlay(GTK_OVERLAY(gtk_widget_get_parent(window_view())), v->cut);
     return v;
 }
@@ -116,21 +115,21 @@ void views_order(const uint8_t *body, size_t len) {
         char id[24];
         unsigned flags;
         int x, y, w, h, left, top, right, bottom;
-        if (g_strv_length(part) == 3 && sscanf(part[0], "%23s %u %d %d %d %d %d %d %d %d", id, &flags, &x, &y, &w, &h, &left, &top, &right, &bottom) == 10 && !(flags & OWN)) { // only Android and browsers have code of an app
+        if (g_strv_length(part) == 3 && sscanf(part[0], "%23s %u %d %d %d %d %d %d %d %d", id, &flags, &x, &y, &w, &h, &left, &top, &right, &bottom) == 10 && !(flags & VIEW_OWN)) { // only Android and browsers have code of an app
             View *v = g_hash_table_lookup(views, id);
-            if (!v || strcmp(v->url, part[1]) || v->controls != !!(flags & CONTROLS)) g_hash_table_insert(views, g_strdup(id), v = make(part[1], flags));
+            if (!v || strcmp(v->url, part[1]) || v->controls != !!(flags & VIEW_CONTROLS)) g_hash_table_insert(views, g_strdup(id), v = make(part[1], flags));
             v->kept = true;
             gtk_accessible_update_property(GTK_ACCESSIBLE(v->inside), GTK_ACCESSIBLE_PROPERTY_LABEL, part[2], -1);
-            gtk_widget_set_visible(v->cut, !(flags & COVERED));
+            gtk_widget_set_visible(v->cut, !(flags & VIEW_COVERED));
             gtk_widget_set_margin_start(v->cut, x + left);
             gtk_widget_set_margin_top(v->cut, y + top);
             gtk_widget_set_size_request(v->cut, MAX(w - left - right, 0), MAX(h - top - bottom, 0));
             gtk_widget_set_size_request(v->inside, w, h);
             gtk_fixed_move(GTK_FIXED(v->cut), v->inside, -left, -top);
             if (v->film) {
-                gtk_media_stream_set_loop(v->film, !!(flags & LOOPS));
-                gtk_media_stream_set_muted(v->film, !!(flags & MUTED));
-                if (v->plays != !!(flags & PLAYS)) gtk_media_stream_set_playing(v->film, v->plays = !!(flags & PLAYS));
+                gtk_media_stream_set_loop(v->film, !!(flags & VIEW_LOOPS));
+                gtk_media_stream_set_muted(v->film, !!(flags & VIEW_MUTED));
+                if (v->plays != !!(flags & VIEW_PLAYS)) gtk_media_stream_set_playing(v->film, v->plays = !!(flags & VIEW_PLAYS));
             }
         }
         g_strfreev(part);

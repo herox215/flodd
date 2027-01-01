@@ -6,10 +6,10 @@ namespace command.tools
 priv const PARTS: [str; 2] = ["packages", "examples"]
 
 /// Among the files to add, it stands for the badge that shows that an app is in development.
-pub const BADGE: str = "packages/flodd/badge.blood"
+pub const BADGE: str = "packages/flodd/dev/badge.blood"
 
 /// Where the prepared answers get into the framework.
-priv const MOCKS: str = "packages/flodd/embed_mocks.blood"
+priv const MOCKS: str = "packages/flodd/dev/embed_mocks.blood"
 
 priv const COMPUTE: str = "platform/compute/embed_compute.blood"
 
@@ -68,14 +68,14 @@ priv fn mark_overflows(mut c: Copy, embed: str) fails { command.Refused } {
 /// Has the framework look for prepared answers before its host does. A released app knows nothing of them.
 priv fn mark_mocks(mut c: Copy) needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
     c.files.insert(MOCKS.clone(), command.read_text("platform/dev/embed_mocks.blood")?)
-    c.swap("packages/flodd/embed.blood", "    canvas: flodd.raster.Canvas\n", "    canvas: flodd.raster.Canvas\n    mocks: Mocks = prepared()\n")?
-    for name in ["order", "answer"] { c.swap("packages/flodd/embed_work.blood", "pub fn Host.$name<", "pub fn Host.${name}_of_host<")? }
+    c.swap("packages/flodd/host/embed.blood", "    canvas: flodd.raster.Canvas\n", "    canvas: flodd.raster.Canvas\n    mocks: Mocks = prepared()\n")?
+    for name in ["order", "answer"] { c.swap("packages/flodd/host/embed_work.blood", "pub fn Host.$name<", "pub fn Host.${name}_of_host<")? }
     let next = "/// Takes the oldest order"
-    c.swap("packages/flodd/work.blood", next, "pub fn App.ask_first<S, Msg>(mut app: App<S, Msg>, mut mocks: flodd.embed.Mocks) { mocks.look(mut app.work.orders) }\n\n$next")?
+    c.swap("packages/flodd/core/app/work.blood", next, "pub fn App.ask_first<S, Msg>(mut app: App<S, Msg>, mut mocks: flodd.embed.Mocks) { mocks.look(mut app.work.orders) }\n\n$next")?
     // A terminal takes the orders without `Host.order`.
     let take = "        if host.app.next_order() is"
     c.swap("packages/console/jobs.blood", take, "        host.app.ask_first(mut host.mocks)\n$take")?
-    let drive = "packages/flodd/drive.blood"
+    let drive = "packages/flodd/dev/drive.blood"
     c.swap(drive, "        ASK_STATS => STATS\n", "        ASK_STATS => STATS\n        ASK_MOCKS => MOCKS\n        SET_MOCKS => { host.mocks.renew(ask[24..ask.len()]); USED }\n")?
     c.swap(drive, "        STATS => return host.app.stats_bytes()\n", "        STATS => return host.app.stats_bytes()\n        MOCKS => return host.mocks.bytes()\n")?
 }
@@ -85,15 +85,15 @@ fn Copy.prepare(mut c: Copy, mocks: [u8]) fails { command.Refused } { if !mocks.
 
 /// Has the framework draw its badge. What the badge remembers would make each released app larger, so only this copy has the field.
 priv fn mark_badge(mut c: Copy) fails { command.Refused } {
-    let app = "packages/flodd/app.blood"
+    let app = "packages/flodd/core/app/app.blood"
     c.swap(app, "    priv texts_told: u64 = 0\n", "    priv texts_told: u64 = 0\n    badge: Badge = Badge { }\n")?
     c.swap(app, "    let work = app.ui.stale ||", "    if app.badge.paints(now) { app.ui.repaint = true }\n    let work = app.ui.stale ||")?
-    c.swap(app, "app.paint_overflows() }", "app.paint_overflows(); app.badge.paint(mut app.list, app.ui.window, app.ui.insets.t, now, app.ui.around.still) }\n        if app.badge.next_timer(now, app.ui.around.still) is .Some(o) { app.work.orders.push(o) }")?
+    c.swap(app, "        app.paint_checks(parts)\n", "        app.paint_checks(parts)\n        if parts.checks { app.badge.paint(mut app.list, app.ui.window, app.ui.insets.t, now, app.ui.around.still) }\n        if app.badge.next_timer(now, app.ui.around.still) is .Some(o) { app.work.orders.push(o) }\n")?
     // Not in `App.moves`, so that an agent does not wait for it.
     c.swap(app, "animating: app.moves(parts) || ", "animating: app.moves(parts) || app.badge.moves(now) || ")?
-    c.swap("packages/flodd/work.blood", "    let .Some(waiting) = app.work.take(id) else { return false }\n", "    if app.badge.rings(id, app.ui.now) { return true }\n    let .Some(waiting) = app.work.take(id) else { return false }\n")?
-    c.swap("packages/flodd/drive.blood", "    if ask.len() < 24 { return 0 }\n", "    if ask.len() < 24 { return 0 }\n    host.app.badge.keep_calm(now)\n")?
-    c.swap("packages/flodd/snapshot.blood", "    app.work = move work\n", "    app.work = move work\n    app.badge = Badge.reloaded()\n")?
+    c.swap("packages/flodd/core/app/work.blood", "    let .Some(waiting) = app.work.take(id) else { return false }\n", "    if app.badge.rings(id, app.ui.now) { return true }\n    let .Some(waiting) = app.work.take(id) else { return false }\n")?
+    c.swap("packages/flodd/dev/drive.blood", "    if ask.len() < 24 { return 0 }\n", "    if ask.len() < 24 { return 0 }\n    host.app.badge.keep_calm(now)\n")?
+    c.swap("packages/flodd/core/app/snapshot.blood", "    app.work = move work\n", "    app.work = move work\n    app.badge = Badge.reloaded()\n")?
 }
 
 /// Writes the files that differ and removes the Blood files that are not among them.
@@ -115,14 +115,14 @@ const LINES: u64 = 100000
 /// know of it, so only the copy for development has the field and its calls.
 fn number_blocks(app: str, mut c: Copy) needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
     let epoch = "    priv epoch: u32 = 0\n"
-    c.swap("packages/flodd/tree.blood", epoch, "$epoch    source: u32 = 0\n")?
-    c.swap("packages/flodd/build.blood", epoch, "$epoch    source: u32 = 0\n")?
-    c.swap("packages/flodd/build.blood", "].epoch = ui.epoch\n", "].epoch = ui.epoch\n    ui.tree.nodes[n.to_u64()].source = ui.source\n")?
-    c.swap("packages/flodd/inspect.blood", "source: 0,", "source: t.nodes[i].source,")?
-    let inspect = c.text("packages/flodd/inspect.blood")?
-    c.files.insert("packages/flodd/inspect.blood", "$inspect\npub fn Ui.from_line<Msg>(mut ui: Ui<Msg>, line: u32) { ui.source = line }\n")
+    c.swap("packages/flodd/core/tree/tree.blood", epoch, "$epoch    source: u32 = 0\n")?
+    c.swap("packages/flodd/core/tree/build.blood", epoch, "$epoch    source: u32 = 0\n")?
+    c.swap("packages/flodd/core/tree/build.blood", "].epoch = ui.epoch\n", "].epoch = ui.epoch\n    ui.tree.nodes[n.to_u64()].source = ui.source\n")?
+    c.swap("packages/flodd/dev/inspect.blood", "source: 0,", "source: t.nodes[i].source,")?
+    let inspect = c.text("packages/flodd/dev/inspect.blood")?
+    c.files.insert("packages/flodd/dev/inspect.blood", "$inspect\npub fn Ui.from_line<Msg>(mut ui: Ui<Msg>, line: u32) { ui.source = line }\n")
     let blocks: Set<str> = Set.new()
-    for path in c.files.keys_view() { if folder_of(path) == "packages/flodd" { if c.files.get_view(path) is .Some(text) { find_blocks(text, mut blocks) } } }
+    for path in c.files.keys_view() { if path.starts_with("packages/flodd/") { if c.files.get_view(path) is .Some(text) { find_blocks(text, mut blocks) } } }
     let number: u64 = 0
     for path in app_files(package(app)?, c.files.keys_view()) {
         let text = c.text(path)?

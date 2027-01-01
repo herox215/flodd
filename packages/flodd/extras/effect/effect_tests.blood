@@ -1,0 +1,401 @@
+namespace flodd
+
+/// Red as its input says, green from left to right, and clear in the lower half:
+///
+/// ```
+/// vec2 p = gl_FragCoord.xy / uSize;
+/// if (p.y > 0.5) { return; }
+/// color = vec4(uRed, p.x, 0.0, 1.0);
+/// ```
+priv const HALF: Effect = Effect { id: 1459661438283660750, code: "<448428600:22024g1PP24a142kP1608XA8i1J8P16<RP2:X2Ha1P2PP24X1<" }
+
+priv fn half_page(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.effect(HALF, [if s.on { 1.0 } else { 0.0 }], Style { w: .Fill, h: .Px(40.0) }) { mut ui => ui.label("Half") }
+    }
+}
+
+test "the software renderer fills a box with an effect, and what is clear lets the page through" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { on: true }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, half_page, demo_on)
+        assert app.list.cmds.len() == 2 && app.list.cmds[1] is .Film { rect, .. } && rect == Rect { w: 100.0, h: 40.0 }
+        let c = flodd.raster.Canvas.new(100.0, 100.0, 1.0)
+        let px: Vec<u32> = Vec.filled(10000, 0)
+        let _ = c.draw(app.list, app.fonts, mut px)
+        // Green at 90.5 of 100, on top of a white page.
+        assert px[2 * 100 + 90] == 0xff00e7ff && px[30 * 100 + 90] == 0xffffffff && px[60 * 100 + 90] == 0xffffffff
+        // The same picture is not made again, another input makes a new one.
+        let stamp = app.list.extras.effects[0].stamp
+        app.refresh()
+        assert !app.frame(16.0, half_page, demo_on).changed && app.list.extras.effects[0].stamp == stamp
+        app.state.on = false
+        app.refresh()
+        assert app.frame(32.0, half_page, demo_on).changed && app.list.extras.effects[0].stamp != stamp
+        let _ = c.draw(app.list, app.fonts, mut px)
+        assert px[2 * 100 + 90] == 0xff00e700
+    }
+}
+
+test "an effect that stays is painted row by row as a host asks for them, and looks the same" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { on: true }, test_fonts()?, 100.0, 100.0)
+        let _ = app.frame(0.0, half_page, demo_on)
+        for scale in [1.0f32, 1.3] {
+            let once = flodd.raster.Canvas.new(100.0, 100.0, scale)
+            let (wide, all) = (once.w.to_u64(), once.pixels())
+            let whole: Vec<u32> = Vec.filled(all, 0)
+            let _ = once.draw(app.list, app.fonts, mut whole)
+            // From above, from below, and with a gap.
+            for order in [[0u32, 1, 2, 3, 4, 5], [5, 4, 3, 2, 1, 0], [2, 0, 1, 5, 3, 4]] {
+                let c = flodd.raster.Canvas.new(100.0, 100.0, scale)
+                for n in order {
+                    let part: Vec<u32> = Vec.filled(wide * 8, 0)
+                    c.rows(app.list, app.fonts, mut part, n * 8)
+                    assert part == whole[n.to_u64() * 8 * wide..(n.to_u64() + 1) * 8 * wide]
+                    if n == order[0] && c.stills.len() == 1 { assert c.stills[0].end - c.stills[0].top <= 10 }
+                }
+            }
+        }
+    }
+}
+
+test "an effect with other inputs is drawn as one that moves, and as one that stays a moment later" {
+    provide { std.sys.Host } {
+        for chip in [false, true] {
+            let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+            app.list.chip = chip
+            assert !app.frame(0.0, half_page, demo_on).animating && !app.list.extras.effects[0].moves
+            app.state.on = true
+            app.refresh()
+            assert app.frame(1000.0, half_page, demo_on).animating != chip && app.list.extras.effects[0].moves != chip
+            if chip { continue }
+            // The same inputs again change nothing.
+            app.refresh()
+            let f = app.frame(1050.0, half_page, demo_on)
+            assert f.animating && !f.changed
+            let f = app.frame(1100.0, half_page, demo_on)
+            assert f.changed && !f.animating && !app.list.extras.effects[0].moves
+        }
+    }
+}
+
+test "the graphics chip gets the text of a shader once, and then its inputs" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(1024, 0)
+        let atlas: Vec<u8> = Vec.filled(65536, 0)
+        let steps: Vec<u32> = Vec.filled(64, 0)
+        let view = Box2 { x0: 0, y0: 0, x1: 200, y1: 200 }
+        let _ = app.frame(0.0, half_page, demo_on)
+        let _ = b.build(app.list, app.fonts, view, 2.0, mut boxes, mut atlas, 256, true)
+        // A load without a height brings words, and the highest bit says that they are an effect.
+        assert b.steps(mut steps) >= 8 && steps[0] == flodd.gpu.LOAD && steps[2] & SHADER_WORDS != 0 && steps[3] == 0
+        let words: Vec<u32> = Vec.filled((steps[2] & ~SHADER_WORDS).to_u64(), 0)
+        assert b.load(0, mut words)
+        assert words[0] == 80 << 16 && words[3] == 200 && words[4] == 80 && words[5] == 100.0f32.to_bits() && words[7] == 1 && words[9] == 0
+        assert words[8] > 0 && words.len().to_u32() == 10 + (words[8] + 3) / 4
+        app.state.on = true
+        app.refresh()
+        let _ = app.frame(16.0, half_page, demo_on)
+        let _ = b.build(app.list, app.fonts, view, 2.0, mut boxes, mut atlas, 256, false)
+        let _ = b.steps(mut steps)
+        assert steps[0] == flodd.gpu.LOAD && steps[2] == 10 | SHADER_WORDS
+        words.truncate(10)
+        assert b.load(0, mut words) && words[8] == 0 && words[9] == 1.0f32.to_bits()
+        // Nothing new, nothing to load.
+        let _ = b.build(app.list, app.fonts, view, 2.0, mut boxes, mut atlas, 256, false)
+        let _ = b.steps(mut steps)
+        assert steps[0] == flodd.gpu.BIND
+    }
+}
+
+/// Half of the window, unless it is scrolled away.
+priv fn passing_page(away: bool, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill, h: .Fill, pad: Insets { t: if away { 200.0 } else { 0.0 } } }) { mut ui =>
+        ui.effect(HALF, [0.0], Style { w: .Fill, h: .Px(40.0) }) { mut ui => ui.label("Half") }
+    }
+}
+
+priv fn passing_on(mut _away: bool, move _msg: Say, mut _work: Work<Say>) { }
+
+test "an effect that comes back into sight still has its texture, unless others need the room" {
+    provide { std.sys.Host } {
+        let app = App.new<bool, Say>(false, test_fonts()?, 100.0, 100.0)
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(1024, 0)
+        let atlas: Vec<u8> = Vec.filled(65536, 0)
+        let steps: Vec<u32> = Vec.filled(64, 0)
+        let view = Box2 { x0: 0, y0: 0, x1: 100, y1: 100 }
+        // Its texture has 16,000 bytes.
+        for (room, first) in [(16000u64, flodd.gpu.BIND), (15999, flodd.gpu.LOAD)] {
+            for away in [false, true, false] {
+                app.state = away
+                app.refresh()
+                let _ = app.frame(0.0, passing_page, passing_on)
+                let _ = b.build(app.list, app.fonts, view, 1.0, mut boxes, mut atlas, 256, false)
+                b.pictures.limit = room
+                drop_spaces(mut b)
+                let count = b.steps(mut steps)
+                if away {
+                    assert if first == flodd.gpu.LOAD { count == 4 && steps[0] == flodd.gpu.DROP && b.pictures.bytes == 0 } else { count == 0 && b.pictures.bytes == 16000 }
+                } else {
+                    if steps[0] == flodd.gpu.LOAD { let words: Vec<u32> = Vec.filled((steps[2] & ~SHADER_WORDS).to_u64(), 0); assert b.load(0, mut words) }
+                }
+            }
+            assert steps[0] == first
+        }
+    }
+}
+
+priv struct Low { on: bool = false, down: f32 }
+
+priv fn partly(s: Low, mut ui: Ui<Say>) {
+    ui.scroll(Style { w: .Fill, h: .Fill, pad: Insets { t: s.down } }) { mut ui =>
+        ui.effect(HALF, [if s.on { 1.0 } else { 0.0 }], Style { w: .Fill, h: .Px(40.0) }) { mut ui => ui.label("Half") }
+    }
+}
+
+priv fn partly_on(mut _s: Low, move _msg: Say, mut _work: Work<Say>) { }
+
+test "of an effect that changes only what is in sight is drawn, and all of it once when it stays as it is" {
+    provide { std.sys.Host } {
+        let app = App.new<Low, Say>(Low { down: 0.0 }, test_fonts()?, 100.0, 100.0)
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(1024, 0)
+        let atlas: Vec<u8> = Vec.filled(65536, 0)
+        let view = Box2 { x0: 0, y0: 0, x1: 200, y1: 200 }
+        // How far down it is, and the rows of its 80 that are drawn then, with one more to either side for the pixels between them.
+        for (on, down, first, last) in [(false, 80.0f32, 0u32, 42u32), (false, 70.0, 0, 80), (false, 90.0, 0, 0), (true, 90.0, 0, 22), (false, -30.0, 59, 80), (false, 0.0, 0, 80)] {
+            app.state = Low { on, down }
+            app.refresh()
+            let _ = app.frame(0.0, partly, partly_on)
+            let _ = b.build(app.list, app.fonts, view, 2.0, mut boxes, mut atlas, 256, false)
+            let steps: Vec<u32> = Vec.filled(64, 0)
+            let _ = b.steps(mut steps)
+            if last == 0 { assert steps[0] == flodd.gpu.BIND; continue }
+            assert steps[0] == flodd.gpu.LOAD
+            let words: Vec<u32> = Vec.filled((steps[2] & ~SHADER_WORDS).to_u64(), 0)
+            assert b.load(0, mut words) && "${words[0] & 0xffff} ${words[0] >> 16}" == "$first $last"
+        }
+    }
+}
+
+test "on a screen with very many pixels an effect that follows the page has fewer of them until it rests" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        app.list.chip = true
+        app.has_pixels(3.0)
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(1024, 0)
+        let atlas: Vec<u8> = Vec.filled(65536, 0)
+        let view = Box2 { x0: 0, y0: 0, x1: 300, y1: 300 }
+        // When its input changes, how wide the texture is that is drawn, or 0 for none, and whether a frame follows.
+        for (now, on, wide, more) in [(0.0f64, false, 300u32, false), (16.0, true, 200, true), (32.0, true, 0, true), (150.0, true, 300, false), (166.0, false, 200, true)] {
+            app.state.on = on
+            app.refresh()
+            assert app.frame(now, half_page, demo_on).animating == more
+            let _ = b.build(app.list, app.fonts, view, 3.0, mut boxes, mut atlas, 256, false)
+            drop_spaces(mut b)
+            let steps: Vec<u32> = Vec.filled(64, 0)
+            let _ = b.steps(mut steps)
+            if wide == 0 { assert steps[0] == flodd.gpu.BIND; continue }
+            assert steps[0] == flodd.gpu.LOAD
+            let words: Vec<u32> = Vec.filled((steps[2] & ~SHADER_WORDS).to_u64(), 0)
+            // The shader comes once for both textures.
+            assert b.load(steps[1].to_u64(), mut words) && words[3] == wide && words[5] == 100.0f32.to_bits() && (words[8] > 0) == (now == 0.0)
+        }
+    }
+}
+
+priv fn two_halves(_s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        for i in 0..2 { ui.effect(HALF, [i.to_f32()], Style { w: .Fill, h: .Px(40.0) }) { mut ui => ui.label("Half") } }
+    }
+}
+
+test "of two effects with the same new shader the first that a host asks for has its text" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        let b = flodd.gpu.Batch.new()
+        // Two pictures have gone, and the last place that is free is taken first.
+        for _ in 0..2 { b.pictures.places.push(flodd.shelf.Shown { key: 0, stamp: 0, level: 0, w: 0, h: 0, used: 0, state: .Empty }) }
+        let boxes: Vec<u32> = Vec.filled(1024, 0)
+        let atlas: Vec<u8> = Vec.filled(65536, 0)
+        let _ = app.frame(0.0, two_halves, demo_on)
+        let _ = b.build(app.list, app.fonts, Box2 { x0: 0, y0: 0, x1: 100, y1: 100 }, 1.0, mut boxes, mut atlas, 256, false)
+        let steps: Vec<u32> = Vec.filled(64, 0)
+        let _ = b.steps(mut steps)
+        let words: Vec<u32> = Vec.filled((steps[2] & ~SHADER_WORDS).to_u64(), 0)
+        assert steps[0] == flodd.gpu.LOAD && steps[4] == flodd.gpu.LOAD && b.load(steps[1].to_u64(), mut words) && words[8] > 0
+    }
+}
+
+test "a host gets the shaders of effects out of sight before they come, one at a time" {
+    provide { std.sys.Host } {
+        let host = flodd.embed.Host.open<Low, Say>(Low { down: 200.0 }, 100.0, 100.0, 1.0, std.sys.Fs.read("assets/WorkSans.fonts")?)?
+        let none: Vec<u32> = []
+        let damage: Vec<i32> = []
+        let boxes: Vec<u32> = Vec.filled(4000, 0)
+        let atlas: Vec<u8> = Vec.filled(256 * 256, 0)
+        // What the host says, how far down the effect is, and how wide its texture is then.
+        for (says, down, wide) in [(0u32, 200.0f32, 0u32), (EARLY, 200.0, 1), (EARLY, 200.0, 0), (EARLY, 0.0, 100)] {
+            host.app.state.down = down
+            host.app.refresh()
+            let _ = host.frame(0.0, mut none, mut damage, partly, partly_on)
+            let info: [u32; 3] = [says, 0, 0]
+            assert host.boxes(mut boxes, mut atlas, 256, false, mut info) == 0
+            let steps: Vec<u32> = Vec.filled(64, 0)
+            let _ = host.steps(mut steps)
+            if wide == 0 { assert steps[0] != flodd.gpu.LOAD; continue }
+            assert steps[0] == flodd.gpu.LOAD
+            let words: Vec<u32> = Vec.filled((steps[2] & ~SHADER_WORDS).to_u64(), 0)
+            assert host.load(steps[1], mut words) && words[3] == wide && (words[8] > 0) == (wide == 1)
+        }
+    }
+}
+
+test "an effect in sight with a new shader keeps its size when the host asks for shaders early" {
+    provide { std.sys.Host } {
+        let host = flodd.embed.Host.open<Low, Say>(Low { down: 0.0 }, 100.0, 100.0, 1.0, std.sys.Fs.read("assets/WorkSans.fonts")?)?
+        let none: Vec<u32> = []
+        let damage: Vec<i32> = []
+        let boxes: Vec<u32> = Vec.filled(4000, 0)
+        let atlas: Vec<u8> = Vec.filled(256 * 256, 0)
+        let _ = host.frame(0.0, mut none, mut damage, partly, partly_on)
+        let info: [u32; 3] = [EARLY, 0, 0]
+        assert host.boxes(mut boxes, mut atlas, 256, false, mut info) == 0
+        let steps: Vec<u32> = Vec.filled(64, 0)
+        let _ = host.steps(mut steps)
+        let words: Vec<u32> = Vec.filled((steps[2] & ~SHADER_WORDS).to_u64(), 0)
+        assert steps[0] == flodd.gpu.LOAD && host.load(steps[1], mut words) && words[3] == 100 && words[8] > 0
+    }
+}
+
+test "the steps become the text of a shader" {
+    assert flodd.effect.unpack(HALF.code).text() == "EFFECT{vec2 r0=at,r1=size;\nvec4 r2;\nvec2 r3;\nfloat r4;\nvec4 r5;\nr2=vec4(0e0);\nfor(int i=0;i<1;i++){\nr3=r0/r1;\nr4=float(5e-1<r3.y);\nif(r4>0.0){\nbreak;\n}\nr5=vec4(u_in[0].x,r3.x,0e0,1e0);\nr2=r5;\n}\nreturn r2;}\n"
+}
+
+/// In the left half the first picture, and in the right one what the upper edge of the second one has, however far above it that is:
+///
+/// ```
+/// vec2 p = gl_FragCoord.xy / uSize;
+/// c = p.x < 0.5 ? texture(uFirst, p) : texture(uSecond, vec2(p.x * 2.0 - 1.0, -3.0));
+/// ```
+priv const COPIED: Effect = Effect { id: 1825431857584368748, code: "B448428248<00:24020605004_2PP24X2kP1608XA8Ha2_Q2:0Hi@<Hi2g@<a1P3RP1>a1a3_Q2@2i1XS2:P1X1P2PP24X1" }
+
+priv fn copied_page(_s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui => ui.picture_effect(COPIED, [], ["red", "ramp"], Style { w: .Fill, h: .Px(40.0) }) { mut _ui => () } }
+}
+
+/// Grey from the left to the right, and in its lower row blue.
+priv fn ramp() -> Vec<u8> fails { image.Error } {
+    let pixels: Vec<u8> = []
+    for v in [0u8, 60, 120, 180] { for one in [v, v, v, 255] { pixels.push(one) } }
+    for _ in 0..4 { for one in [0u8, 0, 255, 255] { pixels.push(one) } }
+    image.png_encode(image.Image { w: 4, h: 2, pixels: move pixels })?
+}
+
+test "an effect that reads pictures shows once all of them are here, and again when one changes" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        app.add_picture("red", plain(8, 8, RED)?)?
+        let c = flodd.raster.Canvas.new(100.0, 100.0, 1.0)
+        let px: Vec<u32> = Vec.filled(10000, 0)
+        let draw: u32 = 0
+        while draw < 4 {
+            if draw == 2 { app.add_picture("ramp", ramp()?)?; app.repaint_picture(key_of("ramp")) }
+            let _ = app.frame(draw.to_f64(), copied_page, demo_on)
+            let _ = c.draw(app.list, app.fonts, mut px)
+            // The second one is not known before the third round, and has no pixels before the fourth.
+            assert (px[2 * 100 + 20] == 0xff0000c8) == (draw == 3)
+            for key in decode_waiting(mut c.shelf, app.list.pictures) { app.repaint_picture(key) }
+            draw += 1
+        }
+        // Between two of its pixels, and at the right end the last one alone.
+        assert px[2 * 100 + 50] == 0xff000000 && px[2 * 100 + 75] == 0xff5c5c5c && px[38 * 100 + 99] == 0xffb4b4b4
+        app.add_picture("red", plain(8, 8, Color { r: 0, g: 9, b: 0 })?)?
+        app.repaint_picture(key_of("red"))
+        for t in [5.0f64, 6.0] {
+            let _ = app.frame(t, copied_page, demo_on)
+            let _ = c.draw(app.list, app.fonts, mut px)
+            for key in decode_waiting(mut c.shelf, app.list.pictures) { app.repaint_picture(key) }
+        }
+        assert px[2 * 100 + 20] == 0xff000900
+    }
+}
+
+test "an effect on a still page shows a picture that the host brings later" {
+    provide { std.sys.Host } {
+        let h = flodd.embed.Host.open<Demo, Say>(Demo { }, 100.0, 100.0, 1.0, std.sys.Fs.read("assets/WorkSans.fonts")?)?
+        let px: Vec<u32> = Vec.filled(10000, 0)
+        let damage: [i32; 4] = [0; 4]
+        assert h.picture("red", plain(8, 8, RED)?)
+        for t in [0.0f64, 1.0, 2.0] { let _ = h.frame(t, mut px, mut damage, copied_page, demo_on); let _ = h.decode_waiting() }
+        assert h.picture("ramp", ramp()?)
+        for t in [3.0f64, 4.0, 5.0] { let _ = h.frame(t, mut px, mut damage, copied_page, demo_on); let _ = h.decode_waiting() }
+        assert px[2 * 100 + 20] == 0xff0000c8
+        // A host that loads the files itself asks without bytes.
+        assert h.picture("red", []) && h.picture("ramp", []) && !h.picture("blue", [])
+    }
+}
+
+test "the graphics chip gets the places of the pictures behind the text" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        app.add_picture("red", plain(8, 8, RED)?)?
+        app.add_picture("ramp", ramp()?)?
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(1024, 0)
+        let atlas: Vec<u8> = Vec.filled(65536, 0)
+        let steps: Vec<u32> = Vec.filled(64, 0)
+        let view = Box2 { x0: 0, y0: 0, x1: 100, y1: 100 }
+        let _ = app.frame(0.0, copied_page, demo_on)
+        let _ = b.build(app.list, app.fonts, view, 1.0, mut boxes, mut atlas, 256, true)
+        // Nothing to draw yet, only to decode.
+        assert b.steps(mut steps) == 0
+        for key in decode_waiting(mut b.pictures, app.list.pictures) { app.repaint_picture(key) }
+        let _ = app.frame(1.0, copied_page, demo_on)
+        let _ = b.build(app.list, app.fonts, view, 1.0, mut boxes, mut atlas, 256, false)
+        let count = b.steps(mut steps)
+        assert count >= 4
+        let at: u64 = 0
+        while steps[at + 2] & SHADER_WORDS == 0 || steps[at + 3] != 0 { at += 4 }
+        let words: Vec<u32> = Vec.filled((steps[at + 2] & ~SHADER_WORDS).to_u64(), 0)
+        assert b.load(steps[at + 1].to_u64(), mut words)
+        let end = 9 + (words[8].to_u64() + 3) / 4
+        assert words.len() == end + 2 && words[end] != words[end + 1] && b.pictures.places[words[end].to_u64()].key == key_of("red")
+        assert flodd.effect.unpack(COPIED.code).text().starts_with("uniform sampler2D u_p[4];\nEFFECT{") && flodd.effect.unpack(COPIED.code).text().contains("=texture(u_p[1],")
+    }
+}
+
+test "a damaged code is refused, or stays within what it has" {
+    let work: u64 = 0
+    for one in [HALF, COPIED] {
+        for n in 0..one.code.len() {
+            for put in ["", "z", "0", "9", "P", "<", "~"] {
+                let code = flodd.effect.unpack("${one.code[0..n]}$put${one.code[n + 1..]}")
+                let _ = code.text()
+                if one == COPIED { let _ = flodd.effect.pixels(code, [], 4, 1, Size { w: 8.0, h: 8.0 }, mut work) }
+            }
+            assert flodd.effect.pixels(flodd.effect.unpack("${one.code[0..n]}"), [], 8, 8, Size { w: 8.0, h: 8.0 }, mut work).len() == 64
+        }
+    }
+}
+
+priv fn night_page(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.effect(HALF, [], Style { w: .Fill, h: .Fill, bg: if s.on { Color { } } else { CLEAR } }) { mut _ui => () }
+    }
+}
+
+test "the colour below an effect says whether a clock on it has to be white" {
+    provide { std.sys.Host } {
+        for on in [false, true] {
+            let app = App.new<Demo, Say>(Demo { on }, test_fonts()?, 100.0, 100.0)
+            let _ = app.frame(0.0, night_page, demo_on)
+            assert app.list.dark_at(50.0, 1.0) == on
+        }
+    }
+}

@@ -19,7 +19,7 @@ import java.util.Map;
 
 /**
  * The orders QUERY and CHANGE with Android's own SQLite, which apps reach only from Java. It does the same as
- * platform/database/database.c, and packages/flodd/embed_work.blood says what the bytes mean.
+ * platform/database/database.c, and packages/flodd/host/embed_work.blood says what the bytes mean.
  */
 final class Database {
     private static final int INT = 1, REAL = 2, TEXT = 3, BLOB = 4, HEAD = 24, CELL = 12, WINDOW = 16 << 20;

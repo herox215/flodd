@@ -1,0 +1,123 @@
+/// Ready-made controls. Each one is built from the primitives in `build.blood` and takes its
+/// colours, shapes and sizes from a [[Theme]], so an app can write its own the same way.
+namespace flodd
+
+/// Padding of a text field, which centres one line in `height`. A pill needs more at its ends.
+priv fn field_pad(th: Theme) -> Insets { Insets.xy(if th.radius > 12.0 { 18.0 } else { 14.0 }, std.f32.max(0.0, (th.height - th.text_size * 1.375) * 0.5)) }
+
+/// What all fields look like: sunk into the card, with an edge that stays quiet until somebody types.
+priv fn field_look(th: Theme) -> Style {
+    Style {
+        w: .Fill, pad: field_pad(th), radius: th.round(th.height), bg: th.page
+        border: th.border, border_color: th.rim(), ring: true
+    }
+}
+
+/// A filled button.
+pub fn Ui.button<Msg>(mut ui: Ui<Msg>, label: str, th: Theme, move msg: Msg) {
+    let style = Style { h: .Least(th.height), pad: Insets.xy(20.0, 0.0), main: .Center, cross: .Center, radius: th.round(th.height), bg: th.accent, grain: th.grain }
+    ui.tappable(style, move msg) { mut ui =>
+        ui.text(label, TextStyle { size: th.text_size, color: th.on_accent, bold: true, align: .Center })
+    }
+}
+
+/// Two to five choices side by side of which one is on. `send` gets the index of the tapped one.
+@inline
+pub fn Ui.segments<Msg>(mut ui: Ui<Msg>, labels: [str], at: u64, th: Theme, send: (u64) -> Msg) {
+    ui.row(th.strip()) { mut ui => for i in 0..labels.len() { ui.segment(labels[i], i == at, th, send(i)) } }
+}
+
+/// What [[Ui.segments]] lie in.
+@inline(never)
+priv fn Theme.strip(th: Theme) -> Style {
+    if th.filled { return Style { w: .Fill, gap: 8.0 } }
+    Style { w: .Fill, pad: Insets.all(4.0), radius: std.f32.min(th.radius * 1.4, th.height * 0.5), bg: th.page, border: th.panel_border, border_color: th.line }
+}
+
+/// One choice of [[Ui.segments]], for a row of your own. The one that is on stands out on a card, on the page and on a strip.
+pub fn Ui.segment<Msg>(mut ui: Ui<Msg>, label: str, on: bool, th: Theme, move msg: Msg) {
+    ui.meaning(Meaning { role: .Choice, on })
+    let h = th.height - 8.0
+    let style = Style { h: .Least(h), grow: 1.0, main: .Center, cross: .Center, radius: th.round(h) }
+    let color = th.muted
+    if on {
+        if th.filled { style.bg = th.accent; style.grain = th.grain; color = th.on_accent } else { style.bg = th.calm(); style.border = th.border; style.border_color = th.rim(); color = th.text }
+    }
+    ui.tappable(style, move msg) { mut ui => ui.text(label, TextStyle { size: th.text_size * 0.9375, color, bold: on, lines: 1 }) }
+}
+
+/// An on/off switch with a sliding knob.
+pub fn Ui.switch<Msg>(mut ui: Ui<Msg>, on: bool, th: Theme, move msg: Msg) {
+    ui.meaning(Meaning { role: .Switch, on })
+    // The knob is as wide as a pill, or round.
+    let (w, h, knob, off) = if th.filled { (th.part(52.0), th.part(30.0), th.part(24.0), th.muted) } else { (th.part(56.0), th.part(28.0), th.part(32.0), th.muted.dim(0.5)) }
+    let high = th.part(24.0)
+    let edge = (h - high) * 0.5
+    let area = Style { w: .Px(w), h: .Px(th.touch), cross: .Center, radius: th.round(th.touch) }
+    ui.tappable(area, move msg) { mut ui =>
+        let t = ui.animate("knob", if on { 1.0 } else { 0.0 }, 160.0)
+        let track = Style {
+            w: .Px(w), h: .Px(h), radius: th.whole(h), bg: off.lerp(th.accent, t), pad: Insets { l: edge + (w - knob - edge * 2.0) * t, t: edge }
+            grain: if th.filled { th.grain.dim(t) } else { CLEAR }
+        }
+        ui.stack(track) { mut ui =>
+            ui.box(Style { w: .Px(knob), h: .Px(high), radius: th.whole(high), bg: Color.hex(0xffffff) })
+        }
+    }
+}
+
+/// A box for a check mark.
+pub fn Ui.checkbox<Msg>(mut ui: Ui<Msg>, on: bool, th: Theme, move msg: Msg) {
+    ui.meaning(Meaning { role: .Checkbox, on })
+    let side = th.part(24.0)
+    let area = Style { w: .Px(th.touch), h: .Px(th.touch), main: .Center, cross: .Center, radius: th.round(th.touch) }
+    ui.tappable(area, move msg) { mut ui =>
+        let t = ui.animate("fill", if on { 1.0 } else { 0.0 }, 140.0)
+        let ring = Style {
+            w: .Px(side), h: .Px(side), radius: std.f32.min(th.radius * 0.6, side * 0.5), main: .Center, cross: .Center, border: th.border * 1.5
+            border_color: th.rim(t), bg: th.accent.dim(t)
+        }
+        ui.stack(ring) { mut ui =>
+            if t > 0.0 { ui.icon(flodd.icons.CHECK, th.part(18.0), th.on_accent.dim(t)) }
+        }
+    }
+}
+
+/// A slider for a value from 0 to 1.
+@inline
+pub fn Ui.slider<Msg: std.Storable>(mut ui: Ui<Msg>, value: f32, th: Theme, send: (f32) -> Msg) {
+    let v = clampf(value, 0.0, 1.0)
+    ui.meaning(Meaning { role: .Slider, value: v })
+    ui.drag_area(Style { w: .Fill, h: .Px(th.touch), cross: .Center }, { x => send(x) }) { mut ui =>
+        ui.box(Style { w: .Fill, h: .Px(6.0), radius: th.round(6.0), bg: th.line })
+        ui.row(Style { w: .Fill, cross: .Center }) { mut ui =>
+            if v > 0.0 { ui.box(Style { h: .Px(6.0), grow: v, radius: th.round(6.0), bg: th.accent }) }
+            ui.box(Style { w: .Px(th.part(24.0)), h: .Px(th.part(24.0)), radius: th.whole(th.part(24.0)), bg: th.accent })
+            if v < 1.0 { ui.box(Style { grow: 1.0 - v }) }
+        }
+    }
+}
+
+/// A bar filled from 0 to 1 that moves smoothly to a new value.
+pub fn Ui.progress<Msg>(mut ui: Ui<Msg>, value: f32, th: Theme) {
+    let goal = clampf(value, 0.0, 1.0)
+    ui.meaning(Meaning { role: .Progress, value: goal })
+    ui.row(Style { w: .Fill, h: .Px(8.0), radius: th.round(8.0), bg: th.line }) { mut ui =>
+        let v = ui.animate("value", goal, 260.0)
+        if v > 0.0 { ui.box(Style { h: .Fill, grow: v, radius: th.round(8.0), bg: th.accent }) }
+        if v < 1.0 { ui.box(Style { grow: 1.0 - v }) }
+    }
+}
+
+/// A single-line text field with a border.
+@inline
+pub fn Ui.text_field<Msg>(mut ui: Ui<Msg>, value: str, hint: str, th: Theme, send: (str) -> Msg) {
+    let style = Style { h: .Least(th.height), ..field_look(th) }
+    ui.field(value, hint, TextStyle { size: th.text_size, color: th.text, mark: th.accent }, style) { x => send(x) }
+}
+
+/// A text field with several lines and a border. It grows from `least` to `most` rows.
+@inline
+pub fn Ui.text_area<Msg>(mut ui: Ui<Msg>, value: str, hint: str, th: Theme, least: u32, most: u32, send: (str) -> Msg) {
+    ui.area(value, hint, TextStyle { size: th.text_size, color: th.text, mark: th.accent }, field_look(th), least, most) { x => send(x) }
+}

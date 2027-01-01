@@ -1,5 +1,7 @@
 package dev.flodd;
 
+import static dev.flodd.Numbers.*;
+
 import android.graphics.Rect;
 import android.view.View;
 import android.view.ViewStructure;
@@ -12,7 +14,7 @@ import java.util.List;
  * children of the one view, by the numbers that {@link Reader} gives them.
  */
 final class Filling {
-    /** By the purpose of a field, as {@link FloddText} numbers it. The words that View does not have are those of androidx. */
+    /** By the purpose of a field, see PURPOSE in numbers.blood. The words that View does not have are those of androidx. */
     private static final String[] HINTS = {null, null, View.AUTOFILL_HINT_EMAIL_ADDRESS, null, View.AUTOFILL_HINT_PHONE, View.AUTOFILL_HINT_PASSWORD,
             View.AUTOFILL_HINT_PASSWORD, View.AUTOFILL_HINT_USERNAME, "newPassword", null, "smsOTPCode"};
 
@@ -34,7 +36,7 @@ final class Filling {
         this.manager = manager;
     }
 
-    private static String hint(Reader.Entry e) { return e.role == Reader.FIELD ? HINTS[(int) e.value] : null; }
+    private static String hint(Reader.Entry e) { return e.role == Role.FIELD ? HINTS[(int) e.value] : null; }
 
     /** Whether it needs to hear of changes. */
     boolean on() { return (begun || typing.purpose() != 0) && manager != null && manager.isEnabled(); }
@@ -46,7 +48,7 @@ final class Filling {
         boolean any = false;
         for (Reader.Entry e : entries) if (hint(e) != null) {
             any = true;
-            if (e.is(Reader.FOCUSED)) now = e;
+            if (e.is(Flag.FOCUSED)) now = e;
         }
         boolean same = before != null && now != null && before.number == now.number;
         if (before != null && !same) manager.notifyViewExited(view, before.number);
@@ -84,11 +86,11 @@ final class Filling {
             field.setAutofillType(View.AUTOFILL_TYPE_TEXT);
             field.setAutofillHints(new String[] {hint(e)});
             // The core gives out a password only while the person is in it.
-            field.setAutofillValue(AutofillValue.forText(e.is(Reader.FOCUSED) ? typing.text() : e.content));
+            field.setAutofillValue(AutofillValue.forText(e.is(Flag.FOCUSED) ? typing.text() : e.content));
             field.setClassName("android.widget.EditText");
             field.setInputType(FloddText.type((int) e.value));
             field.setHint(e.label);
-            field.setFocused(e.is(Reader.FOCUSED));
+            field.setFocused(e.is(Flag.FOCUSED));
             field.setDimens(e.box.left, e.box.top, 0, 0, e.box.width(), e.box.height());
         }
     }

@@ -1,4 +1,4 @@
-// The orders of packages/flodd/gear.blood, in an app that uses one of them: any file, the clipboard, sounds, lines to a server and more.
+// The orders of packages/flodd/extras/device/gear.blood, in an app that uses one of them: any file, the clipboard, sounds, lines to a server and more.
 #include "../desktop/desk.h"
 #include "window.h"
 #include <libsoup/soup.h>
@@ -66,9 +66,9 @@ static void picked(GObject *source, GAsyncResult *result, gpointer raw) {
         char *name = g_file_get_basename(p->file);
         char *kind = g_content_type_guess(name, (const guchar *)bytes, len, NULL), *type = g_content_type_get_mime_type(kind);
         char *head = g_strdup_printf("Name: %s\nType: %s", g_strdelimit(name, "\n", ' '), type ? type : "");
-        desk_answer(p->id, DONE, head, strlen(head), bytes, len);
+        desk_answer(p->id, RESULT_DONE, head, strlen(head), bytes, len);
         g_free(head); g_free(type); g_free(kind); g_free(name);
-    } else answer(p->id, STORAGE);
+    } else answer(p->id, RESULT_STORAGE);
     g_free(bytes);
     g_object_unref(p->file);
     g_free(p);
@@ -76,7 +76,7 @@ static void picked(GObject *source, GAsyncResult *result, gpointer raw) {
 
 static void chosen(GObject *dialog, GAsyncResult *result, gpointer raw) {
     GFile *file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(dialog), result, NULL);
-    if (!file) { answer(GPOINTER_TO_UINT(raw), DISMISSED); return; }
+    if (!file) { answer(GPOINTER_TO_UINT(raw), RESULT_DISMISSED); return; }
     Picked *p = g_new(Picked, 1);
     *p = (Picked){GPOINTER_TO_UINT(raw), file};
     g_file_load_contents_async(file, NULL, picked, p);
@@ -104,8 +104,8 @@ static void pick(uint32_t id, const char *kinds) {
 
 static void sound_moved(GObject *sound, GParamSpec *what, gpointer raw) {
     (void)what;
-    if (gtk_media_stream_get_error(GTK_MEDIA_STREAM(sound))) over(raw, REFUSED);
-    else if (gtk_media_stream_get_ended(GTK_MEDIA_STREAM(sound))) over(raw, DONE);
+    if (gtk_media_stream_get_error(GTK_MEDIA_STREAM(sound))) over(raw, RESULT_REFUSED);
+    else if (gtk_media_stream_get_ended(GTK_MEDIA_STREAM(sound))) over(raw, RESULT_DONE);
 }
 
 static void sound_ready(GObject *sound, GParamSpec *what, gpointer from) {
@@ -114,7 +114,7 @@ static void sound_ready(GObject *sound, GParamSpec *what, gpointer from) {
 }
 
 static void play(uint32_t id, const char *url, const char *head, const uint8_t *body, size_t len) {
-    if (!media_here()) { answer(id, REFUSED); return; }
+    if (!media_here()) { answer(id, RESULT_REFUSED); return; }
     char **how = g_strsplit(head, "\n", 3);
     Lasting *l = begin(id);
     if (len) {
@@ -131,7 +131,7 @@ static void play(uint32_t id, const char *url, const char *head, const uint8_t *
         l->sound = gtk_media_file_new_for_file(file);
         g_object_unref(file);
     }
-    if (!l->sound) { g_strfreev(how); over(l, STORAGE); return; }
+    if (!l->sound) { g_strfreev(how); over(l, RESULT_STORAGE); return; }
     gtk_media_stream_set_volume(l->sound, atof(how[0]) / 100);
     gtk_media_stream_set_loop(l->sound, *how[2] == '1');
     g_signal_connect(l->sound, "notify::prepared", G_CALLBACK(sound_ready), GUINT_TO_POINTER((guint)atoi(how[1])));
@@ -140,7 +140,7 @@ static void play(uint32_t id, const char *url, const char *head, const uint8_t *
     g_signal_connect(l->sound, "notify::error", G_CALLBACK(sound_moved), l);
     gtk_media_stream_play(l->sound);
     // A system without the parts to play it says so at once, before the signals.
-    if (gtk_media_stream_get_error(l->sound)) over(l, REFUSED);
+    if (gtk_media_stream_get_error(l->sound)) over(l, RESULT_REFUSED);
 }
 
 // Lines
@@ -152,7 +152,7 @@ static void line_heard(SoupWebsocketConnection *line, gint type, GBytes *message
     desk_answer(((Lasting *)raw)->id, type == SOUP_WEBSOCKET_DATA_TEXT ? 200 : 202, NULL, 0, bytes, len);
 }
 
-static void line_closed(SoupWebsocketConnection *line, gpointer raw) { (void)line; over(raw, OFFLINE); }
+static void line_closed(SoupWebsocketConnection *line, gpointer raw) { (void)line; over(raw, RESULT_OFFLINE); }
 
 static void line_open(GObject *session, GAsyncResult *result, gpointer raw) {
     GError *error = NULL;
@@ -162,7 +162,7 @@ static void line_open(GObject *session, GAsyncResult *result, gpointer raw) {
     if (!line) {
         bool refused = g_error_matches(error, G_TLS_ERROR, G_TLS_ERROR_BAD_CERTIFICATE);
         g_error_free(error);
-        over(l, refused ? REFUSED : OFFLINE);
+        over(l, refused ? RESULT_REFUSED : RESULT_OFFLINE);
         return;
     }
     l->line = line;
@@ -176,7 +176,7 @@ static void call(uint32_t id, const char *url) {
     static SoupSession *session;
     if (!session) session = soup_session_new();
     SoupMessage *message = strncmp(url, "wss://", 6) && strncmp(url, "ws://", 5) ? NULL : soup_message_new("GET", url);
-    if (!message) { answer(id, REFUSED); return; }
+    if (!message) { answer(id, RESULT_REFUSED); return; }
     Lasting *l = begin(id);
     l->stop = g_cancellable_new();
     soup_session_websocket_connect_async(session, message, NULL, NULL, G_PRIORITY_DEFAULT, l->stop, line_open, GUINT_TO_POINTER(id));
@@ -203,11 +203,11 @@ static void full(bool on) {
     if (on) gtk_window_fullscreen(window); else gtk_window_unfullscreen(window);
 }
 
-static void network(GNetworkMonitor *monitor, gboolean there, gpointer raw) { (void)monitor; if (there) over(raw, DONE); }
+static void network(GNetworkMonitor *monitor, gboolean there, gpointer raw) { (void)monitor; if (there) over(raw, RESULT_DONE); }
 
 static void online(uint32_t id) {
     GNetworkMonitor *monitor = g_network_monitor_get_default();
-    if (g_network_monitor_get_network_available(monitor)) { answer(id, DONE); return; }
+    if (g_network_monitor_get_network_available(monitor)) { answer(id, RESULT_DONE); return; }
     Lasting *l = begin(id);
     l->online = g_signal_connect(monitor, "network-changed", G_CALLBACK(network), l);
 }

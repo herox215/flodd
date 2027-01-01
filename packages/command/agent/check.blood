@@ -216,7 +216,7 @@ priv fn compiled(words: Vec<str>, root: str) -> Result needs { command.tools.Sys
 /// Calls that AGENTS.md, the guide or the comparison with Flutter name and that no longer exist.
 priv fn guide_calls() -> Result needs { std.sys.Fs } fails { std.sys.IoError } {
     let known: Vec<str> = ["insets", "labels", "hover", "web", "tokens"]
-    for path in command.tools.listed("packages/flodd", ".blood")? { for f in pattern("pub fn Ui\\.(\\w+)").all(read(path)?) { known.push(f.groups[0].clone()) } }
+    for path in command.tools.walk("packages/flodd", ".blood")? { for f in pattern("pub fn Ui\\.(\\w+)").all(read(path)?) { known.push(f.groups[0].clone()) } }
     let (out, calls) = (Result { }, pattern("\\bui\\.([a-z]\\w*)"))
     for name in ["AGENTS.md", "docs/guide.md", "docs/flutter.md"] {
         let lines = read(name)?.split("\n")
@@ -231,7 +231,8 @@ priv fn guide_calls() -> Result needs { std.sys.Fs } fails { std.sys.IoError } {
 priv fn written() -> Result needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     try {
         let lines = command.tools.strays()?.map { one => "${one.0}: its exports are not those of ${command.tools.HELLO} | fix: `flodd tool embeds`" }
-        lines.append_move(command.tools.old_numbers()?.map { one => "${one.0}: its numbers are not those of ${command.tools.NUMBERS} | fix: `flodd tool orders`" })
+        lines.append_move(command.tools.old_numbers()?.map { one => "${one.0}: its numbers are not those of ${command.tools.NUMBERS} | fix: `flodd tool numbers`" })
+        lines.append_move(command.tools.old_abilities()?.map { one => "${one.0}: its table of platforms is not what their code can do | fix: `flodd tool abilities`" })
         Result { lines }
     } catch { command.Refused { why, .. } => fail problem(why), _ => ? }
 }

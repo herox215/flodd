@@ -132,7 +132,7 @@ snackbar: ui.snackbar(s.on, "Text", 0.0, th) { mut _ui => () }
 date_picker [icons]: ui.date_picker(flodd.Dates { shown: flodd.Day { year: 2026, month: 12, day: 28 } }, flodd.DateWords.english(), th) { _d => Msg.Add }
 time_picker: ui.time_picker(flodd.Time { hour: 9 }, 5, "Hour", "Minute", th) { _t => Msg.Add }
 
-# Orders of packages/flodd/device.blood, which stand in `on` instead. Their part of the host is not in these numbers.
+# Orders of packages/flodd/extras/device/device.blood, which stand in `on` instead. Their part of the host is not in these numbers.
 share: w.share(flodd.Share { text: "Text", url: "https://a.b" }, .Start)
 share_file: w.share_file("a.txt", "text/plain", std.bytes.of_str("Text"), .Start)
 photo: w.photo(.Camera, .Start)

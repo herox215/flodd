@@ -1,5 +1,5 @@
 #version 300 es
-// One corner of a solid; packages/flodd/space_gpu.blood describes the numbers, and solid.vert draws it.
+// One corner of a solid; packages/flodd/extras/space/space_gpu.blood describes the numbers, and solid.vert draws it.
 layout(location = 3) in vec4 a_a;
 layout(location = 4) in vec4 a_b;
 layout(location = 5) in vec4 a_c;

@@ -1,0 +1,171 @@
+/// What each platform can do for an app, read from the code of the platforms themselves: `flodd tool abilities` writes the table of docs/guide.md, `flodd api`
+/// says it with each call, and `flodd check` names a table that is out of date.
+///
+/// A call such as `w.buzz` makes an order, and a platform can do it when its code answers that order with more than a refusal.
+namespace command.tools
+
+const GUIDE: str = "docs/guide.md"
+priv const PLATFORMS: [str; 6] = ["Web", "Android", "macOS", "iPhone and iPad", "Linux", "Terminal"]
+/// The jobs whose orders have another name in host/numbers.blood.
+priv const RENAMED: [(str, str); 3] = [("KEYS", "SHORTCUTS"), ("HELD", "CONTROLS"), ("CANCEL", "FORGET")]
+
+/// A call as an app writes it, and on which of `PLATFORMS` it works.
+pub struct Ability { call: str, file: str, on: Vec<bool> }
+
+/// The code of a platform, and the names of its files in small letters.
+struct Host { code: str, files: Vec<str> }
+
+priv fn host_in(folders: [str]) -> Host needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = Host { code: "", files: [] }
+    for folder in folders {
+        for ending in [".js", ".java", ".c", ".m", ".sh"] {
+            for path in walk(folder, ending)? {
+                if path.contains("/tests/") || path.starts_with("platform/android/dev/") || stem_of(path).lower() == "numbers" { continue }
+                out.code.push("\n${command.read_text(path)?}")
+                out.files.push(stem_of(path).lower())
+            }
+        }
+    }
+    out
+}
+
+/// Whether the name stands there, and not only as the beginning of a longer one.
+priv fn says(code: str, name: str) -> bool {
+    let from: u64 = 0
+    while find(code, name, from) is .Some(at) {
+        from = at + name.len()
+        if from == code.len() || !is_word(code.byte(from)) { return true }
+    }
+    false
+}
+
+/// A page answers by `DEVICE[ORDER.name] = ..`, or itself in jobs.js. Some scripts only refuse.
+fn web_answers(code: str, order: str) -> bool {
+    let name = "ORDER.${std.text.lower(order)}"
+    says(code, name) && !code.split("\n").any { line => says(line, name) && line.trim().ends_with("=> done(RESULT.refused)") }
+}
+
+/// On Linux, macOS and iOS the branch in desktop/desk.c may need a part that only some builds name, as in `#ifdef PROVES`, and it may hand the order on to
+/// `gear_order` of the platform. `own` is the code of the platform with its build scripts.
+fn desktop_answers(desk: str, own: str, order: str) -> bool {
+    let needs: Vec<str> = []
+    let lines = desk.split("\n")
+    for i in 0..lines.len() {
+        if lines[i].starts_with("#if") { needs.push(lines[i].clone()); continue }
+        if lines[i].starts_with("#endif") { needs.truncate(needs.len() - 1); continue }
+        // The branch for an app that was built without it.
+        if !lines[i].contains("case ORDER_$order:") || needs.any({ n => !n.starts_with("#ifdef ") }) { continue }
+        let handed = i + 1 < lines.len() && lines[i + 1].contains("gear_order(")
+        // The build gives the part, or looks whether the app has it.
+        return needs.all({ n => own.contains("-D${rest(n, 7)}") || own.contains("grep -q ${rest(n, 7)} ") }) && (!handed || own.contains("case ORDER_$order:"))
+    }
+    false
+}
+
+/// packages/console/jobs.blood has a branch that refuses what a terminal has not, and one that leaves it.
+fn terminal_answers(jobs: str, job: str) -> bool { !jobs.split("\n").any { line => line.contains(" | .") && (line.contains(".REFUSED,") || line.ends_with("=> {}")) && says(line, ".$job") } }
+
+/// What a function does, from its first line to its end.
+priv fn body_at(lines: Vec<str>, from: u64) -> str {
+    if lines[from].ends_with("}") { return lines[from].clone() }
+    let out = ""
+    for i in from..lines.len() { out.push("${lines[i]}\n"); if lines[i] == "}" { break } }
+    out
+}
+
+/// The words with a dot that stand right behind each `start`, such as `Buzz` in `job: .Buzz`.
+priv fn named_after(text: str, start: str) -> Vec<str> {
+    let (out, from): (Vec<str>, u64) = ([], 0)
+    while find(text, start, from) is .Some(at) { from = word_end(text, at + start.len()); out.push(cut(text, at + start.len(), from)) }
+    out
+}
+
+/// The job of the order that a function makes, by itself or through the first function `device_NAME` that it calls.
+priv fn job_in(body: str, bodies: Map<str, str>) -> str {
+    if body.contains("calling(") || body.contains("w.call_bytes(") { return "Call" }
+    for start in ["job: .", "job = ."] { if named_after(body, start).get_cloned(0) is .Some(job) { return job.clone() } }
+    for name in named_after(body, " device_") { if bodies.get_cloned(name) is .Some(other) { if other != body { return job_in(other, bodies) } } }
+    ""
+}
+
+/// Every call that makes an order, by the files and names of packages/flodd.
+fn abilities() -> Vec<Ability> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let sources: Vec<(str, Vec<str>)> = []
+    for path in walk("packages/flodd", ".blood")? { if !path.ends_with("_tests.blood") { sources.push((stem_of(path), command.read_text(path)?.split("\n"))) } }
+    let bodies: Map<str, str> = Map.new()
+    for (_, lines) in sources {
+        for i in 0..lines.len() {
+            if find(lines[i], "fn device_", 0) is .Some(at) && (at == 0 || at == 5) { let _ = bodies.insert(cut(lines[i], at + 10, word_end(lines[i], at + 10)), body_at(lines, i)) }
+        }
+    }
+    let hosts = [host_in(["platform/web"])?, host_in(["platform/android"])?, host_in(["platform/apple", "platform/macos"])?, host_in(["platform/apple", "platform/ios"])?, host_in(["platform/linux"])?]
+    let (desk, terminal) = (command.read_text("platform/desktop/desk.c")?, command.read_text("packages/console/jobs.blood")?)
+    let out: Vec<Ability> = []
+    for (file, lines) in sources {
+        for i in 0..lines.len() {
+            let (owner, first) = if lines[i].starts_with("pub fn Work.") { ("w", 12u64) } else if lines[i].starts_with("pub fn Ui.") { ("ui", 10u64) } else { continue }
+            let body = body_at(lines, i)
+            let (jobs, brings): (Vec<str>, Vec<str>) = ([], [])
+            if body.contains("ui.outside(") { jobs.push("Views") }
+            for name in named_after(body, "device_") {
+                let job = job_in(bodies.get_cloned(name) ?? "", bodies)
+                // Some take their job from the call.
+                if job.is_empty() { job = named_after(body, "device_$name(.").get_cloned(0) ?? "" }
+                if !job.is_empty() { jobs.push(job.clone()) }
+                // Code for `w.call` that Flodd itself brings, such as Push.java and push.js.
+                if job == "Call" && name != "call" { brings.push(name.clone()) }
+            }
+            if jobs.is_empty() { jobs = [job_in(body, Map.new())].to_vec().filter { job => !job.is_empty() } }
+            // A view of the app's own code is one that C only skips.
+            let own = body.contains("device_own(")
+            if jobs.is_empty() { continue }
+            let on: Vec<bool> = []
+            for p in 0..PLATFORMS.len() {
+                on.push(jobs.all { job =>
+                    let order = with_lines(job)
+                    for (ours, theirs) in RENAMED { if order == ours { order = theirs.clone() } }
+                    match p {
+                        0 => web_answers(hosts[0].code, order)
+                        1 => hosts[1].code.contains("case Order.$order:")
+                        5 => terminal_answers(terminal, job)
+                        _ => desktop_answers(desk, hosts[p].code, order)
+                    }
+                } && (brings.is_empty() || p < 5 && brings.all { b => hosts[p].files.contains(b) }) && (!own || p < 2))
+            }
+            out.push(Ability { call: "$owner.${cut(lines[i], first, word_end(lines[i], first))}", file: file.clone(), on })
+        }
+    }
+    out
+}
+
+/// Where it works, for `flodd api`, or nothing when that is everywhere.
+fn Ability.where(a: Ability) -> str {
+    let (yes, no): (Vec<str>, Vec<str>) = ([], [])
+    for p in 0..PLATFORMS.len() { if a.on[p] { yes.push(PLATFORMS[p].clone()) } else { no.push(PLATFORMS[p].clone()) } }
+    if no.is_empty() { "" } else { "Works on: ${std.text.join(yes, ", ")}. Not on: ${std.text.join(no, ", ")}." }
+}
+
+/// The calls that some platform lacks, as a table. Neighbours that are alike share a row.
+fn ability_table(all: Vec<Ability>) -> str {
+    let out = "${table_head()}\n|${"---|".repeat(PLATFORMS.len() + 1)}\n"
+    let i: u64 = 0
+    while i < all.len() {
+        let (a, names, n): (Ability, Vec<str>, u64) = (all[i].clone(), [], i)
+        while n < all.len() && all[n].file == a.file && all[n].on == a.on { names.push("`${all[n].call}`"); n += 1 }
+        i = n
+        if !a.on.contains(false) { continue }
+        out.push("| ${std.text.join(names, ", ")} |${std.text.join(a.on.map { on => if on { " yes |" } else { " no |" } }, "")}\n")
+    }
+    out
+}
+
+priv fn table_head() -> str { "| |${std.text.join(PLATFORMS.to_vec().map { p => " $p |" }, "")}" }
+
+/// The guide with the table of today, when it has another one.
+fn old_abilities() -> Vec<(str, str)> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let text = command.read_text(GUIDE)?
+    let .Some(from) = find(text, table_head(), 0) else { fail refuse("$GUIDE has no table that begins with ${table_head()}") }
+    let to = (find(text, "\n\n", from) ?? text.len() - 1) + 1
+    let table = ability_table(abilities()?)
+    if text[from..to] == table { [] } else { [(GUIDE.clone(), "${text[0..from]}$table${rest(text, to)}")] }
+}

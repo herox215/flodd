@@ -1,0 +1,289 @@
+/// All numbers that an app and its host agree on. They stand only here: `flodd tool numbers` writes them down for the hosts, in C, in Java and in
+/// JavaScript, and `flodd check` names what is not up to date.
+///
+/// A comment such as `// EVENT: kinds of an event` begins a group, and a host says the group with the number: `EVENT_DOWN` in C, `Event.DOWN` in Java and
+/// `EVENT.down` in JavaScript. A name that has the group in it already, because another number has the short one, is the same there.
+/// The bits that the core itself needs are groups of the same kind at their place: VIEW in core/pictures/views.blood and WORD in core/text/words.blood.
+namespace flodd.embed
+
+// EVENT: kinds of an event. `a`, `b` and `c` are described per kind; unused ones are 0.
+
+/// Pointer position in `a`, `b`; `c` is 1 for a mouse and 0 for a finger.
+pub const DOWN: u32 = 1
+pub const MOVE: u32 = 2
+pub const UP: u32 = 3
+pub const CANCEL: u32 = 4
+/// Position in `a`, `b`, distance in `c`; positive moves the content up, or left when `id` is 1.
+/// With `WHEEL_ZOOM` as `id`, for a wheel with Ctrl held, it makes a view of `Ui.zoom` smaller.
+pub const WHEEL: u32 = 5
+/// A `KEYS` index in `a`; `b` is 1 while Shift is held.
+pub const KEY: u32 = 6
+/// Width and height in logical pixels in `a`, `b`, physical pixels per logical pixel in `c`.
+pub const RESIZE: u32 = 7
+/// Left and top in `a`, `b`. `INSETS_END` follows with right and bottom.
+pub const INSETS_START: u32 = 8
+pub const INSETS_END: u32 = 9
+pub const PAUSE: u32 = 10
+/// The host draws words that the app's own font cannot, see `embed_words.blood`. Physical pixels per logical pixel in `a`.
+pub const SYSTEM_TEXT: u32 = 11
+/// A mouse without a pressed button in `a`, `b`, or (-1, -1) once it left. Send it again after a frame that
+/// changed something. The answer has `HAND` or `BEAM`, and `USED` when a frame is due.
+pub const HOVER: u32 = 12
+/// What the system is like, for apps that ask, see `native.blood`: `id` is a sum of the bits of AROUND, and `a` its accent colour
+/// as the number 0xRRGGBB, or -1 without one. `b` is how much larger texts should be, 0 or 1 for as they are, and `c` the language and region:
+/// four letters of five bits each, `a` being 1 and a missing one 0, so `de-AT` is 4, 5, 1, 20. Send it after the start and when something changed.
+pub const AROUND: u32 = 13
+/// The Back gesture of the system: how far it has come in `a`, from 0 to 1. `id` is 0 while it moves, 1 when it goes back and 2
+/// when it does not. Without `USED` in the answer no screen follows it, and the host sends `KEY` for Back as always.
+pub const BACK_SWIPE: u32 = 14
+
+// WHEEL: what the `id` of a `WHEEL` can be, beside 1 for sideways.
+
+/// A wheel with Ctrl held.
+pub const WHEEL_ZOOM: u32 = 2
+/// Added to `id` by a host that knows what two fingers on a touchpad do: they are on it, or they left it and the page rolls on.
+/// One of each without a distance tells when that begins.
+pub const WHEEL_HELD: u32 = 4
+pub const WHEEL_ROLLS: u32 = 8
+
+// AROUND: what the `id` of an `AROUND` is a sum of.
+
+/// The window lets the desktop shine through where the app paints nothing.
+pub const GLASS: u32 = 1
+pub const MOUSE: u32 = 2
+/// The person has chosen a dark look, or less movement.
+pub const DARK: u32 = 4
+pub const STILL: u32 = 8
+pub const CONTRAST: u32 = 16
+/// Something lies over the whole app, such as the ready-made first picture of a website, so pictures that come need not fade in.
+pub const COVERED: u32 = 32
+/// The person wants bold text in all apps.
+pub const BOLD_TEXT: u32 = 64
+pub const FAR: u32 = 128
+pub const SLOW: u32 = 256
+
+// KEY: the keys, by their place.
+
+priv const KEYS: [flodd.Key; 21] = [
+    .Backspace, .Delete, .Left, .Right, .Home, .End, .Enter, .Escape, .Back
+    .SelectAll, .Copy, .Cut, .Paste, .WordLeft, .WordRight
+    .Up, .Down, .Top, .Bottom, .Undo, .Redo
+]
+
+// ANSWER: bits of the answer to an event.
+
+pub const USED: u32 = 1
+/// Put `App.copied` on the clipboard.
+pub const COPY: u32 = 2
+/// Send the clipboard's text as `Event.Text`.
+pub const PASTE: u32 = 4
+/// The fingers move a view of `Ui.zoom`, so a host that can zoom as a whole must not.
+pub const HELD: u32 = 8
+/// The mouse is on something to tap, or on text to select or write.
+pub const HAND: u32 = 16
+pub const BEAM: u32 = 32
+
+// FRAME: bits of the answer to a frame.
+
+pub const CHANGED: u32 = 1
+pub const ANIMATING: u32 = 2
+pub const KEYBOARD: u32 = 4
+/// The focused field, its text or its selection changed: read [[Host.field]] again.
+pub const EDITED: u32 = 8
+/// Nothing is drawn yet: take the orders, answer the words among them, and ask again with the same time.
+pub const AGAIN: u32 = 64
+/// What a screen reader says changed, perhaps without `CHANGED`: with either, read [[Host.semantics]] again.
+pub const REWORDED: u32 = 128
+/// The top or bottom edge of the window is dark, so symbols of the system on it should be light.
+pub const DARK_TOP: u32 = 16
+pub const DARK_BOTTOM: u32 = 32
+/// `bits >> BACKS` is the number of Back presses the app will use, at most 255. A host with a
+/// history, such as a browser, keeps as many entries.
+pub const BACKS: u32 = 8
+
+// SENSE: what [[Host.semantics]] answers.
+
+pub const SAME: u32 = 0
+pub const NEW: u32 = 1
+pub const TOO_SMALL: u32 = 2
+
+/// Words per entry of the list.
+pub const SENSE_WORDS: u64 = 18
+
+// FLAG: bits of an entry of that list.
+
+pub const ON: u32 = 1
+pub const TAPS: u32 = 2
+pub const FOCUSED: u32 = 4
+pub const AWAY: u32 = 8
+/// A field with several lines.
+pub const LINES: u32 = 16
+/// Answers to `HOLD`, which is what a resting finger does.
+pub const HOLDS: u32 = 32
+/// Its name comes from `Ui.label` and may not be seen, so a mouse over it can show it.
+pub const NAMED: u32 = 64
+/// Laid out from right to left, so the left arrow key raises a slider.
+pub const BACK: u32 = 128
+/// It opens and closes something, which is shut or open now.
+pub const FLAG_SHUT: u32 = 256
+pub const FLAG_OPEN: u32 = 512
+/// What it holds is wrong. The status right after it says why.
+pub const WRONG: u32 = 1024
+/// It must be filled in.
+pub const NEEDED: u32 = 2048
+/// An action of the last entry before it that is none, for a reader that has a list of actions.
+pub const ASIDE: u32 = 4096
+
+// ACT: requests for [[Host.act]]. `value` is a slider's new value or the offset to scroll to.
+
+pub const TAP: u32 = 1
+pub const SET: u32 = 2
+pub const SCROLL: u32 = 3
+pub const SHOW: u32 = 4
+pub const FOCUS: u32 = 5
+pub const HOLD: u32 = 6
+
+// ROLE: what an entry is for a screen reader.
+
+priv fn role_number(r: flodd.Role) -> u32 {
+    match r {
+        .Auto => 0, .Hidden => 1, .Text => 2, .Heading => 3, .Status => 4, .Button => 5, .Checkbox => 6, .Switch => 7
+        .Choice => 8, .Slider => 9, .Progress => 10, .Field => 11, .Image => 12, .Group => 13, .Scroll => 14, .List => 15
+        .Row => 16, .Dialog => 17, .Link => 18, .Tabs => 19, .Menu => 20, .Choices => 21, .Table => 22, .Cell => 23, .Head => 24
+        .Navigation => 25, .Main => 26, .Alert => 27, .Actions => 28
+    }
+}
+
+// PURPOSE: what a field is for, as the tenth number of [[Host.field]] and the value of its entry in the list, by its place.
+
+priv const ENTRIES: [flodd.Entry; 11] = [.Plain, .Address, .Mail, .Number, .Phone, .Password, .Shown, .User, .NewPassword, .Search, .Code]
+
+// ORDER: kinds of an order, see `embed_work.blood`.
+
+pub const FETCH: u32 = 1
+pub const TIMER: u32 = 2
+pub const LOAD: u32 = 3
+pub const SAVE: u32 = 4
+pub const REMOVE: u32 = 5
+pub const FORGET: u32 = 6
+/// Turn a picture file into pixels, see `embed_pictures.blood`. Its numbers are a series of their own.
+pub const DECODE: u32 = 7
+/// Measure words that the system draws, or draw them, see `embed_words.blood`.
+pub const WORDS: u32 = 8
+pub const PIECES: u32 = 9
+
+/// Open the URL in the name outside the app. Needs no answer.
+pub const OPEN: u32 = 10
+/// The name holds the address of what is shown and the head its title. Needs no answer.
+pub const ADDRESS: u32 = 11
+/// Answer with an address as the body: the first order at once, and each later one when a person opens another.
+pub const VISIT: u32 = 12
+
+/// While a browser translates: the body holds all texts of the screen, each with U+001E behind it. It comes whenever they
+/// change, after the first answer with the number `SAID`.
+pub const TEXTS: u32 = 13
+/// The number of an answer that nobody ordered: the head is a text of the app, and the body what to show for it. An
+/// empty head brings back the texts of the app.
+priv const SAID: u32 = 0x40000000
+
+/// Open the share sheet. The head holds a title, a URL and the text, each on its line; the text may have several.
+/// The body of the answer says what happened instead, `copied` or `saved`, and is empty otherwise.
+pub const SHARE: u32 = 14
+/// Share the bytes of the body as a file: its name, and its type in the head.
+pub const FILE: u32 = 15
+/// Answer with a photo as the body. The number is 0 for the camera and 1 for one that the person has.
+pub const PHOTO: u32 = 16
+/// Show a notification. The name is the address that a tap on it opens. The head holds on a line each its tag, when it comes and its
+/// title, and then its text. When: empty for now, a number of milliseconds, or year, month, day, hour and minute of local time as five numbers.
+/// Without a title, take back the one of that tag; that needs no answer.
+pub const NOTE: u32 = 17
+
+/// Read from the SQLite database of that name, or change it in one transaction. The head holds the steps that make its tables,
+/// each with a zero byte behind it; `PRAGMA user_version` says how many have run. The number says how many statements the body
+/// has: each its SQL with a zero byte that the length leaves out, how many values it takes, how often it runs, and all the
+/// values, each a byte for its kind (0 null, 1 whole, 2 real, 3 text, 4 blob) and then 8 bytes, or a length and bytes.
+/// The body of the answer: columns, rows, changed rows, 0; the last id in 8 bytes; for each cell 12 bytes, which are kind and
+/// length * 8 in one number and then the number, or where its bytes start behind the cells; and then those bytes.
+pub const QUERY: u32 = 18
+pub const CHANGE: u32 = 19
+
+/// Answer with where the device is: latitude and longitude in degrees and the possible error in metres, three `f64` with the
+/// lowest byte first. The number is 1 for the best that the device can do, and 0 for about the part of the town.
+pub const PLACE: u32 = 20
+/// Show the camera until it sees a QR code or the bar code of goods, and answer with its text. The name is the word on the button
+/// that closes it, and the head a hint for the person.
+pub const SCAN: u32 = 21
+/// Answer with the date and time of the device's clock: year, month, day, hour and minute of local time as five numbers
+/// with a space between.
+pub const NOW: u32 = 22
+
+/// Answer with a file that the person picks: its bytes, and as headers `Name` and `Type`. The name holds what fits, such as `.csv,application/pdf`.
+pub const PICK: u32 = 23
+/// Put the text of the body on the clipboard. This and the next two need no answer.
+pub const CLIP: u32 = 24
+/// Let the phone tremble: 0 a tick, 1 a push, 2 for something done, 3 for something wrong.
+pub const BUZZ: u32 = 25
+/// The number is 1 to keep the screen on and 0 to let it go dark again.
+pub const AWAKE: u32 = 26
+/// Play the sound at the address in the name, or the one in the body, and answer when it is over. The head holds on a line each the volume
+/// in percent, from which millisecond, and 1 to begin again at the end. Cancelling it stops it.
+pub const SOUND: u32 = 27
+/// Open the web socket at the address in the name, with the protocols in the head. Answers with the status 101 when it is open, 200 with a text,
+/// 202 with bytes, or [[OFFLINE]] once it is closed. Cancelling it closes it.
+pub const SOCKET: u32 = 28
+/// Send the body on the web socket that the order of this number opened: a text, or bytes where the head is `bytes`. No answer.
+pub const TELL: u32 = 29
+/// Answer with the first of these shortcuts that is pressed, one on each line of the body.
+pub const SHORTCUTS: u32 = 30
+/// Answer when the person comes back to the app.
+pub const RETURNED: u32 = 31
+/// Answer when the device has a connection again, or at once when it has one.
+pub const ONLINE: u32 = 32
+/// Show exactly these views over the app, each in the body up to a byte 0x1e, and nothing else: with spaces between them a number that stays the same as
+/// long as it lives, what it is as a sum of the bits of VIEW, then x, y, width and height, and how much is cut off on the left, at the top, on the right and
+/// at the bottom.
+/// After a byte 0x1f each follow the address, or what the own view is made for, and a name. It needs no answer.
+pub const VIEWS: u32 = 33
+/// Read the secret of this name into the body of the answer (the number is 0), keep the body as it (1), or delete it (2).
+pub const SECRET: u32 = 34
+/// Let the person prove that it is them. The name says what for.
+pub const PROVE: u32 = 35
+/// Open the page at the address in the name to sign in, with `{back}`, `{state}` and `{challenge}` filled in, and answer with the address that it led back to.
+/// The headers are `Back` and `Verifier`. The head is a text for the end. Cancelling it stops waiting.
+pub const ENTER: u32 = 36
+/// Record the microphone for at most the milliseconds of the number, and answer with a sound file and the header `Type`. Cancelling it throws it away.
+pub const RECORD: u32 = 37
+/// End the recording of this number, which then has its answer. No answer to this one.
+pub const RECORDED: u32 = 38
+/// [[FETCH]] with an answer in pieces: first the status with the headers, then each piece as the body of an answer with the status 100, and at last [[DONE]].
+/// The number is how long nothing may come. Cancelling it hangs up.
+pub const STREAM: u32 = 39
+/// Answer with the next text that a web page inside the app says, and its website in the header `From` (the number is 0), or say the body to
+/// the pages of the website in the name (1), which needs no answer. Cancelling the first one ends the waiting.
+pub const TALK: u32 = 40
+/// Take the whole screen, without the bars of the system (the number has 1), and turn a phone on its side (2), or go back (0). No answer.
+pub const FULL: u32 = 41
+/// Run the code that the name stands for, `CLASS.what`, with the body. It answers with a body and headers, or first with the status 100 as often as it likes.
+/// Cancelling it tells the code to stop.
+pub const CALL: u32 = 42
+/// Answer with the status 100 and what is held, at once and with every change. The first line of the body has the names of the keys with a space between, as in
+/// `held.blood`. Each more line is a gamepad: its number, the left and the right stick, each to the right and ahead, and L2 and R2 in percent, and then its buttons.
+/// Keys count while no text is written and the window is in front. Cancelling it ends it.
+pub const CONTROLS: u32 = 43
+/// Run `compute` of the app with the body beside it, and answer with what it gives back, see `platform/compute`. Cancelling it may stop it.
+pub const COMPUTE: u32 = 44
+
+// RESULT: how an order ends. From 100 on it is the status of an HTTP reply.
+
+pub const DONE: u32 = 0
+pub const OFFLINE: u32 = 1
+pub const TIMEOUT: u32 = 2
+pub const MISSING: u32 = 3
+pub const STORAGE: u32 = 4
+pub const REFUSED: u32 = 5
+pub const DISMISSED: u32 = 6
+pub const CONFLICT: u32 = 7
+/// The status of a piece. No server ends with it.
+pub const PIECE: u32 = 100
+/// An order for words ends with the rest of the fonts, see `embed_words.blood`. No other order does, so it may share its number.
+pub const FONTS: u32 = 1

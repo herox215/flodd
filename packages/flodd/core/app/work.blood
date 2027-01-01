@@ -1,0 +1,294 @@
+/// Work that only the platform can do: requests, timers and storage. `on` orders it, the host takes
+/// the orders with [[App.next_order]], and each answer comes back to `on` as a message. The app
+/// never waits, and a test plays the host with the same two calls.
+namespace flodd
+
+@derive(Eq, Show)
+pub struct Header { name: str, value: str }
+
+/// A request over HTTP. `timeout` is in milliseconds and covers the whole answer. On the web the
+/// browser refuses other sites that do not allow this page (CORS).
+pub struct Request {
+    url: str
+    method: str = "GET"
+    headers: Vec<Header> = []
+    body: Vec<u8> = []
+    timeout: f64 = 30000.0
+}
+
+/// What an order brought: the server's answer, also one with an error status such as 404, or the
+/// bytes from the storage with status 200.
+@derive(Eq)
+pub struct Reply { status: u32 = 200, headers: Vec<Header> = [], body: Vec<u8> = [] }
+
+/// Why there is no reply.
+@derive(Copy, Eq, Show)
+pub enum Trouble {
+    /// No connection. A browser also says this when it blocked the request or distrusts the server.
+    Offline
+    Timeout
+    /// Nothing is stored under this key, the device does not know its place, or the message did not come from an order.
+    Missing
+    /// The device could not read or write, for example because it is full.
+    Storage
+    /// The host will not carry this out, for example because of a malformed URL or a server
+    /// whose certificate it does not trust. Trying again does not help.
+    Refused
+    /// The person said no, or closed what the system asked them.
+    Dismissed
+    /// A rule of the database, such as `UNIQUE`, forbids the change, so nothing of it happened.
+    Conflict
+}
+
+/// A status from 200 to 299.
+pub fn Reply.is_ok(r: Reply) -> bool { r.status >= 200 && r.status < 300 }
+
+/// The first header of that name in any case.
+pub fn Reply.header(r: Reply, name: str) -> Option<str> {
+    for h in r.headers { if same_name(h.name, name) { return .Some(h.value.clone()) } }
+    .None
+}
+
+/// The body as text. Bytes that are not UTF-8 become replacement characters.
+pub fn Reply.text(r: Reply) -> str { text_from(r.body) }
+
+priv fn same_name(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if lower(a.byte(i)) != lower(b.byte(i)) { return false } }
+    true
+}
+
+priv fn lower(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
+
+/// In the order of their numbers in `embed_work.blood`, which it counts on.
+@derive(Copy, Eq, Show)
+pub enum Job {
+    Fetch, Timer, Load, Save, Remove
+    /// The order of the same number needs no answer any more.
+    Cancel
+    /// Open `name` outside the app.
+    Open
+    /// `name` is the address of what the app shows, and `head` its title.
+    Address
+    /// Answer with the address that a person opens.
+    Visit
+    /// The body holds the texts of the screen for a translation, see `said.blood`. It needs no answer.
+    Texts
+    /// The orders of `device.blood`.
+    Share, File, Photo, Note
+    /// The orders of `database.blood`: statements that read, or that change something.
+    Query, Change
+    /// Three more of `device.blood`.
+    Place, Scan, Now
+    /// The orders of `gear.blood` and `socket.blood`.
+    Pick, Clip, Buzz, Awake, Sound, Socket, Tell, Keys, Returned, Online
+    /// Where the views of `views.blood` are.
+    Views
+    /// The orders of `safe.blood` and `record.blood`.
+    Secret, Prove, Enter, Record, Recorded
+    /// A request like `Fetch`, whose answer comes in pieces, see `stream.blood`.
+    Stream
+    /// Hear or tell a page of the web, see `talk.blood`.
+    Talk
+    /// Take the whole screen, see `gear.blood`.
+    Full
+    /// Code for one platform, see `call.blood`.
+    Call
+    /// Say what is held on the keyboard and on gamepads, see `held.blood`.
+    Held
+    /// Run `compute` of the app beside it, see `compute.blood`.
+    Compute
+}
+
+/// One piece of work for the host. What `name`, `head` and `ms` mean depends on the job.
+pub struct Order {
+    id: u32 = 0
+    job: Job
+    /// The delay of a timer or the time limit of a request.
+    ms: u32 = 0
+    /// A URL or a storage key.
+    name: str = ""
+    /// The method, then a line `Name: value` for each header.
+    head: str = ""
+    body: Vec<u8> = []
+}
+
+/// A message that waits for its order. What `job` saves or changes still happens when it is cancelled.
+@derive(Copy)
+priv struct Waiting<Msg> { id: u32, msg: Msg, job: Job }
+
+/// The third parameter of `on`. Every call answers at once with the number of the order. The
+/// message given with it arrives when the work is done, and `on` then finds the result in
+/// [[Work.reply]]. The message can say what the order was about, such as the number of a row.
+pub struct Work<Msg> {
+    /// Both are short, oldest first: a host takes the orders after each event.
+    priv orders: Vec<Order> = []
+    priv waiting: Vec<Waiting<Msg>> = []
+    priv last: u32 = 0
+    priv got: Result<Reply, Trouble> = .Err(.Missing)
+    /// What [[Work.address]] said last, and the title with it.
+    priv address: Option<str> = .None
+    priv title: str = ""
+    /// As in [[Around]].
+    language: u32 = 0
+    slow: bool = false
+    /// Pictures that the app takes over after `on`.
+    priv pictures: Vec<NewPicture> = []
+    /// See `offline.blood`.
+    priv keeping: Vec<Keeping<Msg>> = []
+}
+
+/// For a test that calls `on` by itself.
+pub fn Work.new<Msg>() -> Work<Msg> { Work { } }
+
+/// The longest time that a browser's timer can hold, about 24 days.
+priv const LONGEST_MS: f64 = 2147483647.0
+
+priv fn whole_ms(ms: f64) -> u32 {
+    if ms > 0.0 { std.f64.ceil(std.f64.min(ms, LONGEST_MS)).to_u32() } else { 0 }
+}
+
+/// A line break in a header would start another one.
+priv fn header_part(s: str) -> str { tidy(s, false) }
+
+fn Work.order<Msg>(mut w: Work<Msg>, move o: Order) -> u32 {
+    w.last = if w.last == std.u32.MAX { 1 } else { w.last + 1 }
+    w.orders.push(Order { id: w.last, ..move o })
+    w.last
+}
+
+/// Places an order whose answer comes with `then`.
+fn Work.ask<Msg>(mut w: Work<Msg>, move o: Order, move then: Msg) -> u32 {
+    let job = o.job
+    let id = w.order(move o)
+    w.waiting.push(Waiting { id, msg: move then, job })
+    id
+}
+
+priv fn Work.take<Msg>(mut w: Work<Msg>, id: u32) -> Option<Waiting<Msg>> {
+    for i in 0..w.waiting.len() { if w.waiting[i].id == id { return w.waiting.try_remove(i) } }
+    .None
+}
+
+/// The result that the current message brings. It is handed over, so only the first call gets it.
+pub fn Work.reply<Msg>(mut w: Work<Msg>) -> Result<Reply, Trouble> { std.mem.replace(mut w.got, .Err(.Missing)) }
+
+/// Sends a request.
+pub fn Work.fetch<Msg>(mut w: Work<Msg>, move r: Request, move then: Msg) -> u32 {
+    let head = header_part(r.method)
+    for h in r.headers { head.push("\n${header_part(h.name)}: ${header_part(h.value)}") }
+    let Request { url, body, timeout, .. } = move r
+    let id = w.order(device_fetch(whole_ms(timeout), move url, move head, move body))
+    w.waiting.push(Waiting { id, msg: move then, job: .Fetch })
+    id
+}
+
+/// Like the functions of `device.blood`: hosts leave out what no `device_NAME` in the finished app asks for.
+@inline(never)
+priv fn device_fetch(ms: u32, move url: str, move head: str, move body: Vec<u8>) -> Order { Order { job: .Fetch, ms, name: move url, head: move head, body: move body } }
+
+/// Sends `then` once after `ms` milliseconds. For a repeated one, order the next when it arrives.
+pub fn Work.after<Msg>(mut w: Work<Msg>, ms: f64, move then: Msg) -> u32 {
+    let id = w.order(device_timer(whole_ms(ms)))
+    w.waiting.push(Waiting { id, msg: move then, job: .Timer })
+    id
+}
+
+/// The same as [[Work.after]] for what goes by itself, such as a [[Ui.snackbar]]. It stays six times as long for people who listen to a screen reader, have
+/// Switch Control, or asked Android for more time. A browser does not tell.
+pub fn Work.linger<Msg>(mut w: Work<Msg>, ms: f64, move then: Msg) -> u32 { w.after(device_linger(ms, w.slow), move then) }
+
+@inline(never)
+priv fn device_linger(ms: f64, slow: bool) -> f64 { if slow { ms * 6.0 } else { ms } }
+
+@inline(never)
+fn device_timer(ms: u32) -> Order { Order { job: .Timer, ms } }
+
+/// Reads what [[Work.save]] stored under `key`, also in an earlier run of the app.
+pub fn Work.load<Msg>(mut w: Work<Msg>, key: str, move then: Msg) -> u32 {
+    let id = w.order(device_keep(.Load, key, []))
+    w.waiting.push(Waiting { id, msg: move then, job: .Load })
+    id
+}
+
+/// Keeps `bytes` on the device under `key`. Loads, saves and removals happen in their order.
+/// A failure only reaches the host's log; use [[Work.save_then]] to hear of it.
+pub fn Work.save<Msg>(mut w: Work<Msg>, key: str, bytes: [u8]) -> u32 {
+    w.order(device_keep(.Save, key, bytes))
+}
+
+pub fn Work.save_then<Msg>(mut w: Work<Msg>, key: str, bytes: [u8], move then: Msg) -> u32 {
+    let id = w.save(key, bytes)
+    w.waiting.push(Waiting { id, msg: move then, job: .Save })
+    id
+}
+
+/// Deletes a key. It is no failure when nothing is stored there.
+pub fn Work.remove<Msg>(mut w: Work<Msg>, key: str) -> u32 { w.order(device_keep(.Remove, key, [])) }
+
+@inline(never)
+priv fn device_keep(job: Job, key: str, bytes: [u8]) -> Order { Order { job, name: key.clone(), body: bytes.to_vec() } }
+
+/// Opens a page in a new tab, or on a phone in the browser. `url` starts with `https:`, `http:`, `mailto:` or
+/// `tel:`. Browsers allow it only in answer to a tap or key.
+pub fn Work.open<Msg>(mut w: Work<Msg>, url: str) { let _ = w.order(device_open(url)) }
+
+@inline(never)
+priv fn device_open(url: str) -> Order { Order { job: .Open, name: url.clone() } }
+
+/// Says where the app is, such as `notes/7`, and empty for its start. On the web this is the part of the URL after
+/// `#`, so a person can bookmark or share it, and `title` names the tab. Call it at the end of `on`; only a new
+/// address or title costs something. Phones have no use for it.
+pub fn Work.address<Msg>(mut w: Work<Msg>, address: str, title: str) {
+    if w.address is .Some(old) { if old == address && w.title == title { return } }
+    w.address = .Some(address.clone())
+    w.title = title.clone()
+    let _ = w.order(Order { job: .Address, name: address.clone(), head: title.clone() })
+}
+
+/// Sends `then` once when a person opens an address, which is the text of [[Work.reply]]. The first call is answered
+/// at once with the address that the app was started with. Call it again after each answer, for Forward and typed ones.
+pub fn Work.visit<Msg>(mut w: Work<Msg>, move then: Msg) {
+    let id = w.order(Order { job: .Visit })
+    w.waiting.push(Waiting { id, msg: move then, job: .Visit })
+}
+
+/// Makes sure that no message comes for an order. What it saves or changes still happens. An order that is
+/// already answered is ignored.
+pub fn Work.cancel<Msg>(mut w: Work<Msg>, id: u32) {
+    let .Some(waiting) = w.take(id) else { return }
+    if waiting.job is .Save | .Change { return }
+    let before = w.orders.len()
+    w.orders.retain { o => o.id != id }
+    if w.orders.len() == before { w.orders.push(Order { id, job: .Cancel }) }
+}
+
+/// Takes the oldest order that waits for the host.
+pub fn App.next_order<S, Msg>(mut app: App<S, Msg>) -> Option<Order> { app.work.orders.try_remove(0) }
+
+/// Hands in the result of an order: an empty [[Reply]] when it has none. Answers false when
+/// nobody waits for it.
+pub fn App.answer<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, id: u32, move got: Result<Reply, Trouble>, on: (mut S, move Msg, mut Work<Msg>) -> (), parts: Parts = Parts { }) -> bool {
+    if parts.web && app.ui.tree.web.waits(id) { app.took_picture(id, move got, parts); return true }
+    if parts.kept && app.work.kept_by(id) < app.work.keeping.len() {
+        let i = app.work.kept_by(id)
+        let .Some((msg, result)) = app.work.goes_on(i, id, move got) else { return true }
+        app.deliver(on, parts)
+        app.work.got = move result
+        app.send(msg, on, parts)
+        app.work.got = .Err(.Missing)
+        return true
+    }
+    let .Some(waiting) = app.work.take(id) else { return false }
+    app.deliver(on, parts)
+    app.work.got = move got
+    app.send(waiting.msg, on, parts)
+    app.work.got = .Err(.Missing)
+    true
+}
+
+/// Gives the app a message from outside the screen, such as one at the start that loads its data.
+pub fn App.send<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, move msg: Msg, on: (mut S, move Msg, mut Work<Msg>) -> (), parts: Parts = Parts { }) {
+    app.ui.out.push(move msg)
+    app.deliver(on, parts)
+}

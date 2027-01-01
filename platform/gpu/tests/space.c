@@ -60,16 +60,16 @@ static bool still(File fonts, float scale, float high, bool catch, bool fine, fl
     for (int round = 0; catch && round < 60; round++, r.now += 5000) {
         for (float y = 5; y < high; y += 15) for (float x = 5; x < W; x += 15) {
             if (y > high - 75 && x > 70 && x < 320) continue; // the buttons
-            event(&r, DOWN, 0, x, y, 0);
-            event(&r, UP, 0, x, y, 0);
+            event(&r, EVENT_DOWN, 0, x, y, 0);
+            event(&r, EVENT_UP, 0, x, y, 0);
         }
         fl_frame(r.app, r.now, NULL, 0, damage, 4);
         fl_frame(r.twin, r.now, NULL, 0, damage, 4);
     }
     for (int i = 0; i < 200; i++, r.now += 16) {
-        if (i == 30) { event(&r, DOWN, 0, W / 2 + PAUSE, high - 45, 0); event(&r, UP, 0, W / 2 + PAUSE, high - 45, 0); }
+        if (i == 30) { event(&r, EVENT_DOWN, 0, W / 2 + PAUSE, high - 45, 0); event(&r, EVENT_UP, 0, W / 2 + PAUSE, high - 45, 0); }
 #ifdef SAMPLES // the button that shows an effect over a photo or a space
-        if (i == 60) { event(&r, DOWN, 0, W / 2 + SAMPLES, high - ROW, 0); event(&r, UP, 0, W / 2 + SAMPLES, high - ROW, 0); }
+        if (i == 60) { event(&r, EVENT_DOWN, 0, W / 2 + SAMPLES, high - ROW, 0); event(&r, EVENT_UP, 0, W / 2 + SAMPLES, high - ROW, 0); }
 #endif
 #if defined(SURFACES) || defined(SAMPLES)
         need(pictures(r.app, NULL) == pictures(r.twin, r.gl), "the same pictures for both");

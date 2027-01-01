@@ -1,0 +1,33 @@
+/// Rows of premultiplied colours on the CPU, four pixels at a time.
+namespace flodd
+
+/// Lays premultiplied colours over a row.
+fn lay_inks(inks: [u32], mut px: [u32]) {
+    let i: u64 = 0
+    while i + 4 <= px.len() {
+        let ink = std.simd.u32x4.load_slice(inks, i)
+        let keep = std.simd.u32x4.splat(255) - (ink >> std.simd.u32x4.splat(24))
+        std.simd.u32x4.store_slice(std.simd.u32x4.wrapping_add(ink, weaken_four(std.simd.u32x4.load_slice(px, i), keep)), mut px, i)
+        i += 4
+    }
+    while i < px.len() { px[i] = inks[i] + weaken(px[i], 255 - (inks[i] >> 24)); i += 1 }
+}
+
+/// [[weaken]] for four pixels, each with a share of its own.
+@inline(always)
+priv fn weaken_four(c: simd<u32, 4>, a: simd<u32, 4>) -> simd<u32, 4> {
+    let two = std.simd.u32x4.splat(0xff00ff)
+    let by = a & std.simd.u32x4.splat(255)
+    by_255((c & two) * by, (c >> std.simd.u32x4.splat(8) & two) * by)
+}
+
+/// Red with blue and green with opacity, each times 255, as one colour again, rounded.
+@inline(always)
+priv fn by_255(rb: simd<u32, 4>, ga: simd<u32, 4>) -> simd<u32, 4> {
+    let two = std.simd.u32x4.splat(0xff00ff)
+    let half = std.simd.u32x4.splat(0x800080)
+    let eight = std.simd.u32x4.splat(8)
+    let even = std.simd.u32x4.wrapping_add(rb, half)
+    let odd = std.simd.u32x4.wrapping_add(ga, half)
+    std.simd.u32x4.wrapping_add(even, even >> eight & two) >> eight & two | std.simd.u32x4.wrapping_add(odd, odd >> eight & two) & std.simd.u32x4.splat(0xff00ff00)
+}

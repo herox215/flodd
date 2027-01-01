@@ -1,4 +1,4 @@
-// Gamepads of a Mac, iPhone or iPad, for packages/flodd/held.blood.
+// Gamepads of a Mac, iPhone or iPad, for packages/flodd/core/input/held.blood.
 #import <GameController/GameController.h>
 #include "desk.h"
 #import "window.h"

@@ -1,6 +1,6 @@
-// What the pages of packages/flodd/talk.blood say to the app and hear from it. They are in the guests of views.js.
+// What the pages of packages/flodd/extras/device/talk.blood say to the app and hear from it. They are in the guests of views.js.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 const said = []
 let ear

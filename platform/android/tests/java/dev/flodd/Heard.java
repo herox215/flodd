@@ -13,7 +13,7 @@ import java.util.Map;
 
 /** An app that calls code and keeps the answers. Its graphics chip works for 7 nanoseconds. */
 final class Heard {
-    final List<Jobs.Result> answers = new ArrayList<>();
+    final List<Jobs.Reply> answers = new ArrayList<>();
     private final Map<Integer, Runnable> stops = new HashMap<>();
     private final Calls calls;
 
@@ -39,7 +39,7 @@ final class Heard {
     void cancel(int id) { stops.remove(id).run(); }
     boolean brought(int id, boolean ok, Intent data) { return calls.brought(id, ok, data); }
 
-    Jobs.Result last() {
+    Jobs.Reply last() {
         shadowOf(Looper.getMainLooper()).idle();
         return answers.isEmpty() ? null : answers.get(answers.size() - 1);
     }

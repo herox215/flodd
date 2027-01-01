@@ -10,15 +10,15 @@ fn Item.line(i: Item, rects: bool = false) -> str {
     if !i.name.is_empty() { out.push(quote(i.name)) }
     if !i.test_id.is_empty() { out.push("#${i.test_id}") }
     if (i.role == "field" || i.role == "link") && !i.content.is_empty() { out.push("${if i.role == "field" { "=" } else { "to" }} ${quote(i.content)}") }
-    if i.is_switch() { out.push(if i.has(ON) { "on" } else { "off" }) }
+    if i.is_switch() { out.push(if i.has(flodd.embed.ON) { "on" } else { "off" }) }
     if i.is_scale() { out.push(fixed(i.value, 2)); if !i.content.is_empty() { out.push(quote(i.content)) } }
     if i.sorts() { out.push(i.way()) }
-    for (flag, word) in [(OPEN, "open"), (SHUT, "shut"), (NEEDED, "needed"), (WRONG, "wrong")] { if i.has(flag) { out.push(word.clone()) } }
+    for (flag, word) in [(flodd.embed.FLAG_OPEN, "open"), (flodd.embed.FLAG_SHUT, "shut"), (flodd.embed.NEEDED, "needed"), (flodd.embed.WRONG, "wrong")] { if i.has(flag) { out.push(word.clone()) } }
     if i.role == "list" { out.push("${i.row} rows") }
     if i.reach > 0.0 { out.push("scrolled ${whole(i.value)} of ${whole(i.reach)}") }
-    if i.has(FOCUSED) { out.push("focused") }
-    if i.has(HOLDS) { out.push("holds") }
-    if i.has(AWAY) { out.push("(out of sight)") }
+    if i.has(flodd.embed.FOCUSED) { out.push("focused") }
+    if i.has(flodd.embed.HOLDS) { out.push("holds") }
+    if i.has(flodd.embed.AWAY) { out.push("(out of sight)") }
     if rects { out.push("at ${whole(i.x)},${whole(i.y)} ${whole(i.w)}x${whole(i.h)}") }
     std.text.join(out, " ")
 }
@@ -28,7 +28,7 @@ fn Item.is_switch(i: Item) -> bool { one_of(["checkbox", "switch", "choice"], i.
 fn Item.is_scale(i: Item) -> bool { i.role == "slider" || i.role == "progress" }
 
 /// Whether it is the head of the column that a table is sorted by, and which way.
-fn Item.sorts(i: Item) -> bool { i.role == "head" && i.has(ON) }
+fn Item.sorts(i: Item) -> bool { i.role == "head" && i.has(flodd.embed.ON) }
 
 fn Item.way(i: Item) -> str { if i.value > 0.0 { "down" } else { "up" } }
 
@@ -36,13 +36,13 @@ fn Item.way(i: Item) -> str { if i.value > 0.0 { "down" } else { "up" } }
 fn App.screen(mut a: App, rects: bool = false, all: bool = true) -> str needs { Agent } fails { Problem, std.sys.IoError } {
     let items = a.items()?
     let away: u64 = 0
-    if !all { for i in items { if i.has(AWAY) { away += 1 } } }
+    if !all { for i in items { if i.has(flodd.embed.AWAY) { away += 1 } } }
     let (depth, out): (Vec<i64>, Vec<str>) = ([], [])
     for i in items {
         let deep = if i.parent == NIL { 0i64 } else { depth[i.parent.to_u64()] + 1 }
         let silent = i.is_silent()
         depth.push(if silent { deep - 1 } else { deep })
-        if silent || (away > FAR && i.has(AWAY)) { continue }
+        if silent || (away > FAR && i.has(flodd.embed.AWAY)) { continue }
         out.push("${"  ".repeat(deep.to_u64())}${i.line(rects)}")
     }
     if away > FAR { out.push(".. and $away more out of sight, see --all") }
@@ -143,7 +143,7 @@ priv fn App.reach(mut a: App, text: str) -> bool needs { Agent } fails { Problem
     for exact in [true, false] {
         for b in found {
             if (b.said().lower() == low) != exact { continue }
-            let _ = a.act(b.id, SHOW)?
+            let _ = a.act(b.id, flodd.embed.SHOW)?
             a.settle()?
             for i in a.items()? { if (if by_id { "#${i.test_id}" } else { i.name.clone() }).lower().contains(low) { return true } }
         }
@@ -180,8 +180,8 @@ priv fn App.is_outside(a: App, i: Item) -> bool {
 
 /// Scrolls an item into sight, at least its middle, where a finger lands, and answers it at its new place.
 fn App.bring(mut a: App, item: Item) -> Item needs { Agent } fails { Problem, std.sys.IoError } {
-    if !item.has(AWAY) && !a.is_outside(item) { return item.clone() }
-    let _ = a.act(item.id, SHOW)?
+    if !item.has(flodd.embed.AWAY) && !a.is_outside(item) { return item.clone() }
+    let _ = a.act(item.id, flodd.embed.SHOW)?
     a.settle()?
     let new = item.clone()
     for i in a.items()? { if i.id == item.id { new = i.clone() } }
@@ -199,14 +199,14 @@ fn App.scroller(mut a: App, name: str = "") -> Option<Item> needs { Agent } fail
 /// Scrolls the first list or page through until `name` is there.
 fn App.seek(mut a: App, name: str) needs { Agent } fails { Problem, std.sys.IoError } {
     let first = a.scroller()?
-    if first is .Some(at) { let _ = a.act(at.id, SCROLL)?; a.settle()? }
+    if first is .Some(at) { let _ = a.act(at.id, flodd.embed.SCROLL)?; a.settle()? }
     loop {
         let why = try { let i = a.find_any(name)?; let _ = a.bring(i)?; return } catch { Problem { why, missing } => Problem { why, missing }, _ => ? }
         let next: Option<Item> = .None
         if first is .Some(at) { for i in a.items()? { if i.id == at.id { next = .Some(i.clone()) } } }
         let .Some(i) = next else { fail why }
         if i.value >= i.reach - 1.0 { fail why }
-        let _ = a.act(i.id, SCROLL, i.value + std.f64.max(i.h * 0.8, 40.0))?
+        let _ = a.act(i.id, flodd.embed.SCROLL, i.value + std.f64.max(i.h * 0.8, 40.0))?
         a.settle()?
     }
 }

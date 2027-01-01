@@ -1,5 +1,5 @@
 #version 300 es
-// One instance is a layer of a look; packages/flodd/look_gpu.blood describes the numbers.
+// One instance is a layer of a look; packages/flodd/extras/look/look_gpu.blood describes the numbers.
 layout(location = 0) in highp uvec4 a_place;
 layout(location = 1) in highp uvec4 a_ink;
 layout(location = 2) in vec4 a_round;

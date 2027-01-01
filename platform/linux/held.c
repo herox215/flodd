@@ -1,4 +1,4 @@
-// Keys by their place and gamepads on Linux, for packages/flodd/held.blood.
+// Keys by their place and gamepads on Linux, for packages/flodd/core/input/held.blood.
 #include "desk.h"
 #include <errno.h>
 #include <fcntl.h>

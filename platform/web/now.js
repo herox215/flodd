@@ -1,6 +1,6 @@
-// The date and time, for the order NOW of packages/flodd/embed_work.blood.
+// The date and time, for the order NOW of packages/flodd/host/embed_work.blood.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 DEVICE[ORDER.now] = (_, done) => {
   const d = new Date()

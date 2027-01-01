@@ -33,19 +33,19 @@ static NSMutableDictionary<NSNumber *, FloddCall *> *open_calls; // that wait fo
     NSData *body = [said isKindOfClass:NSString.class] ? [said dataUsingEncoding:NSUTF8StringEncoding] : said, *lines = [head dataUsingEncoding:NSUTF8StringEncoding];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (open_calls[@(self->order)] != self) return;
-        if (code != PIECE) [self close];
+        if (code != RESULT_PIECE) [self close];
         desk_answer(self->order, code, lines.bytes, lines.length, body.bytes, body.length);
     });
 }
 
-- (void)answer:(id)said { [self end:DONE said:said head:nil]; }
-- (void)answer:(id)said head:(NSString *)head { [self end:DONE said:said head:head]; }
-- (void)more:(id)said { [self end:PIECE said:said head:nil]; }
-- (void)more:(id)said head:(NSString *)head { [self end:PIECE said:said head:head]; }
-- (void)refuse { [self end:REFUSED said:nil head:nil]; }
-- (void)dismiss { [self end:DISMISSED said:nil head:nil]; }
-- (void)missing { [self end:MISSING said:nil head:nil]; }
-- (void)offline { [self end:OFFLINE said:nil head:nil]; }
+- (void)answer:(id)said { [self end:RESULT_DONE said:said head:nil]; }
+- (void)answer:(id)said head:(NSString *)head { [self end:RESULT_DONE said:said head:head]; }
+- (void)more:(id)said { [self end:RESULT_PIECE said:said head:nil]; }
+- (void)more:(id)said head:(NSString *)head { [self end:RESULT_PIECE said:said head:head]; }
+- (void)refuse { [self end:RESULT_REFUSED said:nil head:nil]; }
+- (void)dismiss { [self end:RESULT_DISMISSED said:nil head:nil]; }
+- (void)missing { [self end:RESULT_MISSING said:nil head:nil]; }
+- (void)offline { [self end:RESULT_OFFLINE said:nil head:nil]; }
 
 @end
 

@@ -1,0 +1,129 @@
+/// Draws spaces and effects with all cores of a computer, for a host without a graphics chip that has threads, such as a terminal. Every other host leaves
+/// this file out. It draws the same as `space_paint.blood` and `effect_paint.blood` and with the same code, only cut into pieces that do not touch each
+/// other: the faces of some shapes each, and then some rows of the picture each.
+namespace flodd
+
+/// Rows of a picture that one core draws in one go, and shapes whose faces it finds.
+priv const ROWS: u64 = 8
+priv const SHAPES: u64 = 128
+
+/// So many times as much as one core may an effect take, because a computer has at least so many cores.
+priv const CREW: f32 = 4.0
+
+/// The faces of some shapes, and which of them each piece of the picture has.
+priv struct Heap3 { faces: Vec<Face> = [], rows: Vec<Vec<u32>> = [] }
+
+/// Draws all spaces and effects of the list ahead that have changed, as far as they are seen. [[flodd.raster.Canvas.draw]] finds them finished then.
+pub fn flodd.raster.Canvas.draw_ahead(mut c: flodd.raster.Canvas, list: DisplayList, parts: Parts) needs { std.tasks.Tasks } {
+    c.crew = CREW
+    let all = c.outer(list.damage)
+    let clip = all
+    for cmd in list.cmds {
+        match cmd {
+            .Clip { rect } => clip = c.outer(rect).cut(all)
+            .Film { rect, id, .. } => { if parts.effects { for e in list.extras.effects {
+                let box = rect.snap(c.scale)
+                if e.id != id || box.cut(clip).is_empty() { continue }
+                let size = Size { w: rect.w, h: rect.h }
+                let .Some((at, _, places)) = e.due(mut c, list, size, box, parts) else { continue }
+                if !c.stills[at].px.is_empty() { continue }
+                let (w, h) = (c.stills[at].w, c.stills[at].h)
+                let out: Vec<u32> = Vec.filled(w.to_u64() * h.to_u64(), 0)
+                let code = flodd.effect.unpack(e.effect.code, parts.samples)
+                if !code.steps.is_empty() {
+                    let stage = code.stage(e.inputs, w, h, size)
+                    std.tasks.par_for_chunks_mut(mut out, w.to_u64() * ROWS) { i, mut rows => let _ = stage.fill(i * ROWS, mut rows, c.shelf.places, places, parts.samples) }
+                }
+                c.stills[at].px = move out
+                c.stills[at].end = h.to_u64()
+            } }
+            if parts.space { for s in list.extras.spaces {
+                let box = rect.snap(c.scale)
+                if s.id != id || box.cut(clip).is_empty() { continue }
+                let (at, due, covers) = s.due(mut c, list, box, parts)
+                if due { let (w, h) = (c.stills[at].w, c.stills[at].h); c.stills[at].px = s.pixels_together(w, h, covers, c.covers, parts) }
+                let _ = c.lies_below(at, s.id)
+            } } }
+            _ => {}
+        }
+    }
+}
+
+/// See [[SpaceView.pixels]] and [[SpaceView.with_effects]].
+priv fn SpaceView.pixels_together(s: SpaceView, w: u32, h: u32, covers: [u64] = [], pyramids: [flodd.shelf.Shown] = [], parts: Parts = Parts { }) -> Vec<u32> needs { std.tasks.Tasks } {
+    if !s.swarms.is_empty() { return s.whole().pixels_together(w, h, covers, pyramids, parts) }
+    let shades = if parts.shade { s.depths_together(w, h) } else { Depths { } }
+    let e = Effects { fx: if parts.has_effects() { s.effects(w, h) } else { [] } }
+    if !e.fx.is_empty() && parts.mirrors && e.fx[20] > 0.0 {
+        e.w = (w + 1) / 2
+        e.h = (h + 1) / 2
+        let (there, same, seen) = s.in_mirror(e, shades)
+        e.mirror = there.draw_together(e.w, e.h, covers, pyramids, same, seen, parts)
+    }
+    let out = s.draw_together(w, h, covers, pyramids, shades, e, parts)
+    if !e.fx.is_empty() && parts.bloom && e.fx[51] > 0.0 {
+        let (gw, gh) = glow_size(w, h)
+        e.pass = .Glow
+        let glow = s.draw_together(gw, gh, covers, pyramids, Depths { }, e, parts)
+        glow = blurred_together(blurred_together(glow, gw, gh), gh, gw)
+        std.tasks.par_for_chunks_mut(mut out, w.to_u64() * ROWS) { i, mut rows => add_glow(mut rows, w, h, (i * ROWS).to_u32(), glow, gw, gh, e.fx[51]) }
+    }
+    out
+}
+
+priv fn blurred_together(px: [u32], w: u32, h: u32) -> Vec<u32> needs { std.tasks.Tasks } {
+    let out: Vec<u32> = Vec.filled(px.len(), 0)
+    std.tasks.par_for_chunks_mut(mut out, h.to_u64() * ROWS) { i, mut rows => blur(px, w.to_u64(), h.to_u64(), i * ROWS, mut rows) }
+    out
+}
+
+/// See [[SpaceView.depths]]. Each core looks at all solids, for a quarter of the picture.
+priv fn SpaceView.depths_together(s: SpaceView, w: u32, h: u32) -> Depths needs { std.tasks.Tasks } {
+    let shade = s.shade(w, h)
+    let side = shade.side.to_u64()
+    let out = Depths { shade, px: Vec.filled(side * side, 1.0) }
+    if side > 0 { std.tasks.par_for_chunks_mut(mut out.px, side * side / 4) { i, mut rows => s.cast_on(shade, i * side / 4, mut rows) } }
+    out
+}
+
+/// See [[SpaceView.draw]].
+priv fn SpaceView.draw_together(s: SpaceView, w: u32, h: u32, covers: [u64], pyramids: [flodd.shelf.Shown], shades: Depths, more: Effects, parts: Parts) -> Vec<u32> needs { std.tasks.Tasks } {
+    if s.is_rich(shades, more, parts) { s.draw_pieces(w, h, covers, pyramids, shades, more, RichScene { }, parts) } else { s.draw_pieces(w, h, [], [], Depths { }, Effects { }, PlainScene { }, parts) }
+}
+
+priv fn SpaceView.draw_pieces<K: SceneKind + std.Shareable>(s: SpaceView, w: u32, h: u32, covers: [u64], pyramids: [flodd.shelf.Shown], shades: Depths, more: Effects, kind: K, parts: Parts) -> Vec<u32> needs { std.tasks.Tasks } {
+    let rich = kind.is_rich()
+    let order = s.order()
+    let starts: Vec<u64> = []
+    for i in 0..(order.len() + SHAPES - 1) / SHAPES { starts.push(i * SHAPES) }
+    let count = (h.to_u64() + ROWS - 1) / ROWS
+    let heaps = std.tasks.par_map_dynamic(starts, 1) { from => s.heap(order[from..std.num.min(from + SHAPES, order.len())], w, h, count, rich && parts.mirrors && more.pass is .Mirrored, covers, pyramids, kind, parts) }
+    let drops = if rich && parts.sprays { more.drops(s.eye, w.to_f32(), h.to_f32()) } else { [] }
+    let out: Vec<u32> = Vec.filled(w.to_u64() * h.to_u64(), 0)
+    std.tasks.par_for_chunks_mut(mut out, w.to_u64() * ROWS) { i, mut rows =>
+        let (top, end) = ((i * ROWS).to_i32(), (i * ROWS).to_i32() + (rows.len() / w.to_u64()).to_i32())
+        let depth: Vec<f32> = Vec.filled(rows.len() * 4, 0.0)
+        let color: Vec<u32> = Vec.filled(rows.len() * 4, 0)
+        for one in heaps { for k in one.rows[i] {
+            let f = one.faces[k.to_u64()]
+            let on = s.shapes[f.shape.to_u64()].mesh()
+            let cover = if rich && parts.surfaces && on < covers.len() && covers[on] > 0 { Option.Some(covers[on] - 1) } else { Option<u64>.None }
+            s.fill(f, w.to_i32(), top, end, pyramids, cover, shades, more, mut depth, mut color, kind, parts)
+        } }
+        if rich && parts.sprays { for d in drops { if d.y + d.r > top.to_f32() && d.y - d.r < end.to_f32() { d.fill(w.to_i32(), top, end, depth, mut color) } } }
+        settle(color, mut rows)
+    }
+    out
+}
+
+/// The faces of some shapes, sorted into the `count` pieces of the picture.
+priv fn SpaceView.heap<K: SceneKind>(s: SpaceView, shapes: [u64], w: u32, h: u32, count: u64, turned: bool, covers: [u64], pyramids: [flodd.shelf.Shown], kind: K, parts: Parts) -> Heap3 {
+    let out = Heap3 { }
+    for k in shapes { s.add_faces(k, w.to_f32(), h.to_f32(), mut out.faces, turned, covers, pyramids, kind, parts) }
+    for _ in 0..count { out.rows.push([]) }
+    for i in 0..out.faces.len() {
+        let f = out.faces[i]
+        for k in f.top.to_u64() / ROWS..(f.end.to_u64() + ROWS - 1) / ROWS { out.rows[k].push(i.to_u32()) }
+    }
+    out
+}

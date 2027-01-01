@@ -12,7 +12,7 @@ uniform mat4x3 u_to; // from the eye to the picture of the light
 uniform highp vec4 u_shade;
 #endif
 #ifdef MIRRORS
-uniform highp vec4 u_more[30]; // see packages/flodd/space_effects.blood
+uniform highp vec4 u_more[30]; // see packages/flodd/extras/space/space_effects.blood
 uniform highp int u_pass; // 0 for the space, 1 for what its mirror shows, 2 for what glows
 uniform highp vec3 u_eye; // 0 but for the mirror, where it is behind it
 #endif

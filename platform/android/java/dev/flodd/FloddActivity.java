@@ -69,7 +69,7 @@ public final class FloddActivity extends Activity {
         getWindow().setAttributes(window);
     }
 
-    // For the blocks of packages/flodd/device.blood that the app uses
+    // For the blocks of packages/flodd/extras/device/device.blood that the app uses
 
     @Override
     protected void onActivityResult(int id, int result, Intent data) {

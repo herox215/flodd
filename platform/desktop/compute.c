@@ -18,7 +18,7 @@ typedef struct { uint32_t id; uint8_t *bytes; size_t len; } Task; // `bytes` bec
 
 // The app ignores what it cancelled.
 static void hand_in(Task *t) {
-    desk_answer(t->id, t->bytes ? DONE : REFUSED, NULL, 0, t->bytes, t->len);
+    desk_answer(t->id, t->bytes ? RESULT_DONE : RESULT_REFUSED, NULL, 0, t->bytes, t->len);
     free(t->bytes);
     free(t);
 }

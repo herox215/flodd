@@ -40,6 +40,10 @@ test "what Homebrew and Android Studio keep off the path is found" {
         // Android Studio installs no NDK by itself.
         let android = missing("android", true, .Mac)?
         assert android.len() == 1 && android[0].contains("has no NDK (Side by side)")
+        // One that is too old for Blood does not count, until a newer one lies beside it.
+        std.sys.Fs.make_dir_all("/Users/ada/Library/Android/sdk/ndk/26.3.1")?
+        let old = missing("android", true, .Mac)?
+        assert old.len() == 1 && old[0].starts_with("The newest NDK here is version 26, and Blood needs 27 or newer.")
         std.sys.Fs.make_dir_all("/Users/ada/Library/Android/sdk/ndk/27.2.1")?
         assert missing("android", true, .Mac)?.is_empty()
     }

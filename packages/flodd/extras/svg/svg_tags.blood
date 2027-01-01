@@ -1,0 +1,145 @@
+/// Reads the tags of an SVG file one after the other. It never fails: what it does not understand costs a part of the picture at most.
+namespace flodd
+
+/// Some bytes of a file, from one to that before another.
+@derive(Copy)
+priv struct Bytes { from: u64 = 0, to: u64 = 0 }
+
+@derive(Copy)
+priv struct Tag {
+    name: Bytes
+    /// All between the name and the end of the tag.
+    rest: Bytes
+    /// Whether others follow that are in it, and whether it ends such a one.
+    opens: bool
+    ends: bool
+}
+
+/// The next tag from `at` on, which then is behind it. Comments, processing instructions and document types are no tags.
+priv fn next_tag(d: [u8], mut at: u64) -> Option<Tag> {
+    while at < d.len() {
+        if d[at] != '<' { at += 1; continue }
+        let until: [u8] = if starts(d, at, b"<!--") { b"-->" } else if starts(d, at, b"<![CDATA[") { b"]]>" } else if starts(d, at, b"<?") { b"?>" } else { b"" }
+        if !until.is_empty() { at = word_from(d, at, until); continue }
+        at += 1
+        if at < d.len() && d[at] == '!' {
+            // A document type may have more of these brackets inside of square ones.
+            let inside = false
+            while at < d.len() && (inside || d[at] != '>') { if d[at] == '[' { inside = true } else if d[at] == ']' { inside = false }; at += 1 }
+            continue
+        }
+        let ends = at < d.len() && d[at] == '/'
+        if ends { at += 1 }
+        let name = Bytes { from: at, to: at }
+        while at < d.len() && !is_blank(d[at]) && d[at] != '>' && d[at] != '/' {
+            at += 1
+            // A prefix says nothing.
+            if d[at - 1] == ':' { name.from = at }
+        }
+        name.to = at
+        let rest = Bytes { from: at, to: at }
+        let quote: u8 = 0
+        while at < d.len() && (quote != 0 || d[at] != '>') {
+            if quote == 0 && (d[at] == '"' || d[at] == '\'') { quote = d[at] } else if d[at] == quote { quote = 0 }
+            at += 1
+        }
+        rest.to = at
+        // A tag that a damaged file cuts off has no end.
+        if at < d.len() { at += 1 }
+        return .Some(Tag { name, rest, opens: !ends && (rest.to == rest.from || d[rest.to - 1] != '/'), ends })
+    }
+    .None
+}
+
+/// Where `word` begins from `at` on, or the end. The searches of the standard library are faster, but this and what follows are for short texts, and
+/// theirs would make an app some 10 KB larger.
+priv fn word_from(d: [u8], at: u64, word: [u8]) -> u64 {
+    let i = at
+    while i < d.len() && !starts(d, i, word) { i += 1 }
+    i
+}
+
+priv fn has_word(text: str, word: str) -> bool {
+    let i: u64 = 0
+    while i + word.len() <= text.len() {
+        let same: u64 = 0
+        while same < word.len() && text.byte(i + same) == word.byte(same) { same += 1 }
+        if same == word.len() { return true }
+        i += 1
+    }
+    false
+}
+
+/// What stands between the letters for which `ends` holds. Two of them in a row have an empty text between them.
+priv fn pieces_of(text: str, ends: (u8) -> bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..text.len() + 1 {
+        if i < text.len() && !ends(text.byte(i)) { continue }
+        out.push(text[from..i].clone())
+        from = i + 1
+    }
+    out
+}
+
+/// The next attribute between `at` and `end`, its name and its value.
+priv fn next_attribute(d: [u8], mut at: u64, end: u64) -> Option<(Bytes, Bytes)> {
+    while at < end && (is_blank(d[at]) || d[at] == '/') { at += 1 }
+    let name = Bytes { from: at, to: at }
+    while at < end && d[at] != '=' && !is_blank(d[at]) { at += 1 }
+    name.to = at
+    while at < end && d[at] != '"' && d[at] != '\'' { at += 1 }
+    if at >= end { return .None }
+    let quote = d[at]
+    at += 1
+    let value = Bytes { from: at, to: at }
+    while at < end && d[at] != quote { at += 1 }
+    value.to = at
+    at += 1
+    .Some((name, value))
+}
+
+@inline
+priv fn is_blank(c: u8) -> bool { c <= ' ' }
+
+fn Bytes.is(b: Bytes, d: [u8], word: [u8]) -> bool { b.to - b.from == word.len() && starts(d, b.from, word) }
+
+/// The value of an attribute, or nothing in it.
+fn Tag.value(t: Tag, d: [u8], name: [u8]) -> str {
+    let at = t.rest.from
+    while next_attribute(d, mut at, t.rest.to) is .Some((own, value)) { if own.is(d, name) { return text_from(d[value.from..value.to]) } }
+    ""
+}
+
+/// The numbers in a text, up to the first that is none. Gaps, commas and the units behind them are left out.
+priv fn numbers_in(text: str) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let pen = Pen { unit: 1.0, steps: 1, open: true }
+    while pen.more(text) {
+        let v = pen.number(text)
+        if !pen.ok { break }
+        out.push(v)
+        while pen.at < text.len() && (is_letter(text.byte(pen.at)) || text.byte(pen.at) == '%') { pen.at += 1 }
+    }
+    out
+}
+
+/// A length in pixels, or none when there is none or it depends on something else. `whole` is what 100% are.
+priv fn length_in(text: str, whole: Option<f32> = .None) -> Option<f32> {
+    let pen = Pen { unit: 1.0, steps: 1, open: true }
+    if !pen.more(text) { return .None }
+    let v = pen.number(text)
+    if !pen.ok { return .None }
+    let unit = match text[pen.at..].trim() {
+        "" | "px" => 1.0
+        "pt" => 4.0 / 3.0
+        "pc" | "em" => 16.0
+        "ex" => 8.0
+        "in" => 96.0
+        "cm" => 96.0 / 2.54
+        "mm" => 96.0 / 25.4
+        "%" => (whole ?? return .None) / 100.0
+        _ => return .None
+    }
+    .Some(v * unit)
+}

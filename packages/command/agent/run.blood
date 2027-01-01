@@ -36,9 +36,9 @@ priv fn json_number(n: f64, digits: u64) -> str { "${f64_of(fixed(n, digits)) ??
 priv fn Item.json(i: Item) -> str {
     let out: Vec<str> = [
         "\"role\": ${command.tools.quoted(i.role)}", "\"name\": ${command.tools.quoted(i.name)}", "\"id\": ${command.tools.quoted(i.test_id)}", "\"parent\": ${if i.parent == NIL { "null" } else { "${i.parent}" }}",
-        "\"rect\": [${std.text.join([i.x, i.y, i.w, i.h].to_vec().map { n => json_number(n, 1) }, ", ")}]", "\"in_sight\": ${!i.has(AWAY)}", "\"can_tap\": ${i.has(TAPS)}",
-        "\"focused\": ${i.has(FOCUSED)}"]
-    if i.is_switch() { out.push("\"on\": ${i.has(ON)}") }
+        "\"rect\": [${std.text.join([i.x, i.y, i.w, i.h].to_vec().map { n => json_number(n, 1) }, ", ")}]", "\"in_sight\": ${!i.has(flodd.embed.AWAY)}", "\"can_tap\": ${i.has(flodd.embed.TAPS)}",
+        "\"focused\": ${i.has(flodd.embed.FOCUSED)}"]
+    if i.is_switch() { out.push("\"on\": ${i.has(flodd.embed.ON)}") }
     if i.sorts() { out.push("\"sorted\": \"${i.way()}\"") }
     if i.role == "field" { out.push("\"holds\": ${command.tools.quoted(i.content)}") }
     if i.role == "link" { out.push("\"leads_to\": ${command.tools.quoted(i.content)}") }

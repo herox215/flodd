@@ -1,0 +1,35 @@
+/// Whole numbers packed into text, as an app carries its animations, shaders and meshes.
+namespace flodd
+
+/// Whole numbers with a sign, near 0 the shortest: five bits a character and one that says whether more follow.
+struct Tape { text: str = "", at: u64 = 0 }
+
+fn tape_of(text: str) -> Tape { Tape { text: text.clone() } }
+
+fn Tape.put(mut t: Tape, v: i32) {
+    let left = if v < 0 { ((-(v + 1)).to_u32() << 1) | 1 } else { v.to_u32() << 1 }
+    while true {
+        let part = (left & 31) | (if left > 31 { 32u32 } else { 0 })
+        // From `0` on, without the backslash.
+        t.text.push_byte((if part >= 44 { part + 49 } else { part + 48 }).to_u8() & 127)
+        left = left >> 5
+        if left == 0 { return }
+    }
+}
+
+fn Tape.take(mut t: Tape) -> i32 {
+    let all: u32 = 0
+    let by: u32 = 0
+    while t.at < t.text.len() && by < 32 {
+        let part = digit(t.text.byte(t.at))
+        t.at += 1
+        all = all | (part & 31) << by
+        by += 5
+        if part < 32 { break }
+    }
+    if all & 1 == 1 { -((all >> 1).to_i32()) - 1 } else { (all >> 1).to_i32() }
+}
+
+fn Tape.count(mut t: Tape) -> u64 { std.num.clamp(t.take(), 0, (t.text.len() - t.at).to_i32()).to_u64() }
+
+priv fn digit(b: u8) -> u32 { (if b > 92 { b - 1 } else { b }).to_u32() - 48 }

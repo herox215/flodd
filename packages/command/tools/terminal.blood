@@ -13,8 +13,8 @@ fn terminal(app: str, folder: str, build: Build, mocks: Vec<u8> = []) needs { st
     c.prepare(mocks)?
     let own = package(app)?
     // A cell in the points that apps count in.
-    c.swap("packages/flodd/cells.blood", "pub const CELL_W: f32 = 0.0", "pub const CELL_W: f32 = 8.0")?
-    c.swap("packages/flodd/cells.blood", "pub const CELL_H: f32 = 0.0", "pub const CELL_H: f32 = 16.0")?
+    c.swap("packages/flodd/core/layout/cells.blood", "pub const CELL_W: f32 = 0.0", "pub const CELL_W: f32 = 8.0")?
+    c.swap("packages/flodd/core/layout/cells.blood", "pub const CELL_H: f32 = 0.0", "pub const CELL_H: f32 = 16.0")?
     let manifest = "$own/package.blood"
     let needs = "Dep { name: \"flodd\" }"
     c.swap(manifest, needs, "$needs\n        Dep { name: \"console\", caps: [.Env, .Fs, .Net], allow_ffi: true }\n        Dep { name: \"terminal\", source: .Blood, caps: [.Env], allow_ffi: true }")?
@@ -50,7 +50,7 @@ fn literal(bytes: [u8]) -> str {
 priv fn add_databases(mut c: Copy) needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
     c.files.insert("packages/console/sqlite.blood", command.read_text("$HERE/database.blood")?)
     for part in ["database.c", "database.h", "worker.c", "worker.h"] { c.files.insert("packages/console/sqlite/$part", command.read_text("platform/database/$part")?) }
-    c.files.insert("packages/console/orders.h", command.read_text("platform/orders.h")?)
+    c.files.insert("packages/console/numbers.h", command.read_text("platform/numbers.h")?)
     c.swap("packages/console/package.blood", "    deps: [", """
     ffi: Ffi { symbols: ["flodd_worker_*"], common: Link { c_sources: ["sqlite/database.c", "sqlite/worker.c"], libs: ["sqlite3"], ld_flags: ["-pthread"] } }
     deps: [

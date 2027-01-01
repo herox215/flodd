@@ -1,0 +1,163 @@
+/// Many small things that fly over a page: confetti, sparks, snow, bubbles. Where each of them is follows from its number and the time alone, so nothing is
+/// kept for one of them, and the view is not built again while they fly: each picture only draws them, as plain boxes like all others.
+///
+/// [[Space.spray]] does the same between solids.
+namespace flodd
+
+/// What flies, for [[Ui.particles]]. Lengths are pixels, to the right and down.
+@derive(Copy, Eq, Show)
+pub struct Particles {
+    /// How many there are, at the most [[MOST_PARTICLES]].
+    count: u32 = 60
+    /// All start at once and are gone after `lasts` seconds, as with confetti. Without it new ones come all the time.
+    once: bool = false
+    /// How many seconds one of them stays.
+    lasts: f32 = 3.0
+    /// Where they start, as shares of the box: 0, 0 is its upper left corner and 0.5, 1 the middle of its lower edge.
+    at: (f32, f32) = FROM_MIDDLE
+    /// How wide and high the place around `at` is where they start, as shares of the box too.
+    from: (f32, f32) = NO_ROOM
+    /// How far they fly in a second, and where to.
+    way: (f32, f32) = RISING
+    /// How much they fly apart: 0 for a line, 0.5 for a fountain, 3 for all directions.
+    spread: f32 = 0.5
+    /// How fast they fall more and more, 900 for what is heavy. Below 0 they rise.
+    fall: f32 = 0.0
+    /// How much the air holds them back: 0 for sparks, 3 for paper.
+    slow: f32 = 0.0
+    size: f32 = 6.0
+    /// How many times as large they are at the end.
+    grows: f32 = 1.0
+    /// The colour at the end of each, on the way to which they fade.
+    fades: Option<Color> = .None
+    /// Sheets that tumble instead of dots.
+    paper: bool = false
+    /// Another number starts them anew, and lets them fly in another way.
+    seed: u32 = 0
+}
+
+priv const FROM_MIDDLE: (f32, f32) = (0.5, 0.5)
+priv const NO_ROOM: (f32, f32) = (0.0, 0.0)
+priv const RISING: (f32, f32) = (0.0, -100.0)
+
+/// More of them in one box are left out.
+pub const MOST_PARTICLES: u32 = 2000
+
+/// Those of one node. `t` is the time of the picture, in milliseconds since `start`.
+priv struct Flurry { id: u64, what: Particles, colors: Vec<Color> = [], start: f64 = NEXT_FRAME, t: f64 = 0.0, still: bool = false, epoch: u32 = 0 }
+
+/// Lets many small things fly in a box, which cuts off what leaves it. Each takes one of the `colors`.
+///
+/// ```blood
+/// if s.wins > 0 { ui.particles(flodd.Particles { once: true, count: 150, way: (0.0, -700.0), spread: 0.8, fall: 900.0, slow: 1.5, size: 10.0, paper: true, seed: s.wins }, [GOLD, ROSE, SKY]) }
+/// ui.particles(flodd.Particles { at: (0.5, 0.0), from: (1.0, 0.0), way: (10.0, 60.0), lasts: 12.0, spread: 0.3 }, [flodd.Color.hex(0xffffff)])
+/// ```
+///
+/// Put it into a [[Ui.stack]], after what they fly over. Touch and screen readers do not notice them. Those that come all the time ask for a picture
+/// after the other as long as their box is in sight. For someone who wants less movement they stand still, and those with `once` do not come.
+pub fn Ui.particles<Msg>(mut ui: Ui<Msg>, what: Particles, colors: [Color], style: Style = Style { w: .Fill, h: .Fill }) {
+    let place = open(mut ui, .Stack, style)
+    needs_particles(mut ui.tree, place.node, what, colors, ui.is_still(), if ui.in_frame { ui.now } else { NEXT_FRAME })
+    close(mut ui, place)
+}
+
+@inline(never)
+priv fn needs_particles(mut t: Tree, n: u32, what: Particles, colors: [Color], still: bool, now: f64) {
+    let id = t.nodes[n.to_u64()].id
+    let k: u64 = 0
+    while k < t.extras.flurries.len() && t.extras.flurries[k].id != id { k += 1 }
+    let fresh = k == t.extras.flurries.len()
+    if fresh { t.extras.flurries.push(Flurry { id, what, start: now }) }
+    t.extras.flurries[k].epoch = t.nodes[n.to_u64()].epoch
+    if !fresh {
+        if t.extras.flurries[k].what == what && t.extras.flurries[k].still == still && t.extras.flurries[k].colors.view_of() == colors { return }
+        if t.extras.flurries[k].what.seed != what.seed { t.extras.flurries[k].start = now; t.extras.flurries[k].t = 0.0 }
+        t.extras.flurries[k].what = what
+        t.extras.flurries[k].colors.clear()
+    }
+    for c in colors { t.extras.flurries[k].colors.push(c) }
+    t.extras.flurries[k].still = still
+    t.nodes[n.to_u64()].repaint = true
+}
+
+/// Whether the next picture shows them elsewhere.
+priv fn Flurry.flies(f: Flurry) -> bool { !f.still && !(f.what.once && f.t >= f.what.lasts.to_f64() * 1000.0) }
+
+/// Whether some fly where the last picture was drawn.
+fn Tree.flying(t: Tree) -> bool {
+    for f in t.extras.flurries { if f.flies() { let n = t.find(f.id); if n != NIL && !t.nodes[n.to_u64()].painted.is_empty() { return true } } }
+    false
+}
+
+/// Drops those whose box is gone, or is there without particles now.
+@inline(never)
+fn Tree.drop_flurries(mut t: Tree) {
+    let k: u64 = 0
+    while k < t.extras.flurries.len() {
+        if t.still_has(t.extras.flurries[k].id, t.extras.flurries[k].epoch) { k += 1; continue }
+        let last = t.extras.flurries.len() - 1
+        t.extras.flurries.swap(k, last)
+        t.extras.flurries.truncate(last)
+    }
+}
+
+/// Moves them on to the time `now`, and answers whether something has to be drawn. The time goes on for what is out of sight.
+@inline(never)
+fn Tree.fly(mut t: Tree, now: f64) -> bool {
+    let some = false
+    for k in 0..t.extras.flurries.len() {
+        let n = t.find(t.extras.flurries[k].id)
+        if n == NIL || !t.extras.flurries[k].flies() { continue }
+        if t.extras.flurries[k].start == NEXT_FRAME { t.extras.flurries[k].start = now }
+        t.extras.flurries[k].t = now - t.extras.flurries[k].start
+        t.nodes[n.to_u64()].repaint = true
+        some = some || !t.nodes[n.to_u64()].painted.is_empty()
+    }
+    some
+}
+
+/// Draws those of a node, cut to `seen`.
+priv fn paint_particles(t: Tree, i: u64, rect: Rect, seen: Rect, clip: Rect, alpha: f32, mut out: DisplayList) {
+    for f in t.extras.flurries {
+        if f.id != t.nodes[i].id || f.colors.is_empty() { continue }
+        out.cmds.push(.Clip { rect: seen })
+        for k in 0..std.num.min(f.what.count, MOST_PARTICLES) {
+            if f.one(k, rect) is .Some(d) { if !d.0.intersect(seen).is_empty() { out.cmds.push(.Fill { rect: d.0, color: d.1.dim(alpha), radius: if f.what.paper { 0.0 } else { d.0.w * 0.5 }, border: 0.0, border_color: CLEAR }) } }
+        }
+        out.cmds.push(.Clip { rect: clip })
+    }
+}
+
+/// Where one of them is and its colour, or nothing when it is gone.
+priv fn Flurry.one(f: Flurry, k: u32, box: Rect) -> Option<(Rect, Color)> {
+    let p = f.what
+    let dice = Luck { next: k.wrapping_mul(1973).wrapping_add(p.seed.wrapping_mul(9277)).wrapping_add(1) }
+    let life = std.f32.max(p.lasts, 0.01) * (1.0 - 0.4 * dice.roll())
+    let age = (f.t / 1000.0).to_f32()
+    if p.once { if f.still || f.t == 0.0 || age >= life { return .None } } else {
+        let turns = age / life + dice.roll()
+        let whole = std.f32.floor(turns)
+        dice.next = dice.next.wrapping_add((whole.to_i64() & 0xffff).to_u32().wrapping_mul(26699))
+        age = (turns - whole) * life
+    }
+    let t = age / life
+    let x = box.x + (p.at.0 + (dice.roll() - 0.5) * p.from.0) * box.w
+    let y = box.y + (p.at.1 + (dice.roll() - 0.5) * p.from.1) * box.h
+    let (around, far) = (dice.roll() * 6.2831853, dice.roll().sqrt() * p.spread * (p.way.0 * p.way.0 + p.way.1 * p.way.1).sqrt())
+    // The air holds back what flies until it stands, and what falls until it falls at an even pace.
+    let gone = age / (1.0 + p.slow * age)
+    let down = 0.5 * age * age / (1.0 + 0.5 * p.slow * age)
+    x += (p.way.0 + wave(around + 1.5707964) * far) * gone
+    y += (p.way.1 + wave(around) * far) * gone + p.fall * down
+    let size = p.size * (1.0 + (p.grows - 1.0) * t) * (0.7 + 0.6 * dice.roll())
+    let high = if p.paper { size * std.f32.max(wave(around + age * (3.0 + 6.0 * dice.roll())).abs(), 0.15) } else { size }
+    let c = f.colors[(dice.roll() * f.colors.len().to_f32()).to_u64()]
+    if p.fades is .Some(last) { c = c.lerp(last, t) }
+    // Those that come all the time appear softly.
+    let a = std.f32.min((1.0 - t) * 3.0, 1.0) * (if p.once { 1.0 } else { std.f32.min(t * 8.0, 1.0) })
+    .Some((Rect { x: x - size * 0.5, y: y - high * 0.5, w: size, h: high }, c.dim(a)))
+}
+
+/// The sine once, and not at each of its places.
+@inline(never)
+priv fn wave(x: f32) -> f32 { quick_sin(x) }

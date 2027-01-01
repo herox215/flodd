@@ -1,0 +1,113 @@
+/// A whole theme from one colour.
+///
+/// The colours are chosen in OKLab, where equal steps look equal to the eye for every hue, so that a yellow and a blue
+/// app come out equally calm. Only an app that calls [[Theme.from]] holds this.
+namespace flodd
+
+/// A colour as the eye sees it: `l` from 0 for black to 1 for white, and `a` and `b` for the hue, longer when it is stronger.
+@derive(Copy)
+priv struct Tint { l: f32, a: f32, b: f32 }
+
+/// A theme whose surfaces, texts and lines all carry a little of `color`, light or dark:
+/// `flodd.Theme.from(Color.hex(0x0b6e4f), ui.is_dark())`. A grey gives a neutral theme.
+///
+/// The accent is `color` itself where it can be read on a card, and otherwise the nearest darker or lighter one. At night it may be darker
+/// than that as long as white can be read on it, since words take [[Theme.accent_text]]. All texts reach the contrast of 4.5 that WCAG
+/// asks for. Sizes and corners are those of [[Theme.light]].
+pub fn Theme.from(color: Color, dark: bool) -> Theme {
+    let c = as_seen(color)
+    let white = Color.hex(0xffffff)
+    let page = if dark { c.tone(0.178, 0.012) } else { white }
+    let surface = if dark { c.tone(0.212, 0.016) } else { c.tone(0.968, 0.008) }
+    let at = std.f32.min(std.f32.max(c.l, 0.01), 0.99)
+    let accent = color.alpha(255)
+    // 4.65, because [[contrast]] is up to 3% off.
+    while contrast(accent, surface) < (if dark && contrast(accent, white) > 4.65 { 3.1 } else { 4.65 }) && at > 0.0 && at < 1.0 {
+        at += if dark { 0.01 } else { -0.01 }
+        accent = c.tone(at, 1.0)
+    }
+    Theme {
+        page, surface, accent
+        text: if dark { c.tone(0.965, 0.008) } else { c.tone(0.215, 0.025) }
+        muted: if dark { c.tone(0.72, 0.022) } else { c.tone(0.45, 0.03) }
+        line: if dark { c.tone(0.37, 0.022) } else { c.tone(0.87, 0.014) }
+        on_accent: c.words_on(accent), grain: CLEAR
+    }
+}
+
+/// White or a dark shade of the same hue, whichever can be read better on `accent`.
+fn Tint.words_on(c: Tint, accent: Color) -> Color {
+    let (white, ink) = (Color.hex(0xffffff), c.tone(0.2, 0.04))
+    if contrast(accent, white) >= contrast(accent, ink) { white } else { ink }
+}
+
+/// How well two colours tell apart, from 1 to 21. Texts need 4.5, large ones and signs 3.
+pub fn contrast(a: Color, b: Color) -> f32 {
+    let x = light_of(a)
+    let y = light_of(b)
+    (std.f32.max(x, y) + 0.05) / (std.f32.min(x, y) + 0.05)
+}
+
+@inline(never)
+priv fn light_of(c: Color) -> f32 { linear(c.r) * 0.2126 + linear(c.g) * 0.7152 + linear(c.b) * 0.0722 }
+
+/// The amount of light of a part of a colour.
+@inline(never)
+priv fn linear(part: u8) -> f32 {
+    let s = part.to_f32() / 255.0
+    if s <= 0.04 { s / 12.92 } else { s * (s * (s * 0.305306 + 0.682171) + 0.012523) }
+}
+
+/// The way back, from the eighth root on.
+@inline(never)
+priv fn shown_part(light: f32) -> u8 {
+    if light <= 0.003 { return std.f32.round(std.f32.max(light, 0.0) * 3294.6).to_u8() }
+    let half = std.f32.sqrt(light)
+    let fourth = std.f32.sqrt(half)
+    let s = half * 0.585122 + fourth * 0.783140 - std.f32.sqrt(fourth) * 0.368263
+    std.f32.round(std.f32.min(std.f32.max(s, 0.0), 1.0) * 255.0).to_u8()
+}
+
+@inline(never)
+priv fn cube_root(x: f32) -> f32 {
+    if x <= 0.0 { return 0.0 }
+    // Newton from above converges for each light between 0 and 1.
+    let r = 1.0
+    for _ in 0..14 { r = (r * 2.0 + x / (r * r)) / 3.0 }
+    r
+}
+
+priv fn as_seen(c: Color) -> Tint {
+    let r = linear(c.r)
+    let g = linear(c.g)
+    let b = linear(c.b)
+    let l = cube_root(r * 0.412221 + g * 0.536333 + b * 0.051446)
+    let m = cube_root(r * 0.211903 + g * 0.680700 + b * 0.107397)
+    let s = cube_root(r * 0.088302 + g * 0.281719 + b * 0.629979)
+    Tint {
+        l: l * 0.210454 + m * 0.793618 - s * 0.004072
+        a: l * 1.977998 - m * 2.428592 + s * 0.450594
+        b: l * 0.025904 + m * 0.782772 - s * 0.808676
+    }
+}
+
+/// The colour of the same hue that is `light` and at most `strong`. One that no screen can show loses strength until it can.
+@inline(never)
+fn Tint.tone(c: Tint, light: f32, strong: f32) -> Color {
+    let had = std.f32.sqrt(c.a * c.a + c.b * c.b)
+    let share = if had > strong { strong / had } else { 1.0 }
+    loop {
+        let l = cube(light + (c.a * 0.396338 + c.b * 0.215804) * share)
+        let m = cube(light - (c.a * 0.105561 + c.b * 0.063854) * share)
+        let s = cube(light - (c.a * 0.089484 + c.b * 1.291486) * share)
+        let r = l * 4.076742 - m * 3.307712 + s * 0.230970
+        let g = m * 2.609757 - l * 1.268438 - s * 0.341319
+        let b = s * 1.707615 - l * 0.004196 - m * 0.703419
+        let low = std.f32.min(r, std.f32.min(g, b))
+        let high = std.f32.max(r, std.f32.max(g, b))
+        if share < 0.05 || low > -0.002 && high < 1.002 { return Color { r: shown_part(r), g: shown_part(g), b: shown_part(b) } }
+        share *= 0.95
+    }
+}
+
+priv fn cube(x: f32) -> f32 { x * x * x }

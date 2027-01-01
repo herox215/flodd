@@ -1,5 +1,5 @@
 // Draws the layers of looks: gradients, soft shadows and borders. Part of gl.c when the app is built with LOOKS.
-// packages/flodd/look_gpu.blood describes the numbers from the core.
+// packages/flodd/extras/look/look_gpu.blood describes the numbers from the core.
 #pragma once
 
 static bool looks_open(FloddGl *gl) {

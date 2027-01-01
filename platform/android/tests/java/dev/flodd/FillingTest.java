@@ -1,5 +1,6 @@
 package dev.flodd;
 
+import static dev.flodd.Numbers.*;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -57,7 +58,7 @@ public class FillingTest {
     private static Reader.Entry field(int number, int purpose, int y) {
         Reader.Entry e = new Reader.Entry();
         e.number = number;
-        e.role = Reader.FIELD;
+        e.role = Role.FIELD;
         e.value = purpose;
         e.box.set(0, y, 100, y + 50);
         return e;
@@ -69,7 +70,7 @@ public class FillingTest {
         this.text = text;
         purpose = 0;
         for (Reader.Entry e : fields) if (e.number == in) {
-            e.flags = Reader.FOCUSED;
+            e.flags = Flag.FOCUSED;
             purpose = (int) e.value;
         }
         filling.wrote();
@@ -136,7 +137,7 @@ public class FillingTest {
         Reader.Entry first = field(1, MAIL, 0), last = field(3, CODE, 60), other = field(2, 0, 30), words = new Reader.Entry();
         first.content = "a@b.org";
         first.label = "E-mail";
-        last.flags = Reader.FOCUSED;
+        last.flags = Flag.FOCUSED;
         text = "123";
         filling.offer(out, List.of(words, first, other, last));
         verify(out, org.mockito.Mockito.times(2)).addChildCount(1);

@@ -1,6 +1,6 @@
 package dev.flodd;
 
-import static dev.flodd.Orders.*;
+import static dev.flodd.Numbers.*;
 
 import android.Manifest;
 import android.app.Activity;
@@ -91,7 +91,7 @@ final class Jobs {
     /** Those that wait for the person to come back and for a shortcut. */
     private int returned, listener, ear;
     /** What web pages said that the app has not heard yet. */
-    private final ArrayDeque<Result> said = new ArrayDeque<>();
+    private final ArrayDeque<Reply> said = new ArrayDeque<>();
     private List<String> shortcuts = List.of();
     /** Orders whose file is any file, not a photo, and the open lines. */
     private final Set<Integer> picks = new HashSet<>();
@@ -150,144 +150,144 @@ final class Jobs {
 
     private void carryOut(int kind, int id, long ms, String name, String head, byte[] body) {
         switch (kind) {
-            case FETCH: if (Has.FETCH) fetch(id, ms, name, head, body, false); break;
-            case STREAM: if (Has.STREAM) fetch(id, ms, name, head, body, true); break;
-            case TIMER:
+            case Order.FETCH: if (Has.FETCH) fetch(id, ms, name, head, body, false); break;
+            case Order.STREAM: if (Has.STREAM) fetch(id, ms, name, head, body, true); break;
+            case Order.TIMER:
                 if (!Has.TIMER) break;
-                Runnable ring = () -> finish(id, new Result(DONE));
+                Runnable ring = () -> finish(id, new Reply(Result.DONE));
                 running.put(id, () -> main.removeCallbacks(ring));
                 main.postDelayed(ring, ms);
                 break;
-            case LOAD: case SAVE: case REMOVE:
+            case Order.LOAD: case Order.SAVE: case Order.REMOVE:
                 if (Has.KEEP) storage.execute(() -> {
-                    Result result = store(kind, name, body);
+                    Reply result = store(kind, name, body);
                     main.post(() -> answer(id, result));
                 });
                 break;
-            case DECODE:
+            case Order.DECODE:
                 if (!Has.PICTURES) break;
                 ByteBuffer size = ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN);
                 decode(id, (int) ms, size.getInt(), size.getInt(), size.getInt() != 0);
                 break;
             // The frame that needs them waits, see FloddView.doFrame.
-            case WORDS: nativeAnswer(host, id, DONE, NONE, words.measure(body)); break;
-            case PIECES: nativeAnswer(host, id, DONE, NONE, words.draw(body)); break;
-            case OPEN: if (Has.OPEN) open(name); break;
+            case Order.WORDS: nativeAnswer(host, id, Result.DONE, NONE, words.measure(body)); break;
+            case Order.PIECES: nativeAnswer(host, id, Result.DONE, NONE, words.draw(body)); break;
+            case Order.OPEN: if (Has.OPEN) open(name); break;
             // Nothing here shows an address, and nobody opens another one after the start.
-            case ADDRESS: break;
-            case VISIT:
+            case Order.ADDRESS: break;
+            case Order.VISIT:
                 if (visited) visitor = id;
-                else main.post(() -> answer(id, new Result(DONE, "", Has.NOTE || Has.LINK ? address(context.getIntent()) : NONE)));
+                else main.post(() -> answer(id, new Reply(Result.DONE, "", Has.NOTE || Has.LINK ? address(context.getIntent()) : NONE)));
                 visited = true;
                 break;
             // What the app does not use is false in Has, and R8 leaves out all that is behind it.
-            case SHARE: if (Has.SHARE) device(id, () -> { Share.text(context, head); return new Result(DONE); }); break;
-            case FILE: if (Has.FILE) device(id, () -> { Share.file(context, name, head, body); return new Result(DONE); }); break;
-            case PHOTO: if (Has.PHOTO) photo(id, ms != 0); break;
-            case QUERY: case CHANGE:
+            case Order.SHARE: if (Has.SHARE) device(id, () -> { Share.text(context, head); return new Reply(Result.DONE); }); break;
+            case Order.FILE: if (Has.FILE) device(id, () -> { Share.file(context, name, head, body); return new Reply(Result.DONE); }); break;
+            case Order.PHOTO: if (Has.PHOTO) photo(id, ms != 0); break;
+            case Order.QUERY: case Order.CHANGE:
                 if (Has.DATABASE) database(kind, id, (int) ms, name, head, body);
                 break;
-            case NOTE: if (Has.NOTE) note(id, name, head); break;
-            case PLACE: if (Has.PLACE || Has.EXACT) place(id, Has.EXACT && ms != 0); break;
-            case SCAN: if (Has.SCAN) scan(id, name, head); break;
-            case NOW:
+            case Order.NOTE: if (Has.NOTE) note(id, name, head); break;
+            case Order.PLACE: if (Has.PLACE || Has.EXACT) place(id, Has.EXACT && ms != 0); break;
+            case Order.SCAN: if (Has.SCAN) scan(id, name, head); break;
+            case Order.NOW:
                 if (Has.NOW) {
                     Calendar now = new GregorianCalendar();
                     String text = now.get(Calendar.YEAR) + " " + (now.get(Calendar.MONTH) + 1) + " " + now.get(Calendar.DAY_OF_MONTH) + " "
                             + now.get(Calendar.HOUR_OF_DAY) + " " + now.get(Calendar.MINUTE);
-                    main.post(() -> answer(id, new Result(DONE, "", text.getBytes(StandardCharsets.UTF_8))));
+                    main.post(() -> answer(id, new Reply(Result.DONE, "", text.getBytes(StandardCharsets.UTF_8))));
                 }
                 break;
-            case PICK: if (Has.PICK) device(id, () -> { Gear.pick(context, id, name); picks.add(id); return null; }); break;
-            case CLIP: if (Has.CLIP) Gear.clip(context, new String(body, StandardCharsets.UTF_8)); break;
-            case BUZZ: if (Has.BUZZ) Gear.buzz(context.getWindow().getDecorView(), (int) ms); break;
-            case AWAKE: if (Has.AWAKE) Gear.awake(context, ms != 0); break;
-            case FULL: if (Has.FULL) Gear.full(context, (ms & 1) != 0, (ms & 2) != 0); break;
-            case SOUND:
+            case Order.PICK: if (Has.PICK) device(id, () -> { Gear.pick(context, id, name); picks.add(id); return null; }); break;
+            case Order.CLIP: if (Has.CLIP) Gear.clip(context, new String(body, StandardCharsets.UTF_8)); break;
+            case Order.BUZZ: if (Has.BUZZ) Gear.buzz(context.getWindow().getDecorView(), (int) ms); break;
+            case Order.AWAKE: if (Has.AWAKE) Gear.awake(context, ms != 0); break;
+            case Order.FULL: if (Has.FULL) Gear.full(context, (ms & 1) != 0, (ms & 2) != 0); break;
+            case Order.SOUND:
                 if (Has.SOUND) device(id, () -> {
                     Runnable quiet = Gear.play(context, name, head, body, played -> {
                         Runnable stop = running.get(id);
                         if (stop != null) stop.run();
-                        finish(id, new Result(played ? DONE : REFUSED));
+                        finish(id, new Reply(played ? Result.DONE : Result.REFUSED));
                     });
                     running.put(id, quiet);
                     return null;
                 });
                 break;
-            case SOCKET: if (Has.SOCKET) device(id, () -> { line(id, name); return null; }); break;
-            case TELL: if (Has.SOCKET && lines.containsKey((int) ms)) lines.get((int) ms).say(body, head.isEmpty()); break;
-            case SHORTCUTS:
+            case Order.SOCKET: if (Has.SOCKET) device(id, () -> { line(id, name); return null; }); break;
+            case Order.TELL: if (Has.SOCKET && lines.containsKey((int) ms)) lines.get((int) ms).say(body, head.isEmpty()); break;
+            case Order.SHORTCUTS:
                 if (Has.KEYS) {
                     listener = id;
                     shortcuts = List.of(new String(body, StandardCharsets.UTF_8).split("\n"));
                     running.put(id, () -> listener = 0);
                 }
                 break;
-            case RETURNED: if (Has.BACK) { returned = id; running.put(id, () -> returned = 0); } break;
-            case ONLINE:
+            case Order.RETURNED: if (Has.BACK) { returned = id; running.put(id, () -> returned = 0); } break;
+            case Order.ONLINE:
                 if (Has.ONLINE) running.put(id, Gear.online(context, () -> main.post(() -> {
                     Runnable stop = running.get(id);
                     if (stop != null) stop.run();
-                    finish(id, new Result(DONE));
+                    finish(id, new Reply(Result.DONE));
                 })));
                 break;
-            case CONTROLS:
+            case Order.CONTROLS:
                 if (Has.HELD) {
                     if (held != null) held.stop(); // the app asks again
                     Held now = held = new Held(((FloddActivity) context).view, this, all -> main.post(() -> {
-                        if (running.containsKey(id)) answer(id, new Result(PIECE, "", all.getBytes(StandardCharsets.UTF_8)));
+                        if (running.containsKey(id)) answer(id, new Reply(Result.PIECE, "", all.getBytes(StandardCharsets.UTF_8)));
                     }));
                     running.put(id, () -> { now.stop(); if (held == now) held = null; });
                 }
                 break;
-            case VIEWS:
+            case Order.VIEWS:
                 if (Has.VIEW) {
                     if (views == null) views = new Views(context, Has.TALK ? this::hear : null, said -> calls().view(said));
                     views.show(new String(body, StandardCharsets.UTF_8));
                 }
                 break;
-            case TALK:
+            case Order.TALK:
                 if (Has.TALK && Has.VIEW) {
                     if (ms == 0) { ear = id; running.put(id, () -> ear = 0); hear(null, null); }
                     else if (views != null) views.tell(name, new String(body, StandardCharsets.UTF_8));
                 }
                 break;
-            case SECRET:
+            case Order.SECRET:
                 if (Has.SECRET) storage.execute(() -> {
-                    Result result = secret((int) ms, name, body);
+                    Reply result = secret((int) ms, name, body);
                     main.post(() -> answer(id, result));
                 });
                 break;
-            case PROVE:
+            case Order.PROVE:
                 if (Has.PROVE) device(id, () -> {
                     running.put(id, () -> { });
-                    Runnable stop = Proof.ask(context, name, said -> finish(id, new Result(said == Proof.YES ? DONE : said == Proof.NO ? DISMISSED : REFUSED)));
+                    Runnable stop = Proof.ask(context, name, said -> finish(id, new Reply(said == Proof.YES ? Result.DONE : said == Proof.NO ? Result.DISMISSED : Result.REFUSED)));
                     running.replace(id, stop);
                     return null;
                 });
                 break;
-            case ENTER:
+            case Order.ENTER:
                 if (Has.ENTER) device(id, () -> {
                     Entry old = entry;
                     entry = new Entry(context, id, name);
                     running.put(id, () -> entry = null);
-                    if (old != null) finish(old.id, new Result(DISMISSED));
+                    if (old != null) finish(old.id, new Reply(Result.DISMISSED));
                     return null;
                 });
                 break;
-            case RECORD: if (Has.RECORD) record(id, ms); break;
-            case RECORDED: if (Has.RECORD) recorded((int) ms); break;
-            case CALL:
+            case Order.RECORD: if (Has.RECORD) record(id, ms); break;
+            case Order.RECORDED: if (Has.RECORD) recorded((int) ms); break;
+            case Order.CALL:
                 if (!Has.CALL) break;
                 running.put(id, calls().begin(id, name, body));
                 break;
-            case COMPUTE:
+            case Order.COMPUTE:
                 if (Has.COMPUTE) new Thread(null, () -> {
                     byte[] found = nativeCompute(body);
-                    main.post(() -> answer(id, found == null ? new Result(REFUSED) : new Result(DONE, "", found))); // the app ignores what it cancelled
+                    main.post(() -> answer(id, found == null ? new Reply(Result.REFUSED) : new Reply(Result.DONE, "", found))); // the app ignores what it cancelled
                 }, "compute", STACK).start();
                 break;
-            case FORGET:
+            case Order.FORGET:
                 Runnable stop = running.remove(id);
                 if (stop != null) stop.run();
                 break;
@@ -295,43 +295,43 @@ final class Jobs {
         }
     }
 
-    // The device, see packages/flodd/device.blood
+    // The device, see packages/flodd/extras/device/device.blood
 
     /** Without a result the answer comes later. */
-    private void device(int id, Callable<Result> work) {
-        Result result;
+    private void device(int id, Callable<Reply> work) {
+        Reply result;
         try {
             result = work.call();
         } catch (Exception e) { // no app for it, no space, or a rule of the device
             Log.w("Flodd", "the device refused: " + e);
-            result = new Result(REFUSED);
+            result = new Reply(Result.REFUSED);
         }
-        Result done = result;
+        Reply done = result;
         if (done != null) main.post(() -> answer(id, done));
     }
 
     /** The same once the person has allowed one of these. */
-    private void device(int id, Callable<Result> work, String... names) {
-        Allow.ask(context, () -> device(id, () -> Allow.allowed(context, names) ? work.call() : new Result(DISMISSED)), names);
+    private void device(int id, Callable<Reply> work, String... names) {
+        Allow.ask(context, () -> device(id, () -> Allow.allowed(context, names) ? work.call() : new Reply(Result.DISMISSED)), names);
     }
 
     private void photo(int id, boolean library) {
-        Callable<Result> ask = () -> { Photo.ask(context, id, library); return null; };
+        Callable<Reply> ask = () -> { Photo.ask(context, id, library); return null; };
         // The camera app needs no permission, unless this app has one of its own to ask for.
         if (Has.SCAN && !library) device(id, ask, Manifest.permission.CAMERA);
         else device(id, ask);
     }
 
     private void place(int id, boolean exact) {
-        device(id, () -> Where.find(context, exact, at -> answer(id, at == null ? new Result(TIMEOUT) : new Result(DONE, "",
+        device(id, () -> Where.find(context, exact, at -> answer(id, at == null ? new Reply(Result.TIMEOUT) : new Reply(Result.DONE, "",
                 ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN).putDouble(at.getLatitude()).putDouble(at.getLongitude()).putDouble(at.getAccuracy()).array())))
-                ? null : new Result(MISSING), Where.names(exact));
+                ? null : new Reply(Result.MISSING), Where.names(exact));
     }
 
     private void scan(int id, String close, String hint) {
         device(id, () -> {
-            Scan scan = new Scan(context, close, hint, text -> finish(id, text == null ? new Result(DISMISSED)
-                    : text.isEmpty() ? new Result(REFUSED) : new Result(DONE, "", text.getBytes(StandardCharsets.UTF_8))));
+            Scan scan = new Scan(context, close, hint, text -> finish(id, text == null ? new Reply(Result.DISMISSED)
+                    : text.isEmpty() ? new Reply(Result.REFUSED) : new Reply(Result.DONE, "", text.getBytes(StandardCharsets.UTF_8))));
             running.put(id, scan::dismiss);
             scan.show();
             return null;
@@ -343,7 +343,7 @@ final class Jobs {
         running.put(id, () -> { });
         Allow.ask(context, () -> {
             if (!running.containsKey(id)) return;
-            if (!Allow.allowed(context, Manifest.permission.RECORD_AUDIO)) { main.post(() -> finish(id, new Result(DISMISSED))); return; }
+            if (!Allow.allowed(context, Manifest.permission.RECORD_AUDIO)) { main.post(() -> finish(id, new Reply(Result.DISMISSED))); return; }
             try {
                 Recording made = new Recording(context, longest, () -> recorded(id));
                 recordings.put(id, made);
@@ -353,7 +353,7 @@ final class Jobs {
                 });
             } catch (IOException | RuntimeException e) { // no microphone, or another app has it
                 Log.w("Flodd", "no recording: " + e);
-                main.post(() -> finish(id, new Result(REFUSED)));
+                main.post(() -> finish(id, new Reply(Result.REFUSED)));
             }
         }, Manifest.permission.RECORD_AUDIO);
     }
@@ -361,11 +361,11 @@ final class Jobs {
     private void recorded(int id) {
         Recording made = recordings.remove(id);
         if (made == null) { // the person is still asked, or it is over already
-            main.post(() -> finish(id, new Result(DISMISSED)));
+            main.post(() -> finish(id, new Reply(Result.DISMISSED)));
             return;
         }
         byte[] sound = made.finish();
-        main.post(() -> finish(id, sound == null ? new Result(REFUSED) : new Result(DONE, "Type: audio/mp4", sound)));
+        main.post(() -> finish(id, sound == null ? new Reply(Result.REFUSED) : new Reply(Result.DONE, "Type: audio/mp4", sound)));
     }
 
     /** What the page to sign in led back to. */
@@ -376,7 +376,7 @@ final class Jobs {
         if (e == null) return true;
         entry = null;
         String address = to.toString();
-        finish(e.id, e.fits(address) ? new Result(DONE, e.head(), address.getBytes(StandardCharsets.UTF_8)) : new Result(REFUSED));
+        finish(e.id, e.fits(address) ? new Reply(Result.DONE, e.head(), address.getBytes(StandardCharsets.UTF_8)) : new Reply(Result.REFUSED));
         return true;
     }
 
@@ -387,13 +387,13 @@ final class Jobs {
         Entry e = entry;
         if (e == null || !e.dismissed()) return;
         entry = null;
-        finish(e.id, new Result(DISMISSED));
+        finish(e.id, new Reply(Result.DISMISSED));
     }
 
     private void note(int id, String address, String head) {
         Runnable show = () -> device(id, () -> {
             Notes.take(context, address, head);
-            return new Result(Notes.allowed(context) ? DONE : DISMISSED);
+            return new Reply(Notes.allowed(context) ? Result.DONE : Result.DISMISSED);
         });
         if (head.split("\n", 4)[2].isEmpty()) show.run(); // it only takes one back
         else Notes.ask(context, show);
@@ -402,21 +402,21 @@ final class Jobs {
     private void line(int id, String url) {
         lines.put(id, new Line(url, (status, body) -> main.post(() -> {
             if (!lines.containsKey(id)) return;
-            if (status == 0) { lines.remove(id); finish(id, new Result(body == null ? REFUSED : OFFLINE)); }
-            else answer(id, new Result(status, "", body));
+            if (status == 0) { lines.remove(id); finish(id, new Reply(body == null ? Result.REFUSED : Result.OFFLINE)); }
+            else answer(id, new Reply(status, "", body));
         })));
         running.put(id, () -> lines.remove(id).close());
     }
 
     /** Something that a web page says, or null to look for what one said before. */
     private void hear(String from, String text) {
-        if (text != null) said.add(new Result(DONE, "From: " + from, text.getBytes(StandardCharsets.UTF_8)));
+        if (text != null) said.add(new Reply(Result.DONE, "From: " + from, text.getBytes(StandardCharsets.UTF_8)));
         if (ear != 0 && !said.isEmpty()) { int id = ear; ear = 0; finish(id, said.poll()); }
     }
 
     /** The person is in front of the app again. */
     void back() {
-        if (returned != 0) finish(returned, new Result(DONE));
+        if (returned != 0) finish(returned, new Reply(Result.DONE));
     }
 
     /** Whether a shortcut of the app is this key. */
@@ -425,7 +425,7 @@ final class Jobs {
         if (pressed == null) return false;
         int id = listener;
         listener = 0;
-        finish(id, new Result(DONE, "", pressed.getBytes(StandardCharsets.UTF_8)));
+        finish(id, new Reply(Result.DONE, "", pressed.getBytes(StandardCharsets.UTF_8)));
         return true;
     }
 
@@ -446,21 +446,21 @@ final class Jobs {
     void result(int id, boolean taken, Intent data) {
         boolean any = Has.PICK && picks.remove(id);
         storage.execute(() -> {
-            Result result;
+            Reply result;
             try {
                 if (any) {
                     Uri file = taken && data != null ? data.getData() : null;
-                    Result found = file == null ? new Result(DISMISSED) : new Result(DONE, Gear.about(context, file), Photo.all(context, file));
+                    Reply found = file == null ? new Reply(Result.DISMISSED) : new Reply(Result.DONE, Gear.about(context, file), Photo.all(context, file));
                     main.post(() -> answer(id, found));
                     return;
                 }
                 byte[] photo = Photo.read(context, id, taken, data);
-                result = photo == null ? new Result(DISMISSED) : new Result(DONE, "", photo);
+                result = photo == null ? new Reply(Result.DISMISSED) : new Reply(Result.DONE, "", photo);
             } catch (IOException | RuntimeException | OutOfMemoryError e) {
                 Log.w("Flodd", "the file could not be read: " + e);
-                result = new Result(STORAGE);
+                result = new Reply(Result.STORAGE);
             }
-            Result done = result;
+            Reply done = result;
             main.post(() -> answer(id, done));
         });
     }
@@ -468,7 +468,7 @@ final class Jobs {
     /** The person tapped a notification or a link to the app while it was open. */
     void visit(Intent intent) {
         byte[] address = address(intent);
-        if (address.length > 0 && visitor != 0) answer(visitor, new Result(DONE, "", address));
+        if (address.length > 0 && visitor != 0) answer(visitor, new Reply(Result.DONE, "", address));
     }
 
     /** The address in an intent of Notes or in a link, which counts only once. */
@@ -508,27 +508,27 @@ final class Jobs {
         }
     }
 
-    private void answer(int id, Result r) {
+    private void answer(int id, Reply r) {
         if (closed) return;
         give(id, r);
         run();
     }
 
-    private void give(int id, Result r) {
+    private void give(int id, Reply r) {
         if (nativeAnswer(host, id, r.code, r.head.getBytes(StandardCharsets.UTF_8), r.body)) ask.run();
     }
 
     /** The first result of a timer or request counts; a cancelled one has none. */
-    private void finish(int id, Result r) {
+    private void finish(int id, Reply r) {
         if (running.remove(id) != null) answer(id, r);
     }
 
-    static final class Result {
+    static final class Reply {
         final int code;
         final String head;
         final byte[] body;
-        Result(int code) { this(code, "", NONE); }
-        Result(int code, String head, byte[] body) { this.code = code; this.head = head; this.body = body; }
+        Reply(int code) { this(code, "", NONE); }
+        Reply(int code, String head, byte[] body) { this.code = code; this.head = head; this.body = body; }
     }
 
     // Pictures
@@ -600,17 +600,17 @@ final class Jobs {
         } catch (IOException | IllegalArgumentException e) {
             Log.w("Flodd", "request refused: " + e.getMessage());
             running.put(id, () -> { });
-            main.post(() -> finish(id, new Result(REFUSED)));
+            main.post(() -> finish(id, new Reply(Result.REFUSED)));
             return;
         }
         // Closing can wait for the network, which Android forbids on the main thread.
         Runnable hangUp = () -> network.execute(connection::disconnect);
-        Runnable late = () -> { finish(id, new Result(TIMEOUT)); hangUp.run(); };
+        Runnable late = () -> { finish(id, new Reply(Result.TIMEOUT)); hangUp.run(); };
         running.put(id, () -> { main.removeCallbacks(late); hangUp.run(); });
         if (!pieces) main.postDelayed(late, ms);
-        Consumer<Result> each = Has.STREAM && pieces ? piece -> main.post(() -> { if (running.containsKey(id)) answer(id, piece); }) : null;
+        Consumer<Reply> each = Has.STREAM && pieces ? piece -> main.post(() -> { if (running.containsKey(id)) answer(id, piece); }) : null;
         network.execute(() -> {
-            Result result = exchange(connection, body, each);
+            Reply result = exchange(connection, body, each);
             main.post(() -> { main.removeCallbacks(late); finish(id, result); });
         });
     }
@@ -637,32 +637,32 @@ final class Jobs {
         return c;
     }
 
-    static Result exchange(HttpURLConnection c, byte[] body, Consumer<Result> each) {
+    static Reply exchange(HttpURLConnection c, byte[] body, Consumer<Reply> each) {
         try {
             if (body.length > 0) c.getOutputStream().write(body);
             int status = c.getResponseCode();
-            if (status < 100) return new Result(OFFLINE);
+            if (status < 100) return new Reply(Result.OFFLINE);
             StringBuilder head = new StringBuilder();
             for (Map.Entry<String, List<String>> h : c.getHeaderFields().entrySet())
                 if (h.getKey() != null) for (String value : h.getValue()) head.append(h.getKey()).append(": ").append(value).append('\n');
             try (InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream()) {
                 if (Has.STREAM && each != null) {
-                    each.accept(new Result(status, head.toString(), NONE));
+                    each.accept(new Reply(status, head.toString(), NONE));
                     byte[] room = new byte[8192];
-                    for (int n; in != null && (n = in.read(room)) >= 0; ) if (n > 0) each.accept(new Result(PIECE, "", Arrays.copyOf(room, n)));
-                    return new Result(DONE);
+                    for (int n; in != null && (n = in.read(room)) >= 0; ) if (n > 0) each.accept(new Reply(Result.PIECE, "", Arrays.copyOf(room, n)));
+                    return new Reply(Result.DONE);
                 }
-                return new Result(status, head.toString(), in == null ? NONE : readAll(in));
+                return new Reply(status, head.toString(), in == null ? NONE : readAll(in));
             }
         } catch (SocketTimeoutException e) {
-            return new Result(TIMEOUT);
+            return new Reply(Result.TIMEOUT);
         } catch (IOException | RuntimeException e) {
             // Without the INTERNET permission this is a SecurityException.
             Log.w("Flodd", "request failed: " + e);
-            return new Result(distrusted(e) ? REFUSED : OFFLINE);
+            return new Reply(distrusted(e) ? Result.REFUSED : Result.OFFLINE);
         } catch (OutOfMemoryError e) {
             Log.w("Flodd", "the answer is too large: " + e);
-            return new Result(OFFLINE);
+            return new Reply(Result.OFFLINE);
         } finally {
             c.disconnect();
         }
@@ -683,33 +683,33 @@ final class Jobs {
 
     // Storage: a file per key, which is replaced in one step
 
-    private Result store(int kind, String key, byte[] bytes) {
+    private Reply store(int kind, String key, byte[] bytes) {
         AtomicFile file = new AtomicFile(new File(folder, fileName(key)));
         try {
-            if (kind == LOAD) return new Result(DONE, "", file.readFully());
-            if (kind == REMOVE) file.delete();
+            if (kind == Order.LOAD) return new Reply(Result.DONE, "", file.readFully());
+            if (kind == Order.REMOVE) file.delete();
             else write(file, bytes);
-            return new Result(DONE);
+            return new Reply(Result.DONE);
         } catch (FileNotFoundException e) {
-            if (kind == LOAD) return new Result(MISSING);
+            if (kind == Order.LOAD) return new Reply(Result.MISSING);
             Log.w("Flodd", "storage failed: " + e);
         } catch (IOException e) {
             Log.w("Flodd", "storage failed: " + e);
         }
-        return new Result(STORAGE);
+        return new Reply(Result.STORAGE);
     }
 
     /** The same files, but encrypted. An app cannot name them, because its keys have no zero byte in front. */
-    private Result secret(int what, String key, byte[] secret) {
+    private Reply secret(int what, String key, byte[] secret) {
         String at = "\0secret " + key;
         try {
-            if (what == 2) return store(REMOVE, at, NONE);
-            if (what == 1) return store(SAVE, at, Secrets.close(Secrets.key(), secret));
-            Result kept = store(LOAD, at, NONE);
-            return kept.code == DONE ? new Result(DONE, "", Secrets.open(Secrets.key(), kept.body)) : kept;
+            if (what == 2) return store(Order.REMOVE, at, NONE);
+            if (what == 1) return store(Order.SAVE, at, Secrets.close(Secrets.key(), secret));
+            Reply kept = store(Order.LOAD, at, NONE);
+            return kept.code == Result.DONE ? new Reply(Result.DONE, "", Secrets.open(Secrets.key(), kept.body)) : kept;
         } catch (GeneralSecurityException | IOException | RuntimeException e) { // a file from another phone, or a key that the phone lost
             Log.w("Flodd", "a secret cannot be " + (what == 1 ? "kept: " : "read: ") + e);
-            return new Result(what == 1 ? REFUSED : MISSING);
+            return new Reply(what == 1 ? Result.REFUSED : Result.MISSING);
         }
     }
 
@@ -739,7 +739,7 @@ final class Jobs {
 
     private void database(int kind, int id, int count, String name, String steps, byte[] body) {
         // The text of a query says how long it will take, because it did so before.
-        String text = kind == CHANGE ? "" : name + "\n" + new String(body, 4, ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN).getInt(), StandardCharsets.UTF_8);
+        String text = kind == Order.CHANGE ? "" : name + "\n" + new String(body, 4, ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN).getInt(), StandardCharsets.UTF_8);
         long from = System.nanoTime();
         if (asked == 0 && from - began < TURN && took.getOrDefault(text, TURN) < QUICK) {
             give(id, database(name, steps, false, count, body));
@@ -749,25 +749,25 @@ final class Jobs {
         asked++;
         databases.execute(() -> {
             long start = System.nanoTime();
-            Result result = database(name, steps, kind == CHANGE, count, body);
+            Reply result = database(name, steps, kind == Order.CHANGE, count, body);
             long time = System.nanoTime() - start;
             main.post(() -> {
                 asked--;
                 if (took.size() > 200) took.clear();
-                if (kind == QUERY) took.put(text, time);
+                if (kind == Order.QUERY) took.put(text, time);
                 answer(id, result);
             });
         });
     }
 
-    private Result database(String name, String steps, boolean change, int count, byte[] body) {
+    private Reply database(String name, String steps, boolean change, int count, byte[] body) {
         try {
-            return new Result(DONE, "", Database.run(context, name, steps.getBytes(StandardCharsets.UTF_8), change, count, body));
+            return new Reply(Result.DONE, "", Database.run(context, name, steps.getBytes(StandardCharsets.UTF_8), change, count, body));
         } catch (RuntimeException | OutOfMemoryError e) {
             Log.w("Flodd", "the database refused: " + e.getMessage());
-            if (e instanceof SQLiteConstraintException) return new Result(CONFLICT);
+            if (e instanceof SQLiteConstraintException) return new Reply(Result.CONFLICT);
             // SQLite has a class for each trouble of the device. Wrong SQL has none, or comes from our own checks.
-            return new Result(e.getClass() == SQLiteException.class || !(e instanceof SQLiteException) ? REFUSED : STORAGE);
+            return new Reply(e.getClass() == SQLiteException.class || !(e instanceof SQLiteException) ? Result.REFUSED : Result.STORAGE);
         }
     }
 

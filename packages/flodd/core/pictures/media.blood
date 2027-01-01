@@ -1,0 +1,211 @@
+/// The image and icon widgets, from the call in a view to the drawing command.
+namespace flodd
+
+/// How a picture fills a box of another shape.
+@derive(Copy, Eq, Show)
+pub enum Fit {
+    /// Fills the box and cuts off what does not fit.
+    Cover
+    /// Shows the whole picture and leaves the rest of the box empty.
+    Contain
+    /// Fills the box and changes the picture's proportions.
+    Stretch
+}
+
+@derive(Copy, Eq, Show)
+pub struct ImageStyle { fit: Fit = .Cover, opacity: f32 = 1.0 }
+
+/// What a node knows about its picture or icon. `key` is the hash of its name or path.
+@derive(Copy, Eq)
+priv struct Media { key: u64 = 0, unit: f32 = 24.0, look: ImageStyle = ImageStyle { }, fade: Fade = Fade { } }
+
+/// The picture that [[App.add_picture]] stored under `name`. Without a size in `style` it takes its
+/// own, and with one side given the other follows. `style.bg` shows until the picture is there.
+pub fn Ui.image<Msg>(mut ui: Ui<Msg>, name: str, look: ImageStyle, style: Style) {
+    let n = touch(mut ui, .Image)
+    set_style(mut ui.tree, n, style)
+    needs_pictures(mut ui.tree, n, Media { key: key_of(name), look })
+}
+
+@inline(never)
+priv fn needs_pictures(mut t: Tree, n: u32, media: Media) {
+    let i = n.to_u64()
+    let old = t.nodes[i].media
+    if old == media { return }
+    t.nodes[i].media = media
+    t.nodes[i].repaint = true
+    if old.key != media.key { mark(mut t, n) }
+}
+
+/// A square icon with sides of `size`.
+pub fn Ui.icon<Msg>(mut ui: Ui<Msg>, icon: Icon, size: f32, color: Color) { ui.faded_icon(icon, sign_size(size), color, Fade { }) }
+
+fn Ui.faded_icon<Msg>(mut ui: Ui<Msg>, icon: Icon, size: f32, color: Color, fade: Fade) {
+    let n = touch(mut ui, .Icon)
+    let look = TextStyle { size, color }
+    if ui.turned && !icon.turned.is_empty() { needs_icons(mut ui.tree, n, icon.turned, icon.unit, look, fade) } else { needs_icons(mut ui.tree, n, icon.path, icon.unit, look, fade) }
+}
+
+@inline(never)
+priv fn needs_icons(mut t: Tree, n: u32, path: str, unit: f32, look: TextStyle, fade: Fade) {
+    let i = n.to_u64()
+    if t.nodes[i].media.fade != fade {
+        t.nodes[i].media.fade = fade
+        t.nodes[i].repaint = true
+    }
+    if t.nodes[i].text != path || t.nodes[i].media.unit != unit {
+        t.nodes[i].media = Media { key: shape_key(path, unit), unit, fade }
+        t.nodes[i].repaint = true
+    }
+    set_text(mut t, n, path, look)
+}
+
+/// Names an icon in [[Cmd.Icon]].
+@inline
+pub fn icon_key(icon: Icon) -> u64 { shape_key(icon.path, icon.unit) }
+
+@inline
+priv fn shape_key(path: str, unit: f32) -> u64 { mix(key_of(path), unit.to_bits().to_u64()) }
+
+/// An icon that sends `msg` when tapped, with a comfortable touch area around it. A screen reader calls it by what [[Ui.label]] said before it, or
+/// by the English name of the icon.
+pub fn Ui.icon_button<Msg>(mut ui: Ui<Msg>, icon: Icon, color: Color, move msg: Msg, side: f32 = TOUCH) {
+    let area = Style { w: .Px(side), h: .Px(side), radius: side * 0.5, main: .Center, cross: .Center }
+    if ui.next_label.is_empty() { ui.label(icon.name) }
+    ui.tappable(area, move msg) { mut ui => ui.icon(icon, if side < TOUCH { std.f32.round(side * 0.55) } else { 24.0 }, color) }
+}
+
+/// Stores an encoded picture for [[Ui.image]] and draws it wherever it is already used. A picture
+/// of the same name is replaced. An app calls [[Work.add_picture]] instead. `svg` is [[Parts.svg]].
+pub fn App.add_picture<S, Msg>(mut app: App<S, Msg>, name: str, move bytes: Vec<u8>, svg: bool = false) fails { image.Error } {
+    app.set_picture(key_of(name), .Some(Picture.read(move bytes, svg)?), svg)
+}
+
+/// Frees a picture. Images that still use it show their background.
+pub fn App.remove_picture<S, Msg>(mut app: App<S, Msg>, name: str) { app.set_picture(key_of(name), .None) }
+
+/// A picture that `on` added, or removed when `file` is none.
+priv struct NewPicture { key: u64, file: Option<Picture> }
+
+/// Stores the bytes of a PNG, JPEG, WebP, GIF, BMP, QOI or PPM file, such as the body of a
+/// [[Reply]], for [[Ui.image]] under `name`, and answers its size. It replaces one of that name. For an SVG there is [[Work.add_svg]].
+pub fn Work.add_picture<Msg>(mut w: Work<Msg>, name: str, move bytes: Vec<u8>) -> Size fails { image.Error } {
+    let file = Picture.read(move bytes)?
+    let size = file.size()
+    w.pictures.push(NewPicture { key: key_of(name), file: .Some(move file) })
+    size
+}
+
+/// Frees a picture that is not needed any more. Images that still use it show their background.
+pub fn Work.remove_picture<Msg>(mut w: Work<Msg>, name: str) { w.pictures.push(NewPicture { key: key_of(name), file: .None }) }
+
+/// Takes over what `on` did with pictures.
+fn App.take_pictures<S, Msg>(mut app: App<S, Msg>, parts: Parts = Parts { }) {
+    if app.work.pictures.is_empty() { return }
+    for p in move std.mem.take(mut app.work.pictures) {
+        app.ui.tree.repaint_extras(p.key, parts)
+        app.set_picture(p.key, move p.file, parts.svg)
+    }
+}
+
+fn App.set_picture<S, Msg>(mut app: App<S, Msg>, key: u64, move file: Option<Picture>, svg: bool = false) {
+    match move file {
+        .Some(p) => {
+            let old = app.ui.tree.known.get(key) ?? Known { since: if app.ui.now > 0.0 { AWAY } else { 0.0 } }
+            app.ui.tree.known.put(key, Known { size: p.lies(svg), ..old.to_owned() })
+            app.list.pictures.put(key, move p)
+        }
+        .None => {
+            if !app.list.pictures.remove(key) { return }
+            let _ = app.ui.tree.known.remove(key)
+        }
+    }
+    for i in 0..app.ui.tree.nodes.len() {
+        if !(app.ui.tree.nodes[i].kind is .Image) || app.ui.tree.nodes[i].media.key != key { continue }
+        app.ui.tree.nodes[i].repaint = true
+        mark(mut app.ui.tree, i.to_u32())
+        app.ui.stale = true
+    }
+}
+
+/// Whether a screen has the picture, also where nobody has scrolled to yet.
+fn Tree.shows(t: Tree, key: u64, parts: Parts) -> bool {
+    for n in t.nodes { if n.kind is .Image && n.media.key == key { return true } }
+    t.extras_show(key, parts)
+}
+
+/// Whether the last frame has a picture that the screen shows, see [[Tree.shows]], so that it is within the window.
+pub fn DisplayList.draws(l: DisplayList, key: u64) -> bool {
+    for c in l.cmds {
+        let found = match c {
+            .Picture { key: own, .. } => own == key
+            .Film { id, .. } => l.film_draws(id, key)
+            // What it has is in a picture of its own.
+            .Leaf { .. } => true
+            _ => false
+        }
+        if found { return true }
+    }
+    false
+}
+
+/// Draws a picture again wherever it is shown, without a layout: its pixels arrived.
+fn App.repaint_picture<S, Msg>(mut app: App<S, Msg>, key: u64, parts: Parts = Parts { }) {
+    for i in 0..app.ui.tree.nodes.len() {
+        if app.ui.tree.nodes[i].kind is .Image && app.ui.tree.nodes[i].media.key == key { app.ui.tree.nodes[i].repaint = true }
+    }
+    app.ui.tree.repaint_extras(key, parts)
+    app.ui.repaint = true
+}
+
+/// The size inside `c` that keeps the proportions of `own` where `c` leaves a choice.
+priv fn image_size(own: Size, c: Constraints) -> Size {
+    if own.w <= 0.0 || own.h <= 0.0 { return Size { } }
+    let tall = own.h / own.w
+    if c.min_w == c.max_w { return Size { w: c.max_w, h: clampf(c.max_w * tall, c.min_h, c.max_h) } }
+    if c.min_h == c.max_h { return Size { w: clampf(c.max_h / tall, c.min_w, c.max_w), h: c.max_h } }
+    let w = std.f32.min(own.w, std.f32.min(c.max_w, c.max_h / tall))
+    c.clamp(Size { w, h: w * tall })
+}
+
+/// How far an icon reaches out of its box `r`: one with less room than its size, or a drawing with a line along its edge.
+priv fn icon_reach(n: Node, r: Rect) -> Insets {
+    let p = n.style.pad
+    let far = n.font.size * 0.5 + n.content
+    if far * 2.0 <= std.f32.min(r.w - p.l - p.r, r.h - p.t - p.b) { return Insets { } }
+    let (x, y) = ((r.w + p.l - p.r) * 0.5, (r.h + p.t - p.b) * 0.5)
+    // It starts and ends at whole pixels.
+    far += 2.0
+    Insets { l: std.f32.max(far - x, 0.0), t: std.f32.max(far - y, 0.0), r: std.f32.max(far - r.w + x, 0.0), b: std.f32.max(far - r.h + y, 0.0) }
+}
+
+priv fn paint_media(n: Node, known: Table<Known>, fade: f32, r: Rect, mut out: DisplayList) {
+    let p = n.style.pad
+    let area = Rect { x: r.x + p.l, y: r.y + p.t, w: r.w - p.l - p.r, h: r.h - p.t - p.b }
+    if n.kind is .Icon {
+        let size = n.font.size
+        let to = n.media.fade.to.dim(fade)
+        if n.font.color.a == 0 && to.a == 0 || size <= 0.0 { return }
+        out.cmds.push(.Icon {
+            x: area.x + (area.w - size) * 0.5, y: area.y + (area.h - size) * 0.5, size, color: n.font.color.dim(fade)
+            unit: n.media.unit, key: n.media.key, at: out.text.len(), len: n.text.len(), fade: Fade { to, ..n.media.fade }
+        })
+        out.text.push(n.text)
+        return
+    }
+    let look = n.media.look
+    let .Some(it) = known.get(n.media.key) else { return }
+    let own = it.size
+    let alpha = (clampf(look.opacity * fade * it.shown, 0.0, 1.0) * 255.0 + 0.5).to_u8()
+    if alpha == 0 || area.is_empty() { return }
+    let rect = area
+    if look.fit is .Contain {
+        let k = std.f32.min(area.w / own.w, area.h / own.h)
+        rect = Rect { x: area.x + (area.w - own.w * k) * 0.5, y: area.y + (area.h - own.h * k) * 0.5, w: own.w * k, h: own.h * k }
+    }
+    // Inside a padding, which then looks like a frame, the corners follow the outer ones.
+    let inset = std.f32.min(std.f32.min(p.l, p.r), std.f32.min(p.t, p.b))
+    out.cmds.push(.Picture {
+        rect, key: n.media.key, radius: std.f32.max(0.0, n.style.radius - inset), alpha, stretch: !(look.fit is .Cover)
+    })
+}

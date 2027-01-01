@@ -1,0 +1,541 @@
+/// The widget builder. A view function describes the screen on every build; each call is matched
+/// against the retained tree, and only differences mark nodes for layout or painting.
+///
+/// Widgets are matched by position. In a list that can change order, call `ui.key(..)` before
+/// each item so its node, focus and animations move with it.
+namespace flodd
+
+pub struct Ui<Msg> {
+    tree: Tree = Tree { }
+    /// What a tap on the node at the same index sends.
+    priv taps: Vec<Option<Msg>> = []
+    /// Messages for the app, in order.
+    priv out: Vec<Msg> = []
+    priv parent: u32 = NIL
+    /// The old child expected next. Everything still behind it when the parent closes is removed.
+    priv cursor: u32 = NIL
+    priv auto: u64 = 0
+    priv next_key: Option<u64> = .None
+    priv epoch: u32 = 0
+    /// The next frame has to build, or only to paint.
+    priv stale: bool = true
+    priv repaint: bool = true
+    priv now: f64 = 0.0
+    priv animating: bool = false
+    /// The nodes with a clock that sleeps, because they are out of sight.
+    priv naps: Vec<u32> = []
+    /// A screen or a dialog is on its way, see [[App.arrive]].
+    priv sliding: bool = false
+    /// They end at once.
+    priv arriving: bool = false
+    /// The top screen follows a finger, see `swipe.blood`: whether the app wants that, the id of a screen that can, and how
+    /// far it is on its way out, from 0 to 1.
+    priv swipes: bool = false
+    priv swiper: u64 = 0
+    priv swiped: f32 = 0.0
+    /// It moved the screen that is still on its way.
+    priv dragged: bool = false
+    priv window: Size = Size { }
+    /// Everything built now is laid out from right to left.
+    priv turned: bool = false
+    /// Space taken by notches, system bars and the keyboard.
+    insets: Insets = Insets { }
+    /// Keys used twice under one parent. Such widgets work but lose their state on reorder.
+    duplicate_keys: u32 = 0
+    priv around: Around = Around { }
+    /// Words of the selection menu and of buttons without text.
+    labels: Labels = Labels { }
+    /// Laid over what can be tapped while the mouse is on it. It counts for all that is built after it is set, so an app
+    /// sets it once, or around one widget. This grey shows on light and on dark; `CLEAR` shows nothing.
+    hover: Color = Color { r: 128, g: 128, b: 128, a: 28 }
+    /// The nodes under the mouse that want to know, see `float.blood`.
+    priv over: Vec<u64> = []
+    /// The text that has the focus, 0 for none, and what is selected in it.
+    priv focus: u64 = 0
+    priv sel: Selection = Selection { }
+    /// More texts are selected than the one with the focus, see `Node.mark`.
+    priv wide: bool = false
+    /// New text of the focused field that the app has not heard of yet.
+    priv typed: Option<str> = .None
+    /// What the focused field held after its last edit, or what the app made of that. Empty before the first one.
+    priv edited: str = ""
+    /// A slider being dragged, its new value and where in the window the finger is, if it is one.
+    priv drag: Option<(u64, f32, Option<f32>)> = .None
+    /// What a finger did to a node that wants to know.
+    priv nudge: Option<Nudge> = .None
+    /// The nodes on their way to where they rest, and the time of their last step.
+    priv glides: Vec<u64> = []
+    priv glide_t: f64 = 0.0
+    /// What Back sends now, how often it can be pressed before the app is left, and the id of
+    /// the open dialog on top. Every build names them again.
+    priv back: Option<Msg> = .None
+    /// Escape does the same as Back.
+    priv back_escape: bool = false
+    priv backs: u32 = 0
+    priv modal: u64 = 0
+    /// Where the control lies that was tapped last, and the one that the open menu belongs to.
+    priv tapped: Rect = Rect { }
+    priv menu_at: Rect = Rect { }
+    /// False while a build runs between frames, when `now` may be long past.
+    priv in_frame: bool = false
+    /// What the app said about the next widget, see `semantics.blood`.
+    priv told: bool = false
+    priv next_label: str = ""
+    priv next_test_id: str = ""
+    priv next_url: str = ""
+    priv next_meaning: Meaning = Meaning { }
+    /// A name or state changed since the last frame, with or without different pixels.
+    priv reworded: bool = false
+    /// A host has asked for the semantics list.
+    priv readers: bool = false
+    /// Whether the host can move grains, see `grains.blood`.
+    priv chip: u8 = 0
+}
+
+/// The builder's position in the tree, restored when a container closes.
+@derive(Copy)
+priv struct Place { parent: u32, cursor: u32, auto: u64, node: u32 }
+
+/// The size of the window, to choose between layouts: `let wide = ui.window().w >= 720.0`.
+pub fn Ui.window<Msg>(ui: Ui<Msg>) -> Size { ui.window }
+
+/// Lays out what is built after it from right to left, for Arabic, Hebrew or Persian: rows start on the
+/// right, `Insets.l` is the right side, screens come from the left, and arrows point the other way. Call it
+/// first in `view`, before reading `ui.insets`. Around a part that keeps its order in every language, such
+/// as a keypad, switch it off and on again. A screen that turns while it is open starts at its top. Pictures, `Ui.draw` and `Ui.turn` stay as they are.
+///
+/// An app that is never turned but shows texts of both directions calls it with `false`: that brings the rules for brackets and invisible marks.
+pub fn Ui.right_to_left<Msg>(mut ui: Ui<Msg>, on: bool) {
+    needs_directions(mut ui, on)
+}
+
+@inline(never)
+priv fn needs_directions<Msg>(mut ui: Ui<Msg>, on: bool) { ui.turn_to(on) }
+
+fn Ui.turn_to<Msg>(mut ui: Ui<Msg>, on: bool) {
+    if ui.turned == on { return }
+    ui.turned = on
+    ui.insets = ui.insets.turned()
+}
+
+/// Names the next widget among its siblings.
+pub fn Ui.key<Msg>(mut ui: Ui<Msg>, key: u64) { ui.next_key = .Some(key) }
+
+pub fn Ui.key_str<Msg>(mut ui: Ui<Msg>, key: str) { ui.next_key = .Some(key_of(key)) }
+
+/// Children side by side. Those with `grow` or `w: .Fill` share what the others leave. A text without them takes the width it
+/// wants, and what comes after it gets the rest, so a text before a button needs `grow: 1.0`.
+@inline
+pub fn Ui.row<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Row, style)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// Children below each other. It is as wide as its widest child, unless it has `w: .Fill`.
+@inline
+pub fn Ui.column<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Column, style)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// Lays children over each other. `Style.main` places them horizontally, `Style.cross` vertically.
+@inline
+pub fn Ui.stack<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Stack, style)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// A column that scrolls when its content is taller than the space it gets. Inside it a height has no end, so `h: .Fill` and
+/// `grow` are as high as their content there.
+@inline
+pub fn Ui.scroll<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = needs_scrollbars(mut ui, .Scroll, style)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// A row that scrolls sideways when its content is wider than the space it gets. `Dim.Fill` makes a
+/// child as wide as the visible part.
+@inline
+pub fn Ui.side_scroll<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Side, style)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// A row that sends `msg` when tapped. For texts below each other, put a [[Ui.column]] into it.
+@inline
+pub fn Ui.tappable<Msg>(mut ui: Ui<Msg>, style: Style, move msg: Msg, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Row, style)
+    ui.taps[place.node.to_u64()] = .Some(msg)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// Skips `body` while `rev` is the same as in the last build. `rev` must change whenever anything of the app that `body` reads
+/// changes. What moves by itself in it, such as a list or an animation, runs `body` when it has to.
+@inline
+pub fn Ui.memo<Msg>(mut ui: Ui<Msg>, rev: u64, style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Column, style)
+    if runs_body(mut ui, place.node.to_u64(), rev) {
+        let before = ui.unrest()
+        ui.animating = false
+        ui.tree.short_list = false
+        body(mut ui)
+        let now = ui.unrest()
+        ui.animating = ui.animating || before.0
+        ui.tree.short_list = ui.tree.short_list || before.1
+        // What does not rest, or says something about the whole page, has to be built every time.
+        if now != (false, false, before.2, before.3) { ui.tree.nodes[place.node.to_u64()].rev = .None }
+    } else {
+        // Leave the old children alone.
+        ui.cursor = NIL
+    }
+    close(mut ui, place)
+}
+
+/// Something that a body can read without asking the app is another one: the window, the mouse, a finger. The next build runs all of them.
+fn Ui.anew<Msg>(mut ui: Ui<Msg>) { ui.stale = true; ui.tree.deep = true }
+
+/// Whether the body of a memo has to run.
+@inline(never)
+priv fn runs_body<Msg>(mut ui: Ui<Msg>, i: u64, rev: u64) -> bool {
+    // A field or slider inside must be reached while input for it is waiting.
+    let waiting = ui.tree.deep || ui.typed is .Some(_) || ui.drag is .Some(_) || ui.nudge is .Some(_)
+    if !waiting && ui.tree.nodes[i].rev == .Some(rev) { return false }
+    ui.tree.nodes[i].rev = .Some(rev)
+    ui.tree.nodes[i].spare = MEMO
+    true
+}
+
+/// What a build says of itself: whether it moves, whether it needs another one, how many clocks sleep, and how much Back can close.
+priv fn Ui.unrest<Msg>(ui: Ui<Msg>) -> (bool, bool, u64, u32) { (ui.animating, ui.tree.short_list, ui.naps.len(), ui.backs) }
+
+/// A virtual list: `body` runs only for the rows in view. Rows are `height` high.
+@inline
+pub fn Ui.list<Msg>(mut ui: Ui<Msg>, rows: u64, height: f32, style: Style, body: (mut Ui<Msg>, u64) -> ()) {
+    let row_h = row_cells(height)
+    let place = needs_scrollbars(mut ui, .List, style)
+    let i = place.node.to_u64()
+    if ui.tree.nodes[i].rows != rows || ui.tree.nodes[i].row_h != row_h {
+        ui.tree.nodes[i].rows = rows
+        ui.tree.nodes[i].row_h = row_h
+        mark(mut ui.tree, place.node)
+    }
+    ui.tree.nodes[i].spare = if !ui.readers { 0 } else if ui.around.far { 50 } else { 1 }
+    // The height is unknown before the first layout; the window is an upper bound.
+    let h = view_length(ui.tree.nodes[i])
+    let (from, to) = visible_rows(ui.tree.nodes[i], if h > 0.0 { h } else { ui.window.h })
+    if ui.tree.nodes[i].row_at != from {
+        ui.tree.nodes[i].row_at = from
+        mark(mut ui.tree, place.node)
+    }
+    for row in from..to {
+        ui.key(row)
+        let slot = open(mut ui, .Stack, Style { w: .Fill, h: .Fill, cross: .Center })
+        body(mut ui, row)
+        close(mut ui, slot)
+    }
+    close(mut ui, place)
+}
+
+/// Text as wide as it wants, in several lines when there is less room.
+pub fn Ui.text<Msg>(mut ui: Ui<Msg>, text: str, font: TextStyle) { ui.text_box(text, font, Style { }) }
+
+/// Text in a box with a size, padding and background: `flodd.Style { grow: 1.0 }` beside a button, `w: .Fill` to align it.
+pub fn Ui.text_box<Msg>(mut ui: Ui<Msg>, text: str, font: TextStyle, style: Style) {
+    let n = touch(mut ui, .Text)
+    set_style(mut ui.tree, n, style)
+    say_text(mut ui.tree, n, text, font)
+}
+
+/// Text the user can select and copy: with a mouse, or by holding a finger on it.
+pub fn Ui.selectable<Msg>(mut ui: Ui<Msg>, text: str, font: TextStyle, style: Style) {
+    let n = touch(mut ui, .Text)
+    set_style(mut ui.tree, n, style)
+    say_text(mut ui.tree, n, text, font)
+    needs_texts(mut ui.tree, n)
+    if ui.focus == ui.tree.nodes[n.to_u64()].id { ui.fit_selection(n) }
+}
+
+@inline(never)
+priv fn needs_texts(mut t: Tree, n: u32) { t.nodes[n.to_u64()].selects = true }
+
+/// A column whose texts are selected as one, across paragraphs and headings, as on a website. The words of buttons
+/// stay out.
+@inline
+pub fn Ui.selection<Msg>(mut ui: Ui<Msg>, style: Style, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Column, style)
+    needs_texts(mut ui.tree, place.node)
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// An empty box: a divider, a coloured dot, or space with `Dim.Fill`.
+pub fn Ui.box<Msg>(mut ui: Ui<Msg>, style: Style) {
+    let place = open(mut ui, .Stack, style)
+    close(mut ui, place)
+}
+
+/// A single-line text field. The app owns `value`; `send` turns an edit into a message.
+pub fn Ui.field<Msg>(mut ui: Ui<Msg>, value: str, hint: str, font: TextStyle, style: Style, send: (str) -> Msg) {
+    let n = touch(mut ui, .Field)
+    set_style(mut ui.tree, n, style)
+    typed_text(mut ui, n, value, hint, font, send)
+}
+
+/// A text field with several lines. It grows with its text from `least` to `most` rows and scrolls after that.
+pub fn Ui.area<Msg>(mut ui: Ui<Msg>, value: str, hint: str, font: TextStyle, style: Style, least: u32, most: u32, send: (str) -> Msg) {
+    let n = touch(mut ui, .Area)
+    let i = n.to_u64()
+    set_style(mut ui.tree, n, style)
+    if ui.tree.nodes[i].least != least || ui.tree.nodes[i].most != most {
+        ui.tree.nodes[i].least = least
+        ui.tree.nodes[i].most = most
+        mark(mut ui.tree, n)
+    }
+    typed_text(mut ui, n, value, hint, font, send)
+}
+
+priv fn typed_text<Msg>(mut ui: Ui<Msg>, n: u32, value: str, hint: str, font: TextStyle, send: (str) -> Msg) {
+    let i = n.to_u64()
+    set_hint(mut ui.tree, i, hint)
+    set_text(mut ui.tree, n, value, font)
+    needs_texts(mut ui.tree, n)
+    if ui.focus != ui.tree.nodes[i].id { return }
+    // After an edit the selection belongs to the text that the app is about to hear of.
+    if ui.typed is .Some(text) {
+        ui.out.push(send(text))
+        ui.typed = .None
+        return
+    }
+    // The app made something else of it, which also ends a preview.
+    if !ui.edited.is_empty() && ui.edited != value {
+        ui.sel = Selection { anchor: carried(ui.edited, value, ui.sel.anchor), caret: carried(ui.edited, value, ui.sel.caret) }
+        ui.edited = value.clone()
+        ui.tree.nodes[i].repaint = true
+    }
+    ui.fit_selection(n)
+}
+
+/// Keeps the selection inside a text that the app changed.
+priv fn Ui.fit_selection<Msg>(mut ui: Ui<Msg>, n: u32) {
+    let fit = ui.sel.fit(ui.tree.nodes[n.to_u64()].text)
+    if fit == ui.sel { return }
+    ui.sel = fit
+    ui.tree.nodes[n.to_u64()].repaint = true
+}
+
+/// A touch area whose horizontal drags send the position from 0 at its start to 1. On a page that scrolls, a finger that goes up or down moves the page.
+@inline
+pub fn Ui.drag_area<Msg: std.Storable>(mut ui: Ui<Msg>, style: Style, send: (f32) -> Msg, body: (mut Ui<Msg>) -> ()) {
+    let place = open(mut ui, .Stack, style)
+    let i = place.node.to_u64()
+    ui.tree.nodes[i].drags = true
+    if ui.drag is .Some(d) && d.0 == ui.tree.nodes[i].id {
+        ui.drag = .None
+        ui.out.push(send(clampf(d.1, 0.0, 1.0)))
+    }
+    body(mut ui)
+    close(mut ui, place)
+}
+
+/// A number that moves to `target` in `ms` milliseconds whenever `target` changes. The first
+/// build starts at `target`. The state belongs to the enclosing container under `key`.
+pub fn Ui.animate<Msg>(mut ui: Ui<Msg>, key: str, target: f32, ms: f64) -> f32 {
+    if ui.parent == NIL { return target }
+    let n = ui.parent
+    animate_on(mut ui, n, key_of(key), target, target, ms)
+}
+
+/// [[Ui.animate]] for the node `n`. The first build starts at `first`.
+priv fn animate_on<Msg>(mut ui: Ui<Msg>, n: u32, k: u64, first: f32, target: f32, asked: f64) -> f32 {
+    let ms = if ui.is_still() { 0.0 } else { asked }
+    let now = ui.now
+    let start = if ui.in_frame { now } else { NEXT_FRAME }
+    let moving = false
+    let value = first
+    let found = false
+    for a in mut ui.tree.nodes[n.to_u64()].anims {
+        if a.key != k { continue }
+        found = true
+        if a.start == NEXT_FRAME { a.start = start }
+        value = a.at(now)
+        if a.target != target {
+            a.from = value
+            a.target = target
+            a.start = start
+            a.ms = ms
+            // Without a movement no other frame follows that would show it.
+            if ms <= 0.0 { value = target }
+        }
+        moving = (a.start == NEXT_FRAME || now < a.start + a.ms) && a.from != a.target
+    }
+    if !found {
+        moving = first != target
+        ui.tree.nodes[n.to_u64()].anims.push(Anim { key: k, from: first, target, start, ms })
+    }
+    if moving { ui.animating = true }
+    value
+}
+
+/// Start of a movement that begins with the next frame.
+priv const NEXT_FRAME: f64 = -1.0
+
+priv fn Anim.at(a: Anim, now: f64) -> f32 {
+    if a.start == NEXT_FRAME { return a.from }
+    if a.ms <= 0.0 || now >= a.start + a.ms { return a.target }
+    let left = 1.0 - ((now - a.start) / a.ms).to_f32()
+    // Cubic ease-out.
+    a.target + (a.from - a.target) * left * left * left
+}
+
+priv fn open<Msg>(mut ui: Ui<Msg>, kind: Kind, style: Style) -> Place {
+    let n = touch(mut ui, kind)
+    set_style(mut ui.tree, n, style)
+    let place = Place { parent: ui.parent, cursor: ui.cursor, auto: ui.auto, node: n }
+    ui.parent = n
+    ui.cursor = ui.tree.nodes[n.to_u64()].first
+    ui.auto = 0
+    place
+}
+
+priv fn close<Msg>(mut ui: Ui<Msg>, place: Place) {
+    if ui.cursor != NIL {
+        mark(mut ui.tree, place.node)
+        let gone = ui.cursor
+        while gone != NIL {
+            let next = ui.tree.nodes[gone.to_u64()].next
+            remove(mut ui.tree, gone)
+            gone = next
+        }
+    }
+    // What was said here about a widget that did not come is not meant for one outside.
+    ui.forget_meaning()
+    ui.parent = place.parent
+    ui.cursor = place.cursor
+    ui.auto = place.auto
+}
+
+/// The id the next widget of this kind gets. It is another one in the other direction, so no node ever turns around.
+priv fn slot_id<Msg>(ui: Ui<Msg>, kind: Kind) -> u64 {
+    if ui.next_key is .Some(k) { return keyed_id(ui, k, kind) }
+    // Odd values are positions and even ones keys, so the two never meet.
+    mix(mix(ui.parent_id(), (ui.auto << 1) | 1), ui.tag(kind))
+}
+
+priv fn keyed_id<Msg>(ui: Ui<Msg>, key: u64, kind: Kind) -> u64 { mix(mix(ui.parent_id(), key << 1), ui.tag(kind)) }
+
+priv fn Ui.parent_id<Msg>(ui: Ui<Msg>) -> u64 { if ui.parent == NIL { 1 } else { ui.tree.nodes[ui.parent.to_u64()].id } }
+
+/// Finds or creates the node for the next widget and puts it at the current position.
+priv fn touch<Msg>(mut ui: Ui<Msg>, kind: Kind) -> u32 {
+    ui.tree.stats.built += 1
+    let id = slot_id(ui, kind)
+    ui.next_key = .None
+    ui.auto += 1
+    if ui.parent == NIL { return touch_root(mut ui, id, kind) }
+    let at = ui.cursor
+    if at != NIL && ui.tree.nodes[at.to_u64()].id == id {
+        ui.cursor = ui.tree.nodes[at.to_u64()].next
+        return adopt(mut ui, at)
+    }
+    let n = ui.tree.find(id)
+    while n != NIL && ui.tree.nodes[n.to_u64()].epoch == ui.epoch {
+        ui.duplicate_keys += 1
+        id = mix(id, 7)
+        n = ui.tree.find(id)
+    }
+    if n == NIL {
+        n = alloc(mut ui.tree, id, kind)
+        while ui.taps.len() <= n.to_u64() { ui.taps.push(.None) }
+    } else {
+        if n == ui.cursor { ui.cursor = ui.tree.nodes[n.to_u64()].next }
+        unlink(mut ui.tree, n)
+        // Boxes that lie over each other change places without moving.
+        ui.tree.nodes[n.to_u64()].repaint = true
+        stain_inside(mut ui.tree, n.to_u64())
+    }
+    link(mut ui.tree, ui.parent, n, ui.cursor)
+    mark(mut ui.tree, ui.parent)
+    adopt(mut ui, n)
+}
+
+priv fn touch_root<Msg>(mut ui: Ui<Msg>, id: u64, kind: Kind) -> u32 {
+    let old = ui.tree.root
+    if old != NIL && ui.tree.nodes[old.to_u64()].id == id { return adopt(mut ui, old) }
+    if old != NIL { release(mut ui.tree, old) }
+    let n = alloc(mut ui.tree, id, kind)
+    while ui.taps.len() <= n.to_u64() { ui.taps.push(.None) }
+    ui.tree.root = n
+    adopt(mut ui, n)
+}
+
+priv fn adopt<Msg>(mut ui: Ui<Msg>, n: u32) -> u32 {
+    ui.tree.nodes[n.to_u64()].epoch = ui.epoch
+    ui.taps[n.to_u64()] = .None
+    ui.tree.nodes[n.to_u64()].holds = false
+    ui.tree.nodes[n.to_u64()].hover = ui.hover
+    ui.tree.nodes[n.to_u64()].selects = false
+    ui.tree.nodes[n.to_u64()].back = ui.turned
+    ui.explain(n)
+    n
+}
+
+priv fn Ui.tag<Msg>(ui: Ui<Msg>, k: Kind) -> u64 { kind_tag(k) + (if ui.turned { 32 } else { 0 }) }
+
+priv fn kind_tag(k: Kind) -> u64 {
+    match k {
+        .Row => 1, .Column => 2, .Stack => 3, .Scroll => 4, .List => 5, .Text => 6, .Field => 7, .Layer => 8, .Icon => 9, .Image => 10, .Area => 11
+        .Side => 12, .Wrap => 13, .Ratio => 14, .Narrow => 15, .Spot => 16
+    }
+}
+
+@inline
+priv fn set_style(mut t: Tree, n: u32, asked: Style) {
+    let style = asked.in_cells()
+    if t.nodes[n.to_u64()].back { style.pad = style.pad.turned() }
+    let old = t.nodes[n.to_u64()].style
+    if old == style { return }
+    t.nodes[n.to_u64()].style = style
+    t.nodes[n.to_u64()].repaint = true
+    if !old.same_layout(style) { mark(mut t, n) }
+}
+
+/// Shows a text of the app, or what a translation put in its place.
+priv fn say_text(mut t: Tree, n: u32, text: str, font: TextStyle) {
+    if t.said.is_empty() { set_text(mut t, n, text, font) } else { let said = t.saying(text); set_text(mut t, n, said, font) }
+}
+
+priv fn set_hint(mut t: Tree, i: u64, hint: str) {
+    if t.said.is_empty() && t.nodes[i].hint == hint { return }
+    let said = t.saying(hint)
+    if t.nodes[i].hint != said {
+        t.nodes[i].hint = move said
+        t.nodes[i].repaint = true
+    }
+}
+
+priv fn set_text(mut t: Tree, n: u32, text: str, asked: TextStyle) {
+    let i = n.to_u64()
+    let font = if t.nodes[i].kind is .Icon { asked } else { asked.in_cells() }
+    let old = t.nodes[i].font
+    if t.nodes[i].text != text {
+        t.nodes[i].text = text.clone()
+        t.nodes[i].repaint = true
+        mark(mut t, n)
+    }
+    if old != font {
+        t.nodes[i].font = font
+        t.nodes[i].repaint = true
+        if !old.same_room(font) { mark(mut t, n) }
+    }
+}
+
+/// The widget built last under the same parent.
+fn Ui.before<Msg>(ui: Ui<Msg>) -> u32 {
+    if ui.parent == NIL { NIL } else if ui.cursor == NIL { ui.tree.nodes[ui.parent.to_u64()].last } else { ui.tree.nodes[ui.cursor.to_u64()].prev }
+}

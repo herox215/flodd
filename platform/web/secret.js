@@ -1,6 +1,6 @@
-// Secrets of packages/flodd/safe.blood. The key to them can encrypt and decrypt, but no script can read it out of the browser.
+// Secrets of packages/flodd/extras/device/safe.blood. The key to them can encrypt and decrypt, but no script can read it out of the browser.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 import { storage } from "./keep.js"
 
 const secrets = storage("flodd-secrets"), KEY_AT = "\0key"

@@ -1,6 +1,6 @@
-// The microphone, for packages/flodd/record.blood.
+// The microphone, for packages/flodd/extras/device/record.blood.
 import { DEVICE } from "./jobs.js"
-import { ORDER, RESULT } from "./orders.js"
+import { ORDER, RESULT } from "./numbers.js"
 
 const recordings = new Map()
 

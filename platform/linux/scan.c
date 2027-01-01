@@ -1,4 +1,4 @@
-// The camera until it sees a code. GStreamer brings its pictures, and packages/flodd/scan.blood reads them. GTK loads GStreamer only when
+// The camera until it sees a code. GStreamer brings its pictures, and packages/flodd/extras/scan/scan.blood reads them. GTK loads GStreamer only when
 // something plays, so this looks for it at run time too, and a program starts without it.
 #include "../desktop/desk.h"
 #include "window.h"
@@ -65,7 +65,7 @@ static gboolean look(gpointer none) {
     if (bad) { // no camera, or another program has it
         gst.free_sample(bad);
         g_printerr("no scan: the camera does not start\n");
-        end(REFUSED, NULL, 0);
+        end(RESULT_REFUSED, NULL, 0);
         return G_SOURCE_CONTINUE;
     }
     void *sample = NULL;
@@ -91,16 +91,16 @@ static gboolean look(gpointer none) {
         g_free(gray);
     }
     gst.free_sample(sample);
-    if (len) end(DONE, text, len);
+    if (len) end(RESULT_DONE, text, len);
     return G_SOURCE_CONTINUE;
 }
 
-static gboolean closed(GtkWindow *sheet, gpointer none) { (void)sheet; (void)none; end(DISMISSED, NULL, 0); return TRUE; }
-static void left(GtkButton *button, gpointer none) { (void)button; (void)none; end(DISMISSED, NULL, 0); }
+static gboolean closed(GtkWindow *sheet, gpointer none) { (void)sheet; (void)none; end(RESULT_DISMISSED, NULL, 0); return TRUE; }
+static void left(GtkButton *button, gpointer none) { (void)button; (void)none; end(RESULT_DISMISSED, NULL, 0); }
 static gboolean key(GtkEventControllerKey *keys, guint k, guint code, GdkModifierType with, gpointer none) {
     (void)keys; (void)code; (void)with; (void)none;
     if (k != GDK_KEY_Escape) return FALSE;
-    end(DISMISSED, NULL, 0);
+    end(RESULT_DISMISSED, NULL, 0);
     return TRUE;
 }
 
@@ -118,11 +118,11 @@ void face_scan(uint32_t id, const char *close, const char *hint) {
         if (made) g_object_unref(g_object_ref_sink(made));
         made = NULL;
     }
-    if (!made) { desk_answer(id, REFUSED, NULL, 0, NULL, 0); return; }
+    if (!made) { desk_answer(id, RESULT_REFUSED, NULL, 0, NULL, 0); return; }
     scan.id = id;
     scan.line = g_object_ref_sink(made);
     scan.out = gst.part(made, "out");
-    if (!scan.out) { g_object_unref(scan.line); scan.line = NULL; desk_answer(id, REFUSED, NULL, 0, NULL, 0); return; }
+    if (!scan.out) { g_object_unref(scan.line); scan.line = NULL; desk_answer(id, RESULT_REFUSED, NULL, 0, NULL, 0); return; }
     scan.sheet = GTK_WINDOW(gtk_window_new());
     scan.picture = GTK_PICTURE(gtk_picture_new());
     GtkWidget *all = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12), *words = gtk_label_new(hint), *button = gtk_button_new_with_label(close);

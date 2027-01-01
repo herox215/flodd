@@ -1,4 +1,4 @@
-// Signing in, for packages/flodd/safe.blood. The browser leads back to a tiny server of this program that only this computer reaches (RFC 8252).
+// Signing in, for packages/flodd/extras/device/safe.blood. The browser leads back to a tiny server of this program that only this computer reaches (RFC 8252).
 #include "../desktop/desk.h"
 #include "window.h"
 #include <libsoup/soup.h>
@@ -47,7 +47,7 @@ static void came(SoupServer *server, SoupServerMessage *message, const char *pat
     soup_server_message_set_status(message, fits ? 200 : 400, NULL);
     soup_server_message_set_response(message, "text/html", SOUP_MEMORY_TAKE, html, strlen(html));
     char *address = fits ? g_strconcat(page.back, values ? "?" : "", values, NULL) : NULL;
-    end(fits ? DONE : REFUSED, address);
+    end(fits ? RESULT_DONE : RESULT_REFUSED, address);
     g_free(address);
     gtk_window_present(GTK_WINDOW(gtk_widget_get_root(window_view())));
 }
@@ -60,13 +60,13 @@ static char *put(char *url, const char *mark, const char *value) {
 }
 
 void face_enter(uint32_t id, const char *url, const char *done) {
-    if (page.id) end(DISMISSED, NULL); // only one at a time
+    if (page.id) end(RESULT_DISMISSED, NULL); // only one at a time
     SoupServer *server = soup_server_new(NULL, NULL);
     GSList *at = soup_server_listen_local(server, 0, SOUP_SERVER_LISTEN_IPV4_ONLY, NULL) ? soup_server_get_uris(server) : NULL;
     if (!at || (g_ascii_strncasecmp(url, "https://", 8) && g_ascii_strncasecmp(url, "http://", 7))) {
         g_slist_free_full(at, (GDestroyNotify)g_uri_unref);
         g_object_unref(server);
-        desk_answer(id, REFUSED, NULL, 0, NULL, 0);
+        desk_answer(id, RESULT_REFUSED, NULL, 0, NULL, 0);
         return;
     }
     page.id = id;
@@ -92,6 +92,6 @@ void face_enter(uint32_t id, const char *url, const char *done) {
 
 bool enter_hang_up(uint32_t id) {
     if (!id || id != page.id) return false;
-    end(DISMISSED, NULL); // the app no longer waits for this answer
+    end(RESULT_DISMISSED, NULL); // the app no longer waits for this answer
     return true;
 }

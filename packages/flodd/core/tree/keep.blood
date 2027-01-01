@@ -1,0 +1,373 @@
+/// How the parts of an app's state become bytes and come back, also into code that has changed since.
+/// `@derive(flodd.Keep)` on a struct or enum is all an app writes. Fields and variants are found by
+/// their names, so they may be added, removed and reordered. A field whose old value does not fit any
+/// more takes its default. The derived code is small, because it only calls the helpers below.
+namespace flodd
+
+@deriver(derive_keep, uses: [open_part, close_part, put_name, is_named, field, field_or_note])
+pub trait Keep {
+    /// Appends the value to `out`.
+    fn keep(x: Self, mut out: Vec<u8>)
+    /// Reads a value that fills `from`. `lost` receives the names of fields that did not fit.
+    fn back(from: [u8], mut lost: Vec<str>) -> Option<Self>
+}
+
+// Every value starts with a letter for its shape, so that a changed type is noticed. A part is a value
+// with its length in front.
+
+priv const WHOLE: u8 = 'u'
+priv const SIGNED: u8 = 'i'
+priv const FLOAT: u8 = 'f'
+priv const TEXT: u8 = 's'
+priv const LIST: u8 = 'l'
+/// A struct or a variant: its name, which is empty for a struct, then name and part of each field.
+priv const NAMED: u8 = 'n'
+
+pub fn open_part(mut out: Vec<u8>) -> u64 {
+    for _ in 0..4u64 { out.push(0) }
+    out.len()
+}
+
+pub fn close_part(mut out: Vec<u8>, at: u64) {
+    let len = out.len() - at
+    for i in 0..4u64 { out[at - 4 + i] = ((len >> (8 * i)) & 255).to_u8() }
+}
+
+/// The next part of `from`, which `at` moves behind.
+priv fn next_part(from: [u8], mut at: u64) -> Option<[u8]> {
+    if at + 4 > from.len() { return .None }
+    let len: u64 = 0
+    for i in 0..4u64 { len |= from[at + i].to_u64() << (8 * i) }
+    if len > from.len() - at - 4 { return .None }
+    let start = at + 4
+    at = start + len
+    .Some(from[start..start + len])
+}
+
+/// Begins a struct or variant with `head`, or names a field without.
+pub fn put_name(mut out: Vec<u8>, head: bool, name: str) {
+    if head { out.push(NAMED) }
+    let at = open_part(mut out)
+    out.append_move(std.bytes.of_str(name))
+    close_part(mut out, at)
+}
+
+pub fn is_named(from: [u8], name: str) -> bool {
+    let at: u64 = 1
+    if from.is_empty() || from[0] != NAMED { return false }
+    let .Some(got) = next_part(from, mut at) else { return false }
+    spells(got, name)
+}
+
+/// Smaller than the comparison of slices in `std`, which is made for long ones.
+priv fn spells(got: [u8], name: str) -> bool {
+    if got.len() != name.len() { return false }
+    for i in 0..got.len() { if got[i] != name.byte(i) { return false } }
+    true
+}
+
+priv fn part_of(from: [u8], name: str) -> Option<[u8]> {
+    let at: u64 = 1
+    let _ = next_part(from, mut at)
+    while next_part(from, mut at) is .Some(got) {
+        let .Some(value) = next_part(from, mut at) else { return .None }
+        if spells(got, name) { return .Some(value) }
+    }
+    .None
+}
+
+/// A field with a default. A new one is no loss.
+pub fn field<T: Keep>(from: [u8], name: str, mut lost: Vec<str>) -> Option<T> {
+    let .Some(value) = part_of(from, name) else { return .None }
+    let got = read<T>(value, mut lost)
+    if got is .None { lost.push(name.clone()) }
+    move got
+}
+
+/// A field that has to be there.
+pub fn field_or_note<T: Keep>(from: [u8], name: str, mut lost: Vec<str>) -> Option<T> {
+    if part_of(from, name) is .None { lost.push(name.clone()); return .None }
+    field<T>(from, name, mut lost)
+}
+
+priv fn read<T: Keep>(from: [u8], mut lost: Vec<str>) -> Option<T> { Keep.back(from, mut lost) }
+
+// Plain values
+
+priv fn put_whole(mut out: Vec<u8>, n: u64) { put_bits(mut out, WHOLE, n) }
+priv fn put_signed(mut out: Vec<u8>, n: i64) { put_bits(mut out, SIGNED, if n < 0 { ((-(n + 1)).to_u64() << 1) | 1 } else { n.to_u64() << 1 }) }
+
+/// Without the zeros at the top.
+priv fn put_bits(mut out: Vec<u8>, shape: u8, n: u64) {
+    out.push(shape)
+    let left = n
+    while left != 0 { out.push((left & 255).to_u8()); left = left >> 8 }
+}
+
+priv fn bits(from: [u8], shape: u8) -> Option<u64> {
+    if from.is_empty() || from[0] != shape || from.len() > 9 { return .None }
+    let n: u64 = 0
+    for i in 1..from.len() { n |= from[i].to_u64() << (8 * (i - 1)) }
+    .Some(n)
+}
+
+priv fn whole(from: [u8]) -> Option<u64> { bits(from, WHOLE) }
+
+priv fn signed(from: [u8]) -> Option<i64> {
+    let .Some(n) = bits(from, SIGNED) else { return .None }
+    let half = (n >> 1).to_i64()
+    .Some(if n & 1 == 1 { -half - 1 } else { half })
+}
+
+impl Keep for u8 {
+    fn keep(x: Self, mut out: Vec<u8>) { put_whole(mut out, x.to_u64()) }
+    fn back(from: [u8], mut _lost: Vec<str>) -> Option<Self> {
+        let .Some(n) = whole(from) else { return .None }
+        if n > std.u8.MAX.to_u64() { .None } else { .Some(n.to_u8()) }
+    }
+}
+
+impl Keep for u16 {
+    fn keep(x: Self, mut out: Vec<u8>) { put_whole(mut out, x.to_u64()) }
+    fn back(from: [u8], mut _lost: Vec<str>) -> Option<Self> {
+        let .Some(n) = whole(from) else { return .None }
+        if n > std.u16.MAX.to_u64() { .None } else { .Some(n.to_u16()) }
+    }
+}
+
+impl Keep for u32 {
+    fn keep(x: Self, mut out: Vec<u8>) { put_whole(mut out, x.to_u64()) }
+    fn back(from: [u8], mut _lost: Vec<str>) -> Option<Self> {
+        let .Some(n) = whole(from) else { return .None }
+        if n > std.u32.MAX.to_u64() { .None } else { .Some(n.to_u32()) }
+    }
+}
+
+impl Keep for u64 {
+    fn keep(x: Self, mut out: Vec<u8>) { put_whole(mut out, x) }
+    fn back(from: [u8], mut _lost: Vec<str>) -> Option<Self> {
+        whole(from)
+    }
+}
+
+impl Keep for i8 {
+    fn keep(x: Self, mut out: Vec<u8>) { put_signed(mut out, x.to_i64()) }
+    fn back(from: [u8], mut _lost: Vec<str>) -> Option<Self> {
+        let .Some(n) = signed(from) else { return .None }
+        if n < std.i8.MIN.to_i64() || n > std.i8.MAX.to_i64() { .None } else { .Some(n.to_i8()) }
+    }
+}
+
+impl Keep for i16 {
+    fn keep(x: Self, mut out: Vec<u8>) { put_signed(mut out, x.to_i64()) }
+    fn back(from: [u8], mut _lost: Vec<str>) -> Option<Self> {
+        let .Some(n) = signed(from) else { return .None }
+        if n < std.i16.MIN.to_i64() || n > std.i16.MAX.to_i64() { .None } else { .Some(n.to_i16()) }
+    }
+}
+
+impl Keep for i32 {
+    fn keep(x: Self, mut out: Vec<u8>) { put_signed(mut out, x.to_i64()) }
+    fn back(from: [u8], mut _lost: Vec<str>) -> Option<Self> {
+        let .Some(n) = signed(from) else { return .None }
+        if n < std.i32.MIN.to_i64() || n > std.i32.MAX.to_i64() { .None } else { .Some(n.to_i32()) }
+    }
+}
+
+impl Keep for i64 {
+    fn keep(x: Self, mut out: Vec<u8>) { put_signed(mut out, x) }
+    fn back(from: [u8], mut _lost: Vec<str>) -> Option<Self> { signed(from) }
+}
+
+/// Every float is kept as an `f64`, which holds an `f32` exactly.
+impl Keep for f64 {
+    fn keep(x: Self, mut out: Vec<u8>) { put_bits(mut out, FLOAT, x.to_bits()) }
+    fn back(from: [u8], mut _lost: Vec<str>) -> Option<Self> {
+        let .Some(n) = bits(from, FLOAT) else { return .None }
+        .Some(std.f64.from_bits(n))
+    }
+}
+
+impl Keep for f32 {
+    fn keep(x: Self, mut out: Vec<u8>) { Keep.keep(x.to_f64(), mut out) }
+    fn back(from: [u8], mut _lost: Vec<str>) -> Option<Self> {
+        let .Some(n) = bits(from, FLOAT) else { return .None }
+        .Some(std.f64.from_bits(n).to_f32())
+    }
+}
+
+impl Keep for bool {
+    fn keep(x: Self, mut out: Vec<u8>) { put_name(mut out, true, if x { "true" } else { "false" }) }
+    fn back(from: [u8], mut _lost: Vec<str>) -> Option<Self> {
+        if is_named(from, "true") { .Some(true) } else if is_named(from, "false") { .Some(false) } else { .None }
+    }
+}
+
+impl Keep for str {
+    fn keep(x: Self, mut out: Vec<u8>) {
+        out.push(TEXT)
+        out.append_move(std.bytes.of_str(x))
+    }
+    fn back(from: [u8], mut _lost: Vec<str>) -> Option<Self> {
+        if from.is_empty() || from[0] != TEXT { return .None }
+        .Some(text_from(from[1..]))
+    }
+}
+
+// Containers
+
+impl<T: Keep> Keep for Option<T> {
+    fn keep(x: Self, mut out: Vec<u8>) {
+        put_name(mut out, true, if x is .Some(_) { "Some" } else { "None" })
+        if x is .Some(v) {
+            put_name(mut out, false, "value")
+            put_part(mut out, v)
+        }
+    }
+    fn back(from: [u8], mut lost: Vec<str>) -> Option<Self> {
+        if is_named(from, "None") { return Option<Self>.Some(Option<T>.None) }
+        if !is_named(from, "Some") { return .None }
+        let .Some(v) = field<T>(from, "value", mut lost) else { return .None }
+        Option<Self>.Some(Option<T>.Some(v))
+    }
+}
+
+/// One item that does not fit loses the whole list, because its place may matter.
+impl<T: Keep> Keep for Vec<T> {
+    fn keep(x: Self, mut out: Vec<u8>) {
+        out.push(LIST)
+        for v in x { put_part(mut out, v) }
+    }
+    fn back(from: [u8], mut lost: Vec<str>) -> Option<Self> {
+        if from.is_empty() || from[0] != LIST { return .None }
+        let all: Vec<T> = []
+        let at: u64 = 1
+        while next_part(from, mut at) is .Some(p) {
+            let .Some(v) = read<T>(p, mut lost) else { return .None }
+            all.push(v)
+        }
+        .Some(move all)
+    }
+}
+
+impl<K: Keep + std.Eq + std.Hash, V: Keep + std.Clone> Keep for Map<K, V> {
+    fn keep(x: Self, mut out: Vec<u8>) {
+        out.push(LIST)
+        for k in x.keys_view() {
+            let .Some(v) = x.get_view(k) else { continue }
+            put_part<K>(mut out, k)
+            put_part<V>(mut out, v)
+        }
+    }
+    fn back(from: [u8], mut lost: Vec<str>) -> Option<Self> {
+        if from.is_empty() || from[0] != LIST { return .None }
+        let all: Map<K, V> = Map.new()
+        let at: u64 = 1
+        while next_part(from, mut at) is .Some(a) {
+            let .Some(b) = next_part(from, mut at) else { return .None }
+            let .Some(k) = read<K>(a, mut lost) else { return .None }
+            let .Some(v) = read<V>(b, mut lost) else { return .None }
+            all.insert(k, v)
+        }
+        .Some(move all)
+    }
+}
+
+impl<A: Keep, B: Keep> Keep for (A, B) {
+    fn keep(x: Self, mut out: Vec<u8>) {
+        out.push(LIST)
+        put_part(mut out, x.0)
+        put_part(mut out, x.1)
+    }
+    fn back(from: [u8], mut lost: Vec<str>) -> Option<Self> {
+        if from.is_empty() || from[0] != LIST { return .None }
+        let at: u64 = 1
+        let .Some(a) = next_part(from, mut at) else { return .None }
+        let .Some(b) = next_part(from, mut at) else { return .None }
+        let .Some(first) = read<A>(a, mut lost) else { return .None }
+        let .Some(second) = read<B>(b, mut lost) else { return .None }
+        .Some((first, second))
+    }
+}
+
+// The language has no implementation for arrays of any length. A `Vec` has no such limit.
+
+impl<T: Keep + std.Clone> Keep for [T; 1] {
+    fn keep(x: Self, mut out: Vec<u8>) { put_items<T>(mut out, x) }
+    fn back(from: [u8], mut lost: Vec<str>) -> Option<Self> {
+        let .Some(v) = items<T>(from, 1, mut lost) else { return .None }
+        .Some([v[0].clone()])
+    }
+}
+
+impl<T: Keep + std.Clone> Keep for [T; 2] {
+    fn keep(x: Self, mut out: Vec<u8>) { put_items<T>(mut out, x) }
+    fn back(from: [u8], mut lost: Vec<str>) -> Option<Self> {
+        let .Some(v) = items<T>(from, 2, mut lost) else { return .None }
+        .Some([v[0].clone(), v[1].clone()])
+    }
+}
+
+impl<T: Keep + std.Clone> Keep for [T; 3] {
+    fn keep(x: Self, mut out: Vec<u8>) { put_items<T>(mut out, x) }
+    fn back(from: [u8], mut lost: Vec<str>) -> Option<Self> {
+        let .Some(v) = items<T>(from, 3, mut lost) else { return .None }
+        .Some([v[0].clone(), v[1].clone(), v[2].clone()])
+    }
+}
+
+impl<T: Keep + std.Clone> Keep for [T; 4] {
+    fn keep(x: Self, mut out: Vec<u8>) { put_items<T>(mut out, x) }
+    fn back(from: [u8], mut lost: Vec<str>) -> Option<Self> {
+        let .Some(v) = items<T>(from, 4, mut lost) else { return .None }
+        .Some([v[0].clone(), v[1].clone(), v[2].clone(), v[3].clone()])
+    }
+}
+
+impl<T: Keep + std.Clone> Keep for [T; 5] {
+    fn keep(x: Self, mut out: Vec<u8>) { put_items<T>(mut out, x) }
+    fn back(from: [u8], mut lost: Vec<str>) -> Option<Self> {
+        let .Some(v) = items<T>(from, 5, mut lost) else { return .None }
+        .Some([v[0].clone(), v[1].clone(), v[2].clone(), v[3].clone(), v[4].clone()])
+    }
+}
+
+impl<T: Keep + std.Clone> Keep for [T; 6] {
+    fn keep(x: Self, mut out: Vec<u8>) { put_items<T>(mut out, x) }
+    fn back(from: [u8], mut lost: Vec<str>) -> Option<Self> {
+        let .Some(v) = items<T>(from, 6, mut lost) else { return .None }
+        .Some([v[0].clone(), v[1].clone(), v[2].clone(), v[3].clone(), v[4].clone(), v[5].clone()])
+    }
+}
+
+impl<T: Keep + std.Clone> Keep for [T; 7] {
+    fn keep(x: Self, mut out: Vec<u8>) { put_items<T>(mut out, x) }
+    fn back(from: [u8], mut lost: Vec<str>) -> Option<Self> {
+        let .Some(v) = items<T>(from, 7, mut lost) else { return .None }
+        .Some([v[0].clone(), v[1].clone(), v[2].clone(), v[3].clone(), v[4].clone(), v[5].clone(), v[6].clone()])
+    }
+}
+
+impl<T: Keep + std.Clone> Keep for [T; 8] {
+    fn keep(x: Self, mut out: Vec<u8>) { put_items<T>(mut out, x) }
+    fn back(from: [u8], mut lost: Vec<str>) -> Option<Self> {
+        let .Some(v) = items<T>(from, 8, mut lost) else { return .None }
+        .Some([v[0].clone(), v[1].clone(), v[2].clone(), v[3].clone(), v[4].clone(), v[5].clone(), v[6].clone(), v[7].clone()])
+    }
+}
+
+priv fn put_items<T: Keep>(mut out: Vec<u8>, x: [T]) {
+    out.push(LIST)
+    for v in x { put_part<T>(mut out, v) }
+}
+
+priv fn items<T: Keep>(from: [u8], count: u64, mut lost: Vec<str>) -> Option<Vec<T>> {
+    let .Some(all) = read<Vec<T>>(from, mut lost) else { return .None }
+    if all.len() == count { .Some(all) } else { .None }
+}
+
+priv fn put_part<T: Keep>(mut out: Vec<u8>, x: T) {
+    let at = open_part(mut out)
+    Keep.keep(x, mut out)
+    close_part(mut out, at)
+}

@@ -1,0 +1,107 @@
+/// The numbers that an app and its host agree on. packages/flodd/host/numbers.blood has them in groups and says what each one means, as do two files of the core, and
+/// `flodd tool numbers` writes them down for the hosts: in C, in Java and in JavaScript. `flodd check` names those that are not up to date.
+namespace command.tools
+
+const NUMBERS: str = "packages/flodd/host/numbers.blood"
+priv const OF_CORE: [str; 2] = ["packages/flodd/core/pictures/views.blood", "packages/flodd/core/text/words.blood"]
+
+/// All that has such numbers, as one text.
+fn numbers_source() -> str needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let all = command.read_text(NUMBERS)?
+    for path in OF_CORE { all.push("\n${command.read_text(path)?}") }
+    all
+}
+
+/// Numbers that belong together, such as the kinds of an event, each with its name.
+struct Group { name: str, says: str, numbers: Vec<(str, str)> = [] }
+
+/// The groups of the source. A number is a constant, or what a word with a dot stands for: the number behind its arrow, or else its place. A function or a type
+/// after the numbers ends a group.
+fn groups_in(source: str) -> Vec<Group> {
+    let (out, open): (Vec<Group>, bool) = ([], false)
+    for line in source.lines() {
+        if line.starts_with("// ") {
+            let end = line.find(":") ?? 0
+            if end > 3 && line[3..end] == std.text.upper(line[3..end]) { out.push(Group { name: line[3..end].clone(), says: line.clone() }); open = true }
+            continue
+        }
+        if !open { continue }
+        let g = out.len() - 1
+        if !out[g].numbers.is_empty() && (line.starts_with("@") || line.contains("fn ") && !line.starts_with("//")) { open = false; continue }
+        if between(line, "const ", ": u") is .Some((from, to)) && !line.starts_with("//") {
+            out[g].numbers.push((short(cut(line, from, to), out[g].name), cut(line, (line.find("= ") ?? to) + 2, line.len())))
+            continue
+        }
+        if line.starts_with("//") { continue }
+        let words = line.split(" ").filter { w => !w.is_empty() }.map { w => w.replace("[", "").replace("]", "").replace(",", "") }
+        for i in 0..words.len() {
+            if !words[i].starts_with(".") { continue }
+            let number = if i + 2 < words.len() && words[i + 1] == "=>" { words[i + 2].clone() } else { "${out[g].numbers.len()}" }
+            out[g].numbers.push((with_lines(rest(words[i], 1)), number))
+        }
+    }
+    out
+}
+
+/// A name without that of its group.
+priv fn short(name: str, group: str) -> str { rest(name, if name.starts_with("${group}_") { group.len() + 1 } else { 0 }).clone() }
+
+/// `SELECT_ALL` for `SelectAll`.
+priv fn with_lines(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        if i > 0 && name.byte(i) >= 'A' && name.byte(i) <= 'Z' { out.push("_") }
+        out.push(name[i..i + 1])
+    }
+    std.text.upper(out)
+}
+
+/// Each name with its number, eight on a line.
+priv fn listed_numbers(g: Group, between: str, indent: str, name: str -> str) -> str {
+    let out = ""
+    for i in 0..g.numbers.len() {
+        if i > 0 { out.push(if i % 8 == 0 { ",\n$indent" } else { ", " }) }
+        out.push("${name(g.numbers[i].0)}$between${g.numbers[i].1}")
+    }
+    out
+}
+
+/// The files of the hosts by their paths.
+fn host_numbers(source: str) -> Vec<(str, str)> {
+    let note = "// Written by `flodd tool numbers`. $NUMBERS says what each number means.\n"
+    let (c, java, script) = ("$note#pragma once\n", "${note}package dev.flodd;\n\nfinal class Numbers {\n", "$note// `flodd tool page` puts the numbers in place of the names.\n")
+    for g in groups_in(source) {
+        c.push("\n${g.says}\nenum {\n    ${listed_numbers(g, " = ", "    ", { name => "${g.name}_$name" })}\n};\n")
+        java.push("    ${g.says}\n    static final class ${std.text.upper(g.name[0..1])}${std.text.lower(g.name[1..g.name.len()])} {\n        static final int ${listed_numbers(g, " = ", "                ", { name => name.clone() })};\n    }\n")
+        script.push("${g.says}\nexport const ${g.name} = {\n  ${listed_numbers(g, ": ", "  ", { name => std.text.lower(name) })}\n}\n")
+    }
+    [("platform/numbers.h", c), ("platform/android/java/dev/flodd/Numbers.java", "$java}\n"), ("platform/web/numbers.js", script)]
+}
+
+/// Those that are not as the source has them.
+fn old_numbers() -> Vec<(str, str)> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let out: Vec<(str, str)> = []
+    for (path, text) in host_numbers(numbers_source()?) { if !std.sys.Fs.exists(path)? || command.read_text(path)? != text { out.push((path.clone(), text.clone())) } }
+    out
+}
+
+/// A script of the page with the numbers in place of their names, such as 1 for `ORDER.fetch`.
+fn with_numbers(script: str, source: str) -> str fails { command.Refused } {
+    let text = script.clone()
+    for g in groups_in(source) {
+        let (group, out, from) = ("${g.name}.", "", 0u64)
+        while find(text, group, from) is .Some(at) {
+            let end = word_end(text, at + group.len())
+            // The end of another word, such as `MY_ORDER.first`.
+            if at > 0 && is_word(text.byte(at - 1)) { out.push(text[from..end]); from = end; continue }
+            let name = std.text.upper(text[at + group.len()..end])
+            let known = g.numbers.find { one => one.0 == name } ?? fail refuse("a script of the page has ${text[at..end]}, but ${g.name} in $NUMBERS has no $name")
+            out.push(text[from..at])
+            out.push(known.1)
+            from = end
+        }
+        out.push(rest(text, from))
+        text = out
+    }
+    text
+}

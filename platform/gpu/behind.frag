@@ -1,5 +1,5 @@
 #version 300 es
-// Halves a copy of the picture, or blurs it along its rows or its columns. The same as in packages/flodd/behind.blood.
+// Halves a copy of the picture, or blurs it along its rows or its columns. The same as in packages/flodd/extras/look/behind.blood.
 precision highp float;
 precision highp int;
 uniform highp sampler2D u_from;

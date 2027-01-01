@@ -67,7 +67,7 @@ function restore({ exports: e, app }, bytes) {
   }))
 }
 
-// What is larger than its box, see packages/flodd/overflow.blood. The page marks the same places.
+// What is larger than its box, see packages/flodd/dev/overflow.blood. The page marks the same places.
 function overflows({ exports: e, app }) {
   const size = Number(e.fl_dev_overflows(app, 0, 0))
   return size ? lend(e, new Uint8Array(size), (at, len) => {
@@ -218,7 +218,7 @@ function picture({ window: w, app: { exports: e, app, draw } }) {
   return new Promise(done => w.requestAnimationFrame(() => canvas.toBlob(async b => done(new Uint8Array(await b.arrayBuffer())))))
 }
 
-// Carries out a request of `flodd use`: its number, and then what packages/flodd/drive.blood reads. 5 wants a picture instead.
+// Carries out a request of `flodd use`: its number, and then what packages/flodd/dev/drive.blood reads. 5 wants a picture instead.
 async function use(ask, key) {
   const bytes = Uint8Array.from(atob(ask), c => c.charCodeAt(0)), number = bytes.slice(0, 4)
   const { window: w, app, broken } = shown

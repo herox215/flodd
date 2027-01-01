@@ -1,0 +1,274 @@
+/// A map of streets, made of square pictures from a server, as OpenStreetMap and most others have them.
+///
+/// It is a [[Ui.zoom]] whose view is always the same: what the fingers change becomes another place and closeness at once, so a map
+/// has no edges and stays exact down to a door. Only an app with a map holds this.
+namespace flodd
+
+/// What a map shows. The app keeps it. Make one with [[MapView.at]].
+@derive(Copy, Eq, Show, Keep)
+pub struct MapView {
+    /// The middle as shares of the whole world, from the west to the east and from the north to the south.
+    x: f64 = 0.5
+    y: f64 = 0.5
+    /// 0 for the whole world, 3 for a continent, 10 for a town, 16 for a street. Each step is twice as close.
+    close: f32 = 1.0
+    /// For [[Ui.map3d]]: the direction at the upper edge in degrees, 90 for the east, and how far the ground leans back, up to 60.
+    turn: f32 = 0.0
+    tilt: f32 = 0.0
+}
+
+/// Where the pictures of a map come from. Most servers want an account or have rules for apps with many users, and all want their
+/// name on the map. On the web the server has to allow the page (CORS).
+@derive(Eq, Show)
+pub struct MapTiles {
+    /// `{z}`, `{x}` and `{y}` stand for the closeness and the number of a picture.
+    url: str = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+    credit: str = "© OpenStreetMap"
+    /// The closest that the server has.
+    most: u32 = 19
+    /// Side of a picture on the screen. Half of what the file has makes a finer map from four times as many files.
+    side: f32 = 256.0
+    /// What a screen reader calls the two buttons.
+    closer: str = "Closer"
+    further: str = "Further away"
+    /// And the two more of [[Ui.map3d]].
+    turn: str = "Turn"
+    tilt: str = "Tilt"
+}
+
+/// How close the zoom inside a map always is, so that the fingers can go both ways from there.
+priv const MIDDLE: f32 = 2.0
+priv const WIDEST: f32 = 4.0
+/// Parts of the world more than this far from the equator are on no such map.
+priv const FAR: f64 = 85.0511
+
+/// The map around a place in degrees, north and east being positive.
+pub fn MapView.at(latitude: f64, longitude: f64, close: f32) -> MapView { MapView { x: longitude / 360.0 + 0.5, y: south(latitude), close } }
+
+/// Latitude and longitude of the middle.
+pub fn MapView.position(m: MapView) -> (f64, f64) {
+    // The way down is known, so the way back is found by halves.
+    let low = -FAR
+    let high = FAR
+    for _ in 0..40 {
+        let half = (low + high) * 0.5
+        if south(half) > m.y { low = half } else { high = half }
+    }
+    ((low + high) * 0.5, (m.x - 0.5) * 360.0)
+}
+
+/// Closer by `by`, or further away below 0.
+pub fn MapView.step(m: MapView, by: f32) -> MapView { MapView { close: std.f32.max(m.close + by, 0.0), ..m } }
+
+/// How far south a place is on the map, from 0 to 1.
+priv fn south(latitude: f64) -> f64 {
+    let q = std.f64.min(std.f64.max(latitude, -FAR), FAR) * 0.017453292519943295
+    let z = q * q
+    // The sine. Its series is exact to a few centimetres here.
+    let s: f64 = 1.0
+    let k: f64 = 18.0
+    while k > 0.0 { s = 1.0 - s * z / (k * (k + 1.0)); k -= 2.0 }
+    s *= q
+    0.5 - std.f64.ln((1.0 + s) / (1.0 - s)) * 0.07957747154594767
+}
+
+/// Two to the power of `x`.
+priv fn power(x: f32) -> f32 {
+    let whole = std.f32.floor(x)
+    let f = x - whole
+    let p = 1.0 + f * (0.6931472 + f * (0.2402265 + f * (0.0555041 + f * (0.0096181 + f * 0.0013333))))
+    let n = whole.to_i32()
+    for _ in 0..n.abs() { p *= if n > 0 { 2.0 } else { 0.5 } }
+    p
+}
+
+/// The power that gives `x`, which is between a quarter and four.
+priv fn steps_of(x: f32) -> f32 {
+    let f: f32 = 0.0
+    for _ in 0..8 { f += (x / power(f) - 1.0) * 1.442695 }
+    f
+}
+
+/// A map that one finger moves and two fingers, or the wheel, bring closer. `send` says what it shows then, and the app hands that
+/// back as `m`. `body` puts things on it with [[Ui.pin]]:
+///
+/// `ui.map(s.map, flodd.MapTiles { }, th, style, { m => .Moved(m) }) { mut ui => ui.pin(s.map, 48.137, 11.575) { mut ui => .. } }`
+///
+/// Its corner has buttons for people who cannot use two fingers, and the name of the source. The place of the device comes from
+/// [[Work.locate]].
+@inline
+pub fn Ui.map<Msg>(
+    mut ui: Ui<Msg>, m: MapView, tiles: MapTiles, th: Theme, style: Style, send: (MapView) -> Msg, body: (mut Ui<Msg>) -> ()
+) {
+    let place = open(mut ui, .Layer, style)
+    let shown = ui.map_ground(m, tiles)
+    body(mut ui)
+    let clear = ui.map_sides(shown.size.w)
+    let corner = open(mut ui, .Stack, Style { w: .Fill, h: .Fill, main: .End, cross: .End, pad: Insets { r: 10.0 + clear.r, ..Insets.all(10.0) } })
+    let pair = open(mut ui, .Column, Style { bg: th.surface, radius: th.round(th.touch), border: th.border, border_color: th.line })
+    for k in 0..3u32 {
+        let next = if k == 0 { shown.next } else { m.step(if k == 1 { 1.0 } else { -1.0 }) }
+        next.close = std.f32.min(next.close, tiles.most.to_f32())
+        let msg = send(next)
+        if k > 0 { ui.map_button(k == 1, tiles, th, msg) } else if next != m { ui.out.push(msg) }
+    }
+    close(mut ui, pair)
+    close(mut ui, corner)
+    ui.map_credit(tiles.credit, clear.l, th)
+    close(mut ui, place)
+}
+
+/// A map while it is built.
+@derive(Copy)
+priv struct MapShown {
+    priv m: MapView
+    /// What the fingers made of it since the last build.
+    priv next: MapView
+    priv size: Size
+    /// Side of the whole world on the screen.
+    priv world: f64
+}
+
+/// From the middle of the view to a place, in pixels. The world goes on where it ends.
+fn MapShown.way(s: MapShown, x: f64, y: f64) -> (f32, f32) {
+    let across = x - s.m.x
+    across -= std.f64.floor(across + 0.5)
+    ((across * s.world).to_f32(), ((y - s.m.y) * s.world).to_f32())
+}
+
+/// Puts something on the map around it, which shows `m`, with its lower end at a place in degrees. It keeps its size when the
+/// map gets closer.
+@inline
+pub fn Ui.pin<Msg>(mut ui: Ui<Msg>, m: MapView, latitude: f64, longitude: f64, body: (mut Ui<Msg>) -> ()) {
+    let .Some(place) = ui.map_spot(m, latitude, longitude) else { return }
+    body(mut ui)
+    close(mut ui, place)
+}
+
+priv fn Ui.map_spot<Msg>(mut ui: Ui<Msg>, m: MapView, latitude: f64, longitude: f64) -> Option<Place> {
+    // The ground is the first thing in the map.
+    let ground = if ui.parent == NIL { NIL } else { ui.tree.nodes[ui.parent.to_u64()].first }
+    if ground == NIL { return .None }
+    let size = ui.tree.nodes[ground.to_u64()].size
+    let s = MapShown { m, next: m, size, world: world_of(m, ui.tree.nodes[ground.to_u64()].arg) }
+    let (x, y) = s.way(longitude / 360.0 + 0.5, south(latitude))
+    // Things out of sight cost nothing, and the others stay the same when one of them goes.
+    if x.abs() > size.w * 0.5 + 200.0 || y.abs() > size.h * 0.5 + 200.0 { return .None }
+    if ui.next_key is .None { ui.key(latitude.to_bits() ^ (longitude.to_bits() >> 1)) }
+    .Some(ui.hang_at(size.w * 0.5 + x, size.h * 0.5 + y, 1.0))
+}
+
+priv fn world_of(m: MapView, side: f32) -> f64 { side.to_f64() * power(m.close).to_f64() }
+
+priv fn Ui.map_ground<Msg>(mut ui: Ui<Msg>, m: MapView, tiles: MapTiles) -> MapShown {
+    let place = open(mut ui, .Stack, Style { w: .Fill, h: .Fill })
+    let i = place.node.to_u64()
+    let size = hears_size(mut ui.tree, place.node)
+    let shown = MapShown { m, next: m, size, world: world_of(m, tiles.side) }
+    ui.tree.nodes[i].arg = tiles.side
+    if ui.nudged(place.node) is .Some(_) {
+        let now = ui.tree.warps[ui.tree.warp_of(place.node)].m
+        let x = m.x + ((now.x - 0.5) * size.w * MIDDLE).to_f64() / shown.world
+        shown.next = MapView {
+            x: x - std.f64.floor(x)
+            y: std.f64.min(std.f64.max(m.y + ((now.y - 0.5) * size.h * MIDDLE).to_f64() / shown.world, 0.0), 1.0)
+            close: std.f32.max(m.close + steps_of(now.a / MIDDLE), 0.0), ..m
+        }
+    }
+    needs_zoom(mut ui.tree, place.node, Zoom { scale: MIDDLE }, WIDEST)
+    ui.tree.warps[ui.tree.warp_of(place.node)].wheel = true
+    let level = std.num.min(std.f32.round(m.close).to_u32(), tiles.most)
+    if size.w > 0.0 {
+        // Those of far away cover much and are soon there, so the map is never empty.
+        if level > 2 { ui.map_tiles(shown, tiles, level - 3) }
+        ui.map_tiles(shown, tiles, level)
+    }
+    close(mut ui, place)
+    shown
+}
+
+/// All pictures of one closeness that are in sight.
+priv fn Ui.map_tiles<Msg>(mut ui: Ui<Msg>, s: MapShown, tiles: MapTiles, level: u32) {
+    let count = 1i64 << level.to_i64()
+    let side = s.world / count.to_f64()
+    // The corner of the view, in pictures.
+    let left = s.m.x * count.to_f64() - s.size.w.to_f64() * 0.5 / side
+    let top = s.m.y * count.to_f64() - s.size.h.to_f64() * 0.5 / side
+    let row = std.num.max(std.f64.floor(top).to_i64(), 0)
+    while row < count && row.to_f64() < top + s.size.h.to_f64() / side {
+        let at = std.f64.floor(left).to_i64()
+        while at.to_f64() < left + s.size.w.to_f64() / side {
+            let (x0, x1) = (edge_at(at, left, side), edge_at(at + 1, left, side))
+            let (y0, y1) = (edge_at(row, top, side), edge_at(row + 1, top, side))
+            ui.key((at + (1i64 << 22)).to_u64() * 0x20000000 + row.to_u64() * 32 + level.to_u64())
+            // Inside, everything is half as large as it is seen, and the view is the middle of it.
+            let edge = (1.0 - 1.0 / MIDDLE) * 0.5
+            let place = ui.hang_at(s.size.w * edge + (x0 + x1) / MIDDLE * 0.5, s.size.h * edge + (y0 + y1) / MIDDLE * 0.5, 0.5)
+            let column = at - std.f64.floor(at.to_f64() / count.to_f64()).to_i64() * count
+            ui.meaning(Meaning { role: .Hidden })
+            ui.web_image(tile_url(tiles.url, level, column.to_u64(), row.to_u64()), Style { w: .Px((x1 - x0) / MIDDLE), h: .Px((y1 - y0) / MIDDLE) }, ImageStyle { fit: .Stretch })
+            close(mut ui, place)
+            at += 1
+        }
+        row += 1
+    }
+}
+
+/// Whole pixels, so that no line shows between two pictures.
+priv fn edge_at(n: i64, from: f64, side: f64) -> f32 { std.f32.round(((n.to_f64() - from) * side).to_f32()) }
+
+priv fn tile_url(url: str, level: u32, x: u64, y: u64) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..url.len() {
+        // The letter between { and }.
+        if i + 2 >= url.len() || url.byte(i) != 123 || url.byte(i + 2) != 125 { continue }
+        let letter = url.byte(i + 1)
+        let n = if letter == 122 { level.to_u64() } else if letter == 120 { x } else if letter == 121 { y } else { continue }
+        out.push(url[from..i])
+        out.push("$n")
+        from = i + 3
+    }
+    out.push(url[from..url.len()])
+    out
+}
+
+fn Ui.map_button<Msg>(mut ui: Ui<Msg>, closer: bool, tiles: MapTiles, th: Theme, move msg: Msg) {
+    ui.label(if closer { tiles.closer } else { tiles.further })
+    ui.icon_button(if closer { flodd.icons.ADD } else { flodd.icons.REMOVE }, th.text, move msg, th.touch)
+}
+
+/// A map as wide as the window reaches below the camera of a phone that lies on its side. What stands on it does not.
+fn Ui.map_sides<Msg>(ui: Ui<Msg>, wide: f32) -> Insets { if wide < ui.window.w { Insets { } } else { Insets { l: ui.insets.l, r: ui.insets.r } } }
+
+fn Ui.map_credit<Msg>(mut ui: Ui<Msg>, credit: str, left: f32, th: Theme) {
+    if credit.is_empty() { return }
+    let corner = open(mut ui, .Stack, Style { w: .Fill, h: .Fill, cross: .End, pad: Insets { l: left } })
+    ui.text_box(credit, TextStyle { size: th.text_size * 0.7, color: th.text }, Style { bg: th.surface.dim(0.8), pad: Insets.xy(6.0, 2.0) })
+    close(mut ui, corner)
+}
+
+/// The addresses of all pictures that a map needs within `wide` pixels around the middle of `m`: from four steps further away than `m` shows, as
+/// a tilted map needs, to `deeper` steps closer. A step further away also reaches twice as far, for the ground at the horizon. A step closer has four times as many. The server has to allow that; the public one of OpenStreetMap does not.
+pub fn MapTiles.around(t: MapTiles, m: MapView, wide: f32, deeper: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    let near = std.num.min(std.f32.round(m.close).to_u32(), t.most)
+    for level in (if near > 4 { near - 4 } else { 0 })..std.num.min(near + deeper, t.most) + 1 {
+        let further = if near > level { (1u32 << (near - level)).to_f64() } else { 1.0 }
+        let half = wide.to_f64() * 0.5 * further / world_of(m, t.side)
+        let count = (1i64 << level.to_i64()).to_f64()
+        let row = std.f64.floor(std.f64.max(m.y - half, 0.0) * count)
+        while row < count && row <= (m.y + half) * count {
+            // Around the world once is enough.
+            let x = std.f64.max(m.x - half, m.x - 0.5)
+            let column = std.f64.floor(x * count)
+            let first = column
+            while column <= (m.x + half) * count && column < first + count {
+                out.push(tile_url(t.url, level, (column - std.f64.floor(column / count) * count).to_u64(), row.to_u64()))
+                column += 1.0
+            }
+            row += 1.0
+        }
+    }
+    out
+}

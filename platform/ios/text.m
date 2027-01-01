@@ -139,28 +139,27 @@ static CGRect cursor(void) {
 }
 - (void)endFloatingCursor { }
 
-// What the field is for, as packages/flodd/embed.blood numbers it.
-enum { ADDRESS = 1, MAIL, NUMBER, PHONE, SHOWN = 6, USER, SEARCH = 9, CODE };
+// What the field is for, see PURPOSE in ../numbers.h.
 
 - (UIKeyboardType)keyboardType {
     switch (desk_field()->purpose) {
-    case ADDRESS: return UIKeyboardTypeURL;
-    case MAIL: case USER: return UIKeyboardTypeEmailAddress;
-    case NUMBER: return UIKeyboardTypeNumbersAndPunctuation; // the pad for decimals has no minus and no way out
-    case PHONE: return UIKeyboardTypePhonePad;
-    case CODE: return UIKeyboardTypeNumberPad;
+    case PURPOSE_ADDRESS: return UIKeyboardTypeURL;
+    case PURPOSE_MAIL: case PURPOSE_USER: return UIKeyboardTypeEmailAddress;
+    case PURPOSE_NUMBER: return UIKeyboardTypeNumbersAndPunctuation; // the pad for decimals has no minus and no way out
+    case PURPOSE_PHONE: return UIKeyboardTypePhonePad;
+    case PURPOSE_CODE: return UIKeyboardTypeNumberPad;
     default: return UIKeyboardTypeDefault;
     }
 }
 - (UITextContentType)textContentType {
     switch (desk_field()->purpose) {
-    case ADDRESS: return UITextContentTypeURL;
-    case MAIL: return UITextContentTypeEmailAddress;
-    case PHONE: return UITextContentTypeTelephoneNumber;
+    case PURPOSE_ADDRESS: return UITextContentTypeURL;
+    case PURPOSE_MAIL: return UITextContentTypeEmailAddress;
+    case PURPOSE_PHONE: return UITextContentTypeTelephoneNumber;
     case PURPOSE_PASSWORD: return UITextContentTypePassword;
     case PURPOSE_NEW_PASSWORD: return UITextContentTypeNewPassword;
-    case USER: return UITextContentTypeUsername;
-    case CODE: return UITextContentTypeOneTimeCode;
+    case PURPOSE_USER: return UITextContentTypeUsername;
+    case PURPOSE_CODE: return UITextContentTypeOneTimeCode;
     default: return nil;
     }
 }
@@ -169,7 +168,7 @@ static bool prose(void) { return desk_field()->purpose == 0; }
 - (UITextAutocapitalizationType)autocapitalizationType { return prose() ? UITextAutocapitalizationTypeSentences : UITextAutocapitalizationTypeNone; }
 - (UITextAutocorrectionType)autocorrectionType { return prose() ? UITextAutocorrectionTypeDefault : UITextAutocorrectionTypeNo; }
 - (UITextSpellCheckingType)spellCheckingType { return prose() ? UITextSpellCheckingTypeDefault : UITextSpellCheckingTypeNo; }
-- (UIReturnKeyType)returnKeyType { return desk_field()->lines ? UIReturnKeyDefault : desk_field()->purpose == SEARCH ? UIReturnKeySearch : UIReturnKeyDone; }
+- (UIReturnKeyType)returnKeyType { return desk_field()->lines ? UIReturnKeyDefault : desk_field()->purpose == PURPOSE_SEARCH ? UIReturnKeySearch : UIReturnKeyDone; }
 
 // The part of the core speaks for the field.
 - (BOOL)isAccessibilityElement { return NO; }

@@ -27,7 +27,7 @@ if [ -n "${DEV:-}${RELOAD:-}" ]; then blood=(--dev); c=(-g -O1); link=(); uses=a
 else blood=(--opt z --lto full --strip-blame); c=(-Oz -flto -ffunction-sections -fdata-sections -fvisibility=hidden); link=(-Wl,--gc-sections -Wl,-s -Wl,--icf=all)
   uses=$(sh tools/flodd parts "$name" "linux-$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')"); fi
 case " $uses " in *" space "*) blood=("${blood[@]/#z/s}") ;; esac # a space is a lot to compute, see "Size" in docs/guide.md
-# What only some apps use of packages/flodd/device.blood.
+# What only some apps use of packages/flodd/extras/device/device.blood.
 more=(); case " $uses " in *" all "*|*" share "*|*" file "*|*" photo "*|*" note "*|*" reminder "*) uses="$uses device" ;; esac
 case " $uses " in *" all "*|*" pick "*|*" clip "*|*" buzz "*|*" awake "*|*" full "*|*" sound "*|*" socket "*|*" keys "*|*" back "*|*" online "*) uses="$uses gear" ;; esac
 if [ "${uses/ device/}" != "$uses" ]; then c+=(-DDEVICE); more=($here/device.c); fi

@@ -39,7 +39,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * Pushes, for packages/flodd/push.blood. The services of Google on the phone take a subscription to Web Push from any app, as they do from its browser: its
+ * Pushes, for packages/flodd/extras/device/push.blood. The services of Google on the phone take a subscription to Web Push from any app, as they do from its browser: its
  * "sender" is then the public key of the server, and no project at Firebase is needed. A message is encrypted for this app alone, and Pushed.java gets it.
  */
 final class Push implements Native {

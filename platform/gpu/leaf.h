@@ -1,5 +1,5 @@
 // Parts of the page with a texture of their own, which are drawn into it as the page is into the window. Part of gl.c when the app is built
-// with TURN. packages/flodd/leaf_gpu.blood says when.
+// with TURN. packages/flodd/core/paint/leaf_gpu.blood says when.
 #pragma once
 
 static bool starts_with_leaf(const FloddBatch *b) {

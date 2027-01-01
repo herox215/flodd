@@ -17,12 +17,12 @@ static void finish(uint32_t id, NSURLSessionTask *task, uint32_t code, NSData *h
 
 static uint32_t code_of(NSError *error) {
     switch (error.code) {
-    case NSURLErrorTimedOut: return TIMEOUT;
+    case NSURLErrorTimedOut: return RESULT_TIMEOUT;
     // Another try would not help: a wrong certificate, http where only https is allowed, or no address.
     case NSURLErrorServerCertificateHasBadDate: case NSURLErrorServerCertificateUntrusted: case NSURLErrorServerCertificateHasUnknownRoot:
     case NSURLErrorServerCertificateNotYetValid: case NSURLErrorAppTransportSecurityRequiresSecureConnection: case NSURLErrorUnsupportedURL: case NSURLErrorBadURL:
-        return REFUSED;
-    default: return OFFLINE;
+        return RESULT_REFUSED;
+    default: return RESULT_OFFLINE;
     }
 }
 
@@ -52,7 +52,7 @@ static NSURLRequest *request_of(uint32_t ms, const char *url, char *head, const 
 void face_fetch(uint32_t id, uint32_t ms, const char *url, char *head, const uint8_t *body, size_t len) {
     if (!running) running = [NSMutableDictionary dictionary];
     NSURLRequest *request = request_of(ms, url, head, body, len);
-    if (!request) { fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0); return; }
+    if (!request) { fl_answer(desk_app, id, RESULT_REFUSED, NULL, 0, NULL, 0); return; }
     __block __weak NSURLSessionTask *own;
     NSURLSessionTask *task = [NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -64,7 +64,7 @@ void face_fetch(uint32_t id, uint32_t ms, const char *url, char *head, const uin
     // The system's own limit starts again with every byte.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * (int64_t)NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         NSURLSessionTask *late = own;
-        finish(id, late, TIMEOUT, nil, nil);
+        finish(id, late, RESULT_TIMEOUT, nil, nil);
         [late cancel];
     });
     [task resume];
@@ -87,12 +87,12 @@ void face_fetch(uint32_t id, uint32_t ms, const char *url, char *head, const uin
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
     (void)session;
     uint32_t id = (uint32_t)task.taskDescription.longLongValue;
-    if (data.length && running[@(id)] == task) desk_answer(id, PIECE, NULL, 0, data.bytes, data.length);
+    if (data.length && running[@(id)] == task) desk_answer(id, RESULT_PIECE, NULL, 0, data.bytes, data.length);
 }
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
     (void)session;
-    finish((uint32_t)task.taskDescription.longLongValue, task, error ? code_of(error) : DONE, nil, nil);
+    finish((uint32_t)task.taskDescription.longLongValue, task, error ? code_of(error) : RESULT_DONE, nil, nil);
 }
 @end
 
@@ -102,7 +102,7 @@ void face_stream(uint32_t id, uint32_t ms, const char *url, char *head, const ui
     if (!session) session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.defaultSessionConfiguration delegate:[Pieces new] delegateQueue:NSOperationQueue.mainQueue];
     if (!running) running = [NSMutableDictionary dictionary];
     NSURLRequest *request = request_of(ms, url, head, body, len);
-    if (!request) { fl_answer(desk_app, id, REFUSED, NULL, 0, NULL, 0); return; }
+    if (!request) { fl_answer(desk_app, id, RESULT_REFUSED, NULL, 0, NULL, 0); return; }
     NSURLSessionTask *task = [session dataTaskWithRequest:request];
     task.taskDescription = @(id).stringValue;
     running[@(id)] = task;

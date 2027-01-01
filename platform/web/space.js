@@ -1,10 +1,10 @@
-// Draws each space, see packages/flodd/space_gpu.blood, into a texture of its own, which then lies on the page like a picture. Only an
+// Draws each space, see packages/flodd/extras/space/space_gpu.blood, into a texture of its own, which then lies on the page like a picture. Only an
 // app with `Ui.space` has this, and what stands between `//#ifdef` and `//#endif` only one with that part as well.
 import { DEVICE } from "./jobs.js"
 
 DEVICE.space = (gl, core, link, done, redraw) => {
   // Solids, those that move on their own, those of them that do all of it at once, those with bones, crowds, and solids that the chip turns, see `Shape.loose` in
-  // packages/flodd/space.blood. The same six draw the picture of the light, and all of them come once for corners that lie where they are, once for blocks with three sides and once for caps, see `Mesh.seen` in packages/flodd/space_mesh.blood.
+  // packages/flodd/extras/space/space.blood. The same six draw the picture of the light, and all of them come once for corners that lie where they are, once for blocks with three sides and once for caps, see `Mesh.seen` in packages/flodd/extras/space/space_mesh.blood.
   const SWARMS = 1, FULL = 2, HELD = 3, CROWDS = 4, TURNED = 5, CASTS = 6, SEEN = 12, HEAD = 16
   const all = new Map(), shared = `/*SOLID_VERT*/`, vert = `/*SPACE_VERT*/`, frag = `/*SPACE_FRAG*/`, programs = [], at = []
   // A program is built when the first solid needs it.

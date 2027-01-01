@@ -33,9 +33,8 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 
-/** The videos, moving pictures, web pages and own views of packages/flodd/views.blood. They lie over the picture of the app. */
+/** The videos, moving pictures, web pages and own views of packages/flodd/core/pictures/views.blood. They lie over the picture of the app. */
 final class Views {
-    private static final int PAGE = 1, CONTROLS = 2, PLAYS = 4, LOOPS = 8, MUTED = 16, COVERED = 32, PICTURE = 64, OWN = 128;
 
     /** What is seen of a view: a window onto it. */
     private static final class Cut {
@@ -69,12 +68,12 @@ final class Views {
             if (line.isEmpty()) continue;
             String[] part = line.split("\u001f", -1), n = part[0].split(" ");
             int flags = Integer.parseInt(n[1]);
-            boolean page = (flags & PAGE) != 0, mine = Has.OWN && (flags & OWN) != 0;
+            boolean page = (flags & Numbers.View.PAGE) != 0, mine = Has.OWN && (flags & Numbers.View.OWN) != 0;
             Cut cut = all.get(n[0]);
             // The app's own view is made for its text, and anew for another one.
             if (mine && cut != null && !part[1].equals(cut.url)) { remove(ground, cut); cut = null; }
             if (cut == null) {
-                cut = new Cut(new FrameLayout(activity), mine ? own.apply(part[1]) : page ? page() : (flags & PICTURE) != 0 ? new Moving(activity) : Has.FILM ? new Film(activity) : new View(activity));
+                cut = new Cut(new FrameLayout(activity), mine ? own.apply(part[1]) : page ? page() : (flags & Numbers.View.PICTURE) != 0 ? new Moving(activity) : Has.FILM ? new Film(activity) : new View(activity));
                 cut.box.addView(cut.inside);
                 ground.addView(cut.box);
                 all.put(n[0], cut);
@@ -84,7 +83,7 @@ final class Views {
             int w = px(n[4]), h = px(n[5]), left = px(n[6]), top = px(n[7]);
             place(cut.box, px(n[2]) + left, px(n[3]) + top, w - left - px(n[8]), h - top - px(n[9]));
             place(cut.inside, -left, -top, w, h);
-            cut.box.setVisibility((flags & COVERED) != 0 ? View.INVISIBLE : View.VISIBLE);
+            cut.box.setVisibility((flags & Numbers.View.COVERED) != 0 ? View.INVISIBLE : View.VISIBLE);
             boolean fresh = !part[1].equals(cut.url);
             cut.url = part[1];
             if (mine) continue;
@@ -213,10 +212,10 @@ final class Views {
         void set(boolean fresh, String url, int flags) {
             if (fresh) load(url);
             if (player == null) return;
-            float volume = (flags & MUTED) != 0 ? 0 : 1;
+            float volume = (flags & Numbers.View.MUTED) != 0 ? 0 : 1;
             player.setVolume(volume, volume);
-            player.setLooping((flags & LOOPS) != 0);
-            if ((flags & CONTROLS) == 0) {
+            player.setLooping((flags & Numbers.View.LOOPS) != 0);
+            if ((flags & Numbers.View.CONTROLS) == 0) {
                 if (controls != null) controls.hide();
                 controls = null;
             } else if (controls == null) {
@@ -225,7 +224,7 @@ final class Views {
                 controls.setMediaPlayer(this);
                 controls.setEnabled(ready);
             }
-            boolean on = (flags & PLAYS) != 0;
+            boolean on = (flags & Numbers.View.PLAYS) != 0;
             if (on != plays) {
                 plays = on;
                 if (ready && on) player.start(); else if (ready && player.isPlaying()) player.pause();

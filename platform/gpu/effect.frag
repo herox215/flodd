@@ -1,4 +1,4 @@
-// What stands around an effect of an app, see packages/flodd/effect_code.blood. The host writes the version and INPUTS before it, and after it the
+// What stands around an effect of an app, see packages/flodd/extras/effect/effect_code.blood. The host writes the version and INPUTS before it, and after it the
 // text from the core, which begins with EFFECT.
 precision highp float;
 uniform vec4 u_in[INPUTS];

@@ -1,0 +1,169 @@
+/// What lies behind a block, read back from the picture so far: frosted glass, and layers that mix with it as in a drawing program.
+///
+/// A renderer takes a copy of the place, makes it small, blurs the small one and lays it down large again. So a wide blur costs no more
+/// than a narrow one. The CPU does it here and the graphics chips in `platform/gpu/behind.frag`, in the same steps with the same rounding.
+namespace flodd
+
+/// Lets the block blur what lies behind it, as frosted glass: `ui.look(flodd.Look { fill: .. }.frosted(24.0))`. Give the block a colour that
+/// one sees through. A `blur` is as soft as that of a [[Shadow]]. In a part of the page with pixels of its own, such as in `ui.turn` or
+/// `ui.clip`, only that part is behind it.
+@inline
+pub fn Look.frosted(move look: Look, blur: f32) -> Look { needs_behind(move look, blur) }
+
+@inline(never)
+priv fn needs_behind(move look: Look, blur: f32) -> Look {
+    let out = look
+    out.frost = std.f32.max(0.0, blur)
+    out
+}
+
+/// The copy for `seen` under a bell curve of `sigma` pixels.
+priv fn behind(seen: Box2, sigma: f32, window: Box2) -> Behind {
+    if sigma <= 0.0 { return Behind { area: seen } }
+    let out = Behind { area: seen, sigma }
+    while out.sigma > 2.0 && out.halves < 7 { out.sigma *= 0.5; out.halves += 1 }
+    // Halving and laying down large blur a little themselves.
+    if out.halves > 0 { out.sigma = (out.sigma * out.sigma - 0.25).sqrt() }
+    let step = (1 << out.halves).to_i32()
+    let far = std.f32.ceil(sigma * 3.0).to_i32() + step
+    out.area = Box2 { x0: std.num.max(0, seen.x0 - far) / step * step, y0: std.num.max(0, seen.y0 - far) / step * step, x1: seen.x1 + far, y1: seen.y1 + far }.cut(window)
+    out
+}
+
+/// How far a layer looks around its box for what lies behind it, or nothing for one that does not look.
+fn Coat.looks_around(l: Coat, k: f32) -> Option<f32> {
+    if l.frost > 0.0 { .Some(l.frost * k * 2.0 + 2.0) } else if l.mix != .Normal { .Some(1.0) } else { .None }
+}
+
+/// Where something changes near glass, all that the glass looks at has to be drawn again. Its old blur would show through otherwise.
+fn DisplayList.widen(mut l: DisplayList, window: Size) {
+    let more = !l.damage.is_empty()
+    while more {
+        more = false
+        for c in l.cmds {
+            if c is .Look { rect, at, k, .. } {
+                let .Some(far) = l.extras.coats[at].looks_around(k) else { continue }
+                let all = l.damage.union(grow(rect, far)).intersect(Rect { w: window.w, h: window.h })
+                if grow(rect, far).intersect(l.damage).is_empty() || all == l.damage { continue }
+                l.damage = all
+                more = true
+            }
+        }
+    }
+}
+
+/// A blurred copy, which a pixel of the window finds through `map`.
+priv struct Blurred { w: u32, h: u32, px: Vec<u32> }
+
+/// From a pixel to the place in the copy, where 0 to 1 is all of it.
+fn Behind.map(b: Behind) -> Affine {
+    let step = (1 << b.halves).to_f32()
+    let (w, h) = b.size()
+    Affine { a: 1.0 / (step * w.to_f32()), x: -b.area.x0.to_f32() / (step * w.to_f32()), d: 1.0 / (step * h.to_f32()), y: -b.area.y0.to_f32() / (step * h.to_f32()) }
+}
+
+/// The smallest copy's.
+fn Behind.size(b: Behind) -> (u32, u32) {
+    let (w, h) = ((b.area.x1 - b.area.x0).to_u32(), (b.area.y1 - b.area.y0).to_u32())
+    for _ in 0..b.halves { w = (w + 1) / 2; h = (h + 1) / 2 }
+    (w, h)
+}
+
+/// Blurs a copy of the area on the CPU.
+fn Behind.blur(b: Behind, move copy: Vec<u32>) -> Blurred {
+    let out = Blurred { w: (b.area.x1 - b.area.x0).to_u32(), h: (b.area.y1 - b.area.y0).to_u32(), px: move copy }
+    for _ in 0..b.halves { out = out.halved() }
+    if b.sigma > 0.0 { out = out.smeared(b.sigma, true).smeared(b.sigma, false) }
+    out
+}
+
+priv fn Blurred.halved(b: Blurred) -> Blurred {
+    let (w, h) = (b.w.to_u64(), b.h.to_u64())
+    let out = Blurred { w: (b.w + 1) / 2, h: (b.h + 1) / 2, px: [] }
+    for y in 0..out.h.to_u64() {
+        let (upper, lower) = (y * 2 * w, std.num.min(y * 2 + 1, h - 1) * w)
+        for x in 0..out.w.to_u64() {
+            let (left, right) = (x * 2, std.num.min(x * 2 + 1, w - 1))
+            let four = [b.px[upper + left], b.px[upper + right], b.px[lower + left], b.px[lower + right]]
+            // Two channels at a time.
+            let (even, odd) = (0x20002u32, 0x20002u32)
+            for p in four { even += p & 0xff00ff; odd += (p >> 8) & 0xff00ff }
+            out.px.push(((even >> 2) & 0xff00ff) | (((odd >> 2) & 0xff00ff) << 8))
+        }
+    }
+    out
+}
+
+/// How many neighbours count on each side.
+priv const TAPS: u64 = 6
+
+/// Blurs along the rows or the columns.
+priv fn Blurred.smeared(b: Blurred, sigma: f32, along: bool) -> Blurred {
+    // Shares of 65536 that add up to it.
+    let shares: [u64; 7] = [0; 7]
+    let all: f32 = 0.0
+    for i in 0..TAPS + 1 { all += bell_share(i, sigma) * if i == 0 { 1.0 } else { 2.0 } }
+    let rest: u64 = 65536
+    for i in 1..TAPS + 1 { shares[i] = (bell_share(i, sigma) / all * 65536.0 + 0.5).to_u64(); rest -= shares[i] * 2 }
+    shares[0] = rest
+    let (w, h) = (b.w.to_u64(), b.h.to_u64())
+    let out = Blurred { w: b.w, h: b.h, px: Vec.with_capacity(b.px.len()) }
+    let (count, step) = if along { (w, 1u64) } else { (h, w) }
+    for y in 0..h {
+        for x in 0..w {
+            let at = y * w + x
+            let place = if along { x } else { y }
+            let (even, odd) = (0x0000800000008000u64, 0x0000800000008000u64)
+            for i in 0..TAPS + 1 {
+                let before = lanes(b.px[at - std.num.min(i, place) * step])
+                let share = shares[i]
+                even += before.0 * share
+                odd += before.1 * share
+                if i == 0 { continue }
+                let behind = lanes(b.px[at + std.num.min(i, count - 1 - place) * step])
+                even += behind.0 * share
+                odd += behind.1 * share
+            }
+            let (r, g) = ((even >> 16) & 0xff, (odd >> 16) & 0xff)
+            out.px.push((r | (even >> 48 & 0xff) << 16 | g << 8 | (odd >> 48 & 0xff) << 24).to_u32())
+        }
+    }
+    out
+}
+
+/// Red and blue, and green and opacity, each with 32 bits.
+@inline(always)
+priv fn lanes(p: u32) -> (u64, u64) {
+    let v = p.to_u64()
+    ((v & 0xff) | (v >> 16 & 0xff) << 32, (v >> 8 & 0xff) | (v >> 24) << 32)
+}
+
+priv fn bell_share(i: u64, sigma: f32) -> f32 { let x = i.to_f32() / sigma; std.f32.exp(-0.5 * x * x) }
+
+/// The picture behind the layer `at`, blurred. `px` has it already, unless a host draws the window in stripes: then the place is drawn once more
+/// for all of them, up to that layer.
+fn flodd.raster.Canvas.backdrop(mut c: flodd.raster.Canvas, b: Behind, px: [u32], list: DisplayList, fonts: Fonts, at: u64, parts: Parts) -> Blurred {
+    let area = b.area
+    let whole = area.y0 >= c.top && area.y1 <= c.top + (px.len() / c.w.to_u64()).to_i32()
+    if whole { return b.blur(c.cut_out(px, area)) }
+    let key = at | 1 << 62
+    for s in c.stills { if s.key == key && s.stamp == c.shelf.frame { return Blurred { w: s.w, h: s.h, px: s.px.clone() } } }
+    let top = c.top
+    c.top = area.y0
+    let own: Vec<u32> = Vec.filled(c.w.to_u64() * (area.y1 - area.y0).to_u64(), c.paper)
+    c.pass(list, fonts, mut own, area, parts, at)
+    let out = b.blur(c.cut_out(own, area))
+    c.top = top
+    let frame = c.shelf.frame
+    c.stills.retain { s => s.key >> 62 == 0 || s.stamp == frame }
+    c.stills.push(flodd.shelf.Shown { key, stamp: frame, level: 0, w: out.w, h: out.h, used: frame, state: .Loaded, px: out.px.clone() })
+    out
+}
+
+priv fn flodd.raster.Canvas.cut_out(c: flodd.raster.Canvas, px: [u32], area: Box2) -> Vec<u32> {
+    let wide = (area.x1 - area.x0).to_u64()
+    let out: Vec<u32> = Vec.filled(wide * (area.y1 - area.y0).to_u64(), 0)
+    let at = 0
+    for y in area.y0..area.y1 { let from = c.index(area.x0, y); let _ = std.slice.copy_from(mut out[at..at + wide], px[from..from + wide]); at += wide }
+    out
+}
