@@ -151,8 +151,10 @@ async function session(kind, example, play, ...more) {
   has((await flodd("use", app, "--on", kind))[1], "no app runs on")
 }
 
-await Promise.all((process.argv.length > 2 ? process.argv.slice(2) : ["linux", "terminal", "web"]).map(async kind => {
+// All end before the first mistake is told, so that none leaves its app running and its copy behind.
+const ends = await Promise.allSettled((process.argv.length > 2 ? process.argv.slice(2) : ["linux", "terminal", "web"]).map(async kind => {
   await session(kind, "hello", steps)
   await session(kind, "notes", tests)
   await session(kind, "shop", answers, "--mock", "shop")
 }))
+for (const end of ends) if (end.status === "rejected") throw end.reason

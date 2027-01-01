@@ -1,6 +1,8 @@
 package dev.flodd;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -11,6 +13,7 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.res.AssetManager;
+import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -20,6 +23,7 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.View;
+import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
 import android.view.inputmethod.EditorInfo;
@@ -189,6 +193,27 @@ public class WindowTest {
         tap("New task");
         press(KeyEvent.KEYCODE_B, 0, 'b');
         assertEquals("b", written());
+    }
+
+    /** With "Bold text" in the settings of the phone. */
+    @Test
+    public void writesBoldForWhoAsksForIt() {
+        Rect before = find("1 of 3 done");
+        assertNotNull(before);
+        Configuration now = new Configuration(activity.getResources().getConfiguration());
+        now.fontWeightAdjustment = 300;
+        view.dispatchConfigurationChanged(now);
+        frames();
+        assertNotEquals(before.width(), find("1 of 3 done").width());
+    }
+
+    /** For what goes by itself, such as a snackbar. */
+    @Test
+    public void givesTimeToWhoListens() {
+        AccessibilityManager manager = activity.getSystemService(AccessibilityManager.class);
+        assertFalse(FloddView.wantsTime(manager));
+        shadowOf(manager).setTouchExplorationEnabled(true);
+        assertTrue(FloddView.wantsTime(manager));
     }
 
     static native int colors();

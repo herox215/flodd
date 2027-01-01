@@ -14,6 +14,15 @@ test "a pattern finds names, groups and as little as it is told" {
 
 test "a pattern that would take forever gives up" { assert !pattern("^(a*)*b$").is_in("a".repeat(60)) }
 
+test "texts tell their language" {
+    let german = small_words(["Das ist ein Garten mit einer Bank, und der Apfel ist nicht reif.", "Für Sie: eine Karte auf dem Tisch", "Zum Start"])
+    assert wrong_tongue(german, "en", []).contains("German") && wrong_tongue(german, "de", []).is_empty() && wrong_tongue(german, "en", ["en", "de"]).is_empty()
+    let english = small_words(["This is a garden with a bench, and the apple is not for you.", "It is on the table of the cook", "Go to start"])
+    assert wrong_tongue(english, "en", []).is_empty() && wrong_tongue(english, "de", []).contains("English")
+    // Too few to tell.
+    assert wrong_tongue(small_words(["Garten und Bank"]), "en", []).is_empty()
+}
+
 test "a name that was written wrongly finds those that were meant" {
     let names: Vec<str> = ["row", "column", "button", "text_button"]
     assert close("colum", names, 3, 0.6)[0] == "column"

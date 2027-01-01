@@ -17,6 +17,8 @@ const LINE = 40, NOTCH = 120
 const WIDE = 700 // from here on a page loads the pictures of its wide form
 const UNSEEN = 100 // ms after which the start goes on without a frame
 const SAVED = 200 // ms that the first frame waits for what is saved
+const FINER = 1.5 // times as many pixels across and down as the screen shows, for who zooms into a page that is larger than it
+const RESTS = 200 // ms after which the browser has zoomed
 const PAD_HELD = 4, PAD_ROLLS = 8, LULL = 100, MOUSE = 2, DARK = 4, STILL = 8, CONTRAST = 16, COVERED = 32 // see packages/flodd/embed.blood
 
 // A file is given as its bytes or as what `fetch` answers.
@@ -109,19 +111,25 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
   }
 
   const box = () => canvas.getBoundingClientRect()
-  const scale = () => Math.min(3, window.devicePixelRatio || 1)
+  // A phone that shows a page as a computer does lays it out 980 pixels wide and zooms out until that fits. All its pixels would be five times those
+  // of the screen, which takes long, and pictures would go for others while one sees them. So it gets as many as the screen has, and some more for
+  // who zooms in. `part` is how much of the page is as large as the screen without zooming out.
+  const scale = () => {
+    const { width, scale } = visualViewport, part = width * scale / document.documentElement.clientWidth
+    return Math.min(3, window.devicePixelRatio || 1) * (part < 0.95 ? Math.min(1, scale, part * FINER) : 1)
+  }
   // As large as the browser shows it, which is in whole pixels of the screen. Else it would stretch the picture and blur it.
   const room = () => {
     const r = box(), dense = scale(), long = (from, to) => (Math.round(to * dense) - Math.round(from * dense)) / dense
     return [long(r.left, r.right), long(r.top, r.bottom)]
   }
   let [w, h] = room(), dense = scale()
-  const app = lend(given, (at, n) => e.fl_open(w, h, scale(), at, n))
+  const app = lend(given, (at, n) => e.fl_open(w, h, dense, at, n))
   if (!app) throw new Error("the fonts could not be read")
   // The first frame takes about as long as all before it, so the page can answer in between.
   await new Promise(done => setTimeout(done))
   const words = systemWords()
-  const useSystem = () => e.fl_event(app, KIND.system, 0, scale(), 0, 0, 0)
+  const useSystem = () => e.fl_event(app, KIND.system, 0, dense, 0, 0, 0)
   useSystem()
   const picture = (name, bytes) => lend(new TextEncoder().encode(name), (n, nn) => lend(bytes, (b, bn) => e.fl_picture(app, n, nn, b, bn)))
   const addPicture = (name, bytes) => { if (!bytes.length || !picture(name, bytes)) console.warn(`${name} is not a picture`) }
@@ -288,7 +296,7 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
   await Promise.all([whole, new Promise(done => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, UNSEEN) })])
   keyboard = typing({ e, app, canvas, input, lend, send, ask, now })
   voice = reader({ e, app, canvas, now, keyboard, link: places.link, acted: () => { work(); ask() }, leave: () => send(KIND.key, 0, ESCAPE, 0, 0) })
-  printing({ voice, resize: high => { send(KIND.resize, 0, w, high ?? h, scale()); now() } })
+  printing({ voice, resize: high => { send(KIND.resize, 0, w, high ?? h, dense); now() } })
   translated = translation({ e, app, lend, ask, root: voice.root })
   // Two fingers, or Ctrl and the wheel, zoom the browser's page, unless they are on something that the app zooms.
   let held = 0
@@ -399,7 +407,7 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
     if (!width || !height || (width === w && height === h && scale() === dense)) return
     w = width; h = height; dense = scale()
     useSystem()
-    send(KIND.resize, 0, w, h, scale())
+    send(KIND.resize, 0, w, h, dense)
     surface()
     voice.size()
     // The browser shows the new size right after this, so the picture for it cannot wait for the next frame.
@@ -409,6 +417,9 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
   // On another screen the same size can have more pixels, which is nothing to the observer.
   const watch = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", () => { resized(); watch() }, { once: true })
   watch()
+  // Nor does it hear of zooming. While that goes on, the browser stretches what is there.
+  let zooms
+  visualViewport.addEventListener("resize", () => { clearTimeout(zooms); zooms = setTimeout(resized, RESTS) })
   document.addEventListener("visibilitychange", () => { if (document.hidden) send(KIND.pause, 0, 0, 0, 0) })
   voice.size()
   // What the first frame has said to them.

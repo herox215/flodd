@@ -1,0 +1,9 @@
+#!/bin/sh
+# Nothing is pushed that fails the quick tests. Once for each copy of the repository: git config core.hooksPath tools/hooks
+# `git push --no-verify` goes without them.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+command -v node > /dev/null || { echo "The tests before a push need node, see tools/test.mjs." >&2; exit 1; }
+# Git names its folder to hooks, and that would lead the worktrees and copies of the tests astray.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+exec node tools/test.mjs quick

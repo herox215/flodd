@@ -257,6 +257,23 @@ test "textures are loaded once, bound where they change and freed when forgotten
     }
 }
 
+test "a large window keeps what goes out of sight for as many screens as a phone does" {
+    for (w, h) in [(1260u32, 2400u32), (3840, 2160)] {
+        let s = flodd.shelf.Shelf.new()
+        s.fit(w, h)
+        // Each screen is full of something else, and then somebody goes back to the first one.
+        for screen in 0..8u64 {
+            s.frame += 1
+            let _ = s.renew(screen + 1, 1, w, h)
+        }
+        assert !s.renew(1, 1, w, h).1
+        // Further ones take the place of the oldest.
+        s.frame += 1
+        let _ = s.renew(9, 1, w, h)
+        assert !s.renew(1, 1, w, h).1 && s.renew(2, 1, w, h).1
+    }
+}
+
 test "frames of any size look as in an atlas of their own, also after one that did not fit" (seed: u64) {
     provide { std.sys.Host } {
         let f = fonts()?

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -14,7 +14,11 @@ const dir = mkdtempSync(join(tmpdir(), "flodd R&D $HOME "))
 let server
 try {
   execFileSync(flodd, ["create", "--name", "Spacey", "--platforms", linux ? "web,linux" : "web"], { cwd: dir })
+  // A file that Flodd had before an update and that no longer compiles does not stop the build.
+  const gone = join(dir, ".flodd/packages/flodd/gone.blood")
+  writeFileSync(gone, 'namespace flodd\n\nextern service Gone { fn gone(n: u32) = "fl_gone"; }\n')
   for (const kind of ["release", "debug"]) execFileSync(flodd, ["build", kind], { cwd: dir, stdio: ["ignore", "ignore", "inherit"] })
+  assert(!existsSync(gone))
   // The second build did not take the first one for a part of the app.
   assert(!existsSync(join(dir, ".flodd/examples/spacey/build")))
   if (linux) assert(statSync(join(dir, "build/release/linux/spacey")).size > 0 && existsSync(join(dir, "build/debug/linux/spacey")))

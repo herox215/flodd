@@ -43,6 +43,10 @@ pub const STILL: u32 = 8
 pub const CONTRAST: u32 = 16
 /// Something lies over the whole app, such as the ready-made first picture of a website, so pictures that come need not fade in.
 pub const COVERED: u32 = 32
+/// The person wants bold text in all apps.
+pub const BOLD_TEXT: u32 = 64
+pub const FAR: u32 = 128
+pub const SLOW: u32 = 256
 /// The Back gesture of the system: how far it has come in `a`, from 0 to 1. `id` is 0 while it moves, 1 when it goes back and 2
 /// when it does not. Without `USED` in the answer no screen follows it, and the host sends `KEY` for Back as always.
 pub const BACK_SWIPE: u32 = 14
@@ -107,7 +111,11 @@ pub struct Host<S, Msg> {
 
 /// Opens an app with the fonts that `flodd tool font` packs.
 pub fn Host.open<S, Msg>(move state: S, w: f32, h: f32, scale: f32, fonts: [u8]) -> Host<S, Msg> fails { flodd.BadFont } {
-    let app = flodd.App.new<S, Msg>(move state, flodd.Fonts.unpack(fonts)?, w, h)
+    Host.with_fonts<S, Msg>(move state, w, h, scale, flodd.Fonts.unpack(fonts)?)
+}
+
+pub fn Host.with_fonts<S, Msg>(move state: S, w: f32, h: f32, scale: f32, move fonts: flodd.Fonts) -> Host<S, Msg> {
+    let app = flodd.App.new<S, Msg>(move state, move fonts, w, h)
     app.has_pixels(scale)
     Host { app: move app, canvas: flodd.raster.Canvas.new(w, h, scale) }
 }
@@ -123,7 +131,7 @@ pub fn Host.event<S, Msg: std.Storable + std.Clone>(mut host: Host<S, Msg>, kind
     if kind == AROUND {
         host.app.ui.tree.covered = id & COVERED != 0
         let accent: Option<flodd.Color> = if a < 0.0 { .None } else { .Some(flodd.Color.hex(a.to_u32())) }
-        host.app.look_around(flodd.Around { accent, glass: id & GLASS != 0, mouse: id & MOUSE != 0, dark: id & DARK != 0, still: id & STILL != 0, contrast: id & CONTRAST != 0, text_scale: if b > 0.0 { b } else { 1.0 }, language: c.to_u32() })
+        host.app.look_around(flodd.Around { accent, glass: id & GLASS != 0, mouse: id & MOUSE != 0, dark: id & DARK != 0, still: id & STILL != 0, contrast: id & CONTRAST != 0, bold: id & BOLD_TEXT != 0, far: id & FAR != 0, slow: id & SLOW != 0, text_scale: if b > 0.0 { b } else { 1.0 }, language: c.to_u32() })
         return USED
     }
     if kind == BACK_SWIPE { return if parts.swipe && host.app.back_swipe(id, a, t, view, on, parts) { USED } else { 0 } }

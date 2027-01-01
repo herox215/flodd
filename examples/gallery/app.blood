@@ -104,10 +104,10 @@ pub fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
             s.note = true
             s.cut = false
             w.cancel(s.wait)
-            s.wait = w.after(4000.0, .Quiet)
+            s.wait = w.linger(4000.0, .Quiet)
         }
         .Undo => { s.archived = false; s.note = false; w.cancel(s.wait) }
-        .Cut => { s.note = false; s.cut = true; w.cancel(s.wait); s.wait = w.after(4000.0, .Quiet) }
+        .Cut => { s.note = false; s.cut = true; w.cancel(s.wait); s.wait = w.linger(4000.0, .Quiet) }
         .Quiet => { s.note = false; s.cut = false }
         .Load => s.loading = !s.loading
         .Zoom(z) => s.zoom = z
@@ -301,7 +301,7 @@ priv fn grids(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
         ui.row(flodd.Style { w: .Fill, h: .Px(120.0), main: .Center, cross: .Center }) { mut ui =>
             ui.turn(flodd.Pose { degrees: s.tilt * 360.0 - 180.0 }, flodd.Style { }) { mut ui => ui.button("Turned", th, .Count) }
         }
-        ui.label("Angle")
+        ui.text("Angle", flodd.TextStyle { size: 14.0, color: th.muted })
         ui.slider(s.tilt, th) { v => Msg.Tilt(v) }
     }
     ui.card(th) { mut ui =>

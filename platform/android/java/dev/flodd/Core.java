@@ -12,7 +12,7 @@ final class Core {
     // Events
     static final int DOWN = 1, MOVE = 2, UP = 3, CANCEL = 4, WHEEL = 5, KEY = 6, RESIZE = 7, INSETS_START = 8, INSETS_END = 9, PAUSE = 10, SYSTEM_TEXT = 11, HOVER = 12, AROUND = 13, BACK_SWIPE = 14;
     /** The id of AROUND. */
-    static final int DARK = 4, STILL = 8, CONTRAST = 16;
+    static final int DARK = 4, STILL = 8, CONTRAST = 16, BOLD = 64, SLOW = 256;
     // Keys
     static final int BACKSPACE = 0, DELETE = 1, LEFT = 2, RIGHT = 3, HOME = 4, END = 5, ENTER = 6, ESCAPE = 7, BACK = 8,
             SELECT_ALL = 9, COPY_KEY = 10, CUT_KEY = 11, PASTE_KEY = 12, WORD_LEFT = 13, WORD_RIGHT = 14,

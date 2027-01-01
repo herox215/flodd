@@ -266,7 +266,7 @@ struct Spot {
     ox: f32
     oy: f32
     /// What is in sight, and that with one more view height above and below in scrolling regions,
-    /// so that a reader can move on to what comes next.
+    /// so that a reader can move on to what comes next, or all of it, see [[Around.far]].
     clip: Rect
     near: Rect
     /// The number of the row that the node is, for the children of a list.
@@ -317,7 +317,8 @@ priv fn describe<Msg>(ui: Ui<Msg>, n: u32, spot: Spot, mut out: Semantics, parts
     inner.oy -= sy
     if kind is .Scroll | .Side | .List {
         inner.clip = r.intersect(spot.clip)
-        inner.near = if kind is .Side { Rect { x: r.x - r.w, y: r.y, w: r.w * 3.0, h: r.h } } else { Rect { x: r.x, y: r.y - r.h, w: r.w, h: r.h * 3.0 } }
+        let more = if ui.around.far { 1.0e6 } else if kind is .Side { r.w } else { r.h }
+        inner.near = if kind is .Side { Rect { x: r.x - more, y: r.y, w: r.w + more * 2.0, h: r.h } } else { Rect { x: r.x, y: r.y - more, w: r.w, h: r.h + more * 2.0 } }
     }
     let closed = false
     if !(role is .Auto) {
@@ -389,7 +390,8 @@ priv fn role_of<Msg>(ui: Ui<Msg>, n: u32, is_row: bool, up: Role, parts: Parts) 
     if !(said is .Auto | .Actions) && !(parts.roles && said is .Row && up is .Row) { return said }
     let named = !ui.tree.nodes[i].label.is_empty() || !ui.tree.nodes[i].test_id.is_empty()
     match ui.tree.nodes[i].kind {
-        .Text => .Text
+        // A number in the style of a title is only large.
+        .Text => if ui.tree.nodes[i].font.look & HEADING != 0 && has_letters(ui.tree.nodes[i].text) { .Heading } else { .Text }
         .Field | .Area => .Field
         .List => .List
         .Scroll => .Scroll
@@ -398,11 +400,17 @@ priv fn role_of<Msg>(ui: Ui<Msg>, n: u32, is_row: bool, up: Role, parts: Parts) 
         .Row | .Column | .Stack | .Side | .Wrap | .Ratio | .Narrow | .Spot => {
             if is_row { return .Row }
             if ui.taps[i] is .Some(_) { return if ui.tree.nodes[i].hint.is_empty() { .Button } else { .Link } }
-            if ui.tree.nodes[i].drags { return .Slider }
+            // What follows a finger has no amount that somebody could hear, unless the app says so.
+            if ui.tree.nodes[i].drags { return if ui.tree.nodes[i].holds { .Image } else { .Slider } }
             if parts.roles && !(up is .Tabs | .Menu | .Navigation) && is_choice(ui, ui.tree.nodes[i].first) && ui.tree.nodes[i].first != ui.tree.nodes[i].last && is_choice(ui, ui.tree.nodes[i].last) { return .Choices }
             if named { .Group } else { .Auto }
         }
     }
+}
+
+priv fn has_letters(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) >= 'A' { return true } }
+    false
 }
 
 priv fn is_control<Msg>(ui: Ui<Msg>, n: u32) -> bool {
@@ -433,11 +441,13 @@ priv fn name<Msg>(ui: Ui<Msg>, n: u32, closed: bool, mut item: Sense, mut out: S
         out.text.push(ui.tree.nodes[i].hint)
     } else if item.role is .Dialog {
         let _ = gather(ui, n, item.label_at, true, false, mut out.text)
-    } else if closed && !(item.role is .Progress | .Image) {
+    } else if closed && (!(item.role is .Progress | .Image) || ui.tree.nodes[i].drags) {
         let _ = gather(ui, n, item.label_at, false, false, mut out.text)
         // The heading of what opens and closes is often a button.
         if item.role is .Heading && out.text.len() == item.label_at { let _ = gather(ui, n, item.label_at, false, true, mut out.text) }
     }
+    // An app without any of these parts is a page of texts and buttons, and stays 1 KB smaller.
+    if (parts.texts || parts.icons || parts.roles || parts.scrollbars) && out.text.len() == item.label_at && item.role is .Switch | .Checkbox | .Slider | .Progress | .Field { out.text.push(call_beside(ui, n, item.role)) }
     item.label_len = out.text.len() - item.label_at
     if item.label_len == 0 && (item.taps || item.role is .Slider | .Field) { out.unnamed += 1 }
     if ui.tree.nodes[i].kind.edits() && !ui.tree.nodes[i].secret() {
@@ -457,23 +467,57 @@ priv fn name<Msg>(ui: Ui<Msg>, n: u32, closed: bool, mut item: Sense, mut out: S
     }
 }
 
+/// Names a control that says nothing itself after the words beside it, as the eye does: those before it, or behind it for a box to tick. The box
+/// around it counts when nothing in there can be used. A heading above it is for more than one control.
+priv fn call_beside<Msg>(ui: Ui<Msg>, n: u32, role: Role) -> str {
+    let at = n
+    for _ in 0..4 {
+        let up = ui.tree.nodes[at.to_u64()].parent
+        if up == NIL { return "" }
+        let kind = ui.tree.nodes[up.to_u64()].kind
+        if !(kind is .Row | .Column | .Stack | .Wrap | .Narrow) || ui.taps[up.to_u64()] is .Some(_) { return "" }
+        let (before, after, passed, alone) = ("", "", false, true)
+        let child = ui.tree.nodes[up.to_u64()].first
+        while child != NIL {
+            let i = child.to_u64()
+            if child == at { passed = true } else if is_control(ui, child) || holds_control(ui, child) {
+                // A button behind a field or a slider belongs to it, but two switches need two names.
+                if !passed || role is .Switch | .Checkbox { alone = false }
+                if passed { break }
+                before = ""
+            } else if !(kind is .Column && (ui.tree.nodes[i].meaning.role is .Heading || ui.tree.nodes[i].font.look & HEADING != 0)) {
+                let words = ""
+                let _ = gather_one(ui, child, 0, false, false, mut words)
+                if words.is_empty() { } else if !passed { before = move words } else if after.is_empty() { after = move words }
+            }
+            child = ui.tree.nodes[i].next
+        }
+        if before.is_empty() || (role is .Checkbox && !after.is_empty()) { before = move after }
+        if !alone || !before.is_empty() { return before }
+        at = up
+    }
+    ""
+}
+
 /// Appends the texts inside `n`, or only the first one, and with `all` also those of controls. `from` is where the name starts.
 priv fn gather<Msg>(ui: Ui<Msg>, n: u32, from: u64, one: bool, all: bool, mut out: str) -> bool {
     let child = ui.tree.nodes[n.to_u64()].first
     while child != NIL {
-        let k = child.to_u64()
-        let skip = (is_control(ui, child) && !all) || ui.tree.nodes[k].meaning.role is .Hidden || ui.tree.nodes[k].layer.hidden
-        if !skip {
-            let own: view str = if !ui.tree.nodes[k].label.is_empty() { ui.tree.nodes[k].label } else if ui.tree.nodes[k].kind is .Text { ui.tree.nodes[k].text } else { "" }
-            if !own.is_empty() {
-                if out.len() > from { out.push(", ") }
-                out.push(own)
-                if one { return true }
-            } else if gather(ui, child, from, one, all, mut out) && one { return true }
-        }
-        child = ui.tree.nodes[k].next
+        if gather_one(ui, child, from, one, all, mut out) { return true }
+        child = ui.tree.nodes[child.to_u64()].next
     }
     false
+}
+
+/// The same for `n` itself and what is in it.
+priv fn gather_one<Msg>(ui: Ui<Msg>, n: u32, from: u64, one: bool, all: bool, mut out: str) -> bool {
+    let i = n.to_u64()
+    if is_control(ui, n) && !all || ui.tree.nodes[i].meaning.role is .Hidden || ui.tree.nodes[i].layer.hidden { return false }
+    let own: view str = if !ui.tree.nodes[i].label.is_empty() { ui.tree.nodes[i].label } else if ui.tree.nodes[i].kind is .Text { ui.tree.nodes[i].text } else { "" }
+    if own.is_empty() { return gather(ui, n, from, one, all, mut out) }
+    if out.len() > from { out.push(", ") }
+    out.push(own)
+    one
 }
 
 /// What a screen reader or the keyboard asks an element to do.

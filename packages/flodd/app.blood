@@ -64,6 +64,8 @@ struct Touch {
     mouse: bool = false
     /// It started at the edge of a screen that can be swiped away.
     edge: bool = false
+    /// It just missed what is pressed now.
+    beside: bool = false
 }
 
 @derive(Copy)
@@ -264,6 +266,10 @@ fn App.settle<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, view: (S, 
         app.choose_font()
         app.ui.turn_to(false)
         if parts.web || parts.views { app.ui.tree.find_outside() }
+        if parts.effects { app.ui.tree.drop_effects() }
+        if parts.space { app.ui.tree.drop_spaces() }
+        if parts.particles { app.ui.tree.drop_flurries() }
+        if parts.lottie { app.ui.tree.drop_reels() }
         // The field or slider that input was meant for is gone.
         app.ui.typed = .None
         app.ui.drag = .None
@@ -379,6 +385,10 @@ priv fn App.down<S, Msg>(mut app: App<S, Msg>, x: f32, y: f32, t: f64, mouse: bo
         if kind is .Layer { break }
         at = app.ui.tree.nodes[i].parent
     }
+    if !mouse && app.touching.pressed == 0 && touch.slider == 0 && text == 0 {
+        app.touching.pressed = small_near(app.ui, x, y, parts)
+        touch.beside = app.touching.pressed != 0
+    }
     if parts.texts { if text == 0 { app.blur() } else { app.writing.press_text(mut app.ui, app.fonts, text, x, y, t, mouse, parts) } }
     if app.touching.pressed != 0 { app.ui.touch_up_pixels(app.touching.pressed) }
     if touch.scroller == 0 { touch.unsure = false }
@@ -463,8 +473,24 @@ priv fn App.up<S, Msg: std.Clone>(mut app: App<S, Msg>, x: f32, y: f32, t: f64, 
     app.touching.release_press(mut app.ui)
     if n == NIL { return }
     let there = if parts.warps() { app.ui.tree.under(n, x, y) } else { app.ui.tree.meets_at(n.to_u64(), x, y, parts) }
-    if !there { return }
+    if !there && !touch.beside { return }
     let _ = app.send_tap(n)
+}
+
+/// The id of what a finger means that hit nothing: something smaller than [[TOUCH]] with this point in the space that it lacks. 0 for none.
+priv fn small_near<Msg>(ui: Ui<Msg>, x: f32, y: f32, parts: Parts) -> u64 {
+    // Eight ways to look, first near and then farther away.
+    let ways = [0.0f32, -0.7, -1.0, -0.7, 0.0, 0.7, 1.0, 0.7]
+    for k in 0..24u64 {
+        let far = (4u32 << (k / 8).to_u32()).to_f32()
+        let at = hit_test(ui, ui.tree.root, x + ways[(k + 2) % 8] * far, y + ways[k % 8] * far, parts)
+        while at != NIL && ui.taps[at.to_u64()] is .None && !(ui.tree.nodes[at.to_u64()].kind is .Layer) { at = ui.tree.nodes[at.to_u64()].parent }
+        if at == NIL || ui.taps[at.to_u64()] is .None { continue }
+        let r = ui.tree.nodes[at.to_u64()].painted
+        let (w, h) = (std.f32.max(TOUCH - r.w, 0.0) * 0.5, std.f32.max(TOUCH - r.h, 0.0) * 0.5)
+        if w + h > 0.0 && x >= r.x - w && x < r.x + r.w + w && y >= r.y - h && y < r.y + r.h + h { return ui.tree.nodes[at.to_u64()].id }
+    }
+    0
 }
 
 /// A finger left what it scrolled. A list that is still pulled goes first, or it would stay so.

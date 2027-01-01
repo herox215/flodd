@@ -4,7 +4,7 @@ namespace flodd
 /// A whole screen that scrolls, up to 720 px wide and in the middle of a wide window. It keeps clear of the system bars, and puts
 /// 16 px between the children. With `back` the title stands in an [[Ui.app_bar]], else large above the content; "" shows none.
 @inline
-pub fn Ui.page<Msg>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: Theme, body: (mut Ui<Msg>) -> ()) {
+pub fn Ui.page<Msg: std.Clone>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: Theme, body: (mut Ui<Msg>) -> ()) {
     let safe = ui.insets
     let bar = back is .Some(_)
     ui.meaning(Meaning { role: .Main })
@@ -28,11 +28,11 @@ pub fn Ui.safe<Msg>(ui: Ui<Msg>, pad: Insets) -> Insets { let i = ui.insets; Ins
 
 /// The title of a page. For a change, such as `flodd.TextStyle { align: .Center, ..th.title() }`, this holds for the ones below too.
 @inline
-pub fn Theme.title(th: Theme) -> TextStyle { TextStyle { size: th.text_size * 1.75, color: th.text, bold: true } }
+pub fn Theme.title(th: Theme) -> TextStyle { TextStyle { size: th.text_size * 1.75, color: th.text, bold: true, look: HEADING } }
 
 /// The heading of a section or a card.
 @inline
-pub fn Theme.heading(th: Theme) -> TextStyle { TextStyle { size: th.text_size * 1.125, color: th.text, bold: true } }
+pub fn Theme.heading(th: Theme) -> TextStyle { TextStyle { size: th.text_size * 1.125, color: th.text, bold: true, look: HEADING } }
 
 /// Normal text.
 @inline

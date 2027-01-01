@@ -347,7 +347,7 @@ fn paint_runs(n: Node, fonts: Fonts, from: u64, to: u64, x: f32, y: f32, view: R
                 out.cmds.push(.Word { x: origin.to_f32() / scale, y, color: ink, key })
                 if fonts.system.piece_at.get(key) == ABSENT {
                     let open = (if x0 == 0 { OPEN_LEFT } else { 0 }) | (if x1 >= width { OPEN_RIGHT } else { 0 })
-                    want(mut out.wanted, WordOrder { key, text: text[r.from..r.to].clone(), size: font.size * scale, look: look_of(fonts.system, font.heavy(), r.back()) | open, x0, x1 })
+                    want(mut out.wanted, WordOrder { key, text: text[r.from..r.to].clone(), size: font.size * scale, look: look_of(fonts.system, font.heavy() || fonts.bold, r.back()) | open, x0, x1 })
                 }
             }
             x0 = x1

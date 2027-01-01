@@ -347,8 +347,14 @@ static void say(const char *text, size_t len, bool urgent) {
 #if GTK_CHECK_VERSION(4, 14, 0)
     G_GNUC_BEGIN_IGNORE_DEPRECATIONS
     if (!gtk_accessible_announce) return;
+    GtkAccessible *root = GTK_ACCESSIBLE(gtk_widget_get_root(window_view()));
+    // Without a bus for screen readers GTK has a stand-in that cannot do this, and crashes.
+    GtkATContext *to = gtk_accessible_get_at_context(root);
+    const bool heard = to && strcmp(G_OBJECT_TYPE_NAME(to), "GtkTestATContext");
+    g_clear_object(&to);
+    if (!heard) return;
     char *s = g_strndup(text, len);
-    gtk_accessible_announce(GTK_ACCESSIBLE(gtk_widget_get_root(window_view())), s, urgent ? GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH : GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+    gtk_accessible_announce(root, s, urgent ? GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH : GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
     g_free(s);
     G_GNUC_END_IGNORE_DEPRECATIONS
 #else

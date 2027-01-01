@@ -1,0 +1,80 @@
+/// A shopping list.
+namespace basket
+
+@derive(flodd.Keep)
+struct Item { id: u64, name: str, has: bool = false }
+
+@derive(Eq, flodd.Keep)
+enum Msg { Start, Draft(str), Add, Take(u64), Ask, Keep, Clear }
+
+@derive(flodd.Keep)
+struct State {
+    items: Vec<Item> = []
+    next: u64 = 1
+    draft: str = ""
+    /// Whether the dialog asks to empty the basket.
+    asks: bool = false
+}
+
+fn State.add(mut s: State, name: str) {
+    // The new one comes first, so it is always seen.
+    s.items.insert(0, Item { id: s.next, name: name.clone() }) ?? ()
+    s.next += 1
+}
+
+fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
+    match move m {
+        .Start => for name in ["Coffee", "Apples", "Bread"] { s.add(name) }
+        .Draft(text) => s.draft = text
+        .Add => {
+            let name = s.draft.trim()
+            if name == "" { return }
+            s.add(name)
+            s.draft = ""
+        }
+        .Take(id) => for i in 0..s.items.len() { if s.items[i].id == id { s.items[i].has = !s.items[i].has } }
+        .Ask => s.asks = true
+        .Keep => s.asks = false
+        .Clear => { s.items.clear(); s.asks = false }
+    }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.light()
+    let left = 0u64
+    for item in s.items { if !item.has { left += 1 } }
+    ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
+        ui.column(flodd.Style { w: .Fill, h: .Fill, gap: 14.0, pad: flodd.Insets.all(20.0) }) { mut ui =>
+            ui.heading("Basket", flodd.TextStyle { size: 30.0, bold: true, color: th.text })
+            ui.text(if left == 1 { "1 thing left" } else { "$left things left" }, th.note())
+            ui.row(flodd.Style { w: .Fill, gap: 10.0, cross: .Center }) { mut ui =>
+                ui.column(flodd.Style { grow: 1.0 }) { mut ui =>
+                    ui.label("New thing")
+                    ui.test_id("new")
+                    ui.text_field(s.draft, "What do you need?", th) { text => Msg.Draft(text.clone()) }
+                    ui.on_enter(.Add)
+                }
+                ui.button("Add", th, .Add)
+            }
+            ui.scroll(flodd.Style { w: .Fill, h: .Fill, gap: 8.0 }) { mut ui =>
+                for item in s.items {
+                    ui.key(item.id)
+                    ui.row(flodd.Style { w: .Fill, gap: 12.0, cross: .Center, pad: flodd.Insets.xy(14.0, 6.0), ..th.panel() }) { mut ui =>
+                        ui.label(item.name)
+                        ui.checkbox(item.has, th, .Take(item.id))
+                        ui.text(item.name, flodd.TextStyle { color: if item.has { th.muted } else { th.text }, ..th.body() })
+                    }
+                }
+            }
+            if !s.items.is_empty() { ui.tonal_button("Empty the basket", th, .Ask) }
+        }
+        ui.dialog(s.asks, th, .Keep) { mut ui =>
+            ui.heading("Empty the basket?", th.heading())
+            ui.text("All things in it go.", th.body())
+            ui.row(flodd.Style { w: .Fill, gap: 10.0, main: .End }) { mut ui =>
+                ui.tonal_button("Keep", th, .Keep)
+                ui.button("Empty", th, .Clear)
+            }
+        }
+    }
+}

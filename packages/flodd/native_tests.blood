@@ -131,3 +131,20 @@ test "an accent keeps its text readable, and a theme for a mouse is smaller" {
     let small = th.compact()
     assert small.height < th.height && th.part(24.0) == 24.0 && small.part(24.0) == 17.0
 }
+
+priv fn wide_of(mut app: App<u64, u64>, now: f64) -> f32 {
+    let _ = app.frame(now, { _s: u64, mut ui: Ui<u64> => ui.row(Style { }) { mut ui => ui.text("Word by word", TextStyle { size: 20.0 }) } }, { mut _s: u64, move _m: u64, mut _w: Work<u64> => () })
+    for n in app.ui.tree.nodes { if n.kind is .Text { return n.size.w } }
+    0.0
+}
+
+test "bold text of the system makes each text heavier and wider" {
+    provide { std.sys.Host } {
+        let app = App.new<u64, u64>(0, test_fonts()?, 300.0, 600.0)
+        let light = wide_of(mut app, 0.0)
+        app.look_around(Around { bold: true })
+        assert wide_of(mut app, 1000.0) > light
+        app.look_around(Around { })
+        assert wide_of(mut app, 2000.0) == light
+    }
+}

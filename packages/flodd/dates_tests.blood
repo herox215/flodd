@@ -74,6 +74,18 @@ test "a day is chosen after turning the month over the end of the year" {
     }
 }
 
+test "the month that one goes on to is said" {
+    provide { std.sys.Host } {
+        let app = picking(Dates { shown: on_day(2026, 12, 31) })?
+        let _ = choose_named(mut app, "Next month")
+        let list = Semantics { }
+        app.semantics(mut list)
+        let news = ""
+        for s in list.items { if s.role is .Status { news.push(list.label(s)) } }
+        assert news == "January 2027"
+    }
+}
+
 test "the first of a month stands under its weekday" {
     provide { std.sys.Host } {
         // 1 May 2026 is a Friday.

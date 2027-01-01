@@ -1,7 +1,7 @@
 /// `flodd create`: makes an app from `examples/starter` in the current folder.
 namespace command
 
-fn create(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Tty } fails { Refused, std.sys.IoError } {
+fn create(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Tty, std.os.Libc } fails { Refused, std.sys.IoError } {
     if !o.words.is_empty() { fail Refused { why: "create makes the app in the current folder. Give its name with --name.", usage: true } }
     // What is wrong is said before anybody has to answer questions.
     let here = std.sys.Fs.resolve(".")?

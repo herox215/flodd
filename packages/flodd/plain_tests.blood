@@ -1,0 +1,48 @@
+namespace flodd
+
+priv fn same_font(a: Font, b: Font) -> bool {
+    a.fit == b.fit && a.ascent == b.ascent && a.descent == b.descent && a.units == b.units && a.columns == b.columns && a.advances == b.advances && a.starts == b.starts
+        && a.kerning == b.kerning && same_shapes(a, b) && a.letters.outlines == b.letters.outlines && a.letters.chars == b.letters.chars
+        && a.letters.glyphs == b.letters.glyphs && a.letters.latin == b.letters.latin && a.letters.left == b.letters.left && a.letters.right == b.letters.right
+}
+
+test "plain fonts are those that were packed, and a damaged file is refused" {
+    provide { std.sys.Host } {
+        let fonts = test_fonts()?
+        let file = fonts.to_plain("Flodd fonts. Mine")
+        assert std.bytes.starts_with(file, "Flodd fonts. Mine\n") && file.len() < 40000
+        let back = Fonts.plain(file)?
+        assert back.faces.len() == 2
+        for i in 0..2u64 { assert same_font(fonts.faces[i], back.faces[i]) }
+        // Two families do not share their letters.
+        let other = fonts.faces[0].clone()
+        // The sign of a family with a name can fill all bits.
+        other.fit = 0xffffffff / FAMILY * FAMILY + other.fit % FAMILY
+        other.letters.chars[0] = 31
+        other.letters.latin = []
+        for c in 0..LATIN { other.letters.latin.push(other.letters.find(c.to_u32())) }
+        let two = Fonts { faces: [fonts.faces[1].clone(), other.clone()] }
+        assert same_font(Fonts.plain(two.to_plain(""))?.faces[1], other)
+        assert Fonts.plain((Fonts { faces: [] }).to_plain(""))?.faces.is_empty()
+        for at in [0u64, 18, 22, 5000, file.len() - 1] {
+            let broken = file.clone()
+            broken[at] = broken[at] ^ 64
+            assert at < 17 || (try Fonts.plain(broken)).is_err()
+            assert (try Fonts.plain(file[0..at])).is_err()
+        }
+        assert (try Fonts.unpack(file)).is_err() && (try Fonts.plain(std.sys.Fs.read("assets/WorkSans.fonts")?)).is_err()
+    }
+}
+
+priv fn same_shapes(a: Font, b: Font) -> bool {
+    if a.knots.len() != b.knots.len() || a.parts.len() != b.parts.len() { return false }
+    for i in 0..a.knots.len() {
+        let (k, l) = (a.knots[i], b.knots[i])
+        if k.x != l.x || k.y != l.y || k.on != l.on || k.ends != l.ends { return false }
+    }
+    for i in 0..a.parts.len() {
+        let (p, q) = (a.parts[i], b.parts[i])
+        if p.glyph != q.glyph || p.x != q.x || p.y != q.y { return false }
+    }
+    true
+}

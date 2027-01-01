@@ -47,6 +47,7 @@ static bool only_text(const Sense *s) { return s->role == ROLE_TEXT || s->role =
 - (NSAccessibilitySubrole)accessibilitySubrole {
     if (_sense.role == ROLE_CHOICE && _box == ROLE_TABS) return NSAccessibilityTabButtonSubrole;
     if (_sense.role == ROLE_SWITCH) return NSAccessibilitySwitchSubrole;
+    if (is_secret(&_sense)) return NSAccessibilitySecureTextFieldSubrole;
     return self.sorts ? NSAccessibilitySortButtonSubrole : nil;
 }
 // A cell is called like its column.

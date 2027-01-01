@@ -12,6 +12,7 @@ typedef uint64_t u64;
 
 enum { LISTS = 10, GUARD = 8 }; // blocks of 16 to 8192 bytes; the zeroed word behind the items of each buffer
 #define CAP_LIMIT (1ull << 48)
+#define BORROWED 0xB000000000000000ull // the room of a text that lies in another one
 
 #define AS __attribute__((visibility("hidden")))
 #define BAD() __builtin_trap()
@@ -124,6 +125,22 @@ AS void str_alloc(u64 *out, u64 n, u64 site) {
     (void)site;
     out[1] = n > 4096 ? n + n / 2 : fill(n, 1);
     out[0] = items(out[1], 1);
+}
+// A text of its own with the same bytes. One of less than 24 bytes lies in its three numbers, with its length in the last byte, and a constant stays as it is.
+// Blood made for speed builds `str_block_for` into this one, so it cannot be left to ask that.
+AS void str_clone_val(u64 *out, u64 data, u64 len, u64 cap) {
+    out[0] = data, out[1] = len, out[2] = cap;
+    if ((int64_t)cap <= 0 && cap != BORROWED) return;
+    if (len < 24) {
+        out[0] = out[1] = out[2] = 0;
+        if (!len) return;
+        memcpy(out, (void *)data, len);
+        out[2] |= (0x80 | len) << 56;
+        return;
+    }
+    str_alloc(out, len, 0);
+    memcpy((void *)out[0], (void *)data, len);
+    out[2] = out[1], out[1] = len;
 }
 // A longer block for a text of more than 8 KB, with its first `len` bytes.
 AS void str_realloc_uncached(u64 *out, u64 old, u64 len, u64 cap, u64 total, u64 site) {

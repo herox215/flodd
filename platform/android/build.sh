@@ -91,6 +91,9 @@ if [ -n "${DEV:-}" ] || grep -qF 'swipe_back(' examples/"$name"/*.blood; then
   uses="$uses swipe"
   sed -i.bak 's/<application /&android:enableOnBackInvokedCallback="true" /' "$manifest"
 fi
+# The app draws into the window itself. Android would still start its own renderer for the views in it, which takes memory. Only videos, web pages and
+# what an app brings itself need that.
+case " $uses " in *" view "*|*" film "*|*" own "*|*" call "*|*" purchases "*) ;; *) sed -i.bak 's/android:name="dev.flodd.FloddActivity"/& android:hardwareAccelerated="false"/' "$manifest" ;; esac
 # A slider at the side of the screen keeps the finger from the Back gesture, see Reader.java.
 if [ -n "${DEV:-}" ] || grep -qE 'slider\(' examples/"$name"/*.blood $(ls packages/*/*.blood | grep -v ^packages/flodd/); then uses="$uses edges"; fi
 # A password manager, or the message with a code, has something only for fields that say so, see Filling.java.
@@ -119,7 +122,10 @@ case " $uses " in *" enter "*) rules+=(--pg-conf "$here/enter.pro") ;; esac
 case " $uses " in *" push "*) rules+=(--pg-conf "$here/push.pro") ;; esac
 case " $uses " in *" reminder "*) rules+=(--pg-conf "$here/reminder.pro") ;; esac
 
-cp "$(sh tools/flodd letters "$name")" "$out/assets/fonts"
+if [ -n "${DEV:-}" ]; then cp "$(sh tools/flodd letters "$name")" "$out/assets/fonts"; else
+  # Plain fonts make the app a little larger and its start shorter.
+  sh tools/flodd plain "$(sh tools/flodd letters "$name")" "$out/assets/fonts"; native_host+=(-DPLAIN_FONTS)
+fi
 mkdir "$out/assets/pictures"
 shopt -s nocaseglob
 for file in assets/*.png assets/*.jpg assets/*.jpeg assets/*.webp assets/*.gif assets/*.svg; do # their names are what the app calls them

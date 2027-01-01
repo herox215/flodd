@@ -669,6 +669,7 @@ static bool lies_over(const Bytes *list) { const Sense *first = (const Sense *)(
 
 void desk_heard(void (*say)(const char *text, size_t len, bool urgent)) {
     static Bytes last, last_names, page, page_names; // as they were the last time, and before a menu or dialog lay on the page
+    static Bytes words;
     const Bytes now_list = {.at = desk.senses.at, .len = desk.sense_count * sizeof(Sense)};
     const bool over = lies_over(&now_list), closed = !over && lies_over(&last);
     // Behind a menu that closed is the same page as before, and what is new there came of the choice.
@@ -685,7 +686,16 @@ void desk_heard(void (*say)(const char *text, size_t len, bool urgent)) {
         for (uint32_t k = 0; !o && k < before; k++) if (id_of(&old[(i + k) % before]) == id_of(s)) o = &old[(i + k) % before];
         const char *text = (const char *)desk.names.at + s->label;
         if (!round) moved |= o ? !page && s->value != o->value : page;
-        else if (o ? s->label_len != o->label_len || memcmp(text, names->at + o->label, s->label_len) : !moved && !(s->flags & IS_AWAY)) say(text, s->label_len, s->role == ROLE_ALERT);
+        else if (o ? s->label_len != o->label_len || memcmp(text, names->at + o->label, s->label_len) : !moved && !(s->flags & IS_AWAY)) {
+            // With the button that came with it, such as "Undo".
+            const Sense *button = !o && i + 1 < n && s[1].flags & TAPS && s[1].parent == s->parent ? s + 1 : NULL;
+            for (uint32_t k = 0; button && k < before; k++) if (id_of(&old[k]) == id_of(button)) button = NULL;
+            words.len = 0;
+            add_bytes(&words, text, s->label_len);
+            if (button) add_bytes(&words, ", ", 2);
+            if (button) add_bytes(&words, (const char *)desk.names.at + button->label, button->label_len);
+            say((const char *)words.at, words.len, s->role == ROLE_ALERT);
+        }
     }
     for (int k = 0; k < (over ? 1 : 2); k++) {
         list = k ? &page : &last;
@@ -901,37 +911,38 @@ static void scroll(float way) {
 
 // Events
 
-void desk_key(int key, bool shift) {
+bool desk_key(int key, bool shift) {
     bool typing = desk.field.id != 0;
-    if (key == KEY_TAB) { step(shift); return; }
+    if (key == KEY_TAB) { step(shift); return true; }
     if (key == KEY_ESCAPE) {
-        if (!(event(FL_KEY, 0, KEY_ESCAPE, 0, 0) & FL_USED) && !(event(FL_KEY, 0, KEY_BACK, 0, 0) & FL_USED)) set_ring(0);
-        return;
+        if (event(FL_KEY, 0, KEY_ESCAPE, 0, 0) & FL_USED || event(FL_KEY, 0, KEY_BACK, 0, 0) & FL_USED) return true;
+        set_ring(0);
+        return false;
     }
     float page = desk.h * 0.9f;
-    if (key == KEY_PAGE_UP || key == KEY_PAGE_DOWN) { scroll(key == KEY_PAGE_UP ? -page : page); return; }
+    if (key == KEY_PAGE_UP || key == KEY_PAGE_DOWN) { scroll(key == KEY_PAGE_UP ? -page : page); return true; }
     if (!typing) {
         read_senses();
         const Sense *on = find(desk.ring);
         if (key == KEY_ENTER || key == KEY_SPACE) {
             if (on && on->flags & TAPS) desk_act(&(Sense){.id = {on->id[0], on->id[1]}}, ACT_TAP, 0);
             else if (key == KEY_SPACE) scroll(shift ? -page : page);
-            return;
+            return true;
         }
         // The handle of a row is a slider too, with the most at the top.
         const bool turned = on && on->flags & IS_TURNED;
         const bool more = key == KEY_UP || key == (turned ? KEY_LEFT : KEY_RIGHT), less = key == KEY_DOWN || key == (turned ? KEY_RIGHT : KEY_LEFT);
         if (on && on->role == ROLE_SLIDER && (more || less)) {
             desk_act(&(Sense){.id = {on->id[0], on->id[1]}}, ACT_SET, on->value + (more ? 0.05f : -0.05f));
-            return;
+            return true;
         }
-        if (on && !shift && step_in_set((uint32_t)(on - senses()), key)) return;
+        if (on && !shift && step_in_set((uint32_t)(on - senses()), key)) return true;
         // With Shift they change what is selected in a text that nobody types into.
-        if (!shift && (key == KEY_UP || key == KEY_DOWN)) { scroll(key == KEY_UP ? -LINE : LINE); return; }
-        if (!shift && (key == KEY_HOME || key == KEY_TOP)) { scroll(-1e7f); return; }
-        if (!shift && (key == KEY_END || key == KEY_BOTTOM)) { scroll(1e7f); return; }
+        if (!shift && (key == KEY_UP || key == KEY_DOWN)) { scroll(key == KEY_UP ? -LINE : LINE); return true; }
+        if (!shift && (key == KEY_HOME || key == KEY_TOP)) { scroll(-1e7f); return true; }
+        if (!shift && (key == KEY_END || key == KEY_BOTTOM)) { scroll(1e7f); return true; }
     }
-    if (key < KEY_TAB) event(FL_KEY, 0, (float)key, shift, 0);
+    return key < KEY_TAB && event(FL_KEY, 0, (float)key, shift, 0) & FL_USED;
 }
 
 void desk_erase(int key) {
@@ -986,7 +997,7 @@ void desk_resize(float w, float h, float scale) {
     desk.w = w;
     desk.h = h;
     desk_scale = scale;
-    if (dense) event(FL_SYSTEM_TEXT, 0, scale, 0, 0);
+    if (dense && !BARE) event(FL_SYSTEM_TEXT, 0, scale, 0, 0);
     event(FL_RESIZE, 0, w, h, scale);
 }
 
@@ -1019,7 +1030,11 @@ void desk_around(int32_t accent, uint32_t is, float text, const char *language) 
 
 bool desk_open(float w, float h, float scale, const char *address) {
     const DeskFile *f = desk_files;
+#ifdef PLAIN_FONTS
+    desk_app = fl_open_plain(w, h, scale, f->from, (size_t)(f->to - f->from));
+#else
     desk_app = fl_open(w, h, scale, f->from, (size_t)(f->to - f->from));
+#endif
     check("fl_open");
     if (!desk_app) return false;
     desk.w = w;
@@ -1027,7 +1042,7 @@ bool desk_open(float w, float h, float scale, const char *address) {
     desk_scale = scale;
     desk.address = inside(address);
     for (f++; f->name; f++) fl_picture(desk_app, (const uint8_t *)f->name, strlen(f->name), f->from, (size_t)(f->to - f->from));
-    event(FL_SYSTEM_TEXT, 0, scale, 0, 0);
+    if (!BARE) event(FL_SYSTEM_TEXT, 0, scale, 0, 0);
 #ifdef RELOAD
     dev_start();
 #endif

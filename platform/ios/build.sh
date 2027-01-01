@@ -75,7 +75,7 @@ if [ $where = simulator ]; then
   more+=(-Wl,-sectcreate,__TEXT,__entitlements,"$made/rights.plist" -Wl,-sectcreate,__TEXT,__ents_der,"$made/rights.der")
 fi
 clang -fobjc-arc "${common[@]}" "$here"/window.m "$here"/text.m "$here"/reader.m "$apple"/work.m ${more[@]+"${more[@]}"} "$gpu/metal.m" "$made"/*.o "$code" \
-  -framework UIKit -framework Foundation -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework PhotosUI ${sqlite:+"$sqlite"} \
+  -framework UIKit -framework Accessibility -framework Foundation -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework NaturalLanguage -framework PhotosUI ${sqlite:+"$sqlite"} \
   -Wl,-dead_strip -Wl,-dead_strip_dylibs -o "$program"
 if [ -z "${DEV:-}" ]; then strip -x "$program"; fi
 

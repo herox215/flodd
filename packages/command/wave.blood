@@ -22,7 +22,7 @@ priv const FRAMES: u64 = 84
 priv const FRAME_MS: i64 = 33
 
 /// Plays the flood and leaves its last picture above the cursor.
-fn play_flood() needs { std.sys.Clock, std.sys.Stdio, std.sys.Tty } fails { std.sys.IoError } {
+fn play_flood() needs { std.sys.Clock, std.sys.Stdio, std.sys.Tty, std.os.Libc } fails { std.sys.IoError } {
     let screen = std.os.from_raw(1)
     let asked = try std.sys.Tty.winsize(screen)
     // It stays open for everything after this.

@@ -1,14 +1,4 @@
-// Compares a space of the Metal renderer with that of the software renderer, as space.c does for OpenGL. For an effect say `effects`,
-// -DEFFECT, -DSAMPLES=92 and -DPAUSE=40 in place of `space` and -DSPACE, and -framework ImageIO -framework CoreGraphics. For a space that an effect
-// shows, these with -DSPACE, -DSAMPLES=-50 and -DROW=45. On a Mac:
-//   out=out/gpu; mkdir -p $out; blood build space --release --emit staticlib -o $out/libspace.a; sh platform/gpu/shaders.sh $out
-//   clang -fobjc-arc -O2 -Wall -Wextra -Werror -DSPACE -DRELOAD -I$out -Iplatform/gpu platform/gpu/tests/metal.m platform/gpu/metal.m \
-//     platform/gpu/batch.c $out/libspace.a -framework Foundation -framework Metal -framework QuartzCore -o $out/metal
-//   $out/metal assets/WorkSans.fonts [frame.ppm]
-// And shadows, pictures and figures: the same with `fox` in place of `space`, and -DSPACE -DSURFACES -DSHADE -DFIGURES -DCROWDS -DPAUSE=0 -framework ImageIO
-// -framework CoreGraphics. And a sky, a mirror, lamps and what glows: the same with `lake` in place of `space`, and -DSPACE -DSHADE -DSKY -DMIRRORS -DLAMPS -DBLOOM -DSPRAYS
-// -DPAUSE=66. And looks, glass and mixed layers: the same with `design` in place of `space`, -DLOOKS -DBEHIND in place of -DSPACE (but still -DRELOAD), and the fonts that
-// `tools/flodd letters design` names.
+// Compares the Metal renderer with the software renderer, as space.c does for OpenGL. metal.sh builds it for each app, and says with which flags.
 #import "flodd_gpu.h"
 #import <Foundation/Foundation.h>
 #import <QuartzCore/CAMetalLayer.h>

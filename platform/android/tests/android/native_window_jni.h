@@ -2,7 +2,7 @@
 #pragma once
 #include <jni.h>
 #include <stdint.h>
-enum { WINDOW_FORMAT_RGBA_8888 = 1 };
+enum { WINDOW_FORMAT_RGBA_8888 = 1, WINDOW_FORMAT_RGBX_8888, WINDOW_FORMAT_RGB_565 = 4 };
 typedef struct ANativeWindow ANativeWindow;
 typedef struct { int32_t left, top, right, bottom; } ARect;
 typedef struct { int32_t width, height, stride, format; void *bits; } ANativeWindow_Buffer;

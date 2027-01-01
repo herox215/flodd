@@ -138,6 +138,7 @@ pub fn Batch.build(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fonts, vi
     if fresh || side != b.side { b.side = side; b.lose_tiles(parts); b.forget(mut atlas, parts) }
     if fresh { b.pictures = flodd.shelf.Shelf.new(); b.shaders = [] }
     b.pictures.frame += 1
+    b.pictures.fit((view.x1 - view.x0).to_u32(), (view.y1 - view.y0).to_u32())
     if parts.drawing || parts.groups { b.make_room() }
     // Whether nothing of earlier frames is in either half, besides the part that is always there.
     let (letters, tiles, end) = (b.glyphs.all.len() <= (if b.sketches.end > 0 { 1u64 } else { 0 }), b.tiles.is_empty(), b.sketches.end)

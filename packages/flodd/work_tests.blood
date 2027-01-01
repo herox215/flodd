@@ -1,7 +1,7 @@
 namespace flodd
 
 @derive(Eq)
-priv enum Do { Get(u64), Got(u64), Wait, Stop, Rang, Keep(str), Kept, Read, Drop }
+priv enum Do { Get(u64), Got(u64), Wait, Linger, Stop, Rang, Keep(str), Kept, Read, Drop }
 
 priv struct Desk { last: u32 = 0, log: Vec<str> = [] }
 
@@ -10,6 +10,7 @@ priv fn desk_on(mut s: Desk, move m: Do, mut w: Work<Do>) {
         .Get(n) => s.last = w.fetch(Request { url: "https://a.b/$n", headers: [Header { name: "X-Bad\nHost", value: "1\r\n2" }] }, .Got(n))
         .Got(n) => s.log.push(match move w.reply() { .Ok(r) => "$n: ${r.status} ${r.text()}", .Err(e) => "$n: $e" })
         .Wait => s.last = w.after(10.2, .Rang)
+        .Linger => s.last = w.linger(4000.0, .Rang)
         .Stop => w.cancel(s.last)
         .Rang => s.log.push("rang")
         .Keep(t) => s.last = w.save_then("note", std.bytes.of_str(t), .Kept)
@@ -72,6 +73,19 @@ test "a tap orders a timer and its answer builds the screen again" {
         assert app.answer(o.id, .Ok(Reply { }), desk_on)
         assert app.frame(48.0, desk_view, desk_on).changed
         assert node_with(app.ui.tree, "1") != NIL
+    }
+}
+
+test "what goes by itself stays longer for who needs more time" {
+    provide { std.sys.Host } {
+        let app = desk()?
+        app.send(.Linger, desk_on)
+        app.look_around(Around { slow: true })
+        app.send(.Linger, desk_on)
+        for ms in [4000u32, 24000] {
+            let .Some(o) = app.next_order() else { assert false; return }
+            assert o.job == .Timer && o.ms == ms
+        }
     }
 }
 

@@ -4,9 +4,10 @@ namespace flodd
 
 /// `path` is the `d` attribute of an SVG path, drawn in a square of `unit` by `unit`. Overlaps are
 /// filled, holes run the other way round; strokes are not supported. See [[flodd.icons]]. `turned` is the path in a
-/// layout from right to left, for an arrow or anything else that points along the text.
+/// layout from right to left, for an arrow or anything else that points along the text. `name` is what an
+/// [[Ui.icon_button]] is called that nothing else names.
 @derive(Eq)
-pub struct Icon { path: str, unit: f32 = 24.0, turned: str = "" }
+pub struct Icon { path: str, unit: f32 = 24.0, turned: str = "", name: str = "" }
 
 @derive(Copy)
 struct At { x: f32 = 0.0, y: f32 = 0.0 }

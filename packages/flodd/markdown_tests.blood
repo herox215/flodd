@@ -60,3 +60,17 @@ test "dashes of a table without a head are left out" {
     assert marks_of("|---|---|").is_empty()
     assert marks_of("|-\nText").len() == 1
 }
+
+priv fn prices(s: str, mut ui: Ui<str>) { ui.markdown(s, Theme.light()) { url => url.clone() } }
+
+test "a table of Markdown tells its rows and columns, and a line of a list its number" {
+    provide { std.sys.Host } {
+        let app = App.new<str, str>("# T\n| A | B |\n|---|---|\n| 1 | 2 |\n\n7. end", test_fonts()?, 200.0, 300.0)
+        let _ = app.frame(0.0, prices, { mut _s: str, move _m: str, mut _w: Work<str> => () })
+        let list = Semantics { }
+        app.semantics(mut list)
+        let out = ""
+        for s in list.items { out.push("${s.role} ${list.label(s)}|") }
+        assert out.replace("Role.", "") == "Heading T|Table |Row |Head A|Head B|Row |Cell 1|Cell 2|Text 7. end|"
+    }
+}

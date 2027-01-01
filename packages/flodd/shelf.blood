@@ -49,6 +49,10 @@ pub struct Shown {
 /// Decoded bytes kept while pictures of earlier frames are among them.
 const LIMIT: u64 = 100663296
 
+/// A window with more pixels than a phone's has larger pictures, so this many times what it shows is kept there, which is as much as
+/// [[LIMIT]] is for a phone. With less, they would be made anew each time they come back into view, and somebody would see them come.
+const WINDOWS: u64 = 8
+
 /// Pictures being decoded at the same time. The rest waits here, where what is on the screen goes
 /// first even when it came last.
 const AT_ONCE: u64 = 2
@@ -58,11 +62,16 @@ pub struct Shelf {
     frame: u64 = 0
     bytes: u64 = 0
     limit: u64 = LIMIT
+    /// How much more than that is kept for a large window.
+    more: u64 = 0
     /// Whether a picture was asked for since this was last false that is not here in the right size.
     missing: bool = false
 }
 
 pub fn Shelf.new() -> Shelf { Shelf { } }
+
+/// Makes the room fit a window of so many pixels.
+fn Shelf.fit(mut s: Shelf, w: u32, h: u32) { s.more = std.num.max(shown_bytes(w, h) * WINDOWS, LIMIT) - LIMIT }
 
 priv fn shown_bytes(w: u32, h: u32) -> u64 { w.to_u64() * h.to_u64() * 4 }
 
@@ -103,7 +112,7 @@ fn Shelf.claim(mut s: Shelf, p: flodd.Picture, key: u64, level: u32, svg: bool =
 /// Forgets what was not drawn for the longest time until so many more bytes fit. Answers a place that this left free.
 fn Shelf.make_room(mut s: Shelf, need: u64) -> Option<u64> {
     let free: Option<u64> = .None
-    while s.bytes + need > s.limit {
+    while s.bytes + need > s.limit + s.more {
         let old = s.oldest()
         if old == s.places.len() { break }
         s.forget(old)

@@ -1,6 +1,7 @@
 // Asks `gallery` what VoiceOver asks, from inside of the app: actions, menus, forms, tables and what is said at once. See window.m.
 #import "../../desktop/desk.h"
 #import "../window.h"
+#import <Accessibility/Accessibility.h>
 #include <dlfcn.h>
 
 static int failed;
@@ -33,7 +34,7 @@ static void turn_to(NSString *page) {
 }
 
 // From reader.m.
-@interface FloddPart : UIAccessibilityElement
+@interface FloddPart : UIAccessibilityElement <AXCustomContentProvider>
 @property(nonatomic) Sense sense;
 @end
 
@@ -62,6 +63,41 @@ static void places(void) {
     rest(0.1);
 }
 
+// VoiceOver counts tabs, and says the name of a group, of what goes around them.
+static void groups(void) {
+    id size = part(@"Small").accessibilityContainer;
+    CHECK(![size isAccessibilityElement] && [[size accessibilityLabel] isEqual:@"Size"] && [size accessibilityContainerType] == UIAccessibilityContainerTypeSemanticGroup);
+    CHECK([[size accessibilityElements] indexOfObject:part(@"Large")] == 2);
+    id bar = part(@"Lists").accessibilityContainer;
+    CHECK([bar accessibilityTraits] & UIAccessibilityTraitTabBar && [bar accessibilityContainerType] == UIAccessibilityContainerTypeLandmark);
+    turn_to(@"Lists");
+    CHECK([part(@"Files").accessibilityContainer accessibilityTraits] & UIAccessibilityTraitTabBar);
+    // From the view down there is a way to each part.
+    NSMutableArray *ways = [NSMutableArray arrayWithArray:window_view().accessibilityElements];
+    NSUInteger found = 0;
+    for (NSUInteger i = 0; i < ways.count; i++) { [ways addObjectsFromArray:[ways[i] accessibilityElements] ?: @[]]; found += [ways[i] isAccessibilityElement]; }
+    CHECK(found == reader_parts().count, "(%lu)", (unsigned long)found);
+    turn_to(@"Grid");
+    // What is below the edge is there, with its place, and a finger finds what it is on.
+    const CGRect bounds = window_view().bounds;
+    bool below = false;
+    for (UIAccessibilityElement *one in reader_parts()) {
+        const CGRect box = one.accessibilityFrameInContainerSpace;
+        if (box.origin.y >= bounds.size.height) below = true;
+        else if (CGRectContainsRect(bounds, box) && one.accessibilityTraits & UIAccessibilityTraitSelected) CHECK(reader_hit(CGPointMake(CGRectGetMidX(box), CGRectGetMidY(box))) == one, "(%s)", one.accessibilityLabel.UTF8String);
+    }
+    CHECK(below);
+    // What VoiceOver goes to does not end up at the edge, where it would take it for the last one.
+    UIAccessibilityElement *away = part(@"Table");
+    [away accessibilityElementDidBecomeFocused];
+    rest(0.3);
+    CHECK(CGRectGetMaxY(away.accessibilityFrameInContainerSpace) < bounds.size.height * 0.8, "(%g of %g)", CGRectGetMaxY(away.accessibilityFrameInContainerSpace), bounds.size.height);
+    // Two fingers that draw a Z go back, but not from the start.
+    CHECK([window_view() accessibilityPerformEscape]);
+    rest(0.6);
+    CHECK(part(@"Filled") && ![window_view() accessibilityPerformEscape]);
+}
+
 static void rows(void) {
     turn_to(@"Gestures");
     UIAccessibilityElement *row = part(@"Invoice");
@@ -84,15 +120,13 @@ static void rows(void) {
 
 static void handles(void) {
     const CGSize size = window_view().bounds.size;
-    for (int tries = 0; tries < 20 && !part(@"Move Apples"); tries++) { desk_wheel(false, 0, (float)size.width / 2, (float)size.height / 2, 100, 0); rest(0.1); }
     UIAccessibilityElement *handle = part(@"Move Milk");
     CHECK([handle.accessibilityValue isEqual:@"2"], "(%s)", handle.accessibilityValue.UTF8String);
     [handle accessibilityDecrement];
     rest(0.6);
     CHECK(part(@"Move Milk") == handle && [handle.accessibilityValue isEqual:@"3"], "(%s)", handle.accessibilityValue.UTF8String);
     // The actions of a row that is out of sight are not those of something else.
-    for (int tries = 0; tries < 40 && part(@"Holiday photos"); tries++) { desk_wheel(false, 0, (float)size.width / 2, (float)size.height / 2, 100, 0); rest(0.1); }
-    // A large window shows it to the end.
+    for (int tries = 0; tries < 10; tries++) { desk_wheel(false, 0, (float)size.width / 2, (float)size.height / 2, 100, 0); rest(0.1); }
     for (UIAccessibilityElement *one in reader_parts()) CHECK(one == part(@"Holiday photos") || !one.accessibilityCustomActions.count, "(%s)", one.accessibilityLabel.UTF8String);
 }
 
@@ -102,10 +136,7 @@ static void tables(void) {
     // The way there stays on the screen, and so does VoiceOver.
     HEARD(@"say Grid");
     CHECK(![told containsString:@"screen"]);
-    // Only what is in sight is told.
-    const CGSize size = window_view().bounds.size;
-    for (int tries = 0; tries < 20 && !part(@"Bread"); tries++) { desk_wheel(false, 0, (float)size.width / 2, (float)size.height / 2, 100, 0); rest(0.1); }
-    // The app says what the value of a slider stands for.
+    // All of the page is there, also what nobody has scrolled to. The app says what the value of a slider stands for.
     CHECK([part(@"Lowest price").accessibilityValue hasSuffix:@" €"], "(%s)", part(@"Lowest price").accessibilityValue.UTF8String);
     UIAccessibilityElement *name = part(@"Bread");
     CHECK([name.accessibilityValue isEqual:@"Item"], "(%s)", name.accessibilityValue.UTF8String);
@@ -118,6 +149,10 @@ static void tables(void) {
 static void forms(void) {
     turn_to(@"Notices");
     CHECK(part(@"Email") && !part(@"Email").accessibilityHint);
+    // It must be filled in, which is no part of its name.
+    CHECK(((FloddPart *)part(@"Email")).accessibilityCustomContent.count == 1 && !((FloddPart *)part(@"Check")).accessibilityCustomContent.count);
+    // The texts are English, which a system in English need not hear.
+    CHECK([NSLocale.preferredLanguages.firstObject hasPrefix:@"en"] ? !part(@"Email").accessibilityLanguage : [part(@"Email").accessibilityLanguage isEqual:@"en"], "(%s)", part(@"Email").accessibilityLanguage.UTF8String);
     CHECK([part(@"Check") accessibilityActivate]);
     rest(0.4);
     CHECK([part(@"Email").accessibilityHint isEqual:@"The @ is missing here."], "(%s)", part(@"Email").accessibilityHint.UTF8String);
@@ -144,7 +179,7 @@ static void menus(void) {
     CHECK(part(@"Note archived").accessibilityTraits & UIAccessibilityTraitStaticText);
     rest(0.4);
     // Back to what opened it, and then what came of it.
-    CHECK([told containsString:@"screen Menu\nsay Note archived\n"], "(%s)", told.UTF8String);
+    CHECK([told containsString:@"screen Menu\nsay Note archived, Undo\n"], "(%s)", told.UTF8String);
     desk_heard(unheard);
 }
 
@@ -156,6 +191,7 @@ __attribute__((constructor)) static void start(void) {
         [timer invalidate];
         rest(0.5);
         places();
+        groups();
         rows();
         handles();
         tables();

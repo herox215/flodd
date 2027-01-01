@@ -80,8 +80,8 @@ fn title_of(app: str) -> str needs { std.sys.Fs } fails { command.Refused, std.s
     if title.is_empty() { "${std.text.upper(cut(app, 0, 1))}${rest(app, 1)}" } else { title }
 }
 
-/// Answers the lines to print.
-fn desktop(app: str, folder: str) -> Vec<str> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+/// Answers the lines to print. With `plain` the program is larger and starts faster.
+fn desktop(app: str, folder: str, plain: bool) -> Vec<str> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
     let web = "examples/$app/web"
     let facts = about(app)? ?? About { }
     let title = title_of(app)?
@@ -91,8 +91,14 @@ fn desktop(app: str, folder: str) -> Vec<str> needs { std.sys.Fs } fails { comma
     if !facts.links.is_empty() { head.push("#define LINKS ${std.text.join(facts.links.map { l => "\"$l\\0\"" }, " ")}\n") }
     if facts.window.under_title_bar { head.push("#define UNDER_TITLE_BAR\n") }
     if facts.window.glass { head.push("#define GLASS\n") }
+    let fonts = command.fonts.fonts_of(app)?
+    if plain {
+        head.push("#define PLAIN_FONTS\n")
+        command.put("$folder/plain.fonts", command.fonts.plain(std.sys.Fs.read(fonts)?)?)?
+        fonts = "$folder/plain.fonts"
+    }
     command.put("$folder/app.h", std.bytes.of_str(head))?
-    let files: Vec<str> = [command.fonts.fonts_of(app)?]
+    let files: Vec<str> = [fonts]
     files.append_move(pictures_of(app)?)
     let lines: Vec<str> = [FILES_C]
     let rows = ""

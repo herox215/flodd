@@ -71,12 +71,13 @@ pub fn Dates.go(mut d: Dates, step: DateStep) {
 pub fn Ui.date_picker<Msg>(mut ui: Ui<Msg>, d: Dates, words: DateWords, th: Theme, send: (DateStep) -> Msg) {
     ui.column(Style { w: .Fill, gap: 4.0 }) { mut ui =>
         let s = d.shown
+        let month = "${words.months[(s.month - 1).to_u64()]} ${s.year}"
         ui.row(Style { w: .Fill, cross: .Center }) { mut ui =>
             let before = if s.month == 1 { s.in_month(s.year - 1, 12) } else { s.in_month(s.year, s.month - 1) }
             let after = if s.month == 12 { s.in_month(s.year + 1, 1) } else { s.in_month(s.year, s.month + 1) }
             month_button(mut ui, flodd.icons.CHEVRON_LEFT, words.before, before.month_number() >= d.first.month_number(), th, send(.Show(before)))
             ui.tappable(Style { h: .Least(TOUCH), grow: 1.0, main: .Center, cross: .Center, radius: th.round(TOUCH) }, send(.Years)) { mut ui =>
-                ui.text("${words.months[(s.month - 1).to_u64()]} ${s.year}", TextStyle { size: th.text_size, color: th.text, bold: true })
+                ui.text(month, TextStyle { size: th.text_size, color: th.text, bold: true })
             }
             month_button(mut ui, flodd.icons.CHEVRON_RIGHT, words.after, after.month_number() <= d.last.month_number(), th, send(.Show(after)))
         }
@@ -89,6 +90,9 @@ pub fn Ui.date_picker<Msg>(mut ui: Ui<Msg>, d: Dates, words: DateWords, th: Them
             }
             if fresh { start_at(mut ui, id, ((std.num.max(s.year, d.first.year) - d.first.year) / 3).to_f32() * (CELL + 4.0) - CELL * 2.0) }
         } else {
+            // A screen reader says the other month when one goes on to it.
+            ui.label(month)
+            ui.meaning(Meaning { role: .Status })
             ui.row(Style { w: .Fill }) { mut ui => for i in 0..7u64 { day_name(mut ui, words.days[if words.sunday_first { (i + 6) % 7 } else { i }], th) } }
             let lead = Day { day: 1, ..s }.weekday()
             if words.sunday_first { lead = (lead + 1) % 7 }

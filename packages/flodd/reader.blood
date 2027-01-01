@@ -50,7 +50,7 @@ priv struct Reader {
 }
 
 /// The number of a role on the wire.
-priv fn role_number(r: flodd.Role) -> u32 {
+fn role_number(r: flodd.Role) -> u32 {
     match r {
         .Auto => 0, .Hidden => 1, .Text => 2, .Heading => 3, .Status => 4, .Button => 5, .Checkbox => 6, .Switch => 7
         .Choice => 8, .Slider => 9, .Progress => 10, .Field => 11, .Image => 12, .Group => 13, .Scroll => 14, .List => 15

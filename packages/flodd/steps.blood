@@ -7,7 +7,8 @@ namespace flodd
 /// `ui.steps(["Address", "Payment", "Check"], s.step, th) { i => .Step(i) }`
 pub fn Ui.steps<Msg>(mut ui: Ui<Msg>, names: [str], at: u64, th: Theme, send: (u64) -> Msg) {
     let n = names.len()
-    let side = th.part(28.0)
+    // The number also fits in for people with large texts.
+    let side = std.f32.max(th.part(28.0), th.text_size * 1.5)
     let letters: u64 = 0
     for name in names { letters += name.len() }
     let wide = ui.window.w > letters.to_f32() * th.text_size * 0.6 + n.to_f32() * (side + 50.0)

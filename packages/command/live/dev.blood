@@ -15,7 +15,7 @@
 namespace command.live
 
 /// What this needs of the computer.
-pub bundle Outside = { command.tools.System, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, Parents, std.sys.Tty }
+pub bundle Outside = { command.tools.System, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, Parents, std.sys.Tty, std.os.Libc }
 
 pub extern service Parents {
     /// Who started this. When that has ended, even during the first build, this ends too.

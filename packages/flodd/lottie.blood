@@ -18,7 +18,7 @@ pub struct Play {
 }
 
 /// An animation on the page. `stamp` is another number for another picture.
-struct Reel { id: u64, movie: Lottie, at: f32 = -1.0, stamp: u64 = 0 }
+struct Reel { id: u64, movie: Lottie, at: f32 = -1.0, stamp: u64 = 0, epoch: u32 = 0 }
 
 /// Plays an animation, as large as the file says or as `style` does. With one side given the other follows, and in a box of another shape it
 /// is as large as fits. It begins when it is built first, and again under another [[Ui.key]]. `ui.label` names it for a screen reader.
@@ -55,16 +55,24 @@ priv fn needs_lottie(mut t: Tree, n: u32, l: Lottie, share: f32) {
     let id = t.nodes[n.to_u64()].id
     let k: u64 = 0
     while k < t.reels.len() && t.reels[k].id != id { k += 1 }
-    if k == t.reels.len() {
-        // That of a node that is gone makes room.
-        k = 0
-        while k < t.reels.len() && t.find(t.reels[k].id) != NIL { k += 1 }
-        if k == t.reels.len() { t.reels.push(Reel { id, movie: l.clone() }) } else { t.reels[k] = Reel { id, movie: l.clone() } }
-    }
+    if k == t.reels.len() { t.reels.push(Reel { id, movie: l.clone() }) }
     if t.reels[k].movie.id != l.id { t.reels[k] = Reel { id, movie: l.clone() } }
+    t.reels[k].epoch = t.nodes[n.to_u64()].epoch
     if t.reels[k].at == at { return }
     t.reels[k].at = at
     t.nodes[n.to_u64()].repaint = true
+}
+
+/// Drops those whose box is gone, or is there without an animation now.
+@inline(never)
+fn Tree.drop_reels(mut t: Tree) {
+    let k: u64 = 0
+    while k < t.reels.len() {
+        if t.still_has(t.reels[k].id, t.reels[k].epoch) { k += 1; continue }
+        let last = t.reels.len() - 1
+        t.reels.swap(k, last)
+        t.reels.truncate(last)
+    }
 }
 
 /// Puts the animation of a node into the list, if it has one.
@@ -75,9 +83,10 @@ fn paint_lottie(t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList) {
     let at: u64 = 0
     while at < out.reels.len() && out.reels[at].id != t.reels[k].id { at += 1 }
     if at == out.reels.len() {
-        // The list has no more of them than the tree.
-        if at >= t.reels.len() { out.reels.clear(); at = 0 }
-        out.reels.push(Reel { id: t.reels[k].id, movie: Lottie { } })
+        // One that the tree has no more makes room.
+        at = 0
+        while at < out.reels.len() && t.reels.any({ r => r.id == out.reels[at].id }) { at += 1 }
+        if at == out.reels.len() { out.reels.push(Reel { id: t.reels[k].id, movie: Lottie { } }) } else { out.reels[at] = Reel { id: t.reels[k].id, movie: Lottie { } } }
     }
     let fresh = out.reels[at].movie.id != t.reels[k].movie.id
     if fresh { out.reels[at].movie = t.reels[k].movie.clone() }

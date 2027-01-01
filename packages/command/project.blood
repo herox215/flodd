@@ -11,6 +11,8 @@ pub struct Window {
     under_title_bar: bool = false
     /// The desktop shines through where the app paints with `ui.glass`.
     glass: bool = false
+    /// On Linux the program draws its window without GTK, see "Bare windows" in docs/guide.md.
+    bare: bool = false
 }
 
 @derive(std.Json, Eq, Show)

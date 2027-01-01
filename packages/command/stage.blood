@@ -39,21 +39,23 @@ fn stage(p: Project, dir: str, lean: bool) -> str needs { std.sys.Env, std.sys.F
     for font in p.fonts { if !font.contains("..") && !kept.contains(font) && std.sys.Fs.exists(std.path.join(home, font))? { mirror(shared, font, font, mut kept)? } }
     let embed = "$app/embed.blood"
     let hello = read_text(std.path.join(home, "examples/hello/embed.blood"))?
-    if kept.contains(embed) {
+    let own_embed = kept.contains(embed)
+    if own_embed {
         let lacking = command.tools.lacking(hello, read_text(std.path.join(to, embed))?)
         if !lacking.is_empty() { fail Refused { why: outdated(lacking) } }
     } else {
         let text = in_name_of(hello, "hello", p.name)
         put_new(std.path.join(to, embed), std.bytes.of_str(text.replace("flodd.Parts { ..flodd.Parts.none() }", "flodd.Parts { }")))?
         let _ = kept.insert(embed)
-        if lean {
-            let fill = std.sys.command(std.sys.Process.self_path()?)
-            fill.args = ["tool", "fill", p.name.clone()]
-            fill.cwd = to.clone()
-            quiet(fill, p, "")?
-        }
     }
+    // Before the first tool runs: it would stumble over what an older Flodd left there.
     for part in ["packages", "platform", "tools", "assets", "examples"] { sweep(to, part, kept)? }
+    if lean && !own_embed {
+        let fill = std.sys.command(std.sys.Process.self_path()?)
+        fill.args = ["tool", "fill", p.name.clone()]
+        fill.cwd = to.clone()
+        quiet(fill, p, "")?
+    }
     to
 }
 

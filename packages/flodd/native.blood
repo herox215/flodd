@@ -13,7 +13,12 @@ struct Around {
     dark: bool = false
     still: bool = false
     contrast: bool = false
+    bold: bool = false
     text_scale: f32 = 1.0
+    /// True for a reader that takes what comes next, fifty parts of it, and does not ask again on the way, as VoiceOver of phones does.
+    far: bool = false
+    /// True for a person who listens to the screen or asked for more time, see [[Work.linger]].
+    slow: bool = false
     /// Two letters of the language and two of the region, five bits each, `a` being 1.
     language: u32 = 0
 }
@@ -21,6 +26,9 @@ struct Around {
 /// True while the person has chosen a dark look for the system. It changes while the app runs, and the screen with it. [[Ui.theme]] is
 /// the theme for it.
 pub fn Ui.is_dark<Msg>(ui: Ui<Msg>) -> bool { ui.around.dark }
+
+/// True when the person asked the system for bold text, as phones offer it. All texts are bolder then by themselves.
+pub fn Ui.wants_bold<Msg>(ui: Ui<Msg>) -> bool { ui.around.bold }
 
 /// How much larger the person wants texts in all apps, 1 for as they are. `th.with_text(ui.text_scale())` follows it.
 pub fn Ui.text_scale<Msg>(ui: Ui<Msg>) -> f32 { ui.around.text_scale }
@@ -82,6 +90,8 @@ fn App.choose_font<S, Msg>(mut app: App<S, Msg>) {
 /// What the host says of its system.
 fn App.look_around<S, Msg>(mut app: App<S, Msg>, now: Around) {
     app.work.language = now.language
+    app.work.slow = now.slow
+    if now.bold != app.fonts.bold { app.fonts.bold = now.bold; app.remeasure() }
     if now != app.ui.around { app.ui.around = now; app.ui.anew() }
 }
 

@@ -82,6 +82,8 @@ static void reads(void) {
     CHECK(part(@"Flodd").accessibilityTraits & UIAccessibilityTraitHeader);
     CHECK(part(@"Add").accessibilityTraits & UIAccessibilityTraitButton);
     CHECK(part(@"Tasks").accessibilityTraits & UIAccessibilityTraitSelected);
+    // Nothing goes back from the start.
+    CHECK(![window_view() accessibilityPerformEscape]);
     CGRect add = part(@"Add").accessibilityFrameInContainerSpace;
     CHECK(add.size.width >= 44 && add.size.height >= 44 && CGRectContainsRect(window_view().bounds, add));
     UIAccessibilityElement *size = part(@"Text size");

@@ -99,6 +99,6 @@ fn TextStyle.heavy(font: TextStyle) -> bool { font.strength() >= 600 }
 
 /// True when a text needs the same room in both.
 fn TextStyle.same_room(a: TextStyle, b: TextStyle) -> bool {
-    a.size == b.size && a.bold == b.bold && a.weight == b.weight && a.spacing == b.spacing && (a.look ^ b.look) & ~(UNDER | THROUGH) == 0
+    a.size == b.size && a.bold == b.bold && a.weight == b.weight && a.spacing == b.spacing && (a.look ^ b.look) & ~STROKES == 0
         && a.wrap == b.wrap && a.lines == b.lines && a.lead == b.lead && (a.align is .Stretch) == (b.align is .Stretch)
 }

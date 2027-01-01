@@ -425,6 +425,27 @@ const tests = {
       assert.ok(await page.evaluate(() => visualViewport.scale) > before * 1.2, `at ${y}`)
     }
   },
+  async "a phone that shows the page as a computer does draws the pixels of its screen, and more for who zooms in"() {
+    const { context, page, settle } = await open("tasks/", { hasTouch: true, isMobile: true, deviceScaleFactor: 3 })
+    // Such a browser does not listen to what the page says about its width.
+    await page.route("**/tasks/", async route => {
+      const answer = await route.fetch(), text = await answer.text()
+      await route.fulfill({ response: answer, body: text.replace(/<meta name="viewport"[^>]*>/, "") })
+    })
+    // To load it anew would keep the zoom.
+    await page.goto("about:blank")
+    await page.goto(site + "tasks/")
+    await settle()
+    const cdp = await context.newCDPSession(page), wide = () => page.evaluate(() => [...document.querySelectorAll("canvas")].at(-1).width)
+    assert.equal(await page.evaluate(() => innerWidth), 980)
+    assert.equal(await wide(), 1260)
+    await cdp.send("Input.synthesizePinchGesture", { x: 490, y: 900, scaleFactor: 2 })
+    await settle()
+    assert.equal(await wide(), 1890)
+    await cdp.send("Input.synthesizePinchGesture", { x: 200, y: 400, scaleFactor: 0.3 })
+    await settle()
+    assert.equal(await wide(), 1260)
+  },
   async "the first frame does not wait for pictures, and they appear"() {
     const context = await browser.newContext({ viewport: { width: 420, height: 800 } }), page = await context.newPage()
     const started = Date.now()

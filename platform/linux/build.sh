@@ -2,6 +2,7 @@
 # Builds an app of this workspace as a program for Linux, with a window of GTK 4:
 #   platform/linux/build.sh [PACKAGE]    default tasks; writes out/linux/PACKAGE/PACKAGE, and PACKAGE.deb there where dpkg-deb is
 #   DEV=1                                 a build that says where a trap happened, and starts building sooner
+#   BARE=1                                a window without GTK, see platform/linux/bare.sh
 #   RELOAD=1                              only the window, for hot reload: `flodd dev` gives it the app's code
 # Needs blood, clang and lld, pkg-config, and the development files of GTK 4.10, libsoup 3 and OpenGL ES,
 # and those of SQLite for an app with a database.
@@ -10,6 +11,10 @@ cd "$(dirname "$0")/../.."
 # Since Bash 5.2 an & in the name of a folder would stand for what is replaced below.
 shopt -u patsub_replacement 2>/dev/null || :
 if [ "$(uname)" != Linux ]; then echo "Programs for Linux are built on Linux." >&2; exit 1; fi
+# An app that says so in flodd.json gets a window without GTK, see "Bare windows" in docs/guide.md.
+if [ -z "${DEV:-}${RELOAD:-}" ]; then
+  case "${BARE:+linux}$(sh tools/flodd about "${1:-tasks}" bare)" in *linux*) exec bash platform/linux/bare.sh "${1:-tasks}" ;; esac
+fi
 name=${1:-tasks}; here=platform/linux; desk=platform/desktop; gpu=platform/gpu
 out=out/linux/$name; made=$out-parts
 rm -rf "out/linux/${name:?}-parts" "out/linux/${name:?}"

@@ -4,7 +4,7 @@ Flodd is a UI framework in [Blood](https://github.com/anomalyco/blood), a young 
 to write an app; [docs/guide.md](docs/guide.md) has the details, by heading. Everything is in English: code, names, comments and texts.
 
 - `packages/flodd` is the framework, `examples/*` are apps, `platform/*` the hosts for web, Android, iOS, Linux, macOS and terminals.
-- Blood 0.0.28 lies in `~/.blood/bin`. If it is missing, `tools/install/install.sh` of https://github.com/anomalyco/blood installs it.
+- Blood 0.0.29 lies in `~/.blood/bin`. If it is missing, `tools/install/install.sh` of https://github.com/anomalyco/blood installs it.
 
 ## The loop
 
@@ -147,7 +147,8 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
   `if ui.has_mouse() { th = th.compact() }`. Only when the person wants it; the guide, "Native feel", has all of them.
 - `ui.theme()` is light or dark, with texts as large and as much contrast as the person set for the system. An app in its own colour takes
   `ui.fitted(flodd.Theme.from(flodd.Color.hex(0x0b6e4f), ui.is_dark()))` in place of it: all the colours follow and stay readable.
-- For people who hear the app: `ui.needed()` before a field that must be filled in, `ui.checked_field` for one that can be wrong, `ui.opens(s.open)` before a button that opens something,
+- For people who hear the app Flodd names switches, fields and sliders after the words beside them, texts in `th.title()` and `th.heading()` as headings, and icon buttons in English. An app adds `ui.label("..")` before what has no words
+  or is one of many ("Remove Milk"), `ui.needed()` before a field that must be filled in, `ui.checked_field` for one that can be wrong, `ui.opens(s.open)` before a button that opens something,
   `ui.label("..")` before each picture and before a group of choices, `ui.meaning(flodd.Meaning { role: .Alert })` before a snackbar that cannot wait. The guide, "Screen readers and keyboard", has the roles for boxes of your own.
 - An app that should look like Material or like an iPhone takes `let look = flodd.Kit.material(ui.is_dark())`, or `apple`, and calls `look.button(mut ui, "Save", .Save)`: the guide,
   "The looks of Material and of iPhones", and `examples/looks`. Only when the person wants it; other blocks take `look.th`.
@@ -250,4 +251,5 @@ test "an item is added once and survives a restart" {
 - A new block lies over the existing primitives in a file of its own, with `///` above it, which is what `api` shows. It must not make `examples/hello` larger: `tools/size.sh`. Frames must not take more work: `tools/speed.sh`.
 - `packages/flodd` has no native code and no capabilities; that belongs to `platform/`. The section "How a frame works" in `docs/guide.md` names the file for each stage.
 - A new `Cmd` needs a case in `paint.blood`, `raster.blood`, `gpu.blood` and the three shaders.
-- `flodd check` without a name covers all apps and all tests.
+- `node tools/test.mjs quick` takes about a minute and has to pass before each commit. `node tools/test.mjs` runs all that this computer can test, `node tools/test.mjs web/space` one of them. A new file of tests gets a line there.
+- `tools/limits.txt` has limits for size and speed. Raise one only with a reason in the commit.

@@ -16,6 +16,25 @@ priv fn with_bar(s: u64, mut ui: Ui<Bar>) {
     }
 }
 
+priv fn with_title(s: u64, mut ui: Ui<Bar>) {
+    let back: Option<Bar> = if s == 0 { .None } else { .Some(.Stop(0)) }
+    if s == 2 { ui.on_back(.Stop(1)) }
+    ui.app_bar("Page", move back, Theme.light()) { mut _ui => }
+}
+
+test "back does what the button of the bar does" {
+    provide { std.sys.Host } {
+        let app = App.new<u64, Bar>(2, test_fonts()?, 400.0, 800.0)
+        assert app.frame(0.0, with_title, with_bar_on).backs == 1
+        assert app.key(.Back, false)
+        // First the step of the app's own.
+        assert app.frame(1000.0, with_title, with_bar_on).backs == 1 && app.state == 1
+        assert app.key(.Back, false)
+        assert app.frame(2000.0, with_title, with_bar_on).backs == 0 && app.state == 0
+        assert !app.key(.Back, false)
+    }
+}
+
 priv fn with_bar_on(mut s: u64, move m: Bar, mut _w: Work<Bar>) { match m { .Stop(i) => s = i } }
 
 /// How high the page is, and how many stops a reader hears of.
@@ -46,5 +65,26 @@ test "what is said about a widget that does not come is not for the next one out
         let app = App.new<u64, Bar>(0, test_fonts()?, 400.0, 800.0)
         assert page_and_stops(mut app, 0.0).1 == 2
         for n in app.ui.tree.nodes { assert !(n.meaning.role is .Status) }
+    }
+}
+
+priv fn with_rail(s: u64, mut ui: Ui<Bar>) {
+    let th = Theme.light().with_text(s.to_f32())
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.app_bar("Dialogs and menus", .None, th) { mut _ui => }
+        ui.nav_rail([Stop { icon: icons.ADD, label: "Sections" }, Stop { icon: icons.MENU, label: "Two" }], 0, th) { i => Bar.Stop(i) }
+    }
+}
+
+test "large texts get a second line for a title and a wider rail" {
+    provide { std.sys.Host } {
+        for (scale, lines, wide) in [(1u64, 1u64, 84.0f32), (2, 2, 168.0)] {
+            let app = App.new<u64, Bar>(scale, test_fonts()?, 340.0, 800.0)
+            let _ = app.frame(0.0, with_rail, with_bar_on)
+            assert app.ui.tree.nodes[node_with(app.ui.tree, "Dialogs and menus").to_u64()].lines.len() == lines
+            let rail = app.ui.tree.nodes[app.ui.tree.root.to_u64()].last
+            while !(app.ui.tree.nodes[rail.to_u64()].meaning.role is .Navigation) { rail = app.ui.tree.nodes[rail.to_u64()].last }
+            assert app.ui.tree.nodes[rail.to_u64()].size.w == wide
+        }
     }
 }

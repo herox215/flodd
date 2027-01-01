@@ -20,7 +20,7 @@ fn serve(folder: str, wish: u64) -> u8 needs { Outside, std.sys.Env } fails { co
     0
 }
 
-priv fn send_file(mut http: Http, folder: str, r: Request) needs { std.sys.Fs, std.sys.Net } {
+priv fn send_file(mut http: Http, folder: str, r: Request) needs { std.sys.Fs, std.sys.Net, std.os.Libc } {
     let more = "Cache-Control: no-cache\r\n"
     let name = decoded(r.path)
     if (r.method != "GET" && r.method != "HEAD") || !name.starts_with("/") || name.split("/").contains("..") { http.missing(r.from); return }
@@ -35,7 +35,7 @@ priv fn send_file(mut http: Http, folder: str, r: Request) needs { std.sys.Fs, s
 
 /// Answers an address without a file as the servers of websites do, with the page 404.html if there is one. That knows the folder of its website
 /// on its server, and here it is the root.
-priv fn no_page(mut http: Http, folder: str, id: u64) needs { std.sys.Fs, std.sys.Net } {
+priv fn no_page(mut http: Http, folder: str, id: u64) needs { std.sys.Fs, std.sys.Net, std.os.Libc } {
     let page = command.read_text("$folder/404.html") ?? { http.missing(id); return }
     if command.tools.between(page, "<base href=\"", "\"") is .Some((from, to)) { page = "${page[0..from]}/${page[to..page.len()]}" }
     http.answer(id, "404 Not Found", "text/html", std.bytes.of_str(page), "Cache-Control: no-cache\r\n")

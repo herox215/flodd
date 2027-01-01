@@ -13,9 +13,10 @@ flodd tool NAME ..., in the folder of the workspace:
   orders                        tells the hosts the numbers of embed_work.blood
   letters APP [first]           the file with the fonts of an app, or that with those that a website begins with
   piece FILE.fonts              how large the letters of each face are
+  plain FILE.fonts OUT          the same fonts for a program that lies on the device, where they open faster
   font REGULAR.ttf BOLD.ttf OUT.fonts [CHARACTERS [NOTICE]]
   cells WIDTHS                  the font of a terminal
-  desktop APP FOLDER            what a desktop build is made with
+  desktop APP FOLDER [plain]    what a desktop build is made with, and whether its fonts are plain ones
   terminal APP FOLDER           the workspace of a terminal build
   page APP MODULE.wasm PAGE.html|FOLDER/ [PAGES.json]
   calls APP                     the functions of the core that its page calls
@@ -37,6 +38,7 @@ fn tool(args: Vec<str>) -> u8 needs { command.live.Outside } fails { Refused, st
     match (name, given.len()) {
         ("overlay", n) if n > 2 => command.tools.overlay(given[0], given[1], given.slice(2, n))?
         ("about", 2) if given[1] == "links" => print(std.text.join((command.tools.about(given[0])? ?? command.tools.About { }).links, " "))?
+        ("about", 2) if given[1] == "bare" => if (command.tools.about(given[0])? ?? command.tools.About { }).window.bare { print("linux")? }
         ("about", 2) if given[1] == "website" => print(command.tools.website(given[0])?)?
         ("about", 2) if given[1] == "packages" => print(std.text.join(command.tools.packages_of(given[0])?, " "))?
         ("about", 2) if given[1] == "launch" => print(command.tools.launch(given[0])?)?
@@ -55,9 +57,11 @@ fn tool(args: Vec<str>) -> u8 needs { command.live.Outside } fails { Refused, st
             for f in fonts { for face in f.sizes { for n in face { sizes.push("$n") } } }
             print(std.text.join(sizes, " "))?
         }
+        ("plain", 2) => command.put(given[1], command.fonts.plain(std.sys.Fs.read(given[0])?)?)?
         ("font", 3 | 4 | 5) => print(command.fonts.make(given[0], given[1], given[2], given.get_cloned(3) ?? "", given.get_cloned(4) ?? "")?)?
         ("cells", 1) => put("packages/console/cell_font.blood", std.bytes.of_str(command.tools.cells(std.sys.Fs.read(given[0])?)?))?
-        ("desktop", 2) => for line in command.tools.desktop(given[0], given[1])? { print(line)? }
+        ("desktop", 2) => for line in command.tools.desktop(given[0], given[1], false)? { print(line)? }
+        ("desktop", 3) if given[2] == "plain" => for line in command.tools.desktop(given[0], given[1], true)? { print(line)? }
         ("terminal", 2) => command.tools.terminal(given[0], given[1], if var("DEV").is_empty() { .Release } else { .Debug })?
         ("page", 3 | 4) if given[2].ends_with("/") => command.tools.site(given[0], given[1], given[2], given.get_cloned(3) ?? "", var("DEV").is_empty())?
         ("page", 3) => put(given[2], std.bytes.of_str(command.tools.page(given[0], given[1], var("DEV").is_empty())?))?

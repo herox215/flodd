@@ -99,7 +99,7 @@ test "a shadow takes no taps" {
     provide { std.sys.Host } {
         for (y, got) in [(60.0f32, 0u32), (45.0, 7)] {
             let app = page_of(tap_shadow, 0)?
-            let _ = app.event(.Down { x: 40.0, y, t: 0.0 }, tap_shadow, dress_on)
+            let _ = app.event(.Down { x: 40.0, y, t: 0.0, mouse: true }, tap_shadow, dress_on)
             let _ = app.event(.Up { x: 40.0, y, t: 9.0 }, tap_shadow, dress_on)
             assert app.state == got
         }

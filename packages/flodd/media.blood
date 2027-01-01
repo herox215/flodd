@@ -67,9 +67,11 @@ pub fn icon_key(icon: Icon) -> u64 { shape_key(icon.path, icon.unit) }
 @inline
 priv fn shape_key(path: str, unit: f32) -> u64 { mix(key_of(path), unit.to_bits().to_u64()) }
 
-/// An icon that sends `msg` when tapped, with a comfortable touch area around it.
+/// An icon that sends `msg` when tapped, with a comfortable touch area around it. A screen reader calls it by what [[Ui.label]] said before it, or
+/// by the English name of the icon.
 pub fn Ui.icon_button<Msg>(mut ui: Ui<Msg>, icon: Icon, color: Color, move msg: Msg, side: f32 = TOUCH) {
     let area = Style { w: .Px(side), h: .Px(side), radius: side * 0.5, main: .Center, cross: .Center }
+    if ui.next_label.is_empty() { ui.label(icon.name) }
     ui.tappable(area, move msg) { mut ui => ui.icon(icon, if side < TOUCH { std.f32.round(side * 0.55) } else { 24.0 }, color) }
 }
 

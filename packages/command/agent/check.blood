@@ -47,6 +47,10 @@ priv fn exploring(app: str) -> Result needs { Agent } fails { Problem, std.sys.I
         if !went_well(o) { fail problem("exploring $app in ${w}x$h ended: ${end_of(o)}") }
         let found: Explored = std.json.decode<Explored>(o.stdout) ?? fail problem("exploring $app in ${w}x$h answered nothing")
         screens = std.num.max(screens, found.screens)
+        if n == 0 && (try { command.tools.about(app)? } catch { command.Refused { .. } => .None, _ => ? }) is .Some(facts) {
+            let wrong = wrong_tongue(found.tongues, facts.language, facts.languages)
+            if !wrong.is_empty() { out.lines.push("examples/$app/flodd.json: $wrong") }
+        }
         for t in found.troubles {
             if !known.insert("${t.kind}\n${t.key}\nkey") { continue }
             let at = t.where.clone()

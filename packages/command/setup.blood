@@ -2,7 +2,7 @@
 /// without a yes, and the command that would run stands in the question. `build`, `dev` and `check` offer the same when they miss something.
 namespace command
 
-fn setup(words: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Tty } fails { Refused, std.sys.IoError } {
+fn setup(words: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Tty, std.os.Libc } fails { Refused, std.sys.IoError } {
     let person = is_person()
     if person && has_color() { play_flood()? }
     let typed = Typed { }

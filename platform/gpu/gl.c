@@ -355,7 +355,7 @@ bool flodd_gl_draw(FloddGl *gl, uint64_t app, int32_t width, int32_t height, con
     if (!load_surfaces(gl, app)) return false;
 #endif
 #ifdef SPACE
-    if (!do_spaces(&gl->spaces, gl->pictures, app, &gl->batch)) return false;
+    if (!do_spaces(&gl->spaces, &gl->pictures, app, &gl->batch)) return false;
 #endif
 #ifdef EFFECT
     if (!do_effects(gl, app)) return false;

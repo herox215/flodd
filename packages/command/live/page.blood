@@ -36,7 +36,7 @@ fn port_of(text: str) -> u64 fails { command.Refused } {
 }
 
 /// Without a wish it takes the next port that nobody uses.
-fn listen(wish: u64, first: u16 = PORT) -> Http needs { std.sys.Net, std.sys.Poll } fails { command.Refused } {
+fn listen(wish: u64, first: u16 = PORT) -> Http needs { std.sys.Net, std.os.Libc, std.sys.Poll } fails { command.Refused } {
     let (from, count): (u64, u64) = if wish > 0 { (wish, 1) } else { (first.to_u64(), 100) }
     let why = ""
     for port in from..from + count {
@@ -50,7 +50,7 @@ fn Page.asks(p: Page) -> str { "${p.folder}/asks" }
 fn Page.address(p: Page) -> str { "http://localhost:${p.http.port}" }
 
 /// Answers requests for so many milliseconds at most, or until something came.
-fn Page.turn(mut p: Page, ms: u64) needs { command.tools.System, std.sys.Net, std.sys.Poll, std.sys.Random } fails { std.sys.IoError } {
+fn Page.turn(mut p: Page, ms: u64) needs { command.tools.System, std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Random } fails { std.sys.IoError } {
     for r in p.http.turn(ms)? { p.answer(r)? }
     let left = p.listeners.filter { id => p.http.has(id) }
     p.listeners = left
@@ -67,25 +67,25 @@ fn Page.turn(mut p: Page, ms: u64) needs { command.tools.System, std.sys.Net, st
     std.sys.Fs.remove(ask)?
 }
 
-fn Page.tell(mut p: Page, news: str) needs { std.sys.Net } { for id in p.listeners.clone() { p.http.say(id, "data: $news\n\n") } }
+fn Page.tell(mut p: Page, news: str) needs { std.sys.Net, std.os.Libc } { for id in p.listeners.clone() { p.http.say(id, "data: $news\n\n") } }
 
 /// A build begins. Pages that show no version yet say so, the others go on with theirs.
-fn Page.builds(mut p: Page) needs { std.sys.Net } {
+fn Page.builds(mut p: Page) needs { std.sys.Net, std.os.Libc } {
     if p.broken { p.news = BUILDS }
     p.tell(BUILDS)
 }
 
 /// There is a new version, or `trouble` says why not.
-fn Page.shows(mut p: Page, took: u64, trouble: str) needs { std.sys.Net } {
+fn Page.shows(mut p: Page, took: u64, trouble: str) needs { std.sys.Net, std.os.Libc } {
     p.broken = !trouble.is_empty()
     if !p.broken { p.version += 1 }
     p.news = if !p.broken { "{\"version\": ${p.version}, \"took\": $took}" } else { "{\"version\": ${p.version}, \"error\": ${command.tools.quoted(trouble)}}" }
     p.tell(p.news.clone())
 }
 
-fn Page.restart(mut p: Page, store: str) needs { std.sys.Net } { p.tell("{\"restart\": true, \"store\": ${command.tools.quoted(store)}}") }
+fn Page.restart(mut p: Page, store: str) needs { std.sys.Net, std.os.Libc } { p.tell("{\"restart\": true, \"store\": ${command.tools.quoted(store)}}") }
 
-priv fn Page.answer(mut p: Page, r: Request) needs { std.sys.Fs, std.sys.Net } fails { std.sys.IoError } {
+priv fn Page.answer(mut p: Page, r: Request) needs { std.sys.Fs, std.sys.Net, std.os.Libc } fails { std.sys.IoError } {
     let path = r.path.clone()
     if r.method == "POST" && path == "/answer" && !p.key.is_empty() && r.key == p.key {
         p.key = ""
@@ -107,7 +107,7 @@ priv fn Page.answer(mut p: Page, r: Request) needs { std.sys.Fs, std.sys.Net } f
     } else { p.http.missing(r.from) }
 }
 
-priv fn Page.app(mut p: Page, id: u64, wanted: str, apart: bool) needs { std.sys.Fs, std.sys.Net } {
+priv fn Page.app(mut p: Page, id: u64, wanted: str, apart: bool) needs { std.sys.Fs, std.sys.Net, std.os.Libc } {
     let name = if wanted.is_empty() { "index.html" } else { wanted.clone() }
     let path = "${p.folder}/site/$name"
     // Without the script that keeps an app for a start without a network, which would show old versions.

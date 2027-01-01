@@ -70,7 +70,7 @@ priv fn menu_place(at: Rect, window: Size, safe: Insets) -> Style {
 
 /// A short message at the bottom while `shown` is true. It covers nothing else and takes no Back
 /// press. Call it on every build after the screen, in a `ui.stack` that fills the window, and end
-/// it with `w.after(4000.0, ..)`. `lift` keeps it above a bar, such as [[NAV_BAR]], and `body` can
+/// it with `w.linger(4000.0, ..)`. `lift` keeps it above a bar, such as [[NAV_BAR]], and `body` can
 /// add a [[Ui.snackbar_action]]. A screen reader says it when it has finished its sentence, or at once after
 /// `ui.meaning(flodd.Meaning { role: .Alert })`, which is for what cannot wait.
 @inline

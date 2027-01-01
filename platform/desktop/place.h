@@ -33,6 +33,9 @@ static uint64_t words_of(Seen v, const Sense *s) {
 static bool silent(const Sense *s) { return s->role == ROLE_HIDDEN || (!s->label_len && s->role >= ROLE_IMAGE && s->role != ROLE_LINK); }
 static bool can_stop(const Sense *s) { return s && !(s->flags & (IS_AWAY | IS_ASIDE)) && !silent(s); }
 
+// Whether what one writes there stays secret. The value of a field is what it is for.
+__attribute__((unused)) static bool is_secret(const Sense *s) { return s->role == ROLE_FIELD && (s->value == PURPOSE_PASSWORD || s->value == PURPOSE_NEW_PASSWORD); }
+
 // The place of the row that a handle moves, from 1. Its value is 1 for the first row.
 static uint32_t place_of(const Sense *handle) { return (uint32_t)((1 - handle->value) * (float)(handle->row - 1) + 0.5f) + 1; }
 
@@ -81,7 +84,8 @@ static uint64_t next_to(Seen old, uint64_t id, Seen now) {
     return 0;
 }
 
-// Where to begin on what just opened: the field that is typed into, the choice of a menu that is on, or the title.
+// Where to begin on what just opened: the field that is typed into, the choice of a menu that is on, or the title. Without one, such as in a calendar,
+// what is chosen.
 static uint64_t start_of(Seen v, bool menu, const Sense **title) {
     const Sense *first = NULL, *control = NULL, *on = NULL, *name = NULL;
     for (uint32_t i = 0; i < v.n; i++) {
@@ -93,7 +97,7 @@ static uint64_t start_of(Seen v, bool menu, const Sense **title) {
         if (!on && s->role == ROLE_CHOICE && s->flags & IS_ON) on = s;
         if (!name && s->role == ROLE_HEADING) name = s;
     }
-    const Sense *to = menu ? (on ? on : control) : name;
+    const Sense *to = menu ? (on ? on : control) : name ? name : first && first->role != ROLE_TEXT ? on : NULL;
     return to ? id_of(to) : first ? id_of(first) : 0;
 }
 

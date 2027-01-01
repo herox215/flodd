@@ -21,7 +21,14 @@ struct Passage { kind: PassageKind, level: u32 = 0, n: u32 = 0, cells: Vec<str> 
 @inline
 pub fn Ui.markdown<Msg>(mut ui: Ui<Msg>, text: str, th: Theme, send: (str) -> Msg) {
     let place = open(mut ui, .Column, Style { w: .Fill, gap: th.text_size * 0.75 })
+    let table: Option<Place> = .None
     for m in marks_of(text) {
+        let line = m.kind is .Row | .Head
+        if !line && table is .Some(t) { close(mut ui, t); table = .None }
+        if line && table is .None {
+            ui.meaning(Meaning { role: .Table })
+            table = .Some(open(mut ui, .Column, Style { w: .Fill, gap: th.text_size * 0.75 }))
+        }
         let block = ui.mark_block(m, th)
         for col in 0..m.cells.len() {
             let cell = m.cells[col]
@@ -29,6 +36,7 @@ pub fn Ui.markdown<Msg>(mut ui: Ui<Msg>, text: str, th: Theme, send: (str) -> Ms
             let rich = if ui.tree.said.is_empty() { plain } else { plain.saying(ui.tree) }
             // The box of a task says its text.
             if m.kind is .Task && !cell.contains("](") { ui.meaning(Meaning { role: .Hidden }) }
+            if line { ui.meaning(Meaning { role: if m.kind is .Head { .Head } else { .Cell } }) }
             // Lines of code go on to the side, and anything else breaks.
             let around = open(mut ui, if m.kind is .Code { .Side } else { .Stack }, Style { grow: 1.0, w: if m.kind is .Code { .Fill } else { .Hug }, main: m.side(col) })
             let n = rich_text(mut ui, rich, mark_font(m, th).0, .Hug)
@@ -41,6 +49,7 @@ pub fn Ui.markdown<Msg>(mut ui: Ui<Msg>, text: str, th: Theme, send: (str) -> Ms
         }
         ui.mark_end(block, m, th)
     }
+    if table is .Some(t) { close(mut ui, t) }
     close(mut ui, place)
 }
 
@@ -77,6 +86,8 @@ priv fn Ui.mark_block<Msg>(mut ui: Ui<Msg>, m: Passage, th: Theme) -> Place {
         _ => Style { w: .Fill }
     }
     if m.kind is .Heading { ui.meaning(Meaning { role: .Heading }) }
+    if m.kind is .Row | .Head { ui.meaning(Meaning { role: .Row }) }
+    if m.kind is .Number { ui.label("${m.n}. ${rich_of(m, m.cells[0], th).text}"); ui.meaning(Meaning { role: .Text }) }
     let place = open(mut ui, .Row, style)
     let font = mark_font(m, th).0
     match m.kind {

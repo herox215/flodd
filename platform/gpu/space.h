@@ -54,7 +54,7 @@ struct FloddSpaces {
     // the window, see `goes_direct`. Without a box it was drawn coarser than it is, see share.h.
     struct { uint32_t place, *words, box; uintptr_t bodies; } held;
     float share; // how much of its size a space is drawn in while it moves
-    const GLuint *pictures; // those of the page, for the surfaces
+    GLuint *const *pictures; // where the page has its own, for the surfaces; that list moves when it grows
 #ifdef SURFACES
     GLuint repeat; // how a surface reads its picture
 #endif
@@ -248,7 +248,12 @@ static void drop_solid(struct FloddSpaces *s, FloddSolid *one) {
         glBindRenderbuffer(GL_RENDERBUFFER, r->buffers[1]);
         s->store(GL_RENDERBUFFER, 4, GL_DEPTH_COMPONENT24, 1, 1);
         r->w = r->h = 1;
-    } else if (one->target) size_buffers(r, 1, 1); // they are large
+    } else if (one->target) { // they are large
+        GLint before = 0; // mostly the window, which the page needs next
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &before);
+        size_buffers(r, 1, 1);
+        glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)before);
+    }
     glDeleteVertexArrays(1, &one->layout);
     glDeleteBuffers(1, &one->corners);
     glDeleteBuffers(1, &one->faces);
@@ -357,7 +362,7 @@ static uintptr_t load_bodies(struct FloddSpaces *s, uint64_t app, const FloddSte
 static void cover_with(const struct FloddSpaces *s, uint32_t place, uint32_t color, GLint cover) {
     glUniform4f(cover, (float)(color & 255) / 255, (float)(color >> 8 & 255) / 255, (float)(color >> 16 & 255) / 255, place ? 1 : 0);
     if (!place) return;
-    glBindTexture(GL_TEXTURE_2D, s->pictures[place - 1]);
+    glBindTexture(GL_TEXTURE_2D, (*s->pictures)[place - 1]);
     GLfloat last = 0;
     glGetTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_MAX_LOD, &last);
     if (last == 999) return;
@@ -698,7 +703,7 @@ static bool settle(struct FloddSpaces *s, const FloddBatch *b) {
 }
 
 // Does the steps that concern spaces, before the page is drawn: first the meshes, which the spaces need.
-static bool do_spaces(struct FloddSpaces **spaces, const GLuint *pictures, uint64_t app, const FloddBatch *b) {
+static bool do_spaces(struct FloddSpaces **spaces, GLuint *const *pictures, uint64_t app, const FloddBatch *b) {
     struct FloddSpaces *s = *spaces;
     GLint before = 0, samples = 0, depth = 0;
     bool ok = true, any = s && s->held.words;

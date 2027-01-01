@@ -1,7 +1,7 @@
 /// `flodd build`, and the commands that look at an app.
 namespace command
 
-fn build(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+fn build(o: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Tty, std.os.Libc, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
     if o.words.len() > 1 { fail Refused { why: "build has no word ${o.words[1]}. Platforms stand behind --platforms, as in `flodd build ${o.words[0]} --platforms web`.", usage: true } }
     let (p, dir) = find_project(std.sys.Fs.resolve(".")?)?
     let wanted = chosen(o.given.get_cloned("platforms") ?? std.text.join(p.platforms, ","))?

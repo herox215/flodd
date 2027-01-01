@@ -451,6 +451,7 @@ static void tell_around(void) {
     int32_t rgb = color ? (int32_t)lround(color.redComponent * 255) << 16 | (int32_t)lround(color.greenComponent * 255) << 8 | (int32_t)lround(color.blueComponent * 255) : -1;
     uint32_t is = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? FL_STILL | FL_MOUSE : FL_MOUSE;
     if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast) is |= FL_CONTRAST;
+    if (NSWorkspace.sharedWorkspace.voiceOverEnabled || NSWorkspace.sharedWorkspace.switchControlEnabled) is |= FL_SLOW;
     if ([[NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua]) is |= FL_DARK;
 #ifdef GLASS
     if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency) is |= FL_GLASS;
@@ -570,6 +571,7 @@ static bool left; // the start of the program is no return
                                                                 object:nil queue:NSOperationQueue.mainQueue usingBlock:again];
     // The window has an appearance of its own, which goes with the app, so only the program hears when that of the system changes.
     [NSApp addObserver:self forKeyPath:@"effectiveAppearance" options:0 context:NULL];
+    for (NSString *aid in @[@"voiceOverEnabled", @"switchControlEnabled"]) [NSWorkspace.sharedWorkspace addObserver:self forKeyPath:aid options:0 context:NULL];
 #ifdef RELOAD
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:window queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *seen) { (void)seen; window_seen(); }];

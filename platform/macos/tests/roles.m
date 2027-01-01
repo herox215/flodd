@@ -215,6 +215,7 @@ static void forms(void) {
     CHECK(desk_field()->id && times(@"AXFocusedUIElementChanged Search a country") == 1 && [told componentsSeparatedByString:@"AXFocusedUIElementChanged"].count == 2, "(%s)", told.UTF8String);
     desk_key(KEY_ESCAPE, false);
     rest(0.2);
+    CHECK([part(@"Password").accessibilitySubrole isEqual:NSAccessibilitySecureTextFieldSubrole] && !part(@"Email").accessibilitySubrole);
     CHECK(part(@"Email") && !part(@"Email").accessibilityHelp && tells(part(@"Email"), @selector(isAccessibilityRequired)) && part(@"Email").accessibilityRequired);
     CHECK([part(@"Check") accessibilityPerformPress]);
     rest(0.4);

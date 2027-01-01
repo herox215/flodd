@@ -35,7 +35,8 @@ fn render_leaves(mut c: flodd.raster.Canvas, mut list: DisplayList, fonts: Fonts
     let old = std.mem.take(mut list.leaves)
     for s in move old {
         let next = move s
-        if next.px.is_empty() { next.draw(mut c, mut list, fonts, parts) }
+        // One out of sight has commands of an older picture, whose texts and looks are gone. It is painted again when it comes back.
+        if next.seen && next.px.is_empty() { next.draw(mut c, mut list, fonts, parts) }
         list.leaves.push(move next)
     }
 }

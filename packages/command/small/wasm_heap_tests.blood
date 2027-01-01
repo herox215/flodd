@@ -1,0 +1,8 @@
+namespace command.small
+
+test "the heap takes the place of Blood's own" {
+    let text = ""
+    for head in HEAP_HEADS { text.push("$head local_unnamed_addr #2 {\n  unreachable\n}\n") }
+    for head in HEAP_HEADS { assert text.contains(head) }
+    assert has_wasm_heap(text)
+}

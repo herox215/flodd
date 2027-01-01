@@ -36,7 +36,7 @@ fn Popups.on(mut p: Popups, m: PopupMsg, mut w: flodd.Work<Msg>) {
             p.archived += 1
             p.note = true
             w.cancel(p.wait)
-            p.wait = w.after(4000.0, .Popups(.Quiet))
+            p.wait = w.linger(4000.0, .Popups(.Quiet))
         }
         .Undo => { if p.archived > 0 { p.archived -= 1 }; p.note = false; w.cancel(p.wait) }
         .Quiet => p.note = false

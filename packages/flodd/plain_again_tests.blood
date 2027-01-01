@@ -1,0 +1,64 @@
+namespace flodd
+
+/// A box that shows an effect, a space, particles or a film as `rev` says, and for 0 is an ordinary one.
+priv fn dressed_box(s: Demo, mut ui: Ui<Say>) {
+    let box = Style { w: .Px(50.0), h: .Px(50.0), bg: Color.hex(0x0000ff) }
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        match s.rev {
+            1 => ui.effect(HALF, [1.0], box) { mut ui => ui.text("Inside", TextStyle { }) }
+            2 => ui.space(Camera { }, box) { mut g => g.block(Solid { }) }
+            3 => ui.particles(Particles { count: 20 }, [Color.hex(0xff0000)], box)
+            4 => ui.lottie(film_of(LOTTIE_FILE), Play { runs: false }, box)
+            _ => if s.on { ui.ratio(1.0, box) { mut _ui => } } else { ui.stack(box) { mut ui => ui.text("Inside", TextStyle { }) } }
+        }
+    }
+}
+
+test "a box that has no effect, space, particles or film any more is an ordinary one" {
+    provide { std.sys.Host } {
+        let plain: Vec<Vec<Cmd>> = []
+        for on in [false, true] {
+            let app = App.new<Demo, Say>(Demo { on }, test_fonts()?, 100.0, 100.0)
+            let _ = app.frame(0.0, dressed_box, demo_on)
+            plain.push(app.list.cmds.clone())
+        }
+        for rev in 1..5u64 {
+            let app = App.new<Demo, Say>(Demo { rev, on: rev == 4 }, test_fonts()?, 100.0, 100.0)
+            for now in [0.0f64, 500.0] { let _ = app.frame(now, dressed_box, demo_on) }
+            let (root, old) = (app.ui.tree.root.to_u64(), plain[if rev == 4 { 1 } else { 0 }].clone())
+            assert app.list.cmds != old
+            let id = app.ui.tree.nodes[app.ui.tree.nodes[root].first.to_u64()].id
+            app.state.rev = 0
+            app.refresh()
+            let f = app.frame(516.0, dressed_box, demo_on)
+            // The same box, drawn once more without it.
+            assert app.ui.tree.nodes[app.ui.tree.nodes[root].first.to_u64()].id == id
+            assert f.changed && f.damage.w >= 50.0 && app.list.cmds == old
+            assert app.ui.tree.effects.is_empty() && app.ui.tree.spaces.is_empty() && app.ui.tree.flurries.is_empty() && app.ui.tree.reels.is_empty()
+        }
+    }
+}
+
+/// One effect that stays, and below it another for each number.
+priv fn two_effects(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { w: .Fill, h: .Fill }) { mut ui =>
+        for k in [99u64, s.rev] {
+            ui.key(k)
+            ui.effect(HALF, [1.0], Style { w: .Fill, h: .Px(40.0) }) { mut _ui => }
+        }
+    }
+}
+
+test "an effect that comes in place of another leaves the one above it alone" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0)
+        for rev in 0..5u64 {
+            app.state.rev = rev
+            app.refresh()
+            let _ = app.frame(rev.to_f64() * 16.0, two_effects, demo_on)
+            let films: u64 = 0
+            for c in app.list.cmds { if c is .Film { id, .. } { films += 1; assert app.list.effects.any({ e => e.id == id }) } }
+            assert films == 2 && app.list.effects.len() == 2
+        }
+    }
+}

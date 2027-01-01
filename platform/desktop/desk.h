@@ -43,6 +43,10 @@ typedef struct {
 } Field;
 enum { PURPOSE_PASSWORD = 5, PURPOSE_NEW_PASSWORD = 8 };
 
+#ifndef BARE
+#define BARE 0 // 1 for a window without a toolkit, which has no letters but those of the app
+#endif
+
 extern uint64_t desk_app; // for fl_* and the renderer
 extern float desk_scale;  // physical pixels per logical one
 
@@ -73,7 +77,8 @@ void desk_around(int32_t accent, uint32_t is, float text, const char *language);
 void desk_wheel(bool side, uint32_t pad, float x, float y, float way, float ms);
 // Two fingers on a touchpad, or Ctrl and the wheel. Positive makes it smaller.
 void desk_zoom(float x, float y, float way);
-void desk_key(int key, bool shift);
+// Whether that did something. A text that the arrows move in answers yes at its ends too.
+bool desk_key(int key, bool shift);
 // Erases what is selected, or else up to where the key KEY_WORD_LEFT, KEY_WORD_RIGHT, KEY_HOME or KEY_END leads.
 void desk_erase(int key);
 

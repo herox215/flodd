@@ -44,7 +44,7 @@ priv const RISING: (f32, f32) = (0.0, -100.0)
 pub const MOST_PARTICLES: u32 = 2000
 
 /// Those of one node. `t` is the time of the picture, in milliseconds since `start`.
-struct Flurry { id: u64, what: Particles, colors: Vec<Color> = [], start: f64 = NEXT_FRAME, t: f64 = 0.0, still: bool = false }
+struct Flurry { id: u64, what: Particles, colors: Vec<Color> = [], start: f64 = NEXT_FRAME, t: f64 = 0.0, still: bool = false, epoch: u32 = 0 }
 
 /// Lets many small things fly in a box, which cuts off what leaves it. Each takes one of the `colors`.
 ///
@@ -66,7 +66,10 @@ priv fn needs_particles(mut t: Tree, n: u32, what: Particles, colors: [Color], s
     let id = t.nodes[n.to_u64()].id
     let k: u64 = 0
     while k < t.flurries.len() && t.flurries[k].id != id { k += 1 }
-    if k == t.flurries.len() { t.flurries.push(Flurry { id, what, start: now }) } else {
+    let fresh = k == t.flurries.len()
+    if fresh { t.flurries.push(Flurry { id, what, start: now }) }
+    t.flurries[k].epoch = t.nodes[n.to_u64()].epoch
+    if !fresh {
         if t.flurries[k].what == what && t.flurries[k].still == still && t.flurries[k].colors.view_of() == colors { return }
         if t.flurries[k].what.seed != what.seed { t.flurries[k].start = now; t.flurries[k].t = 0.0 }
         t.flurries[k].what = what
@@ -86,21 +89,29 @@ fn Tree.flying(t: Tree) -> bool {
     false
 }
 
-/// Moves them on to the time `now`, drops those that are gone, and answers whether something has to be drawn. The time goes on for what is out of sight.
+/// Drops those whose box is gone, or is there without particles now.
+@inline(never)
+fn Tree.drop_flurries(mut t: Tree) {
+    let k: u64 = 0
+    while k < t.flurries.len() {
+        if t.still_has(t.flurries[k].id, t.flurries[k].epoch) { k += 1; continue }
+        let last = t.flurries.len() - 1
+        t.flurries.swap(k, last)
+        t.flurries.truncate(last)
+    }
+}
+
+/// Moves them on to the time `now`, and answers whether something has to be drawn. The time goes on for what is out of sight.
 @inline(never)
 fn Tree.fly(mut t: Tree, now: f64) -> bool {
     let some = false
-    let k: u64 = 0
-    while k < t.flurries.len() {
+    for k in 0..t.flurries.len() {
         let n = t.find(t.flurries[k].id)
-        if n == NIL { let last = t.flurries.len() - 1; t.flurries.swap(k, last); t.flurries.truncate(last); continue }
-        if t.flurries[k].flies() {
-            if t.flurries[k].start == NEXT_FRAME { t.flurries[k].start = now }
-            t.flurries[k].t = now - t.flurries[k].start
-            t.nodes[n.to_u64()].repaint = true
-            some = some || !t.nodes[n.to_u64()].painted.is_empty()
-        }
-        k += 1
+        if n == NIL || !t.flurries[k].flies() { continue }
+        if t.flurries[k].start == NEXT_FRAME { t.flurries[k].start = now }
+        t.flurries[k].t = now - t.flurries[k].start
+        t.nodes[n.to_u64()].repaint = true
+        some = some || !t.nodes[n.to_u64()].painted.is_empty()
     }
     some
 }

@@ -11,7 +11,12 @@ priv const LONG: str = "Incomprehensibilities of an unusually long entry"
 pub struct Trouble { kind: str, key: str, name: str, what: str, where: str, steps: Vec<str> }
 
 @derive(std.Json)
-pub struct Explored { troubles: Vec<Trouble> = [], screens: u64 = 0 }
+pub struct Explored {
+    troubles: Vec<Trouble> = []
+    screens: u64 = 0
+    /// See [[small_words]].
+    tongues: Vec<u64> = []
+}
 
 /// Items that differ only in numbers count as one.
 priv fn plain(name: str) -> str {
@@ -94,6 +99,7 @@ fn explore(app: str, library: str, w: f64, h: f64) -> Explored needs { Agent } f
     let (out, shapes): (Explored, Set<str>) = (Explored { }, Set.new())
     let queue: Vec<Vec<str>> = [[]]
     let known: Set<str> = Set.new()
+    let texts: Set<str> = Set.new()
     let at: u64 = 0
     while at < queue.len() && at < SCREENS {
         let path = queue[at].clone()
@@ -108,6 +114,7 @@ fn explore(app: str, library: str, w: f64, h: f64) -> Explored needs { Agent } f
                 if known.insert("${f.kind}\n$key") { out.troubles.push(Trouble { kind: f.kind.clone(), key, name: f.name.clone(), what: f.what.clone(), where: f.where.clone(), steps: path.clone() }) }
             }
             let items = a.items()?
+            for i in items { let _ = texts.insert(i.name.clone()) }
             if shapes.insert(shape_of(items)) && path.len() < DEEP {
                 for more in moves(items) { let next = path.clone(); next.append_cloned(more); queue.push(next) }
             }
@@ -119,5 +126,6 @@ fn explore(app: str, library: str, w: f64, h: f64) -> Explored needs { Agent } f
         }
     }
     out.screens = shapes.len()
+    out.tongues = small_words(texts.items_view())
     out
 }

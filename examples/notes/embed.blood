@@ -11,14 +11,19 @@ struct Handle { host: flodd.embed.Host<State, Msg> }
 /// Opens the app and answers a handle, or 0 when the fonts cannot be read.
 @export("fl_open")
 pub fn fl_open(w: f32, h: f32, scale: f32, fonts: [u8]) -> u64 {
-    match move try flodd.embed.Host.open<State, Msg>(State { }, w, h, scale, fonts) {
-        .Ok(opened) => {
-            let host = opened
-            host.app.send(.Start, on, PARTS)
-            match move std.hot.try_box_new(Handle { host }) { .Ok(raw) => raw, .Err(_) => 0 }
-        }
-        .Err(_) => 0
-    }
+    match move try flodd.Fonts.unpack(fonts) { .Ok(all) => fl_with(w, h, scale, move all), .Err(_) => 0 }
+}
+
+/// The same with plain fonts, which open faster. An app holds only the code of the one that its host calls.
+@export("fl_open_plain")
+pub fn fl_open_plain(w: f32, h: f32, scale: f32, fonts: [u8]) -> u64 {
+    match move try flodd.Fonts.plain(fonts) { .Ok(all) => fl_with(w, h, scale, move all), .Err(_) => 0 }
+}
+
+priv fn fl_with(w: f32, h: f32, scale: f32, move fonts: flodd.Fonts) -> u64 {
+    let host = flodd.embed.Host.with_fonts<State, Msg>(State { }, w, h, scale, move fonts)
+    host.app.send(.Start, on, PARTS)
+    match move std.hot.try_box_new(Handle { host }) { .Ok(raw) => raw, .Err(_) => 0 }
 }
 
 /// Stores an encoded picture under a UTF-8 name for `ui.image`; answers 0 when it is not one.

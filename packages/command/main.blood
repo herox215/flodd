@@ -43,7 +43,7 @@ pub struct Refused { why: str, usage: bool = false }
 pub fn main() -> u8 {
     // `Calls` runs code of an app that was just built, see agent/library.blood.
     provide { std.Unsafe } {
-        provide { std.sys.Host, std.tasks.PoolTasks, command.live.Parents, command.agent.Linker, command.agent.Calls } {
+        provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, command.live.Parents, command.agent.Linker, command.agent.Calls } {
             try {
                 run(std.os.args())?
             } catch {

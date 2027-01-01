@@ -146,7 +146,7 @@ priv fn Unpacker.characters(mut u: Unpacker, mut l: Letters) {
 }
 
 /// The advance of a finished face in font units again.
-priv fn Font.wide(f: Font, glyph: u64) -> f32 { std.f32.round(f.advances[glyph] * f.units) }
+fn Font.wide(f: Font, glyph: u64) -> f32 { std.f32.round(f.advances[glyph] * f.units) }
 
 /// A `bold` face is written as the way from the one before it, `thin`. What `old` has is not written.
 priv fn Unpacker.glyphs(mut u: Unpacker, count: u64, mut f: Font, thin: Font, bold: bool, old: Font, same: [u32]) {

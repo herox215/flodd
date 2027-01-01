@@ -53,7 +53,8 @@ DEVICE.matter = () => nothing
 const rest = () => new Promise(done => setImmediate(done))
 
 async function go(address, language, [w, h, scale], other) {
-  Object.assign(globalThis, { innerWidth: w, innerHeight: h, devicePixelRatio: scale, location: new URL(`https://localhost/#${encodeURI(address)}`) })
+  Object.assign(globalThis, { innerWidth: w, innerHeight: h, devicePixelRatio: scale, visualViewport: { width: w, scale: 1 }, location: new URL(`https://localhost/#${encodeURI(address)}`) })
+  document.documentElement.clientWidth = w
   Object.assign(navigator, { language: language || "en-US", languages: [language || "en-US"] })
   Object.assign(document.documentElement.dataset, language && { language, languages: language })
   time = 0; frames = []; loads = []; drawn = false; dark = other; wide = w > 700

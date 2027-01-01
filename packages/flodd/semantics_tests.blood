@@ -73,6 +73,11 @@ priv fn Reading.ask(mut r: Reading, id: u64, act: Act) -> bool {
     done
 }
 
+priv fn Reading.has(r: Reading, name: str) -> bool {
+    for s in r.list.items { if r.list.label(s) == name { return true } }
+    false
+}
+
 priv fn Reading.of(r: Reading, role: Role, name: str) -> Sense fails { std.NotFound } {
     for s in r.list.items { if s.role == role && r.list.label(s) == name { return s.clone() } }
     fail std.NotFound { }
@@ -198,6 +203,17 @@ test "a list tells its rows and keeps one ready beyond each edge" {
     }
 }
 
+test "a reader that does not ask on the way gets fifty rows" {
+    provide { std.sys.Host } {
+        let r = reading(Sheet { })?
+        r.app.look_around(Around { far: true })
+        r.read()
+        assert r.of(.Button, "row 54")?.away && !r.has("row 55")
+        assert r.ask(r.of(.Button, "row 54")?.id, .Show)
+        assert r.of(.Button, "row 99")?.away && r.of(.Button, "row 0")?.away
+    }
+}
+
 test "a reader taps, sets and types" {
     provide { std.sys.Host } {
         let r = reading(Sheet { text: "Ada" })?
@@ -286,4 +302,74 @@ test "a field with several lines says so" {
 
 priv fn notes(s: Sheet, mut ui: Ui<Ask>) {
     ui.column(Style { w: .Fill, h: .Fill }) { mut ui => ui.text_area(s.text, "Note", Theme.light(), 2, 4) { t => Ask.Typed(t.clone()) } }
+}
+
+priv fn beside_view(_s: u64, mut ui: Ui<u64>) {
+    let (th, small) = (Theme.light(), TextStyle { size: 12.0 })
+    ui.column(Style { w: .Fill }) { mut ui =>
+        ui.text("Settings", th.title())
+        ui.switch(false, th, 0)
+        ui.row(Style { w: .Fill }) { mut ui =>
+            ui.column(Style { grow: 1.0 }) { mut ui =>
+                ui.text("Dark mode", th.heading())
+                ui.text("Saves energy", small)
+            }
+            ui.switch(true, th, 1)
+        }
+        ui.row(Style { }) { mut ui =>
+            ui.checkbox(true, th, 2)
+            ui.text("News", small)
+            ui.checkbox(false, th, 3)
+            ui.text("Offers", small)
+        }
+        ui.text("Volume", small)
+        ui.row(Style { }) { mut ui => ui.slider(0.5, th) { _v => 4u64 } }
+        ui.text("Loading", small)
+        ui.progress(0.5, th)
+        ui.text("Message", small)
+        ui.row(Style { }) { mut ui =>
+            ui.slider(0.5, th) { _v => 7u64 }
+            ui.button("Send", th, 8)
+        }
+        ui.text("12", th.title())
+        ui.icon_button(icons.DELETE, th.text, 5)
+        ui.label("Remove Milk")
+        ui.icon_button(icons.DELETE, th.text, 6)
+    }
+}
+
+test "what nobody named takes the words beside it, and an icon its own" {
+    provide { std.sys.Host } {
+        let app = App.new<u64, u64>(0, test_fonts()?, 300.0, 600.0)
+        let _ = app.frame(0.0, beside_view, { mut _s: u64, move _m: u64, mut _w: Work<u64> => () })
+        let list = Semantics { }
+        app.semantics(mut list)
+        let named: Vec<str> = []
+        for i in list.items { if i.taps || i.role is .Slider | .Progress { named.push(list.label(i)) } }
+        // The heading is for all of them, so the first switch has no name.
+        assert named == ["", "Dark mode, Saves energy", "News", "Offers", "Volume", "Loading", "Message", "Send", "Delete", "Remove Milk"] && list.unnamed == 1
+    }
+}
+
+test "a text in the style of a heading is one, but not a number" {
+    provide { std.sys.Host } {
+        let app = App.new<u64, u64>(0, test_fonts()?, 300.0, 600.0)
+        let _ = app.frame(0.0, beside_view, { mut _s: u64, move _m: u64, mut _w: Work<u64> => () })
+        let list = Semantics { }
+        app.semantics(mut list)
+        assert list.items.filter({ i => i.role is .Heading }).map({ i => list.label(i) }) == ["Settings", "Dark mode"]
+        assert list.items.any { i => i.role is .Text && list.label(i) == "12" }
+    }
+}
+
+priv fn drawn_on(_s: u64, mut ui: Ui<u64>) { ui.touch(Style { h: .Px(40.0) }, { f => f.x.to_u64() }) { mut ui => ui.text("Draw here", TextStyle { }) } }
+
+test "what follows a finger has no amount to hear" {
+    provide { std.sys.Host } {
+        let app = App.new<u64, u64>(0, test_fonts()?, 300.0, 600.0)
+        let _ = app.frame(0.0, drawn_on, { mut _s: u64, move _m: u64, mut _w: Work<u64> => () })
+        let list = Semantics { }
+        app.semantics(mut list)
+        assert list.items.any { i => i.role is .Image && list.label(i) == "Draw here" }
+    }
 }

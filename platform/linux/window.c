@@ -7,6 +7,8 @@
 #include <GLES2/gl2ext.h>
 #endif
 #include "window.h"
+#include "keys.h"
+#include "slim.h"
 #include <gtk/gtk.h>
 #include <malloc.h>
 #include <math.h>
@@ -14,10 +16,6 @@
 
 // So many rows of the core's pixels go to GTK at a time, and only those that changed.
 enum { ROWS = 64 };
-
-// The pixels a second that a screen may ask for and the core still draws, a bit more than those of 1920 x 1080 at 120 Hz. X11 needs
-// twice the time for them, because they go to it as a copy.
-#define LIGHT 255e6
 
 // What a notch of the wheel moves and how long it glides, and how long a touchpad's page rolls on.
 enum { NOTCH = 100, GLIDE = 45, ROLL = 325 };
@@ -447,7 +445,6 @@ static guint latin(guint value, guint code) {
 static gboolean key(GtkEventControllerKey *controller, guint value, guint code, GdkModifierType held, gpointer none) {
     (void)controller; (void)none;
     bool shift = held & GDK_SHIFT_MASK, ctrl = held & GDK_CONTROL_MASK;
-    int k = -1;
     if (ctrl || held & GDK_ALT_MASK) value = latin(value, code);
 #ifdef GEAR
     static const struct { guint value; const char *name; } named[] = {{GDK_KEY_Return, "Enter"}, {GDK_KEY_Delete, "Delete"}, {GDK_KEY_space, "Space"},
@@ -466,38 +463,10 @@ static gboolean key(GtkEventControllerKey *controller, guint value, guint code, 
         desk_erase(value == GDK_KEY_Delete ? KEY_WORD_RIGHT : KEY_WORD_LEFT);
         return TRUE;
     }
-    switch (value) {
-    case GDK_KEY_Tab: case GDK_KEY_ISO_Left_Tab: k = KEY_TAB; break;
-    case GDK_KEY_BackSpace: k = KEY_BACKSPACE; break;
-    case GDK_KEY_Delete: case GDK_KEY_KP_Delete: k = shift ? KEY_CUT : KEY_DELETE; break;
-    case GDK_KEY_Insert: case GDK_KEY_KP_Insert: k = shift ? KEY_PASTE : ctrl ? KEY_COPY : -1; break;
-    case GDK_KEY_Left: case GDK_KEY_KP_Left: k = held & GDK_ALT_MASK ? KEY_BACK : ctrl ? KEY_WORD_LEFT : KEY_LEFT; break;
-    case GDK_KEY_Right: case GDK_KEY_KP_Right: k = ctrl ? KEY_WORD_RIGHT : KEY_RIGHT; break;
-    case GDK_KEY_Up: case GDK_KEY_KP_Up: k = KEY_UP; break;
-    case GDK_KEY_Down: case GDK_KEY_KP_Down: k = KEY_DOWN; break;
-    case GDK_KEY_Home: case GDK_KEY_KP_Home: k = ctrl ? KEY_TOP : KEY_HOME; break;
-    case GDK_KEY_End: case GDK_KEY_KP_End: k = ctrl ? KEY_BOTTOM : KEY_END; break;
-    case GDK_KEY_Page_Up: case GDK_KEY_KP_Page_Up: k = KEY_PAGE_UP; break;
-    case GDK_KEY_Page_Down: case GDK_KEY_KP_Page_Down: k = KEY_PAGE_DOWN; break;
-    case GDK_KEY_Return: case GDK_KEY_KP_Enter: case GDK_KEY_ISO_Enter: k = KEY_ENTER; break;
-    case GDK_KEY_Escape: k = KEY_ESCAPE; break;
-    case GDK_KEY_space: if (!win.input_on && !ctrl) k = KEY_SPACE; break;
-    default:
-        if (!ctrl) return FALSE;
-        switch (gdk_keyval_to_lower(value)) {
-        case GDK_KEY_a: k = KEY_ALL; break;
-        case GDK_KEY_c: k = KEY_COPY; break;
-        case GDK_KEY_x: k = KEY_CUT; break;
-        case GDK_KEY_v: k = KEY_PASTE; break;
-        case GDK_KEY_z: k = shift ? KEY_REDO : KEY_UNDO; break;
-        case GDK_KEY_y: k = KEY_REDO; break;
-        case GDK_KEY_q: case GDK_KEY_w: gtk_window_close(GTK_WINDOW(win.window)); return TRUE;
-        default: return FALSE;
-        }
-        shift = false;
-    }
+    if (ctrl && ((value | 32) == 'q' || (value | 32) == 'w')) { gtk_window_close(GTK_WINDOW(win.window)); return TRUE; }
+    int k = key_of(value, &shift, ctrl, held & GDK_ALT_MASK, win.input_on);
     if (k < 0) return FALSE;
-    desk_key(k, shift && k != KEY_CUT && k != KEY_PASTE);
+    desk_key(k, shift);
     return TRUE;
 }
 
@@ -602,41 +571,6 @@ static void rescaled(GObject *view, GParamSpec *what, gpointer none) {
     gtk_widget_queue_allocate(GTK_WIDGET(view));
 }
 
-// Loading the graphics driver takes ten times as long as the rest of the start, and most of the memory. So the core draws, and
-// GTK without a GPU too, unless a screen asks for more than that. GTK decides before it knows the screens, so the program starts
-// again for the GPU, with FLODD_GPU. Set by a person, it does the same. An app with `Ui.space` has much to draw and starts with the GPU.
-static const char *const SLIM[][2] = {{"GSK_RENDERER", "cairo"}, {"GDK_DEBUG", "gl-disable"}, {"GDK_DISABLE", "gl"}};
-static bool slim;
-
-static void go_slim(void) {
-#ifndef GPU
-    slim = !g_getenv("FLODD_GPU") && !g_getenv("GSK_RENDERER");
-#endif
-    if (!slim) return;
-    for (size_t i = 0; i < G_N_ELEMENTS(SLIM); i++) g_setenv(SLIM[i][0], SLIM[i][1], TRUE);
-    // Pictures come and go with each frame. Their memory stays here in between, which spares a fifth of the time.
-    mallopt(M_MMAP_THRESHOLD, 1 << 25);
-    mallopt(M_TRIM_THRESHOLD, 1 << 25);
-}
-
-// Not for the programs that this one starts.
-static void forget_slim(void) { for (size_t i = 0; slim && i < G_N_ELEMENTS(SLIM); i++) g_unsetenv(SLIM[i][0]); }
-
-static bool light(void) {
-    GdkDisplay *display = gdk_display_get_default();
-    GListModel *all = gdk_display_get_monitors(display);
-    double most = 0, limit = strstr(G_OBJECT_TYPE_NAME(display), "X11") ? LIGHT / 2 : LIGHT;
-    for (guint at = 0; at < g_list_model_get_n_items(all); at++) {
-        GdkMonitor *screen = g_list_model_get_item(all, at);
-        GdkRectangle box;
-        gdk_monitor_get_geometry(screen, &box);
-        double scale = gdk_monitor_get_scale_factor(screen), rate = MAX(gdk_monitor_get_refresh_rate(screen), 60000) / 1000.0;
-        most = MAX(most, box.width * scale * box.height * scale * rate);
-        g_object_unref(screen);
-    }
-    return most <= limit;
-}
-
 static void add_area(GtkWidget *view) {
     win.area = gtk_gl_area_new();
 G_GNUC_BEGIN_IGNORE_DEPRECATIONS // its successor needs GTK 4.12
@@ -700,12 +634,7 @@ static void activate(GApplication *app, gpointer none) {
 #if defined DEVICE || defined LINKS
     hear_visits();
 #endif
-    if (slim && !light()) {
-        forget_slim();
-        g_setenv("FLODD_GPU", "1", TRUE);
-        execv("/proc/self/exe", win.words);
-        slim = false;
-    }
+    want_gpu(win.words);
     win.window = gtk_application_window_new(GTK_APPLICATION(app));
     gtk_window_set_default_size(GTK_WINDOW(win.window), 960, 720);
     gtk_widget_set_size_request(win.window, 320, 320);
@@ -741,6 +670,11 @@ int main(int count, char **words) {
     win.address = count > 1 ? words[1] : "";
     win.words = words;
     go_slim();
+    if (slim) {
+        // Pictures come and go with each frame. Their memory stays here in between, which spares a fifth of the time.
+        mallopt(M_MMAP_THRESHOLD, 1 << 25);
+        mallopt(M_TRIM_THRESHOLD, 1 << 25);
+    }
 #ifdef RELOAD
     GApplicationFlags flags = G_APPLICATION_NON_UNIQUE; // beside the installed app
 #else

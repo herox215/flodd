@@ -1,0 +1,21 @@
+# The tests of tools/test.mjs on a server: the quick ones first, then all that Linux can run. Those for a Mac and an emulator run on the Mac.
+# Somebody starts them in Gitea under "Actions". Once a runner is there for good, `on: [push]` starts them for each push.
+name: test
+on: workflow_dispatch
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm libclang-rt-dev pkg-config valgrind xvfb xdotool x11-xkb-utils imagemagick tmux zip maven default-jdk \
+            libgtk-4-dev libsoup-3.0-dev libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri libsqlite3-dev libsecret-1-dev
+          version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' workspace.blood)
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh" | sh -s -- --version "$version"
+          npm install -g playwright && npx playwright install --with-deps chromium
+      - run: node tools/test.mjs quick
+      - run: node tools/test.mjs

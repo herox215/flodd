@@ -131,6 +131,7 @@ pub struct Work<Msg> {
     priv title: str = ""
     /// As in [[Around]].
     language: u32 = 0
+    slow: bool = false
     /// Pictures that the app takes over after `on`.
     priv pictures: Vec<NewPicture> = []
     /// See `offline.blood`.
@@ -184,6 +185,13 @@ pub fn Work.after<Msg>(mut w: Work<Msg>, ms: f64, move then: Msg) -> u32 {
     w.waiting.push(Waiting { id, msg: move then, job: .Timer })
     id
 }
+
+/// The same as [[Work.after]] for what goes by itself, such as a [[Ui.snackbar]]. It stays six times as long for people who listen to a screen reader, have
+/// Switch Control, or asked Android for more time. A browser does not tell.
+pub fn Work.linger<Msg>(mut w: Work<Msg>, ms: f64, move then: Msg) -> u32 { w.after(device_linger(ms, w.slow), move then) }
+
+@inline(never)
+fn device_linger(ms: f64, slow: bool) -> f64 { if slow { ms * 6.0 } else { ms } }
 
 @inline(never)
 fn device_timer(ms: u32) -> Order { Order { job: .Timer, ms } }

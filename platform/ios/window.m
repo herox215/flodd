@@ -81,6 +81,8 @@ UIViewController *window_top(void) {
     if (wanted != keyboard_wanted) { keyboard_wanted = wanted; text_show(wanted); }
 }
 
+void window_draw(void) { [view drawAt:face_now() again:false]; }
+
 - (void)tick:(CADisplayLink *)link {
     link.paused = YES;
     [self drawAt:link.timestamp * 1000 again:false];
@@ -300,13 +302,24 @@ static bool press(UIKey *key) {
 - (NSArray *)accessibilityElements {
 #ifdef VIEW
     NSArray *views = [self.subviews filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"alpha > 0 AND userInteractionEnabled = YES"]];
-    return [reader_parts() ?: @[] arrayByAddingObjectsFromArray:views];
+    return [reader_tree() ?: @[] arrayByAddingObjectsFromArray:views];
 #else
-    return reader_parts();
+    return reader_tree();
 #endif
 }
+// What is under the finger that explores the screen. UIKit would take the first that is there, and that can be a whole page.
+- (id)accessibilityHitTest:(CGPoint)point withEvent:(UIEvent *)event {
+#ifdef VIEW
+    for (UIView *one in self.subviews.reverseObjectEnumerator) if (one.alpha > 0 && one.userInteractionEnabled && CGRectContainsPoint(one.frame, point)) {
+        if (@available(iOS 18, *)) return [one accessibilityHitTest:[self convertPoint:point toView:one] withEvent:event];
+        return one;
+    }
+#endif
+    (void)event;
+    return reader_hit(point);
+}
 // Two fingers that draw a Z go back.
-- (BOOL)accessibilityPerformEscape { desk_key(KEY_BACK, false); return YES; }
+- (BOOL)accessibilityPerformEscape { return desk_key(KEY_BACK, false); }
 
 @end
 
@@ -356,8 +369,9 @@ void face_open(const char *url) {
 // What the person chose for the phone. iOS has no accent colour that apps could ask for.
 static void tell_around(void) {
     UITraitCollection *now = window.traitCollection;
-    uint32_t is = (UIAccessibilityIsReduceMotionEnabled() ? FL_STILL : 0) | (now.userInterfaceStyle == UIUserInterfaceStyleDark ? FL_DARK : 0)
-        | (now.accessibilityContrast == UIAccessibilityContrastHigh ? FL_CONTRAST : 0);
+    uint32_t is = FL_FAR | (UIAccessibilityIsReduceMotionEnabled() ? FL_STILL : 0) | (now.userInterfaceStyle == UIUserInterfaceStyleDark ? FL_DARK : 0)
+        | (now.accessibilityContrast == UIAccessibilityContrastHigh ? FL_CONTRAST : 0) | (UIAccessibilityIsBoldTextEnabled() ? FL_BOLD : 0)
+        | (UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning() ? FL_SLOW : 0);
 #if TARGET_OS_MACCATALYST
     is |= FL_MOUSE;
 #endif
@@ -420,7 +434,9 @@ static NSString *link_of(NSSet<UIOpenURLContext *> *links, NSSet<NSUserActivity 
     [view becomeFirstResponder];
     [window registerForTraitChanges:@[UITraitUserInterfaceStyle.class, UITraitPreferredContentSizeCategory.class, UITraitAccessibilityContrast.class] withHandler:^(id<UITraitEnvironment> of, UITraitCollection *before) { (void)of; (void)before; tell_around(); }];
     NSNotificationCenter *news = NSNotificationCenter.defaultCenter;
-    [news addObserverForName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; tell_around(); }];
+    for (NSNotificationName name in @[UIAccessibilityReduceMotionStatusDidChangeNotification, UIAccessibilityBoldTextStatusDidChangeNotification,
+                                         UIAccessibilityVoiceOverStatusDidChangeNotification, UIAccessibilitySwitchControlStatusDidChangeNotification])
+        [news addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; tell_around(); }];
     [news addObserverForName:UIKeyboardWillChangeFrameNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         CGRect box = [view convertRect:[note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue] fromCoordinateSpace:window.windowScene.screen.coordinateSpace];
         CGRect over = CGRectIntersection(view.bounds, box);

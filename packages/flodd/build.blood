@@ -225,7 +225,7 @@ pub fn Ui.list<Msg>(mut ui: Ui<Msg>, rows: u64, height: f32, style: Style, body:
         ui.tree.nodes[i].row_h = row_h
         mark(mut ui.tree, place.node)
     }
-    ui.tree.nodes[i].spare = if ui.readers { 1 } else { 0 }
+    ui.tree.nodes[i].spare = if !ui.readers { 0 } else if ui.around.far { 50 } else { 1 }
     // The height is unknown before the first layout; the window is an upper bound.
     let h = view_length(ui.tree.nodes[i])
     let (from, to) = visible_rows(ui.tree.nodes[i], if h > 0.0 { h } else { ui.window.h })

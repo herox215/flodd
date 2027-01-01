@@ -88,9 +88,11 @@ pub fn Ui.badge<Msg>(mut ui: Ui<Msg>, count: u64, th: Theme) { count_pill(mut ui
 
 /// `edge` is the width of a line that sets the pill off from what it lies on.
 priv fn count_pill<Msg>(mut ui: Ui<Msg>, count: u64, edge: f32, th: Theme) {
-    let shown = if count == 0 { 0.0 } else { th.text_size * 1.125 }
+    // On a sign it only grows a little, or it would hide the sign.
+    let size = if edge > 0.0 { std.f32.min(th.text_size, 22.0) } else { th.text_size }
+    let shown = if count == 0 { 0.0 } else { size * 1.125 }
     ui.row(Style { h: .Px(shown), pad: Insets.xy(if count == 0 { 0.0 } else { 6.0 }, 0.0), cross: .Center, radius: th.round(shown), bg: th.accent, border: edge, border_color: th.surface }) { mut ui =>
-        if count > 0 { ui.text(if count > 99 { "99+" } else { "$count" }, TextStyle { size: th.text_size * 0.75, color: th.on_accent, bold: true, wrap: false }) }
+        if count > 0 { ui.text(if count > 99 { "99+" } else { "$count" }, TextStyle { size: size * 0.75, color: th.on_accent, bold: true, wrap: false }) }
     }
 }
 

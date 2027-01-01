@@ -214,6 +214,7 @@ struct SpaceView {
     moves: bool = false
     /// The numbers of its effects, see `space_effects.blood`.
     fx: Vec<f32> = []
+    epoch: u32 = 0
 }
 
 /// What the body of [[Ui.space]] puts its solids into.
@@ -466,14 +467,22 @@ priv fn device_space(id: u64) -> SpaceView { SpaceView { id, meshes: first_meshe
 priv fn needs_space(mut t: Tree, n: u32) -> Vec<Mesh> {
     let id = t.nodes[n.to_u64()].id
     let k = t.scene(id)
-    if k == t.spaces.len() {
-        // That of a node that is gone makes room.
-        k = 0
-        while k < t.spaces.len() && t.find(t.spaces[k].id) != NIL { k += 1 }
-        let next = device_space(id)
-        if k == t.spaces.len() { t.spaces.push(move next) } else { drop_heaps(t.spaces[k].swarms); t.spaces[k] = move next }
-    }
+    if k == t.spaces.len() { t.spaces.push(device_space(id)) }
+    t.spaces[k].epoch = t.nodes[n.to_u64()].epoch
     std.mem.take(mut t.spaces[k].meshes)
+}
+
+/// Drops those whose box is gone, or is there without a space now.
+@inline(never)
+fn Tree.drop_spaces(mut t: Tree) {
+    let k: u64 = 0
+    while k < t.spaces.len() {
+        if t.still_has(t.spaces[k].id, t.spaces[k].epoch) { k += 1; continue }
+        drop_heaps(t.spaces[k].swarms)
+        let last = t.spaces.len() - 1
+        t.spaces.swap(k, last)
+        t.spaces.truncate(last)
+    }
 }
 
 /// An empty list with room for as many shapes as there were.
@@ -564,9 +573,10 @@ fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayList, p
     let at: u64 = 0
     while at < out.spaces.len() && out.spaces[at].id != t.spaces[k].id { at += 1 }
     if at == out.spaces.len() {
-        // The list has no more of them than the tree.
-        if at >= t.spaces.len() && at > 0 { out.spaces.clear(); at = 0 }
-        out.spaces.push(SpaceView { id: t.spaces[k].id })
+        // One that the tree has no more makes room.
+        at = 0
+        while at < out.spaces.len() && t.scene(out.spaces[at].id) < t.spaces.len() { at += 1 }
+        if at == out.spaces.len() { out.spaces.push(SpaceView { id: t.spaces[k].id }) } else { out.spaces[at] = SpaceView { id: t.spaces[k].id } }
     }
     if out.spaces[at].stamp != t.spaces[k].stamp {
         out.spaces[at].stamp = t.spaces[k].stamp

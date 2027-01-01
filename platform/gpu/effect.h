@@ -11,9 +11,7 @@ typedef struct {
     uint32_t id[2];
     GLuint program; // 0 when the driver does not take it; then the box stays empty
     GLint in, size;
-#ifdef SAMPLES
-    GLint pictures;
-#endif
+    uint32_t most; // members of u_in that the driver kept
 } FloddEffect;
 
 struct FloddEffects {
@@ -26,6 +24,15 @@ struct FloddEffects {
 
 // The steps that load an effect, and no picture, mesh or space.
 static bool is_effect(const FloddStep *step) { return step->op == FLODD_LOAD && !step->b && step->a >> 31; }
+
+// Drivers leave out the last members of an array that nobody reads. Some then refuse to set more than they kept.
+static uint32_t kept_inputs(GLuint program) {
+    GLuint at = GL_INVALID_INDEX;
+    GLint size = 0;
+    glGetUniformIndices(program, 1, (const GLchar *const[]){"u_in[0]"}, &at);
+    if (at != GL_INVALID_INDEX) glGetActiveUniformsiv(program, 1, &at, GL_UNIFORM_SIZE, &size);
+    return (uint32_t)size;
+}
 
 static FloddEffect *find_effect(struct FloddEffects *s, const uint32_t *words) {
     for (uint32_t i = 0; i < s->count; i++) if (!memcmp(s->all[i].id, words + 1, 8)) return &s->all[i];
@@ -42,10 +49,14 @@ static FloddEffect *find_effect(struct FloddEffects *s, const uint32_t *words) {
     sprintf(whole, "%s%s%.*s", head, EFFECT_FRAG, (int)words[8], text);
     *one = (FloddEffect){.id = {words[1], words[2]}, .program = link_program(EFFECT_VERT, whole)};
     free(whole);
+    if (!one->program) return one;
     one->in = glGetUniformLocation(one->program, "u_in");
     one->size = glGetUniformLocation(one->program, "u_size");
+    one->most = kept_inputs(one->program);
 #ifdef SAMPLES
-    one->pictures = glGetUniformLocation(one->program, "u_p");
+    // The units of its pictures, which belong to nobody else.
+    glUseProgram(one->program);
+    for (GLint i = 0; i < 4; i++) glUniform1i(glGetUniformLocation(one->program, (const char[]){'u', '_', 'p', '[', (char)('0' + i), ']', 0}), 8 + i);
 #endif
     return one;
 }
@@ -83,15 +94,16 @@ static bool draw_effect(FloddGl *gl, struct FloddEffects *s, uint32_t place, con
     glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, (const GLenum[]){GL_COLOR_ATTACHMENT0});
     glUseProgram(one->program);
     glUniform4f(one->size, size[0] / (float)w, size[1] / (float)h, size[0], size[1]);
-    if (inputs >= 4) glUniform4fv(one->in, (GLsizei)(inputs / 4), (const GLfloat *)(words + EFFECT_HEAD));
-    if (inputs % 4) {
+    const uint32_t full = inputs / 4 < one->most ? inputs / 4 : one->most;
+    if (full) glUniform4fv(one->in, (GLsizei)full, (const GLfloat *)(words + EFFECT_HEAD));
+    if (inputs % 4 && full < one->most) {
         memset(in, 0, sizeof in);
-        memcpy(in, words + EFFECT_HEAD + inputs / 4 * 4, inputs % 4 * 4);
+        memcpy(in, words + EFFECT_HEAD + full * 4, inputs % 4 * 4);
         // The places of the elements follow each other.
-        glUniform4fv(one->in < 0 ? -1 : one->in + (GLint)(inputs / 4), 1, in);
+        glUniform4fv(one->in + (GLint)full, 1, in);
     }
 #ifdef SAMPLES
-    // The places of its pictures come last. Their units belong to nobody else.
+    // The places of its pictures come last.
     const uint32_t from = EFFECT_HEAD + inputs + (words[8] + 3) / 4;
     for (uint32_t i = from; i < count; i++) {
         glActiveTexture(GL_TEXTURE8 + i - from);
@@ -102,7 +114,6 @@ static bool draw_effect(FloddGl *gl, struct FloddEffects *s, uint32_t place, con
         glBindTexture(GL_TEXTURE_2D, shown);
     }
     glActiveTexture(GL_TEXTURE0);
-    if (count > from) glUniform1iv(one->pictures, 4, (const GLint[]){8, 9, 10, 11});
 #endif
     (void)count;
     glEnable(GL_SCISSOR_TEST);

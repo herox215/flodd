@@ -46,7 +46,7 @@ pub fn Ui.expander<Msg>(mut ui: Ui<Msg>, title: str, shown: bool, th: Theme, mov
 /// The bar at the top of a screen. With `back` it starts with a button that sends it; `body` adds
 /// buttons at the end. It keeps clear of the status bar.
 @inline
-pub fn Ui.app_bar<Msg>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: Theme, body: (mut Ui<Msg>) -> ()) {
+pub fn Ui.app_bar<Msg: std.Clone>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: Theme, body: (mut Ui<Msg>) -> ()) {
     let safe = ui.insets
     let style = Style { w: .Fill, h: .Least(th.part(56.0) + safe.t), pad: Insets { l: 6.0 + safe.l, t: safe.t, r: 6.0 + safe.r }, gap: 4.0, cross: .Center }
     ui.row(style) { mut ui =>
@@ -58,7 +58,7 @@ pub fn Ui.app_bar<Msg>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: 
 /// An app bar with a large title below it that makes room when the page scrolls. `body` starts with
 /// the `ui.scroll` or `ui.list` of the page and gives it the number it receives as `pad.t`.
 @inline
-pub fn Ui.tall_bar<Msg>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: Theme, actions: (mut Ui<Msg>) -> (), body: (mut Ui<Msg>, f32) -> ()) {
+pub fn Ui.tall_bar<Msg: std.Clone>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: Theme, actions: (mut Ui<Msg>) -> (), body: (mut Ui<Msg>, f32) -> ()) {
     let all = open(mut ui, .Column, Style { w: .Fill, h: .Fill })
     let gone = page_scroll(ui.tree, ui.tree.nodes[all.node.to_u64()].last)
     let safe = ui.insets
@@ -109,16 +109,18 @@ priv fn watch_page<Msg>(mut ui: Ui<Msg>, rest: u32, gone: f32, high: f32) {
 }
 
 /// `shown` is how much of the title can be seen.
-priv fn bar_start<Msg>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: Theme, shown: f32) {
+/// Its button is also what Back does, if nothing else has a use for that.
+priv fn bar_start<Msg: std.Clone>(mut ui: Ui<Msg>, title: str, move back: Option<Msg>, th: Theme, shown: f32) {
     let left: f32 = 12.0
     if move back is .Some(msg) {
+        if ui.back is .None { ui.on_back(msg.clone()) }
         let name = ui.labels.back.clone()
         ui.label(name)
         ui.icon_button(flodd.icons.ARROW_BACK, th.text, move msg, th.touch)
         left = 0.0
     }
     ui.meaning(Meaning { role: .Heading })
-    ui.text_box(title, TextStyle { size: th.text_size * 1.375, color: th.text.dim(shown), bold: true, lines: 1 }, Style { grow: 1.0, pad: Insets { l: left } })
+    ui.text_box(title, TextStyle { size: th.text_size * 1.375, color: th.text.dim(shown), bold: true, lines: if th.text_size > 22.0 { 2 } else { 1 } }, Style { grow: 1.0, pad: Insets { l: left } })
 }
 
 /// One destination of a navigation bar or rail. `count` shows as a badge.
@@ -146,7 +148,8 @@ pub fn Ui.nav_bar<Msg>(mut ui: Ui<Msg>, stops: [Stop], at: u64, th: Theme, send:
 @inline
 pub fn Ui.nav_rail<Msg>(mut ui: Ui<Msg>, stops: [Stop], at: u64, th: Theme, send: (u64) -> Msg) {
     let safe = ui.insets
-    let style = Style { w: .Px(84.0 + safe.l), h: .Fill, pad: Insets { l: 6.0 + safe.l, t: 12.0 + safe.t, r: 6.0, b: 12.0 + safe.b }, gap: 8.0, bg: th.surface }
+    // The names stay whole for people with large texts.
+    let style = Style { w: .Px(std.f32.max(84.0, th.text_size * 5.25) + safe.l), h: .Fill, pad: Insets { l: 6.0 + safe.l, t: 12.0 + safe.t, r: 6.0, b: 12.0 + safe.b }, gap: 8.0, bg: th.surface }
     ui.meaning(Meaning { role: .Navigation })
     ui.column(style) { mut ui =>
         for i in 0..stops.len() { stop(mut ui, stops[i], i == at, Style { w: .Fill, h: .Least(60.0) }, th, send(i)) }

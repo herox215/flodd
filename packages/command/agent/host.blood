@@ -142,6 +142,7 @@ pub struct Host {
     dark: bool = false
     still: bool = false
     contrast: bool = false
+    bold: bool = false
     text: f64 = 1.0
     language: str = ""
     counts: bool = false
@@ -242,16 +243,17 @@ fn App.write(mut a: App, text: str) needs { Agent } fails { Problem, std.sys.IoE
     a.count()?
 }
 
-/// Tells the app about its system, in words such as `dark`, `still`, `contrast`, `text 1.3` and `de-AT`. The others keep.
+/// Tells the app about its system, in words such as `dark`, `still`, `contrast`, `bold`, `text 1.3` and `de-AT`. The others keep.
 fn App.look_around(mut a: App, words: Vec<str>) needs { Agent } fails { Problem, std.sys.IoError } {
     if a.is_live() { fail problem("a running app follows its real system; `flodd run` can play another") }
-    let wrong = "`system` takes dark, light, still, moves, contrast, plain, `text 1.3` and a language such as de-AT, not ${quote(std.text.join(words, " "))}"
+    let wrong = "`system` takes dark, light, still, moves, contrast, plain, bold, regular, `text 1.3` and a language such as de-AT, not ${quote(std.text.join(words, " "))}"
     let i: u64 = 0
     while i < words.len() {
         match words[i] {
             "dark" | "light" => a.host.dark = words[i] == "dark"
             "still" | "moves" => a.host.still = words[i] == "still"
             "contrast" | "plain" => a.host.contrast = words[i] == "contrast"
+            "bold" | "regular" => a.host.bold = words[i] == "bold"
             "text" => { i += 1; let much: f64 = f64_of(words.get_cloned(i) ?? "") ?? fail problem(wrong); a.host.text = much }
             _ => { if !pattern("^[a-z]{2}(-[A-Z]{2})?$$").is_in(words[i]) { fail problem(wrong) }; a.host.language = words[i].clone() }
         }
@@ -260,7 +262,7 @@ fn App.look_around(mut a: App, words: Vec<str>) needs { Agent } fails { Problem,
     let language: u64 = 0
     let letters = a.host.language.replace("-", "")
     for n in 0..4u64 { language = language << 5 | (if n < letters.len() { letters.byte(n).to_u64() & 31 } else { 0 }) }
-    let _ = a.event(AROUND, -1.0, a.host.text, language.to_f64(), (if a.host.dark { 4u32 } else { 0 }) | (if a.host.still { 8u32 } else { 0 }) | (if a.host.contrast { 16u32 } else { 0 }))?
+    let _ = a.event(AROUND, -1.0, a.host.text, language.to_f64(), (if a.host.dark { 4u32 } else { 0 }) | (if a.host.still { 8u32 } else { 0 }) | (if a.host.contrast { 16u32 } else { 0 }) | (if a.host.bold { 64u32 } else { 0 }))?
 }
 
 fn App.resize(mut a: App, w: f64, h: f64) needs { Agent } fails { Problem, std.sys.IoError } {
@@ -472,6 +474,7 @@ fn App.restart(mut a: App) needs { Agent } fails { Problem, std.sys.IoError } {
     new.host.dark = a.host.dark
     new.host.still = a.host.still
     new.host.contrast = a.host.contrast
+    new.host.bold = a.host.bold
     new.host.text = a.host.text
     new.host.language = a.host.language.clone()
     a = new

@@ -28,6 +28,7 @@ import android.view.ViewConfiguration;
 import android.view.ViewStructure;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeProvider;
 import android.view.autofill.AutofillValue;
 import android.view.inputmethod.EditorInfo;
@@ -160,6 +161,7 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
         sendInsets();
         tellAround(getResources().getConfiguration());
         reader = new Reader(this, host, scale, () -> { ask(); mirror(); }, this::mark, text);
+        if (Has.LINGER) reader.around = () -> tellAround(getResources().getConfiguration());
         if (opened != null) opened.run();
         return true;
     }
@@ -169,9 +171,15 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
         // The colour that the system makes from the wallpaper, or the person chose.
         int accent = Build.VERSION.SDK_INT >= 31 ? getContext().getColor(android.R.color.system_accent1_600) & 0xffffff : -1;
         int is = ((c.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES ? Core.DARK : 0) | (ValueAnimator.areAnimatorsEnabled() ? 0 : Core.STILL)
-            | (Has.CONTRAST && wantsContrast(getContext()) ? Core.CONTRAST : 0);
+            | (Has.CONTRAST && wantsContrast(getContext()) ? Core.CONTRAST : 0) | (Build.VERSION.SDK_INT >= 31 && c.fontWeightAdjustment >= 300 && c.fontWeightAdjustment <= 1000 ? Core.BOLD : 0)
+            | (Has.LINGER && wantsTime(getContext().getSystemService(AccessibilityManager.class)) ? Core.SLOW : 0);
         Locale own = c.getLocales().get(0);
         send(Core.AROUND, is, accent, c.fontScale, letters(own.getLanguage()) << 10 | letters(own.getCountry()), now());
+    }
+
+    /** Whether the person listens to the screen, or asked the system for more time. */
+    static boolean wantsTime(AccessibilityManager manager) {
+        return manager.isTouchExplorationEnabled() || Build.VERSION.SDK_INT >= 29 && manager.getRecommendedTimeoutMillis(1000, AccessibilityManager.FLAG_CONTENT_CONTROLS) > 1000;
     }
 
     /** Whether the person asked for more contrast: with the level that Android 14 has, or for all texts. */
@@ -189,7 +197,7 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
     public void onWindowFocusChanged(boolean front) {
         super.onWindowFocusChanged(front);
         if (front && reader != null) reader.front();
-        if (Has.CONTRAST && front && host != 0) tellAround(getResources().getConfiguration());
+        if ((Has.CONTRAST || Has.LINGER) && front && host != 0) tellAround(getResources().getConfiguration());
     }
 
     @Override

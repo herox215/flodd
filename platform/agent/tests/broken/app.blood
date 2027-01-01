@@ -31,7 +31,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
                         ui.key(1)
                         ui.row(flodd.Style { w: .Fill, h: .Px(30.0) }) { mut ui => ui.text("Item $r", flodd.TextStyle { }) }
                     }
-                    ui.icon_button(flodd.icons.DELETE, th.muted, .Drop)
+                    ui.icon_button(flodd.Icon { name: "", ..flodd.icons.DELETE }, th.muted, .Drop)
                     ui.button("Details", th, .Open)
                 }
                 .Detail => ui.button("Crash", th, .Crash)

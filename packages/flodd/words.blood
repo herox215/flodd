@@ -145,7 +145,7 @@ fn find_runs(mut n: Node, fonts: Fonts, full: bool, spaced: bool, mut wanted: Ve
             continue
         }
         if !r.is_word() { continue }
-        let look = look_of(fonts.system, font.heavy(), r.back())
+        let look = look_of(fonts.system, font.heavy() || fonts.bold, r.back())
         let px = font.size * fonts.system.scale
         let part = text[r.from..r.to]
         let key = word_key(part, px, look)

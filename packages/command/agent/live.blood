@@ -193,10 +193,8 @@ fn App.live_picture(mut a: App) -> Vec<u8> needs { Agent } fails { Problem, std.
 /// One after the other, when several agents use the app. Others wait until this process ends.
 fn App.take_turn(mut a: App) needs { std.sys.Fs } fails { std.sys.IoError } {
     let file = std.sys.Fs.open("${a.live.session.folder()}/turn", .Truncate)?
-    let raw = std.os.into_raw(move file)
-    let held = std.os.from_raw(raw)
-    let locked: std.Result<(), std.sys.IoError> = try std.sys.Fs.lock(held, .Exclusive)
-    let _ = std.os.into_raw(move held)
+    let locked: std.Result<(), std.sys.IoError> = try std.sys.Fs.lock(file, .Exclusive)
+    let _ = std.os.into_raw(move file)
     if locked is .Err(e) { fail e }
 }
 

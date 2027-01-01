@@ -7,15 +7,25 @@ import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.graphics.Rect;
+import android.icu.util.ULocale;
 import android.os.Looper;
+import android.text.Spanned;
+import android.text.style.LocaleSpan;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
+import android.view.textclassifier.TextClassificationManager;
+import android.view.textclassifier.TextClassifier;
+import android.view.textclassifier.TextLanguage;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -85,6 +95,61 @@ public class RolesTest extends Reading {
         assertNull(group.getContainerTitle());
         assertEquals(3, group.getCollectionInfo().getColumnCount());
         assertEquals(2, info("Large").getCollectionItemInfo().getColumnIndex());
+    }
+
+    /** The app gave the slider no name, only the word above it. That is heard once, and a finger on it finds the slider. */
+    @Test
+    public void theWordBesideAControlIsItsName() {
+        assertTrue(act(find("Grid"), CLICK));
+        int page = parent(find("Card 1"));
+        while (!reader.createAccessibilityNodeInfo(page).isScrollable() || reader.createAccessibilityNodeInfo(page).getCollectionInfo() != null) page = parent(page);
+        while (find("Angle") == 0) assertTrue(act(page, ON));
+        int slider = find("Angle");
+        List<Integer> all = all();
+        int word = all.get(all.indexOf(slider) - 1);
+        assertEquals("android.widget.SeekBar", reader.createAccessibilityNodeInfo(slider).getClassName());
+        AccessibilityNodeInfo info = reader.createAccessibilityNodeInfo(word);
+        assertFalse(info.isImportantForAccessibility());
+        assertNull(info.getText());
+        assertTrue(act(slider, READ));
+        Rect box = new Rect();
+        reader.createAccessibilityNodeInfo(word).getBoundsInScreen(box);
+        assertFalse(box.isEmpty());
+        events.clear();
+        assertTrue(reader.hover(MotionEvent.obtain(0, 0, MotionEvent.ACTION_HOVER_ENTER, box.centerX(), box.centerY(), 0)));
+        assertEquals(AccessibilityEvent.TYPE_VIEW_HOVER_ENTER, events.get(0).getEventType());
+        // From there to the slider nothing changes.
+        reader.createAccessibilityNodeInfo(slider).getBoundsInScreen(box);
+        assertTrue(reader.hover(MotionEvent.obtain(0, 0, MotionEvent.ACTION_HOVER_MOVE, box.centerX(), box.centerY(), 0)));
+        assertEquals(1, events.size());
+    }
+
+    /** A phone in German, and an app in English. */
+    @Test
+    public void anotherLanguageThanThatOfThePhoneIsSaid() throws Exception {
+        assertEquals("Medium", info("Medium").getContentDescription().toString());
+        assertFalse(info("Medium").getContentDescription() instanceof Spanned);
+        Locale was = Locale.getDefault();
+        CountDownLatch asked = new CountDownLatch(2);
+        window.getSystemService(TextClassificationManager.class).setTextClassifier(new TextClassifier() {
+            @Override public TextLanguage detectLanguage(TextLanguage.Request request) {
+                asked.countDown();
+                return new TextLanguage.Builder().putLocale(ULocale.ENGLISH, 0.9f).build();
+            }
+        });
+        try {
+            for (Locale phone : new Locale[] {Locale.GERMANY, Locale.UK}) {
+                Locale.setDefault(phone);
+                act(find(phone == Locale.UK ? "Back" : "Lists"), CLICK);
+                for (int i = 0; i < 100 && spoken() != (phone == Locale.GERMANY); i++) Thread.sleep(10);
+                assertEquals(phone == Locale.GERMANY, spoken());
+            }
+        } finally { Locale.setDefault(was); }
+        assertTrue(asked.await(1, TimeUnit.SECONDS));
+    }
+
+    private boolean spoken() {
+        return info("Dark mode").getContentDescription() instanceof Spanned words && words.getSpans(0, words.length(), LocaleSpan.class)[0].getLocale().equals(Locale.ENGLISH);
     }
 
     @Test

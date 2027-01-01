@@ -1,5 +1,5 @@
 // Checks grains.h on Mesa: that all of them are in the order of their cells, that a step finds each pair that touches, as the plain way does that looks at all pairs, and
-// what happens when some come, go or have wrong rules. Says how long a step takes for as many as the first argument says; Mesa works that out on the processor.
+// what happens when some come, go or have wrong rules. Also that a space that goes leaves the window in its place. Says how long a step takes for as many as the first argument says; Mesa works that out on the processor.
 #include "../gl.c"
 #include <EGL/eglext.h>
 #include <time.h>
@@ -159,11 +159,30 @@ static void measure(uint32_t count) {
     drop_grains(g);
 }
 
+// The place of a space can go to a picture, just before the page is drawn into the window.
+static void check_drop(void) {
+    struct FloddSpaces *s = spaces_open();
+    need(s && solid_room(s, 0), "a place for a space");
+    s->attach = NULL; // as on a driver that needs buffers of its own for the samples
+    size_texture(s, &s->all[0], 64, 64);
+    size_buffers(&s->rooms[WHOLE], 64, 64);
+    GLuint window = 0;
+    GLint now = 0;
+    glGenFramebuffers(1, &window);
+    glBindFramebuffer(GL_FRAMEBUFFER, window);
+    drop_solid(s, &s->all[0]);
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &now);
+    need((GLuint)now == window, "a space that goes leaves the window in its place");
+    glDeleteFramebuffers(1, &window);
+    spaces_close(s);
+}
+
 int main(int argc, char **argv) {
     const EGLDisplay d = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
     need(eglInitialize(d, NULL, NULL) && eglBindAPI(EGL_OPENGL_ES_API), "EGL");
     const EGLContext c = eglCreateContext(d, EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT, (EGLint[]){EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE});
     need(eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, c) && can_move_grains(), "OpenGL ES 3.1");
+    check_drop();
     check_pairs();
     check_life();
     measure(argc > 1 ? (uint32_t)strtoul(argv[1], NULL, 10) : 100000);

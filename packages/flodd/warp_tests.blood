@@ -30,7 +30,7 @@ priv fn Easel.show(mut e: Easel, now: f64) {
 priv fn Easel.at(e: Easel, x: u64, y: u64) -> u32 { e.px[y * 80 + x] }
 
 priv fn Easel.click(mut e: Easel, x: f32, y: f32) {
-    let _ = e.app.event(.Down { x, y, t: 0.0 }, easel_page, demo_on)
+    let _ = e.app.event(.Down { x, y, t: 0.0, mouse: true }, easel_page, demo_on)
     let _ = e.app.event(.Up { x, y, t: 9.0 }, easel_page, demo_on)
 }
 
@@ -265,7 +265,7 @@ test "what leans back is smaller at the far edge, and a touch meets it there" {
         }
         assert e.at(24, 33) == RED_PX && e.at(20, 33) == WHITE && e.at(18, 50) == RED_PX && e.at(61, 50) == BLUE_PX && e.at(59, 33) == WHITE && e.at(40, 29) == WHITE && e.at(40, 53) == WHITE
         for (x, y) in [(18.5f32, 50.0f32), (18.5, 34.0), (61.0, 50.0)] {
-            let _ = e.app.event(.Down { x, y, t: 0.0 }, leaning, demo_on)
+            let _ = e.app.event(.Down { x, y, t: 0.0, mouse: true }, leaning, demo_on)
             let _ = e.app.event(.Up { x, y, t: 9.0 }, leaning, demo_on)
         }
         assert e.app.state.hits == [1, 2]
@@ -273,5 +273,32 @@ test "what leans back is smaller at the far edge, and a touch meets it there" {
         e.app.semantics(mut out)
         let r = out.items[0].rect
         assert (r.x - 16.87).abs() < 0.02 && (r.y - 31.19).abs() < 0.02 && (r.h - 20.37).abs() < 0.04
+    }
+}
+
+priv fn sinking(s: Demo, mut ui: Ui<Say>) {
+    ui.column(Style { bg: Color.hex(0xffffff), w: .Fill, h: .Px(80.0) }) { mut ui =>
+        ui.column(Style { w: .Fill, h: .Px(if s.on { 200.0 } else { 20.0 }) }) { mut _ui => () }
+        ui.turn(Pose { degrees: 90.0 }, Style { w: .Px(40.0), h: .Px(20.0) }) { mut ui => ui.text("gone", TextStyle { }) }
+    }
+}
+
+test "the core can go on when a graphics chip has drawn leaves that are out of sight" {
+    provide { std.sys.Host } {
+        let app = App.new<Demo, Say>(Demo { }, test_fonts()?, 80.0, 80.0)
+        let c = raster.Canvas.new(80.0, 80.0, 1.0)
+        let _ = app.frame(0.0, sinking, demo_on)
+        assert app.list.leaves_for_chip(1.0, Parts { }) && app.list.leaves[0].seen
+        app.state.on = true
+        app.refresh()
+        let _ = app.frame(16.0, sinking, demo_on)
+        assert app.list.leaves.len() == 1 && !app.list.leaves[0].seen && app.list.text.is_empty()
+        render_leaves(mut c, mut app.list, app.fonts, Parts { })
+        assert app.list.leaves[0].px.is_empty()
+        app.state.on = false
+        app.refresh()
+        let _ = app.frame(32.0, sinking, demo_on)
+        render_leaves(mut c, mut app.list, app.fonts, Parts { })
+        assert app.list.leaves[0].seen && app.list.leaves[0].px.len() == 800
     }
 }

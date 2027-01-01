@@ -10,7 +10,7 @@
 /// - A trap stops the module at once, without a note about where it was. A build with DEV=1 has that.
 /// - The memory around each call of the page for arenas and traps, and what makes variables the ones of a thread.
 /// - What Blood repeats at each change of a Vec and at its end becomes a function, see patterns.blood and drops.blood.
-/// - The table of handles gives way to boxes.blood.
+/// - The table of handles gives way to boxes.blood, and the heap to wasm_heap.blood.
 /// - What the page never calls.
 ///
 /// A long function of the app stays one of its own, see [[apart]].
@@ -21,8 +21,8 @@
 /// As link.blood, it changes only the runtime it was written for.
 namespace command.small
 
-/// As in link.blood, for Blood 0.0.28: `flodd tool known FILE.ll` prints it.
-priv const KNOWN_WASM: str = "6c13ac6e8b8f6089"
+/// As in link.blood, for Blood 0.0.29: `flodd tool known FILE.ll` prints it.
+priv const KNOWN_WASM: str = "48ed7a2cae99d4bb"
 /// As FLAGS of link.blood. LLVM keeps the ways through a loop simple, because the browser compiles the module once more.
 priv const WASM_FLAGS: [str; 6] = ["-memssa-check-limit=2000", "-inline-threshold=-10", "-enable-merge-functions", "-disable-lsr", "-enable-load-pre=0", "-enable-pre=0"]
 /// What LLVM 23 and later call the last one.
@@ -32,6 +32,7 @@ priv const NEW_NAME: str = "-enable-scalar-pre=0"
 fn shrink_wasm(text: str, free: str, calls: Vec<str>) -> str {
     let out = std.text.with_capacity(text.len())
     let (skipping, first) = (false, true)
+    let heap = has_wasm_heap(text)
     for line in std.text.split_views(text, "\n") {
         if skipping && line != "}" { continue }
         skipping = false
@@ -42,6 +43,12 @@ fn shrink_wasm(text: str, free: str, calls: Vec<str>) -> str {
             if define_of(line.clone().to_owned()) is .Some(d) {
                 if !calls.is_empty() && d.name.starts_with("fl_") && !calls.contains(d.name) { new = "define internal ${line[7..line.len()]}" }
                 if !free.is_empty() { if new_box(d.name, free) is .Some(body) {
+                    out.push(new)
+                    out.push("\n${body.trim_end()}")
+                    skipping = true
+                    continue
+                } }
+                if heap { if new_heap(line) is .Some(body) {
                     out.push(new)
                     out.push("\n${body.trim_end()}")
                     skipping = true
@@ -64,6 +71,7 @@ fn shrink_wasm(text: str, free: str, calls: Vec<str>) -> str {
         out.push(new)
     }
     if !free.is_empty() { out.push(BOXES) }
+    if heap { out.push(HEAP_STATE) }
     apart(outline(shorter_drops(out)))
 }
 
@@ -118,13 +126,15 @@ priv fn tools_beside(linker: str) -> Option<str> needs { std.sys.Fs } fails { st
 /// Links the app. Answers why it could not.
 priv fn smaller(here: str, linker: str, args: Vec<str>) -> str needs { command.tools.System } fails { std.sys.IoError } {
     let (listed, objects) = objects_in(args)?
-    for o in objects { if !is_bitcode(o)? { return "Blood gave no bitcode" } }
-    if objects.is_empty() { return "Blood gave no bitcode" }
+    // Blood compiles a part without code by itself, and it goes to the linker as it is.
+    let (bitcode, ready): (Vec<str>, Vec<str>) = ([], [])
+    for o in objects { if is_bitcode(o)? { bitcode.push(o.clone()) } else { ready.push(o.clone()) } }
+    if bitcode.len() <= ready.len() { return "Blood gave no bitcode" }
     let .Some(bin) = tools_beside(linker)? else { return "llvm-link, llvm-dis and llvm-as are not beside $linker" }
     in_folder({ folder =>
         let (whole, text, small) = ("$folder/whole.bc", "$folder/app.ll", "$folder/app.o")
         let join = ["$bin/llvm-link"].to_vec()
-        join.append_cloned(objects)
+        join.append_cloned(bitcode)
         join.append_cloned(["-o", whole.clone()])
         if !went_well(join)? { return "llvm-link failed" }
         if !went_well(["$bin/llvm-dis", whole, "-o", text.clone()])? { return "llvm-dis failed" }
@@ -137,6 +147,7 @@ priv fn smaller(here: str, linker: str, args: Vec<str>) -> str needs { command.t
         std.sys.Fs.write(text, std.bytes.of_str(new))?
         if !went_well(["$bin/llvm-as", text, "-o", small.clone()])? { return "llvm-as failed" }
         let words: Vec<str> = [linker.clone(), small].to_vec()
+        words.append_cloned(ready)
         for a in args { if a != listed && !a.starts_with("--rsp-quoting") { words.push(a.clone()) } }
         for flag in WASM_FLAGS { words.push("--mllvm=$flag") }
         let said = command.tools.ask(words)?

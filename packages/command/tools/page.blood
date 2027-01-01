@@ -12,7 +12,7 @@
 /// People can install it as an app, see install.blood, and with `"offline": true` in flodd.json it starts without a network.
 namespace command.tools
 
-priv const FROM: str = "platform/web"
+const FROM: str = "platform/web"
 /// Keeps a browser from asking for a favicon.ico that is not there.
 priv const NO_ICON: str = "<link rel=\"icon\" href=\"data:,\">"
 priv const SCRIPTS: [str; 10] = ["screen.js", "typing.js", "history.js", "jobs.js", "decoder.js", "words.js", "reader.js", "translation.js", "print.js", "host.js"]
@@ -101,7 +101,8 @@ priv fn smaller(text: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Proce
 /// A shader without comments, indentation and empty lines.
 fn without_notes(shader: str) -> str { std.text.join(shader.lines().map({ line => line.split("//")[0].trim() }).filter({ line => !line.is_empty() }), "\n") }
 
-/// A shader without what stands between `#ifdef BEHIND` and `#endif`, unless the app uses that part, or one of several. In a script these lines are comments.
+/// A shader without what stands between `#ifdef BEHIND` and `#endif`, unless the app uses that part, or one of several. In a script these lines
+/// are comments.
 fn without_parts(shader: str, uses: Vec<str>) -> str {
     let out: Vec<str> = []
     let open = true
@@ -220,7 +221,7 @@ fn page(app: str, module: str, release: bool = false) -> str needs { std.sys.Env
 }
 
 /// Puts a file in the folder of the website under a name with the hash of its content, and answers that name. It stands in addresses as it is.
-priv fn put_named(folder: str, bytes: Vec<u8>, stem: str, ending: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+fn put_named(folder: str, bytes: Vec<u8>, stem: str, ending: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let plain = std.bytes.Bytes.new()
     for b in std.bytes.of_str(stem) { plain.push_byte(if is_word(b) || b == '-' || b == '.' { b } else { '_' }) }
     let name = "${plain.to_str() ?? ""}.${cut(sha256(bytes), 0, 10)}$ending"
@@ -228,7 +229,7 @@ priv fn put_named(folder: str, bytes: Vec<u8>, stem: str, ending: str) -> str ne
     name
 }
 
-priv fn put_file(folder: str, path: str, stem: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+fn put_file(folder: str, path: str, stem: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let name = name_of(path)
     put_named(folder, std.sys.Fs.read(path)?, stem, rest(name, name.rfind(".") ?? name.len()))?
 }

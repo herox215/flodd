@@ -59,6 +59,8 @@ static bool allocate(Host *h) {
 
 // Makes the core draw everything again, into a buffer of our own.
 static bool use_cpu(Host *h) {
+    // A window that EGL had forgets the size of its pixels, and would get half of the memory that `show` fills.
+    ANativeWindow_setBuffersGeometry(h->window, 0, 0, WINDOW_FORMAT_RGBA_8888);
     fl_event(h->core, FL_RESIZE, 0, h->w, h->h, h->scale, 0);
     check("fl_event");
     return allocate(h);
@@ -82,6 +84,7 @@ static int32_t max(int32_t a, int32_t b) { return a > b ? a : b; }
 static void show(Host *h, ARect dirty) {
     ANativeWindow_Buffer out;
     if (ANativeWindow_lock(h->window, &out, &dirty) != 0) { h->repaint = true; return; }
+    if (out.format != WINDOW_FORMAT_RGBA_8888 && out.format != WINDOW_FORMAT_RGBX_8888) { LOG("the window has pixels of another size: %d", out.format); ANativeWindow_unlockAndPost(h->window); return; }
     int32_t left = dirty.left > 0 ? dirty.left : 0, right = min(dirty.right, min(h->width, out.width));
     int32_t top = dirty.top > 0 ? dirty.top : 0, bottom = min(dirty.bottom, min(h->height, out.height));
     for (int32_t y = top; y < bottom && left < right; y++)
@@ -135,7 +138,11 @@ JAVA(jlong, open)(JNIEnv *env, jclass type, jbyteArray fonts, jfloat w, jfloat h
     Host *host = calloc(1, sizeof *host);
     if (!host) return 0;
     jbyte *bytes = (*env)->GetByteArrayElements(env, fonts, NULL);
+#ifdef PLAIN_FONTS
+    if (bytes) host->core = fl_open_plain(w, h, scale, (uint8_t *)bytes, (size_t)(*env)->GetArrayLength(env, fonts));
+#else
     if (bytes) host->core = fl_open(w, h, scale, (uint8_t *)bytes, (size_t)(*env)->GetArrayLength(env, fonts));
+#endif
     check("fl_open");
     if (bytes) (*env)->ReleaseByteArrayElements(env, fonts, bytes, JNI_ABORT);
     if (!host->core) { LOG("the app did not open"); free(host); return 0; }
@@ -173,7 +180,6 @@ JAVA(void, surface)(JNIEnv *env, jclass type, jlong raw, jobject surface, jboole
     h->window_w = w;
     h->window_h = high;
     if (!h->window) { LOG("the surface has no window"); return; }
-    ANativeWindow_setBuffersGeometry(h->window, 0, 0, WINDOW_FORMAT_RGBA_8888);
     h->repaint = true;
     if (gpu && !h->gpu) h->gpu = new_gpu();
     if (!gpu || !flodd_gpu_window(h->gpu, h->window)) drop_gpu(h);

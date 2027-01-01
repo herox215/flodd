@@ -7,8 +7,8 @@
 /// moment or holds something of another size. Blood compares the hash of the type there.
 namespace command.small
 
-/// The hashes of the functions below together, in Blood 0.0.28. `flodd tool known FILE.ll` prints it too.
-priv const KNOWN_BOXES: str = "96ba5f22fd68dfed"
+/// The hashes of the functions below together, in Blood 0.0.29. `flodd tool known FILE.ll` prints it too.
+priv const KNOWN_BOXES: str = "cb202a7e71cb014f"
 
 /// The first words of a box: the box opened before it, its number, and its size together with its state, 1 when it is there and 2 when it is taken out.
 priv const RESERVE: str = """
@@ -34,7 +34,9 @@ priv const PUBLISH: str = """
 """
 priv const CLAIM: str = """
   %r = tail call fastcc i64 @small.claim(i64 %arg_0, i64 %arg_3, i64 %arg_1)
-  ret i64 %r
+  %a = insertvalue { i64, i64 } poison, i64 %r, 0
+  %b = insertvalue { i64, i64 } %a, i64 %r, 1
+  ret { i64, i64 } %b
 """
 priv const LEASE: str = """
   %r = tail call fastcc i64 @small.claim(i64 %arg_0, i64 %arg_2, i64 1)
@@ -54,7 +56,7 @@ priv const UNCLAIM: str = """
 /// Takes the box out of the list and frees it.
 priv const FREE: str = """
 entry:
-  %p = inttoptr i64 %arg_1 to ptr
+  %p = inttoptr i64 %arg_2 to ptr
   br label %look
 look:
   %at = phi ptr [ @small.boxes, %entry ], [ %one, %look ]
@@ -64,7 +66,7 @@ look:
 out:
   %next = load ptr, ptr %p, align 8
   store ptr %next, ptr %at, align 8
-  %r = tail call fastcc i8 @FREE(i64 %arg_1, i64 %arg_2)
+  %r = tail call fastcc i8 @FREE(i64 %arg_2, i64 %arg_3)
   ret i8 0
 """
 /// Finds the box with this number, size and state, and turns its state around: who takes it out has it alone until it is back.
@@ -110,12 +112,13 @@ priv fn box_body(short: str) -> str {
     match short {
         "rt.hot_slot_reserve" => RESERVE
         "rt.hot_slot_publish" => PUBLISH
-        "rt.hot_slot_claim" => CLAIM
+        "rt.hot_slot_lease_status" => CLAIM
         "rt.hot_slot_lease_idle_scoped" => LEASE
         "rt.hot_slot_unclaim_leased" => UNCLAIM
         "rt.hot_slot_mark_taken" | "rt.hot_slot_finish_put" | "rt.hot_slot_unclaim_and_unlink" => "  ret i8 0\n"
         "rt.hot_slot_leased_ok" => "  ret i1 true\n"
-        "hot.hot_lease_unwind_depth" => "  ret i64 0\n"
+        // The generation of a place in the table, which a number that is never used again does without.
+        "rt.hot_slot_leased_gen" | "hot.hot_lease_unwind_depth" => "  ret i64 0\n"
         "hot.box_free_empty" => FREE
         _ => ""
     }

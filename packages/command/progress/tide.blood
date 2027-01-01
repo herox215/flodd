@@ -44,7 +44,7 @@ pub struct Tide { priv shore: std.sync.Mutex<Shore>, priv live: bool }
 fn now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
 
 /// `names` are the steps, from left to right.
-fn Tide.open(names: Vec<str>) -> Tide needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Tty } {
+fn Tide.open(names: Vec<str>) -> Tide needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.os.Libc } {
     let live = std.sys.Stdio.is_tty(1) && std.sys.Stdio.is_tty(2) && std.sys.Env.var("TERM") != .Some("dumb")
     let (wide, tall) = if live { room() } else { (0i64, 0i64) }
     let shore = Shore { steps: names.map { n => Step { name: n.clone() } }, wide, tall, colored: command.has_color(), begun: now() }
@@ -54,7 +54,7 @@ fn Tide.open(names: Vec<str>) -> Tide needs { std.sys.Clock, std.sys.Env, std.sy
 fn Tide.is_live(t: Tide) -> bool { t.live }
 
 /// Begins again with other steps: what stood high runs off first.
-fn Tide.renew(t: Tide, names: Vec<str>) needs { std.sys.Clock, std.sys.Stdio, std.sys.Tty } {
+fn Tide.renew(t: Tide, names: Vec<str>) needs { std.sys.Clock, std.sys.Stdio, std.sys.Tty, std.os.Libc } {
     if !t.live { return }
     let at = now()
     let (wide, tall) = room()
@@ -80,7 +80,7 @@ fn Tide.words(t: Tide, text: str) needs { std.sys.Clock } {
 
 /// Blood runs down in up to `most` rows, see blood.blood, until `dry`: there is nothing else to look at yet, and `what` is being done.
 /// Blood that runs already goes on, with the new words.
-fn Tide.pour(t: Tide, what: str, most: i64) needs { std.sys.Clock, std.sys.Stdio, std.sys.Tty } {
+fn Tide.pour(t: Tide, what: str, most: i64) needs { std.sys.Clock, std.sys.Stdio, std.sys.Tty, std.os.Libc } {
     if !t.live { return }
     let at = now()
     let (wide, high) = window()
@@ -98,12 +98,12 @@ fn Tide.dry(t: Tide) needs { std.sys.Stdio } {
 }
 
 /// How wide and high the water can be here.
-priv fn room() -> (i64, i64) needs { std.sys.Tty } {
+priv fn room() -> (i64, i64) needs { std.sys.Tty, std.os.Libc } {
     let (wide, high) = window()
     (std.num.min(wide - 1, 100), if high < 14 { 0 } else { ROWS })
 }
 
-priv fn window() -> (i64, i64) needs { std.sys.Tty } {
+priv fn window() -> (i64, i64) needs { std.sys.Tty, std.os.Libc } {
     let screen = std.os.from_raw(2)
     let asked: Option<std.sys.Winsize> = try std.sys.Tty.winsize(screen)
     // It stays open for everything after this.

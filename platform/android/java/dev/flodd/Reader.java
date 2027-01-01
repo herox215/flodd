@@ -7,6 +7,8 @@ import android.graphics.Rect;
 import android.icu.text.BreakIterator;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.SpannableString;
+import android.text.style.LocaleSpan;
 import android.util.SparseArray;
 import android.view.MotionEvent;
 import android.view.View;
@@ -22,6 +24,8 @@ import android.view.accessibility.AccessibilityNodeInfo.RangeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
 import android.view.autofill.AutofillManager;
 import android.view.autofill.AutofillValue;
+import android.view.textclassifier.TextClassificationManager;
+import android.view.textclassifier.TextLanguage;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -30,6 +34,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -101,6 +106,8 @@ final class Reader extends AccessibilityNodeProvider {
         final Rect box = new Rect();
         float value, reach, height;
         String label = "", content = "", testId = "";
+        /** The control beside a text whose name has the same words, so that nobody needs to hear them twice. */
+        Entry echo;
 
         boolean is(int flag) { return (flags & flag) != 0; }
         boolean secret() { return role == FIELD && (value == PASSWORD || value == NEW_PASSWORD); }
@@ -113,8 +120,8 @@ final class Reader extends AccessibilityNodeProvider {
         boolean covers() { return role == DIALOG || role == MENU; }
         /** Holds others, which a service counts, or jumps to. */
         boolean holds() { return role == TABS || role == CHOICES || role == NAVIGATION || role == MAIN || role == TABLE; }
-        /** Has nothing to say itself. The name of what covers all else is said when it opens. */
-        boolean silent() { return holds() || covers() || label.isEmpty() && (scrolls() || role == ROW || role == GROUP || role == IMAGE || role == CELL || role == HEAD); }
+        /** Has nothing to say itself, or a control beside it does. The name of what covers all else is said when it opens. */
+        boolean silent() { return echo != null || holds() || covers() || label.isEmpty() && (scrolls() || role == ROW || role == GROUP || role == IMAGE || role == CELL || role == HEAD); }
         /** The same thing at another place of the app's tree. */
         boolean like(Entry e) {
             return role == e.role && label.equals(e.label) && testId.equals(e.testId) && (parent == null ? e.parent == null : e.parent != null && parent.id == e.parent.id);
@@ -145,6 +152,9 @@ final class Reader extends AccessibilityNodeProvider {
     private Map<Long, Entry> byId = new HashMap<>();
     /** The numbers given so far. What comes back from below a dialog has its old one, so a service finds its place again. */
     private final Map<Long, Integer> numbers = latest();
+    /** The texts whose language is found, and that language if it is not the one of the system. */
+    private String judged;
+    private volatile LocaleSpan tongue;
     private int next = 1, reading = NOBODY, hovered = NOBODY, clicked = NOBODY;
     /** The page or layer that is open, as the app and as services call it, and the page below a layer with its heading and all that is on it. */
     private String name = "", title = "", page = "";
@@ -169,7 +179,9 @@ final class Reader extends AccessibilityNodeProvider {
     private long last;
     private final Runnable later = () -> { waiting = false; refresh(); };
     private final Runnable again = () -> { if (!title.isEmpty()) call(AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_TITLE, title); };
-    private final AccessibilityManager.TouchExplorationStateChangeListener touched = on -> front();
+    /** Runs when a service that reads the screen starts or stops. */
+    Runnable around = () -> { };
+    private final AccessibilityManager.TouchExplorationStateChangeListener touched = on -> { front(); around.run(); };
 
     /** acted runs after a request changed the app and asks for a frame.
      * mark shows where the service reads; the box is empty while it reads nothing. typing may be null in an app without fields. */
@@ -241,7 +253,8 @@ final class Reader extends AccessibilityNodeProvider {
         // Later entries lie above or inside earlier ones.
         for (int i = entries.size() - 1; i >= 0; i--) {
             Entry e = entries.get(i);
-            if (!e.is(AWAY) && !e.silent() && seen(e).contains(x, y)) return e.number;
+            // The words beside a control are as good as the control.
+            if (!e.is(AWAY) && (!e.silent() || e.echo != null) && seen(e).contains(x, y)) return (e.echo == null ? e : e.echo).number;
         }
         return NOBODY;
     }
@@ -283,6 +296,49 @@ final class Reader extends AccessibilityNodeProvider {
 
     private static ByteBuffer room(int bytes) { return ByteBuffer.allocateDirect(bytes).order(ByteOrder.LITTLE_ENDIAN); }
 
+    /** Finds the texts that the name of a control repeats: those right before it, or the one behind something to tick. */
+    private static void echo(List<Entry> list) {
+        for (int i = 0; i < list.size(); i++) {
+            Entry e = list.get(i), before = list.get(Math.max(0, i - 1));
+            if (e.role != TEXT || !e.testId.isEmpty()) continue;
+            if ((before.role == CHECKBOX || before.role == SWITCH || before.role == CHOICE) && before.label.equals(e.label)) { e.echo = before; continue; }
+            String all = "";
+            int to = i;
+            while (to < list.size() && to < i + 8 && list.get(to).role == TEXT) all += ", " + list.get(to++).label;
+            if (to == list.size()) continue;
+            Entry of = list.get(to);
+            if ((of.is(TAPS) || of.role == SLIDER || of.role == PROGRESS || of.role == FIELD) && (", " + of.label).endsWith(all)) e.echo = of;
+        }
+    }
+
+    /**
+     * Finds the language by the words, because an app may know only one or let the person choose. The voice of the phone reads another
+     * one as if it were its own.
+     */
+    private void listen(List<Entry> list) {
+        StringBuilder all = new StringBuilder();
+        for (Entry e : list) if (e.role != FIELD && all.length() < 500) all.append(e.label.replaceAll("\\d", "")).append('\n');
+        String now = all.toString();
+        if (Build.VERSION.SDK_INT < 29 || now.length() < 40 || now.equals(judged)) return;
+        judged = now;
+        // The system does not answer on this thread.
+        new Thread(() -> {
+            TextLanguage is = view.getContext().getSystemService(TextClassificationManager.class).getTextClassifier().detectLanguage(new TextLanguage.Request.Builder(now).build());
+            if (is.getLocaleHypothesisCount() == 0 || is.getConfidenceScore(is.getLocale(0)) < 0.8f) return;
+            Locale one = is.getLocale(0).toLocale();
+            tongue = one.getLanguage().equals(Locale.getDefault().getLanguage()) ? null : new LocaleSpan(one);
+        }).start();
+    }
+
+    /** The words with their language, if it is another than that of the system. */
+    private CharSequence spoken(String words) {
+        LocaleSpan is = tongue;
+        if (is == null) return words;
+        SpannableString out = new SpannableString(words);
+        out.setSpan(is, 0, words.length(), 0);
+        return out;
+    }
+
     /** Brings the entries up to date. */
     private void read() {
         if (!dirty || closed) return;
@@ -321,6 +377,8 @@ final class Reader extends AccessibilityNodeProvider {
             known.put(e.number, e);
             ids.put(e.id, e);
         }
+        echo(list);
+        listen(list);
         Entry was = byNumber.get(reading);
         if (was != null && !ids.containsKey(was.id)) for (Entry e : list) {
             // What comes before it can give it another id. To a service it stays the same.
@@ -487,7 +545,7 @@ final class Reader extends AccessibilityNodeProvider {
     private void call(int change, String words) {
         AccessibilityEvent event = event(View.NO_ID, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
         event.setContentChangeTypes(change);
-        event.getText().add(words);
+        event.getText().add(spoken(words));
         send(event);
     }
 
@@ -556,7 +614,7 @@ final class Reader extends AccessibilityNodeProvider {
     private void announce(Entry e, int change, String words) {
         AccessibilityEvent event = event(e.number, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
         event.setContentChangeTypes(change);
-        if (words != null) event.getText().add(words);
+        if (words != null) event.getText().add(spoken(words));
         event.setContentDescription(e.label);
         send(event);
     }
@@ -760,10 +818,11 @@ final class Reader extends AccessibilityNodeProvider {
         box.offset(corner[0], corner[1]);
         info.setBoundsInScreen(box);
 
-        if (e.text()) info.setText(e.label);
+        if (e.echo != null) info.setImportantForAccessibility(false);
+        else if (e.text()) info.setText(spoken(e.label));
         else if (e.role == MAIN && Build.VERSION.SDK_INT >= 34) { if (!e.label.isEmpty()) info.setContainerTitle(e.label); }
         // A field has a hint, and what covers all else is the title of the whole.
-        else if (e.role != FIELD && !e.covers() && !e.label.isEmpty()) info.setContentDescription(e.label);
+        else if (e.role != FIELD && !e.covers() && !e.label.isEmpty()) info.setContentDescription(spoken(e.label));
         if (Build.VERSION.SDK_INT >= 30) info.setStateDescription(state(e));
         if (!e.words().isEmpty()) {
             info.setMovementGranularities(STEPS);
@@ -801,7 +860,7 @@ final class Reader extends AccessibilityNodeProvider {
             case PROGRESS: info.setRangeInfo(percent(e)); break;
             case FIELD:
                 info.setText(e.content.isEmpty() ? e.label : e.content);
-                info.setHintText(e.label);
+                info.setHintText(spoken(e.label));
                 info.setShowingHintText(e.content.isEmpty());
                 info.setEditable(true);
                 info.setPassword(e.secret());

@@ -8,6 +8,10 @@ guide to write an app. All commands run in the main folder of the repository.
 `flodd` stands for `./flodd` here. Not every line needs to work on your computer: `flodd` names what is missing for a platform.
 
 ```sh
+node tools/test.mjs quick                            # before each push, about a minute: compiler, lint, tests, names, guide, and the limits of size and speed
+node tools/test.mjs                                  # everything that this computer can test; names what is missing for the rest
+node tools/test.mjs web/space android                # one test, or all whose name begins so; `--list` shows each with its command
+git config core.hooksPath tools/hooks                # once for each copy of the repository: no push without the quick tests
 blood test
 blood build tasks.main -o out/draw                   # native, writes PNG files
 out/draw assets/WorkSans.fonts out assets
@@ -20,55 +24,19 @@ flodd run tasks 'tap Rows'                           # uses an app without a win
 flodd test showcase                                  # plays the tests in examples/showcase/tests, which `flodd run --save` makes
 flodd check                                          # compiler, lint, tests, layout, names and size, with a place and a fix for each finding
 blood test -k "random steps" --seeds 0:3000 --release    # tries many random changes against a fresh start, `-k damaged` the same with broken files; `blood test` does eight of each
-node --test platform/agent/tests/run_test.mjs         # tests these three and `flodd api`
-node --test platform/agent/tests/mcp_test.mjs         # tests `flodd mcp`
-node platform/agent/tests/use_test.mjs                # tests `flodd use` and `flodd test --on` in a window of Linux, a terminal and a browser
 tools/flodd dev                                      # hot reload of an example in the browser, with --android on a device
 tools/size.sh                                        # how much apps grew since main
 tools/speed.sh                                       # which frames take more work than on main
-platform/small/tests/run.sh                          # compares apps with and without what `platform/small` changes, natively and for the web, and tests its heap
-platform/gpu/tests/run.sh                            # compares the OpenGL with the software renderer; tests/metal.m does it for spaces and effects on a Mac
-platform/android/tests/run.sh                        # opens a whole app in a window without a phone, and tests what TalkBack is told and how Android draws words, on a desktop JVM
-platform/ios/tests/run.sh                            # writes as the keyboard of iOS does and reads as VoiceOver, in the open simulator or with FOR=mac on a Mac
-platform/macos/tests/run.sh                          # asks an open app what VoiceOver is told, on a Mac
-platform/dev/program_test.sh                         # hot reload in a terminal; needs tmux
-node platform/linux/tests/window_test.mjs            # keys, timers and storage in a window of Linux; needs xvfb, xdotool and ImageMagick
-platform/android/dev/tests/run.sh                    # changes the code of a running app, as hot reload on Android and in windows does
-node platform/dev/build_test.mjs                      # builds a new app in a folder with a space, and opens it with `flodd serve`
-NODE_PATH=$(npm root -g) node platform/dev/dev_test.mjs            # changes the code of a new app in the browser, with `flodd dev`
-NODE_PATH=$(npm root -g) node platform/web/tests/decoder_test.mjs  # decodes pictures in a browser
-NODE_PATH=$(npm root -g) node platform/web/tests/found_test.mjs    # opens a website in two languages as a search engine and a messenger do
-NODE_PATH=$(npm root -g) node platform/web/tests/reader_test.mjs   # uses the web example with the keyboard and like a UI test
 maestro -p web test --headless -e URL=.. examples/tasks/maestro/web.yaml   # the same with Maestro, see the file
-platform/web/build.sh device && NODE_PATH=$(npm root -g) node platform/web/tests/device_test.mjs  # shares, takes photos, notifies, locates and scans
-platform/web/build.sh code && platform/web/build.sh remote && platform/web/build.sh nearby && platform/web/build.sh tilt && NODE_PATH=$(npm root -g) node platform/web/tests/call_test.mjs  # code in JavaScript, messages from a server, sensors
-platform/web/build.sh gear && NODE_PATH=$(npm root -g) node platform/web/tests/gear_test.mjs  # files, the clipboard, sounds, shortcuts and a line to a server
-platform/web/build.sh vault && NODE_PATH=$(npm root -g) node platform/web/tests/vault_test.mjs  # keeps a secret, signs in and records
-platform/web/build.sh primes && NODE_PATH=$(npm root -g) node platform/web/tests/compute_test.mjs  # counts prime numbers in a worker while pictures go on
-platform/web/build.sh chat && NODE_PATH=$(npm root -g) node platform/web/tests/chat_test.mjs    # hears an answer in pieces
-platform/web/build.sh cinema && NODE_PATH=$(npm root -g) node platform/web/tests/views_test.mjs  # a video and a web page inside the app
-platform/web/build.sh space && NODE_PATH=$(npm root -g) node platform/web/tests/space_test.mjs  # catches blocks, and compares the graphics chip with the core
-platform/web/build.sh tumble && NODE_PATH=$(npm root -g) node platform/web/tests/matter_test.mjs # brings down a tower, with a worker and without
-platform/web/build.sh fox && NODE_PATH=$(npm root -g) node platform/web/tests/fox_test.mjs      # compares shadows, pictures on surfaces and figures of the graphics chip with those of the core
-platform/gpu/tests/glass.sh && out/glass/platform/web/build.sh fox && NODE_PATH=$(npm root -g) node platform/web/tests/glass_test.mjs   # the same with glass and a mixed layer over them
-platform/web/build.sh effects && NODE_PATH=$(npm root -g) node platform/web/tests/effect_test.mjs  # compares an effect from the graphics chip with that of the core
-platform/web/build.sh design && NODE_PATH=$(npm root -g) node platform/web/tests/look_test.mjs  # compares looks, glass and mixed layers of the graphics chip with those of the core
-platform/web/build.sh notes && NODE_PATH=$(npm root -g) node platform/web/tests/letters_test.mjs   # sees that a word waits for its letters, when the fonts come in two parts
-platform/web/build.sh notes && NODE_PATH=$(npm root -g) node platform/web/tests/database_test.mjs  # keeps notes, in several tabs and on a full disk
-platform/web/build.sh lake && NODE_PATH=$(npm root -g) node platform/web/tests/lake_test.mjs    # compares sky, mirrors, lamps, the glow and dust of the graphics chip with those of the core
-platform/web/build.sh && NODE_PATH=$(npm root -g) node platform/web/tests/pictures_test.mjs      # compares a picture that a release made smaller with its file
-NODE_PATH=$(npm root -g) node platform/web/tests/resize_test.mjs   # changes the size of the window and sees no empty picture
-platform/database/tests/run.sh                       # tests the SQLite of the native hosts
-node platform/first/picture_test.mjs                  # tests the ready-made first picture
-NODE_PATH=$(npm root -g) node platform/web/tests/site_test.mjs     # uses the website: addresses, Back, zoom, wheel, links
-platform/web/build.sh hello && NODE_PATH=$(npm root -g) node platform/web/tests/halves_test.mjs  # sees the first frame before the second half of the module, and taps early
-NODE_PATH=$(npm root -g) node platform/web/tests/install_test.mjs  # after `platform/web/build.sh walks` too: installs both websites, starts them without a network and brings new versions out
-flodd serve out/tasks                                # opens the website here and on a phone at the USB cable
-platform/web/build.sh native && NODE_PATH=$(npm root -g) node platform/web/tests/system_test.mjs  # follows a dark, large and quiet system
-platform/web/build.sh scripts && NODE_PATH=$(npm root -g) node platform/web/tests/words_test.mjs  # writes in many scripts
 blood build bench.main -o out/bench
 out/bench assets/WorkSans.fonts
 ```
+
+- `tools/test.mjs` has one line for each test, with what it builds first and what it needs. A new file of tests needs a line there, or the command fails and names it.
+- Each test says at the top of its file what it does and how it runs alone. What it printed is in `out/tests/NAME.log`.
+- An example that has no test of its own is opened at least: `web/open`. `linux/open` and `android/open` start a finished program and the APK itself, as a person
+  gets them, because tests that run the code of an app see nothing of how it is packed: `platform/android/tests/open_test.sh FILE.apk [OLDER.apk]` takes any APK.
+- `.gitea/workflows/test.yml` runs the same on a server when somebody starts it there. Tests for a Mac, an emulator or a phone run where there is one; a real phone only when `ANDROID_SERIAL` names it.
 
 ## The command `flodd`
 
@@ -151,7 +119,8 @@ ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
 - `Routes` has `push`, `pop`, `replace` and `home`. Covered screens keep their scroll positions and cost no work.
 - A screen or dialog that closes is not built again while it leaves, so the app can drop its data at once.
 - `ui.sheet` is a dialog at the bottom edge. Both take all input while open.
-- Back closes the keyboard, then the dialog on top, then the screen, then leaves the app. `ui.on_back` adds a step of your own.
+- Back closes the keyboard, then the dialog on top, then the screen, then leaves the app. `ui.on_back` adds a step of your own, and the back button of `ui.app_bar` is
+  one if there is no other: the Back gesture of Android and two fingers that draw a Z for VoiceOver do what it does.
 
 ## Hot reload
 
@@ -721,6 +690,8 @@ w.address("notes/${s.open}", "Note ${s.open}")       // at the end of `on`: the 
 - With addresses, Back, Forward, reload, bookmarks and shared links lead to the right screen. `examples/tasks` has them. From a screen that was opened by its address,
   Back leads to where the person came from, such as a search, and only the app's own button leads to the screens below it. Google counts anything else as spam.
 - Wheel, arrow keys, Space, Page Up and Down, Home and End scroll smoothly. Ctrl with the wheel or two fingers zoom the page.
+  A phone that is asked for the desktop site gets a window of 980 pixels and zooms out. The app then draws as many pixels as the screen has, and up to one and a half times
+  as many each way once somebody zooms in.
 - With node, the build also runs the app and writes what it shows at first into the page. `platform/first` does this, and the app does
   not carry it:
   - The first frame for all usual windows, 0.5 to 5 KB compressed. Charts are in it, too. It shows before the app is there, and a tap on it reaches
@@ -821,6 +792,27 @@ for that out of what `flodd.json` says already, and an app that should also star
 - `sw.js` consists of the parts that an app needs, see `worker` in `packages/command/tools/page.blood`. A website has only one service worker.
 - To take `"offline"` away again, put a `sw.js` online that only calls `registration.unregister()`. Without the file, browsers keep the old
   one, which does no harm, because the network goes first.
+
+## Bare windows
+
+On Linux a window of GTK takes its time and memory before the app does anything. A small tool that has to be there at once does without:
+`"window": { "bare": true }` in `flodd.json`, or `BARE=1 platform/linux/build.sh APP` for one build. Its code stays as it is.
+
+| `hello` for Linux | window of GTK | bare |
+|---|---|---|
+| Program | 230 KB | 182 KB |
+| Complete on the screen after | 54 ms | 4 ms |
+| Memory | 31 MB | 1.3 MB |
+
+- The program speaks the protocol of X11 itself and sends the pixels that the core draws. It needs nothing but the C library, so it runs on every distribution
+  that is as new as the one that built it. On Wayland it runs through XWayland, which the usual desktops have.
+- Mouse, wheel, keyboard, letters with accents, the clipboard, dense screens, another size, timers, storage, links and dialogs work.
+- Who uses a screen reader cannot read such a window, and there is no input method for languages such as Chinese. So it is for tools that do not need them.
+- It has the letters of the app's own fonts and no others, so no emoji. Name further languages with `letters` in `flodd.json`.
+- It has no requests, pictures, databases, sound or other things of the device. The build stops for an app that uses them.
+- A window that rests gives back the memory of all places that have one colour.
+
+`platform/linux/bare.c` is the whole of it. `flodd dev` still shows the app in the browser or in a window of GTK.
 
 ## Large text
 
@@ -1279,7 +1271,7 @@ ui.icon_button(flodd.icons.DELETE, th.muted, .Remove(id))
   pixels stay too, because it rounds those of a WebP otherwise. Development builds, iOS, Linux and macOS keep all files. The code is in
   `packages/command/tools/pictures.blood` and `packages/command/webp`.
 - The app keeps encoded files by name. A renderer asks for the pixels when a picture is first visible, halved as
-  often as its size on screen allows, and forgets the longest unseen ones above 96 MB.
+  often as its size on screen allows, and forgets the longest unseen ones above 96 MB. On the graphics chip a window larger than a phone's keeps eight times its own pixels.
 - No frame waits for a picture. `style.bg`, or another size of the same picture, shows until the host has decoded it.
 - An SVG file is a picture like any other, for `ui.image`, `ui.web_image`, `g.picture` and `ui.picture_effect`. It is drawn with just the pixels that it is shown with, and again
   when its size changes, so it is always sharp. Until then its last size shows. Without `w` and `h` its box has the size that the file says.
@@ -1389,7 +1381,7 @@ ui.snackbar(s.gone, "Deleted", 0.0, th) { mut ui => ui.snackbar_action("Undo", t
 - `ui.range_slider(s.low, s.high, ("From", "To"), th) { a, b => Msg.Prices(a, b) }` chooses a stretch. Round in `on` to rest at steps.
   `"$low €", "$high €"` after the message is what a screen reader says of the two in place of a percentage; before a `ui.slider` that is `ui.amount("$low €")`.
 - `ui.sort_heads(names, shares, s.sorted, th) { to => Msg.Sort(to) }` are the heads of a table; the rows below are a `ui.cells` each, which the app puts in order.
-- A menu opens beside the control that was tapped last. End a `snackbar` with `w.after(4000.0, ..)`.
+- A menu opens beside the control that was tapped last. End a `snackbar` with `w.linger(4000.0, ..)`, which gives people with a screen reader more time.
 - A row, column or stack without a colour lets touch through beside its children, so it can place something over a list.
 
 ## Emoji and all scripts
@@ -1434,15 +1426,27 @@ let safe = ui.insets                                    // read them after it
 
 ## Screen readers and keyboard
 
-The widgets tell a screen reader what they are, and the web host makes everything reachable with Tab. An app adds names
-where no text says it:
+The widgets tell a screen reader what they are, and everything can be reached with Tab. Most of it needs no word from an app:
+
+- A switch, checkbox, slider, field or progress bar without a name is called like the words beside it, as the eye reads them: those before it in its row or column,
+  or behind a checkbox. On a phone these words are then not read a second time.
+- A text in the style `th.title()` or `th.heading()` is a heading, and one from `flodd.icons` in a `ui.icon_button` has an English name: "Delete", "Back", "More".
+- A page, dialog, menu or list says its name when it opens, a reader goes back to where it was when it closes, and it goes on with the next row when one is deleted.
+- Large text, bold text, more contrast and less movement come from the settings of the system. `flodd run APP 'system bold contrast text 2'` shows them.
+- A phone hears in which language the texts are, so a German phone reads an English app with an English voice. A website says it with `"language"` in `flodd.json`.
+- `ui.markdown` tells headings, and a table with its rows and columns. A date picker says the month that one goes on to.
+- What goes by itself, such as a `snackbar`, stays six times as long with `w.linger(4000.0, ..)` for people who listen to the screen or asked Android for more time.
+- A finger that just misses a control smaller than 44 pixels still hits it, unless something else lies there.
+- `flodd check` warns of what is left: a control without a name, a picture without one, faint texts, small controls, and texts in another language than `flodd.json` says.
+
+An app adds names where no text says it, or a better one:
 
 ```blood
-ui.label("Dark mode")                                   // names the next widget
-ui.switch(s.dark, th, .Dark)
-ui.meaning(flodd.Meaning { role: .Hidden })           // the label says it already
-ui.text("Dark", small)
-ui.heading("Tasks", big)
+ui.label("Remove Milk")                                 // names the next widget, here better than "Delete"
+ui.icon_button(flodd.icons.DELETE, th.text, .Remove(id))
+ui.meaning(flodd.Meaning { role: .Hidden })           // nobody needs to hear this
+ui.text("* * *", small)
+ui.heading("Tasks", big)                                // for a style of your own
 ui.meaning(flodd.Meaning { role: .Heading })          // before a box: its texts are the heading. Around the button of what opens, the button stays a button
 ui.meaning(flodd.Meaning { role: .Status })           // read out when it changes
 ui.text("$done of $all done", small)
@@ -1479,12 +1483,14 @@ A role before a box tells what it holds. The ready blocks say theirs, so this is
 - `ui.wrong()` before a field of your own tells that what it holds is wrong. A `.Status` right after it says why.
 - Begin a page with `ui.heading`, or `ui.page`, which has one. A reader says it when the page opens, and goes back to where it was when the page or a dialog closes.
   When what it is on goes away, such as a deleted row, it goes on with what came after it. The keyboard does the same.
-- `ui.labels = flodd.Labels { tab: "Reiter", back: "Zurück", .. }` are the words that Flodd says itself, for an app in another language.
+- `ui.labels = flodd.Labels { tab: "Reiter", back: "Zurück", .. }` are the words that Flodd says itself, for an app in another language. It also names its icon buttons itself.
 - Arrow keys go from choice to choice in tabs, choices and menus, where Tab stops once. In tabs and choices this also picks.
 - `App.semantics` makes the list of what is on the screen. `Semantics.unnamed` counts controls without a name; expect 0
   in a test, as `examples/tasks/app_tests.blood` does.
 - An open dialog hides what lies below it, and lists tell their number of rows.
 - An app holds only the roles that it uses, in its program and in the script of its page.
+- On an iPhone VoiceOver goes on to what is below the edge, which then comes into sight, says the name of a group and the number of a tab, and jumps from one group, list or
+  heading to the next with its rotor. Two fingers that draw a Z go back.
 - The list is made only when a host asks for it. On the web `reader.js` keeps invisible elements over the canvas, so
   the browser does focus, keys and names. On Android `Reader.java` answers TalkBack, and does nothing without it.
 - In a field TalkBack offers to select, cut, copy and paste, and its gestures move the caret by letters, words and paragraphs, but not by lines.
@@ -1576,6 +1582,7 @@ answer has no `ANIMATING` bit. `packages/flodd/embed.blood` documents event kind
 | Export | Purpose |
 |---|---|
 | `fl_open(w, h, scale, fonts)` | Opens the app with a file of [packed fonts](#size), answers a handle |
+| `fl_open_plain(w, h, scale, fonts)` | The same with plain fonts. The host calls one of the two, and the program has only the code of that one |
 | `fl_event(handle, kind, id, a, b, c, time)` | Touch, mouse, wheel, key, resize, insets, pause, use of the system's fonts. Answers `USED`, `COPY`, `PASTE`, and `HAND` or `BEAM` for `HOVER` |
 | `fl_text(handle, utf8)` | Text from a simple keyboard or the clipboard, for the place of the selection. A word in preview stays |
 | `fl_field(handle, utf8, at)` | The focused field: text, selection, preview, place of the caret, number of the field, one or several lines |
@@ -1706,7 +1713,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 | | Before | Now |
 |---|---|---|
 | Android APK of `tasks`, without its two pictures | 1,555 KB | 209 KB |
-| Android APK of `hello` | | 110 KB |
+| Android APK of `hello` | | 120 KB |
 | Linux package of `hello` | | 114 KB |
 | Both fonts | 39 KB | 20 KB |
 | Web: `tasks`, compressed, without fonts and pictures | 200 KB, and 287 KB for the first picture | 130 KB, and 29 KB for the script and the ready-made first picture |
@@ -1733,6 +1740,8 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
   linked a second time with it. Nothing else about the functions changes. An app with a `ui.space` keeps the order of the calls on Android.
 - Emoji and all scripts are 12 KB of each web app and 35 KB of each APK, because any text can contain them.
 - `tools/size.sh` compares the working tree with `main`. Run it before a merge. A new widget must not change `hello`.
+- `tools/limits.txt` has limits for both that do not move with `main`, so that many small steps do not add up. `tools/test.mjs limits` fails above one. After a change that makes
+  something smaller or faster, `tools/limits.mjs --write` lowers them. To raise one takes `RAISE=1` and a reason in the commit.
 - `tools/speed.sh` does the same for the work that frames take, with the cases in `examples/bench`. Run it before a merge that changes how things are built, laid out or drawn. It fails when a case takes over 2 % more. `tools/speed.sh origin/main solids swarm soft-3d` runs only the spaces. It counts what the processor does, not the graphics chip.
 - A control written over the primitives costs nothing until a view calls it. A new `Kind` or `Cmd`, an `fl_*` export, and
   anything named in a table of all widgets are in every app.
@@ -1758,6 +1767,8 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
   nothing: every outline, width and kerning pair is the same. `tools/flodd font REGULAR.ttf BOLD.ttf OUT.fonts` makes such a file, `packages/command/fonts/model.blood` explains the
   format, and `packages/flodd/unpack.blood` reads it, faster than the TrueType files before: `hello` opens in 3.3 ms instead of 8.0. Every further font of a
   family is kept as what differs from the one before it.
+- An app for Android and a bare window carry plain fonts instead, which `packages/flodd/plain.blood` reads: the same glyphs in 38 KB, or 24 KB inside of an APK. Unpacking took most of
+  the time in which a small app starts: `hello` in a bare window is complete after 4 ms instead of 7. `tools/flodd plain FILE.fonts OUT` makes such a file, and the builds do it by themselves.
 - `"fonts": ["assets/Inter-Regular.ttf", "assets/Inter-Bold.ttf", "assets/Lora-Regular.ttf"]` in `flodd.json` gives an app fonts of its own, as many families,
   weights and slants as it names. The files say their family and weight themselves, and the first one's family is what a text has without `.family(..)`.
   Only the letters that the app's languages need are packed: a font costs 3 to 10 KB. Take TrueType files (.ttf) with one weight each; the build says so if a

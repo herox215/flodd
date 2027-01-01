@@ -1,0 +1,39 @@
+/// The language that the texts of an app are in, by the small words that no sentence does without. A screen reader, and the browser that offers a
+/// translation, go by what flodd.json says, and nobody hears that it is wrong before somebody who needs it does.
+namespace command.agent
+
+/// Words that the others do not have.
+priv const TONGUES: [(str, str, str); 7] = [
+    ("en", "English", " the and is with your this of you for are to it "),
+    ("de", "German", " der und ist nicht mit ein eine auf für sie das zum "),
+    ("fr", "French", " les des est une pour avec vous dans et du sur "),
+    ("es", "Spanish", " el los las por está y tu más del su "),
+    ("it", "Italian", " il gli è di che tuo sono della più "),
+    ("pt", "Portuguese", " os uma não você em seu ao são mais "),
+    ("nl", "Dutch", " het een van niet voor je dat zijn op "),
+]
+
+/// How many of these words the texts have, for each language.
+fn small_words(texts: [str]) -> Vec<u64> {
+    let counts: Vec<u64> = [0, 0, 0, 0, 0, 0, 0]
+    let marks = pattern("[\\s.,:;!?()]+")
+    for text in texts {
+        for word in marks.replaced(text.lower(), " ").split(" ") {
+            if word.is_empty() { continue }
+            for n in 0..counts.len() { if TONGUES[n].2.contains(" $word ") { counts[n] += 1 } }
+        }
+    }
+    counts
+}
+
+/// What to say when flodd.json names another language than the texts are in, or "".
+fn wrong_tongue(counts: Vec<u64>, said: str, all: Vec<str>) -> str {
+    let (best, own) = (0u64, 0u64)
+    for n in 0..counts.len() {
+        if counts[n] > counts[best] { best = n }
+        if said == TONGUES[n].0 { own = counts[n] }
+    }
+    let (code, name, _) = TONGUES[best]
+    if counts[best] < 8 || counts[best] < own * 3 || said.is_empty() || said == code || all.contains(code) { return "" }
+    "\"language\" is ${quote(said)}, but the texts are ${name} | fix: \"language\": \"$code\", or both in \"languages\". Screen readers in a browser go by it"
+}

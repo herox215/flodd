@@ -1,0 +1,33 @@
+namespace flodd
+
+priv fn small_view(_s: Vec<u64>, mut ui: Ui<u64>) {
+    ui.stack(Style { w: .Fill, h: .Fill, pad: Insets.all(40.0) }) { mut ui =>
+        ui.column(Style { gap: 60.0 }) { mut ui =>
+            ui.row(Style { gap: 8.0 }) { mut ui => for i in 1..3u64 { ui.tappable(Style { w: .Px(20.0), h: .Px(20.0), bg: Color.hex(0x000000) }, i) { _ui => () } } }
+            ui.tappable(Style { w: .Px(60.0), h: .Px(60.0), bg: Color.hex(0x000000) }, 3) { _ui => () }
+        }
+    }
+}
+
+priv fn small_on(mut s: Vec<u64>, move m: u64, mut _w: Work<u64>) { s.push(m) }
+
+priv fn taps(x: f32, y: f32, mouse: bool) -> Vec<u64> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Vec<u64>, u64>([], test_fonts()?, 200.0, 300.0)
+
+    let _ = app.frame(0.0, small_view, small_on)
+    let _ = app.event(.Down { x, y, t: 0.0, mouse }, small_view, small_on)
+    let _ = app.event(.Up { x, y, t: 50.0 }, small_view, small_on)
+    app.state.clone()
+}
+
+test "a finger that just misses something small still means it, but not something large, and a mouse means what it is on" {
+    provide { std.sys.Host } {
+        assert taps(50.0, 50.0, false)? == [1]
+        // The first is from 40 to 60 and lacks 12 pixels on each side.
+        assert taps(50.0, 30.0, false)? == [1] && taps(30.0, 50.0, false)? == [1] && taps(50.0, 70.0, false)? == [1]
+        assert taps(50.0, 26.0, false)?.is_empty() && taps(50.0, 30.0, true)?.is_empty()
+        // Between two of them the nearer one.
+        assert taps(62.0, 50.0, false)? == [1] && taps(66.0, 50.0, false)? == [2]
+        assert taps(70.0, 110.0, false)?.is_empty() && taps(70.0, 150.0, false)? == [3] && taps(105.0, 150.0, false)?.is_empty()
+    }
+}

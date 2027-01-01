@@ -8,7 +8,7 @@ namespace flodd
 pub struct Effect { id: u64, code: str }
 
 /// An effect on the page. `stamp` is another number for another picture, and `moves` says that the next one comes soon.
-struct EffectView { id: u64, effect: Effect, inputs: Vec<f32> = [], moves: bool = false, stamp: u64 = 0, pictures: Vec<u64> = [], since: f64 = STAYS }
+struct EffectView { id: u64, effect: Effect, inputs: Vec<f32> = [], moves: bool = false, stamp: u64 = 0, pictures: Vec<u64> = [], since: f64 = STAYS, epoch: u32 = 0 }
 
 /// Since when an effect has these inputs, if they came in place of others: a page that scrolls or a mouse brings the next ones soon. The time is known
 /// with the next frame.
@@ -124,14 +124,8 @@ priv fn needs_effects(mut t: Tree, n: u32, e: Effect, inputs: [f32], moves: bool
     let id = t.nodes[n.to_u64()].id
     let k: u64 = 0
     while k < t.effects.len() && t.effects[k].id != id { k += 1 }
-    if k == t.effects.len() {
-        // That of a node that is gone makes room.
-        k = 0
-        while k < t.effects.len() && t.find(t.effects[k].id) != NIL { k += 1 }
-        if k == t.effects.len() { t.effects.push(EffectView { id, effect: e.clone() }) }
-        t.effects[k].id = id
-        t.effects[k].stamp = 0
-    }
+    if k == t.effects.len() { t.effects.push(EffectView { id, effect: e.clone() }) }
+    t.effects[k].epoch = t.nodes[n.to_u64()].epoch
     let known = t.effects[k].stamp != 0 && t.effects[k].effect.id == e.id
     let same = known && t.effects[k].inputs == inputs
     if same && (t.effects[k].moves == moves || t.effects[k].since != STAYS) { return }
@@ -144,6 +138,18 @@ priv fn needs_effects(mut t: Tree, n: u32, e: Effect, inputs: [f32], moves: bool
     for v in inputs { t.effects[k].inputs.push(v) }
     t.effects[k].moves = moves || turns
     t.nodes[n.to_u64()].repaint = true
+}
+
+/// Drops those whose box is gone, or is there without an effect now.
+@inline(never)
+fn Tree.drop_effects(mut t: Tree) {
+    let k: u64 = 0
+    while k < t.effects.len() {
+        if t.still_has(t.effects[k].id, t.effects[k].epoch) { k += 1; continue }
+        let last = t.effects.len() - 1
+        t.effects.swap(k, last)
+        t.effects.truncate(last)
+    }
 }
 
 /// Lets effects stay that nothing has turned for a while. A graphics chip draws both in the same way, unless the screen has very many pixels.
@@ -171,9 +177,10 @@ fn paint_effect(t: Tree, i: u64, rect: Rect, above: f32, mut out: DisplayList, p
     let at: u64 = 0
     while at < out.effects.len() && out.effects[at].id != e.id { at += 1 }
     if at == out.effects.len() {
-        // The list has no more of them than the tree.
-        if at >= t.effects.len() { out.effects.clear(); at = 0 }
-        out.effects.push(EffectView { id: e.id, effect: e.effect.clone() })
+        // One that the tree has no more makes room.
+        at = 0
+        while at < out.effects.len() && t.effects.any({ other => other.id == out.effects[at].id }) { at += 1 }
+        if at == out.effects.len() { out.effects.push(EffectView { id: e.id, effect: e.effect.clone() }) } else { out.effects[at] = EffectView { id: e.id, effect: e.effect.clone() } }
     }
     if out.effects[at].stamp == 0 || out.effects[at].effect.id != e.effect.id || out.effects[at].moves != e.moves || out.effects[at].inputs != e.inputs || out.effects[at].pictures != e.pictures {
         out.pictures.stamps += 1
