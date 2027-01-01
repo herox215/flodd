@@ -231,8 +231,8 @@ pub fn Work.remove<Msg>(mut w: Work<Msg>, key: str) -> u32 { w.order(device_keep
 @inline(never)
 priv fn device_keep(job: Job, key: str, bytes: [u8]) -> Order { Order { job, name: key.clone(), body: bytes.to_vec() } }
 
-/// Opens a page in a new tab, or on a phone in the browser. `url` starts with `https:`, `http:`, `mailto:` or
-/// `tel:`. Browsers allow it only in answer to a tap or key.
+/// Opens a page in a new tab, or in the same one if it belongs to this website, or on a phone in the browser.
+/// `url` starts with `https:`, `http:`, `mailto:` or `tel:`. Browsers allow a new tab only in answer to a tap or key.
 pub fn Work.open<Msg>(mut w: Work<Msg>, url: str) { let _ = w.order(device_open(url)) }
 
 @inline(never)

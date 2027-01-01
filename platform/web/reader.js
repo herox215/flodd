@@ -489,7 +489,7 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       node.set.address = s.content
       const to = address(s.content)
       attribute(node, "href", to)
-      attribute(node, "target", to && "_blank")
+      attribute(node, "target", to && !to.startsWith(`${location.origin}/`) ? "_blank" : null)
       attribute(node, "rel", to && "noopener")
       // Without an address the browser would neither focus nor name it.
       attribute(node, "role", to ? null : "link")

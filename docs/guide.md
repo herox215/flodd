@@ -674,7 +674,7 @@ the same as in a browser. An app that is open already goes there, when it asked 
 ```blood
 .Start => w.visit(.Went)                             // asks for the address that the page was opened with
 .Went => { if w.reply() is .Ok(r) { s.go(r.text()) }; w.visit(.Went) }
-.More => w.open("https://example.org")               // a new tab, or the browser on a phone
+.More => w.open("https://example.org")               // a new tab, the same one within a website, or the browser on a phone
 }
 w.address("notes/${s.open}", "Note ${s.open}")       // at the end of `on`: the URL behind # and the name of the tab
 ```

@@ -8,14 +8,16 @@ import { createRequire } from "node:module"
 const { chromium } = createRequire(import.meta.url)("playwright")
 
 const KINDS = { ".html": "text/html", ".wasm": "application/wasm", ".fonts": "application/octet-stream", ".jpg": "image/jpeg", ".png": "image/png" }
-const asked = []
+const asked = [], ELSEWHERE = "https://blood-lang.org"
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://x").pathname.replace(/\/$/, "/index.html")
   asked.push(path)
   // The pictures arrive late, which must not hold up the first frame.
   if (/\.(jpg|png)$/.test(path)) await new Promise(done => setTimeout(done, 700))
   try {
-    const body = await readFile(new URL(`../../../out${path}`, import.meta.url))
+    // Below /linked/ an app links to this website where it has the address of another one, which is as long.
+    const linked = path.startsWith("/linked/"), body = await readFile(new URL(`../../../out${path.replace("/linked/", "/")}`, import.meta.url)), at = linked ? body.indexOf(ELSEWHERE) : -1
+    if (at > 0) body.write(site.slice(0, -1), at)
     res.writeHead(200, { "Content-Type": KINDS[extname(path)] }).end(body)
   } catch { res.writeHead(404).end() }
 })
@@ -250,6 +252,19 @@ const tests = {
       assert.equal(context.pages().length, 1)
       assert.ok(await get("heading", "Grid").count() > 0)
     }
+  },
+  async "a link to another page of the same website opens in the same tab, and Back leads to the app again"() {
+    const { context, page, get, tap } = await open("linked/gallery/")
+    await page.route(site, r => r.fulfill({ contentType: "text/html", body: "there" }))
+    await tap(get("button", "Grid"))
+    const link = get("link", "to the web")
+    await link.focus()
+    await page.waitForTimeout(500)
+    assert.deepEqual([await link.getAttribute("href"), await link.getAttribute("target")], [site, null])
+    await Promise.all([page.waitForURL(site), tap(link)])
+    assert.equal(context.pages().length, 1)
+    await page.goBack()
+    await get("button", "Grid").waitFor({ state: "attached" })
   },
   async "a link inside the app goes there, and the middle button opens it in a new tab"() {
     const { context, page, get, tap, path } = await open("blog/")

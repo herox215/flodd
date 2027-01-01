@@ -83,8 +83,10 @@ export function jobs({ e, app, canvas, lend, ask, decode, words, places, service
       else words.load().then(() => { reply(); ask() })
     }
     else if (kind === ORDER.open) {
+      // Another page of this website comes in the same tab, so that Back leads here again.
+      if (`${name}/`.startsWith(`${location.origin}/`)) location.href = name
       // Anything else, such as javascript:, could run code in this page.
-      if (/^(https?|mailto|tel):/i.test(name)) window.open(name, "_blank", "noopener")
+      else if (/^(https?|mailto|tel):/i.test(name)) window.open(name, "_blank", "noopener")
       else console.warn("not opened:", name)
     }
     else if (kind === ORDER.address) places.show(name, head)
