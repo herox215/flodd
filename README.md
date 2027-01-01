@@ -60,3 +60,5 @@ Flodd is early: its interface still changes, and Blood is a pre-alpha. Windows i
 
 [MIT](LICENSE). Parts of others keep theirs: [Work Sans](assets/WorkSans-OFL.txt) and [EB Garamond](docs/art/fonts/EBGaramond-OFL.txt) the SIL Open Font
 License, Google's Material Icons the [Apache License 2.0](assets/MaterialIcons-LICENSE.txt). SQLite is in the public domain.
+
+[![As seen on Open Source Alternatives](https://www.opensourcealternatives.to/badge-osa.svg)](https://www.opensourcealternatives.to)
