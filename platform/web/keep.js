@@ -49,8 +49,8 @@ const keeps = (mode, use, done) => {
 }
 DEVICE[ORDER.load] = ({ name }, done) => {
   const told = keeps("readonly", s => s.get(name), done)
-  // The first frame of an app that has saved something waits for this, see host.js. The answer itself comes right after `told`.
-  try { if (localStorage.flodd) DEVICE.kept = told.then(() => new Promise(next => setTimeout(next))) } catch {}
+  // The first frame of an app that has saved something waits for this, see host.js.
+  try { if (localStorage.flodd) DEVICE.kept = told } catch {}
 }
 DEVICE[ORDER.save] = ({ name, body }, done) => {
   // The ready-made first picture shows an app without saved data, so from now on it is left out.

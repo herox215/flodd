@@ -186,6 +186,34 @@ const tests = {
     await settle()
     assert.match(said.join(), /refused/)
   },
+  async "two fingers zoom the page at the place it was just scrolled to"() {
+    // The second finger comes while the first still scrolls, or both come to a page that rolls on.
+    for (const rolls of [false, true]) {
+      const { context, page, settle, scrolled } = await open("tasks/#rows", { hasTouch: true, isMobile: true })
+      // For a test tool the elements never lag behind the picture.
+      await page.addInitScript(() => Object.defineProperty(navigator, "webdriver", { value: false }))
+      await page.reload()
+      await settle()
+      const client = await context.newCDPSession(page)
+      const touch = (type, ...ys) => client.send("Input.dispatchTouchEvent", { type, touchPoints: ys.map((y, id) => ({ x: 200, y, id })) })
+      await touch("touchStart", 700)
+      for (let y = 680; y >= 300; y -= 20) await touch("touchMove", y)
+      if (rolls) {
+        await touch("touchEnd")
+        await page.waitForTimeout(200)
+        await touch("touchStart", 300)
+      }
+      await touch("touchStart", 300, 380)
+      // Fingers never stay quite in place, so the browser scrolls a bit, too.
+      for (let by = 5; by <= 60; by += 5) await touch("touchMove", 300 - by * 1.5, 380 + by)
+      await touch("touchEnd")
+      await settle()
+      const at = await scrolled()
+      assert.ok(await page.evaluate(() => visualViewport.scale) > 1.5)
+      assert.ok(rolls ? at > 450 : Math.abs(at - 392) < 40, `${at}`)
+      await context.close()
+    }
+  },
   async "Ctrl and the wheel are left to the browser"() {
     const { page } = await open()
     const taken = await page.evaluate(() => {
@@ -497,6 +525,24 @@ Object.assign(tests, {
   async "another address than the start does not show it"() {
     const { page } = await open("tasks/#rows")
     assert.equal(await page.locator("#first").count(), 0)
+  },
+  async "without it the page has the colour of the app until that draws"() {
+    for (const [colorScheme, path] of [["light", "gallery/#x"], ["dark", "gallery/#x"], ["dark", "blog/web/#x"]]) {
+      const context = await browser.newContext({ viewport: { width: 420, height: 800 }, colorScheme }), page = await context.newPage()
+      const small = async () => (await page.screenshot({ clip: { x: 2, y: 400, width: 1, height: 1 } })).toString("base64")
+      let go
+      await page.route("**/*.wasm", async route => { await new Promise(done => go = done); await route.continue() })
+      await page.goto(site + path, { waitUntil: "commit" })
+      await page.waitForFunction(() => document.getElementById("app"))
+      await page.waitForTimeout(200)
+      const before = await small()
+      assert.ok(await page.evaluate(() => !document.getElementById("first") && !window.flodd))
+      go()
+      await page.waitForFunction(() => window.flodd)
+      await page.waitForTimeout(300)
+      assert.equal(await small(), before, `${path} in a ${colorScheme} system`)
+      await context.close()
+    }
   },
 })
 

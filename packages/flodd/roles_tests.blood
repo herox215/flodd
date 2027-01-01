@@ -47,6 +47,30 @@ priv fn frame_view(b: Board, mut ui: Ui<Press>) {
     }
 }
 
+priv fn meant(mut ui: Ui<Press>, role: Role, what: |mut Ui<Press>| -> ()) {
+    ui.meaning(Meaning { role })
+    ui.column(Style { }) { mut ui => what(mut ui) }
+}
+
+priv fn headed_view(b: Board, mut ui: Ui<Press>) {
+    ui.column(Style { }) { mut ui =>
+        meant(mut ui, .Heading) { mut ui =>
+            ui.opens(b.more)
+            ui.tappable(Style { }, .Flip) { mut ui => ui.text("Size", PLAIN); ui.text("0.24 MB", PLAIN) }
+        }
+        meant(mut ui, .Heading) { mut ui => ui.text("Two", PLAIN); ui.text("lines", PLAIN); ui.button("Edit", Theme.light(), .Flip) }
+        meant(mut ui, .Status) { mut ui => ui.text("Saved", PLAIN) }
+        meant(mut ui, .Status) { mut ui => ui.button("Undo", Theme.light(), .Flip) }
+    }
+}
+
+test "a box that is a heading or news says the texts in it, and its buttons stay" {
+    provide { std.sys.Host } {
+        let app = board(Board { })?
+        assert heard(mut app, headed_view) == "Heading Size, 0.24 MB\nButton Size, 0.24 MB shut\nHeading Two, lines\nButton Edit\nStatus Saved\nButton Undo\n"
+    }
+}
+
 test "the parts of a page, its tabs, and what opens" {
     provide { std.sys.Host } {
         let app = board(Board { at: 1 })?

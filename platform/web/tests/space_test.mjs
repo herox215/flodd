@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { pagesOf } from "./chip_pages.mjs"
 
-const { open, go, button, press, apart, close } = await pagesOf("space")
+const { open, stall, go, button, press, apart, close } = await pagesOf("space")
 
 try {
   const [core, chip] = await Promise.all([open("#cpu"), open("")])
@@ -41,8 +41,10 @@ try {
   await chip.locator(".flodd-reader").getByText("1 of 36").waitFor({ state: "attached" })
   assert.equal(await button(chip, "Block 21").count(), 0)
 
-  // A chip that the system took away and gave back draws the same again.
+  // A chip that the system took away and gave back draws the same again. While the driver builds the programs for the space, which takes long, the
+  // page is there without it, and nobody waits for them.
   const before = await chip.screenshot()
+  await stall(chip, true)
   await chip.evaluate(async () => {
     const all = window.chip.getExtension("WEBGL_lose_context")
     all.loseContext()
@@ -50,6 +52,11 @@ try {
     all.restoreContext()
     await new Promise(done => setTimeout(done, 300))
   })
+  const without = await apart(chip, before, await chip.screenshot())
+  assert.ok(without > 700 * 560 / 50 && without < 700 * 560 / 2, `${without} pixels differ without the space`)
+  assert.equal(await chip.evaluate(() => window.asked), 1) // for the page itself
+  await stall(chip, false)
+  await chip.waitForTimeout(200)
   assert.equal(await apart(chip, before, await chip.screenshot()), 0)
   console.log(`ok, ${off} of ${700 * 560} pixels differ between the chip and the core`)
 } finally {

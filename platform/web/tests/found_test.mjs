@@ -21,7 +21,11 @@ async function open(path, options = {}) {
   page.on("request", r => asked.push(r.url().slice(site.length)))
   const got = await page.goto(site + path)
   if (options.javaScriptEnabled !== false) await page.waitForFunction(() => window.flodd && document.querySelector(".flodd-reader [role=heading], .flodd-reader :is(h1, h2)"))
-  const title = name => page.waitForFunction(name => document.title === name, name, { timeout: 5000 })
+  // The address comes after the title, with the next picture.
+  const title = async name => {
+    await page.waitForFunction(name => document.title === name, name, { timeout: 5000 })
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+  }
   return {
     page, asked, title,
     status: got.status(),

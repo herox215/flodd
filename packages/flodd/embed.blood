@@ -312,7 +312,7 @@ pub fn Host.boxes<S, Msg>(mut host: Host<S, Msg>, mut boxes: [u32], mut atlas: [
     if parts.grains && info.len() > 0 { host.app.ui.learn(info[0]) }
     if parts.turn && !host.app.list.leaves.is_empty() {
         if info.is_empty() || info[0] & flodd.LEAVES == 0 || !host.app.list.leaves_for_chip(host.canvas.scale, parts) { host.draw_leaves(parts) }
-        if parts.effects && info.len() > 0 && info[0] & flodd.LATE != 0 { host.batch.leaves_again(host.app.list) }
+        if (parts.effects || parts.space) && info.len() > 0 && info[0] & flodd.LATE != 0 { host.batch.leaves_again(host.app.list) }
     }
     let b = host.batch.build(host.app.list, host.app.fonts, view, host.canvas.scale, mut boxes, mut atlas, side, fresh, parts)
     if parts.effects && b.need is .Nothing && info.len() > 0 && info[0] & flodd.EARLY != 0 { host.batch.prepare_effect(host.app.ui.tree, parts) }

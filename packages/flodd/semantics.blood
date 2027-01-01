@@ -331,7 +331,8 @@ priv fn describe<Msg>(ui: Ui<Msg>, n: u32, spot: Spot, mut out: Semantics, parts
         if parts.floats && item.named && ui.tree.nodes[i].parent != NIL { if ui.tree.nodes[ui.tree.nodes[i].parent.to_u64()].hears() { item.named = false } }
         closed = item.taps || role is .Button | .Slider | .Progress | .Text | .Heading | .Status | .Alert | .Field | .Image || (parts.roles && role is .Cell | .Head && !holds_control(ui, n))
         name(ui, n, closed, mut item, mut out, parts)
-        if item.label_len == 0 && role is .Text | .Heading | .Status | .Alert { return }
+        // What says nothing itself is left out, but not what is in it.
+        if item.label_len == 0 && role is .Text | .Heading | .Status | .Alert { describe_inside(ui, n, inner, mut out, parts); return }
         let m = ui.tree.nodes[i].meaning
         item.on = m.on
         item.notes = m.notes
@@ -370,8 +371,11 @@ priv fn describe<Msg>(ui: Ui<Msg>, n: u32, spot: Spot, mut out: Semantics, parts
 priv fn describe_controls<Msg>(ui: Ui<Msg>, n: u32, spot: Spot, mut out: Semantics, parts: Parts) {
     if is_control(ui, n) { describe(ui, n, spot, mut out, parts); return }
     let i = n.to_u64()
-    let inner = Spot { ox: spot.ox + ui.tree.nodes[i].x, oy: spot.oy + ui.tree.nodes[i].y, ..spot }
-    let child = ui.tree.nodes[i].first
+    describe_inside(ui, n, Spot { ox: spot.ox + ui.tree.nodes[i].x, oy: spot.oy + ui.tree.nodes[i].y, ..spot }, mut out, parts)
+}
+
+priv fn describe_inside<Msg>(ui: Ui<Msg>, n: u32, inner: Spot, mut out: Semantics, parts: Parts) {
+    let child = ui.tree.nodes[n.to_u64()].first
     while child != NIL {
         describe_controls(ui, child, inner, mut out, parts)
         child = ui.tree.nodes[child.to_u64()].next
@@ -428,9 +432,11 @@ priv fn name<Msg>(ui: Ui<Msg>, n: u32, closed: bool, mut item: Sense, mut out: S
     } else if ui.tree.nodes[i].kind.edits() {
         out.text.push(ui.tree.nodes[i].hint)
     } else if item.role is .Dialog {
-        let _ = gather(ui, n, item.label_at, true, mut out.text)
-    } else if item.taps || item.role is .Button | .Slider || (parts.roles && closed && item.role is .Cell | .Head) {
-        let _ = gather(ui, n, item.label_at, false, mut out.text)
+        let _ = gather(ui, n, item.label_at, true, false, mut out.text)
+    } else if closed && !(item.role is .Progress | .Image) {
+        let _ = gather(ui, n, item.label_at, false, false, mut out.text)
+        // The heading of what opens and closes is often a button.
+        if item.role is .Heading && out.text.len() == item.label_at { let _ = gather(ui, n, item.label_at, false, true, mut out.text) }
     }
     item.label_len = out.text.len() - item.label_at
     if item.label_len == 0 && (item.taps || item.role is .Slider | .Field) { out.unnamed += 1 }
@@ -451,19 +457,19 @@ priv fn name<Msg>(ui: Ui<Msg>, n: u32, closed: bool, mut item: Sense, mut out: S
     }
 }
 
-/// Appends the texts inside `n`, or only the first one. `from` is where the name starts.
-priv fn gather<Msg>(ui: Ui<Msg>, n: u32, from: u64, one: bool, mut out: str) -> bool {
+/// Appends the texts inside `n`, or only the first one, and with `all` also those of controls. `from` is where the name starts.
+priv fn gather<Msg>(ui: Ui<Msg>, n: u32, from: u64, one: bool, all: bool, mut out: str) -> bool {
     let child = ui.tree.nodes[n.to_u64()].first
     while child != NIL {
         let k = child.to_u64()
-        let skip = is_control(ui, child) || ui.tree.nodes[k].meaning.role is .Hidden || ui.tree.nodes[k].layer.hidden
+        let skip = (is_control(ui, child) && !all) || ui.tree.nodes[k].meaning.role is .Hidden || ui.tree.nodes[k].layer.hidden
         if !skip {
             let own: view str = if !ui.tree.nodes[k].label.is_empty() { ui.tree.nodes[k].label } else if ui.tree.nodes[k].kind is .Text { ui.tree.nodes[k].text } else { "" }
             if !own.is_empty() {
                 if out.len() > from { out.push(", ") }
                 out.push(own)
                 if one { return true }
-            } else if gather(ui, child, from, one, mut out) && one { return true }
+            } else if gather(ui, child, from, one, all, mut out) && one { return true }
         }
         child = ui.tree.nodes[k].next
     }

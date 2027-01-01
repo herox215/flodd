@@ -38,6 +38,23 @@ function sized({ across, down, spots }, w, h) {
 const digits = ({ spots }) => [...spots].map((v, i) => Math.round(Math.min(1, i % 4 < 3 ? v / (spots[i | 3] || 1) : v) * 15).toString(16)).join("")
 const address = small => `url(still:${small.across}x${small.down}:${digits(small)})`
 
+const hex = parts => "#" + Array.from(parts.slice(0, 3), v => Math.round(Math.min(1, v) * 255).toString(16).padStart(2, "0")).join("")
+
+// The colour of the page itself, by day and in a dark system, as CSS: most of what the window has at its sides, where cards and texts seldom reach. A photo or
+// a gradient gives its mean. "" when something shines through.
+export function ground(app, w, h) {
+  const [day, night] = [0, DARK].map(look => {
+    app.system(look)
+    const all = [0, w - 1].flatMap(x => { const drawn = app.still(0, 2 ** 32, [x, 0, 1, h], 1, FINE); return Array.from({ length: FINE }, (_, i) => drawn.slice(i * 4, i * 4 + 4)) })
+    if (all.some(spot => spot[3] < 0.99)) return ""
+    const count = new Map()
+    for (const color of all.map(hex)) count.set(color, (count.get(color) ?? 0) + 1)
+    const [color, times] = [...count].reduce((most, one) => one[1] > most[1] ? one : most)
+    return times > all.length / 10 ? color : hex([0, 1, 2].map(k => all.reduce((sum, spot) => sum + spot[k], 0) / all.length))
+  })
+  return day && night && (day === night ? day : `light-dark(${day},${night})`)
+}
+
 // `open(w, h, scale)` gives the app in a window of that size. Answers `of(id, w, h)`: for the thing with that number the class of its still, a colour in the
 // day and one at night, or null when it needs none. `css()` has the classes.
 export function stills(open) {

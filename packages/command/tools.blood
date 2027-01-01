@@ -11,7 +11,7 @@ flodd tool NAME ..., in the folder of the workspace:
   fill APP                      gives an app just the parts that it shows
   embeds                        gives all examples the exports of `hello`
   orders                        tells the hosts the numbers of embed_work.blood
-  letters APP                   the file with the fonts of an app
+  letters APP [first]           the file with the fonts of an app, or that with those that a website begins with
   piece FILE.fonts              how large the letters of each face are
   font REGULAR.ttf BOLD.ttf OUT.fonts [CHARACTERS [NOTICE]]
   cells WIDTHS                  the font of a terminal
@@ -21,6 +21,8 @@ flodd tool NAME ..., in the folder of the workspace:
   calls APP                     the functions of the core that its page calls
   dev [APP] [--port N|--android|--window|--terminal] [--mock NAME]   shows an app and every change of it
   make APP KIND SOURCE [send] [mock=NAME]   its next version, for `dev`
+  counted MODULE.wasm OUT.wasm  a copy whose functions note that they ran
+  halves MODULE.wasm USED OUT.wasm   a copy that begins with the functions that the first frame needs
   order MODULE.wasm             puts functions that are alike next to each other, for a smaller download
   link|wasm platform/small ...  stands in for clang or wasm-ld in a small build
   costs [NAME...]               what each block adds to the size of an app
@@ -46,6 +48,7 @@ fn tool(args: Vec<str>) -> u8 needs { command.live.Outside } fails { Refused, st
         ("embeds", 0) => for path in command.tools.write_all(command.tools.strays()?)? { print(path)? }
         ("orders", 0) => for path in command.tools.write_all(command.tools.old_numbers()?)? { print(path)? }
         ("letters", 1) => print(command.fonts.fonts_of(given[0])?)?
+        ("letters", 2) if given[1] == "first" => { let (first, _, _) = command.fonts.first_of(given[0], command.fonts.fonts_of(given[0])?)?; print(first)? }
         ("piece", 1) => {
             let (fonts, _) = command.fonts.from_file(std.sys.Fs.read(given[0])?)?
             let sizes: Vec<str> = []
@@ -69,6 +72,19 @@ fn tool(args: Vec<str>) -> u8 needs { command.live.Outside } fails { Refused, st
             let module = std.sys.Fs.read(given[0])?
             let new = command.small.reordered(module) catch { command.small.Unread { at } => { print("${given[0]} keeps its order: byte $at is not what Flodd knows")?; return 0 } }
             put(given[0], new)?
+        }
+        ("counted", 2) => {
+            let module = std.sys.Fs.read(given[0])?
+            let new = command.small.counted(module) catch { command.small.Unread { at } => { print("${given[0]} stays in one piece: byte $at is not what Flodd knows")?; return 0 } }
+            put(given[1], new)?
+        }
+        ("halves", 3) => {
+            let first: Set<u64> = Set.new()
+            let used = std.sys.Fs.read(given[1])?
+            for i in 0..used.len() * 8 { if used[i / 8] >> (i % 8).to_u8() & 1 == 1 { let _ = first.insert(i) } }
+            let module = std.sys.Fs.read(given[0])?
+            let new = command.small.halved(module, first) catch { command.small.Unread { at } => { print("${given[0]} stays in one piece: byte $at is not what Flodd knows")?; return 0 } }
+            put(given[2], new)?
         }
         ("known", 1) => { let text = read_text(given[0])?; print("${command.small.fingerprint(text, command.small.heap_functions(read_text("platform/small/heap.c")?))}, boxes ${command.small.boxes_of(text)}")? }
         _ => fail Refused { why: TOOLS.trim(), usage: true }

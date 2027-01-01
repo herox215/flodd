@@ -29,7 +29,7 @@ priv fn Ui.name_at<Msg>(ui: Ui<Msg>, place: Rect) -> str {
     for i in 0..ui.tree.nodes.len() {
         if ui.tree.nodes[i].id == 0 || ui.tree.nodes[i].painted != place || !is_control(ui, i.to_u32()) { continue }
         let out = ui.tree.nodes[i].label.clone()
-        if out.is_empty() { let _ = gather(ui, i.to_u32(), 0, false, mut out) }
+        if out.is_empty() { let _ = gather(ui, i.to_u32(), 0, false, false, mut out) }
         return out
     }
     ""

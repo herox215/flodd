@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { pagesOf } from "./chip_pages.mjs"
 
-const { open, go, press, apart, close } = await pagesOf("effects")
+const { open, stall, go, press, apart, close } = await pagesOf("effects")
 
 try {
   const [core, chip] = await Promise.all([open("#cpu"), open("")])
@@ -89,9 +89,18 @@ try {
   }
   assert.equal(left, 0)
 
-  // An effect that shows a space, which the chip draws into a texture first. When the space turns, the effect does too.
+  // An effect that shows a space, which the chip draws into a texture first. When the space turns, the effect does too. It comes when the driver has
+  // built the programs for the space, and the page does not wait for them.
+  await stall(chip, true)
   for (const page of [core, chip]) {
     for (const name of ["Back", "Pen"]) await press(page, name)
+    if (page === chip) {
+      await go(chip, 9000)
+      assert.equal(await chip.evaluate(() => window.asked), 0)
+      assert.ok(await apart(core, await core.screenshot(), await chip.screenshot()) > 700 * 560 / 50, "the drawing did not wait for its space")
+      await stall(chip, false)
+      await chip.waitForTimeout(100)
+    }
     await page.mouse.move(1, 1)
     await go(page, 16000)
   }

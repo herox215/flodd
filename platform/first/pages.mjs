@@ -1,8 +1,9 @@
 // Writes down what a website shows before the app is there, while it is built:
 //   node platform/first/pages.mjs MODULE.wasm FONTS "UNITS ABOVE BELOW" WEBSITE.json [PATHS] > PAGES.json
 // The numbers are what `flodd tool piece` says of the fonts, and WEBSITE.json is what `flodd tool about APP website` says of the app.
-// A list of { address, language, title, about, data, text, first, preview }, where `data` is what about.blood says or null, `text` HTML with the
-// texts, `pictures` the names of those that it begins with on a phone and in a wide window, `first` the ready-made picture and `preview` a PNG for shared links.
+// A list of { address, language, title, about, data, text, first, ground, preview }, where `data` is what about.blood says or null, `text` HTML with the
+// texts, `pictures` the names of those that it begins with on a phone and in a wide window, `first` the ready-made picture, `ground` the
+// colour of the page and `preview` a PNG for shared links.
 // The first page is the start, which also has `edges`, the colours of its upper edge. With the file PATHS there is one for each address that the app links to, found by following
 // the links, and for each line of the file, which may be empty: an address that no link leads to. An app with several languages has all of them once
 // for each. An address that shows the same texts and title as the start is a place on it, such as a section that the app scrolls to, and stays
@@ -12,12 +13,14 @@ import path from "node:path"
 import { DARK, opener } from "./app.mjs"
 import { firstPicture } from "./picture.mjs"
 import { png } from "./png.mjs"
+import { ground } from "./still.mjs"
 import { pageText } from "./text.mjs"
 
 const MOST = 1000 // pages
 const NOWHERE = "404"
 // The size of a shared picture is 1200 by 630. Half of it with pixels twice as dense has letters that can be read in a messenger.
 const CARD = [600, 315, 2]
+const PHONE = [390, 800]
 const [module, fonts, sizes, website, list] = process.argv.slice(2)
 const open = await opener(module, fs.readFileSync(fonts))
 const { FIRST = "1", TEXT = "1", DEVICE = "" } = process.env
@@ -52,7 +55,7 @@ function page(address, language) {
   const follows = !language && DEVICE.split(" ").includes("language")
   const first = FIRST === "0" ? "" : firstPicture(shown, sizes.split(" ").map(Number), address, follows, names)
   const needed = names.length ? [[390, 1000], [1000, 1400]].map(([w, h]) => names.filter(shown(address, w, h).seen)) : []
-  pages.push({ address, language, title, about, data, pictures: needed, text: TEXT === "0" ? "" : html, first, preview: address === NOWHERE ? "" : preview(address, how) })
+  pages.push({ address, language, title, about, data, pictures: needed, text: TEXT === "0" ? "" : html, first, ground: ground(shown(address, ...PHONE, 0.25), ...PHONE), preview: address === NOWHERE ? "" : preview(address, how) })
 }
 
 // What a link to the page shows in a messenger: the page itself, or nothing when the core cannot draw it or draws only one colour.
@@ -68,10 +71,10 @@ function preview(address, how) {
 
 // The colour at the upper edge of the start on a phone, by day and in a dark system. The bar with the clock takes it on where the website is installed.
 function edges(language) {
-  const app = open("", 390, 800, { language, files })
+  const app = open("", ...PHONE, { language, files })
   const all = [0, DARK].map(look => {
     app.system(look)
-    const [r, g, b, a] = app.still(0, 2 ** 32, [0, 0, 390, 1], 1, 1)
+    const [r, g, b, a] = app.still(0, 2 ** 32, [0, 0, PHONE[0], 1], 1, 1)
     return a > 0.99 && "#" + [r, g, b].map(v => Math.round(v * 255).toString(16).padStart(2, "0")).join("")
   })
   return all.every(Boolean) ? all : []

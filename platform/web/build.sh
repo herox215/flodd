@@ -43,5 +43,23 @@ if [ -n "$pages" ]; then
   sh tools/flodd about "$app" website > "out/first/$app.website"
   node platform/first/pages.mjs "out/first/$app.wasm" "$fonts" "$(sh tools/flodd piece "$fonts")" "out/first/$app.website" $paths > "$pages"
 fi
-sh tools/flodd page "$app" "out/$app.wasm" "out/$app/" $pages
+# Optional, with node: the first frame of the website needs only the first half of the module, see packages/command/small/halves.blood. What draws on
+# the GPU from the first frame on, or gives a worker the module, needs all of it.
+module=out/$app.wasm
+case " $DEVICE " in *" space "*|*" effect "*|*" behind "*|*" matter "*|*" compute "*) ;; *)
+  if [ "${HALVES:-1}" != 0 ] && command -v node >/dev/null; then
+    halves=out/halves/$app
+    rm -f "$halves".*
+    mkdir -p out/halves
+    sh tools/flodd counted "$module" "$halves.counted.wasm"
+    if [ -f "$halves.counted.wasm" ]; then
+      sh tools/flodd about "$app" website > "$halves.website"
+      if node platform/first/used.mjs "$halves.counted.wasm" "$(sh tools/flodd letters "$app" first)" "$halves.website" $pages > "$halves.used"; then
+        sh tools/flodd halves "$module" "$halves.used" "$halves.wasm"
+      fi
+    fi
+    if [ -f "$halves.wasm" ]; then module=$halves.wasm; else echo "the module of $app stays in one piece" >&2; fi
+  fi ;;
+esac
+sh tools/flodd page "$app" "$module" "out/$app/" $pages
 echo "out/$app/index.html and out/$app.html"

@@ -71,7 +71,9 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
   const root = document.createElement("flutter-view")
   root.className = "flodd-reader"
   root.tabIndex = -1
-  canvas.after(root)
+  // Over the canvas that shows the first frames, see screen.js.
+  const over = canvas.nextElementSibling
+  ;(over?.localName === "canvas" ? over : canvas).after(root)
   // The core moves what lies to the side into sight. The browser must not do it a second time.
   root.addEventListener("scroll", ev => { if (ev.target.scrollLeft) ev.target.scrollLeft = 0 }, true)
   // The elements say everything; the picture itself has nothing to add.
@@ -575,12 +577,6 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
       if (bits) dirty = true
       if (!dirty) return
       clearTimeout(timer)
-      // The browser shows the first frame before it gets all the elements. One in the background never asks for frames.
-      if (!last) {
-        const soon = () => { if (!last) update() }
-        timer = setTimeout(soon, PAUSE)
-        return requestAnimationFrame(() => setTimeout(soon))
-      }
       if (urgent || navigator.webdriver) return update()
       // After the frame, so that no picture waits for it, and in a movement only now and then.
       timer = setTimeout(update, last && moving ? Math.max(0, Math.min(PAUSE, Math.max(last, pushed + COAST) + LONGEST - at)) : 0)
@@ -593,6 +589,8 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
     down(ev) {
       // A test tool scrolls to a control and presses it before the browser tells of the scrolling.
       if ([...known.values()].filter(node => node.follow?.()).length) now()
+      // With two fingers the browser zooms, and scrolls these elements, too. It must begin where the picture is.
+      if (!ev.isPrimary) { urgent = true; now() }
       pressed = node_of(ev.target)
     },
     // After a press the keyboard goes on from the control that was pressed.
@@ -602,8 +600,11 @@ export function reader({ e, app, canvas, acted, now, leave, keyboard, link }) {
         pressed.el.focus({ preventScroll: true, focusVisible: false })
         quiet = false
       }
-      // The state must be right when the press is over: a test tool looks at once whether a checkbox is on.
-      if (pressed?.taps) { urgent = true; now() }
+      // The state must be right when the press is over: a test tool looks at once whether a checkbox is on, see `frame`. For everybody else the browser shows the answer first.
+      if (pressed?.taps) {
+        now()
+        if (dirty) { clearTimeout(timer); requestAnimationFrame(() => { timer = setTimeout(update) }) }
+      }
       pressed = null
     },
   }

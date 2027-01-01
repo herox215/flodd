@@ -1,0 +1,55 @@
+namespace command.small
+
+/// `a` answers what `b` makes of the 1 of a third function, `b` calls that one too and adds a global of 40, and the table has `b`.
+priv const MODULE_OF_THREE: [u8; 101] = [
+    0, 97, 115, 109, 1, 0, 0, 0,
+    1, 10, 2, 96, 0, 1, 127, 96, 1, 127, 1, 127,
+    3, 4, 3, 0, 1, 0,
+    4, 5, 1, 112, 1, 2, 2,
+    5, 3, 1, 0, 1,
+    6, 6, 1, 127, 1, 65, 40, 11,
+    7, 18, 3, 6, 109, 101, 109, 111, 114, 121, 2, 0, 1, 97, 0, 0, 1, 98, 0, 1,
+    9, 7, 1, 0, 65, 1, 11, 1, 1,
+    10, 24, 3, 6, 0, 16, 2, 16, 1, 11, 10, 0, 16, 2, 32, 0, 35, 0, 106, 106, 11, 4, 0, 65, 1, 11,
+]
+
+test "a module in two halves begins with the functions of the first frame" {
+    let first: Set<u64> = Set.new()
+    for f in [0u64, 2] { let _ = first.insert(f) }
+    let new = halved(MODULE_OF_THREE.to_vec(), first)?
+    let .Some((end, next)) = halves_in(new) else { fail Unread { at: 0 } }
+    // The page's function, the own ones, one that looks whether the second half is there, and one in the place of `b`, which goes through the table.
+    assert new[0..end].to_vec() == [0u8, 97, 115, 109, 1, 0, 0, 0,
+        1, 13, 3, 96, 0, 1, 127, 96, 1, 127, 1, 127, 96, 0, 0,
+        2, 5, 1, 0, 0, 0, 2,
+        3, 5, 4, 0, 0, 2, 1,
+        4, 5, 1, 112, 1, 3, 3,
+        5, 3, 1, 0, 1,
+        6, 6, 1, 127, 1, 65, 40, 11,
+        7, 30, 5, 6, 109, 101, 109, 111, 114, 121, 2, 0, 1, 97, 0, 1, 1, 98, 0, 4, 5, 116, 97, 98, 108, 101, 1, 0, 1, 48, 3, 0,
+        9, 8, 1, 0, 65, 1, 11, 2, 4, 2,
+        10, 39, 4, 6, 0, 16, 2, 16, 4, 11, 4, 0, 65, 1, 11, 13, 0, 65, 0, 45, 0, 0, 69, 4, 64, 16, 0, 11, 11, 11, 0, 16, 3, 32, 0, 65, 1, 17, 1, 0, 11].to_vec()
+    // `b` with the third function from the end of the table, its place there, and the first byte of the memory.
+    assert new[next..new.len()].to_vec() == [0u8, 97, 115, 109, 1, 0, 0, 0,
+        1, 13, 3, 96, 0, 1, 127, 96, 1, 127, 1, 127, 96, 0, 0,
+        2, 34, 4, 0, 0, 0, 0, 0, 5, 116, 97, 98, 108, 101, 1, 112, 1, 3, 3, 0, 6, 109, 101, 109, 111, 114, 121, 2, 0, 1, 0, 1, 48, 3, 127, 1,
+        3, 2, 1, 1,
+        9, 7, 1, 0, 65, 1, 11, 1, 1,
+        10, 12, 1, 10, 0, 16, 0, 32, 0, 35, 0, 106, 106, 11,
+        11, 7, 1, 0, 65, 0, 11, 1, 1].to_vec()
+    assert halves_in(MODULE_OF_THREE.to_vec()) is .None
+}
+
+test "each function of a counted module notes that it ran" {
+    let new = counted(MODULE_OF_THREE.to_vec())?
+    // The third one sets the third bit of the first byte.
+    assert new[new.len() - 17..new.len()].to_vec() == [0u8, 65, 0, 65, 0, 45, 0, 0, 65, 4, 114, 58, 0, 0, 65, 1, 11].to_vec()
+}
+
+test "a module that is not as expected stays in one piece" {
+    let none: Set<u64> = Set.new()
+    assert (try halved(MODULE_OF_THREE[0..60].to_vec(), none)).is_err()
+    // Its halves cannot be halved again.
+    assert (try halved(halved(MODULE_OF_THREE.to_vec(), none)?, none)).is_err()
+    assert (try counted(MODULE_OF_THREE[0..95].to_vec())).is_err()
+}

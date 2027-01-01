@@ -73,6 +73,16 @@ export const pagesOf = async app => {
     if (real === undefined) await go(page, 1500)
     return page
   }
+  // From now on the driver is not done with a program, or is again. `window.asked` counts who waits for one all the same.
+  const stall = (page, on) => page.evaluate(on => {
+    const gl = WebGL2RenderingContext.prototype, { getProgramParameter, getSyncParameter } = window.answers ??= { getProgramParameter: gl.getProgramParameter, getSyncParameter: gl.getSyncParameter }
+    window.asked = 0
+    gl.getSyncParameter = on ? () => false : getSyncParameter
+    gl.getProgramParameter = on ? function (program, name) {
+      if (name === this.LINK_STATUS) window.asked++
+      return name !== 0x91b1 && getProgramParameter.call(this, program, name)
+    } : getProgramParameter
+  }, on)
   const go = async (page, to) => {
     for (let at = await page.evaluate(() => window.clock); at < to; at += 100) {
       await page.evaluate(at => new Promise(done => { window.clock = at; requestAnimationFrame(() => requestAnimationFrame(done)) }), at + 100)
@@ -91,5 +101,5 @@ export const pagesOf = async app => {
     for (let i = 0; i < a.length; i += 4) off += Math.max(...[0, 1, 2].map(c => Math.abs(a[i + c] - b[i + c]))) > slack
     return off
   }, [slack, a.toString("base64"), b.toString("base64")])
-  return { open, go, button, press, apart, close: async () => { await browser.close(); server.close() } }
+  return { open, stall, go, button, press, apart, close: async () => { await browser.close(); server.close() } }
 }

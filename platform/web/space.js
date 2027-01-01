@@ -2,28 +2,35 @@
 // app with `Ui.space` has this, and what stands between `//#ifdef` and `//#endif` only one with that part as well.
 import { DEVICE } from "./jobs.js"
 
-DEVICE.space = (gl, core, link) => {
+DEVICE.space = (gl, core, link, done, redraw) => {
   // Solids, those that move on their own, those of them that do all of it at once, those with bones, crowds, and solids that the chip turns, see `Shape.loose` in
   // packages/flodd/space.blood. The same six draw the picture of the light, and all of them come once for corners that lie where they are, once for blocks with three sides and once for caps, see `Mesh.seen` in packages/flodd/space_mesh.blood.
   const SWARMS = 1, FULL = 2, HELD = 3, CROWDS = 4, TURNED = 5, CASTS = 6, SEEN = 12, HEAD = 16
   const all = new Map(), shared = `/*SOLID_VERT*/`, vert = `/*SPACE_VERT*/`, frag = `/*SPACE_FRAG*/`, programs = [], at = []
-  // A program is built when the first solid needs it, and gets the numbers of a space once for each picture.
-  const use = which => {
-    const cast = which % SEEN >= CASTS, part = which % CASTS, seen = Math.floor(which / SEEN)
+  // A program is built when the first solid needs it.
+  const build = which => {
     if (!programs[which]) {
+      const cast = which % SEEN >= CASTS, part = which % CASTS, seen = Math.floor(which / SEEN)
       const constants = `\nconst bool CAST = ${cast}, HELD = ${part === HELD}, FULL = ${part === FULL}, TURNED = ${part === TURNED};\nconst int SEEN = ${seen};\n#define ACROSS ${seen === 1 ? "flat" : ""}\n`
       let source = part === SWARMS || part === FULL ? `/*SWARM_VERT*/` : vert
 //#ifdef CROWDS
       if (part === CROWDS) source = `/*CROWD_VERT*/`
 //#endif
       const [first, ...rest] = [source, frag].map((text, k) => text.trim().replace("\n", constants + (k ? "" : shared + "\n")))
-      const program = programs[which] = link(first, ...rest)
+      programs[which] = link(first, ...rest)
+    }
+    return programs[which]
+  }
+  // It gets the numbers of a space once for each picture.
+  const use = which => {
+    const program = build(which)
+    if (!at[which]) {
       if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error("the shaders of spaces do not link")
       gl.useProgram(program)
       for (const [unit, name] of [[3, "depths"], [4, "bones"], [5, "mirror"], [6, "picture"]]) gl.uniform1i(gl.getUniformLocation(program, "u_" + name), unit)
       at[which] = Object.fromEntries(["lens", "sun", "air", "frame", "time", "cover", "to", "shade", "more", "pass", "eye", "page"].map(name => [name, gl.getUniformLocation(program, "u_" + name)]))
     }
-    gl.useProgram(programs[which])
+    gl.useProgram(program)
     const to = at[which]
     if (to.told === scene) return
     to.told = scene
@@ -45,6 +52,7 @@ DEVICE.space = (gl, core, link) => {
   const blur = link(...[`/*BLUR_VERT*/`, `/*BLUR_FRAG*/`].map(text => text.trim()))
 //#endif
   let scene, bodies, pages, early
+  const away = new Set() // the places of spaces whose programs the driver still builds
   // The space of the last picture without a texture of full size, as it went right into the page, see goes_direct in platform/gpu/space.h, or was drawn
   // coarser. For a chip that is too slow, spaces are that while they move, by the rule of platform/gpu/share.h.
   let held, share = 1, step = 0, slow = 0, rest = 0, waits = 0, query
@@ -159,12 +167,24 @@ DEVICE.space = (gl, core, link) => {
     gl.texParameterf(gl.TEXTURE_2D, gl.TEXTURE_MAX_LOD, 999)
   }
 //#endif
+  // Where the numbers of a run's swarm are, if it has one, and the program that draws the run.
+  const swarmAt = (words, last) => HEAD + words[3] * 4 + (last & 0x7fff) * 16 - 16
+  const kind = (mesh, last, home, old) => (last & 0x7fff ? home === 0xffffffff ? TURNED : old ? CROWDS : SWARMS + (last >> 15 & 1) : mesh.extras & 2 && HELD) + (mesh.extras >> 2 & 3) * SEEN
+  // Whether the driver has all programs for a space. It gets those that it lacks, and builds them beside the page.
+  const built = words => {
+    let ready = true
+    for (let i = 0; i < words[3]; i++) {
+      const [slot, , , last] = words.subarray(HEAD + i * 4), [home, old] = words.subarray(swarmAt(words, last) + 13), which = kind(all.get(slot), last, home, old)
+      for (const one of words[13] && i < words[10] ? [which, which + CASTS] : [which]) if (!at[one] && !done(build(one))) ready = false
+    }
+    return ready
+  }
   // Draws all solids, or with `cast` the opaque ones as the light sees them.
   const drawRuns = (words, cast) => {
     gl.bindBuffer(gl.ARRAY_BUFFER, bodies)
     let now, group = 0
     for (let i = 0; i < (cast ? words[10] : words[3]); i++) {
-      const [slot, first, count, last] = words.subarray(HEAD + i * 4), m = all.get(slot), next = last & 0x7fff, long = last >> 15 & 1, from = HEAD + words[3] * 4 + next * 16 - 16, [home, old, late] = words.subarray(from + 13), loose = next && home === 0xffffffff, which = cast + (loose ? TURNED : next ? old ? CROWDS : SWARMS + long : m.extras & 2 && HELD) + (m.extras >> 2 & 3) * SEEN
+      const [slot, first, count, last] = words.subarray(HEAD + i * 4), m = all.get(slot), next = last & 0x7fff, long = last >> 15 & 1, from = swarmAt(words, last), [home, old, late] = words.subarray(from + 13), loose = next && home === 0xffffffff, which = cast + kind(m, last, home, old)
       if (i === words[10]) {
         gl.enable(gl.BLEND) // which does what `page` is for
         scene = { ...scene, page: CLEAR }
@@ -408,6 +428,14 @@ DEVICE.space = (gl, core, link) => {
     const page = boxAt(0)
     return first === 1 && low(page[0]) <= low(box[0]) && high(page[0]) <= high(box[0]) && low(page[1]) >= low(box[1]) && high(page[1]) >= high(box[1]) && page[4] >>> 24 === 255 && !page[6] && !page[7]
   }
+  // Reads what comes before the solids, which tells the programs, and leaves the last word of that, so that the core keeps all.
+  const ask = (slot, at) => {
+    const { e, app } = core
+    // The memory can move with each call.
+    const load = n => { e.fl_load(app, slot, at, n); return new Uint32Array(e.memory.buffer, at, n) }
+    const [, , , runs, , , , , , , , swarms] = load(HEAD)
+    return built(load(HEAD + runs * 4 + swarms * 16 - 1))
+  }
   // Does the steps that concern spaces before the page is drawn, and leaves the state of WebGL as it was.
   const space = (steps, pictures, load, boxAt) => {
     const { e, app } = core
@@ -428,6 +456,7 @@ DEVICE.space = (gl, core, link) => {
 //#endif
     const spaces = []
     let before
+    away.clear()
     if (timer && !query) gl.beginQuery(timer.TIME_ELAPSED_EXT, query = gl.createQuery())
     const keep = () => before ??= [gl.getParameter(gl.CURRENT_PROGRAM), gl.getParameter(gl.ARRAY_BUFFER_BINDING), gl.activeTexture(gl.TEXTURE1)]
     if (held) {
@@ -455,9 +484,10 @@ DEVICE.space = (gl, core, link) => {
       if (!old) gl.deleteTexture(pictures[slot] ?? null)
       const at = e.blood_alloc(count * 4, 16) >>> 0
       if (!at) throw new Error("out of memory")
+      e.fl_load(app, slot, at, 1)
+      if (new Uint32Array(e.memory.buffer, at, 1)[0] === 1) { spaces.push([slot, at, count, old]); continue }
       e.fl_load(app, slot, at, count)
       const words = new Uint32Array(e.memory.buffer, at, count)
-      if (words[0] === 1) { spaces.push([slot, at, count, old]); continue }
       if (words[0]) { drop(old); all.set(slot, swarm(words)) }
       else { drop(old); all.set(slot, mesh(words)) }
       e.blood_free(at, count * 4)
@@ -467,6 +497,14 @@ DEVICE.space = (gl, core, link) => {
     if (spaces.length > 1) share = 1
     for (const [slot, from, count, old] of spaces) {
       if (!bodies) prepare()
+      // One that comes into view stays away while the driver builds its programs, so that nothing on the page stops for that. The core offers it
+      // again until all of it is asked for.
+      if (!old && !ask(slot, from)) {
+        away.add(slot)
+        e.blood_free(from, count * 4)
+        continue
+      }
+      e.fl_load(app, slot, from, count)
       const words = new Uint32Array(e.memory.buffer, from, count), direct = spaces.length === 1 && (share === 1 || !(words[2] >>> 31)) && goesDirect(steps, slot, words, boxAt)
       if (direct) drop(old) // its texture is of no use now
       const now = draw(words, old, direct ? LATER : AT_ONCE)
@@ -475,6 +513,7 @@ DEVICE.space = (gl, core, link) => {
       pictures[slot] = now.texture
       e.blood_free(from, count * 4)
     }
+    if (away.size) setTimeout(redraw, 20)
     gl.bindVertexArray(null)
     gl.useProgram(before[0])
     gl.bindBuffer(gl.ARRAY_BUFFER, before[1])
@@ -483,6 +522,7 @@ DEVICE.space = (gl, core, link) => {
   // Draws a box with `draw` if it is nothing but a whole space, see show_space in platform/gpu/gl.c, and answers whether it was.
   // `under` is the colour of the page.
   space.lay = (slot, box, under, program, draw) => {
+    if (away.has(slot)) return true
     if (held?.direct && held.slot === slot) {
       const [, , wide, high] = gl.getParameter(gl.VIEWPORT), page = [0, 8, 16].map(by => (under >> by & 255) / 255)
       scene = { ...scene, lens: [scene.lens[0], -scene.lens[1], scene.lens[2]], page: [...page, 1] } // the page stands on its feet
@@ -531,5 +571,5 @@ DEVICE.space = (gl, core, link) => {
     gl.endQuery(timer.TIME_ELAPSED_EXT)
     query.over = true
   }
-  return space
+  return Object.assign(space, { away })
 }

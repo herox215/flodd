@@ -77,7 +77,7 @@ priv const SERVE: str = r#"
 "#
 
 @derive(std.Json)
-pub struct Page { address: str = "", language: str = "", preview: str = "", title: str = "", about: str = "", data: std.json.Value = std.json.Value.Null, pictures: Vec<Vec<str>> = [], text: str = "", first: str = "", edges: Vec<str> = [] }
+pub struct Page { address: str = "", language: str = "", preview: str = "", title: str = "", about: str = "", data: std.json.Value = std.json.Value.Null, pictures: Vec<Vec<str>> = [], text: str = "", first: str = "", ground: str = "", edges: Vec<str> = [] }
 
 fn device() -> Vec<str> needs { std.sys.Env } { (std.sys.Env.var("DEVICE") ?? EVERYTHING).split(" ").filter { w => !w.is_empty() } }
 
@@ -262,6 +262,8 @@ fn site(app: str, module: str, to: str, pages_file: str, release: bool = false) 
     if !listing.site.is_empty() { uses.push("canonical") }
     // Else it is the start.
     if pages.any({ p => p.address == NOWHERE && p.text != pages[0].text }) { uses.push("missing") }
+    let halves = command.small.halves_in(std.sys.Fs.read(module)?)
+    if halves is .Some(_) { uses.push("halves") }
     let text = template(app, "site.html", if data.is_empty() { "" } else { FILED.replace("SCRIPT", data[0]).replace("SQLITE", data[1]) }, uses)?
     if !listing.site.is_empty() {
         if own_preview(app)? is .Some(file) { listing.preview = put_file(folder, file, "preview")? }
@@ -291,7 +293,7 @@ fn site(app: str, module: str, to: str, pages_file: str, release: bool = false) 
     text = text.replace("/*BARS*/", night).replace("/*SERVICE*/", if notes { "service: SERVICE," } else { "" }).replace("/*BEFORE*/", std.text.join(before, "\n"))
     text = text.replace("/*AFTER*/", "${if ready { AFTER } else { "" }}${if worker.is_empty() { "" } else { SERVE }}").replace("/*PATHS*/", paths.replace("<", "\\u003c"))
     let files: Vec<str> = [put_file(folder, module, app)?]
-    text = text.replace("/*WASM*/", files[0])
+    text = text.replace("/*WASM*/", files[0]).replace("/*HALVES*/", if halves is .Some((end, next)) { "halves: [$end, $next]," } else { "" })
     if uses.contains("scan") { files.push(put_file(folder, scanner()?, "scanner")?) }
     text = text.replace("/*SCANNER*/", files.get_cloned(1) ?? "")
     let letters = command.fonts.fonts_of(app)?
@@ -421,6 +423,8 @@ priv fn put_page(folder: str, shared: str, p: Page, fonts: Vec<command.fonts.Fam
     text = replace_first(text, "/*ABOUT*/", if p.about.is_empty() { "" } else { "<meta name=\"description\"${if listing.site.is_empty() || gone { "" } else { " property=\"og:description\"" }} content=\"${escaped(p.about)}\">\n" })
     text = replace_first(text, "/*MANIFEST*/", "<link rel=\"manifest\" href=\"${listing.folder(p.language)}manifest.json\">\n")
     text = replace_first(text, "/*DATA*/", "${listing.head(p)}${data_block(p, language, listing)}")
+    // Where the ready-made picture stays away, the page has the colour of the app until that draws. Paper and the texts without the app stay as they are.
+    text = replace_first(text, "/*GROUND*/", if p.ground.is_empty() { "" } else { "\n  @media screen { .js { background: ${p.ground} } }" })
     text = replace_first(text, "/*TEXT*/", if p.text.is_empty() { "" } else { "<main id=\"text\" dir=\"auto\">\n${p.text}\n</main>\n" })
     text = replace_first(text, "/*FIRST*/", in_its_font(p.first, fonts))
     // Their places in the list of all, see host.js.

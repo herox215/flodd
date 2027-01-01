@@ -61,6 +61,7 @@ NODE_PATH=$(npm root -g) node platform/web/tests/resize_test.mjs   # changes the
 platform/database/tests/run.sh                       # tests the SQLite of the native hosts
 node platform/first/picture_test.mjs                  # tests the ready-made first picture
 NODE_PATH=$(npm root -g) node platform/web/tests/site_test.mjs     # uses the website: addresses, Back, zoom, wheel, links
+platform/web/build.sh hello && NODE_PATH=$(npm root -g) node platform/web/tests/halves_test.mjs  # sees the first frame before the second half of the module, and taps early
 NODE_PATH=$(npm root -g) node platform/web/tests/install_test.mjs  # after `platform/web/build.sh walks` too: installs both websites, starts them without a network and brings new versions out
 flodd serve out/tasks                                # opens the website here and on a phone at the USB cable
 platform/web/build.sh native && NODE_PATH=$(npm root -g) node platform/web/tests/system_test.mjs  # follows a dark, large and quiet system
@@ -712,6 +713,7 @@ w.address("notes/${s.open}", "Note ${s.open}")       // at the end of `on`: the 
 - The server should compress `.wasm` and send `.wasm` as `application/wasm`; then the module compiles while it arrives.
   All names but `index.html`, `manifest.json` and `sw.js` contain a hash, so browsers may keep those files for good (`Cache-Control: max-age=31536000, immutable`).
 - The script, the shaders and the styles are in `index.html`. It starts the other downloads at once. The core draws the first frames itself. The GPU takes over as soon as the browser has prepared it, or never on a computer without one, where the core is faster than a browser that imitates a GPU.
+  What hears and answers somebody, such as the keyboard and the elements for screen readers, is made after the first frame. A tap before that is not lost.
   Pictures come after the first frame and fade in, as do shaders that the browser still had to prepare. Nothing fades for people who want less motion.
   A page loads the pictures of its first window at once, those further down right after the first picture has gone, and those of other screens once the app shows them.
   Give a picture both sides in its style, or what is around it moves when it comes.
@@ -725,7 +727,7 @@ w.address("notes/${s.open}", "Note ${s.open}")       // at the end of `on`: the 
     the app. A font with just its letters comes along, 2 to 5 KB, so it looks right from the start. It is the app of a first visit, so it stays away once the app has saved something, and the first frame
     then waits for that, at most 0.2 seconds: an app with a saved dark look begins in it. It also stays away from people whose system asks for less movement, more
     contrast or a dark look if the app shows them something else than other colours. Grain and turned parts come
-    with the app. `FIRST=0 build.sh APP` leaves it out.
+    with the app. `FIRST=0 build.sh APP` leaves it out. Where it stays away, the page has the colour of the app until that draws, by day and in a dark system.
   - Photos and shaders in it, so that nothing pops up. A photo is there as its own file and fades in when it has arrived. The app
     then has it from the cache, unless the server says `no-store`. For a shader, a Lottie animation or a space the build draws its first moment as a few blurred colours, 0.1 to 0.3 KB, or as none when it looks like what lies under it.
     Those that begin more than 800 pixels down are left out. A first picture with some lies over the app and fades out within 0.2 seconds once the app shows the same, after at
@@ -737,6 +739,10 @@ w.address("notes/${s.open}", "Note ${s.open}")       // at the end of `on`: the 
     `about(s: State) -> flodd.about.Page`: an article, a product, an event, a plain page, or JSON of your own. The build adds the
     title, description and language, and the address of the website. It is 0.1 to 0.2 KB for each page and nothing in
     the app, on any platform. `examples/blog` has it.
+  - The module in two halves, one behind the other in its file: the browser draws the first frame while the second half is still on its way. The build starts the
+    app on small and wide windows, notes which functions run, and puts these into the first half, about half of the code. That costs 1 to 3 KB. The app may call every function
+    at any time; if one is not there yet, the page waits for it, as it does for a screen whose address stands behind the `#`. An app with a space, an effect or glass, with solids that fall or with `w.compute` keeps
+    one piece, and so does `out/APP.html`. `HALVES=0 build.sh APP` leaves it out. `packages/command/small/halves.blood` cuts, and `platform/first/used.mjs` finds the functions.
 - An app with a file `web/paths` has real paths as addresses, `/notes/5/` instead of `/#notes/5`. The build follows the links to
   `"#notes/5"` and writes a folder with a page for each. The file names addresses that no link leads to, one per line, and may be
   empty. It needs no special server and works in any folder. Addresses without a page, such as those of new data, and
@@ -1437,6 +1443,7 @@ ui.switch(s.dark, th, .Dark)
 ui.meaning(flodd.Meaning { role: .Hidden })           // the label says it already
 ui.text("Dark", small)
 ui.heading("Tasks", big)
+ui.meaning(flodd.Meaning { role: .Heading })          // before a box: its texts are the heading. Around the button of what opens, the button stays a button
 ui.meaning(flodd.Meaning { role: .Status })           // read out when it changes
 ui.text("$done of $all done", small)
 ui.meaning(flodd.Meaning { role: .Choice, on })       // a control of your own

@@ -11,8 +11,8 @@ const PATIENCE = 1000 // ms that a frame waits for letters
 
 // Answers a function that takes all waiting orders. Call it after every call that can run the app.
 // `decode` comes from decoder.js, `words` from words.js, `places` from history.js and
-// `texts` from translation.js.
-export function jobs({ e, app, canvas, lend, ask, decode, words, places, service, texts, more, store = "flodd" }) {
+// `texts` from translation.js. `whole` is a promise for the second half of the module, see host.js.
+export function jobs({ e, app, canvas, lend, ask, decode, words, places, service, texts, more, whole, store = "flodd" }) {
   Object.assign(DEVICE, { places, service, canvas, store })
   // How to stop the timers and requests that still run.
   const running = new Map()
@@ -26,9 +26,16 @@ export function jobs({ e, app, canvas, lend, ask, decode, words, places, service
     run()
   }
 
+  // The first half can take the address, the time and that nothing is saved, see platform/first/used.mjs. For any other answer the app may need all of the module.
+  const later = async (kind, id, code, ...more) => {
+    if (![ORDER.visit, ORDER.now, ORDER.online].includes(kind) && code !== RESULT.missing) await whole
+    answer(id, code, ...more)
+  }
+
   // `DEVICE.decodes` counts those on their way to the screen.
   async function picture(id, w, h) {
     DEVICE.decodes = (DEVICE.decodes ?? 0) + 1
+    await whole
     let size = Number(e.fl_file(app, id, 0, 0))
 //#ifdef SVG
     // It may be shown in another size by now, and then this one has no file any more.
@@ -47,7 +54,7 @@ export function jobs({ e, app, canvas, lend, ask, decode, words, places, service
 
   function carryOut(kind, id, ms, name, head, body) {
     if (kind === ORDER.timer) {
-      const timer = setTimeout(() => answer(id, RESULT.done), ms)
+      const timer = setTimeout(() => later(kind, id, RESULT.done), ms)
       running.set(id, () => clearTimeout(timer))
     }
     else if (kind === ORDER.decode) {
@@ -64,6 +71,7 @@ export function jobs({ e, app, canvas, lend, ask, decode, words, places, service
         fetch(file, { signal: AbortSignal.timeout(PATIENCE) })
           .then(async got => {
             const all = new Uint8Array(await got.arrayBuffer())
+            await whole
             if (!lend(all, (b, bn) => e.fl_answer(app, id, RESULT.fonts, 0, 0, b, bn))) throw new Error(`the server answers ${got.status}`)
             more = null
           })
@@ -83,7 +91,7 @@ export function jobs({ e, app, canvas, lend, ask, decode, words, places, service
     else if (kind === ORDER.texts) texts(body)
     // Not from inside run(), which is still taking orders.
     else if (DEVICE[kind]) {
-      const stop = DEVICE[kind]({ id, ms, name, head, body, until: end => running.set(id, end) }, (code, bytes, head, more) => queueMicrotask(() => answer(id, code, head, bytes, more)))
+      const stop = DEVICE[kind]({ id, ms, name, head, body, until: end => running.set(id, end) }, async (code, bytes, head, more) => { await null; return later(kind, id, code, head, bytes, more) })
       if (typeof stop === "function") running.set(id, stop) // others answer with a promise
     }
     else if (kind === ORDER.forget) { running.get(id)?.(); running.delete(id) }
@@ -120,7 +128,7 @@ export function jobs({ e, app, canvas, lend, ask, decode, words, places, service
       try { carryOut(...order) } catch (err) {
         if (err instanceof WebAssembly.RuntimeError) throw err // the app itself broke off
         console.warn("refused:", err.message)
-        queueMicrotask(() => answer(order[1], RESULT.refused))
+        queueMicrotask(() => later(order[0], order[1], RESULT.refused))
       }
     }
   }

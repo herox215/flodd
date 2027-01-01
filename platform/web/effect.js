@@ -4,7 +4,7 @@ import { DEVICE } from "./jobs.js"
 
 const ARRIVES = 200 // ms
 
-DEVICE.effect = (gl, core, link, done, redraw) => {
+DEVICE.effect = (gl, core, link, done, redraw, space) => {
   // `late` holds what waits for its shader, by slot. A box is empty until then, so that nothing on the page stops for the driver, and
   // then it fades in: `since` says when its shader was there. `early` holds single pixels for shaders of boxes out of sight.
   const all = new Map(), sizes = [], late = new Map(), early = new Map(), since = []
@@ -42,7 +42,13 @@ DEVICE.effect = (gl, core, link, done, redraw) => {
       const text = new TextDecoder().decode(new Uint8Array(words.buffer, (9 + inputs) * 4, length))
       all.set(id, { program: link(`/*EFFECT_VERT*/`, `#version 300 es\n#define INPUTS ${Math.ceil(inputs / 4) || 1}\n/*EFFECT_FRAG*/\n${text}`) })
     }
-    const one = all.get(id), ok = usable(one)
+    const one = all.get(id)
+    let ok = usable(one)
+//#ifdef SAMPLES
+    // The places of its pictures come last. It also waits for a space that it shows.
+    const places = words.subarray(9 + inputs + (length + 3 >> 2))
+    if (ok && places.some(place => space?.away.has(place))) ok = undefined
+//#endif
     if (!ok) {
       if (one && ok === undefined) { (w > 1 ? late : early).set(slot, words); since[slot] = Infinity }
       gl.clearColor(0, 0, 0, 0)
@@ -55,8 +61,7 @@ DEVICE.effect = (gl, core, link, done, redraw) => {
     gl.uniform4f(one.size, wide / w, tall / h, wide, tall)
     gl.uniform4fv(one.ins, ins)
 //#ifdef SAMPLES
-    // The places of its pictures come last. Their units belong to nobody else.
-    const places = words.subarray(9 + inputs + (length + 3 >> 2))
+    // Their units belong to nobody else.
     places.forEach((place, i) => {
       gl.activeTexture(gl.TEXTURE8 + i)
       gl.bindTexture(gl.TEXTURE_2D, pictures[place])

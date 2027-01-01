@@ -6,16 +6,16 @@ namespace command.small
 pub struct Unread { at: u64 }
 
 /// Reads and copies the bytes of a module.
-priv struct Walk { from: Vec<u8>, at: u64, out: Vec<u8> = [] }
+struct Walk { from: Vec<u8>, at: u64, out: Vec<u8> = [] }
 
-priv fn Walk.byte(mut w: Walk) -> u8 fails { Unread } {
+fn Walk.byte(mut w: Walk) -> u8 fails { Unread } {
     if w.at >= w.from.len() { fail Unread { at: w.at } }
     w.at += 1
     w.from[w.at - 1]
 }
 
 /// A number of seven bits per byte.
-priv fn Walk.number(mut w: Walk) -> u64 fails { Unread } {
+fn Walk.number(mut w: Walk) -> u64 fails { Unread } {
     let (value, shift) = (0u64, 0u64)
     loop {
         let b = w.byte()?.to_u64()
@@ -26,7 +26,7 @@ priv fn Walk.number(mut w: Walk) -> u64 fails { Unread } {
     }
 }
 
-priv fn put_number(mut to: Vec<u8>, value: u64) {
+fn put_number(mut to: Vec<u8>, value: u64) {
     let left = value
     while left > 127 {
         to.push((left & 127 | 128).to_u8())
@@ -36,7 +36,7 @@ priv fn put_number(mut to: Vec<u8>, value: u64) {
 }
 
 /// Copies `n` numbers as they are, also those with a sign.
-priv fn Walk.same(mut w: Walk, n: u64) fails { Unread } {
+fn Walk.same(mut w: Walk, n: u64) fails { Unread } {
     for _ in 0..n {
         loop {
             let b = w.byte()?
@@ -46,24 +46,24 @@ priv fn Walk.same(mut w: Walk, n: u64) fails { Unread } {
     }
 }
 
-priv fn Walk.bytes(mut w: Walk, n: u64) fails { Unread } { for _ in 0..n { let b = w.byte()?; w.out.push(b) } }
+fn Walk.bytes(mut w: Walk, n: u64) fails { Unread } { for _ in 0..n { let b = w.byte()?; w.out.push(b) } }
 
 /// Copies a number and says what it is.
-priv fn Walk.count(mut w: Walk) -> u64 fails { Unread } {
+fn Walk.count(mut w: Walk) -> u64 fails { Unread } {
     let n = w.number()?
     put_number(mut w.out, n)
     n
 }
 
 /// Writes the new number of a function.
-priv fn Walk.function(mut w: Walk, place: Vec<u64>) fails { Unread } {
+fn Walk.function(mut w: Walk, place: Vec<u64>) fails { Unread } {
     let old = w.number()?
     if old >= place.len() { fail Unread { at: w.at } }
     put_number(mut w.out, place[old])
 }
 
 /// Copies one instruction with what belongs to it.
-priv fn Walk.instruction(mut w: Walk, place: Vec<u64>) -> u8 fails { Unread } {
+fn Walk.instruction(mut w: Walk, place: Vec<u64>) -> u8 fails { Unread } {
     let op = w.byte()?
     w.out.push(op)
     match op {
@@ -98,7 +98,7 @@ priv fn Walk.instruction(mut w: Walk, place: Vec<u64>) -> u8 fails { Unread } {
 }
 
 /// The body of a function: its variables and its instructions.
-priv fn body(from: Vec<u8>, place: Vec<u64>) -> Vec<u8> fails { Unread } {
+fn body(from: Vec<u8>, place: Vec<u64>) -> Vec<u8> fails { Unread } {
     let w = Walk { from: from.clone(), at: 0 }
     let n = w.count()?
     w.same(n * 2)?
@@ -107,7 +107,7 @@ priv fn body(from: Vec<u8>, place: Vec<u64>) -> Vec<u8> fails { Unread } {
 }
 
 /// The parts of the list in a section, each with its length before it.
-priv fn bodies(section: Vec<u8>) -> Vec<Vec<u8>> fails { Unread } {
+fn bodies(section: Vec<u8>) -> Vec<Vec<u8>> fails { Unread } {
     let w = Walk { from: section.clone(), at: 0 }
     let out: Vec<Vec<u8>> = []
     for _ in 0..w.number()? {

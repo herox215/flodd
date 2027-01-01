@@ -1,0 +1,298 @@
+/// A module in two halves, one behind the other in the same file: first all that the first frame needs, then the other functions. A browser begins with
+/// the first half while the second one is still on its way, see `halvesOf` in platform/web/host.js.
+///
+/// Both use one table, one memory and the same globals. What the first half calls and does not have is a small function there, which has the page
+/// begin the second half and goes on through the table. So each function is there whenever it is called, and whoever waits too little only waits then.
+namespace command.small
+
+/// The section of the first half that holds the second one, as its name stands in the file. The page skips it with `halves_in`.
+priv const REST: [u8; 5] = [4, 114, 101, 115, 116]
+/// No app reads the bytes from 0 to here, see web.sh. The first one says whether the second half is there.
+priv const UNREAD: u64 = 1024
+
+/// What a module has, with the parts of its lists.
+priv struct Parts { sections: Vec<(u8, Vec<u8>)>, types: Vec<Vec<u8>>, of: Vec<u64>, functions: Vec<Vec<u8>> }
+
+priv fn Parts.section(p: Parts, kind: u8) -> Vec<u8> {
+    for (k, section) in p.sections { if k == kind { return section.clone() } }
+    []
+}
+
+priv fn parts_of(module: Vec<u8>) -> Parts fails { Unread } {
+    let p = Parts { sections: [], types: [], of: [], functions: [] }
+    let w = Walk { from: module.clone(), at: 8 }
+    while w.at < module.len() {
+        let kind = w.byte()?
+        let n = w.number()?
+        // It must need nothing from outside and do nothing by itself.
+        if w.at + n > module.len() || kind == 0 || kind == 2 || kind == 8 { fail Unread { at: w.at } }
+        p.sections.push((kind, module[w.at..w.at + n].to_vec()))
+        w.at += n
+    }
+    let t = Walk { from: p.section(1), at: 0 }
+    for _ in 0..t.number()? {
+        t.out = []
+        t.bytes(1)?
+        // What it takes, and what it answers.
+        for _ in 0..2u64 { let n = t.count()?; t.bytes(n)? }
+        p.types.push(t.out.clone())
+    }
+    let f = Walk { from: p.section(3), at: 0 }
+    for _ in 0..f.number()? { p.of.push(f.number()?) }
+    p.functions = bodies(p.section(10))?
+    if p.of.len() != p.functions.len() || p.functions.len() > UNREAD * 8 { fail Unread { at: module.len() } }
+    p
+}
+
+priv fn number(value: u64) -> Vec<u8> { let out: Vec<u8> = []; put_number(mut out, value); out }
+
+/// A number in an instruction, which has a sign.
+priv fn constant(value: u64) -> Vec<u8> {
+    let out: Vec<u8> = [0x41]
+    let left = value
+    while left > 63 { out.push((left & 127 | 128).to_u8()); left = left >> 7 }
+    out.push(left.to_u8())
+    out
+}
+
+priv fn put(mut to: Vec<u8>, bytes: [u8]) { for b in bytes { to.push(b) } }
+
+/// A list as sections have them.
+priv fn listed(parts: Vec<Vec<u8>>, sized: bool = false) -> Vec<u8> {
+    let out = number(parts.len())
+    for p in parts { if sized { put_number(mut out, p.len()) }; put(mut out, p) }
+    out
+}
+
+priv fn put_section(mut to: Vec<u8>, kind: u8, section: Vec<u8>) {
+    if section.is_empty() { return }
+    to.push(kind)
+    put_number(mut to, section.len())
+    put(mut to, section)
+}
+
+/// The same module, but each function notes in the first bytes of the memory that it ran: for function `i` the bit `i % 8` of the byte `i / 8`.
+fn counted(module: Vec<u8>) -> Vec<u8> fails { Unread } {
+    let p = parts_of(module)?
+    let out = module[0..8].to_vec()
+    for (kind, section) in p.sections {
+        if kind != 10 { put_section(mut out, kind, section); continue }
+        let new: Vec<Vec<u8>> = []
+        for i in 0..p.functions.len() {
+            let w = Walk { from: p.functions[i].clone(), at: 0 }
+            let n = w.count()?
+            w.same(n * 2)?
+            let place = constant(i / 8)
+            // The place, the byte that is there, and with the bit back to the place.
+            for part in [place.clone(), place, [0x2du8, 0, 0].to_vec(), constant(1 << i % 8), [0x72u8, 0x3a, 0, 0].to_vec()] { put(mut w.out, part) }
+            put(mut w.out, w.from[w.at..w.from.len()])
+            new.push(w.out.clone())
+        }
+        put_section(mut out, kind, listed(new, true))
+    }
+    out
+}
+
+/// The functions that this one calls.
+priv fn called(function: Vec<u8>, count: u64) -> Set<u64> fails { Unread } {
+    let same: Vec<u64> = []
+    for i in 0..count { same.push(i) }
+    let w = Walk { from: function.clone(), at: 0 }
+    let n = w.count()?
+    w.same(n * 2)?
+    let found: Set<u64> = Set.new()
+    while w.at < w.from.len() {
+        let at = w.at
+        let op = w.instruction(same)?
+        if op == 0x10 || op == 0x12 || op == 0xd2 { let one = Walk { from: w.from.clone(), at: at + 1 }; let _ = found.insert(one.number()?) }
+        // The second half has data and entries of its own, so no function may name some by their number.
+        if op == 0xfc && w.from[at + 1] is 8 | 9 | 12 | 13 { fail Unread { at } }
+    }
+    found
+}
+
+/// These functions by their types, so that what names one after the other repeats itself.
+priv fn by_type(some: Set<u64>, of: Vec<u64>) -> Vec<u64> {
+    let keys = some.items().map { f => of[f] << 32 | f }
+    keys.sort()
+    keys.map { k => k & 0xffffffff }
+}
+
+/// Entries for the table: a place, and the functions from there on.
+priv fn placed(entries: Vec<(u64, u64)>) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let from: u64 = 0
+    while from < entries.len() {
+        let to = from + 1
+        while to < entries.len() && entries[to].0 == entries[to - 1].0 + 1 { to += 1 }
+        let one: Vec<u8> = [0]
+        put(mut one, constant(entries[from].0))
+        one.push(0x0b)
+        put(mut one, listed(entries[from..to].to_vec().map { e => number(e.1) }))
+        out.push(one)
+        from = to
+    }
+    out
+}
+
+/// These functions, where all that they call has a new number.
+priv fn bodies_of(some: Vec<u64>, p: Parts, place: Vec<u64>) -> Vec<Vec<u8>> fails { Unread } {
+    let out: Vec<Vec<u8>> = []
+    for f in some { out.push(body(p.functions[f], place)?) }
+    out
+}
+
+/// The type of what is in the table, how long that is, and which function is where.
+priv fn table_of(p: Parts) -> (u8, u64, Vec<(u64, u64)>) fails { Unread } {
+    let t = Walk { from: p.section(4), at: 0 }
+    if t.number()? != 1 { fail Unread { at: 0 } }
+    let kind = t.byte()?
+    let _ = t.number()?
+    let length = t.number()?
+    let entries: Vec<(u64, u64)> = []
+    let e = Walk { from: p.section(9), at: 0 }
+    for _ in 0..e.number()? {
+        if e.number()? != 0 || e.byte()? != 0x41 { fail Unread { at: e.at } }
+        let at = e.number()?
+        // More than one byte could be a place below 0.
+        if at > 63 || e.byte()? != 0x0b { fail Unread { at: e.at } }
+        for _ in 0..e.number()? { entries.push((at, e.number()?)); at += 1 }
+    }
+    (kind, length, entries)
+}
+
+/// A function that stands for another one: it calls `ask` and then what is at `place` in the table, with the same values.
+priv fn stand_in(ask: u64, place: u64, kind: u64, type_bytes: Vec<u8>) -> Vec<u8> fails { Unread } {
+    let out: Vec<u8> = [0, 0x10]
+    put_number(mut out, ask)
+    let takes = Walk { from: type_bytes.clone(), at: 1 }
+    for i in 0..takes.number()? { out.push(0x20); put_number(mut out, i) }
+    put(mut out, constant(place))
+    out.push(0x11)
+    put_number(mut out, kind)
+    put(mut out, [0, 0x0b])
+    out
+}
+
+/// The module in two halves, where the first one keeps the functions `first`.
+fn halved(module: Vec<u8>, first: Set<u64>) -> Vec<u8> fails { Unread } {
+    let p = parts_of(module)?
+    let count = p.functions.len()
+    let mine: Vec<u64> = []
+    let others: Vec<u64> = []
+    for f in 0..count { if first.contains(f) { mine.push(f) } else { others.push(f) } }
+
+    let (kind, top, entries) = table_of(p)?
+    let place: Map<u64, u64> = Map.new()
+    for (at, f) in entries { place.insert(f, at) }
+
+    // What the first half names and does not have, and what it lends to the second one.
+    let far: Set<u64> = Set.new()
+    let near: Set<u64> = Set.new()
+    for f in mine { for g in called(p.functions[f], count)?.items_view() { if !first.contains(g) { let _ = far.insert(g) } } }
+    for f in others { for g in called(p.functions[f], count)?.items_view() { if first.contains(g) { let _ = near.insert(g) } } }
+    for entry in entries { if !first.contains(entry.1) { let _ = far.insert(entry.1) } }
+    let x = Walk { from: p.section(7), at: 0 }
+    let exports: Vec<Vec<u8>> = []
+    let named: Vec<(Vec<u8>, u64)> = []
+    for _ in 0..x.number()? {
+        x.out = []
+        let n = x.count()?
+        x.bytes(n)?
+        let what = x.byte()?
+        x.out.push(what)
+        if what == 0 { let f = x.number()?; if !first.contains(f) { let _ = far.insert(f) }; named.push((x.out.clone(), f)) } else { x.same(1)?; exports.push(x.out.clone()) }
+    }
+    let missing = by_type(far, p.of)
+    let shared = by_type(near, p.of)
+    let late: Vec<(u64, u64)> = entries.filter { one => !first.contains(one.1) }
+    for f in missing { if place.lookup(f) is .None { place.insert(f, top); late.push((top, f)); top += 1 } }
+    top += shared.len()
+
+    // The numbers of the functions in the first half: the one of the page, its own, one that asks for the second half, and those that stand for others.
+    let one = Vec.filled(count, 0u64)
+    for i in 0..mine.len() { one[mine[i]] = 1 + i }
+    let ask = 1 + mine.len()
+    for i in 0..missing.len() { one[missing[i]] = ask + 1 + i }
+    let nothing = p.types.len()
+    p.types.push([0x60u8, 0, 0].to_vec())
+    let types = listed(p.types)
+    let kinds = mine.map { f => number(p.of[f]) }
+    kinds.push(number(nothing))
+    for f in missing { kinds.push(number(p.of[f])) }
+    let code = bodies_of(mine, p, one)?
+    // Reads the first byte, and calls the page if it is 0.
+    code.push([0u8, 0x41, 0, 0x2d, 0, 0, 0x45, 0x04, 0x40, 0x10, 0, 0x0b, 0x0b].to_vec())
+    for f in missing { code.push(stand_in(ask, place.lookup(f) ?? 0, p.of[f], p.types[p.of[f]])?) }
+    for (name, f) in named { let b = name.clone(); put_number(mut b, one[f]); exports.push(b) }
+    exports.push([5u8, 116, 97, 98, 108, 101, 1, 0].to_vec())
+    let g = Walk { from: p.section(6), at: 0 }
+    let globals: Vec<Vec<u8>> = []
+    for i in 0..g.number()? {
+        // It is named by its number.
+        if i > 9 { fail Unread { at: g.at } }
+        let name = 48 + i.to_u8()
+        globals.push([0u8, 1, name, 3, g.byte()?, g.byte()?].to_vec())
+        while g.instruction(one)? != 0x0b { }
+        exports.push([1u8, name, 3, i.to_u8()].to_vec())
+    }
+    let table: Vec<u8> = [1, kind, 1]
+    for _ in 0..2u64 { put_number(mut table, top) }
+    // The page takes them from the end of the table, so the first one is the last.
+    let lent: Vec<(u64, u64)> = []
+    for i in 0..shared.len() { lent.push((top - shared.len() + i, one[shared[shared.len() - 1 - i]])) }
+    let own = entries.map { entry => (entry.0, one[entry.1]) }
+    own.append_cloned(lent)
+
+    let head = module[0..8].to_vec()
+    let out = head.clone()
+    put_section(mut out, 1, types)
+    let page: Vec<u8> = [0, 0, 0]
+    put_number(mut page, nothing)
+    put_section(mut out, 2, listed([page].to_vec()))
+    put_section(mut out, 3, listed(kinds))
+    put_section(mut out, 4, table)
+    put_section(mut out, 5, p.section(5))
+    put_section(mut out, 6, p.section(6))
+    put_section(mut out, 7, listed(exports))
+    put_section(mut out, 9, listed(placed(own)))
+    put_section(mut out, 10, listed(code, true))
+    put_section(mut out, 11, p.section(11))
+
+    // The second half has those that it borrows before its own.
+    let two = Vec.filled(count, 0u64)
+    for i in 0..shared.len() { two[shared[i]] = i }
+    for i in 0..others.len() { two[others[i]] = shared.len() + i }
+    let imports = shared.map { f => let b: Vec<u8> = [0, 0, 0]; put_number(mut b, p.of[f]); b }
+    let its_table: Vec<u8> = [0, 5, 116, 97, 98, 108, 101, 1]
+    put(mut its_table, table[1..table.len()])
+    imports.push(its_table)
+    let its_memory: Vec<u8> = [0, 6, 109, 101, 109, 111, 114, 121, 2]
+    let memory = p.section(5)
+    put(mut its_memory, memory[1..memory.len()])
+    imports.push(its_memory)
+    imports.append_cloned(globals)
+    let second = head
+    put_section(mut second, 1, types)
+    put_section(mut second, 2, listed(imports))
+    put_section(mut second, 3, listed(others.map { f => number(p.of[f]) }))
+    put_section(mut second, 9, listed(placed(late.map { l => (l.0, two[l.1]) })))
+    put_section(mut second, 10, listed(bodies_of(others, p, two)?, true))
+    put_section(mut second, 11, [1u8, 0, 0x41, 0, 0x0b, 1, 1].to_vec())
+    let rest = REST.to_vec()
+    put(mut rest, second)
+    put_section(mut out, 0, rest)
+    out
+}
+
+/// Where the first half ends and where the second one begins, or nothing for a module of one piece.
+fn halves_in(module: Vec<u8>) -> Option<(u64, u64)> {
+    let w = Walk { from: module.clone(), at: 8 }
+    while w.at < module.len() {
+        let end = w.at
+        let (.Ok(kind), .Ok(n)) = (try w.byte(), try w.number()) else { return .None }
+        if kind == 0 && std.bytes.starts_with(module[w.at..module.len()], REST) { return .Some((end, w.at + REST.len())) }
+        w.at += n
+    }
+    .None
+}

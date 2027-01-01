@@ -15,6 +15,7 @@ const EDITED = 8, BACKS = 8
 const GLIDE = 45 // ms in which about two thirds of the way are done
 const LINE = 40, NOTCH = 120
 const WIDE = 700 // from here on a page loads the pictures of its wide form
+const UNSEEN = 100 // ms after which the start goes on without a frame
 const SAVED = 200 // ms that the first frame waits for what is saved
 const PAD_HELD = 4, PAD_ROLLS = 8, LULL = 100, MOUSE = 2, DARK = 4, STILL = 8, CONTRAST = 16, COVERED = 32 // see packages/flodd/embed.blood
 
@@ -27,15 +28,60 @@ async function bytesOf(file) {
 }
 
 // Compiles while the module still arrives, if the server names its type; browsers insist on that.
-async function moduleOf(file) {
+// Answers what the module exports, and for one in two halves also a promise that ends when both are there.
+async function moduleOf(file, halves) {
   const got = await file
+//#ifdef HALVES
+  if (got.ok) return halvesOf(got, halves)
+//#endif
   const streams = got instanceof Response && got.ok && got.headers.get("Content-Type")?.startsWith("application/wasm")
   const { instance, module } = await (streams ? WebAssembly.instantiateStreaming(got) : WebAssembly.instantiate(await bytesOf(got)))
 //#ifdef MATTER COMPUTE
   DEVICE.module = module
 //#endif
-  return instance.exports
+  return [instance.exports]
 }
+
+//#ifdef HALVES
+// The file begins with a module of `end` bytes that has what the first frame needs, and from `next` on it holds one with the other functions, see
+// packages/command/small/halves.blood. Each one starts as soon as it is there. When the first one calls a function of the other one before that,
+// the page waits for it. So what the build did not go through should come after `whole`.
+async function halvesOf(got, [end, next]) {
+  const from = got.body.getReader(), chunks = []
+  let size = 0, exports, bytes, rest
+  // The bytes from `start` to `stop`, as soon as they are there.
+  const part = async (start, stop) => {
+    for (let chunk; size < stop && (chunk = (await from.read()).value); size += chunk.length) chunks.push(chunk)
+    return new Blob(chunks).slice(start, stop).arrayBuffer()
+  }
+  // The same file at once. The browser has it already, or gets the rest now.
+  const fetched = () => {
+    const ask = new XMLHttpRequest()
+    ask.open("GET", got.url, false)
+    ask.overrideMimeType("text/plain; charset=x-user-defined")
+    ask.send()
+    const text = ask.responseText
+    return Uint8Array.from({ length: text.length - next }, (_, i) => text.charCodeAt(next + i))
+  }
+  // It takes what they share from the end of the table, one function after the other.
+  const shared = () => {
+    let at = exports.table.length
+    return { "": Object.create(exports, { "": { get: () => exports.table.get(--at) } }) }
+  }
+  const begin = () => { new WebAssembly.Instance(rest ?? new WebAssembly.Module(bytes ?? fetched()), shared()) }
+  const first = await part(0, end), started = WebAssembly.instantiate(first, { "": { "": begin } }).then(all => exports = all.instance.exports)
+  const whole = part(next, Infinity).then(async all => {
+    rest = await WebAssembly.compile(bytes = all)
+    bytes = chunks.length = 0
+    await started
+    // An older Chrome refuses to start so large a module at once, as `begin` does. The first byte says whether that has happened.
+    if (!new Uint8Array(exports.memory.buffer)[0]) await WebAssembly.instantiate(rest, shared())
+  })
+  // `start` waits for it later, and then says what went wrong.
+  whole.catch(() => {})
+  return [await started, whole]
+}
+//#endif
 
 // `shaders` holds the texts of platform/gpu/box.vert and box.frag. Without them the CPU draws.
 // `paths` lists the addresses that have a page of their own, see history.js.
@@ -45,13 +91,13 @@ async function moduleOf(file) {
 // place in this list: the build knows what the first window has, on a phone and after a comma in a wide window. It stands at the ready-made first picture,
 // and goes with it when the app shows something else, or at the canvas of a page without one. All others that a screen shows, also
 // further down, come right after the ready-made first picture has gone, so that they do not hold up what is seen.
-export async function start({ wasm, fonts, more, pictures = {}, canvas, input, shaders, paths, service, onFrame }) {
+export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, input, shaders, paths, service, onFrame }) {
   const core = {}, screenOf = earlyGpu(canvas, shaders, core, () => ask())
   // The first picture may have loaded a file already. Its name has a hash, so whatever the browser has is right, also from a server that says nothing about that.
   const load = file => fetch(file, { priority: "low", cache: "force-cache" }), names = Object.keys(pictures)
   const first = document.getElementById("first"), [narrow = "", wide = narrow] = ((first ?? canvas).dataset.pictures ?? "").split(","), needed = (innerWidth < WIDE ? narrow : wide).split(" ").filter(Boolean)
   const early = Object.fromEntries(needed.map(i => [names[i], load(pictures[names[i]])]))
-  const [e, given] = await Promise.all([moduleOf(wasm), bytesOf(fonts)])
+  const [[e, whole], given] = await Promise.all([moduleOf(wasm, halves), bytesOf(fonts)])
   e.__wasm_call_ctors?.()
 
   // Runs `use` with `bytes` copied into the module's memory.
@@ -82,7 +128,7 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
   const loads = {}, later = new Map(), none = new Uint8Array()
   // One that does not come, as on a bad line, is asked for again after 1, 4 and 16 seconds, from the server and not from what the browser keeps.
   const get = (name, file, rest = 1000) => {
-    loads[name] = bytesOf(file).then(bytes => { addPicture(name, bytes); ask() }, err => {
+    loads[name] = bytesOf(file).then(async bytes => { await whole; addPicture(name, bytes); ask() }, err => {
       console.warn(`${name} is missing:`, err.message)
       if (rest < 20000) setTimeout(() => get(name, fetch(pictures[name], { cache: "reload" }), rest * 4), rest)
     })
@@ -112,7 +158,7 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
     // The clock of requestAnimationFrame, which must not run backwards.
     frame(document.timeline.currentTime, all)
   }
-  const screen = await screenOf(Object.assign(core, { e, app }))
+  const screen = await screenOf(Object.assign(core, { e, app, whole }))
   asked = 0
   const surface = () => {
     const size = e.fl_size(app)
@@ -184,9 +230,9 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
     if (bits & AGAIN) ask()
     const core = performance.now() - t0
     work()
-    if (bits & EDITED) keyboard.mirror()
+    if (bits & EDITED) keyboard?.mirror()
     places.sync(bits >>> BACKS)
-    voice.frame(bits & (CHANGED | REWORDED))
+    voice?.frame(bits & (CHANGED | REWORDED))
     if (bits & CHANGED && mouse) hover()
     if (bits & CHANGED) looked = false
     loadShown()
@@ -205,21 +251,47 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
     ask()
     return bits
   }
-  const places = pages(() => {
-    // Here Back leaves the screen, so the text field must not take it.
-    if (keyboard.open()) send(KIND.key, 0, ESCAPE, 0, 0)
-    send(KIND.key, 0, BACK, 0, 0)
-    keyboard.mirror()
-  }, paths)
-  const work = jobs({ e, app, canvas, lend, ask, decode: decoder(), words, more, places, service, texts: all => translated(all) })
-  const keyboard = typing({ e, app, canvas, input, lend, send, ask, now })
-  const voice = reader({ e, app, canvas, now, keyboard, link: places.link, acted: () => { work(); ask() }, leave: () => send(KIND.key, 0, ESCAPE, 0, 0) })
-  printing({ voice, resize: high => { send(KIND.resize, 0, w, high ?? h, scale()); now() } })
-  const translated = translation({ e, app, lend, ask, root: voice.root })
-  // Two fingers, or Ctrl and the wheel, zoom the browser's page, unless they are on something that the app zooms.
-  let held = 0
+  let keyboard, voice, translated
   // Where the mouse is without a pressed button. What lies there also changes when the page moves under it.
   let mouse = null
+  const places = pages(() => {
+    // Here Back leaves the screen, so the text field must not take it.
+    if (keyboard?.open()) send(KIND.key, 0, ESCAPE, 0, 0)
+    send(KIND.key, 0, BACK, 0, 0)
+    keyboard?.mirror()
+  }, paths)
+  const work = jobs({ e, app, canvas, lend, ask, decode: decoder(), words, more, places, service, whole, texts: all => translated?.(all) })
+  surface()
+  // The build has not seen what an address behind the # shows.
+  if (location.hash) await whole
+  // The first frame shows the address that the page was opened with and what the host answers at once, such as the date, and does not change right after.
+  work()
+  await null
+//#ifdef KEEP
+  // What somebody has saved belongs to it, or an app with a dark look of its own would begin in a light one.
+  if (DEVICE.kept) {
+    cancelAnimationFrame(asked)
+    asked = -1
+    await whole
+    await Promise.race([DEVICE.kept, new Promise(done => setTimeout(done, SAVED))])
+  }
+//#endif
+  now()
+  const waits = () => DEVICE.decodes || words.waits || screen.late?.()
+  // The app shows the same as the ready-made first picture, and more, so nothing holds it up. Photos and shaders fade over, see page.blood.
+  if (first && !first.dataset.soft && !waits()) { first.remove(); ask() }
+  // The browser shows it before all that hears and answers somebody is made, which needs the rest of the module. A page in the background gets no frames.
+  // The page itself keeps a tap on the ready-made first picture, see page.blood.
+  let missed
+  const tapped = ev => { missed = ev }
+  if (!first) addEventListener("click", tapped)
+  await Promise.all([whole, new Promise(done => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, UNSEEN) })])
+  keyboard = typing({ e, app, canvas, input, lend, send, ask, now })
+  voice = reader({ e, app, canvas, now, keyboard, link: places.link, acted: () => { work(); ask() }, leave: () => send(KIND.key, 0, ESCAPE, 0, 0) })
+  printing({ voice, resize: high => { send(KIND.resize, 0, w, high ?? h, scale()); now() } })
+  translated = translation({ e, app, lend, ask, root: voice.root })
+  // Two fingers, or Ctrl and the wheel, zoom the browser's page, unless they are on something that the app zooms.
+  let held = 0
   // What pressed last: "mouse", "touch" or "pen". Not every browser says it for `contextmenu`.
   let by = "mouse"
   // That press is for the browser and its menu, up to its end: another button, or Ctrl with a click on a Mac.
@@ -230,6 +302,8 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
     for (const el of [canvas, voice.root]) if (el.style.cursor !== look) el.style.cursor = look
     if (bits & USED) ask()
   }
+  // How large the browser shows the page when a second finger comes, 0 with one. A browser that zooms does not always say that it has taken the first one.
+  let zoom = 0
   const pointer = kind => ev => {
     if (ev.pointerType === "mouse") {
       const r = box()
@@ -248,6 +322,7 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
     const r = box()
     if (kind === KIND.down) {
       rest = 0
+      zoom = ev.isPrimary ? 0 : visualViewport.scale
       voice.down(ev)
       // The click goes to what has the pointer. A browser offers saved logins only after a click on the field itself.
       const fills = ev.target.autocomplete && ev.target.autocomplete !== "off"
@@ -256,7 +331,7 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
     if (kind === KIND.move) voice.push()
     // The pointer must not take the focus from the text input.
     ev.preventDefault()
-    const bits = send(kind, ev.pointerId, ev.clientX - r.left, ev.clientY - r.top, ev.pointerType === "mouse" ? 1 : 0)
+    const bits = send(zoom && zoom !== visualViewport.scale ? KIND.cancel : kind, ev.pointerId, ev.clientX - r.left, ev.clientY - r.top, ev.pointerType === "mouse" ? 1 : 0)
     held = bits & HELD
     if (kind !== KIND.move) keyboard.pointer(bits)
     if (kind === KIND.up) voice.up()
@@ -335,26 +410,21 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
   const watch = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", () => { resized(); watch() }, { once: true })
   watch()
   document.addEventListener("visibilitychange", () => { if (document.hidden) send(KIND.pause, 0, 0, 0, 0) })
-  surface()
   voice.size()
-  // The first frame shows the address that the page was opened with and what the host answers at once, such as the date, and does not change right after.
-  work()
-  await null
-//#ifdef KEEP
-  // What somebody has saved belongs to it, or an app with a dark look of its own would begin in a light one.
-  if (DEVICE.kept) {
-    cancelAnimationFrame(asked)
-    asked = -1
-    await Promise.race([DEVICE.kept, new Promise(done => setTimeout(done, SAVED))])
+  // What the first frame has said to them.
+  keyboard.mirror()
+  voice.frame(CHANGED)
+  // A tap that came before the app was ready, at a place on the page.
+  const tap = (x, y) => {
+    const r = box()
+    send(KIND.down, 0, x - r.left, y - r.top, 0)
+    keyboard.pointer(send(KIND.up, 0, x - r.left, y - r.top, 0))
   }
-//#endif
-  now()
-  const waits = () => DEVICE.decodes || words.waits || screen.late?.()
-  // The app shows the same as the ready-made first picture, and more, so nothing holds it up. Photos and shaders fade over, see page.blood.
-  if (first && !first.dataset.soft && !waits()) { first.remove(); ask() }
+  removeEventListener("click", tapped)
+  if (missed) tap(missed.clientX, missed.clientY)
   return {
     // `draw` is for when the ready-made picture has gone, and for hot reload, which gives a running app another state.
-    exports: e, app, draw: ask,
+    exports: e, app, draw: ask, tap,
     // Settles once the window shows the pictures `names` in full, and no shader is on its way.
     async calm(names) {
       names.forEach(loadNow)
@@ -366,12 +436,6 @@ export async function start({ wasm, fonts, more, pictures = {}, canvas, input, s
         await new Promise(done => setTimeout(done, 20))
         more ||= waits()
       }
-    },
-    // A tap that came before the app was ready, at a place on the page.
-    tap(x, y) {
-      const r = box()
-      send(KIND.down, 0, x - r.left, y - r.top, 0)
-      keyboard.pointer(send(KIND.up, 0, x - r.left, y - r.top, 0))
     },
   }
 }

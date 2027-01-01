@@ -124,13 +124,15 @@ function openGpu(canvas, { vert, frag }, core, redraw) {
     all = []
     gpu.program = link(vert, frag)
     gpu.boxes = gl.createBuffer()
-    gpu.space = DEVICE.space?.(gl, core, link)
-    gpu.effect = DEVICE.effect?.(gl, core, link, done, redraw)
+    gpu.space = DEVICE.space?.(gl, core, link, done, redraw)
+    gpu.effect = DEVICE.effect?.(gl, core, link, done, redraw, gpu.space)
     gpu.looks = DEVICE.looks?.(gl, link, gpu.boxes)
     gpu.behind = DEVICE.behind?.(gl, link)
   }
   gpu.start()
   gpu.ready = () => all.every(done)
+  // Whether something in sight still waits for its shaders.
+  gpu.late = () => gpu.effect?.late.size || gpu.space?.away.size
   return gpu
 }
 
@@ -152,14 +154,15 @@ export function earlyGpu(canvas, shaders, core, redraw) {
     for (const from = performance.now(); gpu && !gpu.ready() && performance.now() - from < HURRY;) await new Promise(done => setTimeout(done, 5))
     canvas.style.opacity = "" // the first frame is drawn before the browser shows this
     if (gpu?.ready()) return gpuScreen(e, app, canvas, gpu, redraw)
-    return shaders ? quickScreen(e, app, canvas, shaders, redraw, gpu) : pixelScreen(e, app, canvas)
+    return shaders ? quickScreen(core, canvas, shaders, redraw, gpu) : pixelScreen(e, app, canvas)
   }
 }
 
 // Starts with pixels of the core, so that nobody waits for the graphics driver, and goes on with the GPU once that is ready.
 // Without one it stays with the pixels. They have a canvas of their own over `canvas`, because one canvas cannot do both.
 // `gpu` is an answer of openGpu, or undefined when nobody has asked yet.
-function quickScreen(e, app, canvas, shaders, redraw, gpu) {
+function quickScreen(core, canvas, shaders, redraw, gpu) {
+  const { e, app } = core
   const over = canvas.cloneNode()
   over.removeAttribute("id")
   over.ariaHidden = true
@@ -191,14 +194,15 @@ function quickScreen(e, app, canvas, shaders, redraw, gpu) {
         shown = performance.now()
         canvas.after(over)
         lay(over, canvas)
-        // A page that moves from its first frame on may never be idle.
-        idle(() => {
-          if (gpu === undefined) gpu = openGpu(canvas, shaders, { e, app }, redraw)
+        const begin = () => {
+          if (gpu === undefined) gpu = openGpu(canvas, shaders, core, redraw)
           if (gpu) return wait()
           rests = false
           redraw()
-        }, { timeout: 100 })
-      } else if (ready && over.width && !gpu.effect?.late.size) {
+        }
+        // The GPU needs the whole module, see host.js. A page that moves from its first frame on may never be idle.
+        Promise.resolve(core.whole).then(() => idle(begin, { timeout: 100 }), () => {})
+      } else if (ready && over.width && !gpu.late()) {
         over.remove()
         over.width = 0 // gives its memory back now
       }
@@ -288,7 +292,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
   // Answers the number of boxes and the changed atlas rows.
   const fetch = () => {
     for (;;) {
-      new Uint32Array(e.memory.buffer, info, 1)[0] = LEAVES | (gpu.effect?.late.size ? LATE : !gpu.effect?.early.size && EARLY)
+      new Uint32Array(e.memory.buffer, info, 1)[0] = LEAVES | (gpu.late() ? LATE : !gpu.effect?.early.size && EARLY)
       const need = e.fl_boxes(app, boxes, room * BOX / 4, atlas, side * side, side, fresh, info, 3)
       const [count, from, to] = new Uint32Array(e.memory.buffer, info, 3)
       if (need === 2) atlasRoom(side * 2)
@@ -427,7 +431,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
   atlasRoom(1024)
   prepare()
   return {
-    late: () => gpu.effect?.late.size,
+    late: gpu.late,
     size(...size) {
       next = size
       stale = true
@@ -435,7 +439,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
     frame(now) {
       const bits = e.fl_frame(app, now, 0, 0, 0, 0)
       const coarse = !lost && gpu.space?.moves(bits & ANIMATING)
-      if (!lost && !(bits & AGAIN) && (stale || coarse || bits & CHANGED || gpu.effect?.more)) {
+      if (!lost && !(bits & AGAIN) && (stale || coarse || bits & CHANGED || gpu.effect?.more || gpu.space?.away.size)) {
         stale = false
         next = fit(canvas, next)
         draw()
