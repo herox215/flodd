@@ -55,7 +55,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   const away = new Set() // the places of spaces whose programs the driver still builds
   // The space of the last picture without a texture of full size, as it went right into the page, see goes_direct in platform/gpu/space.h, or was drawn
   // coarser. For a chip that is too slow, spaces are that while they move, by the rule of platform/gpu/share.h.
-  let held, share = 1, step = 0, slow = 0, rest = 0, waits = 0, query
+  let held, share = 1, step = 0, slow = 0, rest = 0, waits = 0, query, drew, samples
   const timer = gl.getExtension("EXT_disjoint_timer_query_webgl2")
   const tell = busy => {
     slow = busy > 1e9 / 60 ? slow + 1 : Math.max(slow - 1, 0)
@@ -420,7 +420,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       if (steps[i] > 4 || steps[i] === 2 && steps[i + 1] === slot && first !== undefined) return
       if (steps[i] === 2 && steps[i + 1] === slot) first = steps[i + 2]
     }
-    if (first === undefined || !gl.getParameter(gl.SAMPLES)) return
+    if (first === undefined || !(samples ??= gl.getParameter(gl.SAMPLES))) return
     const box = boxAt(first), low = v => v & 65535, high = v => v >>> 16, number = at => new Float32Array(words.buffer, words.byteOffset + at * 4, 1)[0]
     if (box[0] !== box[2] || box[1] !== box[3] || box[4] >>> 24 !== 255 || box[6] || box[7] !== 3 << 16 || words[1] !== (low(box[1]) - low(box[0]) << 16 | high(box[1]) - high(box[0])) >>> 0) return
     // What fades in the mist shows the page, so that has to be there in one colour.
@@ -506,6 +506,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       }
       e.fl_load(app, slot, from, count)
       const words = new Uint32Array(e.memory.buffer, from, count), direct = spaces.length === 1 && (share === 1 || !(words[2] >>> 31)) && goesDirect(steps, slot, words, boxAt)
+      drew ||= words[2] >>> 31 // only for one with `coarse_if_slow`, as the question for it costs time
       if (direct) drop(old) // its texture is of no use now
       const now = draw(words, old, direct ? LATER : AT_ONCE)
       if (held) Object.assign(held, { slot, direct })
@@ -524,7 +525,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   space.lay = (slot, box, under, program, draw) => {
     if (away.has(slot)) return true
     if (held?.direct && held.slot === slot) {
-      const [, , wide, high] = gl.getParameter(gl.VIEWPORT), page = [0, 8, 16].map(by => (under >> by & 255) / 255)
+      const { width: wide, height: high } = gl.into, page = [0, 8, 16].map(by => (under >> by & 255) / 255)
       scene = { ...scene, lens: [scene.lens[0], -scene.lens[1], scene.lens[2]], page: [...page, 1] } // the page stands on its feet
       gl.activeTexture(gl.TEXTURE6)
       gl.enable(gl.DEPTH_TEST)
@@ -550,13 +551,26 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       view = gl.getUniformLocation(show, "u_view")
       gl.uniform1i(gl.getUniformLocation(show, "u_picture"), 1)
     }
-    gl.uniform2fv(view, gl.getParameter(gl.VIEWPORT).subarray(2))
+    gl.uniform2f(view, gl.into.width, gl.into.height)
     draw()
     gl.useProgram(program)
     return true
   }
+  // Safari on phones does not tell the chip's time. There a picture took too long if it kept the next one waiting and the chip still works on it, a good while
+  // after it got all of it. A mark behind a picture and the question for it both stop the page until the chip has all before it, so only late pictures get one.
+  let began = 0, given = 0, late, mark
+  const guess = () => {
+    const now = performance.now()
+    late = now - began > 20
+    if (drew) tell(late && mark && now - given > 10 && gl.getSyncParameter(mark, gl.SYNC_STATUS) !== gl.SIGNALED ? Infinity : 0)
+    if (mark) gl.deleteSync(mark)
+    mark = undefined
+    drew = false
+    began = now
+  }
   // Before each picture: whether something moves in it. True when the last one has a space that is not in full and nothing moves any more.
   space.moves = moves => {
+    if (!timer) guess()
     if (query?.over && gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
       if (!gl.getParameter(timer.GPU_DISJOINT_EXT)) tell(gl.getQueryParameter(query, gl.QUERY_RESULT))
       gl.deleteQuery(query)
@@ -567,6 +581,10 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   }
   // At the end of each picture.
   space.over = () => {
+    if (late && drew) {
+      mark = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+      given = performance.now()
+    }
     if (!query || query.over) return
     gl.endQuery(timer.TIME_ELAPSED_EXT)
     query.over = true

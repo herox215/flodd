@@ -385,10 +385,12 @@ permission, only for those. `examples/device` shows them all. What each adds, co
 ```
 
 `examples/gear` shows them all. As above, each is only in an app that calls it: the clipboard, a tremble and the screen take about 0.1 KB
-each, a shortcut 0.5 KB, a sound 0.7 KB and a line 3.6 KB of WebAssembly, and at most 1.1 KB of script for all of them but sounds and lines, which take 0.4 KB each.
+each, a shortcut 0.5 KB, a sound 0.7 KB and a line 3.6 KB of WebAssembly, and at most 1.1 KB of script for all of them but a sound, which takes 1.1 KB, and a line, which takes 0.4 KB.
 
 - Web, Android, iOS, Linux and macOS have all of them. A computer does not tremble, and a terminal answers `.Err(.Refused)`, but `w.shortcuts` and `w.when_back` work there, and `w.when_online` answers after five seconds.
 - Sounds play on Linux only where the parts of GStreamer are installed, and in a browser only after the first tap.
+- In a browser, `bytes` of up to 1 MB play through one speaker that stays open, so that a game can begin many in a second and no picture waits for them. Longer sounds and a `url` have
+  a player each, which Safari on an iPhone takes some pictures to start, so begin them where nothing moves.
 - Android allows `ws:` as little as `http:`, so a line needs `wss:`.
 - `flodd run` plays them: `'key Mod+K'` presses a shortcut, and `'hear TEXT'` lets the server speak. What the app copied, said and played stands in the output.
 
@@ -1025,7 +1027,8 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   A terminal shows spaces too: there the core draws them with all processor cores, up to 60 pictures a second.
 - A space is drawn at full size, always. An app that wants pictures in time on weak chips as well sets `Camera { coarse_if_slow: true }`: a chip that needs
   longer than a sixtieth of a second then draws the space at 3/4 or half of its size while it moves, and in full once it rests. Texts and controls stay sharp.
-  It works on Android, on Linux and in browsers that tell the chip's time, see `platform/gpu/share.h`. Macs, iPhones and iPads always draw in full.
+  It works on Android, on Linux and in browsers, see `platform/gpu/share.h`. Safari on phones does not tell the chip's time. There a picture counts as too slow if the next
+  one comes late and the chip still works on it. Apps for Macs, iPhones and iPads always draw in full.
 - On a Nothing A024 the chip needs 2.6 ms for a picture of `examples/space` with its 36 solids over the whole screen, and the APK has 131 KB.
 - Thousands of solids that all move are a swarm. The app says once how each of them moves, and the graphics chip works out where it is in each picture:
 

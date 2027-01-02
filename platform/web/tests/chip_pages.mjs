@@ -33,9 +33,11 @@ export const pagesOf = async app => {
         const context = HTMLCanvasElement.prototype.getContext
         HTMLCanvasElement.prototype.getContext = function (kind, how) { return context.call(this, kind, { ...how, antialias: false }) }
       }
-      if (location.hash === "#slow") { // a chip that says that each picture takes it 30 ms
+      // A chip that says that each picture takes it 30 ms, and one that does not say how long it takes, as in Safari on a phone.
+      const slow = location.hash === "#slow"
+      if (slow || location.hash === "#untold") {
         const gl = WebGL2RenderingContext.prototype, { getExtension, getQueryParameter, texStorage2D } = gl
-        gl.getExtension = function (name) { return name === "EXT_disjoint_timer_query_webgl2" ? {} : getExtension.call(this, name) }
+        gl.getExtension = function (name) { return name === "EXT_disjoint_timer_query_webgl2" ? slow ? {} : null : getExtension.call(this, name) }
         gl.getQueryParameter = function (query, name) { return name === this.QUERY_RESULT ? 30e6 : true }
         gl.beginQuery = gl.endQuery = () => {}
         window.sizes = []
@@ -65,7 +67,7 @@ export const pagesOf = async app => {
       const ask = requestAnimationFrame.bind(window)
       performance.now = () => window.clock
       Object.defineProperty(AnimationTimeline.prototype, "currentTime", { get: () => window.clock })
-      window.requestAnimationFrame = next => ask(() => next(window.clock))
+      window.requestAnimationFrame = next => ask(() => next(window.clock += window.pace ?? 0))
     }, real)
     await page.goto(`http://127.0.0.1:${server.address().port}/${how}`)
     // The pixels of the core have a canvas of their own until the chip takes over.

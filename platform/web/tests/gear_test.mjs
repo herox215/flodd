@@ -78,6 +78,35 @@ const tests = {
     await page.waitForTimeout(500)
     await says("Stopped")
   },
+  async "short sounds go through one speaker, which rests after a while"() {
+    const { page, tap, says } = await open("", () => {
+      window.audios = 0
+      window.speakers = []
+      window.sources = 0
+      const play = HTMLMediaElement.prototype.play, Speaker = AudioContext, source = AudioContext.prototype.createBufferSource
+      HTMLMediaElement.prototype.play = function () { audios++; return play.call(this) }
+      AudioContext.prototype.createBufferSource = function () { sources++; return source.call(this) }
+      window.AudioContext = class extends Speaker { constructor() { super(); speakers.push(this) } }
+      // The ten seconds until it rests are one here.
+      const later = setTimeout
+      window.setTimeout = (run, ms, ...more) => later(run, ms === 10000 ? 1000 : ms, ...more)
+    })
+    const counts = () => page.evaluate(() => [speakers.length, sources, audios, speakers[0]?.state])
+    for (let n = 1; n <= 3; n++) {
+      await tap("Play a tone")
+      await says("Played")
+      await tap("Copy")
+      await says("Copied")
+    }
+    const [speakers, sources, audios] = await counts()
+    // The first comes before the browser lets the speaker start, and may need an <audio>.
+    assert.deepEqual([speakers, sources + audios], [1, 3])
+    assert(audios <= 1, `${audios} sounds had an <audio> of their own`)
+    await page.waitForFunction(() => window.speakers[0].state === "suspended", null, { timeout: 5000 })
+    await tap("Play a tone")
+    await says("Playing")
+    await says("Played")
+  },
   async "shortcuts reach the app, and other keys do not"() {
     const { page, says } = await open()
     for (const [keys, said] of [["Control+k", "Mod+K"], ["Control+Shift+S", "Mod+Shift+S"], ["Shift+?", "?"], ["ArrowUp", "Up"]]) {
