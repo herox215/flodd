@@ -22,7 +22,9 @@ const apps = files.map(file => {
     return [at, bytes.length]
   }
   const app = e.fl_open(390, 844, 2, ...put(FONTS))
-  const pixels = room(PIXELS * 4), damage = room(256), words = room(ROOM), bytes = room(ROOM), info = room(256)
+  // New memory may hold what was there before, which is no answer of the app.
+  const empty = size => { const at = room(size); new Uint8Array(e.memory.buffer, at, size).fill(0); return at }
+  const pixels = empty(PIXELS * 4), damage = empty(256), words = empty(ROOM), bytes = empty(ROOM), info = empty(256)
   const hash = parts => {
     const h = crypto.createHash("sha256")
     for (const [at, size] of parts) h.update(new Uint8Array(e.memory.buffer, at, size))
