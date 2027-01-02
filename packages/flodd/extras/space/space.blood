@@ -283,6 +283,9 @@ priv fn Ui.start_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera) -> Space<Msg> {
     g.slots = std.mem.take(mut ui.tree.extras.spaces[k].slots)
     g.turn = ui.tree.extras.spaces[k].turn.wrapping_add(1)
     g.salt = ui.tree.extras.spaces[k].id
+    // As many as in the picture before, and some more, so that the list does not move while it grows.
+    let bones = ui.tree.extras.spaces[k].bones.len()
+    if bones > 0 { g.bones = Vec.with_capacity(bones + bones / 8) }
     // A mirror shows what the eye does not see. Shadows and mirrors are mostly those of the picture before, see [[Ui.end_space]].
     if !has_mirror(ui.tree.extras.spaces[k].fx) {
         let away = if ui.tree.extras.spaces[k].eye.dark > 0.0 && ui.tree.extras.spaces[k].eye.reach <= 0.0 { V3 { }.plus(g.pile.inside.way(c.sun), -1.0) } else { V3 { } }
