@@ -50,7 +50,7 @@ const TESTS = [
   { name: "check", run: "blood check", builds: true, quick: true },
   { name: "lint", run: "blood lint", builds: true, quick: true },
   { name: "blood", run: "blood test", builds: true, quick: true },
-  { name: "borders", run: "node tools/borders.mjs", quick: true },
+  { name: "borders", run: "node tools/borders.mjs", builds: true, quick: true },
   ...["written", "guide"].map(job => ({ name: job, run: `./flodd agent job ${job} | tee /dev/stderr | grep -q '"lines":\\[\\]'`, quick: true })),
   { name: "limits/web", run: "node tools/limits.mjs web/hello web/tasks", web: ["hello", "tasks"], builds: true, quick: true },
   { name: "limits/bare", run: "node tools/limits.mjs bare/hello", first: "BARE=1 platform/linux/build.sh hello", needs: ["linux"], builds: true },
