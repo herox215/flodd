@@ -1,0 +1,99 @@
+/// How a plot becomes shapes: only the sides of blocks that somebody can see, and darker where blocks meet.
+namespace delve
+
+/// A side of a block: the block in front of it, and two ways along it, so that `along` x `up` leads to the front.
+priv const FRONTS: [(i32, i32, i32); 6] = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+priv const ALONGS: [(i32, i32, i32); 6] = [(0, 0, -1), (0, 0, 1), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0)]
+priv const UPS: [(i32, i32, i32); 6] = [(0, 1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (0, 1, 0), (0, 1, 0)]
+/// How bright a corner is where three, two, one or none of the blocks around it leave room.
+priv const DIM: [f32; 4] = [0.52, 0.68, 0.84, 1.0]
+
+/// What is around a plot, with one block more on each side.
+priv const PAD: u64 = 18
+
+priv fn World.around(w: World, p: u64) -> Vec<u8> {
+    let (i, k) = ((p % WIDE).to_i32(), (p / WIDE).to_i32())
+    let top = w.plots[p].top + 2
+    let out = Vec.filled(PAD * PAD * (top + 1), BEDROCK)
+    for dz in -1..2i32 {
+        for dx in -1..2i32 {
+            let .Some(q) = place_of(i + dx, k + dz) else { continue }
+            let cells = w.plots[q].cells
+            let (from_x, to_x) = (if dx < 0 { 15i32 } else { 0 }, if dx > 0 { 1i32 } else { 16 })
+            let (from_z, to_z) = (if dz < 0 { 15i32 } else { 0 }, if dz > 0 { 1i32 } else { 16 })
+            for y in 0..top {
+                for z in from_z..to_z {
+                    for x in from_x..to_x {
+                        out[(y + 1) * PAD * PAD + (z + dz * 16 + 1).to_u64() * PAD + (x + dx * 16 + 1).to_u64()] = if y < TALL { cells[cell(x, y.to_i32(), z)] } else { AIR }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+@inline(always)
+priv fn step_of(d: (i32, i32, i32)) -> i64 { d.0.to_i64() + d.2.to_i64() * 18 + d.1.to_i64() * 324 }
+
+/// Builds the plot `p`. `kind` is 0 for what is solid, 1 for what shines and 2 for the water.
+fn World.build(w: World, p: u64, kind: u64, mut m: flodd.MeshBuilder) {
+    let around = w.around(p)
+    let (x0, z0) = ((p % WIDE).to_i32() * 16, (p / WIDE).to_i32() * 16)
+    for y in 0..w.plots[p].top {
+        for z in 0..16u64 {
+            for x in 0..16u64 {
+                let at = (y + 1) * PAD * PAD + (z + 1) * PAD + x + 1
+                let what = around[at]
+                if what == AIR || what == BEDROCK && y > 0 { continue }
+                let mine: u64 = if what == WATER { 2 } else if what == LANTERN || what == CRYSTAL { 1 } else { 0 }
+                if mine != kind { continue }
+                let corner = flodd.V3 { x: x.to_f32(), y: y.to_f32(), z: z.to_f32() }
+                if kind == 2 {
+                    if around[at + PAD * PAD] == AIR {
+                        let c = corner.plus(flodd.V3 { y: 0.86 })
+                        m.quad(c.plus(flodd.V3 { z: 1.0 }), c.plus(flodd.V3 { x: 1.0, z: 1.0 }), c.plus(flodd.V3 { x: 1.0 }), c)
+                    }
+                    continue
+                }
+                let luck = chance(3, x0 + x.to_i32(), y.to_i32(), z0 + z.to_i32())
+                for f in 0..6u64 {
+                    let front = at.to_i64() + step_of(FRONTS[f])
+                    let other = around[front.to_u64()]
+                    if is_solid(other) { continue }
+                    w.side(around, front, f, corner, tint(what, f, luck), mut m)
+                }
+            }
+        }
+    }
+}
+
+/// Every block has a slightly different colour, and grass grows only on top.
+priv fn tint(what: u8, f: u64, luck: u32) -> flodd.Color {
+    let c = COLORS[if what == GRASS && f != 2 { if f == 3 { SOIL } else { what } } else { what }.to_u64()]
+    let k = 0.94 + (luck & 63).to_f32() * 0.0018
+    let c = if what == GRASS && f != 2 { c.lerp(COLORS[2], 0.45) } else { c }
+    flodd.Color { r: (c.r.to_f32() * k).to_u8(), g: (c.g.to_f32() * k).to_u8(), b: (c.b.to_f32() * k).to_u8() }
+}
+
+/// One side with its four corners. A corner is darker when blocks stand around it, which makes the world look solid.
+priv fn World.side(_w: World, around: Vec<u8>, front: i64, f: u64, at: flodd.V3, color: flodd.Color, mut m: flodd.MeshBuilder) {
+    let (n, a, u) = (FRONTS[f], ALONGS[f], UPS[f])
+    let (sa, su) = (step_of(a), step_of(u))
+    let normal = flodd.V3 { x: n.0.to_f32(), y: n.1.to_f32(), z: n.2.to_f32() }
+    let (along, up) = (flodd.V3 { x: a.0.to_f32(), y: a.1.to_f32(), z: a.2.to_f32() }, flodd.V3 { x: u.0.to_f32(), y: u.1.to_f32(), z: u.2.to_f32() })
+    let mid = at.plus(flodd.V3.all(0.5)).plus(normal, 0.5)
+    let light: [u64; 4] = [0, 0, 0, 0]
+    let first: u32 = 0
+    for i in 0..4u64 {
+        let (da, du): (i64, i64) = match i { 0 => (-1, -1), 1 => (1, -1), 2 => (1, 1), _ => (-1, 1) }
+        let (one, two) = (is_solid(around[(front + sa * da).to_u64()]), is_solid(around[(front + su * du).to_u64()]))
+        light[i] = if one && two { 0 } else { 3 - (if one { 1 } else { 0 }) - (if two { 1 } else { 0 }) - (if is_solid(around[(front + sa * da + su * du).to_u64()]) { 1u64 } else { 0 }) }
+        let k = DIM[light[i]]
+        let c = flodd.Color { r: (color.r.to_f32() * k).to_u8(), g: (color.g.to_f32() * k).to_u8(), b: (color.b.to_f32() * k).to_u8() }
+        let corner = m.corner(mid.plus(along, da.to_f32() * 0.5).plus(up, du.to_f32() * 0.5), normal, c)
+        if i == 0 { first = corner }
+    }
+    // The two faces meet along the brighter way across, or the shade would have a fold.
+    if light[0] + light[2] >= light[1] + light[3] { m.face(first, first + 1, first + 2); m.face(first, first + 2, first + 3) } else { m.face(first + 1, first + 2, first + 3); m.face(first + 1, first + 3, first) }
+}
