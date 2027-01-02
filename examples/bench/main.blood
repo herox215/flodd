@@ -14,8 +14,8 @@ const ROUNDS: u64 = 300
 
 @derive(Copy, Eq) enum Msg { Tap(u64) }
 
-@derive(Copy)
-struct State { which: Case, marked: u64 = 0, dark: bool = false }
+/// `figure` is the text of examples/fox/fox.blood, for the spaces with figures.
+struct State { which: Case, marked: u64 = 0, dark: bool = false, figure: str = "" }
 
 fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) { match m { .Tap(n) => s.marked = n } }
 
@@ -30,7 +30,7 @@ fn row(on: bool, n: u64, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 fn rows(th: flodd.Theme, page: flodd.Style, mut ui: flodd.Ui<Msg>) { ui.list(100000, 52.0, page) { mut ui, n => row(false, n, th, mut ui) } }
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
-    if s.which is .Space(which) { scene(which, mut ui); return }
+    if s.which is .Space(which) { scene(which, s.figure, mut ui); return }
     let th = if s.dark { flodd.Theme.dark() } else { flodd.Theme.light() }
     let page = flodd.Style { w: .Fill, h: .Fill, bg: th.page, gap: 4.0 }
     if s.which is .Scroll | .FullScreen { rows(th, page, mut ui); return }
@@ -171,7 +171,7 @@ fn measure(which: Case, name: str, reading: bool, fonts: [u8], photo: Vec<u8> = 
 struct Job { name: str, which: Case, rounds: u64, boxes: bool = false, pixels: bool = false, reading: bool = false, chip: bool = false }
 
 /// The cases for tools/speed.sh. `start` opens the app and shows its first frame, again and again.
-const JOBS: [Job; 15] = [
+const JOBS: [Job; 17] = [
     Job { name: "start", which: .Idle, rounds: 1, boxes: true }
     Job { name: "idle", which: .Idle, rounds: 1000000 }
     Job { name: "rebuild", which: .Rebuild, rounds: 300 }
@@ -186,12 +186,14 @@ const JOBS: [Job; 15] = [
     Job { name: "solids", which: .Space(.Solids), rounds: 300, chip: true }
     Job { name: "swarm", which: .Space(.Swarm), rounds: 20000, chip: true }
     Job { name: "stones", which: .Space(.Stones), rounds: 200, chip: true }
+    Job { name: "figures", which: .Space(.Figures), rounds: 30, chip: true }
+    Job { name: "pack", which: .Space(.Pack), rounds: 30, chip: true }
     Job { name: "soft-3d", which: .Space(.Solids), rounds: 1, pixels: true }
 ]
 
 /// Does the work of a job and answers a sum of what came out.
-fn work(j: Job, fonts: [u8]) -> u64 fails { flodd.BadFont } {
-    let host = flodd.embed.Host.open<State, Msg>(State { which: j.which }, W, H, SCALE, fonts)?
+fn work(j: Job, fonts: [u8], figure: str) -> u64 fails { flodd.BadFont } {
+    let host = flodd.embed.Host.open<State, Msg>(State { which: j.which, figure: figure.clone() }, W, H, SCALE, fonts)?
     host.app.use_system(SCALE)
     let canvas = flodd.raster.Canvas.new(W, H, SCALE)
     let area = flodd.Box2 { x0: 0, y0: 0, x1: canvas.w.to_i32(), y1: canvas.h.to_i32() }
@@ -219,7 +221,7 @@ fn work(j: Job, fonts: [u8]) -> u64 fails { flodd.BadFont } {
     sum
 }
 
-pub fn main() fails { std.sys.IoError, flodd.BadFont, image.Error } {
+pub fn main() fails { std.sys.IoError, std.Malformed, flodd.BadFont, image.Error } {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() < 1 { std.sys.Stdio.eprintln("usage: bench FONTS [CASE]"); return }
@@ -228,7 +230,9 @@ pub fn main() fails { std.sys.IoError, flodd.BadFont, image.Error } {
             for j in JOBS {
                 if j.name != args[1] { continue }
                 let sum: u64 = 0
-                for _ in 0..if j.name == "start" { 40u64 } else { 1 } { sum += work(j, fonts)? }
+                // The figure is the longest text of this file, which lies beside the fonts' folder.
+                let figure = if j.which is .Space(.Figures | .Pack) { figure_of(std.sys.Fs.read_text("examples/fox/fox.blood")?) } else { "" }
+                for _ in 0..if j.name == "start" { 40u64 } else { 1 } { sum += work(j, fonts, figure)? }
                 std.sys.Stdio.write_out("$sum\n")?
                 return
             }

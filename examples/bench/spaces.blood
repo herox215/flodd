@@ -1,14 +1,18 @@
 /// The spaces that tools/speed.sh watches.
 namespace bench
 
-/// `Solids` all move and are written anew for every picture, as things that fall and roll do. `Swarm` moves without that.
-@derive(Copy, Eq) enum Scene { Solids, Swarm, Stones }
+/// `Solids` all move and are written anew for every picture, as things that fall and roll do. `Swarm` moves without that. Each of `Figures` mixes two
+/// movements in a way of its own, and those of a `Pack` run.
+@derive(Copy, Eq) enum Scene { Solids, Swarm, Stones, Figures, Pack }
 
-fn scene(which: Scene, mut ui: flodd.Ui<Msg>) {
-    ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui => show(which, mut ui) }
+fn scene(which: Scene, figure: str, mut ui: flodd.Ui<Msg>) {
+    ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui => show(which, figure, mut ui) }
 }
 
-priv fn show(which: Scene, mut ui: flodd.Ui<Msg>) {
+/// What stands between the quotes of a file that `flodd model` made.
+fn figure_of(file: str) -> str { let parts = std.text.split(file, "\"") ; let best = ""; for p in parts { if p.len() > best.len() { best = p.clone() } }; best }
+
+priv fn show(which: Scene, figure: str, mut ui: flodd.Ui<Msg>) {
     let t = ui.seconds(true)
     ui.space(flodd.Camera { at: flodd.V3.of(0.0, 8.0, 30.0) }, flodd.Style { w: .Fill, h: .Fill, bg: flodd.Color.hex(0x101020) }) { mut g =>
         match which {
@@ -18,6 +22,14 @@ priv fn show(which: Scene, mut ui: flodd.Ui<Msg>) {
             }
             .Swarm => g.swarm(1, t) { mut w =>
                 for i in 0..20000u64 { w.block(solid(i, 0.0), flodd.Drift { spin: flodd.V3.of(50.0, 35.0, 0.0), orbit: 9.0 }) }
+            }
+            .Figures => {
+                let fox = flodd.PaintedFigure { id: 4711, data: figure.clone() }
+                for i in 0..20u64 { let k = i.to_f32(); g.figure(fox, [flodd.Clip { index: 1, seconds: 0.7 }.at(t + k * 0.137, 0.3 + k * 0.01), flodd.Clip { index: 2, seconds: 1.15 }.at(t + k * 0.137)], solid(i, 0.0)) }
+            }
+            .Pack => {
+                let fox = flodd.PaintedFigure { id: 4711, data: figure.clone() }
+                for i in 0..1000u64 { let k = i.to_f32(); g.figure(fox, [flodd.Clip { index: 2, seconds: 1.15 }.at(t + k * 0.137)], solid(i, 0.0)) }
             }
             .Stones => {
                 let ball: Vec<flodd.Throw> = if t == 0.0 { [] } else { [.Ball { solid: flodd.Solid { at: flodd.V3.of(-9.0, 4.0, 0.0), size: flodd.V3.all(2.0) }, speed: flodd.V3.of(30.0, 0.0, 0.0), density: 6.0 }] }

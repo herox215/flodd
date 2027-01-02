@@ -24,6 +24,7 @@ priv fn looks_page(s: Demo, mut ui: Ui<Say>) {
                 g.block(Solid { at: V3.of(0.0, 1.0, 0.0), color: Color.hex(0xff0000), gloss: 0.0 })
             }
             4 => g.figure(TWIG, [BEND.at(s.level, 1.0, true)], Solid { size: V3.all(2.0), ..FLAT })
+            6 => for i in 0..300u64 { g.figure(TWIG, [BEND.at(s.level + (i / 2).to_f32() * 0.137)], Solid { at: V3.of(i.to_f32() * 0.01 - 1.5, 0.0, 0.0), ..FLAT }) }
             _ => g.figure(TWIG, [BEND.at(0.0), BEND.at(1.0, 1.0, true)], Solid { size: V3.all(2.0), ..FLAT })
         }
     }
@@ -90,6 +91,26 @@ test "a figure moves with its bones, and two movements at once meet half way" {
         assert none.a.x > 0.999 && all.a.x < 0.001 && all.a.y > 0.999 && (both.a.x - 0.70710678).abs() < 0.01 && (both.a.y - 0.70710678).abs() < 0.01
         // The clock starts anew after the end, or holds there.
         assert BEND.at(2.25) == BEND.at(0.25) && BEND.at(2.25, 1.0, true) == BEND.at(1.0, 1.0, true)
+    }
+}
+
+test "figures that stand alike share their bones, and of hundreds all that are close to each other in a movement" {
+    provide { std.sys.Host } {
+        let e = looks(6, 0.0)?
+        for step in 0..40u64 {
+            e.app.state.level = step.to_f32() * 0.016
+            e.app.refresh()
+            let _ = e.look(32.0 + step.to_f64() * 16.0)
+            let s = e.app.ui.tree.extras.spaces[0]
+            // The first 64 are as exact as ever, and the movement takes a second, which is 60 more.
+            assert s.figures.len() > 64 && s.figures.len() <= 64 + 61 && s.bones.len() == s.figures.len() * 2
+            for i in 0..300u64 {
+                let at = (e.app.state.level + (i / 2).to_f32() * 0.137)
+                let at = at - std.f32.floor(at)
+                let away = std.f32.abs(s.figures[s.shapes[i].figure() - 1].t - at)
+                assert std.f32.min(away, 1.0 - away) < (if i < 127 { 0.0001 } else { 0.0085 })
+            }
+        }
     }
 }
 

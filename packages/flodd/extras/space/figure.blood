@@ -29,16 +29,23 @@ pub struct Clip { index: u32, seconds: f32 }
 
 /// Where in a movement a figure is, and how much of it there is beside others.
 @derive(Copy, Eq)
-pub struct ClipAt { priv clip: u32, priv t: f32, priv weight: f32 }
+pub struct ClipAt { priv clip: u32, priv t: f32, priv weight: f32, priv seconds: f32 }
 
 /// The movement `t` seconds after its start. It begins anew at its end, or stays there with `once`.
 pub fn Clip.at(c: Clip, t: f32, weight: f32 = 1.0, once: bool = false) -> ClipAt {
     let t = if once || c.seconds <= 0.0 { clampf(t, 0.0, c.seconds) } else { t - std.f32.floor(t / c.seconds) * c.seconds }
-    ClipAt { clip: c.index, t, weight }
+    ClipAt { clip: c.index, t, weight, seconds: c.seconds }
 }
+
+/// From the one after these on, the figures of a space that are within half of this part of a second of each other in a movement stand alike.
+priv const OWN_STANCES: u64 = 64
+priv const ALIKE: f32 = 60.0
 
 /// A figure in the middle of the movements `acts`. Several at once are mixed by their weights, so that one passes over into the next. Its longest side is
 /// 1 before `Solid.size` while it stands still.
+///
+/// Hundreds of them are fine: those that stand alike cost the processor no more than a block, and from the 65th on a figure takes the stance of one that is less
+/// than a 120th of a second ahead of it or behind.
 ///
 /// `g.figure(FOX, [FOX_WALK.at(t, 1.0 - hurry), FOX_RUN.at(t, hurry)], flodd.Solid { size: flodd.V3.all(2.0) })`
 pub fn Space.figure<Msg, M: Shaped>(mut g: Space<Msg>, m: M, acts: [ClipAt], s: Solid) {
@@ -46,12 +53,49 @@ pub fn Space.figure<Msg, M: Shaped>(mut g: Space<Msg>, m: M, acts: [ClipAt], s: 
     let from = g.pile.shapes.len()
     g.model(m, s)
     if g.pile.shapes.len() == from || g.meshes[first.to_u64()].rig.is_empty() { return }
-    let stance = stand(g.meshes[first.to_u64()].rig, acts, mut g.bones)
-    g.figures.push(stance)
+    let at = g.stance(first, acts)
+    let stance = g.figures[at]
     let reach = Bounds { }
     reach.hold(g.pile.shapes[from].frame, stance.low, stance.top)
     g.pile.first = std.f32.min(g.pile.first, -reach.top.z)
-    for i in from..g.pile.shapes.len() { g.pile.shapes[i].what |= g.figures.len().to_u32() << 16 }
+    for i in from..g.pile.shapes.len() { g.pile.shapes[i].what |= (at + 1).to_u32() << 16 }
+}
+
+/// The place in [[Space.figures]] of a figure that stands so, or nearly so when there are many.
+@inline(never)
+priv fn Space.stance<Msg>(mut g: Space<Msg>, mesh: u32, acts: [ClipAt]) -> u64 {
+    let many = g.figures.len() >= OWN_STANCES
+    let key = mesh.to_u64()
+    let near: [ClipAt; 4] = [ClipAt { clip: 0, t: 0.0, weight: 0.0, seconds: 0.0 }; 4]
+    let some = many && acts.len() <= near.len()
+    for i in 0..acts.len() {
+        let a = if some { g.nearly(mesh, acts[i]) } else { acts[i] }
+        if some { near[i] = a }
+        for v in [a.clip, a.t.to_bits(), a.weight.to_bits()] { key = (key ^ v.to_u64()).wrapping_mul(0x9e37_79b9_7f4a_7c15); key ^= key >> 29 }
+    }
+    let at: u64 = 0
+    for f in g.figures { if f.key == key { return at }; at += 1 }
+    let acts = if some { near[0..acts.len()] } else { acts }
+    let (clip, t) = if acts.is_empty() { (0u32, 0.0f32) } else { (acts[0].clip, acts[0].t) }
+    let stance = stand(g.meshes[mesh.to_u64()].rig, acts, mut g.bones)
+    g.figures.push(Stance { key, mesh, clip, t, ..stance })
+    g.figures.len() - 1
+}
+
+/// A moment close to `a` that others take as well. They all count from the first figure in this movement, so that each of them goes on as evenly as that one,
+/// however slow the time of a game is.
+priv fn Space.nearly<Msg>(g: Space<Msg>, mesh: u32, a: ClipAt) -> ClipAt {
+    let weight = (a.weight * 16.0 + 0.5).to_u32().to_f32() / 16.0
+    let first: f32 = 0.0
+    for f in g.figures { if f.mesh == mesh && f.clip == a.clip { first = f.t; break } }
+    let steps = std.f32.max(std.f32.floor(a.seconds * ALIKE + 0.5), 1.0)
+    let step = a.seconds / steps
+    if step <= 0.0 { return ClipAt { weight, ..a } }
+    let k = std.f32.floor((a.t - first) / step + 0.5)
+    let t = first + (if k < 0.0 { k + steps } else { k }) * step
+    let t = if t >= a.seconds { t - a.seconds } else { t }
+    // At the end of a movement that stops there its beginning is not close.
+    ClipAt { t: if std.f32.abs(t - a.t) > step { a.t } else { t }, weight, ..a }
 }
 
 /// Gives a mesh what moves it. Its name tells the build that the app has figures.
@@ -65,9 +109,10 @@ priv fn device_figures(mut m: Mesh, move rig: Vec<f32>) { m.rig = move rig }
 @derive(Copy)
 priv struct Hold { bones: u32, shares: u32 }
 
-/// How a figure stands: its first place in [[SpaceView.bones]], and the box around it before the frame of its shape.
+/// How a figure stands: its first place in [[SpaceView.bones]], and the box around it before the frame of its shape. `key` tells it from others, and the rest
+/// where in its first movement it is.
 @derive(Copy, Eq)
-priv struct Stance { first: u32, low: V3, top: V3 }
+priv struct Stance { first: u32, low: V3, top: V3, key: u64 = 0, mesh: u32 = 0, clip: u32 = 0, t: f32 = 0.0 }
 
 /// A turn as a point on a ball in four dimensions, which mixes well.
 @derive(Copy)
@@ -79,16 +124,19 @@ priv struct Joint { parent: u32, at: V3, turn: Quat, size: V3 }
 
 /// All that moves a figure lies in one list of numbers, for even an app without figures carries the code that copies a mesh and lets go of it. It starts with
 /// how many joints, bones and movements there are. Each joint has 11 numbers then: its parent, place, turn and size. Each bone has 19: its joint, the way
-/// back and its box. The tracks are the places, the turns or the sizes of a joint over time: its movement, its joint, what it moves and how many keys,
-/// each of which is a time and four numbers.
+/// back and its box. Then it has for each movement where its tracks begin, and where the last one ends. The tracks are the places, the turns or the sizes of a
+/// joint over time: its joint, what it moves and how many keys, each of which is a time and four numbers.
 priv const RIG_HEAD: u64 = 3
 priv const JOINT_ROW: u64 = 11
 priv const BONE_ROW: u64 = 19
-priv const TRACK_HEAD: u64 = 4
+priv const TRACK_HEAD: u64 = 3
 priv const KEY_ROW: u64 = 5
 
+@inline(always)
 priv fn number_at(rig: [f32], at: u64) -> u64 { rig[at].to_u64() }
+@inline(always)
 priv fn place_at(rig: [f32], at: u64) -> V3 { V3 { x: rig[at], y: rig[at + 1], z: rig[at + 2] } }
+@inline(always)
 priv fn turn_at(rig: [f32], at: u64) -> Quat { Quat { x: rig[at], y: rig[at + 1], z: rig[at + 2], w: rig[at + 3] } }
 priv fn put_v3(mut rig: Vec<f32>, v: V3) { for n in [v.x, v.y, v.z] { rig.push(n) } }
 priv fn put_quat(mut rig: Vec<f32>, q: Quat) { for n in [q.x, q.y, q.z, q.w] { rig.push(n) } }
@@ -173,13 +221,16 @@ priv fn Digits.rig(mut r: Digits) -> Vec<f32> {
     }
     let clips = r.next()
     out[2] = clips.to_f32()
-    for clip in 0..clips {
+    let starts = out.len()
+    for _ in 0..clips + 1 { out.push(0.0) }
+    for clip in 0..clips.to_u64() {
+        out[starts + clip] = out.len().to_f32()
         let seconds = r.number()
         for _ in 0..r.next() {
             let (joint, kind, keys) = (r.next(), r.next(), r.next())
             let (step, low) = if kind == 1 { (0.0f32, V3 { }) } else { (r.number(), r.place()) }
             let from = out.len()
-            for n in [clip, joint, kind, keys] { out.push(n.to_f32()) }
+            for n in [joint, kind, keys] { out.push(n.to_f32()) }
             for _ in 0..keys { out.push(r.next().to_f32() * seconds / 4095.0); put_quat(mut out, Quat { }) }
             for k in 0..keys {
                 let q = if kind == 1 { r.turn() } else {
@@ -192,6 +243,7 @@ priv fn Digits.rig(mut r: Digits) -> Vec<f32> {
             if keys == 0 || joint >= joints { out.truncate(from) }
         }
     }
+    out[starts + clips.to_u64()] = out.len().to_f32()
     out
 }
 
@@ -214,18 +266,27 @@ priv fn Joint.frame(j: Joint) -> Pose3 {
     }
 }
 
-/// Sets the joint to where it is at the time `t`, by the track of `rig` that starts at `from`.
-priv fn Joint.follow(mut j: Joint, rig: [f32], from: u64, t: f32) {
-    let i = from + TRACK_HEAD
-    let last = i + (number_at(rig, from + 3) - 1) * KEY_ROW
-    while i < last && rig[i + KEY_ROW] <= t { i += KEY_ROW }
-    let next = std.num.min(i + KEY_ROW, last)
-    let wide = rig[next] - rig[i]
-    let k = if wide > 0.0 { clampf((t - rig[i]) / wide, 0.0, 1.0) } else { 0.0 }
-    let kind = number_at(rig, from + 2)
-    if kind == 1 { j.turn = Quat { }.plus(turn_at(rig, i + 1), 1.0 - k).plus(turn_at(rig, next + 1), k); return }
-    let at = place_at(rig, i + 1).plus(place_at(rig, next + 1).plus(place_at(rig, i + 1), -1.0), k)
-    if kind == 0 { j.at = at } else { j.size = at }
+/// Sets the joints to where they are in the middle of `a`.
+priv fn follow(rig: [f32], a: ClipAt, mut joints: [Joint]) {
+    let starts = bone_row(rig, number_at(rig, 1)) + a.clip.to_u64()
+    let (from, end) = (number_at(rig, starts), number_at(rig, starts + 1))
+    while from < end {
+        let (joint, kind, keys) = (number_at(rig, from), number_at(rig, from + 1), number_at(rig, from + 2))
+        let first = from + TRACK_HEAD
+        from = first + keys * KEY_ROW
+        let last = from - KEY_ROW
+        // Most keys are equally far apart, so the right one is next to this.
+        let guess = if rig[last] > 0.0 { a.t / rig[last] * (keys - 1).to_f32() } else { 0.0 }
+        let i = first + std.num.min(guess.to_u64(), keys - 1) * KEY_ROW
+        while i > first && rig[i] > a.t { i -= KEY_ROW }
+        while i < last && rig[i + KEY_ROW] <= a.t { i += KEY_ROW }
+        let next = std.num.min(i + KEY_ROW, last)
+        let wide = rig[next] - rig[i]
+        let k = if wide > 0.0 { clampf((a.t - rig[i]) / wide, 0.0, 1.0) } else { 0.0 }
+        if kind == 1 { joints[joint].turn = Quat { }.plus(turn_at(rig, i + 1), 1.0 - k).plus(turn_at(rig, next + 1), k); continue }
+        let at = V3 { }.plus(place_at(rig, i + 1), 1.0 - k).plus(place_at(rig, next + 1), k)
+        if kind == 0 { joints[joint].at = at } else { joints[joint].size = at }
+    }
 }
 
 /// Adds the bones as they are in the middle of `acts`.
@@ -234,20 +295,17 @@ priv fn stand(rig: [f32], acts: [ClipAt], mut bones: Vec<Pose3>) -> Stance {
     let whole: f32 = 0.0
     let clips = number_at(rig, 2).to_u32()
     for a in acts { if a.clip < clips { whole += std.f32.max(a.weight, 0.0) } }
-    let rest: Vec<Joint> = []
-    for i in 0..number_at(rig, 0) { rest.push(joint_at(rig, i)) }
-    let joints = rest.clone()
-    if whole > 0.0 {
+    let count = number_at(rig, 0)
+    let joints: Vec<Joint> = Vec.with_capacity(count)
+    for i in 0..count { joints.push(joint_at(rig, i)) }
+    if whole > 0.0 && acts.len() == 1 { follow(rig, acts[0], mut joints) } else if whole > 0.0 {
+        let rest = joints.clone()
         let none = V3 { }
         for j in mut joints { j.at = none; j.turn = Quat { }; j.size = none }
         for a in acts {
             if a.weight <= 0.0 || a.clip >= clips { continue }
             let now = rest.clone()
-            let from = bone_row(rig, number_at(rig, 1))
-            while from < rig.len() {
-                if number_at(rig, from) == a.clip.to_u64() { now[number_at(rig, from + 1)].follow(rig, from, a.t) }
-                from += TRACK_HEAD + number_at(rig, from + 3) * KEY_ROW
-            }
+            follow(rig, a, mut now)
             let k = a.weight / whole
             for i in 0..joints.len() {
                 joints[i].at = joints[i].at.plus(now[i].at, k)
@@ -257,7 +315,7 @@ priv fn stand(rig: [f32], acts: [ClipAt], mut bones: Vec<Pose3>) -> Stance {
             }
         }
     }
-    let frames: Vec<Pose3> = Vec.with_capacity(joints.len())
+    let frames: Vec<Pose3> = Vec.with_capacity(count)
     for j in joints { frames.push(if j.parent == 0 { j.frame() } else { frames[j.parent.to_u64() - 1].after(j.frame()) }) }
     let box = Bounds { }
     let first = bones.len().to_u32()
@@ -286,7 +344,9 @@ fn SpaceView.held(s: SpaceView, one: Shape, corner: u64) -> Pose3 {
     out
 }
 
-/// A bone as twelve words, a row after the other, as a chip reads it.
-fn Pose3.rows(f: Pose3, mut out: Vec<u32>) {
-    for v in [f.a.x, f.b.x, f.c.x, f.at.x, f.a.y, f.b.y, f.c.y, f.at.y, f.a.z, f.b.z, f.c.z, f.at.z] { out.push(v.to_bits()) }
+/// Writes a bone as twelve words to `at`, a row after the other, as a chip reads it.
+fn Pose3.rows(f: Pose3, mut out: [u32], at: u64) {
+    std.simd.u32x4.store_slice(std.simd.u32x4.from_array([f.a.x.to_bits(), f.b.x.to_bits(), f.c.x.to_bits(), f.at.x.to_bits()]), mut out, at)
+    std.simd.u32x4.store_slice(std.simd.u32x4.from_array([f.a.y.to_bits(), f.b.y.to_bits(), f.c.y.to_bits(), f.at.y.to_bits()]), mut out, at + 4)
+    std.simd.u32x4.store_slice(std.simd.u32x4.from_array([f.a.z.to_bits(), f.b.z.to_bits(), f.c.z.to_bits(), f.at.z.to_bits()]), mut out, at + 8)
 }

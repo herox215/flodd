@@ -45,7 +45,19 @@ fn Bounds.take(mut b: Bounds, p: V3) {
     b.top = V3 { x: std.f32.max(b.top.x, p.x), y: std.f32.max(b.top.y, p.y), z: std.f32.max(b.top.z, p.z) }
 }
 
-fn Pose3.after(f: Pose3, g: Pose3) -> Pose3 { Pose3 { a: f.way(g.a), b: f.way(g.b), c: f.way(g.c), at: f.point(g.at) } }
+fn Pose3.after(f: Pose3, g: Pose3) -> Pose3 {
+    // Four numbers at once, of which the last one is left over.
+    let a = std.simd.f32x4.from_array([f.a.x, f.a.y, f.a.z, 0.0])
+    let b = std.simd.f32x4.from_array([f.b.x, f.b.y, f.b.z, 0.0])
+    let c = std.simd.f32x4.from_array([f.c.x, f.c.y, f.c.z, 0.0])
+    let at = std.simd.f32x4.from_array([f.at.x, f.at.y, f.at.z, 0.0])
+    Pose3 {
+        a: first_three(a * all(g.a.x) + b * all(g.a.y) + c * all(g.a.z))
+        b: first_three(a * all(g.b.x) + b * all(g.b.y) + c * all(g.b.z))
+        c: first_three(a * all(g.c.x) + b * all(g.c.y) + c * all(g.c.z))
+        at: first_three(at + a * all(g.at.x) + b * all(g.at.y) + c * all(g.at.z))
+    }
+}
 
 /// From the eye to the light. Its middle is that of the space and its directions are too, so shadows stay calm while the eye moves.
 priv fn Eye.to_light(e: Eye) -> Pose3 {

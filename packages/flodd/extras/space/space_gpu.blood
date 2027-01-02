@@ -200,9 +200,10 @@ priv fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, covers
         for v in [shade.dark, shade.step, 1.0 / shade.side.to_f32(), shade.slack] { out.push(v.to_bits()) }
     }
     if bones > 0 {
-        STRAIGHT.rows(mut out)
-        for f in s.bones { f.rows(mut out) }
-        for _ in s.bones.len() + 1..bones { STRAIGHT.rows(mut out) }
+        let rows: Vec<u32> = Vec.filled(bones * 12, 0)
+        STRAIGHT.rows(mut rows, 0)
+        for i in 0..s.bones.len() { s.bones[i].rows(mut rows, i * 12 + 12) }
+        out.append_copy(rows)
     }
     for v in fx { out.push(v.to_bits()) }
     out
