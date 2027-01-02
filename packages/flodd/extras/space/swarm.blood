@@ -38,7 +38,8 @@ priv struct SwarmView {
     kinds: Vec<Flock> = []
     /// Another number for other solids, 0 before the first.
     version: u64 = 0
-    /// For what size on the page and which place of the eye the balls are round enough, see [[Swarm.eye]].
+    /// It has balls, and for what size on the page and which place of the eye they are round enough, see [[Swarm.eye]].
+    round: bool = false
     near: f32 = 0.0
     eye: V3 = V3 { }
     /// How far from its middle any of them can be.
@@ -99,7 +100,7 @@ priv fn Space.empty_swarm<Msg>(mut g: Space<Msg>, stamp: u64, t: f32) -> bool {
     let i = g.swarm_count
     if i == g.swarms.len() { g.swarms.push(SwarmView { stamp }) }
     let eye = g.pile.inside.eye()
-    let old = g.swarms[i].version != 0 && g.swarms[i].crowd.is_empty() && g.swarms[i].stamp == stamp && g.swarms[i].near == g.pile.near && eye.plus(g.swarms[i].eye, -1.0).length() <= g.swarms[i].eye.length() * MOVED
+    let old = g.swarms[i].version != 0 && g.swarms[i].crowd.is_empty() && g.swarms[i].stamp == stamp && (!g.swarms[i].round || g.swarms[i].near == g.pile.near && eye.plus(g.swarms[i].eye, -1.0).length() <= g.swarms[i].eye.length() * MOVED)
     if !old { g.swarms[i].stamp = stamp; g.swarms[i].near = g.pile.near; g.swarms[i].eye = eye }
     if !old || g.swarms[i].time != t || g.swarms[i].frame != g.pile.inside { g.swarmed = true }
     g.swarms[i].time = t
@@ -113,6 +114,7 @@ priv fn Space.fill_swarm<Msg>(mut g: Space<Msg>, move w: Swarm) {
     g.meshes = std.mem.take(mut w.meshes)
     g.swarms[i].kinds = std.mem.take(mut w.kinds)
     g.swarms[i].reach = w.reach
+    g.swarms[i].round = g.swarms[i].kinds.any { k => k.mesh != BLOCK && k.mesh <= GREAT_BALL }
     g.swarms[i].version += 1
     g.swarms[i].crowd.clear()
     g.swarms[i].steps = [0, 0]
@@ -167,7 +169,7 @@ priv fn Body.shape(b: Body, f: Pose3, t: f32, mesh: u32) -> Shape {
 
 /// The space with the solids of its swarms among the others, for the CPU.
 fn SpaceView.whole(s: SpaceView) -> SpaceView {
-    let out = SpaceView { id: s.id, shapes: s.shapes.clone(), clear: s.clear.clone(), meshes: s.meshes.clone(), eye: s.eye, figures: s.figures.clone(), bones: s.bones.clone(), cast: s.cast, fx: s.fx.clone() }
+    let out = SpaceView { id: s.id, shapes: s.shapes.clone(), clear: s.clear.clone(), meshes: s.meshes.clone(), eye: s.eye, figures: s.figures.clone(), bones: s.bones.clone(), cast: s.cast, fx: s.fx.clone(), lamps: s.lamps.clone() }
     for w in s.swarms { w.add_crowd(mut out.shapes); for k in w.kinds { for b in k.bodies { out.shapes.push(b.shape(w.frame, w.time, k.mesh)) } } }
     out
 }

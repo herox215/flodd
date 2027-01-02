@@ -238,6 +238,9 @@ fragment float4 space_fragment(Varying v [[stage_in]], constant Air &air [[buffe
 #ifdef LIT
                                constant More &fx [[buffer(3)]],
 #endif
+#ifdef LAMPS
+                               device const float4 *rows [[buffer(4)]], // the bones, and the grid of many lamps behind them
+#endif
                                constant Light &light [[buffer(2)]]) {
     float3 sun = float3(air.sun), n = FLAT ? v.side : normalize(v.across), ray = v.at;
     // A flat side knows how far it turns to the sun, and how far its plane is from the eye.
@@ -303,15 +306,25 @@ fragment float4 space_fragment(Varying v [[stage_in]], constant Air &air [[buffe
     }
 #endif
 #ifdef LAMPS
-    for (int i = 0; i < int(fx.all[2].w); i++) {
-        float4 lamp = fx.all[14 + i * 2];
+    // The same grid as in space.frag.
+    int count = int(fx.all[2].w), from = 0;
+    const bool many = count < 0;
+    if (many) {
+        float3 cell = floor(float3(dot(v.at, fx.all[14].xyz), dot(v.at, fx.all[15].xyz), dot(v.at, fx.all[16].xyz)) + float3(fx.all[14].w, fx.all[15].w, fx.all[16].w)), size = fx.all[17].xyz;
+        int at = int((cell.z * size.y + cell.y) * size.x + cell.x), found = all(cell >= 0) && all(cell < size) ? int(rows[int(fx.all[17].w) + at / 4][at % 4]) : 0;
+        count = found % 64;
+        from = found / 64;
+    }
+    for (int i = 0; i < count; i++) {
+        int k = many ? int(fx.all[18].y) + int(rows[int(fx.all[18].x) + (from + i) / 4][(from + i) % 4]) * 2 : 14 + i * 2;
+        float4 lamp = many ? rows[k] : fx.all[k], light = many ? rows[k + 1] : fx.all[k + 1];
         float3 to = lamp.xyz - v.at;
         float close = 1 - dot(to, to) / (lamp.w * lamp.w);
         if (close <= 0) continue;
         close *= close;
         to = normalize(to);
-        more += fx.all[15 + i * 2].rgb * (close * max(dot(n, to), 0.0));
-        gleam += fx.all[15 + i * 2].rgb * (close * pow(max(dot(n, normalize(to - look)), 0.0), 32.0) * v.look.z);
+        more += light.rgb * (close * max(dot(n, to), 0.0));
+        gleam += light.rgb * (close * pow(max(dot(n, normalize(to - look)), 0.0), 32.0) * v.look.z);
     }
 #endif
 #ifdef MIRRORS

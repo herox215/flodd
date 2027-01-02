@@ -20,7 +20,8 @@
 ///     One of grains has 0x8000 if they are points instead of balls;
 ///   - for each swarm the frame that leads to the eye and the time as thirteen `f32`, its place, and two of no meaning;
 ///   - with shadows, the numbers of a [[LightMap]] as sixteen `f32`: three directions and the place, `dark`, `step`, one through its side, and `slack`;
-///   - twelve `f32` for each bone, see [[Pose3.rows]]. The first one moves nothing;
+///   - twelve `f32` for each bone, see [[Pose3.rows]]. The first one moves nothing. Behind them is the grid of more than eight lamps, see
+///     [[SpaceView.light_up]], which counts as bones too;
 ///   - the numbers of the effects as `f32`, see [[FX]], and behind them [[SPRAY]] for each spray;
 ///   - sixteen words for each solid: three directions and the place as three `f32` each before the eye, which looks
 ///     along -z, its colour as RGBA bytes, `gloss`, `glow`, and for a figure its first bone. Where `glow` is below 0 the chip has to turn the solid itself, see
@@ -178,12 +179,14 @@ priv fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, covers
     // A texture with rows of 64 bones each holds them, and a solid without any has the first one.
     let bones = if parts.figures && s.meshes.any({ m => !m.grips.is_empty() }) { (s.bones.len() + 64) / 64 * 64 } else { 0 }
     let fx = if parts.has_effects() { s.effects(w, h) } else { [] }
-    let out: Vec<u32> = Vec.with_capacity(SPACE_HEAD + runs.len() + (homes.len() + 1) * 16 + (if shade.side > 0 { 16 } else { 0 }) + bones * 12 + fx.len())
+    // The grid of many lamps lies behind the bones, in rows of four numbers as well.
+    let lamps = if parts.lamps && !s.lamps.is_empty() { s.light_up(mut fx, w, h, bones * 3) } else { [] }
+    let out: Vec<u32> = Vec.with_capacity(SPACE_HEAD + runs.len() + (homes.len() + 1) * 16 + (if shade.side > 0 { 16 } else { 0 }) + bones * 12 + lamps.len() + fx.len())
     for v in [1u32, w << 16 | h, (if e.coarse_if_slow { -e.near } else { e.near }).to_bits(), (runs.len() / 4).to_u32()] { out.push(v) }
     for v in [e.focus, e.sun.x, e.sun.y, e.sun.z, e.sky, e.mist] { out.push(v.to_bits()) }
     out.push(opaque)
     let glow = if parts.bloom && !fx.is_empty() && fx[51] > 0.0 { let (gw, gh) = glow_size(w, h); gw << 16 | gh } else { 0 }
-    for v in [if s.loose { last } else { last - 1 }, bones.to_u32(), shade.side, fx.len().to_u32(), glow] { out.push(v) }
+    for v in [if s.loose { last } else { last - 1 }, (bones + lamps.len() / 12).to_u32(), shade.side, fx.len().to_u32(), glow] { out.push(v) }
     for v in runs { out.push(v) }
     for i in 0..homes.len() {
         let f = s.swarms[i].frame
@@ -203,6 +206,11 @@ priv fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, covers
         let rows: Vec<u32> = Vec.filled(bones * 12, 0)
         STRAIGHT.rows(mut rows, 0)
         for i in 0..s.bones.len() { s.bones[i].rows(mut rows, i * 12 + 12) }
+        out.append_copy(rows)
+    }
+    if parts.lamps && !lamps.is_empty() {
+        let rows: Vec<u32> = Vec.filled(lamps.len(), 0)
+        for i in 0..lamps.len() { rows[i] = lamps[i].to_bits() }
         out.append_copy(rows)
     }
     for v in fx { out.push(v.to_bits()) }

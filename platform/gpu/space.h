@@ -62,7 +62,7 @@ struct FloddSpaces {
     GLuint depths, light; // the picture of the light, and what draws into it
     uint32_t side;
 #endif
-#ifdef FIGURES
+#if defined(FIGURES) || defined(LAMPS)
     GLuint bones;
 #endif
 #ifdef BLOOM
@@ -190,7 +190,7 @@ static struct FloddSpaces *spaces_open(void) {
     glSamplerParameteri(s->repeat, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glSamplerParameteri(s->repeat, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 #endif
-#ifdef FIGURES
+#if defined(FIGURES) || defined(LAMPS)
     glGenTextures(1, &s->bones);
 #endif
     glGenBuffers(3, s->bodies);
@@ -631,7 +631,7 @@ __attribute__((noinline)) static bool draw_space(struct FloddSpaces *s, FloddSol
     s->sprays = (const float *)(more + (size_t)words[12] * 12 + 120);
 #endif
     s->told++;
-#ifdef FIGURES
+#if defined(FIGURES) || defined(LAMPS)
     if (words[12]) {
         glActiveTexture(GL_TEXTURE0 + BONES_UNIT);
         glBindTexture(GL_TEXTURE_2D, s->bones);
@@ -774,7 +774,7 @@ static void spaces_close(struct FloddSpaces *s) {
     glDeleteTextures(1, &s->depths);
     glDeleteFramebuffers(1, &s->light);
 #endif
-#ifdef FIGURES
+#if defined(FIGURES) || defined(LAMPS)
     glDeleteTextures(1, &s->bones);
 #endif
     glDeleteBuffers(3, s->bodies);

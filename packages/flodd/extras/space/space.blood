@@ -165,8 +165,9 @@ struct SpaceView {
     stamp: u64 = 0
     /// It is about to change again, so a renderer without a graphics chip may draw it coarser.
     moves: bool = false
-    /// The numbers of its effects, see `space_effects.blood`.
+    /// The numbers of its effects, see `space_effects.blood`, and for each lamp its place and its reach, and its light.
     fx: Vec<f32> = []
+    lamps: Vec<[f32; 8]> = []
     epoch: u32 = 0
 }
 
@@ -186,6 +187,7 @@ pub struct Space<Msg> {
     priv dark: f32 = 0.0
     priv named: Vec<Named<Msg>> = []
     priv fx: Vec<f32> = []
+    priv lamps: Vec<[f32; 8]> = []
 }
 
 priv struct Named<Msg> { label: str, msg: Msg, from: u64, to: u64 }
@@ -409,8 +411,9 @@ priv fn Ui.end_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera, move g: Space<Msg>
     let k = ui.tree.scene(id)
     ui.tree.extras.spaces[k].meshes = std.mem.take(mut g.meshes)
     // Most spaces have no bones, and then both lists are empty.
-    let changed = g.swarmed || g.swarm_count < g.swarms.len() || ui.tree.extras.spaces[k].bones != g.bones || ui.tree.extras.spaces[k].fx != g.fx
+    let changed = g.swarmed || g.swarm_count < g.swarms.len() || ui.tree.extras.spaces[k].bones != g.bones || ui.tree.extras.spaces[k].fx != g.fx || ui.tree.extras.spaces[k].lamps != g.lamps
     ui.tree.extras.spaces[k].fx = std.mem.take(mut g.fx)
+    ui.tree.extras.spaces[k].lamps = std.mem.take(mut g.lamps)
     ui.tree.extras.spaces[k].figures = std.mem.take(mut g.figures)
     ui.tree.extras.spaces[k].bones = std.mem.take(mut g.bones)
     if g.swarm_count < g.swarms.len() { drop_swarms(g.swarms[g.swarm_count..]); g.swarms.truncate(g.swarm_count) }
@@ -490,6 +493,7 @@ priv fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayLi
             out.extras.spaces[at].bones = t.extras.spaces[k].bones.clone()
         }
         if parts.has_effects() { out.extras.spaces[at].fx = t.extras.spaces[k].fx.clone() }
+        if parts.lamps { out.extras.spaces[at].lamps = t.extras.spaces[k].lamps.clone() }
         if parts.shade && t.extras.spaces[k].eye.dark > 0.0 { out.extras.spaces[at].cast = t.extras.spaces[k].light_sees() }
         // Those of a map start again when there are too many.
         if out.extras.spaces[at].meshes.len() > t.extras.spaces[k].meshes.len() { out.extras.spaces[at].meshes.clear() }

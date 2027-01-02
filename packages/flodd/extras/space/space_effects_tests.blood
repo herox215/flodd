@@ -127,3 +127,35 @@ test "a cloud fades towards the ground and is not below it" {
         assert above > 300 && below == 0 && last > 300
     }
 }
+
+/// `rev` many lamps over a floor that the eye looks down on, of which the first `level` shine. 301 have a mirror.
+priv fn lamps_page(s: Demo, mut ui: Ui<Say>) {
+    ui.space(Camera { at: V3.of(0.0, 6.0, 9.0), sky: 0.0, sun: V3.of(0.0, -1.0, 0.0) }, Style { w: .Fill, h: .Fill, bg: Color.hex(0x000000) }) { mut g =>
+        if s.rev == 301 { g.mirror(Mirror { clear: 0.5 }) }
+        g.block(Solid { at: V3.of(0.0, -0.05, 0.0), size: V3.of(12.0, 0.1, 12.0), color: Color.hex(0xffffff), gloss: 0.5 })
+        g.ball(Solid { at: V3.of(1.0, 1.0, -1.0), size: V3.all(2.0), color: Color.hex(0xffffff) })
+        for i in 0..s.rev { g.lamp(Lamp { at: V3.of((i % 20).to_f32() * 0.6 - 5.7, 0.4 + (i % 3).to_f32() * 0.3, (i / 20).to_f32() * 0.6 - 5.0), reach: 1.5, bright: if i % 20 < s.level.to_u64() { 0.1 } else { 0.0 } }) }
+    }
+}
+
+priv fn lamps_shine(rev: u64, level: f32) -> Vec<u32> needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let app = App.new<Demo, Say>(Demo { rev, level }, test_fonts()?, 100.0, 100.0)
+    let canvas = flodd.raster.Canvas.new(100.0, 100.0, 1.0)
+    let px: Vec<u32> = Vec.filled(10000, 0)
+    for now in [0.0f64, 16.0] { if app.frame(now, lamps_page, demo_on).changed { let _ = canvas.draw(app.list, app.fonts, mut px) } }
+    px
+}
+
+test "hundreds of lamps shine, each on what is near it, and a grid of them gives the same light as asking each one" {
+    provide { std.sys.Host } {
+        // Nine lamps of which eight shine are a grid, and eight are none.
+        assert lamps_shine(8, 8.0)? == lamps_shine(9, 8.0)?
+        let (all_of, left) = (lamps_shine(300, 20.0)?, lamps_shine(300, 10.0)?)
+        for y in [50u64, 60, 70] {
+            for x in [25u64, 75] { assert brightness(all_of[y * 100 + x]) > 150 && brightness(all_of[y * 100 + x]) < 500 }
+            assert left[y * 100 + 25] == all_of[y * 100 + 25] && brightness(left[y * 100 + 80]) == 0
+        }
+        // The mirror shows the ball with the light that the lamps give it.
+        assert lamps_shine(301, 20.0)? != all_of
+    }
+}

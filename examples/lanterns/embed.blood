@@ -1,0 +1,203 @@
+/// The C and WebAssembly surface of an app. It is the same for all but for PARTS: change it in examples/hello, and `flodd tool embeds`
+/// brings it to the others. An app in a folder of its own needs no such file, because `flodd` adds it.
+namespace lanterns
+
+/// What this app shows. Name here what yours uses, see `flodd.Parts`; without
+/// `..flodd.Parts.none()` it has everything.
+const PARTS: flodd.Parts = flodd.Parts { space: true, surfaces: true, shade: true, figures: true, pictures: true, sky: true, lamps: true, bloom: true, fingers: true, beat: true, ..flodd.Parts.none() }
+
+struct Handle { host: flodd.embed.Host<State, Msg> }
+
+/// Opens the app and answers a handle, or 0 when the fonts cannot be read.
+@export("fl_open")
+pub fn fl_open(w: f32, h: f32, scale: f32, fonts: [u8]) -> u64 {
+    match move try flodd.Fonts.unpack(fonts) { .Ok(all) => fl_with(w, h, scale, move all), .Err(_) => 0 }
+}
+
+/// The same with plain fonts, which open faster. An app holds only the code of the one that its host calls.
+@export("fl_open_plain")
+pub fn fl_open_plain(w: f32, h: f32, scale: f32, fonts: [u8]) -> u64 {
+    match move try flodd.Fonts.plain(fonts) { .Ok(all) => fl_with(w, h, scale, move all), .Err(_) => 0 }
+}
+
+priv fn fl_with(w: f32, h: f32, scale: f32, move fonts: flodd.Fonts) -> u64 {
+    let host = flodd.embed.Host.with_fonts<State, Msg>(State { }, w, h, scale, move fonts)
+    host.app.send(.Start, on, PARTS)
+    match move std.hot.try_box_new(Handle { host }) { .Ok(raw) => raw, .Err(_) => 0 }
+}
+
+/// Stores an encoded picture under a UTF-8 name for `ui.image`; answers 0 when it is not one.
+@export("fl_picture")
+pub fn fl_picture(raw: u64, name: [u8], bytes: [u8]) -> u32 {
+    let n = flodd.text_from(name)
+    let known = std.hot.try_with_box_mut<Handle, bool>(raw) { h => h.host.picture(n, bytes, PARTS) }
+    if known ?? false { 1 } else { 0 }
+}
+
+@export("fl_close")
+pub fn fl_close(raw: u64) { let _ = std.hot.try_box_drop<Handle>(raw) }
+
+/// Answers `USED`, `COPY` and `PASTE` of `flodd.embed`.
+@export("fl_event")
+pub fn fl_event(raw: u64, kind: u32, id: u32, a: f32, b: f32, c: f32, t: f64) -> u32 {
+    std.hot.try_with_box_mut<Handle, u32>(raw) { h => h.host.event(kind, id, a, b, c, t, view, on, PARTS) } ?? 0
+}
+
+/// Finished text from a keyboard without preview, or from the clipboard, as UTF-8.
+@export("fl_text")
+pub fn fl_text(raw: u64, text: [u8]) {
+    let s = flodd.text_from(text)
+    let _ = std.hot.try_with_box_mut<Handle, bool>(raw) { h => h.host.app.event(.Text(s.clone()), view, on, PARTS) }
+}
+
+/// The focused field, see `flodd.embed.Host.field`. Answers the length of its text, which is
+/// copied when `out` has room for it.
+@export("fl_field")
+pub fn fl_field(raw: u64, mut out: [u8], mut at: [i32]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return 0 }
+    let text = h.host.field(mut at, PARTS)
+    let _ = std.hot.try_box_put(raw, move h)
+    copy_out(std.bytes.of_str(text), mut out)
+}
+
+/// A change the host made to its copy of the field, see `flodd.embed.Host.edit`.
+@export("fl_edit")
+pub fn fl_edit(raw: u64, text: [u8], at: [i32]) -> u32 {
+    let s = flodd.text_from(text)
+    let done = std.hot.try_with_box_mut<Handle, bool>(raw) { h => h.host.edit(s, at, view, on, PARTS) }
+    if done ?? false { 1 } else { 0 }
+}
+
+/// Text for the clipboard after an event that answered `COPY`. The same rules as `fl_field`.
+@export("fl_copied")
+pub fn fl_copied(raw: u64, mut out: [u8]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return 0 }
+    let text = if PARTS.texts { h.host.app.copied.clone() ?? "" } else { "" }
+    let _ = std.hot.try_box_put(raw, move h)
+    copy_out(std.bytes.of_str(text), mut out)
+}
+
+/// The next order for the host as bytes, see `flodd.embed.Host.order`; 0 when there is none.
+@export("fl_work")
+pub fn fl_work(raw: u64, mut out: [u8]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return 0 }
+    let len = h.host.order(mut out, PARTS)
+    let _ = std.hot.try_box_put(raw, move h)
+    len
+}
+
+/// The result of an order, see `flodd.embed.Host.answer`. Answers 1 when the app waited for it.
+@export("fl_answer")
+pub fn fl_answer(raw: u64, id: u32, code: u32, head: [u8], body: [u8]) -> u32 {
+    let known = std.hot.try_with_box_mut<Handle, bool>(raw) { h => h.host.answer(id, code, head, body, on, PARTS) }
+    if known ?? false { 1 } else { 0 }
+}
+
+/// Physical width in the upper and height in the lower half.
+@export("fl_size")
+pub fn fl_size(raw: u64) -> u64 {
+    std.hot.try_with_box<Handle, u64>(raw) { h => (h.host.canvas.w.to_u64() << 32) | h.host.canvas.h.to_u64() } ?? 0
+}
+
+/// See `flodd.embed.Host.frame`; answers its bits.
+@export("fl_frame")
+pub fn fl_frame(raw: u64, now: f64, mut px: [u32], mut damage: [i32]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return 0 }
+    let bits = h.host.frame(now, mut px, mut damage, view, on, PARTS)
+    let _ = std.hot.try_box_put(raw, move h)
+    bits
+}
+
+/// The screen for a screen reader, see `flodd.embed.Host.semantics`.
+@export("fl_semantics")
+pub fn fl_semantics(raw: u64, mut words: [u32], mut text: [u8], mut info: [u32]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return 0 }
+    let answer = h.host.semantics(mut words, mut text, mut info, PARTS)
+    let _ = std.hot.try_box_put(raw, move h)
+    answer
+}
+
+/// The font `face` of the lines in that list as a TrueType file, see `flodd.Font.file`. The same rules as `fl_field`.
+@export("fl_font")
+pub fn fl_font(raw: u64, face: u32, mut out: [u8]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return 0 }
+    let file = h.host.font_file(face)
+    let _ = std.hot.try_box_put(raw, move h)
+    copy_out(file, mut out)
+}
+
+/// A request from a screen reader or the keyboard, see `flodd.embed.Host.act`. The same answer as `fl_event`.
+@export("fl_action")
+pub fn fl_action(raw: u64, id: u64, kind: u32, value: f32) -> u32 {
+    std.hot.try_with_box_mut<Handle, u32>(raw) { h => h.host.act(id, kind, value, view, on, PARTS) } ?? 0
+}
+
+/// Rows of the last frame as pixels, see `flodd.embed.Host.rows`.
+@export("fl_rows")
+pub fn fl_rows(raw: u64, top: u32, mut px: [u32]) {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return }
+    h.host.rows(top, mut px, PARTS)
+    let _ = std.hot.try_box_put(raw, move h)
+}
+
+/// The last frame as boxes for a GPU, see `flodd.embed.Host.boxes`; `fresh` is 1 for a new atlas.
+@export("fl_boxes")
+pub fn fl_boxes(raw: u64, mut boxes: [u32], mut atlas: [u8], side: u32, fresh: u32, mut info: [u32]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return 2 }
+    let need = h.host.boxes(mut boxes, mut atlas, side, fresh != 0, mut info, PARTS)
+    let _ = std.hot.try_box_put(raw, move h)
+    need
+}
+
+/// What to do with the textures of pictures, see `flodd.embed.Host.steps`.
+@export("fl_steps")
+pub fn fl_steps(raw: u64, mut out: [u32]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return 0 }
+    let words = h.host.steps(mut out, PARTS)
+    let _ = std.hot.try_box_put(raw, move h)
+    words
+}
+
+/// The file for a `DECODE` order, see `flodd.embed.Host.picture_file`.
+@export("fl_file")
+pub fn fl_file(raw: u64, id: u32, mut out: [u8]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return 0 }
+    let len = h.host.picture_file(id, mut out, PARTS)
+    let _ = std.hot.try_box_put(raw, move h)
+    len
+}
+
+/// The pixels for a `DECODE` order; an empty `px` when the file cannot be decoded. Answers 1 when
+/// there is something new to draw.
+@export("fl_pixels")
+pub fn fl_pixels(raw: u64, id: u32, px: [u32]) -> u32 {
+    let new = std.hot.try_with_box_mut<Handle, bool>(raw) { h => h.host.picture_pixels(id, px, PARTS) }
+    if new ?? false { 1 } else { 0 }
+}
+
+/// The pixels for a `DECODE` order are in a texture of the host's. Answers 1 more than its number in
+/// `fl_steps`, or 0 when nobody needs it any more, see `flodd.embed.Host.picture_loaded`.
+@export("fl_loaded")
+pub fn fl_loaded(raw: u64, id: u32) -> u32 {
+    let place = std.hot.try_with_box_mut<Handle, Option<u64>>(raw) { h => h.host.picture_loaded(id, PARTS) }
+    if (place ?? .None) is .Some(i) { i.to_u32() + 1 } else { 0 }
+}
+
+/// An SVG in the size of `px`, which is `w` wide, for a host whose system cannot draw one. It keeps nothing, so any thread may call it. Answers 0 for
+/// a damaged file.
+@export("fl_svg")
+pub fn fl_svg(file: [u8], w: u32, mut px: [u32]) -> u32 { if PARTS.svg && flodd.svg_into(file, w, mut px) { 1 } else { 0 } }
+
+/// The pixels for one texture; answers 0 when `out` has the wrong size.
+@export("fl_load")
+pub fn fl_load(raw: u64, texture: u32, mut out: [u32]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(raw) else { return 0 }
+    let done = h.host.load(texture, mut out, PARTS)
+    let _ = std.hot.try_box_put(raw, move h)
+    if done { 1 } else { 0 }
+}
+
+priv fn copy_out(from: [u8], mut out: [u8]) -> u64 {
+    if from.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, from) }
+    from.len()
+}

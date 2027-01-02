@@ -187,6 +187,27 @@ test "a swarm moves by its time alone, and is filled again only when its number 
     }
 }
 
+/// `level` is how far the eye is, and `rev` 1 adds a ball.
+priv fn near_swarm(s: Demo, mut ui: Ui<Say>) {
+    ui.space(Camera { at: V3.of(0.0, 0.0, s.level) }, Style { w: .Fill, h: .Fill }) { mut g => g.swarm(0, 0.0) { mut w => w.block(Solid { }); if s.rev == 1 { w.ball(Solid { }) } } }
+}
+
+test "blocks of a swarm stay as they are when the eye comes near, and only balls get more corners" {
+    provide { std.sys.Host } {
+        for rev in [0u64, 1] {
+            let app = App.new<Demo, Say>(Demo { rev, level: 20.0 }, test_fonts()?, 100.0, 100.0)
+            let first: u64 = 0
+            for i in 0..8u64 {
+                app.state.level = 20.0 - i.to_f32() * 2.0
+                app.refresh()
+                let _ = app.frame(i.to_f64() * 16.0, near_swarm, demo_on)
+                if i == 1 { first = app.ui.tree.extras.spaces[0].swarms[0].version }
+            }
+            assert app.ui.tree.extras.spaces[0].swarms[0].version == first == (rev == 0)
+        }
+    }
+}
+
 test "the chip gets the solids of a swarm once" {
     provide { std.sys.Host } {
         let e = Set3 { app: App.new<Demo, Say>(Demo { }, test_fonts()?, 100.0, 100.0), canvas: flodd.raster.Canvas.new(100.0, 100.0, 1.0), px: Vec.filled(10000, 0) }

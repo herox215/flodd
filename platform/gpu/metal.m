@@ -430,8 +430,12 @@ struct FloddGpu {
         [encoder setFragmentBytes:more length:sizeof *more atIndex:3];
 #endif
     }
-#ifdef FIGURES
-    if (words[12]) [encoder setVertexBuffer:[self.device newBufferWithBytes:shade + (words[13] ? 16 : 0) length:(NSUInteger)words[12] * 48 options:MTLResourceStorageModeShared] offset:0 atIndex:9];
+#if defined(FIGURES) || defined(LAMPS)
+    if (words[12]) {
+        id<MTLBuffer> rows = [self.device newBufferWithBytes:shade + (words[13] ? 16 : 0) length:(NSUInteger)words[12] * 48 options:MTLResourceStorageModeShared];
+        [encoder setVertexBuffer:rows offset:0 atIndex:9];
+        if (!cast) [encoder setFragmentBuffer:rows offset:0 atIndex:4];
+    } else if (!cast) [encoder setFragmentBytes:none length:16 atIndex:4];
 #endif
     uint32_t group = 0;
     int now = -1;

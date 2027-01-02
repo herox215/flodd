@@ -1010,7 +1010,9 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
 
 - `g.sky` is not seen itself: a `ui.shaded` behind the space with the same colours shows it, as in the example. A dark `sun` makes it night.
 - `g.mirror` takes blocks and models that are flat on top at the height `at`, and only one height in a space. It draws all solids once more at half the size, so it costs the
-  most of these. A lamp casts no shadow and cannot be seen, so put a ball with `glow: 1.0` at its place. A space has up to `flodd.MOST_LAMPS`, which is 8.
+  most of these. A lamp casts no shadow and cannot be seen, so put a ball with `glow: 1.0` at its place. A space has up to `flodd.MOST_LAMPS`,
+  which is 1,024. From the ninth on they lie in a grid, and each place asks only those that reach it: hundreds with a small `reach` cost little more than a few, and ten that light
+  everything cost ten times as much as one. Grains take light only from the first eight. `examples/lanterns` has hundreds, in a forest with hundreds of foxes.
 - Dust, smoke, sparks, fire and snow are a `g.spray`. One line describes thousands of small soft things, and where each is follows from the time, so the state holds only when
   it began:
 

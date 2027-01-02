@@ -45,16 +45,20 @@ pub struct Lamp {
     bright: f32 = 1.0
 }
 
-/// More of them in one space do not shine.
-pub const MOST_LAMPS: u64 = 8
+/// More of them in one space do not shine, and neither do more than 63 on one place.
+pub const MOST_LAMPS: u64 = 1024
 
 /// So many words has the list. In fours they are:
 /// 0 what is up for the eye, and 1 with a sky; 1 to 3 its colours above, around and below, with the number of lamps after the second and the time of
 /// the mirror after the third; 4 the plane of the mirror; 5 `clear`, how steep its waves are, and one through the width and the height of the picture;
 /// 6 and 7 the place on the mirror in waves; 8 to 11 the matrix that draws what is in the mirror; 12 the colour of the sun, and the strength of the glow;
-/// 13 the eye behind the mirror; from 14 on for each lamp its place and its reach, and its light.
+/// 13 the eye behind the mirror; from 14 on for each lamp its place and its reach, and its light. With more than [[FEW_LAMPS]] the number of lamps is
+/// -1, and the numbers of their grid are there, see [[SpaceView.light_up]].
 priv const FX: u64 = 120
 priv const LAMPS: u64 = 56
+priv const FEW_LAMPS: u64 = 8
+/// The grid has no more cells than this.
+priv const CELLS: f32 = 4096.0
 
 /// Puts surroundings around this space. Things look as if they were outside or in a room, and what has much `gloss` mirrors them, metal most of all.
 ///
@@ -68,10 +72,11 @@ pub fn Space.sky<Msg>(mut g: Space<Msg>, s: Sky) { needs_sky(mut g.fx, g.pile.in
 /// It draws all that is in the space once more at half the size. In a [[Space.group]] that is turned the mirror is too, for one on a wall.
 pub fn Space.mirror<Msg>(mut g: Space<Msg>, m: Mirror) { needs_mirrors(mut g.fx, g.pile.inside, m) }
 
-/// A lamp that shines on what is near it. It cannot be seen itself, so put a ball with `glow: 1.0` there. A space has up to [[MOST_LAMPS]].
+/// A lamp that shines on what is near it. It cannot be seen itself, so put a ball with `glow: 1.0` there. A space has up to [[MOST_LAMPS]]:
+/// each place asks only those that reach it, so hundreds with a small `reach` cost little more than a few.
 ///
 /// `g.sky(flodd.Sky { sun: flodd.Color.hex(0x202840) }); g.lamp(flodd.Lamp { at: flodd.V3.of(0.0, 2.0, 0.0) })`
-pub fn Space.lamp<Msg>(mut g: Space<Msg>, l: Lamp) { needs_lamps(mut g.fx, g.pile.inside, l) }
+pub fn Space.lamp<Msg>(mut g: Space<Msg>, l: Lamp) { needs_lamps(mut g.fx, mut g.lamps, g.pile.inside, l) }
 
 /// Light around all that has `glow`, as an eye or a camera sees it in the dark. 1 is plenty.
 pub fn Space.bloom<Msg>(mut g: Space<Msg>, strength: f32) { needs_bloom(mut g.fx, strength) }
@@ -112,18 +117,110 @@ priv fn device_mirrors(mut fx: Vec<f32>, f: Pose3, m: Mirror) {
 }
 
 @inline(never)
-priv fn needs_lamps(mut fx: Vec<f32>, f: Pose3, l: Lamp) { device_lamps(mut fx, f, l) }
+priv fn needs_lamps(mut fx: Vec<f32>, mut lamps: Vec<[f32; 8]>, f: Pose3, l: Lamp) { device_lamps(mut fx, mut lamps, f, l) }
 @inline(never)
-priv fn device_lamps(mut fx: Vec<f32>, f: Pose3, l: Lamp) {
+priv fn device_lamps(mut fx: Vec<f32>, mut lamps: Vec<[f32; 8]>, f: Pose3, l: Lamp) {
     room(mut fx)
-    let k = fx[11].to_u64()
-    if k >= MOST_LAMPS { return }
-    fx[11] += 1.0
-    put3(mut fx, LAMPS + k * 8, f.point(l.at))
-    fx[LAMPS + k * 8 + 3] = std.f32.max(l.reach * f.a.length(), 1.0e-6)
-    let c = tint_of(l.color)
-    put3(mut fx, LAMPS + k * 8 + 4, V3 { x: c.x * c.x * l.bright, y: c.y * c.y * l.bright, z: c.z * c.z * l.bright })
+    if lamps.len() >= MOST_LAMPS { return }
+    let (at, c) = (f.point(l.at), tint_of(l.color))
+    lamps.push([at.x, at.y, at.z, std.f32.max(l.reach * f.a.length(), 1.0e-6), c.x * c.x * l.bright, c.y * c.y * l.bright, c.z * c.z * l.bright, 0.0])
 }
+
+/// Puts the lamps into the numbers of a picture of `w` by `h`. A few go right there, and a shader asks each of them. More come back as a grid: rows of
+/// four numbers, which the host puts behind the bones from the row `first` on. They are
+/// - for each lamp its place and its reach, and its light;
+/// - for each cell of the grid one number, 64 times where its lamps begin in the list plus how many it has;
+/// - the list, a number for each lamp of each cell.
+///
+/// The numbers of the grid are in fours the way from a place before the eye to its cell as three rows; how many cells there are in each direction, and
+/// the row where they begin; the row where the list begins, and `first`. The cells stand still in the space while the eye moves.
+@inline(never)
+fn SpaceView.light_up(s: SpaceView, mut fx: Vec<f32>, w: u32, h: u32, first: u64) -> Vec<f32> {
+    // Without a mirror what the eye cannot see needs no light.
+    let all_of: Vec<[f32; 8]> = []
+    let (down, side) = (s.eye.focus, s.eye.focus * h.to_f32() / w.to_f32())
+    for l in s.lamps { if fx[20] > 0.0 || s.lamps.len() <= FEW_LAMPS || meets(std.f32.abs(l[0]), l[2], l[3], side) && meets(std.f32.abs(l[1]), l[2], l[3], down) { all_of.push(l) } }
+    if all_of.len() <= FEW_LAMPS {
+        fx[11] = all_of.len().to_f32()
+        for k in 0..all_of.len() { for i in 0..8u64 { fx[LAMPS + k * 8 + i] = all_of[k][i] } }
+        return []
+    }
+    let f = s.eye.home
+    let axes = [f.a, f.b, f.c]
+    let (low, high, reach) = ([1.0e30f32; 3], [-1.0e30f32; 3], 0.0f32)
+    let spots: Vec<[f32; 3]> = []
+    for l in all_of {
+        let p = V3 { x: l[0], y: l[1], z: l[2] }.plus(f.at, -1.0)
+        let spot = [p.dot(f.a), p.dot(f.b), p.dot(f.c)]
+        spots.push(spot)
+        reach += l[3]
+        for i in 0..3u64 { low[i] = std.f32.min(low[i], spot[i] - l[3]); high[i] = std.f32.max(high[i], spot[i] + l[3]) }
+    }
+    // Cells smaller than a lamp reaches would be many for each lamp.
+    let long = reach / all_of.len().to_f32()
+    let n = [1.0f32; 3]
+    loop {
+        for i in 0..3u64 { n[i] = std.f32.ceil((high[i] - low[i]) / long) }
+        if n[0] * n[1] * n[2] <= CELLS { break }
+        long *= 1.1
+    }
+    let wide = [1.0f32; 3]
+    for i in 0..3u64 { wide[i] = (high[i] - low[i]) / n[i] }
+    let cells = (n[0] * n[1] * n[2]).to_u64()
+    let counts: Vec<u32> = Vec.filled(cells, 0)
+    let pairs: Vec<u32> = []
+    for k in 0..all_of.len() {
+        let (p, r) = (spots[k], all_of[k][3])
+        let (from, to) = ([0u64; 3], [0u64; 3])
+        for i in 0..3u64 { from[i] = (std.f32.max(p[i] - r - low[i], 0.0) / wide[i]).to_u64(); to[i] = std.num.min(((p[i] + r - low[i]) / wide[i]).to_u64() + 1, n[i].to_u64()) }
+        for z in from[2]..to[2] {
+            let dz = apart(p[2] - low[2], z, wide[2])
+            for y in from[1]..to[1] {
+                let dy = apart(p[1] - low[1], y, wide[1])
+                for x in from[0]..to[0] {
+                    let dx = apart(p[0] - low[0], x, wide[0])
+                    if dx * dx + dy * dy + dz * dz >= r * r { continue }
+                    let cell = (z * n[1].to_u64() + y) * n[0].to_u64() + x
+                    // A number with 24 bits has room for so many.
+                    if pairs.len() >= 200000 { continue }
+                    counts[cell] += 1
+                    pairs.push((cell << 10 | k).to_u32())
+                }
+            }
+        }
+    }
+    let (at, list) = (all_of.len() * 2, all_of.len() * 2 + (cells + 3) / 4)
+    let out: Vec<f32> = Vec.filled((list + (pairs.len() + 3) / 4 + 191) / 192 * 768, 0.0)
+    for k in 0..all_of.len() { for i in 0..8u64 { out[k * 8 + i] = all_of[k][i] } }
+    let next: Vec<u32> = Vec.with_capacity(cells)
+    let from: u32 = 0
+    for c in 0..cells {
+        out[at * 4 + c] = (from * 64 + std.num.min(counts[c], 63)).to_f32()
+        next.push(from)
+        from += counts[c]
+    }
+    for p in pairs {
+        let c = (p >> 10).to_u64()
+        out[list * 4 + next[c].to_u64()] = (p & 1023).to_f32()
+        next[c] += 1
+    }
+    fx[11] = -1.0
+    for i in 0..3u64 {
+        put3(mut fx, LAMPS + i * 4, V3 { }.plus(axes[i], 1.0 / wide[i]))
+        fx[LAMPS + i * 4 + 3] = -(axes[i].dot(f.at) + low[i]) / wide[i]
+        fx[LAMPS + 12 + i] = n[i]
+    }
+    fx[LAMPS + 15] = (first + at).to_f32()
+    fx[LAMPS + 16] = (first + list).to_f32()
+    fx[LAMPS + 17] = first.to_f32()
+    out
+}
+
+/// Whether a ball meets what the eye sees between two sides that lean out by `k`.
+priv fn meets(off: f32, z: f32, r: f32, k: f32) -> bool { off * k + z < r * (1.0 + k * k).sqrt() }
+
+/// How far a place is from a cell, along one direction.
+priv fn apart(p: f32, cell: u64, wide: f32) -> f32 { let d = p - cell.to_f32() * wide; if d < 0.0 { -d } else { std.f32.max(d - wide, 0.0) } }
 
 @inline(never)
 priv fn needs_bloom(mut fx: Vec<f32>, strength: f32) { device_bloom(mut fx, strength) }
@@ -186,17 +283,23 @@ priv fn glow_size(w: u32, h: u32) -> (u32, u32) {
 priv enum SpacePass { Whole, Mirrored, Glow }
 
 /// The effects for one picture on the CPU. `mirror` is what the mirror shows, `w` by `h` pixels.
-priv struct Effects { fx: Vec<f32> = [], pass: SpacePass = .Whole, mirror: Vec<u32> = [], w: u32 = 0, h: u32 = 0 }
+priv struct Effects { fx: Vec<f32> = [], grid: Vec<f32> = [], pass: SpacePass = .Whole, mirror: Vec<u32> = [], w: u32 = 0, h: u32 = 0 }
+
+fn SpaceView.all_effects(s: SpaceView, w: u32, h: u32, parts: Parts) -> Effects {
+    let e = Effects { fx: s.effects(w, h) }
+    if parts.lamps && !s.lamps.is_empty() { e.grid = s.light_up(mut e.fx, w, h, 0) }
+    e
+}
 
 /// Draws the space with all its effects.
 @inline(never)
 fn SpaceView.with_effects(s: SpaceView, w: u32, h: u32, covers: [u64], pyramids: [flodd.shelf.Shown], shades: Depths, parts: Parts) -> Vec<u32> {
-    let e = Effects { fx: s.effects(w, h) }
+    let e = s.all_effects(w, h, parts)
     if e.fx.is_empty() { return s.draw(w, h, covers, pyramids, shades, e, parts) }
     if parts.mirrors && e.fx[20] > 0.0 {
         e.w = (w + 1) / 2
         e.h = (h + 1) / 2
-        let (there, same, seen) = s.in_mirror(e, shades)
+        let (there, same, seen) = s.in_mirror(e, shades, parts)
         e.mirror = there.draw(e.w, e.h, covers, pyramids, same, seen, parts)
     }
     let out = s.draw(w, h, covers, pyramids, shades, e, parts)
@@ -211,14 +314,15 @@ fn SpaceView.with_effects(s: SpaceView, w: u32, h: u32, covers: [u64], pyramids:
 }
 
 /// The space behind its mirror, with all that shines on it.
-fn SpaceView.in_mirror(s: SpaceView, e: Effects, shades: Depths) -> (SpaceView, Depths, Effects) {
+fn SpaceView.in_mirror(s: SpaceView, e: Effects, shades: Depths, parts: Parts) -> (SpaceView, Depths, Effects) {
     let f = behind_mirror(get3(e.fx, 16), e.fx[19])
-    let there = SpaceView { shapes: s.shapes.map { one => Shape { frame: f.after(one.frame), ..one } }, clear: s.clear.clone(), meshes: s.meshes.clone(), eye: Eye { sun: f.way(s.eye.sun), ..s.eye }, figures: s.figures.clone(), bones: s.bones.clone(), id: s.id }
+    let there = SpaceView { shapes: s.shapes.map { one => Shape { frame: f.after(one.frame), ..one } }, clear: s.clear.clone(), meshes: s.meshes.clone(), eye: Eye { sun: f.way(s.eye.sun), home: f.after(s.eye.home), ..s.eye }, figures: s.figures.clone(), bones: s.bones.clone(), id: s.id }
     let fx = e.fx.clone()
     put3(mut fx, 0, f.way(get3(fx, 0)))
-    for k in 0..fx[11].to_u64() { put3(mut fx, LAMPS + k * 8, f.point(get3(fx, LAMPS + k * 8))) }
+    for l in s.lamps { let p = f.point(V3 { x: l[0], y: l[1], z: l[2] }); there.lamps.push([p.x, p.y, p.z, l[3], l[4], l[5], l[6], 0.0]) }
+    let grid = if parts.lamps && !s.lamps.is_empty() { there.light_up(mut fx, e.w, e.h, 0) } else { [] }
     let same = Depths { shade: LightMap { to: s.lit_by(shades).after(f), ..shades.shade }, px: shades.px.clone() }
-    (move there, move same, Effects { fx: move fx, pass: .Mirrored })
+    (move there, move same, Effects { fx: move fx, grid: move grid, pass: .Mirrored })
 }
 
 priv fn SpaceView.lit_by(_s: SpaceView, d: Depths) -> Pose3 { d.shade.to }
@@ -343,20 +447,24 @@ fn Effects.on(e: Effects, eye: Eye, p: V3, n: V3, one: Shape, facing: f32, open:
         out.cover = 1.0
         out.share = std.f32.min(one.gloss, 1.0) * (0.04 + 0.96 * slant)
     }
-    if parts.lamps { for k in 0..e.fx[11].to_u64() {
-        let i = LAMPS + k * 8
-        let to = get3(e.fx, i).plus(p, -1.0)
-        let near = 1.0 - to.dot(to) / (e.fx[i + 3] * e.fx[i + 3])
+    if parts.lamps && e.fx[11] != 0.0 {
+        let few = e.grid.is_empty()
+        let all_of = if few { e.fx.view_of() } else { e.grid.view_of() }
+        let (from, count) = if few { (0u64, e.fx[11].to_u64()) } else { e.cell(p) }
+        for k in 0..count {
+        let i = if few { LAMPS + k * 8 } else { all_of[from + k].to_u64() * 8 }
+        let to = get3(all_of, i).plus(p, -1.0)
+        let near = 1.0 - to.dot(to) / (all_of[i + 3] * all_of[i + 3])
         if near <= 0.0 { continue }
         let to = to.unit()
         let near = near * near
-        out.light = out.light.plus(get3(e.fx, i + 4), near * std.f32.max(n.dot(to), 0.0))
+        out.light = out.light.plus(get3(all_of, i + 4), near * std.f32.max(n.dot(to), 0.0))
         let g = std.f32.max(n.dot(to.plus(look, -1.0).unit()), 0.0)
         let g = g * g
         let g = g * g
         let g = g * g
         let g = g * g
-        out.shine = out.shine.plus(get3(e.fx, i + 4), near * g * g * one.gloss * 0.5)
+        out.shine = out.shine.plus(get3(all_of, i + 4), near * g * g * one.gloss * 0.5)
     } }
     if at is .Some((x, y)) {
         // Waves move what is seen in it as far as they lean.
@@ -368,6 +476,19 @@ fn Effects.on(e: Effects, eye: Eye, p: V3, n: V3, one: Shape, facing: f32, open:
         out.share = e.fx[20] + (1.0 - e.fx[20]) * slant
     }
     out
+}
+
+/// Where the lamps of a place begin in the grid, and how many it has.
+@inline
+priv fn Effects.cell(e: Effects, p: V3) -> (u64, u64) {
+    let c = [0u64; 3]
+    for i in 0..3u64 {
+        let v = p.dot(get3(e.fx, LAMPS + i * 4)) + e.fx[LAMPS + i * 4 + 3]
+        if v < 0.0 || v >= e.fx[LAMPS + 12 + i] { return (0, 0) }
+        c[i] = v.to_u64()
+    }
+    let v = e.grid[e.fx[LAMPS + 15].to_u64() * 4 + (c[2] * e.fx[LAMPS + 13].to_u64() + c[1]) * e.fx[LAMPS + 12].to_u64() + c[0]].to_u64()
+    (e.fx[LAMPS + 16].to_u64() * 4 + v / 64, v % 64)
 }
 
 priv fn between3(a: V3, b: V3, t: f32) -> V3 { V3 { }.plus(a, 1.0 - t).plus(b, t) }

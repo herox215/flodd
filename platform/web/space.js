@@ -231,7 +231,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0, count)
     }
   }
-//#ifdef FIGURES
+//#ifdef FIGURES LAMPS
   let bones
   const loadBones = rows => {
     gl.activeTexture(gl.TEXTURE4)
@@ -374,7 +374,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     gl.disable(gl.BLEND)
     const shade = words[13] ? floats(after, rows) : new Float32Array(16)
     scene = { lens: [focus * h / w, focus, near], sun: [x, y, z], air: [sky, mist], shade, more, eye: [0, 0, 0], pass: WHOLE, page: CLEAR }
-//#ifdef FIGURES
+//#ifdef FIGURES LAMPS
     if (words[12]) loadBones(floats(rows, effects))
 //#endif
 //#ifdef SHADE
