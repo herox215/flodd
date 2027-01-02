@@ -510,6 +510,11 @@ priv fn Cover.pack(s: Cover, middle: Dot, longest: f32, all: Reach, held: bool, 
     let faces = ""
     let count: u64 = 0
     let whole: u64 = 0
+    // Where every face is flat, its last corner says how it lies, and the other two are only places. So few corners are needed twice.
+    let flat = s.file.is_empty() && s.is_flat()
+    let at_place: Map<str, Vec<u64>> = Map.new()
+    let sides: Vec<str> = []
+    let pins: Vec<str> = []
     for i in 0..s.tips.len() / 3 {
         let names: Vec<str> = []
         for t in s.tips[i * 3..i * 3 + 3] {
@@ -529,6 +534,29 @@ priv fn Cover.pack(s: Cover, middle: Dot, longest: f32, all: Reach, held: bool, 
         // Too thin to see.
         if names[0][0..6] == names[1][0..6] || names[1][0..6] == names[2][0..6] || names[0][0..6] == names[2][0..6] { continue }
         whole += 1
+        if flat {
+            // The corner that has this side already, or one that has none yet, or a new one.
+            let side: str = names[0][6..12].clone()
+            let places: Vec<str> = names.map { n => "${n[0..6]}${n[12..n.len()]}" }
+            let (own, last) = (Option<u64>.None, 2u64)
+            for want in [side.clone(), ""] { for k in [2u64, 0, 1] { for c in at_place.get(places[k]) ?? [] { if own is .None && sides[c] == want { own = .Some(c); last = k } } } }
+            for k in [(last + 1) % 3, (last + 2) % 3, last] {
+                let known = if k == last { own } else { first_at(at_place, places[k]) }
+                let at = known ?? count
+                let back = count - at
+                if back < 4095 { digits(mut faces, back.to_u32()) } else { digits(mut faces, 4095); digits(mut faces, (at >> 12).to_u32()); digits(mut faces, (at & 4095).to_u32()) }
+                if known is .None {
+                    let all = at_place.get(places[k]) ?? []
+                    all.push(count)
+                    at_place.insert(places[k].clone(), move all)
+                    pins.push(names[k].clone())
+                    sides.push("")
+                    count += 1
+                }
+                if k == last { sides[at] = side.clone(); pins[at] = names[k].clone() }
+            }
+            continue
+        }
         for name in names {
             let at = known.get(name) ?? count
             let back = count - at
@@ -539,21 +567,36 @@ priv fn Cover.pack(s: Cover, middle: Dot, longest: f32, all: Reach, held: bool, 
             count += 1
         }
     }
-    if count >= 1 << 23 { fail Refused { why: "it has too many corners" } }
+    for p in pins { corners.push(p) }
+    if count >= 1 << 22 { fail Refused { why: "it has too many corners" } }
     let out = ""
     if count == 0 { return out }
     to.corners += count
     to.faces += whole
     digits(mut out, inks.len().to_u32())
-    // Where a colour glows or gleams on its own, each has a number more, which a bit in the number of corners says.
+    // Where a colour glows or gleams on its own, each has a number more, which a bit in the number of corners says. Another one says whether all sides are flat.
     let lit = inks.any { ink => ink >> 24 > 0 }
-    for v in [if lit { count | 1 << 23 } else { count }, whole] { digits(mut out, (v >> 12).to_u32()); digits(mut out, (v & 4095).to_u32()) }
+    for v in [count | (if lit { 1 << 23 } else { 0 }) | (if flat { 1 << 22 } else { 0 }), whole] { digits(mut out, (v >> 12).to_u32()); digits(mut out, (v & 4095).to_u32()) }
     for v in [step, low.x, low.y, low.z] { number(mut out, v) }
     if !s.file.is_empty() { for v in [across, left, top] { number(mut out, v) } }
     for ink in inks { digits(mut out, ink >> 12 & 4095); digits(mut out, ink & 4095); if lit { digits(mut out, ink >> 24) } }
     out.push(corners)
     out.push(faces)
     out
+}
+
+priv fn first_at(all: Map<str, Vec<u64>>, place: str) -> Option<u64> {
+    for c in all.get(place) ?? [] { return .Some(c) }
+    .None
+}
+
+/// Whether each face has one direction and one colour all over.
+priv fn Cover.is_flat(s: Cover) -> bool {
+    for i in 0..s.tips.len() / 3 {
+        let t = s.tips[i * 3]
+        for o in s.tips[i * 3 + 1..i * 3 + 3] { if o.ink != t.ink || unfold(o.across) != unfold(t.across) { return false } }
+    }
+    true
 }
 
 /// The bits of a number in three times twelve.

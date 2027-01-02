@@ -7,8 +7,8 @@ constant bool CAST [[function_constant(0)]];
 constant bool HELD [[function_constant(1)]];
 // `Mesh.seen`, see packages/flodd/extras/space/space_mesh.blood.
 constant int SEEN [[function_constant(2)]];
-constant bool FLAT = SEEN == 1;
-constant bool ROUND = SEEN != 1;
+constant bool FLAT = SEEN == 1 || SEEN == 4;
+constant bool ROUND = !FLAT;
 constant bool BUILT_SHAPE = SEEN == 3;
 constant bool FILE_SHAPE = SEEN != 3;
 

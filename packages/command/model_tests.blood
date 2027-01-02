@@ -108,3 +108,14 @@ test "a shape never goes over a picture of somebody else" {
         for _ in 0..2u64 { model(o)?; assert std.sys.Fs.read("assets/fern.png")?.len() > 3 && std.sys.Fs.exists("fern.blood")? }
     }
 }
+
+/// A block of two sides and a half: what meets at a corner needs it once.
+test "a shape with flat sides has hardly more corners than places, and what glows in the file glows" {
+    // Two sides of a block that meet at an edge.
+    let n: [f32; 36] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, -1.0, 1.0, 1.0, -1.0, 1.0, 0.0, 0.0, 1.0, 1.0, -1.0, 1.0, 1.0, 0.0]
+    let text = SQUARE.replace("\"count\":6", "\"count\":12").replace("\"byteLength\":72", "\"byteLength\":144").replace("[1,0.25,0,1]}", "[0,0,0,1],\"metallicFactor\":1,\"roughnessFactor\":0.2},\"emissiveFactor\":[1,0.25,0]")
+    let s = read_glb(glb(text, n))?
+    assert s.covers[0].tips[0].ink == 0xfc0080ff
+    let p = s.pack("edge")?
+    assert p.faces == 4 && p.corners == 6
+}

@@ -4,14 +4,14 @@ import { DEVICE } from "./jobs.js"
 
 DEVICE.space = (gl, core, link, done, redraw) => {
   // Solids, those that move on their own, those of them that do all of it at once, those with bones, crowds, and solids that the chip turns, see `Shape.loose` in
-  // packages/flodd/extras/space/space.blood. The same six draw the picture of the light, and all of them come once for corners that lie where they are, once for blocks with three sides, once for caps and once for shapes that the app built, see `Mesh.seen` in packages/flodd/extras/space/space_mesh.blood.
+  // packages/flodd/extras/space/space.blood. The same six draw the picture of the light, and all of them come once for corners that lie where they are, once for blocks with three sides, once for caps, once for shapes that the app built and once for those with flat sides, see `Mesh.seen` in packages/flodd/extras/space/space_mesh.blood.
   const SWARMS = 1, FULL = 2, HELD = 3, CROWDS = 4, TURNED = 5, CASTS = 6, SEEN = 12, HEAD = 16
   const all = new Map(), shared = `/*SOLID_VERT*/`, vert = `/*SPACE_VERT*/`, frag = `/*SPACE_FRAG*/`, programs = [], at = []
   // A program is built when the first solid needs it.
   const build = which => {
     if (!programs[which]) {
       const cast = which % SEEN >= CASTS, part = which % CASTS, seen = Math.floor(which / SEEN)
-      const constants = `\nconst bool CAST = ${cast}, HELD = ${part === HELD}, FULL = ${part === FULL}, TURNED = ${part === TURNED};\nconst int SEEN = ${seen};\n#define ACROSS ${seen === 1 ? "flat" : ""}\n#define INKED ${seen === 3 ? "" : "flat"}\n`
+      const constants = `\nconst bool CAST = ${cast}, HELD = ${part === HELD}, FULL = ${part === FULL}, TURNED = ${part === TURNED};\nconst int SEEN = ${seen};\n#define ACROSS ${seen === 1 || seen === 4 ? "flat" : ""}\n#define INKED ${seen === 3 ? "" : "flat"}\n`
       let source = part === SWARMS || part === FULL ? `/*SWARM_VERT*/` : vert
 //#ifdef CROWDS
       if (part === CROWDS) source = `/*CROWD_VERT*/`
@@ -99,7 +99,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     gl.bindVertexArray(layout)
 //#ifdef BUILT
     // See `Mesh.build` in packages/flodd/extras/space/built.blood.
-    if ((extras >> 2 & 3) === 3) {
+    if ((extras >> 2 & 7) === 3) {
       const small = corners <= 65536, end = 4 + corners * 4
       gl.bindBuffer(gl.ARRAY_BUFFER, parts[0])
       gl.bufferData(gl.ARRAY_BUFFER, words.subarray(4, end), gl.STATIC_DRAW)
@@ -197,7 +197,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
 //#endif
   // Where the numbers of a run's swarm are, if it has one, and the program that draws the run.
   const swarmAt = (words, last) => HEAD + words[3] * 4 + (last & 0x7fff) * 16 - 16
-  const kind = (mesh, last, home, old) => (last & 0x7fff ? home === 0xffffffff ? TURNED : old ? CROWDS : SWARMS + (last >> 15 & 1) : mesh.extras & 2 && HELD) + (mesh.extras >> 2 & 3) * SEEN
+  const kind = (mesh, last, home, old) => (last & 0x7fff ? home === 0xffffffff ? TURNED : old ? CROWDS : SWARMS + (last >> 15 & 1) : mesh.extras & 2 && HELD) + (mesh.extras >> 2 & 7) * SEEN
   // Whether the driver has all programs for a space. It gets those that it lacks, and builds them beside the page.
   const built = words => {
     let ready = true

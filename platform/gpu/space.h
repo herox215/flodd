@@ -13,8 +13,8 @@ enum { SPACE_HEAD = 16 };
 // The programs for solids, for those that move on their own, for those of them that do all of it at once, for those with bones, for crowds, and for solids that the
 // chip turns, see `Shape.loose` in packages/flodd/extras/space/space.blood. The same six draw the picture of the light.
 enum { SOLIDS, SWARMS, FULL, HELD, CROWDED, TURNED, CASTS };
-// And all of them for corners that lie where they are, for blocks with three sides, for caps and for shapes that the app built, see `Mesh.seen`.
-enum { SEEN = 4, BUILT_SHAPE = 3 };
+// And all of them for corners that lie where they are, for blocks with three sides, for caps, for shapes that the app built and for those with flat sides, see `Mesh.seen`.
+enum { SEEN = 5, BUILT_SHAPE = 3, FLAT_SIDES = 4 };
 enum { DEPTHS_UNIT = 3, BONES_UNIT, SEEN_UNIT, PICTURE_UNIT }; // the page has the first two, and behind.h the third, which must not get the sampler of the pictures
 
 // What a picture of the solids is for: the space itself, what its mirror shows, and only what glows.
@@ -121,7 +121,7 @@ static GLuint compile_solid(GLenum kind, const char *source, const char *constan
 enum { SOLID_CONSTANTS = 200 };
 static void write_constants(char to[SOLID_CONSTANTS], int which, int seen) {
     const int part = which % CASTS;
-    snprintf(to, SOLID_CONSTANTS, "const bool CAST = %s, HELD = %s, FULL = %s, TURNED = %s;\nconst int SEEN = %d;\n#define ACROSS %s\n#define INKED %s\n", which >= CASTS ? "true" : "false", part == HELD ? "true" : "false", part == FULL ? "true" : "false", part == TURNED ? "true" : "false", seen, seen == 1 ? "flat" : "", seen == BUILT_SHAPE ? "" : "flat");
+    snprintf(to, SOLID_CONSTANTS, "const bool CAST = %s, HELD = %s, FULL = %s, TURNED = %s;\nconst int SEEN = %d;\n#define ACROSS %s\n#define INKED %s\n", which >= CASTS ? "true" : "false", part == HELD ? "true" : "false", part == FULL ? "true" : "false", part == TURNED ? "true" : "false", seen, seen == 1 || seen == FLAT_SIDES ? "flat" : "", seen == BUILT_SHAPE ? "" : "flat");
 }
 
 static void start_program(struct FloddSpaces *s, int which) {
@@ -336,7 +336,7 @@ static void load_mesh(FloddSolid *m, const uint32_t *words) {
     glBindBuffer(GL_ARRAY_BUFFER, m->corners);
 #ifdef BUILT
     // See `Mesh.build` in packages/flodd/extras/space/built.blood.
-    if ((words[3] >> 2 & 3) == BUILT_SHAPE) {
+    if ((words[3] >> 2 & 7) == BUILT_SHAPE) {
         const bool small = words[1] <= 65536;
         if (small) m->wide = GL_UNSIGNED_SHORT;
         glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)words[1] * 16, words + 4, GL_STATIC_DRAW);
@@ -414,7 +414,7 @@ __attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uin
         const uint32_t next = run[3] & 0x7fff, long_ones = run[3] >> 15 & 1;
         const uint32_t *swarm = swarms + (size_t)(next ? next - 1 : 0) * 16;
         const bool crowd = next && swarm[14], loose = next && swarm[13] == 0xffffffff;
-        const int which = cast + (loose ? TURNED : crowd ? CROWDED : next ? SWARMS + (int)long_ones : mesh->extras & 2 ? HELD : SOLIDS) + (int)(mesh->extras >> 2 & 3) * 2 * CASTS;
+        const int which = cast + (loose ? TURNED : crowd ? CROWDED : next ? SWARMS + (int)long_ones : mesh->extras & 2 ? HELD : SOLIDS) + (int)(mesh->extras >> 2 & 7) * 2 * CASTS;
         if (i == words[10]) {
             glEnable(GL_BLEND); // which does what `page` is for
             memset(s->now.page, 0, sizeof s->now.page);

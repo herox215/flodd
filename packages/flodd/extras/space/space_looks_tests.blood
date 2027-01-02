@@ -2,6 +2,8 @@ namespace flodd
 
 /// A square, half red and half blue, whose upper edge hangs on a bone that turns to the left in a second. `flodd model` wrote it.
 const TWIG: PaintedFigure = PaintedFigure { id: 9, data: "0106B78QA?:h`MOa1p01000400020jP0P12p00002p00000000000dP001000000000000pppp000000OpOp000000pppo0100pp0000OpOp00pppopppo0100pppp00OpOp00pppo0000010100pp00OpOp0000000000010100000003010003002p00002p0000200000Kphp`p0pP0000pP0000pP00001000000000000000000Kphp`p0pP0000pP0000pP000020000000p0000000000Kphp`p0pP0000pP0000pP00002010pP0000000000000000000000pP0000000000000000000000pP0000p00000p0000000000020pP0000000000000000000000pP0000000000000000000000pP0000p0000000000000000010pP0000102010200ppKphp`pCphppo" }
+/// Two sides of a block, orange in the file and glowing, whose six corners serve four faces. `flodd model` wrote it.
+const EMBER: Model = Model { id: 11, data: "01a00600040jP0P12p00002p00002p0000083p3mpp00ppOpOp0000ppppOpOp000000ppOpOp00ppppppOpOp0000pp0000Op0000000000Op00000000030003020000040502" }
 const BEND: Clip = Clip { index: 0, seconds: 1.0 }
 const FLAT: Solid = Solid { gloss: 0.0, glow: 1.0 }
 
@@ -12,8 +14,9 @@ priv fn Looks.at(e: Looks, x: u64, y: u64) -> u32 { e.px[y * 100 + x] }
 /// `rev` says what there is, and `level` moves it.
 priv fn looks_page(s: Demo, mut ui: Ui<Say>) {
     let front = Camera { sun: V3.of(0.0, 0.0, 1.0), sky: 0.5 }
+    let behind = Camera { sun: V3.of(0.0, 0.0, -1.0), sky: 0.1 }
     let above = Camera { at: V3.of(0.0, 8.0, 0.01), sun: V3.of(1.0, 1.0, 0.0), sky: 0.4 }
-    ui.space(if s.rev == 3 || s.rev == 7 { above } else { front }, Style { w: .Fill, h: .Fill, bg: Color.hex(0xffffff) }) { mut g =>
+    ui.space(if s.rev == 3 || s.rev == 7 { above } else if s.rev == 8 || s.rev == 9 { behind } else { front }, Style { w: .Fill, h: .Fill, bg: Color.hex(0xffffff) }) { mut g =>
         match s.rev {
             0 => g.picture("p", 1.0) { mut g => g.block(Solid { size: V3.all(2.0), ..FLAT }) }
             1 => g.picture("p", 1.0) { mut g => g.ball(Solid { size: V3.all(3.0), ..FLAT }) }
@@ -35,12 +38,14 @@ priv fn looks_page(s: Demo, mut ui: Ui<Say>) {
                 g.block(Solid { at: V3.of(0.0, 1.0, 0.0), color: Color.hex(0xff0000), gloss: 0.0 })
                 g.block(Solid { at: V3.of(11.0, 9.0, 0.0), color: Color.hex(0xff0000), gloss: 0.0 })
             }
-            8 => {
+            10 => {
                 let (acts, solid) = ([BEND.at(s.level, 1.0, true)], Solid { size: V3.all(2.0), ..FLAT })
                 g.on_bone(TWIG, acts, solid, Bone { index: 1, at: V3 { x: -0.5 } }) { mut g => g.block(Solid { at: V3 { y: 0.25 }, size: V3.all(0.1), color: Color.hex(0x00ff00), ..FLAT }) }
                 // It has two bones only.
                 g.on_bone(TWIG, acts, solid, Bone { index: 2, at: V3 { } }) { mut g => g.block(Solid { size: V3.all(9.0), ..FLAT }) }
             }
+            8 => g.model(EMBER, Solid { size: V3.all(2.0), gloss: 0.0 })
+            9 => g.block(Solid { size: V3.all(2.0), gloss: 0.0, color: Color.hex(0xff8000) })
             _ => g.figure(TWIG, [BEND.at(0.0), BEND.at(1.0, 1.0, true)], Solid { size: V3.all(2.0), ..FLAT })
         }
     }
@@ -103,6 +108,16 @@ test "shadows with a reach are sharp in a large world, and what the eye does not
     }
 }
 
+test "what glows in a file glows without a word, and its flat sides share their corners" {
+    provide { std.sys.Host } {
+        let (own, dark) = (looks(8, 0.0)?, looks(9, 0.0)?)
+        // The sun is behind both.
+        assert own.at(50, 50) & 255 > 240 && own.at(50, 50) >> 16 & 255 < 20 && dark.at(50, 50) & 255 < 120
+        let m = unpack_model(EMBER)
+        assert m.seen == FLAT_SIDES && m.corners.len() == 6 && m.faces.len() == 12
+    }
+}
+
 test "a figure moves with its bones, and two movements at once meet half way" {
     provide { std.sys.Host } {
         let still = looks(4, 0.0)?
@@ -123,7 +138,7 @@ test "what lies on a bone goes along with it" {
     provide { std.sys.Host } {
         // The bone begins at the left edge, half way up, and turns to the left by a right angle.
         for (bent, x, y) in [(0.0f32, -1.0f32, 0.5f32), (1.0, -1.5, 0.0)] {
-            let e = looks(8, bent)?
+            let e = looks(10, bent)?
             let .Some(p) = Camera { }.spot(V3 { x, y, z: 0.1 }, 100.0, 100.0) else { assert false; return }
             assert e.at(p.x.to_u64(), p.y.to_u64()) == 0xff00ff00 && e.at(50, 50) == 0xffffffff
             assert e.app.ui.tree.extras.spaces[0].shapes.len() == 1

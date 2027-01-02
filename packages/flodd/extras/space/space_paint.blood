@@ -180,13 +180,14 @@ fn SpaceView.add_faces<K: SceneKind>(s: SpaceView, k: u64, w: f32, h: f32, mut o
         let whole = pins[first].w > 0.0 && pins[second].w > 0.0 && pins[third].w > 0.0
         // Half of all faces look away.
         if whole && twice(pins[first], pins[second], pins[third]) >= 0.0 || pins[first].w <= 0.0 && pins[second].w <= 0.0 && pins[third].w <= 0.0 { continue }
-        // Its first corner has the colour of a face.
-        let color = m.corners[first].color
+        // The first corner has the colour of a face, and where all sides are flat the last one.
+        let flat = m.seen == THREE_SIDES || m.seen == FLAT_SIDES
+        let color = m.corners[if flat { m.faces[i - 1].to_u64() } else { first }].color
         if !known || color != last { ink = ink_of(one.color, color); last = color; known = true }
         let of = k.to_u32() | (255 - (color >> 24)) << 24
-        if whole && m.seen != THREE_SIDES { push_face(mut out, pins[first], pins[second], pins[third], w, h, ink, of); continue }
+        if whole && !flat { push_face(mut out, pins[first], pins[second], pins[third], w, h, ink, of); continue }
         let t = [pins[first], pins[second], pins[third]]
-        if m.seen == THREE_SIDES {
+        if flat {
             // The last corner of a face has its normal.
             let side = pins[m.faces[i - 1].to_u64()]
             for j in 0..3u64 { t[j].n = V3 { }.plus(undone(side.n, side.w), if t[j].w > 0.0 { t[j].w } else { 1.0 }) }

@@ -21,7 +21,7 @@ priv struct Mesh {
     rig: Vec<f32> = []
     /// The next mesh belongs to the same model.
     more: bool = false
-    /// 0 for corners that lie where they are, or [[THREE_SIDES]], [[CAP]] or [[BUILT]].
+    /// 0 for corners that lie where they are, or [[THREE_SIDES]], [[CAP]], [[BUILT]] or [[FLAT_SIDES]].
     seen: u32 = 0
     /// Only for a shape that the app built, see `built.blood`: its packed corners and faces, and how many there are of both; the number that the app gave it, and another
     /// one each time that it is built; the last picture that named it, and whether it is [[NOT_SEEN]] or [[NOT_LIT]] there; and how its box lies, which reaches `half` of `wide` from the `middle`.
@@ -46,6 +46,9 @@ priv const THREE_SIDES: u32 = 1
 priv const CAP: u32 = 2
 /// Corners that lie where they are, packed by [[Mesh.build]], with colours that flow from one to the next.
 priv const BUILT: u32 = 3
+/// Corners that lie where they are, of a shape whose faces are all flat. The last corner of each face has its normal and its colour, so a corner of a block is
+/// there once for the sides that meet there, and the block takes 8 in place of 24.
+priv const FLAT_SIDES: u32 = 4
 
 /// Places in [[SpaceView.meshes]], where every space has these. Those of models come after them.
 priv const BLOCK: u32 = 0
@@ -121,7 +124,7 @@ priv struct Facing { p: Pose3, n: Pose3, sin: f32 = 0.0, seen: u32 = 0 }
 fn Pose3.facing(f: Pose3, seen: u32, to: V3, far: bool) -> Facing {
     // A normal of something stretched leans the other way.
     let turn = Pose3 { a: V3 { }.plus(f.a, 1.0 / f.a.dot(f.a)), b: V3 { }.plus(f.b, 1.0 / f.b.dot(f.b)), c: V3 { }.plus(f.c, 1.0 / f.c.dot(f.c)), at: V3 { } }
-    if seen == 0 || seen == BUILT { return Facing { p: f, n: turn } }
+    if seen == 0 || seen >= BUILT { return Facing { p: f, n: turn } }
     let side = V3 { x: to.dot(f.b.cross(f.c)), y: to.dot(f.c.cross(f.a)), z: to.dot(f.a.cross(f.b)) }
     let none = V3 { }
     if seen == THREE_SIDES {
@@ -206,10 +209,10 @@ priv fn unpack_model(from: Model) -> Mesh {
 /// it is behind the highest one so far. With `painted` the step and the least place of a picture come after those of the corners, and each corner has
 /// its place there in four more numbers. With `held` a corner says at its end how many bones hold it, and which.
 fn Digits.mesh(mut r: Digits, id: u64, painted: bool, held: bool) -> Mesh {
-    let m = Mesh { id }
     let (colors, corners, faces) = (r.next(), r.wide(), r.wide())
     // Some colours glow or gleam on their own.
-    let (corners, lit) = (corners & (LIT_INKS - 1), corners & LIT_INKS != 0)
+    let (corners, lit, flat) = (corners & (FLAT_MESH - 1), corners & LIT_INKS != 0, corners & FLAT_MESH != 0)
+    let m = Mesh { id, seen: if flat { FLAT_SIDES } else { 0 } }
     let (step, x, y, z) = (r.number(), r.number(), r.number(), r.number())
     let (across, left, top) = if painted { (r.number(), r.number(), r.number()) } else { (0.0f32, 0.0f32, 0.0f32) }
     if r.text.len() < r.at + (colors * 2 + corners * 6 + faces * 3).to_u64() * 2 { r.at = r.text.len(); return m }
@@ -240,8 +243,9 @@ fn Digits.mesh(mut r: Digits, id: u64, painted: bool, held: bool) -> Mesh {
     m
 }
 
-/// In the number of corners of a mesh: each of its colours has a number more, for the upper byte of [[Corner.color]].
+/// In the number of corners of a mesh: each of its colours has a number more, for the upper byte of [[Corner.color]], and it is one of [[FLAT_SIDES]].
 priv const LIT_INKS: u32 = 1 << 23
+priv const FLAT_MESH: u32 = 1 << 22
 
 priv struct Digits { text: str, at: u64 = 0 }
 

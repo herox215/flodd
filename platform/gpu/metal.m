@@ -17,7 +17,7 @@ enum { IN_FLIGHT = 3 }; // frames the GPU may still read while the next one is w
 enum { SPACE_HEAD = 16 };
 // Solids, those that move on their own, those with bones, and crowds; each as it is, mixed with what lies behind, and as the light sees it.
 // All of them come once for corners that lie where they are, once for blocks with three sides and once for caps, see `Mesh.seen`.
-enum { SOLIDS, SWARMS, HELD, CROWDED, GLASS = 4, CASTS = 8, SEEN = 12, SPREAD = 4 * SEEN, LAY, SPRAYED, SPARKS };
+enum { SOLIDS, SWARMS, HELD, CROWDED, GLASS = 4, CASTS = 8, SEEN = 12, SPREAD = 5 * SEEN, LAY, SPRAYED, SPARKS };
 // What is drawn of a space: itself, what its mirror shows, and what glows. SPARE is where the glow spreads through.
 enum { WHOLE, MIRRORED, GLOW, SPARE };
 // `More` in space.metal.
@@ -276,12 +276,12 @@ struct FloddGpu {
     id<MTLLibrary> library = SHADERS(SPACE_METAL);
     if (!library) { NSLog(@"Flodd: no spaces: %@", error); return; }
     self.programs = [NSMutableDictionary dictionary];
-    for (int which = SOLIDS; which < 4 * SEEN; which++) {
+    for (int which = SOLIDS; which < 5 * SEEN; which++) {
         const int part = which % GLASS;
         bool held = part == HELD, cast = which % SEEN >= CASTS;
         const bool glass = !cast && which % SEEN >= GLASS;
         int seen = which / SEEN;
-        if ((glass && (part == SWARMS || part == CROWDED)) || (held && seen) || (part == CROWDED && seen == 3)) continue;
+        if ((glass && (part == SWARMS || part == CROWDED)) || (held && seen && seen != 4) || (part == CROWDED && seen == 3)) continue;
 #ifndef BUILT
         if (seen == 3) continue;
 #endif
@@ -370,7 +370,7 @@ struct FloddGpu {
     NSNumber *place = @(step->texture);
     const NSUInteger size = (NSUInteger)step->a * 4;
     // The last corner of a face has what the whole face takes, and Metal wants that first.
-    if (!words[0] && (words[3] >> 2 & 3) == 1) for (uint32_t *f = words + 4 + words[1] * 7, *end = f + words[2]; f < end; f += 3) { const uint32_t last = f[2]; f[2] = f[1]; f[1] = f[0]; f[0] = last; }
+    if (!words[0] && ((words[3] >> 2 & 7) == 1 || (words[3] >> 2 & 7) == 4)) for (uint32_t *f = words + 4 + words[1] * 7, *end = f + words[2]; f < end; f += 3) { const uint32_t last = f[2]; f[2] = f[1]; f[1] = f[0]; f[0] = last; }
     if (words[0] == 1) self.spaces[place] = [NSData dataWithBytes:words length:size];
     else self.meshes[place] = [self.device newBufferWithBytes:words length:size options:MTLResourceStorageModeShared];
     free(words);
@@ -448,7 +448,7 @@ struct FloddGpu {
         const uint32_t *head = mesh.contents, next = run[3] & 0x7fff, extras = head[3];
         const uint32_t *swarm = swarms + (size_t)(next ? next - 1 : 0) * 16;
         const bool loose = next && swarm[13] == 0xffffffff, own = next && !loose; // space_vertex does both kinds of solids
-        const int kind = own ? swarm[14] ? CROWDED : SWARMS : extras & 2 ? HELD : SOLIDS, which = kind + (cast ? CASTS : i >= words[10] ? GLASS : 0) + (int)(extras >> 2 & 3) * SEEN;
+        const int kind = own ? swarm[14] ? CROWDED : SWARMS : extras & 2 ? HELD : SOLIDS, which = kind + (cast ? CASTS : i >= words[10] ? GLASS : 0) + (int)(extras >> 2 & 7) * SEEN;
         if (which != now) [encoder setRenderPipelineState:self.programs[@(which)]];
         if (which != now || next != group) [encoder setVertexBytes:next ? (const void *)swarm : none length:52 atIndex:4];
         if (which != now || next != group) [encoder setVertexBuffer:own ? self.meshes[@(swarm[13])] : bodies offset:own ? SPACE_HEAD * 4 : 0 atIndex:1];
@@ -459,7 +459,7 @@ struct FloddGpu {
         if (kind == CROWDED && (which != now || next != group)) for (NSUInteger k = 0; k < 2; k++) [encoder setVertexBuffer:self.meshes[@(swarm[14 + k] - 1)] offset:SPACE_HEAD * 4 atIndex:10 + k];
         now = which;
         group = next;
-        const bool built = (extras >> 2 & 3) == 3, small = built && head[1] <= 65536; // see `Mesh.build`
+        const bool built = (extras >> 2 & 7) == 3, small = built && head[1] <= 65536; // see `Mesh.build`
         const NSUInteger faces = 16 + (NSUInteger)head[1] * (built ? 16 : 28), spots = faces + (NSUInteger)head[2] * 4;
         [encoder setVertexBuffer:mesh offset:16 atIndex:0];
         [encoder setVertexBytes:&extras length:4 atIndex:5];

@@ -217,11 +217,11 @@ static void go_on_grains(FloddGrains *g, const uint32_t *words) {
 static bool draw_grains(struct FloddSpaces *s, FloddGrains *g, FloddSolid *mesh, const float frame[12], bool points) {
     if (!g->count) return true;
     const bool glows = s->now.pass == GLOW;
-    FloddProgram *ball = &g->balls[mesh->extras >> 2 & 3];
+    FloddProgram *ball = &g->balls[mesh->extras >> 2 & 7];
     if (!points) {
         if (!ball->id) {
             char constants[SOLID_CONSTANTS];
-            write_constants(constants, 0, (int)(mesh->extras >> 2 & 3));
+            write_constants(constants, 0, (int)(mesh->extras >> 2 & 7));
             const GLuint vert = glCreateShader(GL_VERTEX_SHADER);
             glShaderSource(vert, 7, (const char *const[]){"#version 300 es\n", constants, SOLID_VERT, GRAINS_GLSL, g->text, "\n", GRAINS_VERT}, NULL);
             glCompileShader(vert);

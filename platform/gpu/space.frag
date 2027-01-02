@@ -40,7 +40,7 @@ void main() {
     // A flat side knows how far it turns to the sun, and how far its plane is from the eye.
     float toward = v_face.x, plane = v_face.y;
     vec3 n = v_across, ray = v_at;
-    if (SEEN != 1) { n = normalize(n); toward = dot(n, u_sun); plane = dot(n, v_at); }
+    if (SEEN != 1 && SEEN != 4) { n = normalize(n); toward = dot(n, u_sun); plane = dot(n, v_at); }
     float deep = v_at.z;
 #ifdef MIRRORS
     ray = v_at - u_eye;
