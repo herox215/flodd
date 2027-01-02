@@ -14,6 +14,10 @@ try {
   const [a, b] = [await core.screenshot(process.argv[2] ? { path: process.argv[2] + ".core.png" } : {}), await chip.screenshot(process.argv[2] ? { path: process.argv[2] } : {})]
   assert.equal(await chip.evaluate(() => window.chip.getError()), 0)
   const off = await apart(core, a, b, 5)
+  // Each question to a texture would stop the page in Safari until the chip has drawn.
+  await chip.evaluate(() => { const gl = WebGL2RenderingContext.prototype, ask = gl.getTexParameter; window.asked = 0; gl.getTexParameter = function (...all) { window.asked++; return ask.apply(this, all) } })
+  await press(chip, "Go on")
+  assert.equal(await chip.evaluate(() => window.asked), 0)
   assert.ok(off < 700 * 560 / 300, `${off} pixels differ between the chip and the core`)
   // Without its pictures the meadow would be white.
   const [red, green, blue] = await chip.evaluate(async file => {

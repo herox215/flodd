@@ -164,8 +164,10 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     return { texture, target, w, h }
   }
 //#ifdef SURFACES
-  // Puts a picture on the solids that come next. One that lies on a surface for the first time gets its halves, which its last level of detail tells.
+  // Puts a picture on the solids that come next. One that lies on a surface for the first time gets its halves. Asking the texture for them would
+  // stop the page in Safari until the chip has all before it.
   let repeat
+  const halved = new WeakSet()
   const coverWith = (place, color, cover) => {
     gl.uniform4f(cover, (color & 255) / 255, (color >> 8 & 255) / 255, (color >> 16 & 255) / 255, place ? 1 : 0)
     if (!place) return
@@ -175,11 +177,12 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       gl.samplerParameteri(repeat, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
       gl.bindSampler(6, repeat) // the unit 2 belongs to behind.js, whose copies have no halves for it
     }
+    const picture = pages[place - 1]
     gl.activeTexture(gl.TEXTURE6)
-    gl.bindTexture(gl.TEXTURE_2D, pages[place - 1])
-    if (gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_MAX_LOD) === 999) return
+    gl.bindTexture(gl.TEXTURE_2D, picture)
+    if (!picture || halved.has(picture)) return
     gl.generateMipmap(gl.TEXTURE_2D)
-    gl.texParameterf(gl.TEXTURE_2D, gl.TEXTURE_MAX_LOD, 999)
+    halved.add(picture)
   }
 //#endif
   // Where the numbers of a run's swarm are, if it has one, and the program that draws the run.
