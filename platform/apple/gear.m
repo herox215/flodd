@@ -86,7 +86,7 @@ static NSMutableArray<FloddVoice *> *resting;
 static NSCache<NSData *, AVAudioPCMBuffer *> *heard;
 static NSUInteger speaking, spoken;
 
-static AVAudioPCMBuffer *hear(NSData *bytes) {
+static AVAudioPCMBuffer *buffer_of(NSData *bytes) {
     AVAudioPCMBuffer *buffer = [heard objectForKey:bytes];
     if (buffer) return buffer;
     // The engine reads files only.
@@ -104,7 +104,8 @@ static AVAudioPCMBuffer *hear(NSData *bytes) {
 }
 
 static FloddVoice *voice_for(AVAudioFormat *format) {
-    for (FloddVoice *v in resting) if ([v.format isEqual:format]) { [resting removeObject:v]; return v; }
+    // A loop does not hold what it walks through, and after the removal nobody else does.
+    for (FloddVoice *each in resting) if ([each.format isEqual:format]) { FloddVoice *v = each; [resting removeObject:v]; return v; }
     FloddVoice *v = [FloddVoice new];
     v.node = [AVAudioPlayerNode new];
     v.speed = [AVAudioUnitVarispeed new];
@@ -118,7 +119,7 @@ static FloddVoice *voice_for(AVAudioFormat *format) {
 }
 
 static bool speak(uint32_t id, How how, bool loops, NSData *bytes) {
-    AVAudioPCMBuffer *buffer = bytes.length < SHORT_SOUND ? hear(bytes) : nil;
+    AVAudioPCMBuffer *buffer = bytes.length < SHORT_SOUND ? buffer_of(bytes) : nil;
     if (!buffer) return false;
     if (!engine) { engine = [AVAudioEngine new]; resting = [NSMutableArray array]; }
     FloddVoice *v = voice_for(buffer.format);
