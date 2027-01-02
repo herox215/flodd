@@ -108,9 +108,13 @@ priv const BUILT_ID: u64 = 1 << 63
 /// the corners of the faces, two in a word, or one when there are more than 65,536 corners.
 @inline(never)
 fn Mesh.build(mut to: Mesh, m: MeshBuilder, stamp: u64, centered: bool) {
-    let b = Bounds { }
-    for c in m.corners { b.take(c.p) }
-    if m.corners.is_empty() { b = Bounds { low: V3 { }, top: V3 { } } }
+    let (low, top) = (all(1.0e30), all(-1.0e30))
+    for c in m.corners {
+        let p = as_lanes(c.p)
+        low = std.simd.f32x4.min(low, p)
+        top = std.simd.f32x4.max(top, p)
+    }
+    let b = if m.corners.is_empty() { Bounds { low: V3 { }, top: V3 { } } } else { Bounds { low: V3 { x: low.lane(0), y: low.lane(1), z: low.lane(2) }, top: V3 { x: top.lane(0), y: top.lane(1), z: top.lane(2) } } }
     if centered {
         let far = V3 { x: std.f32.max(b.top.x, -b.low.x), y: std.f32.max(b.top.y, -b.low.y), z: std.f32.max(b.top.z, -b.low.z) }
         b = Bounds { low: V3 { }.plus(far, -1.0), top: far }
@@ -133,13 +137,13 @@ fn Mesh.build(mut to: Mesh, m: MeshBuilder, stamp: u64, centered: bool) {
     let small = m.corners.len() <= 65536
     let out: Vec<u32> = Vec.filled(to.built_size(), 0)
     let at: u64 = 0
+    // Shifted to above 0 they can lose what lies behind the point, and the upper bit turned over shifts them back.
+    let (mids, steps, home) = (as_lanes(mid), all(k), all(32768.5))
     for c in m.corners {
-        let p = c.p.plus(mid, -1.0)
-        let n = c.n.unit()
-        out[at] = tenth(p.x * k, 0xffff) | tenth(p.y * k, 0xffff) << 16
-        out[at + 1] = tenth(p.z * k, 0xffff)
-        out[at + 2] = tenth(n.x * 511.0, 1023) | tenth(n.y * 511.0, 1023) << 10 | tenth(n.z * 511.0, 1023) << 20
-        out[at + 3] = c.color
+        let p = std.simd.u32x4.to_array(std.simd.f32x4.to_u32((as_lanes(c.p) - mids) * steps + home))
+        let long = c.n.dot(c.n)
+        let n = std.simd.u32x4.to_array(std.simd.f32x4.to_u32(as_lanes(if (long - 1.0).abs() < 0.0001 { c.n } else { c.n.unit() }) * all(511.0) + all(512.5)))
+        std.simd.u32x4.store_slice(std.simd.u32x4.from_array([(p[0] | p[1] << 16) ^ 0x80008000, p[2] ^ 0x8000, (n[0] | n[1] << 10 | n[2] << 20) ^ 0x20080200, c.color]), mut out, at)
         at += BUILT_WORDS
     }
     let i: u64 = 0
@@ -149,10 +153,6 @@ fn Mesh.build(mut to: Mesh, m: MeshBuilder, stamp: u64, centered: bool) {
 
 /// How many words a corner has.
 priv const BUILT_WORDS: u64 = 4
-
-/// A number to the nearest whole one, in as many bits as `mask` has.
-@inline(always)
-priv fn tenth(v: f32, mask: u32) -> u32 { (v + 12582912.0).to_bits() & mask }
 
 /// How many words its corners and faces take, and the places in its picture.
 fn Mesh.built_size(m: Mesh) -> u64 {
