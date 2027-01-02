@@ -60,6 +60,17 @@ void main() {
     plane = dot(n, ray);
     if (u_pass == 1) deep -= 2.0 * above * u_more[4].z;
 #endif
+    // At an edge the middle of the pixel can lie far beyond the corners between whose colours this is.
+    mediump vec3 ink = clamp(v_ink.rgb, 0.0, 1.0);
+#ifdef SURFACES
+    mediump vec3 cover = u_cover.a > 0.0 ? texture(u_picture, v_spot).rgb : u_cover.rgb;
+    ink *= cover * cover;
+#endif
+    mediump float there = v_ink.a * (u_air.y > 0.0 ? clamp(1.0 + deep / u_air.y, 0.0, 1.0) : 1.0);
+#ifdef BLOOM
+    // What glows needs no light.
+    if (u_pass == 2) { o_color = vec4(sqrt(min(ink * v_look.w, 1.0)) * there, there); return; }
+#endif
     float near = inversesqrt(dot(ray, ray));
     mediump float facing = max(toward, 0.0), open = 1.0;
 #ifdef SHADE
@@ -74,20 +85,10 @@ void main() {
     // How much the surface looks halfway between the sun and the eye, to the 32nd.
     mediump float shine = max((toward - plane * near) * inversesqrt(max(2.0 - 2.0 * dot(u_sun, ray) * near, 1e-6)), 0.0);
     shine *= shine; shine *= shine; shine *= shine; shine *= shine; shine *= shine;
-    // At an edge the middle of the pixel can lie far beyond the corners between whose colours this is.
-    mediump vec3 ink = clamp(v_ink.rgb, 0.0, 1.0);
-#ifdef SURFACES
-    mediump vec3 cover = u_cover.a > 0.0 ? texture(u_picture, v_spot).rgb : u_cover.rgb;
-    ink *= cover * cover;
-#endif
     mediump float k = v_look.x + v_look.y * facing * open;
     shine *= v_look.z * open;
-    mediump float there = v_ink.a * (u_air.y > 0.0 ? clamp(1.0 + deep / u_air.y, 0.0, 1.0) : 1.0);
     mediump vec4 under = mix(u_page[0], u_page[1], clamp(u_page[2].x + gl_FragCoord.y * u_page[2].y, 0.0, 1.0)) * (1.0 - there);
     o_color = vec4(sqrt(min(ink * k + shine, 1.0)) * there, there) + under;
-#ifdef BLOOM
-    if (u_pass == 2) { o_color = vec4(sqrt(min(ink * v_look.w, 1.0)) * there, there); return; }
-#endif
 #ifdef LIT
     // More light and more shine than the sun gives, what is mirrored here and how much there is of it, and how much this place mirrors.
     // Half the precision is enough for all of this, and half the work for many chips.

@@ -289,6 +289,19 @@ fragment float4 space_fragment(Varying v [[stage_in]], constant Air &air [[buffe
     plane = dot(n, ray);
     if (fx.pass == 1) deep -= 2 * above * fx.all[4].z;
 #endif
+    const float4 own_ink = SEEN == 3 ? v.flow : v.ink;
+    // At an edge the middle of the pixel can lie far beyond the corners between whose colours this is.
+    half3 ink = half3(clamp(own_ink.rgb, 0.0, 1.0));
+#ifdef SURFACES
+    constexpr sampler again(filter::linear, mip_filter::linear, address::repeat);
+    half3 on = half3(cover.a > 0 ? picture.sample(again, v.spot).rgb : cover.rgb);
+    ink *= on * on;
+#endif
+    float there = own_ink.a * (air.mist > 0 ? clamp(1 + deep / air.mist, 0.0, 1.0) : 1.0);
+#ifdef BLOOM
+    // What glows needs no light.
+    if (fx.pass == 2) return float4(sqrt(min(float3(ink) * v.look.w, 1.0)) * there, there);
+#endif
     float near = rsqrt(dot(ray, ray));
     half facing = half(max(toward, 0.0)), open = 1;
 #ifdef SHADE
@@ -304,20 +317,8 @@ fragment float4 space_fragment(Varying v [[stage_in]], constant Air &air [[buffe
     // How much the surface looks halfway between the sun and the eye, to the 32nd.
     half shine = half(max((toward - plane * near) * rsqrt(max(2 - 2 * dot(sun, ray) * near, 1e-6)), 0.0));
     shine *= shine; shine *= shine; shine *= shine; shine *= shine; shine *= shine;
-    const float4 own_ink = SEEN == 3 ? v.flow : v.ink;
-    // At an edge the middle of the pixel can lie far beyond the corners between whose colours this is.
-    half3 ink = half3(clamp(own_ink.rgb, 0.0, 1.0));
-#ifdef SURFACES
-    constexpr sampler again(filter::linear, mip_filter::linear, address::repeat);
-    half3 on = half3(cover.a > 0 ? picture.sample(again, v.spot).rgb : cover.rgb);
-    ink *= on * on;
-#endif
     float k = v.look.x + v.look.y * float(facing * open);
     shine *= half(v.look.z) * open;
-    float there = own_ink.a * (air.mist > 0 ? clamp(1 + deep / air.mist, 0.0, 1.0) : 1.0);
-#ifdef BLOOM
-    if (fx.pass == 2) return float4(sqrt(min(float3(ink) * v.look.w, 1.0)) * there, there);
-#endif
 #ifdef LIT
     // More light and more shine than the sun gives, what is mirrored here and how much there is of it, and how much this place mirrors.
     float3 look = ray * near, more = 0, gleam = 0;
