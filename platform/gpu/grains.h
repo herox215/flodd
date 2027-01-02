@@ -214,7 +214,7 @@ static void go_on_grains(FloddGrains *g, const uint32_t *words) {
 }
 
 // Draws all of them as `mesh`, or as points.
-static bool draw_grains(struct FloddSpaces *s, FloddGrains *g, const FloddSolid *mesh, const float frame[12], bool points) {
+static bool draw_grains(struct FloddSpaces *s, FloddGrains *g, FloddSolid *mesh, const float frame[12], bool points) {
     if (!g->count) return true;
     const bool glows = s->now.pass == GLOW;
     FloddProgram *ball = &g->balls[mesh->extras >> 2 & 3];
@@ -240,11 +240,13 @@ static bool draw_grains(struct FloddSpaces *s, FloddGrains *g, const FloddSolid 
         glUniform4f(ball->cover, 1, 1, 1, 0); // no picture lies on them, see space.frag
         glBindVertexArray(mesh->layout);
         glBindBuffer(GL_ARRAY_BUFFER, g->sorted);
-        solid_words(3, 2, 8, 0);
-        solid_words(4, 2, 8, (uintptr_t)g->room * 8);
+        solid_words(mesh, 3, 2, 8, 0);
+        solid_words(mesh, 4, 2, 8, (uintptr_t)g->room * 8);
         glDrawElementsInstanced(GL_TRIANGLES, mesh->count, GL_UNSIGNED_INT, NULL, (GLsizei)g->count);
         glDisableVertexAttribArray(3);
         glDisableVertexAttribArray(4);
+        mesh->on &= ~(3u << 3);
+        mesh->source = 0;
         return true;
     }
     // In the small picture of what glows many of them lie on each pixel, so that a few can stand for all.

@@ -25,6 +25,9 @@ typedef struct {
     GLsizei count;
     GLenum wide; // the kind of its indices
     uint32_t extras; // what else it has, and its colour without a picture
+    uint32_t on; // what its corners get from a solid, a bit for each, and where in the buffer `source` that lies
+    GLuint source;
+    uintptr_t from;
     GLuint target, texture; // of a space
     uint32_t w, h;
     struct FloddGrains *grains; // or NULL, see grains.h
@@ -82,16 +85,27 @@ struct FloddSpaces {
     PFNGLRENDERBUFFERSTORAGEMULTISAMPLEEXTPROC store;
 };
 
-static void solid_field(GLuint at, GLint size, GLenum type, GLboolean normal, GLsizei step, uintptr_t offset, GLuint each) {
+static void mesh_field(GLuint at, GLint size, GLenum type, GLboolean normal, GLsizei step, uintptr_t offset) {
     glEnableVertexAttribArray(at);
     glVertexAttribPointer(at, size, type, normal, step, (const void *)offset);
-    glVertexAttribDivisor(at, each);
 }
 
-static void solid_words(GLuint at, GLint size, GLsizei step, uintptr_t offset) {
+// What a corner of a mesh gets from its solid. That it does so stays with the mesh, and only where the numbers lie is another place for each run.
+static void once(FloddSolid *m, GLuint at) {
+    if (m->on >> at & 1) return;
+    m->on |= 1u << at;
     glEnableVertexAttribArray(at);
-    glVertexAttribIPointer(at, size, GL_UNSIGNED_INT, step, (const void *)offset);
     glVertexAttribDivisor(at, 1);
+}
+
+static void solid_field(FloddSolid *m, GLuint at, GLint size, GLenum type, GLboolean normal, GLsizei step, uintptr_t offset) {
+    once(m, at);
+    glVertexAttribPointer(at, size, type, normal, step, (const void *)offset);
+}
+
+static void solid_words(FloddSolid *m, GLuint at, GLint size, GLsizei step, uintptr_t offset) {
+    once(m, at);
+    glVertexAttribIPointer(at, size, GL_UNSIGNED_INT, step, (const void *)offset);
 }
 
 // A shader starts with its version, and the constants come after it.
@@ -328,9 +342,9 @@ static void load_mesh(FloddSolid *m, const uint32_t *words) {
         glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)words[1] * 16, words + 4, GL_STATIC_DRAW);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->faces);
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)words[2] * (small ? 2 : 4), words + 4 + (size_t)words[1] * 4, GL_STATIC_DRAW);
-        solid_field(0, 3, GL_SHORT, GL_TRUE, 16, 0, 0);
-        solid_field(1, 4, GL_INT_2_10_10_10_REV, GL_TRUE, 16, 8, 0);
-        solid_field(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 16, 12, 0);
+        mesh_field(0, 3, GL_SHORT, GL_TRUE, 16, 0);
+        mesh_field(1, 4, GL_INT_2_10_10_10_REV, GL_TRUE, 16, 8);
+        mesh_field(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 16, 12);
         m->extras = words[3];
         return;
     }
@@ -338,9 +352,9 @@ static void load_mesh(FloddSolid *m, const uint32_t *words) {
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)words[1] * 28, words + 4, GL_STATIC_DRAW);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->faces);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)words[2] * 4, words + 4 + (size_t)words[1] * 7, GL_STATIC_DRAW);
-    solid_field(0, 3, GL_FLOAT, GL_FALSE, 28, 0, 0);
-    solid_field(1, 3, GL_FLOAT, GL_FALSE, 28, 12, 0);
-    solid_field(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 28, 24, 0);
+    mesh_field(0, 3, GL_FLOAT, GL_FALSE, 28, 0);
+    mesh_field(1, 3, GL_FLOAT, GL_FALSE, 28, 12);
+    mesh_field(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 28, 24);
     m->extras = words[3];
 #if defined(SURFACES) || defined(FIGURES)
     const uint32_t each = (words[3] & 1) + (words[3] >> 1 & 1);
@@ -348,12 +362,12 @@ static void load_mesh(FloddSolid *m, const uint32_t *words) {
     glGenBuffers(1, &m->more);
     glBindBuffer(GL_ARRAY_BUFFER, m->more);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)words[1] * 8 * each, words + 4 + (size_t)words[1] * 7 + words[2], GL_STATIC_DRAW);
-    if (words[3] & 1) solid_field(12, 2, GL_FLOAT, GL_FALSE, 8, 0, 0);
+    if (words[3] & 1) mesh_field(12, 2, GL_FLOAT, GL_FALSE, 8, 0);
     if (words[3] & 2) {
         const uintptr_t from = words[3] & 1 ? (uintptr_t)words[1] * 8 : 0;
         glEnableVertexAttribArray(13);
         glVertexAttribIPointer(13, 4, GL_UNSIGNED_BYTE, 8, (const void *)from);
-        solid_field(14, 4, GL_UNSIGNED_BYTE, GL_TRUE, 8, from + 4, 0);
+        mesh_field(14, 4, GL_UNSIGNED_BYTE, GL_TRUE, 8, from + 4);
     }
 #endif
 }
@@ -396,7 +410,7 @@ __attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uin
     uint32_t group = 0;
     for (uint32_t i = 0; i < runs; i++, run += 4) {
         if (run[2] >> (cast ? 30 : 31) & 1) continue; // see NOT_SEEN in packages/flodd/extras/space/swarm.blood
-        const FloddSolid *mesh = &s->all[run[0]];
+        FloddSolid *mesh = &s->all[run[0]];
         const uint32_t next = run[3] & 0x7fff, long_ones = run[3] >> 15 & 1;
         const uint32_t *swarm = swarms + (size_t)(next ? next - 1 : 0) * 16;
         const bool crowd = next && swarm[14], loose = next && swarm[13] == 0xffffffff;
@@ -441,26 +455,30 @@ __attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uin
         if (crowd) {
             const uintptr_t from = SPACE_HEAD * 4 + (uintptr_t)run[1] * 20;
             glBindBuffer(GL_ARRAY_BUFFER, s->all[swarm[13]].corners);
-            solid_field(3, 3, GL_FLOAT, GL_FALSE, 20, from, 1);
-            solid_field(7, 4, GL_UNSIGNED_BYTE, GL_TRUE, 20, from + 12, 1);
-            solid_field(8, 2, GL_UNSIGNED_BYTE, GL_TRUE, 20, from + 16, 1);
+            mesh->source = 0;
+            solid_field(mesh, 3, 3, GL_FLOAT, GL_FALSE, 20, from);
+            solid_field(mesh, 7, 4, GL_UNSIGNED_BYTE, GL_TRUE, 20, from + 12);
+            solid_field(mesh, 8, 2, GL_UNSIGNED_BYTE, GL_TRUE, 20, from + 16);
             for (GLuint k = 0; k < 2; k++) {
                 glBindBuffer(GL_ARRAY_BUFFER, s->all[swarm[14 + k] - 1].corners);
-                solid_field(4 + 2 * k, 3, GL_FLOAT, GL_FALSE, 20, from, 1);
-                solid_field(5 + 4 * k, 4, GL_SHORT, GL_TRUE, 20, from + 12, 1);
+                solid_field(mesh, 4 + 2 * k, 3, GL_FLOAT, GL_FALSE, 20, from);
+                solid_field(mesh, 5 + 4 * k, 4, GL_SHORT, GL_TRUE, 20, from + 12);
             }
         } else
 #endif
         if (next && !loose) {
             const uintptr_t from = (SPACE_HEAD + (uintptr_t)run[1]) * 4;
             const GLsizei size = long_ones ? 92 : 72;
-            for (GLuint k = 0; k < 4; k++) solid_words(3 + k, 4, size, from + k * 16);
-            solid_words(7, long_ones ? 4 : 2, size, from + 64);
-            if (long_ones) solid_words(8, 3, size, from + 80);
-        } else {
+            mesh->source = 0;
+            for (GLuint k = 0; k < 4; k++) solid_words(mesh, 3 + k, 4, size, from + k * 16);
+            solid_words(mesh, 7, long_ones ? 4 : 2, size, from + 64);
+            if (long_ones) solid_words(mesh, 8, 3, size, from + 80);
+        } else if (mesh->source != s->bodies[s->turn] || mesh->from != bodies + (uintptr_t)run[1] * 64) { // most lie where the light saw them
             const uintptr_t first = bodies + (uintptr_t)run[1] * 64;
-            for (GLuint k = 0; k < 3; k++) solid_field(3 + k, 4, GL_FLOAT, GL_FALSE, 64, first + k * 16, 1);
-            solid_words(6, 4, 64, first + 48);
+            mesh->source = s->bodies[s->turn];
+            mesh->from = first;
+            for (GLuint k = 0; k < 3; k++) solid_field(mesh, 3 + k, 4, GL_FLOAT, GL_FALSE, 64, first + k * 16);
+            solid_words(mesh, 6, 4, 64, first + 48);
         }
         glDrawElementsInstanced(GL_TRIANGLES, mesh->count, mesh->wide, NULL, (GLsizei)(run[2] & 0x3fffffff));
     }

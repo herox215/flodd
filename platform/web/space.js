@@ -75,15 +75,24 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   const prepare = () => {
     bodies = gl.createBuffer()
   }
-  const field = (at, size, type, normal, step, offset, each) => {
+  const field = (at, size, type, normal, step, offset) => {
     gl.enableVertexAttribArray(at)
     gl.vertexAttribPointer(at, size, type, normal, step, offset)
-    gl.vertexAttribDivisor(at, each)
   }
-  const numbers = (at, size, step, offset) => {
+  // What a corner of the mesh `m` gets from its solid. That it does so stays with the mesh, and only where the numbers lie is another place for each run.
+  const once = (m, at) => {
+    if (m.on >> at & 1) return
+    m.on |= 1 << at
     gl.enableVertexAttribArray(at)
-    gl.vertexAttribIPointer(at, size, gl.UNSIGNED_INT, step, offset)
     gl.vertexAttribDivisor(at, 1)
+  }
+  const each = (m, at, size, type, normal, step, offset) => {
+    once(m, at)
+    gl.vertexAttribPointer(at, size, type, normal, step, offset)
+  }
+  const numbers = (m, at, size, step, offset) => {
+    once(m, at)
+    gl.vertexAttribIPointer(at, size, gl.UNSIGNED_INT, step, offset)
   }
   const mesh = words => {
     const [, corners, count, extras] = words, layout = gl.createVertexArray(), parts = [gl.createBuffer(), gl.createBuffer()]
@@ -96,9 +105,9 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       gl.bufferData(gl.ARRAY_BUFFER, words.subarray(4, end), gl.STATIC_DRAW)
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, parts[1])
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, words.subarray(end), gl.STATIC_DRAW)
-      field(0, 3, gl.SHORT, true, 16, 0, 0)
-      field(1, 4, gl.INT_2_10_10_10_REV, true, 16, 8, 0)
-      field(2, 4, gl.UNSIGNED_BYTE, true, 16, 12, 0)
+      field(0, 3, gl.SHORT, true, 16, 0)
+      field(1, 4, gl.INT_2_10_10_10_REV, true, 16, 8)
+      field(2, 4, gl.UNSIGNED_BYTE, true, 16, 12)
       return { layout, count, parts, extras, wide: small ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT }
     }
 //#endif
@@ -114,19 +123,19 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     }
     if (early) for (let i = 0; i < count; i += 3) faces.set([faces[i + 2], faces[i], faces[i + 1]], i)
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, faces, gl.STATIC_DRAW)
-    field(0, 3, gl.FLOAT, false, 28, 0, 0)
-    field(1, 3, gl.FLOAT, false, 28, 12, 0)
-    field(2, 4, gl.UNSIGNED_BYTE, true, 28, 24, 0)
+    field(0, 3, gl.FLOAT, false, 28, 0)
+    field(1, 3, gl.FLOAT, false, 28, 12)
+    field(2, 4, gl.UNSIGNED_BYTE, true, 28, 24)
     if (extras & 3) {
       parts.push(gl.createBuffer())
       gl.bindBuffer(gl.ARRAY_BUFFER, parts[2])
       gl.bufferData(gl.ARRAY_BUFFER, words.subarray(end), gl.STATIC_DRAW)
-      if (extras & 1) field(12, 2, gl.FLOAT, false, 8, 0, 0)
+      if (extras & 1) field(12, 2, gl.FLOAT, false, 8, 0)
       if (extras & 2) {
         const from = extras & 1 ? corners * 8 : 0
         gl.enableVertexAttribArray(13)
         gl.vertexAttribIPointer(13, 4, gl.UNSIGNED_BYTE, 8, from)
-        field(14, 4, gl.UNSIGNED_BYTE, true, 8, from + 4, 0)
+        field(14, 4, gl.UNSIGNED_BYTE, true, 8, from + 4)
       }
     }
     return { layout, count, parts, extras, wide: gl.UNSIGNED_INT }
@@ -199,7 +208,6 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   }
   // Draws all solids, or with `cast` the opaque ones as the light sees them.
   const drawRuns = (words, cast) => {
-    gl.bindBuffer(gl.ARRAY_BUFFER, bodies)
     let now, group = 0
     for (let i = 0, run = HEAD; i < (cast ? words[10] : words[3]); i++, run += 4) {
       const first = words[run + 1], count = words[run + 2], last = words[run + 3]
@@ -212,14 +220,10 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       }
       gl.bindVertexArray(m.layout)
       if (which !== now) use(which)
-      if (which !== now || next !== group) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, bodies)
-        if (next) {
-          const frame = new Float32Array(words.buffer, words.byteOffset + from * 4, 13)
-          gl.uniformMatrix4x3fv(at[which].frame, false, frame.subarray(0, 12))
-          gl.uniform1f(at[which].time, frame[12])
-          if (!loose) gl.bindBuffer(gl.ARRAY_BUFFER, all.get(home).parts[0])
-        }
+      if (next && (which !== now || next !== group)) {
+        const frame = new Float32Array(words.buffer, words.byteOffset + from * 4, 13)
+        gl.uniformMatrix4x3fv(at[which].frame, false, frame.subarray(0, 12))
+        gl.uniform1f(at[which].time, frame[12])
       }
       now = which
       group = next
@@ -228,25 +232,36 @@ DEVICE.space = (gl, core, link, done, redraw) => {
 //#endif
 //#ifdef CROWDS
       if (next && old) {
+        m.source = undefined
         gl.bindBuffer(gl.ARRAY_BUFFER, all.get(home).parts[0])
-        field(3, 3, gl.FLOAT, false, 20, first * 20, 1)
-        field(7, 4, gl.UNSIGNED_BYTE, true, 20, first * 20 + 12, 1)
-        field(8, 2, gl.UNSIGNED_BYTE, true, 20, first * 20 + 16, 1)
+        each(m, 3, 3, gl.FLOAT, false, 20, first * 20)
+        each(m, 7, 4, gl.UNSIGNED_BYTE, true, 20, first * 20 + 12)
+        each(m, 8, 2, gl.UNSIGNED_BYTE, true, 20, first * 20 + 16)
         for (const [step, place, turn] of [[old, 4, 5], [words[from + 15], 6, 9]]) {
           gl.bindBuffer(gl.ARRAY_BUFFER, all.get(step - 1).parts[0])
-          field(place, 3, gl.FLOAT, false, 20, first * 20, 1)
-          field(turn, 4, gl.SHORT, true, 20, first * 20 + 12, 1)
+          each(m, place, 3, gl.FLOAT, false, 20, first * 20)
+          each(m, turn, 4, gl.SHORT, true, 20, first * 20 + 12)
         }
       } else
 //#endif
-      if (next && !loose) {
-        const size = long ? 92 : 72, from = first * 4
-        for (let k = 0; k < 4; k++) numbers(3 + k, 4, size, from + k * 16)
-        numbers(7, long ? 4 : 2, size, from + 64)
-        if (long) numbers(8, 3, size, from + 80)
-      } else {
-        for (let k = 0; k < 3; k++) field(3 + k, 4, gl.FLOAT, false, 64, first * 64 + k * 16, 1)
-        numbers(6, 4, 64, first * 64 + 48)
+      {
+        const source = next && !loose ? all.get(home).parts[0] : bodies
+        // Most runs lie where they did in the picture before, and always where the light saw them.
+        if (m.source !== source || m.first !== first || m.long !== long) {
+          m.source = source
+          m.first = first
+          m.long = long
+          gl.bindBuffer(gl.ARRAY_BUFFER, source)
+          if (source !== bodies) {
+            const size = long ? 92 : 72, from = first * 4
+            for (let k = 0; k < 4; k++) numbers(m, 3 + k, 4, size, from + k * 16)
+            numbers(m, 7, long ? 4 : 2, size, from + 64)
+            if (long) numbers(m, 8, 3, size, from + 80)
+          } else {
+            for (let k = 0; k < 3; k++) each(m, 3 + k, 4, gl.FLOAT, false, 64, first * 64 + k * 16)
+            numbers(m, 6, 4, 64, first * 64 + 48)
+          }
+        }
       }
       gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.wide, 0, count & 0x3fffffff)
     }
