@@ -43,7 +43,7 @@ pub fn MeshBuilder.quad(mut m: MeshBuilder, a: V3, b: V3, c: V3, d: V3, color: C
 @inline
 pub fn Space.mesh<Msg>(mut g: Space<Msg>, key: u64, stamp: u64, s: Solid, fill: (mut MeshBuilder) -> ()) {
     let at = needs_built(mut g.meshes, mut g.slots, g.turn, key ^ g.salt)
-    if g.meshes[at].stamp != stamp || g.meshes[at].sides == 0 {
+    if g.meshes[at].stamp != stamp || g.meshes[at].version == 0 {
         let m = MeshBuilder { }
         fill(mut m)
         g.meshes[at].build(m, stamp, false)
@@ -56,7 +56,7 @@ pub fn Space.mesh<Msg>(mut g: Space<Msg>, key: u64, stamp: u64, s: Solid, fill: 
 @inline
 pub fn Swarm.mesh(mut w: Swarm, key: u64, stamp: u64, s: Solid, d: Drift, fill: (mut MeshBuilder) -> ()) {
     let at = needs_built(mut w.meshes, mut w.slots, w.turn, key ^ w.salt)
-    if w.meshes[at].stamp != stamp || w.meshes[at].sides == 0 {
+    if w.meshes[at].stamp != stamp || w.meshes[at].version == 0 {
         let m = MeshBuilder { }
         fill(mut m)
         w.meshes[at].build(m, stamp, true)

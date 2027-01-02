@@ -1,12 +1,13 @@
 namespace flodd
 
-/// A green square 4 wide that faces the eye, built by the app, with a red block behind it that is out of sight to the right while `on`. `rev` is its number, and
-/// `level` how far the square is to the right.
+/// A green square 4 wide that faces the eye, built by the app, with a red block behind it that is out of sight to the right while `on`. A shape without faces is
+/// there as well. `rev` is the number of the square, and `level` how far it is to the right.
 priv fn built_page(s: Demo, mut ui: Ui<Say>) {
     ui.space(Camera { sun: V3.of(0.0, 0.0, 1.0), sky: 1.0 }, Style { w: .Fill, h: .Fill, bg: Color.hex(0xffffff) }) { mut g =>
         g.block(Solid { at: V3.of(if s.on { 90.0 } else { 0.0 }, 0.0, -2.0), color: Color.hex(0xff0000), gloss: 0.0 })
         let side = 1.0 + s.rev.to_f32()
         g.mesh(5, s.rev, Solid { at: V3.of(s.level, 0.0, 0.0), gloss: 0.0 }) { mut m => m.quad(V3.of(-side, -side, 0.0), V3.of(side, -side, 0.0), V3.of(side, side, 0.0), V3.of(-side, side, 0.0), Color.hex(0x00ff00)) }
+        g.mesh(6, 1, Solid { }) { _m => () }
         g.swarm(1, 0.0) { mut w =>
             w.mesh(5, 1, Solid { at: V3.of(3.0, 0.0, 0.0), color: Color.hex(0x808080), gloss: 0.0 }, Drift { }) { mut m => m.quad(V3.of(-0.5, -0.5, 0.0), V3.of(0.5, -0.5, 0.0), V3.of(0.5, 0.5, 0.0), V3.of(-0.5, 0.5, 0.0)) }
         }
@@ -42,7 +43,7 @@ test "a shape that the app builds covers what is behind it, and changes only wit
         assert e.at(95, 50) == 0xff808080 && e.at(95, 60) == 0xffffffff
         e.show(0.0, 2, false)
         assert e.at(8, 50) == 0xff00ff00 && e.at(50, 8) == 0xff00ff00
-        assert e.app.ui.tree.extras.spaces[0].meshes.filter({ m => m.seen == BUILT }).len() == 2
+        assert e.app.ui.tree.extras.spaces[0].meshes.filter({ m => m.seen == BUILT }).len() == 3
         // From behind there is nothing of it, so the block shows.
         e.show(-5.0, 1, false)
         assert e.at(50, 50) == RED_SOLID
@@ -61,7 +62,7 @@ test "what nobody sees is left out and comes back" {
         assert e.app.ui.tree.extras.spaces[0].order.len() == 1
         e.show(60.0, 1, true)
         assert e.app.ui.tree.extras.spaces[0].shapes.is_empty() && e.app.ui.tree.extras.spaces[0].order.is_empty()
-        // It was named, so it is not built again.
+        // All were named, so none is built again, and neither is the one without faces.
         let version = e.app.ui.tree.extras.spaces[0].meshes.fold(0u64) { sum, m => sum + m.version }
         e.show(0.0, 1, false)
         assert e.app.ui.tree.extras.spaces[0].shapes.len() == 2 && e.at(50, 50) == 0xff00ff00
