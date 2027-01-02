@@ -102,9 +102,10 @@ fn State.begin(mut s: State, page: Page) {
     s.stands = false
     s.flies = false
     s.fall = 0.0
-    s.turn = 200.0
-    s.tilt = -12.0
-    s.at = flodd.V3 { x: 520.5, y: s.world.ground(520, 530).to_f32() + 1.0, z: 530.5 }
+    // On a meadow, with the first crystals in a cave ahead.
+    s.turn = 232.0
+    s.tilt = -5.0
+    s.at = flodd.V3 { x: 580.5, y: s.world.ground(580, 564).to_f32() + 1.0, z: 564.5 }
     // What is right around the hero is there from the beginning.
     let (i, k) = plot_of(s.at)
     for dz in -2..3i32 { for dx in -2..3i32 { let _ = s.world.make(i + dx, k + dz) } }
