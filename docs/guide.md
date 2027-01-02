@@ -1220,6 +1220,8 @@ if s.near.nearest(s.hero.x, s.hero.y, 400.0, { _ => true }) is .Some(i) { .. }  
   later on top. Each can be turned, mirrored, dyed with `color`, whose opacity makes it clear, and lit with `glow: 1.0`, which adds its light to what is behind it.
 - An SVG is a good sheet: it is small, and `scale` says how large it is drawn, so its sprites are sharp on every screen. Take the zoom for it, rounded to halves, so that it is not drawn anew all the time.
   For pixel art take a PNG and `sharp: true`. Leave a clear pixel around each part.
+- A sheet is loaded when a box asks for it for the first time, and its sprites are missing until it is here. So let the level before ask for the one of the next level, with a box of one pixel that has no sprites and the same
+  `scale`: `ui.sprites("ice.svg", flodd.SpriteSheet { scale: 2.0 }, flodd.Style { w: .Px(1.0), h: .Px(1.0) }) { _ => () }`.
 - `d.look(x, y, zoom)` counts from the box anew, so a wood that is far away moves slower with `d.look(x * 0.3, y * 0.3, 1.0)`. `d.look_away()` is for what stays where it is, and `d.seen()` the part of the world that is seen.
 - A sprite outside of the box never reaches the chip. 29,000 of them take about 2.5 ms of script in Chrome on a slow computer, and 32 bytes each. Count what `on` does with them first: there, `flodd.Near` finds neighbours in
   a fraction of the time that looking at all takes. It is for spaces too, with `x` and `z` of the ground.

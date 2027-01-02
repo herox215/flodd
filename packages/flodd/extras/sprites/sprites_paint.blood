@@ -4,7 +4,7 @@ namespace flodd
 /// The software renderer's way.
 fn lay_sprites(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, alpha: u8, parts: Parts) {
     for s in list.extras.sprites {
-        if s.id != id || s.all.is_empty() || clip.is_empty() { continue }
+        if s.id != id || clip.is_empty() { continue }
         let .Some((place, across, down)) = s.place(mut c.shelf, list.pictures, c.scale, parts) else { continue }
         for one in s.all {
             let it = Sprite { x: (one.x + rect.x) * c.scale, y: (one.y + rect.y) * c.scale, w: one.w * c.scale, h: one.h * c.scale, color: one.color.dim(alpha.to_f32() / 255.0), ..one }

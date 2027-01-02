@@ -120,6 +120,29 @@ test "the chip gets those that are seen, in one piece, and cuts them only where 
     }
 }
 
+test "a box without sprites asks for its sheet, so that the next page has it in its first picture" {
+    provide { std.sys.Host } {
+        let app = App.new<Swarming, Silent>(Swarming { all: [] }, test_fonts()?, 40.0, 30.0)
+        app.add_picture("sheet", small_sheet()?)?
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(1024, 0)
+        let atlas: Vec<u8> = Vec.filled(65536, 0)
+        assert told_to_draw(mut app, mut b, mut boxes, mut atlas, []) == [flodd.gpu.LOAD, 0, 2, 2] && b.count == 0
+        app.state.all = [Sprite { patch: WHOLE_SHEET, x: 8.0, y: 8.0, w: 8.0, h: 8.0 }]
+        app.refresh()
+        let _ = app.frame(2.0, swarm, swarm_on)
+        assert b.build(app.list, app.fonts, Box2 { x0: 0, y0: 0, x1: 40, y1: 30 }, 1.0, mut boxes, mut atlas, 256, false).count == 1
+        // So does one that is drawn without a chip.
+        app.state.all = []
+        app.refresh()
+        let _ = app.frame(3.0, swarm, swarm_on)
+        let c = flodd.raster.Canvas.new(40.0, 30.0, 1.0)
+        let px: Vec<u32> = Vec.filled(1200, 0)
+        let _ = c.draw(app.list, app.fonts, mut px)
+        assert decode_waiting(mut c.shelf, app.list.pictures).len() == 1
+    }
+}
+
 test "sprites come with their picture, rest with the page, and go with their box" {
     provide { std.sys.Host } {
         let red = Sprite { patch: Patch { w: 1.0, h: 1.0 }, x: 10.0, y: 10.0, w: 20.0, h: 20.0 }

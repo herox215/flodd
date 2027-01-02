@@ -183,8 +183,10 @@ fn SpriteView.place(s: SpriteView, mut shelf: flodd.shelf.Shelf, pictures: Pictu
 /// 7     how much it glows, 0 to 255, and 256 more when its pixels stay sharp
 fn place_sprites(mut b: flodd.gpu.Batch, mut out: [u32], clip: Box2, view: Box2, list: DisplayList, id: u64, rect: Rect, alpha: u8, scale: f32, parts: Parts) {
     for s in list.extras.sprites {
-        if s.id != id || s.all.is_empty() || clip.is_empty() { continue }
+        if s.id != id || clip.is_empty() { continue }
         let .Some((place, across, down)) = s.place(mut b.pictures, list.pictures, scale, parts) else { continue }
+        // It has asked for its sheet, and that can be all that the app wants.
+        if s.all.is_empty() { continue }
         b.bind(place)
         let first = b.count
         // What sticks out of a box that is smaller than the window is cut by the chip.
