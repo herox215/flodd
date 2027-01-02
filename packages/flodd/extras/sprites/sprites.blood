@@ -48,6 +48,8 @@ pub struct Sprites {
     priv zoom: f32 = 1.0
     priv left: f32 = 0.0
     priv top: f32 = 0.0
+    /// How much of the edge of a tile is left out, in pixels of the file, so that no clear pixel beside it shines through between two.
+    priv inset: f32 = 0.0
 }
 
 /// Those of one node, in the tree and in the list. `key` is the picture.
@@ -68,7 +70,7 @@ pub fn Ui.sprites<Msg>(mut ui: Ui<Msg>, picture: str, sheet: SpriteSheet, style:
     let place = open(mut ui, .Stack, style)
     let size = hears_size(mut ui.tree, place.node)
     let k = ui.tree.sheet_of(place.node)
-    let d = Sprites { w: size.w, h: size.h, all: std.mem.take(mut ui.tree.extras.sprites[k].all) }
+    let d = Sprites { w: size.w, h: size.h, all: std.mem.take(mut ui.tree.extras.sprites[k].all), inset: if sheet.sharp { 0.0 } else { 0.5 / sheet.scale } }
     d.all.clear()
     body(mut d)
     needs_sprites(mut ui.tree, place.node, k, key_of(picture), sheet, std.mem.take(mut d.all))

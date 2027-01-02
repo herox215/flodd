@@ -15,7 +15,7 @@ const root = "packages/flodd/", SWITCHBOARD = "core/extras.blood"
 // Which extra builds on which others. It must not go in a circle.
 const BESIDE = {
   space: ["effect"], map: ["space"], matter: ["space"], svg: ["lottie"],
-  controls: ["look"], device: ["controls"]
+  controls: ["look"], device: ["controls"], games: ["sprites"]
 }
 // The files that need each other in a circle, so that nobody can change one without the others. Less is better: lower it when it shrank.
 const KNOT = 48

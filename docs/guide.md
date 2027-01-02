@@ -1194,6 +1194,28 @@ if s.near.nearest(s.hero.x, s.hero.y, 400.0, { _ => true }) is .Some(i) { .. }  
 - A screen reader hears what `ui.label` says before the box. A test sees none of the sprites, so let it ask for the state: `'expect state.world.caught is 3'`.
 - They cost 4.7 KB of a compressed web app more than `ui.image`, and work on every platform; a terminal and a computer without a graphics chip draw them with the processor.
 
+### Worlds of tiles
+
+`examples/rivet` is a game that runs and jumps: three levels with lifts, springs and spikes, and a benchmark with 12,000 creatures on a map of 288,000 squares.
+
+```blood
+const MEADOW: [str; 4] = [".....cc...", "....----..", ".H......m.", "######..##"]     // a level is text, and a dot is a gap
+
+s.level = flodd.TileMap.of(MEADOW, 32.0, "#", "-")                                  // `#` stops everybody; on `-` one stands, and jumps through it from below
+s.hero.vy += 2000.0 * t                                                             // a `flodd.Runner`: a box with a speed
+s.level.go(mut s.hero, t)                                                           // moves it, and stops it at walls
+if s.hero.stands && s.held.hit("Space") { s.hero.vy = -650.0 }
+s.level.within(s.hero.rect()) { letter, column, row => .. }                         // the squares that it touches: cogs, spikes, a door
+
+d.tiles(s.level) { letter, _, _ => if letter == '#' { .Some(EARTH) } else { .None } }   // in `ui.sprites`
+```
+
+- `go` never lets anybody through a wall, however fast they are, and slides along it. `hero.stands`, `hero.bumps` and `hero.wall` say what it met, and `hero.drops` lets it fall through ledges.
+- `map.ray(x, y, way_x, way_y, most)` says how far a shot or a look gets. `map.set(column, row, letter)` changes a square, such as when a cog is taken. `map.each('m') { x, y => .. }` and `map.first('H')` find who is where.
+- `d.tiles` draws only what is seen, without seams, however large the map is.
+- Move in short steps of 1/120 of a second, as `Works.step` does there: then a jump is as high on a slow phone as on a fast screen. Let a jump count that comes a moment too early or too late.
+- `go` takes about 0.1 µs for each who moves, the map 2 bytes for each square, and none of it is in an app that does not use it.
+
 ## Animations and effects from files
 
 ```blood
