@@ -126,7 +126,7 @@ priv fn plot(w: World, p: u64, mut g: flodd.Space<Msg>) {
     let at = flodd.V3 { x: (p % WIDE).to_f32() * 16.0, y: 0.0, z: (p / WIDE).to_f32() * 16.0 }
     let (key, changes) = (p * 4, w.plots[p].changes + 1)
     g.mesh(key, changes, flodd.Solid { at, gloss: 0.0 }) { mut m => w.build(p, 0, mut m) }
-    g.mesh(key + 1, changes, flodd.Solid { at, color: COLORS[WATER.to_u64()], gloss: 0.9 }) { mut m => w.build(p, 2, mut m) }
+    if w.plots[p].wet { g.mesh(key + 1, changes, flodd.Solid { at, color: COLORS[WATER.to_u64()], gloss: 0.9 }) { mut m => w.build(p, 2, mut m) } }
     if !w.plots[p].lights.is_empty() { g.mesh(key + 2, changes, flodd.Solid { at, gloss: 0.0, glow: 0.85 }) { mut m => w.build(p, 1, mut m) } }
 }
 

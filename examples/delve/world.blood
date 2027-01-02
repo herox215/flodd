@@ -38,6 +38,7 @@ const COLORS: [flodd.Color; 13] = [
     whole: bool = false
     /// Nothing is above.
     top: u64 = 0
+    wet: bool = false
     /// Where something shines, as places in `cells`.
     lights: Vec<u64> = []
 }
@@ -142,6 +143,7 @@ fn World.make(mut w: World, i: i32, k: i32) -> bool {
             let h = w.ground(ax, az)
             heights[(z * 16 + x).to_u64()] = h
             top = std.num.max(top, h)
+            if h < SEA { w.plots[p].wet = true }
             let luck = chance(w.seed + 9, ax, 0, az)
             let snow = 40 + (luck & 3).to_u64()
             for y in 0..h {

@@ -250,6 +250,9 @@ fn Shelf.keep_words(mut s: Shelf, key: u64, stamp: u64) -> (u64, bool) {
     (free, false)
 }
 
+/// Whether it is a list, and the host still has it.
+fn Shown.has_words(p: Shown) -> bool { p.h == 0 && !(p.state is .Empty | .Gone) }
+
 fn Shown.set_words(mut p: Shown, move words: Vec<u32>) {
     p.w = words.len().to_u32()
     p.px = move words

@@ -5,7 +5,7 @@
 namespace flodd
 
 /// What the body of [[Space.mesh]] builds its shape with. Faces are seen from the side on which their corners go round counterclockwise.
-pub struct MeshBuilder { priv corners: Vec<Corner> = [], priv faces: Vec<u32> = [] }
+pub struct MeshBuilder { priv corners: Vec<Corner> = [], priv faces: Vec<[u32; 3]> = [] }
 
 /// A corner with the direction that its surface faces there. What lies between corners is between their directions and colours, so a hill looks round
 /// when its faces share them. Answers its number for [[MeshBuilder.face]].
@@ -18,9 +18,7 @@ pub fn MeshBuilder.corner(mut m: MeshBuilder, at: V3, normal: V3, color: Color =
 /// A face between three corners, by their numbers.
 @inline
 pub fn MeshBuilder.face(mut m: MeshBuilder, a: u32, b: u32, c: u32) {
-    m.faces.push(a)
-    m.faces.push(b)
-    m.faces.push(c)
+    m.faces.push([a, b, c])
 }
 
 /// A flat side with four corners of its own, in one colour.
@@ -113,21 +111,21 @@ fn Mesh.build(mut to: Mesh, m: MeshBuilder, stamp: u64, centered: bool) {
     to.wide = step * 32767.0
     to.half = V3 { }.plus(b.top.plus(b.low, -1.0), 0.5 / to.wide).plus(V3.all(1.0 / 32767.0))
     to.sides = m.corners.len().to_u32()
-    to.edges = m.faces.len().to_u32()
+    to.edges = m.faces.len().to_u32() * 3
     let small = m.corners.len() <= 65536
-    let out: Vec<u32> = Vec.with_capacity(m.corners.len() * BUILT_WORDS + m.faces.len())
+    let out: Vec<u32> = Vec.filled(to.built_size(), 0)
+    let at: u64 = 0
     for c in m.corners {
         let p = c.p.plus(mid, -1.0)
         let n = c.n.unit()
-        out.push(tenth(p.x * k, 0xffff) | tenth(p.y * k, 0xffff) << 16)
-        out.push(tenth(p.z * k, 0xffff))
-        out.push(tenth(n.x * 511.0, 1023) | tenth(n.y * 511.0, 1023) << 10 | tenth(n.z * 511.0, 1023) << 20)
-        out.push(c.color)
+        out[at] = tenth(p.x * k, 0xffff) | tenth(p.y * k, 0xffff) << 16
+        out[at + 1] = tenth(p.z * k, 0xffff)
+        out[at + 2] = tenth(n.x * 511.0, 1023) | tenth(n.y * 511.0, 1023) << 10 | tenth(n.z * 511.0, 1023) << 20
+        out[at + 3] = c.color
+        at += BUILT_WORDS
     }
-    if small {
-        let i: u64 = 0
-        while i < m.faces.len() { out.push(m.faces[i] | (if i + 1 < m.faces.len() { m.faces[i + 1] << 16 } else { 0 })); i += 2 }
-    } else { for f in m.faces { out.push(f) } }
+    let i: u64 = 0
+    for f in m.faces { for v in f { if small { out[at + i / 2] |= v << (i.to_u32() & 1) * 16 } else { out[at + i] = v }; i += 1 } }
     to.built = move out
 }
 

@@ -123,10 +123,12 @@ priv fn flodd.gpu.Batch.keep_list(mut b: flodd.gpu.Batch, key: u64, stamp: u64, 
 /// Gives each shape that the app built its place. [[load_space]] writes its corners. What is out of sight stays with the chip, but does not get there.
 @inline(never)
 priv fn SpaceView.keep_built(s: SpaceView, mut b: flodd.gpu.Batch, mut places: Vec<u32>) {
-    // There can be a thousand of them, so what the chip has and what the picture needs are looked through only once.
+    // There can be a thousand of them, and most are where they were in the last picture. What the chip has is looked through only for another space.
     let known = Index { }
-    for i in 0..b.pictures.places.len() {
-        if b.pictures.places[i].h == 0 && !(b.pictures.places[i].state is .Empty | .Gone) { known.put(b.pictures.places[i].key, i.to_u32()) }
+    if b.homes_of != s.id {
+        b.homes_of = s.id
+        b.homes.clear()
+        for i in 0..b.pictures.places.len() { if b.pictures.places[i].has_words() { known.put(b.pictures.places[i].key, i.to_u32()) } }
     }
     let used = Vec.filled(s.meshes.len(), false)
     for w in s.swarms { if !w.is_hidden() { for k in w.kinds { used[k.mesh.to_u64()] = true } } }
@@ -134,12 +136,15 @@ priv fn SpaceView.keep_built(s: SpaceView, mut b: flodd.gpu.Batch, mut places: V
     for m in s.glass { used[m.to_u64()] = true }
     for i in 0..s.meshes.len() {
         let m = s.meshes[i]
+        if b.homes.len() <= i { b.homes.push(known.get(m.id ^ MESH)) }
         if m.seen != BUILT || m.id == 0 { continue }
-        let last = known.get(m.id ^ MESH).to_u64()
-        if last != ABSENT.to_u64() { b.pictures.places[last].used = b.pictures.frame }
+        let last = b.homes[i].to_u64()
+        let there = last < b.pictures.places.len() && b.pictures.places[last].key == m.id ^ MESH && b.pictures.places[last].has_words()
+        if there { b.pictures.places[last].used = b.pictures.frame }
         if !used[i] { continue }
-        if last != ABSENT.to_u64() && b.pictures.places[last].stamp == m.version | NO_PICTURE { places[i] = last.to_u32(); continue }
+        if there && b.pictures.places[last].stamp == m.version | NO_PICTURE { places[i] = last.to_u32(); continue }
         let (at, old) = b.pictures.keep_words(m.id ^ MESH, m.version | NO_PICTURE)
+        b.homes[i] = at.to_u32()
         places[i] = at.to_u32()
         if old { continue }
         let words: Vec<u32> = [0, m.sides, m.edges, m.seen << 2 | 0xffffff00]
