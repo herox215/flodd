@@ -83,10 +83,10 @@ const LEAVES = 1, LATE = 4, EARLY = 8, WINDOW = 0xffffffff // what this host can
 // Hands the shaders to the graphics driver, which compiles them beside the page. Answers null without a graphics chip: then
 // the browser has no WebGL 2, or plays one on the processor, which takes several times as long as the pixels of the core.
 function openGpu(canvas, { vert, frag }, core, redraw) {
-  // A space can go right into a canvas with samples and a depth. Glass copies the canvas, which takes longer with samples. A space with a mirror, a glow
-  // or sprays has a texture of its own, and then the samples of the canvas would cost four times the pixels for nothing.
+  // A space can go right into a canvas with samples and a depth. Glass copies the canvas, which takes longer with samples. A space with a mirror or a glow
+  // has a texture of its own, and then the samples of the canvas would cost four times the pixels for nothing.
   let fine = !!DEVICE.space && !DEVICE.behind
-//#ifdef MIRRORS BLOOM SPRAYS
+//#ifdef MIRRORS BLOOM
   fine = false
 //#endif
   const gl = canvas.getContext("webgl2", { alpha: false, antialias: fine, depth: fine })

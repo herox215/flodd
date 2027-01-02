@@ -1072,7 +1072,7 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
 - What the eye does not see is left out before it is described to the chip: each solid, each built shape and each swarm as a whole. With `g.shadows` what throws a shadow into the
   picture stays, without a reach that is all on the side of the sun, with `g.mirror` everything does, and `Camera.mist` ends the world where nothing can be told apart any more. So name what is around the eye and let the space sort it out,
   and cut a large swarm that stands still into several, one for each part of the world.
-- A space with square corners and without a mirror, glow or sprays is drawn right into the window on Android and the web, and one with `mist` as well if it lies straight on an
+- A space with square corners and without a mirror or a glow, on Android also without sprays, is drawn right into the window on Android and the web, and one with `mist` as well if it lies straight on an
   opaque page of one colour. That saves the chip a copy of all its pixels in each picture.
 - Stones that fall, hit each other, pile up and come to rest need no simulation of the app's own, only their list:
 

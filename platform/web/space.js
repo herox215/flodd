@@ -452,7 +452,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     gl.deleteVertexArray(one.layout ?? null)
     for (const part of one.parts ?? []) gl.deleteBuffer(part)
   }
-  // Whether a space needs no texture. `boxAt` answers the numbers of a box. An app with a mirror, glow or sprays has a canvas without samples, see screen.js.
+  // Whether a space needs no texture. `boxAt` answers the numbers of a box. An app with a mirror or a glow has a canvas without samples, see screen.js.
   const goesDirect = (steps, slot, words, boxAt) => {
     let first
     for (let i = 0; i < steps.length; i += 4) {
@@ -575,6 +575,9 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       const buffer = gl.getParameter(gl.ARRAY_BUFFER_BINDING)
       drawRuns(held, 0)
       gl.enable(gl.BLEND)
+//#ifdef SPRAYS
+      if (sprays.length) drawSprays(WHOLE, scene.more)
+//#endif
       gl.disable(gl.DEPTH_TEST)
       gl.disable(gl.CULL_FACE)
       gl.viewport(0, 0, wide, high)
