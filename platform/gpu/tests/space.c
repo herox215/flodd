@@ -8,6 +8,9 @@
 #ifndef PAUSE
 #define PAUSE -50
 #endif
+#ifndef PAUSE_ROW
+#define PAUSE_ROW 45 // and how far above the lower edge
+#endif
 #ifndef ROW
 #define ROW 102 // so far above the lower edge is the button that SAMPLES names in the same way
 #endif
@@ -16,6 +19,17 @@
 enum { FEW = 500 }; // a shader makes whole lines of the edges of solids
 #else
 enum { FEW = 1000 }; // one pixel in so many
+#endif
+
+#ifdef DEPTHS
+// Every space here calls `g.skip_hidden`, see packages/flodd/extras/space/space_gpu.blood. The linker puts this before fl_load.
+uint32_t __real_fl_load(uint64_t app, uint32_t texture, uint32_t *to, size_t len);
+uint32_t __wrap_fl_load(uint64_t app, uint32_t texture, uint32_t *to, size_t len);
+uint32_t __wrap_fl_load(uint64_t app, uint32_t texture, uint32_t *to, size_t len) {
+    const uint32_t done = __real_fl_load(app, texture, to, len);
+    if (len > 16 && to[0] == 1) to[2] |= 1;
+    return done;
+}
 #endif
 
 #ifndef COARSE
@@ -67,7 +81,7 @@ static bool still(File fonts, float scale, float high, bool catch, bool fine, fl
         fl_frame(r.twin, r.now, NULL, 0, damage, 4);
     }
     for (int i = 0; i < 200; i++, r.now += 16) {
-        if (i == 30) { event(&r, EVENT_DOWN, 0, W / 2 + PAUSE, high - 45, 0); event(&r, EVENT_UP, 0, W / 2 + PAUSE, high - 45, 0); }
+        if (i == 30) { event(&r, EVENT_DOWN, 0, W / 2 + PAUSE, high - PAUSE_ROW, 0); event(&r, EVENT_UP, 0, W / 2 + PAUSE, high - PAUSE_ROW, 0); }
 #ifdef SAMPLES // the button that shows an effect over a photo or a space
         if (i == 60) { event(&r, EVENT_DOWN, 0, W / 2 + SAMPLES, high - ROW, 0); event(&r, EVENT_UP, 0, W / 2 + SAMPLES, high - ROW, 0); }
 #endif

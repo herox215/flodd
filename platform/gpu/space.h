@@ -408,8 +408,8 @@ static void cover_with(struct FloddSpaces *s, uint32_t place, uint32_t color, Fl
 }
 #endif
 
-// Draws all solids, or with `cast` the opaque ones as the light sees them.
-__attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uint32_t *words, uintptr_t bodies, int cast) {
+// Draws all solids, or with `cast` only how far the opaque ones are, from the eye or from the light. The bit `unseen` of a run says that nobody there sees it.
+__attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uint32_t *words, uintptr_t bodies, int cast, int unseen) {
     const uint32_t runs = cast ? words[10] : words[3], *run = words + SPACE_HEAD, *swarms = run + (size_t)words[3] * 4;
     glBindBuffer(GL_ARRAY_BUFFER, s->bodies[s->turn]);
     int now = -1;
@@ -418,7 +418,7 @@ __attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uin
     s->lies = 0;
 #endif
     for (uint32_t i = 0; i < runs; i++, run += 4) {
-        if (run[2] >> (cast ? 30 : 31) & 1) continue; // see NOT_SEEN in packages/flodd/extras/space/swarm.blood
+        if (run[2] >> unseen & 1) continue; // see NOT_SEEN in packages/flodd/extras/space/swarm.blood
         FloddSolid *mesh = &s->all[run[0]];
         const uint32_t next = run[3] & 0x7fff, long_ones = run[3] >> 15 & 1;
         const uint32_t *swarm = swarms + (size_t)(next ? next - 1 : 0) * 16;
@@ -499,6 +499,25 @@ __attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uin
     return true;
 }
 
+#ifdef DEPTHS
+// Draws only how far the solids are, so that the chip then lights nothing that another solid hides, see space_depths.blood. The chips of phones look for that on
+// their own, as their makers say, so Android is built without it.
+static void draw_depths(struct FloddSpaces *s, const uint32_t *words, uintptr_t bodies) {
+    if (!(words[2] & 1) || s->now.pass == GLOW) return;
+    const float dark = s->now.shade[12];
+    s->now.shade[12] = -1; // see solid.vert
+    s->told++;
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(1, 4); // a little further than they are, or they would hide themselves
+    draw_runs(s, words, bodies, CASTS, 31);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    s->now.shade[12] = dark;
+    s->told++;
+}
+#endif
+
 #ifdef SHADE
 // Draws the picture of the light, `side` pixels wide and high, and leaves it for the solids to look at.
 static bool draw_light(struct FloddSpaces *s, const uint32_t *words, uintptr_t bodies, uint32_t side) {
@@ -519,7 +538,7 @@ static bool draw_light(struct FloddSpaces *s, const uint32_t *words, uintptr_t b
     glViewport(0, 0, (GLsizei)side, (GLsizei)side);
     glDisable(GL_CULL_FACE); // a sheet is dark behind whichever side it shows
     glClear(GL_DEPTH_BUFFER_BIT);
-    const bool ok = draw_runs(s, words, bodies, CASTS);
+    const bool ok = draw_runs(s, words, bodies, CASTS, 30);
     glEnable(GL_CULL_FACE);
     glBindTexture(GL_TEXTURE_2D, s->depths);
     return ok;
@@ -592,7 +611,10 @@ static bool draw_pass(struct FloddSpaces *s, FloddSolid *to, const uint32_t *wor
     glViewport(0, 0, (GLsizei)to->w, (GLsizei)to->h);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    const bool ok = draw_runs(s, words, bodies, 0);
+#ifdef DEPTHS
+    draw_depths(s, words, bodies);
+#endif
+    const bool ok = draw_runs(s, words, bodies, 0, 31);
 #ifdef SPRAYS
     draw_sprays(s);
 #endif
@@ -686,7 +708,10 @@ static bool draw_direct(struct FloddSpaces *s, const FloddBatch *b, int32_t heig
     glDisable(GL_BLEND);
     glFrontFace(GL_CCW);
     glViewport((GLint)(box[0] & 65535), height - (GLint)(box[1] >> 16), (GLsizei)(words[1] >> 16), (GLsizei)(words[1] & 65535));
-    const bool ok = draw_runs(s, words, s->held.bodies, 0);
+#ifdef DEPTHS
+    draw_depths(s, words, s->held.bodies);
+#endif
+    const bool ok = draw_runs(s, words, s->held.bodies, 0, 31);
     glEnable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);

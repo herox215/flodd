@@ -71,6 +71,7 @@ space_sky [space sky]: ui.space(flodd.Camera { }, STYLE) { mut g => g.sky(flodd.
 space_mirror [space mirrors]: ui.space(flodd.Camera { }, STYLE) { mut g => g.mirror(flodd.Mirror { }); g.block(color: th.accent) }
 space_lamp [space lamps]: ui.space(flodd.Camera { }, STYLE) { mut g => g.lamp(flodd.Lamp { }); g.block(color: th.accent) }
 space_bloom [space bloom]: ui.space(flodd.Camera { }, STYLE) { mut g => g.bloom(1.0); g.block(glow: 1.0) }
+space_depths [space]: ui.space(flodd.Camera { }, STYLE) { mut g => g.skip_hidden(); g.block(color: th.accent) }
 space_spray [space sprays]: ui.space(flodd.Camera { }, STYLE) { mut g => g.spray(flodd.Spray { }); g.block(color: th.accent) }
 wrap: ui.wrap(STYLE) WORDS
 ratio: ui.ratio(1.5, STYLE) WORDS

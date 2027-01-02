@@ -22,7 +22,7 @@ for one in ${*:-space effects pen fox lake lanterns look}; do
     pen) compare pen effects -DEFFECT -DSPACE -DSAMPLES=-50 -DROW=45 -DPAUSE=40 ;;
     fox) compare fox fox -DSPACE -DSURFACES -DSHADE -DFIGURES -DCROWDS -DBUILT -DPAUSE=0 ;;
     lake) compare lake lake -DSPACE -DSHADE -DSKY -DMIRRORS -DLAMPS -DBLOOM -DSPRAYS -DPAUSE=66 ;;
-    lanterns) compare lanterns lanterns -DSPACE -DSURFACES -DSHADE -DFIGURES -DCROWDS -DSKY -DLAMPS -DBLOOM -DPAUSE=0 ;;
+    lanterns) compare lanterns lanterns -DSPACE -DSURFACES -DSHADE -DFIGURES -DCROWDS -DSKY -DLAMPS -DBLOOM -DPAUSE=135 -DPAUSE_ROW=94 ;;
     look) compare look design -DLOOKS -DBEHIND ;;
     *) echo "no test $one" >&2; exit 2 ;;
   esac

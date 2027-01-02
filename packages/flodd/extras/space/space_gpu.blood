@@ -14,7 +14,7 @@
 ///   `swarm.blood`;
 /// - grains, which stay until their place is dropped, while their numbers come anew for each half of a step: see [[Sand]], whose first number is 3;
 /// - a space, which replaces the one before. Its first sixteen words are 1, width and height of its texture in 16 bits each, a distance as `f32` that everything
-///   keeps from the eye, negative for a space that a slow chip may draw coarser, and how many runs; the lens, the direction to the light, the light in the shade and the mist as six `f32`; how many of the
+///   keeps from the eye, negative for a space that a slow chip may draw coarser and with its lowest bit set for [[Space.skip_hidden]], and how many runs; the lens, the direction to the light, the light in the shade and the mist as six `f32`; how many of the
 ///   runs are opaque; how many swarms; how many bones, always a multiple of 64; how many pixels wide and high the picture of the light is, 0 for no
 ///   shadows; how many words the effects have, 0 for none; and the width and the height of the glow in 16 bits each, 0 for none. Then it has
 ///   - for each run the place of its mesh, its first solid, how many with what [[NOT_SEEN]] says, and in the lower half 0 or, from 1 on, the swarm they are in, in the upper one 0 or,
@@ -245,7 +245,7 @@ priv fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, covers
     let lamps = if parts.lamps && !s.lamps.is_empty() { s.light_up(mut fx, w, h, bones * 3) } else { [] }
     let glow = if parts.bloom && !fx.is_empty() && fx[51] > 0.0 { let (gw, gh) = glow_size(w, h); gw << 16 | gh } else { 0 }
     let head: [u32; 16] = [
-        1, w << 16 | h, (if e.coarse_if_slow { -e.near } else { e.near }).to_bits(), (runs.len() / 4).to_u32(), e.focus.to_bits(), e.sun.x.to_bits(), e.sun.y.to_bits(), e.sun.z.to_bits()
+        1, w << 16 | h, (if e.coarse_if_slow { -e.near } else { e.near }).to_bits() & 0xfffffffe | (if e.depths { 1 } else { 0 }), (runs.len() / 4).to_u32(), e.focus.to_bits(), e.sun.x.to_bits(), e.sun.y.to_bits(), e.sun.z.to_bits()
         e.sky.to_bits(), e.mist.to_bits(), opaque, if s.loose { last } else { last - 1 }, (bones + lamps.len() / 12).to_u32(), shade.side, fx.len().to_u32(), glow
     ]
     // Whole pieces at once into a list of the right size, as a space is written in each picture.

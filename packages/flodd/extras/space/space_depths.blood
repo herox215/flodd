@@ -1,0 +1,15 @@
+/// Asks a graphics chip to light only what one sees.
+namespace flodd
+
+/// Finds out first which solids lie in front, and then lights only those. The picture stays the same. It pays where solids lie behind each other in many layers
+/// and light costs a lot, as with a thousand foes in shadows and lamps: there a picture takes a third less time. Where little is hidden
+/// each solid is described twice for nothing, and it takes up to a third more, so measure it, see the guide, "Things in three dimensions".
+///
+/// `g.skip_hidden(); g.block(color: th.accent); g.ball(at: flodd.V3.of(0.0, 0.0, -2.0), color: th.accent)`
+///
+/// It works in browsers and on Linux. Apps for macOS and iOS and phones with Android do without, as their chips look for what is hidden by themselves.
+pub fn Space.skip_hidden<Msg>(mut g: Space<Msg>) { device_depths(mut g.depths) }
+
+/// Its name tells the build that the host needs code for this.
+@inline(never)
+priv fn device_depths(mut to: bool) { to = true }

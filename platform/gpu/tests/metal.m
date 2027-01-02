@@ -16,6 +16,9 @@ uint32_t fl_frame(uint64_t, double now, uint32_t *px, size_t, int32_t *damage, s
 #ifndef PAUSE
 #define PAUSE -50
 #endif
+#ifndef PAUSE_ROW
+#define PAUSE_ROW 45 // and how far above the lower edge
+#endif
 #ifndef ROW
 #define ROW 102
 #endif
@@ -91,8 +94,8 @@ static bool still(NSData *fonts, float scale, const char *picture) {
     int frames = 0;
     for (int i = 0; i < 200; i++, now += 16) {
         if (i == 30) for (int k = 0; k < 2; k++) { // Pause
-            fl_event(k ? twin : app, EVENT_DOWN, 0, W / 2 + PAUSE, H - 45, 0, now);
-            fl_event(k ? twin : app, EVENT_UP, 0, W / 2 + PAUSE, H - 45, 0, now);
+            fl_event(k ? twin : app, EVENT_DOWN, 0, W / 2 + PAUSE, H - PAUSE_ROW, 0, now);
+            fl_event(k ? twin : app, EVENT_UP, 0, W / 2 + PAUSE, H - PAUSE_ROW, 0, now);
         }
 #ifdef SAMPLES // the button that shows an effect over a photo or a space
         if (i == 60) for (int k = 0; k < 2; k++) {

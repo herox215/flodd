@@ -1,6 +1,6 @@
 /// A fox carries light through a dark forest and lights all lanterns, while a pack of hundreds that fears the light roams between the trees. The game
 /// shows what many lamps and many figures take: each lantern and each firefly shines on what is near it. The key B plays the same half minute each
-/// time, to measure it.
+/// time, to measure it, and the key H lights only what one sees, to compare.
 namespace lanterns
 
 @derive(Copy, Eq, flodd.Keep) enum Msg { Start, Held, Tick(f32), Stick(flodd.Lean), Again, Measure, Pause, Heard }
@@ -22,6 +22,8 @@ namespace lanterns
     paused: bool = false
     /// How long a run to measure still takes, in seconds.
     run: f32 = 0.0
+    /// See `g.skip_hidden`.
+    skip: bool = false
     /// What a lantern sounds like once it is lit.
     bell: Vec<u8> = []
 }
@@ -50,7 +52,7 @@ const SAFE: f32 = 5.0
 fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
     match m {
         .Start => { s.begin(PACK); s.bell = bell(); s.held = w.hold(.Held) }
-        .Held => { s.held.hear(mut w, .Held); if s.held.hit("B") { s.measure() }; if s.held.hit("P") || s.held.hit("Pad Start") { s.paused = !s.paused } }
+        .Held => { s.held.hear(mut w, .Held); if s.held.hit("B") { s.measure() }; if s.held.hit("H") { s.skip = !s.skip }; if s.held.hit("P") || s.held.hit("Pad Start") { s.paused = !s.paused } }
         .Stick(a) => s.stick = a
         .Tick(t) => {
             let before = s.burning()
@@ -251,6 +253,7 @@ priv fn forest(s: State, mut ui: flodd.Ui<Msg>) {
         g.sky(flodd.Sky { above: flodd.Color.hex(0x2a3a64), around: flodd.Color.hex(0x141f38), below: flodd.Color.hex(0x0c1018), sun: flodd.Color.hex(0x5a6ea8) })
         g.bloom(0.8)
         g.shadows(0.6, 30.0)
+        if s.skip { g.skip_hidden() }
         g.picture("meadow.jpg", 5.0) { mut g => g.block(flodd.Solid { at: flodd.V3 { y: -0.5 }, size: flodd.V3 { x: 190.0, y: 1.0, z: 190.0 }, gloss: 0.0 }) }
         g.swarm(1, 0.0) { mut w => for one in s.trees { if one.high > 0.0 { tree(one, mut w) } } }
         for l in s.lanterns {

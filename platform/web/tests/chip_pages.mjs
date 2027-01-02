@@ -40,6 +40,7 @@ export const pagesOf = async app => {
       if (location.hash === "#texture") { // a canvas without samples, so that a space needs a texture
         HTMLCanvasElement.prototype.getContext = function (kind, how) { return context.call(this, kind, { ...how, antialias: false }) }
       }
+      if (location.hash === "#android") Object.defineProperty(Navigator.prototype, "userAgent", { get: () => "Mozilla/5.0 (Linux; Android 16)" })
       // A chip that says that each picture takes it 30 ms, and one that does not say how long it takes, as in Safari on a phone.
       const slow = location.hash === "#slow"
       if (slow || location.hash === "#untold") {

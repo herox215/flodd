@@ -29,7 +29,7 @@ clang $strict -DSPACE -DEFFECT -DLOOKS -DTURN -DBEHIND -DSURFACES -DSHADE -DFIGU
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/glass-over
 clang $strict -DSPACE -DSHADE -DSKY -DMIRRORS -DLAMPS -DBLOOM -DSPRAYS -DCOARSE=true -DPAUSE=66 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/liblake.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/lake
-clang $strict -DSPACE -DSURFACES -DSHADE -DFIGURES -DCROWDS -DSKY -DLAMPS -DBLOOM -DPAUSE=0 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/liblanterns.a $out/libdecoder.a \
+clang $strict -DSPACE -DSURFACES -DSHADE -DFIGURES -DCROWDS -DDEPTHS -Wl,--wrap=fl_load -DSKY -DLAMPS -DBLOOM -DPAUSE=135 -DPAUSE_ROW=94 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/liblanterns.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/lanterns
 clang $strict -D_GNU_SOURCE -DSPACE -DGRAINS -ffunction-sections -Wl,--gc-sections -Wno-unused-function -I$out platform/gpu/tests/grains.c -lEGL -lGLESv2 -lm -o $out/grains
 clang $strict -DSPACE -DGRAINS -Wno-unused-function -I$out platform/gpu/tests/dust.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libdust.a $out/libdecoder.a \
