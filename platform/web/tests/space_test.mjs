@@ -58,6 +58,10 @@ try {
   await stall(chip, false)
   await chip.waitForTimeout(200)
   assert.equal(await apart(chip, before, await chip.screenshot()), 0)
+
+  // Where the chip is lost from the start, the core draws.
+  const lost = await open("#lost"), same = await open("#cpu")
+  assert.equal(await apart(lost, await same.screenshot(), await lost.screenshot()), 0)
   console.log(`ok, ${off} of ${700 * 560} pixels differ between the chip and the core`)
 } finally {
   await close()

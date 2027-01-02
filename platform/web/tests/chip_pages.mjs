@@ -29,8 +29,15 @@ export const pagesOf = async app => {
     await page.addInitScript(real => {
       // A page that moves from its first frame on may never be idle.
       window.requestIdleCallback = (run, { timeout } = {}) => { if (timeout) setTimeout(run, timeout) }
+      const context = HTMLCanvasElement.prototype.getContext
+      if (location.hash === "#lost") { // a browser that has no chip left and hands out a lost one
+        HTMLCanvasElement.prototype.getContext = function (...all) {
+          const got = context.apply(this, all)
+          if (all[0] === "webgl2") got.getExtension("WEBGL_lose_context").loseContext()
+          return got
+        }
+      }
       if (location.hash === "#texture") { // a canvas without samples, so that a space needs a texture
-        const context = HTMLCanvasElement.prototype.getContext
         HTMLCanvasElement.prototype.getContext = function (kind, how) { return context.call(this, kind, { ...how, antialias: false }) }
       }
       // A chip that says that each picture takes it 30 ms, and one that does not say how long it takes, as in Safari on a phone.
@@ -71,7 +78,7 @@ export const pagesOf = async app => {
     }, real)
     await page.goto(`http://127.0.0.1:${server.address().port}/${how}`)
     // The pixels of the core have a canvas of their own until the chip takes over.
-    await page.waitForFunction(count => window.flodd && document.querySelectorAll("canvas").length === count && !document.getElementById("first"), how === "#soft" ? 2 : 1)
+    await page.waitForFunction(count => window.flodd && document.querySelectorAll("canvas").length === count && !document.getElementById("first"), how === "#soft" || how === "#lost" ? 2 : 1)
     if (real === undefined) await go(page, 1500)
     return page
   }

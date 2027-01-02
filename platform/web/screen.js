@@ -90,7 +90,8 @@ function openGpu(canvas, { vert, frag }, core, redraw) {
   fine = false
 //#endif
   const gl = canvas.getContext("webgl2", { alpha: false, antialias: fine, depth: fine })
-  if (!gl) return null
+  // A browser that has none left may hand out one that is lost already, as Safari does.
+  if (!gl || gl.isContextLost()) return null
   gl.into = canvas // what is drawn into, for the parts that need its size
   const real = gl.getExtension("WEBGL_debug_renderer_info")
   if (/swiftshader|llvmpipe|softpipe|basic render/i.test(gl.getParameter(real ? real.UNMASKED_RENDERER_WEBGL : gl.RENDERER))) {
@@ -128,7 +129,7 @@ function openGpu(canvas, { vert, frag }, core, redraw) {
     gpu.behind = DEVICE.behind?.(gl, link)
   }
   gpu.start()
-  gpu.ready = () => all.every(done)
+  gpu.ready = () => !gl.isContextLost() && all.every(done)
   // Whether something in sight still waits for its shaders.
   gpu.late = () => gpu.effect?.late.size || gpu.space?.away.size
   return gpu
@@ -166,6 +167,7 @@ function quickScreen(core, canvas, shaders, redraw, gpu) {
   over.ariaHidden = true
   let screen = pixelScreen(e, app, over), size, shown = 0, ready, last, rests = false
   const wait = () => {
+    if (gpu.gl.isContextLost()) return // it stays with the pixels
     if (!gpu.ready()) return setTimeout(wait, 20)
     screen.close()
     screen = gpuScreen(e, app, canvas, gpu, redraw)
