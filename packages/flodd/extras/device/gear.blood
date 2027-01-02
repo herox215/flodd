@@ -9,6 +9,19 @@ pub fn Work.pick_file<Msg>(mut w: Work<Msg>, kinds: str, move then: Msg) -> u32 
 @inline(never)
 priv fn device_pick(kinds: str) -> Order { Order { job: .Pick, name: kinds.clone() } }
 
+/// Reads a file of the app itself, from `assets/`: a sound, a level, a table or a large [[Model]]. The reply has its bytes. Each build packs the files whose
+/// full name stands between quotes in the app's source, and the app does not get larger by them: a browser loads one when it is asked for, and keeps it.
+///
+/// ```
+/// .Start => { let _ = w.asset("jump.mp3", .Jump); let _ = w.asset("cave.txt", .Cave) }
+/// .Jump => if move w.reply() is .Ok(r) { s.jump = move r.body }          // for `w.play(flodd.Sound { bytes: s.jump.clone() }, .Heard)`
+/// .Cave => if w.reply() is .Ok(r) { s.map = flodd.TileMap.of(r.text().lines(), 16.0, "#", "-") }
+/// ```
+pub fn Work.asset<Msg>(mut w: Work<Msg>, name: str, move then: Msg) -> u32 { w.ask(device_asset(name), move then) }
+
+@inline(never)
+priv fn device_asset(name: str) -> Order { Order { job: .Asset, name: name.clone() } }
+
 /// Puts a text on the clipboard. Browsers allow it only in answer to a tap or key.
 pub fn Work.copy_text<Msg>(mut w: Work<Msg>, text: str) { let _ = w.order(device_clip(text)) }
 

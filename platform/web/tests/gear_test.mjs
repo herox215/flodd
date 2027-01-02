@@ -8,7 +8,7 @@ import { extname } from "node:path"
 import { createRequire } from "node:module"
 const { chromium } = createRequire(import.meta.url)("playwright")
 
-const KINDS = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".fonts": "application/octet-stream" }
+const KINDS = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".fonts": "application/octet-stream", ".txt": "text/plain" }
 const root = new URL("../../../", import.meta.url)
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://x").pathname.replace(/\/$/, "/index.html")
@@ -60,6 +60,14 @@ const tests = {
     await tap("Choose a file")
     await (await picker).setFiles({ name: "list.csv", mimeType: "text/csv", buffer: Buffer.from("a;b\n1;2") })
     await says("list.csv: 7 bytes, text/csv")
+  },
+  async "a file of the app is loaded when it asks for it"() {
+    const { page, tap, says } = await open()
+    const loaded = () => page.evaluate(() => performance.getEntriesByType("resource").filter(e => /fox\.[0-9a-f]+\.txt$/.test(e.name)).length)
+    assert.equal(await loaded(), 0)
+    await tap("Read a file")
+    await says("8 lines in fox.txt")
+    assert.equal(await loaded(), 1)
   },
   async "a text gets to the clipboard"() {
     const { page, tap, says } = await open()

@@ -9,6 +9,7 @@ if [ "${uses/ device/}" != "$uses" ]; then c+=(-DDEVICE); more+=("$here"/device.
 if [ "${uses/ gear/}" != "$uses" ]; then c+=(-DGEAR); more+=("$here/gear_window.m" "$apple/gear.m" -framework AVFoundation -framework CoreMedia -framework UniformTypeIdentifiers -framework Network); fi
 case " $uses " in *" all "*|*" sound "*) c+=(-DSOUNDS) ;; esac
 case " $uses " in *" all "*|*" held "*|*" rumble "*) c+=(-DHOLDS); more+=("$desk/held.c" "$apple/held.m" -framework GameController) ;; esac
+case " $uses " in *" all "*|*" asset "*) c+=(-DASSETS) ;; esac
 case " $uses " in *" all "*|*" rumble "*) c+=(-DRUMBLES); more+=(-framework CoreHaptics) ;; esac
 case " $uses " in *" all "*|*" view "*) c+=(-DVIEW); more+=("$apple/views.m" -framework AVKit -framework AVFoundation -framework CoreMedia -framework WebKit) ;; esac
 case " $uses " in *" all "*|*" place "*|*" exact "*) c+=(-DPLACES); more+=("$apple/where.m" -framework CoreLocation) ;; esac

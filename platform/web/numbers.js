@@ -61,7 +61,7 @@ export const ORDER = {
   photo: 16, note: 17, query: 18, change: 19, place: 20, scan: 21, now: 22, pick: 23,
   clip: 24, buzz: 25, awake: 26, sound: 27, socket: 28, tell: 29, shortcuts: 30, returned: 31,
   online: 32, views: 33, secret: 34, prove: 35, enter: 36, record: 37, recorded: 38, stream: 39,
-  talk: 40, full: 41, call: 42, controls: 43, compute: 44, catch: 45, rumble: 46
+  talk: 40, full: 41, call: 42, controls: 43, compute: 44, catch: 45, rumble: 46, asset: 47
 }
 // RESULT: how an order ends. From 100 on it is the status of an HTTP reply.
 export const RESULT = {

@@ -82,6 +82,10 @@ fn App.carry_out(mut a: App, raw: [u8]) needs { Agent } fails { Problem, std.sys
         flodd.embed.SHORTCUTS => { let all = std.text.split_whitespace(lossy(body)); a.host.shortcuts_id = id; a.host.shortcuts = all.map { w => w.clone() } }
         flodd.embed.CONTROLS => { a.host.hands.order = .Some(id); a.tell_hands()? }
         flodd.embed.CATCH => { a.says("caught the mouse"); a.host.hands.caught = .Some(id); a.tell_mouse(0.0, 0.0, 0.0)? }
+        flodd.embed.ASSET => {
+            let all = (try command.tools.assets_of(a.name)).ok() ?? []
+            if all.find({ p => command.tools.name_of(p) == name }) is .Some(p) { let bytes = std.sys.Fs.read(p)?; a.says("read $name, ${bytes.len()} bytes"); a.answer(id, flodd.embed.DONE, "", bytes)? } else { a.answer(id, flodd.embed.MISSING)? }
+        }
         flodd.embed.RUMBLE => a.says("gamepad ${ms >> 27} trembles for ${ms & 8191} ms")
         flodd.embed.ONLINE => a.answer(id, flodd.embed.DONE)?
         flodd.embed.VIEWS => for line in lossy(body).split("\u{1e}") {

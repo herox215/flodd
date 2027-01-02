@@ -102,6 +102,8 @@ pub enum Job {
     Catch
     /// Let a gamepad tremble, see `held.blood`: from the highest bits on 5 for its number, 7 for each motor in percent, and 13 for the milliseconds.
     Rumble
+    /// Read the file `name` of the app itself, see `gear.blood`.
+    Asset
 }
 
 /// One piece of work for the host. What `name`, `head` and `ms` mean depends on the job.

@@ -365,6 +365,8 @@ permission, only for those. `examples/device` shows them all. What each adds, co
 ```blood
 .Open => { let _ = w.pick_file(".csv,application/pdf", .Opened) }           // any file; "" for all kinds
 .Opened => if move w.reply() is .Ok(r) { s.name = r.header("Name") ?? ""; s.data = move r.body }
+.Start => { let _ = w.asset("jump.mp3", .Jump) }                            // a file of the app itself, from `assets/`
+.Jump => if move w.reply() is .Ok(r) { s.jump = move r.body }               // its bytes, or `r.text()` of a level or a table
 .Copy => w.copy_text(s.code)
 .Turned => w.buzz(.Tick)                                                    // a tremble: .Tick .Push .Done .Wrong
 .Film => w.full_screen(.Sideways)                                            // no bars, and a phone on its side; or .On, .Off; in a browser only for a tap
@@ -390,6 +392,10 @@ permission, only for those. `examples/device` shows them all. What each adds, co
 each, a shortcut 0.5 KB, a sound 1 KB and a line 3.6 KB of WebAssembly, and at most 1.1 KB of script for all of them but a sound, which takes 1.5 KB, and a line, which takes 0.4 KB.
 
 - Web, Android, iOS, Linux and macOS have all of them. A computer does not tremble, and a terminal answers `.Err(.Refused)`, but `w.shortcuts` and `w.when_back` work there, and `w.when_online` answers after five seconds.
+- `w.asset` reads any file in `assets/` but a picture: sounds, levels, tables and the text of a large model. Each build packs those whose full name stands between quotes in the source,
+  so write the names out, as for pictures. In a browser each is a file of its own beside the page, which is loaded when the app asks for it and then kept, so a game with a hundred levels
+  starts as fast as one with two. An app with `"offline": true` has them all without a network. Elsewhere they lie in the app. `.Err(.Missing)` says that there is none, and `flodd run`
+  and `check` name the line.
 - Sounds play on Linux only where the parts of GStreamer are installed, and in a browser only after the first tap. Linux knows no `side`, and there `speed` is only for a WAV and stays as it began.
 - In a browser and on an iPhone and a Mac, `bytes` of up to 1 MB and ten seconds play through one speaker that stays open, so that a game can begin many in a second and no picture waits for them.
   Longer sounds and a `url` have a player each, which Safari on an iPhone takes some pictures to start, so begin them where nothing moves. Such a player has no `side` in a browser, and with `bytes` it gets
@@ -1764,7 +1770,7 @@ the same with each call. Where a platform lacks something it does nothing or ans
 | `w.catch_mouse` | yes | no | yes | no | yes | no |
 | `w.compute` | yes | yes | yes | yes | yes | no |
 | `w.share`, `w.share_file`, `w.photo`, `w.notify`, `w.remind`, `w.withdraw`, `w.locate`, `w.locate_exactly`, `w.scan` | yes | yes | yes | yes | yes | no |
-| `w.pick_file`, `w.copy_text` | yes | yes | yes | yes | yes | no |
+| `w.pick_file`, `w.asset`, `w.copy_text` | yes | yes | yes | yes | yes | no |
 | `w.buzz` | yes | yes | yes | yes | no | no |
 | `w.stay_awake`, `w.full_screen`, `w.play`, `w.tune` | yes | yes | yes | yes | yes | no |
 | `w.products`, `w.buy`, `w.purchases`, `w.finish_purchase` | no | yes | no | no | no | no |

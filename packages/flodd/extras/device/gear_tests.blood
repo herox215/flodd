@@ -1,7 +1,7 @@
 namespace flodd
 
 @derive(Copy, Eq)
-priv enum Chore { Join, Line, Say, Leave, Keys, Pick, Loud, Faster, Rest }
+priv enum Chore { Join, Line, Say, Leave, Keys, Pick, Loud, Faster, Cave, Rest }
 
 priv struct Talk { line: u32 = 0, heard: Vec<str> = [] }
 
@@ -15,6 +15,7 @@ priv fn talk_on(mut s: Talk, move m: Chore, mut w: Work<Chore>) {
         .Pick => { let _ = w.pick_file(".csv", .Rest) }
         .Loud => s.line = w.play(Sound { url: "a.mp3", volume: 0.5, from: 1500.0, loops: true }, .Rest)
         .Faster => w.tune(s.line, Sound { volume: 0.25, speed: 1.5, side: -0.5 })
+        .Cave => { let _ = w.asset("cave.txt", .Rest) }
         .Rest => s.heard.push(match move w.reply() { .Ok(r) => "${r.header("name") ?? ""} ${r.text()}", .Err(e) => "$e" })
     }
 }
@@ -57,6 +58,8 @@ test "the other orders say all that the host needs" {
         assert app.answer(l.id, .Ok(Reply { }), talk_on)
         app.send(.Faster, talk_on)
         assert app.next_order() is .None
+        app.send(.Cave, talk_on)
+        assert app.next_order() is .Some(c) && c.job == .Asset && c.name == "cave.txt"
         app.send(.Pick, talk_on)
         let .Some(p) = app.next_order() else { assert false; return }
         assert p.name == ".csv" && app.answer(p.id, .Ok(Reply { headers: [Header { name: "Name", value: "a.csv" }], body: std.bytes.of_str("1;2") }), talk_on)

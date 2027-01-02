@@ -179,6 +179,7 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - A website that people should find has `"site": "https://example.com/"` in `flodd.json` and a file `web/paths`, `ui.label("What it shows")` before each picture that matters, and titles from `w.address`.
   The build makes the pages, the pictures of shared links and `sitemap.xml`. Several `"languages"`, `"unlisted"` pages and the address `404` are there too: the guide, "Found by search engines", and `examples/walks`.
 - People can install every website as an app. `"offline": true` in `flodd.json` lets it start without a network, and `web/icon.png` with 512 by 512 pixels, or a plain `web/icon.svg`, is its icon: the guide, "Install as an app".
+- A sound, a level or a table of the app itself lies in `assets/` and comes with `w.asset("jump.mp3", .Jump)`, its bytes in `w.reply()`.
 - Files, the clipboard, sounds, shortcuts of a keyboard, a web socket: the guide, "Files, sounds, shortcuts and lines to a server".
 - A token or password never goes into `w.save`: `w.keep_secret` and `w.secret`. Signing in with OAuth is `w.sign_in`, Touch ID or a fingerprint `w.confirm_person`, the microphone `w.record`: the guide, "Secrets, signing in and the microphone".
 - Messages from a server while the app is closed are `w.push_on`, purchases `w.buy`, a device with Bluetooth `w.find_bluetooth`. What Flodd has no block for is Java in `android/`, JavaScript in `web/` and Objective-C in `ios/` behind `w.call`, and `ui.native_view` for a view such as a live camera on Android and the web,

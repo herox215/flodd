@@ -158,6 +158,14 @@ final class Jobs {
                 running.put(id, () -> main.removeCallbacks(ring));
                 main.postDelayed(ring, ms);
                 break;
+            case Order.ASSET:
+                if (Has.ASSET) storage.execute(() -> {
+                    Reply read;
+                    try { read = new Reply(Result.DONE, "", FloddView.asset(context.getAssets(), "files/" + name)); } catch (IOException e) { read = new Reply(Result.MISSING); }
+                    Reply result = read;
+                    main.post(() -> answer(id, result));
+                });
+                break;
             case Order.LOAD: case Order.SAVE: case Order.REMOVE:
                 if (Has.KEEP) storage.execute(() -> {
                     Reply result = store(kind, name, body);

@@ -10,7 +10,7 @@ enum { KEY_TAB = KEY_REDO + 1, KEY_SPACE, KEY_PAGE_UP, KEY_PAGE_DOWN };
 
 // A file inside the program. The build writes the list: both fonts, then the pictures, then one without a name.
 typedef struct { const char *name; const uint8_t *from, *to; } DeskFile;
-extern const DeskFile desk_files[];
+extern const DeskFile desk_files[], desk_assets[]; // the font and the pictures, and what `w.asset` reads
 
 // Bytes that grow.
 typedef struct { uint8_t *at; size_t len, room; } Bytes;

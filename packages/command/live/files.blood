@@ -15,6 +15,8 @@ fn Files.stamps(f: Files, kinds: Vec<str>) -> str needs { std.sys.Fs } fails { s
     let found: Vec<str> = []
     if f.source.is_empty() { for top in ["packages", "examples", "assets", "platform/gpu", "platform/web", "platform/dev"] { look(top, kinds, false, mut found)? } } else { look(f.source, kinds, true, mut found)? }
     if !f.mock.is_empty() { look("${if f.source.is_empty() { "examples/${f.app}" } else { f.source }}/mocks", [""], false, mut found)? }
+    // A page also has files of any other kind in it, for `w.asset`.
+    if kinds.len() > 1 { look("${if f.source.is_empty() { "" } else { "${f.source}/" }}assets", [""], false, mut found)? }
     found.sort()
     command.tools.hash(std.bytes.of_str(std.text.join(found, "\n")))
 }

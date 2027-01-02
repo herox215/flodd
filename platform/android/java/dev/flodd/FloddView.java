@@ -503,7 +503,7 @@ final class FloddView extends View implements SurfaceHolder.Callback2, Choreogra
 
     @Override public InputConnection onCreateInputConnection(EditorInfo info) { return Has.TEXTS ? text.connect(info) : null; }
 
-    private static byte[] asset(AssetManager assets, String name) throws IOException {
+    static byte[] asset(AssetManager assets, String name) throws IOException {
         try (InputStream in = assets.open(name)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] part = new byte[65536];
