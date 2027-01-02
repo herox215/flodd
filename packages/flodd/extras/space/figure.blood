@@ -6,11 +6,11 @@
 namespace flodd
 
 /// A figure from a file. As a [[Space.model]] it stands still.
-@derive(Eq)
+@derive(Eq, Keep)
 pub struct Figure { id: u64, data: str }
 
 /// A figure with pictures on it, see [[PaintedModel]].
-@derive(Eq)
+@derive(Eq, Keep)
 pub struct PaintedFigure { id: u64, data: str }
 
 impl Shaped for Figure {

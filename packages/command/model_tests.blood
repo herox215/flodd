@@ -66,12 +66,16 @@ test "a figure comes with its picture, its bones and only the keys that it needs
     let p = s.pack("twig")?
     assert p.kind == "PaintedFigure" && p.pictures.len() == 1 && p.pictures[0].starts_with("twig")
     assert p.clips.len() == 1 && p.clips[0].0 == "BEND_DOWN" && p.clips[0].1 == 1.0
-    let code = p.code("app", "twig")
+    let code = p.code("app", "twig", false)
     assert code.contains("const TWIG: flodd.PaintedFigure") && code.contains("const TWIG_BEND_DOWN: flodd.Clip = flodd.Clip { index: 0, seconds: 1.0 }") && code.contains("\"${p.pictures[0]}\"")
+    // Apart from the code there is a function that makes it of the text of its file, with the same number.
+    let apart = p.code("app", "twig", true)
+    assert apart.contains("\nfn twig_from(text: str) -> flodd.PaintedFigure { flodd.PaintedFigure { id: ") && !apart.contains(p.data) && apart.contains("\"twig.model\"") && apart.contains("const TWIG_BEND_DOWN")
+    assert apart.split("{ id: ")[1].split(",")[0] == code.split("{ id: ")[1].split(",")[0]
     // Its bones have no names, and with them each has a constant.
     assert p.bones.is_empty()
     let named = read_glb(twig(TWIG.replace("{\"translation\":[0,0.5,0]}", "{\"name\":\"Hand.R\",\"translation\":[0,0.5,0]}"))?)?.pack("twig")?
-    assert named.data == p.data && named.code("app", "twig").contains("const TWIG_HAND_R: flodd.Bone = flodd.Bone { index: 1, at: flodd.V3 { x: -0.500, y: 0.000, z: 0.000 } }")
+    assert named.data == p.data && named.code("app", "twig", false).contains("const TWIG_HAND_R: flodd.Bone = flodd.Bone { index: 1, at: flodd.V3 { x: -0.500, y: 0.000, z: 0.000 } }")
     // The key in the middle lies on the way between the other two.
     let bare = read_glb(twig(TWIG.replace("\"count\":3,\"type\":\"SCALAR\"", "\"count\":2,\"type\":\"SCALAR\""))?)?.pack("twig")?
     assert bare.data.len() == p.data.len() && bare.clips[0].1 == 0.5
@@ -106,6 +110,14 @@ test "a shape never goes over a picture of somebody else" {
         assert std.sys.Fs.read("assets/fern.png")?.len() == 3 && !std.sys.Fs.exists("fern.blood")?
         std.sys.Fs.remove("assets/fern.png")?
         for _ in 0..2u64 { model(o)?; assert std.sys.Fs.read("assets/fern.png")?.len() > 3 && std.sys.Fs.exists("fern.blood")? }
+        // Beside the picture lies the shape itself, if it should, and the code says what to make of it.
+        o.given.insert("to", "assets")
+        model(o)?
+        let code = std.sys.Fs.read_text("fern.blood")?
+        assert std.sys.Fs.read_text("assets/fern.model")? == read_glb(twig(TWIG)?)?.pack("fern")?.data && code.contains("fn fern_from(text: str)") && !code.contains("const FERN:")
+        o.given.insert("to", "elsewhere")
+        let strange: Option<()> = try model(o)
+        assert strange is .None
     }
 }
 

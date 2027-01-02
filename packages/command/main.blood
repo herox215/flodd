@@ -25,7 +25,8 @@ flodd creates and builds apps.
   flodd test [NAME...]    plays the tests that `flodd run --save` made, --on PLATFORM in the running app; `flodd test -h` tells more
   flodd check             compiles, tests and tries out the app, and prints what to fix
   flodd api [WORD...]     looks up what an app can be made of
-  flodd model FILE.glb    writes a shape or a figure that moves as code for `Ui.space`, into the current folder, and its pictures into assets/
+  flodd model FILE.glb    writes a shape or a figure that moves as code for `Ui.space`, into the current folder, and its pictures into assets/;
+                          with `--to assets` the shape lies there as well, and the app reads it when it needs it
   flodd lottie FILE.json  writes an animation as code for `Ui.lottie`, into the current folder
   flodd effect FILE.frag  writes a shader as code for `Ui.effect`, into the current folder
   flodd mcp [FOLDER]      does all of this for an agent that has no shell, as an MCP server; `flodd mcp -h` tells more
@@ -73,7 +74,7 @@ priv fn run(args: Vec<str>) -> u8 needs { command.agent.Agent, std.sys.Tty, std.
         "serve" if args.len() < 2 => fail Refused { why: "say which website, as in `flodd serve build/release/web`", usage: true }
         "serve" => return command.live.serve(args[1], command.live.port_of(args.get_cloned(2) ?? "0")?)?
         "mcp" => return serve(args.slice(1, args.len()))?
-        "model" => model(Options.read(args, [])?)?
+        "model" => model(Options.read(args, ["to"])?)?
         "lottie" => lottie(Options.read(args, [])?)?
         "effect" => command.effect.write(Options.read(args, [])?)?
         "help" | "--help" | "-h" => std.sys.Stdio.write_out(help_text())?

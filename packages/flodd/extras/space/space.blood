@@ -44,7 +44,7 @@ pub struct Camera {
 }
 
 /// A shape from a file, which `flodd model FILE.glb` writes into the app as a constant.
-@derive(Eq)
+@derive(Eq, Keep)
 pub struct Model { id: u64, data: str }
 
 /// Three directions and a place: how something lies in what is around it.

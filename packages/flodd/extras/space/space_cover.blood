@@ -9,7 +9,7 @@ priv struct Spot2 { x: f32, y: f32 }
 
 /// A model with pictures on it, which `flodd model FILE.glb` writes into the app as a constant. `ui` needs no word about the pictures: the
 /// comment above the constant names their files, and the build packs what the source names.
-@derive(Eq)
+@derive(Eq, Keep)
 pub struct PaintedModel { id: u64, data: str }
 
 impl Shaped for PaintedModel {

@@ -1,6 +1,6 @@
 /// `flodd model FILE.glb` writes a shape as Blood code, so that an app has it from the first picture on and needs no code to read such
 /// files. It is as small as it can be there: numbers of twelve bits, and each corner once. `Digits.mesh` of packages/flodd reads it. The pictures of
-/// the shape become files in `assets`, and what moves in it is in `model_moves.blood`.
+/// the shape become files in `assets`, and what moves in it is in `model_moves.blood`. With `--to assets` the same text is a file there, too.
 namespace command
 
 /// The part of a glTF 2.0 file that says what is where. https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html
@@ -107,6 +107,8 @@ struct Packed { kind: str, data: str, corners: u64, faces: u64, wide: f32, high:
 
 fn model(o: Options) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sys.IoError } {
     if o.words.len() != 1 { fail Refused { why: "write `flodd model FILE.glb`", usage: true } }
+    let apart = o.given.contains("to")
+    if apart && o.given.get_cloned("to") != .Some("assets") { fail Refused { why: "a shape goes into the code, or with `--to assets` into that folder", usage: true } }
     let file = o.words[0].clone()
     let stem = plain_name((try std.path.file_name(file)).unwrap_or(file.clone()).replace(".glb", ""))
     let (p, dir) = code_home(stem, file, "model")?
@@ -115,40 +117,50 @@ fn model(o: Options) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sy
     let to = "$stem.blood"
     // A picture that is there before the shape is one of somebody else.
     let again = std.sys.Fs.exists(std.path.join(dir, to))?
-    for one in packed.pictures {
+    let files = packed.pictures.clone()
+    if apart { files.push("$stem.model") }
+    for one in files {
         if !again && std.sys.Fs.exists(std.path.join(dir, "assets/$one"))? { fail Refused { why: "assets/$one is there already and is something else. Give $file another name." } }
     }
-    put(std.path.join(dir, to), std.bytes.of_str(packed.code(p.name, stem)))?
+    put(std.path.join(dir, to), std.bytes.of_str(packed.code(p.name, stem, apart)))?
+    if !files.is_empty() { let _ = try std.sys.Fs.create_dir(std.path.join(dir, "assets")) }
+    if apart { put(std.path.join(dir, "assets/$stem.model"), std.bytes.of_str(packed.data))? }
     let bytes: u64 = 0
     for i in 0..packed.pictures.len() {
-        let _ = try std.sys.Fs.create_dir(std.path.join(dir, "assets"))
         let covers = shape.pictures()
         put(std.path.join(dir, "assets/${packed.pictures[i]}"), shape.covers[covers[i]].file)?
         bytes += shape.covers[covers[i]].file.len()
     }
     let name = stem.upper()
     let say = "$to: ${packed.faces} faces, ${packed.data.len() / 1000 + 1} KB."
+    if apart {
+        say.push(" They are in assets/$stem.model, which `w.asset(\"$stem.model\", ..)` reads. Keep `${stem}_from(r.text())` of its reply in the state.")
+        name = "s.$stem"
+    }
     if packed.clips.is_empty() { say.push(" Show it in a space with `g.model($name, flodd.Solid { })`") } else {
-        say.push(" Show it in a space with `g.figure($name, [${name}_${packed.clips[0].0}.at(t)], flodd.Solid { })`, where `t` is `ui.seconds(true)`")
+        say.push(" Show it in a space with `g.figure($name, [${stem.upper()}_${packed.clips[0].0}.at(t)], flodd.Solid { })`, where `t` is `ui.seconds(true)`")
     }
     say.push("; its longest side is 1 then.")
     if packed.pictures.len() == 1 { say.push("\nIts picture is assets/${packed.pictures[0]}, ${bytes / 1000 + 1} KB.") }
     if packed.pictures.len() > 1 { say.push("\nIts pictures are assets/${std.text.join(packed.pictures, ", assets/")}, ${bytes / 1000 + 1} KB together.") }
-    if !packed.clips.is_empty() { say.push("\nIts movements are ${std.text.join(packed.clips.map { c => "${name}_${c.0}" }, ", ")}.") }
-    if !packed.bones.is_empty() { say.push("\n`g.on_bone` puts something on one of its bones: ${std.text.join(packed.bones.map { b => "${name}_${b.0}" }, ", ")}.") }
+    if !packed.clips.is_empty() { say.push("\nIts movements are ${std.text.join(packed.clips.map { c => "${stem.upper()}_${c.0}" }, ", ")}.") }
+    if !packed.bones.is_empty() { say.push("\n`g.on_bone` puts something on one of its bones: ${std.text.join(packed.bones.map { b => "${stem.upper()}_${b.0}" }, ", ")}.") }
     if !shape.left.is_empty() { say.push("\nLeft out: ${std.text.join(shape.left, "; ")}.") }
-    if packed.data.len() > 200000 { say.push("\nThat is a lot for a page to load. A modelling program can make it of fewer faces.") }
+    if packed.data.len() > 200000 && !apart { say.push("\nThat is a lot for a page to load. With `--to assets` it comes when the app needs it, and a modelling program can make it of fewer faces.") }
     std.sys.Stdio.write_out("$say\n")?
 }
 
-fn Packed.code(p: Packed, app: str, stem: str) -> str {
+/// The code for the app. Of a shape that is `apart` it has all but the shape itself.
+fn Packed.code(p: Packed, app: str, stem: str, apart: bool) -> str {
     // The same shape has the same number, and none of those of a block and a ball.
     let id: u64 = 0xcbf29ce484222325
     for b in std.bytes.of_str(p.data) { id = (id ^ b.to_u64()).wrapping_mul(0x100000001b3) }
     let name = stem.upper()
     // The build packs the pictures that the source names.
     let on = if p.pictures.is_empty() { "" } else { " The pictures on it are \"${std.text.join(p.pictures, "\", \"")}\"." }
-    let out = "/// Made by `flodd model $stem.glb`: ${p.faces} faces and ${p.corners} corners, in the file ${p.wide} wide, ${p.high} high and ${p.deep} deep.$on\nnamespace $app\n\nconst $name: flodd.${p.kind} = flodd.${p.kind} { id: ${id | 1 << 63}, data: \"${p.data}\" }\n"
+    let out = "/// Made by `flodd model $stem.glb`: ${p.faces} faces and ${p.corners} corners, in the file ${p.wide} wide, ${p.high} high and ${p.deep} deep.$on\nnamespace $app\n\n"
+    let (kind, number) = ("flodd.${p.kind}", id | 1 << 63)
+    out.push(if apart { "/// The shape from the text of \"$stem.model\".\nfn ${stem}_from(text: str) -> $kind { $kind { id: $number, data: text.clone() } }\n" } else { "const $name: $kind = $kind { id: $number, data: \"${p.data}\" }\n" })
     for i in 0..p.clips.len() { out.push("const ${name}_${p.clips[i].0}: flodd.Clip = flodd.Clip { index: $i, seconds: ${p.clips[i].1} }\n") }
     for (bone, i, at) in p.bones { out.push("const ${name}_$bone: flodd.Bone = flodd.Bone { index: $i, at: flodd.V3 { x: ${three_digits(at.x)}, y: ${three_digits(at.y)}, z: ${three_digits(at.z)} } }\n") }
     out
