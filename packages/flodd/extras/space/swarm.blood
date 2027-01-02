@@ -46,8 +46,8 @@ priv struct SwarmView {
     reach: f32 = 0.0
     middle: V3 = V3 { }
     half: V3 = V3 { }
-    /// Whether the eye sees any.
-    seen: bool = true
+    /// Whether the eye sees any, and whether one could throw a shadow: 0 or [[NOT_SEEN]] and [[NOT_LIT]].
+    hidden: u32 = 0
     frame: Pose3 = STRAIGHT
     time: f32 = 0.0
     /// Only for a [[Crowd]]: how its solids look, and where they were after two steps; the numbers of these steps, and the widest ball. `time` is
@@ -201,7 +201,7 @@ priv fn copy_swarms(from: Vec<SwarmView>, mut to: Vec<SwarmView>, chip: bool) {
         to[i].frame = w.frame
         to[i].time = w.time
         to[i].reach = w.reach
-        to[i].seen = w.seen
+        to[i].hidden = w.hidden
         // A crowd does not hold its solids in its kinds, and its balls can get another mesh at any time. The same goes for grains.
         to[i].sand.words = w.sand.words.clone()
         if !w.sand.words.is_empty() || !w.crowd.is_empty() || !to[i].crowd.is_empty() || w.steps != to[i].steps {
@@ -218,6 +218,10 @@ priv fn copy_swarms(from: Vec<SwarmView>, mut to: Vec<SwarmView>, chip: bool) {
     }
 }
 
+/// What a run says with the number of its solids: the picture itself can do without them, or the one of the light.
+priv const NOT_SEEN: u32 = 0x80000000
+priv const NOT_LIT: u32 = 0x40000000
+
 /// What [[SwarmView.nearest]] answers for one that nobody sees.
 priv const OUT_OF_SIGHT: f32 = 1.0e9
 
@@ -232,6 +236,8 @@ fn SwarmView.nearest(w: SwarmView, s: Frustum) -> f32 {
     // One that turns is a ball and no box.
     -at.z - (if half.x == w.reach && half.y == w.reach { std.f32.min(far, w.reach * (f.a.z * f.a.z + f.b.z * f.b.z + f.c.z * f.c.z).sqrt()) } else { far })
 }
+
+fn SwarmView.is_hidden(w: SwarmView) -> bool { w.hidden == NOT_SEEN | NOT_LIT }
 
 /// The box around all of them. That of a crowd is only known by how far it reaches.
 fn SwarmView.extent(w: SwarmView) -> (V3, V3) { if w.crowd.is_empty() && w.sand.words.is_empty() { (w.middle, w.half) } else { (V3 { }, V3.all(w.reach)) } }

@@ -201,8 +201,10 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   const drawRuns = (words, cast) => {
     gl.bindBuffer(gl.ARRAY_BUFFER, bodies)
     let now, group = 0
-    for (let i = 0; i < (cast ? words[10] : words[3]); i++) {
-      const [slot, first, count, last] = words.subarray(HEAD + i * 4), m = all.get(slot), next = last & 0x7fff, long = last >> 15 & 1, from = swarmAt(words, last), [home, old, late] = words.subarray(from + 13), loose = next && home === 0xffffffff, which = cast + kind(m, last, home, old)
+    for (let i = 0, run = HEAD; i < (cast ? words[10] : words[3]); i++, run += 4) {
+      const first = words[run + 1], count = words[run + 2], last = words[run + 3]
+      if (count >>> (cast ? 30 : 31) & 1) continue // see NOT_SEEN in packages/flodd/extras/space/swarm.blood
+      const m = all.get(words[run]), next = last & 0x7fff, long = last >> 15 & 1, from = swarmAt(words, last), home = words[from + 13], old = words[from + 14], loose = next && home === 0xffffffff, which = cast + kind(m, last, home, old)
       if (i === words[10]) {
         gl.enable(gl.BLEND) // which does what `page` is for
         scene = { ...scene, page: CLEAR }
@@ -230,7 +232,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
         field(3, 3, gl.FLOAT, false, 20, first * 20, 1)
         field(7, 4, gl.UNSIGNED_BYTE, true, 20, first * 20 + 12, 1)
         field(8, 2, gl.UNSIGNED_BYTE, true, 20, first * 20 + 16, 1)
-        for (const [step, place, turn] of [[old, 4, 5], [late, 6, 9]]) {
+        for (const [step, place, turn] of [[old, 4, 5], [words[from + 15], 6, 9]]) {
           gl.bindBuffer(gl.ARRAY_BUFFER, all.get(step - 1).parts[0])
           field(place, 3, gl.FLOAT, false, 20, first * 20, 1)
           field(turn, 4, gl.SHORT, true, 20, first * 20 + 12, 1)
@@ -246,7 +248,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
         for (let k = 0; k < 3; k++) field(3 + k, 4, gl.FLOAT, false, 64, first * 64 + k * 16, 1)
         numbers(6, 4, 64, first * 64 + 48)
       }
-      gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.wide, 0, count)
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.wide, 0, count & 0x3fffffff)
     }
   }
 //#ifdef FIGURES LAMPS

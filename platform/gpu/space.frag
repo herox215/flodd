@@ -16,7 +16,7 @@ uniform sampler2D u_picture;
 #endif
 #ifdef SHADE
 uniform mat4x3 u_to; // from the eye to the picture of the light
-uniform highp vec4 u_shade; // how dark, how far off the surface to look, how wide a pixel is there, and how much nearer all is
+uniform highp vec4 u_shade; // how dark, how far off the surface to look, how soon they fade, and how much nearer all is
 uniform highp sampler2DShadow u_depths;
 #endif
 #ifdef LIT
@@ -63,11 +63,12 @@ void main() {
     float near = inversesqrt(dot(ray, ray));
     mediump float facing = max(toward, 0.0), open = 1.0;
 #ifdef SHADE
-    if (u_shade.x > 0.0 && facing > 0.0) {
+    mediump float shade = u_shade.x * clamp(5.0 + v_at.z * u_shade.z, 0.0, 1.0);
+    if (shade > 0.0 && facing > 0.0) {
         vec3 q = u_to * vec4(v_at + n * u_shade.y * sqrt(max(1.0 - toward * toward, 0.0)), 1.0);
-        float d = u_shade.z;
+        float d = 1.0 / float(textureSize(u_depths, 0).x);
         float lit = texture(u_depths, q + vec3(-d, -d, 0.0)) + texture(u_depths, q + vec3(d, -d, 0.0)) + texture(u_depths, q + vec3(-d, d, 0.0)) + texture(u_depths, q + vec3(d, d, 0.0));
-        open = 1.0 - u_shade.x * (1.0 - lit * 0.25);
+        open = 1.0 - shade * (1.0 - lit * 0.25);
     }
 #endif
     // How much the surface looks halfway between the sun and the eye, to the 32nd.

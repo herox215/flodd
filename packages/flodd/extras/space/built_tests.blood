@@ -53,7 +53,7 @@ test "what nobody sees is left out and comes back" {
     provide { std.sys.Host } {
         let e = built(false)?
         let all = e.app.ui.tree.extras.spaces[0].shapes.len()
-        assert all == 2 && e.app.ui.tree.extras.spaces[0].swarms[0].seen
+        assert all == 2 && !e.app.ui.tree.extras.spaces[0].swarms[0].is_hidden()
         e.show(0.0, 1, true)
         assert e.app.ui.tree.extras.spaces[0].shapes.len() == 1
         // Far to the side, but not so far that its edge is away as well.

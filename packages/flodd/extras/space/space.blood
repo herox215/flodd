@@ -131,6 +131,8 @@ priv struct Eye { focus: f32 = 1.0, sun: V3 = V3 { z: 1.0 }, sky: f32 = 0.0, mis
     /// Nothing is nearer than this. The closer it is to what is nearest, the finer the chip can tell what lies behind something else, and the sooner
     /// it leaves that out.
     near: f32 = NEAREST
+    /// How far from it shadows end, 0 for nowhere.
+    reach: f32 = 0.0
     coarse_if_slow: bool = false
 }
 
@@ -153,6 +155,8 @@ struct SpaceView {
     /// Some of them are, see [[Shape.loose]].
     loose: bool = false
     eye: Eye = Eye { }
+    /// What can throw a shadow that is seen, when they end somewhere.
+    light: Frustum = Frustum.open()
     /// Solids that move on their own, see `swarm.blood`.
     swarms: Vec<SwarmView> = []
     /// Only for an app with shapes of its own, see `built.blood`: where each of them is, which picture this is (in a list how
@@ -194,6 +198,10 @@ pub struct Space<Msg> {
     priv alike: Vec<Alike> = []
     priv bones: Vec<Pose3> = []
     priv dark: f32 = 0.0
+    priv reach: f32 = 0.0
+    /// For [[Space.shadows]], with the box that is `wide` times as wide as high.
+    priv camera: Camera = Camera { }
+    priv wide: f32 = 1.0
     /// See [[SpaceView.slots]]. `salt` is another number for each space.
     priv slots: Index = Index { }
     priv turn: u32 = 0
@@ -224,6 +232,9 @@ priv struct Pile {
     lens: Lens = Lens.open()
     ready: bool = false
     missed: bool = false
+    /// Whether shadows end somewhere, and then what can throw one that is seen.
+    casts: bool = false
+    light: Frustum = Frustum.open()
     /// How far something reaches from its middle that is 1 wide: more while a figure comes that stretches its arms.
     reach: f32 = 0.5
     /// See [[SpaceView.order]].
@@ -262,20 +273,24 @@ pub fn Ui.space_effect<Msg>(mut ui: Ui<Msg>, e: Effect, inputs: [f32], camera: C
 }
 
 priv fn Ui.start_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera) -> Space<Msg> {
-    let g = Space<Msg> { meshes: needs_space(mut ui.tree, n), swarms: last_swarms(mut ui.tree, n) }
+    let g = Space<Msg> { meshes: needs_space(mut ui.tree, n), swarms: last_swarms(mut ui.tree, n), camera: c }
     g.pile.shapes = spare_shapes(mut ui.tree, n)
     g.pile.inside = c.frame()
     let size = ui.tree.nodes[n.to_u64()].size
     g.pile.near = size.h * 0.5 * c.focus() * dots_per_unit()
+    if size.h > 0.0 { g.wide = size.w / size.h }
     let k = ui.tree.scene(ui.tree.nodes[n.to_u64()].id)
     g.slots = std.mem.take(mut ui.tree.extras.spaces[k].slots)
     g.turn = ui.tree.extras.spaces[k].turn.wrapping_add(1)
     g.salt = ui.tree.extras.spaces[k].id
     // A mirror shows what the eye does not see. Shadows and mirrors are mostly those of the picture before, see [[Ui.end_space]].
     if !has_mirror(ui.tree.extras.spaces[k].fx) {
-        let away = if ui.tree.extras.spaces[k].eye.dark > 0.0 { V3 { }.plus(g.pile.inside.way(c.sun), -1.0) } else { V3 { } }
+        let away = if ui.tree.extras.spaces[k].eye.dark > 0.0 && ui.tree.extras.spaces[k].eye.reach <= 0.0 { V3 { }.plus(g.pile.inside.way(c.sun), -1.0) } else { V3 { } }
         g.pile.sight = c.sight(size, away)
     }
+    // Until the space says it again.
+    g.pile.casts = ui.tree.extras.spaces[k].eye.dark > 0.0 && ui.tree.extras.spaces[k].eye.reach > 0.0
+    g.pile.light = ui.tree.extras.spaces[k].light
     if ui.in_frame { g.now = ui.now }
     g
 }
@@ -363,8 +378,7 @@ priv fn Pile.add(mut p: Pile, mesh: u32, s: Solid) {
     // a solid that could be the nearest so far needs one.
     let sides = 0.5 * (s.size.x.abs() + s.size.y.abs() + s.size.z.abs())
     let near = -at.z - sides
-    if near > p.sight.far || std.simd.boolx4.any(p.lens.side_at + p.lens.side_x * x + p.lens.side_y * y + p.lens.side_z * z < all(-sides)) { p.missed = true; return }
-    if near < p.first { p.first = std.f32.min(p.first, -at.z - 0.5 * s.size.length()) }
+    if near > p.sight.far || std.simd.boolx4.any(p.lens.side_at + p.lens.side_x * x + p.lens.side_y * y + p.lens.side_z * z < all(-sides)) { if p.leaves_out(at, sides) { return } } else if near < p.first { p.first = std.f32.min(p.first, -at.z - 0.5 * s.size.length()) }
     let mesh = if mesh == BALL { fit_ball(s.size.widest() * p.near, -at.z) } else { mesh }
     p.counts[mesh.to_u64()] += 1
     // Number by number, which takes a phone fewer steps than whole sizes and turns.
@@ -385,14 +399,21 @@ priv fn Pile.add_rare(mut p: Pile, mesh: u32, s: Solid) {
     }
     let frame = p.inside.holding(s)
     // Every mesh is at most 1 wide around its middle.
-    if p.sight.misses(frame.at, p.reach * (frame.a.length() + frame.b.length() + frame.c.length())) { p.missed = true; return }
-    p.first = std.f32.min(p.first, -frame.at.z - 0.5 * (frame.a.z.abs() + frame.b.z.abs() + frame.c.z.abs()))
+    let reach = p.reach * (frame.a.length() + frame.b.length() + frame.c.length())
+    if p.sight.misses(frame.at, reach) { if p.leaves_out(frame.at, reach) { return } } else { p.first = std.f32.min(p.first, -frame.at.z - 0.5 * (frame.a.z.abs() + frame.b.z.abs() + frame.c.z.abs())) }
     let mesh = if mesh == BALL { fit_ball(s.size.widest() * p.inside.a.length() * p.near, -frame.at.z) } else { mesh }
     while p.counts.len() <= mesh.to_u64() { p.counts.push(0) }
     if s.color.a == 255 { p.counts[mesh.to_u64()] += 1 } else { p.clear.push(p.shapes.len().to_u32()) }
     p.shapes.push(Shape { frame, color: s.color.packed(), gloss: s.gloss, glow: s.glow, what: mesh })
 }
 
+/// Whether what the eye does not see can stay away, because it throws no shadow that is seen.
+@inline(never)
+priv fn Pile.leaves_out(mut p: Pile, at: V3, reach: f32) -> bool {
+    if p.casts && !p.light.misses(at, reach) { return false }
+    p.missed = true
+    true
+}
 
 @inline(always)
 fn V3.widest(v: V3) -> f32 {
@@ -463,7 +484,7 @@ priv fn Ui.end_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera, move g: Space<Msg>
     if g.pile.missed {
         // What was left out depends on the size of the box, and on whether there are shadows and a mirror.
         let _ = hears_size(mut ui.tree, n)
-        if g.dark > 0.0 && ui.tree.extras.spaces[k].eye.dark == 0.0 || has_mirror(g.fx) { ui.animating = true }
+        if g.dark > 0.0 && (ui.tree.extras.spaces[k].eye.dark == 0.0 || ui.tree.extras.spaces[k].eye.reach != g.reach) || has_mirror(g.fx) { ui.animating = true }
     }
     ui.tree.extras.spaces[k].order = std.mem.take(mut g.pile.order)
     // Most spaces have no bones, and then both lists are empty.
@@ -477,11 +498,14 @@ priv fn Ui.end_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera, move g: Space<Msg>
     let first = g.pile.first
     for w in mut ui.tree.extras.spaces[k].swarms {
         let near = w.nearest(g.pile.sight)
-        if w.seen != near < OUT_OF_SIGHT { w.seen = !w.seen; changed = true }
+        let lit = if g.pile.casts { w.nearest(g.pile.light) < OUT_OF_SIGHT } else { near < OUT_OF_SIGHT }
+        let hidden = (if near < OUT_OF_SIGHT { 0 } else { NOT_SEEN }) | (if lit { 0 } else { NOT_LIT })
+        if w.hidden != hidden { w.hidden = hidden; changed = true }
         first = std.f32.min(first, near)
     }
     let home = c.frame()
-    let eye = Eye { focus: c.focus(), sun: home.way(c.sun).unit(), sky: c.sky, mist: c.mist, home, dark: g.dark, near: std.f32.max(first * 0.9, NEAREST), coarse_if_slow: c.coarse_if_slow }
+    let eye = Eye { focus: c.focus(), sun: home.way(c.sun).unit(), sky: c.sky, mist: c.mist, home, dark: g.dark, reach: g.reach, near: std.f32.max(first * 0.9, NEAREST), coarse_if_slow: c.coarse_if_slow }
+    ui.tree.extras.spaces[k].light = g.pile.light
     let moves = ui.animating
     ui.tree.set_scene(k, n, move g.pile.shapes, move g.pile.counts, move g.pile.clear, eye, moves, changed)
     ui.tree.extras.spaces[k].parts.clear()
@@ -548,6 +572,7 @@ priv fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayLi
         out.extras.spaces[at].clear = t.extras.spaces[k].clear.clone()
         out.extras.spaces[at].glass = t.extras.spaces[k].glass.clone()
         out.extras.spaces[at].eye = t.extras.spaces[k].eye
+        out.extras.spaces[at].light = t.extras.spaces[k].light
         if parts.built && t.extras.spaces[k].slots.len > 0 {
             out.extras.spaces[at].order = t.extras.spaces[k].order.clone()
             out.extras.spaces[at].turn = t.extras.spaces[k].slots.len.to_u32()

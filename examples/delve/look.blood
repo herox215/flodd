@@ -103,7 +103,7 @@ priv fn scene(s: State, sky: flodd.Sky, mut ui: flodd.Ui<Msg>) {
     let camera = flodd.Camera { at: eye, to: eye.plus(s.ahead()), lens: if window.h > window.w { 80.0 } else { 62.0 }, sun, sky: 0.5, mist: s.range.to_f32() * 16.0 - 8.0, coarse_if_slow: true }
     ui.space(camera, flodd.Style { w: .Fill, h: .Fill }) { mut g =>
         g.sky(sky)
-        g.shadows(0.65)
+        g.shadows(0.65, 60.0)
         let (i, k) = plot_of(eye)
         for dz in -s.range..s.range + 1 {
             for dx in -s.range..s.range + 1 {

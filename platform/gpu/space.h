@@ -395,6 +395,7 @@ __attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uin
     int now = -1;
     uint32_t group = 0;
     for (uint32_t i = 0; i < runs; i++, run += 4) {
+        if (run[2] >> (cast ? 30 : 31) & 1) continue; // see NOT_SEEN in packages/flodd/extras/space/swarm.blood
         const FloddSolid *mesh = &s->all[run[0]];
         const uint32_t next = run[3] & 0x7fff, long_ones = run[3] >> 15 & 1;
         const uint32_t *swarm = swarms + (size_t)(next ? next - 1 : 0) * 16;
@@ -461,7 +462,7 @@ __attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uin
             for (GLuint k = 0; k < 3; k++) solid_field(3 + k, 4, GL_FLOAT, GL_FALSE, 64, first + k * 16, 1);
             solid_words(6, 4, 64, first + 48);
         }
-        glDrawElementsInstanced(GL_TRIANGLES, mesh->count, mesh->wide, NULL, (GLsizei)run[2]);
+        glDrawElementsInstanced(GL_TRIANGLES, mesh->count, mesh->wide, NULL, (GLsizei)(run[2] & 0x3fffffff));
     }
     return true;
 }

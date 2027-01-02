@@ -17,11 +17,11 @@
 ///   keeps from the eye, negative for a space that a slow chip may draw coarser, and how many runs; the lens, the direction to the light, the light in the shade and the mist as six `f32`; how many of the
 ///   runs are opaque; how many swarms; how many bones, always a multiple of 64; how many pixels wide and high the picture of the light is, 0 for no
 ///   shadows; how many words the effects have, 0 for none; and the width and the height of the glow in 16 bits each, 0 for none. Then it has
-///   - for each run the place of its mesh, its first solid, how many, and in the lower half 0 or, from 1 on, the swarm they are in, in the upper one 0 or,
+///   - for each run the place of its mesh, its first solid, how many with what [[NOT_SEEN]] says, and in the lower half 0 or, from 1 on, the swarm they are in, in the upper one 0 or,
 ///     from 1 on, the place of the picture on them. A run of a swarm has how many words come before its first solid instead, and 0x8000 if they are the long ones.
 ///     One of grains has 0x8000 if they are points instead of balls;
 ///   - for each swarm the frame that leads to the eye and the time as thirteen `f32`, its place, and two of no meaning;
-///   - with shadows, the numbers of a [[LightMap]] as sixteen `f32`: three directions and the place, `dark`, `step`, one through its side, and `slack`;
+///   - with shadows, the numbers of a [[LightMap]] as sixteen `f32`: three directions and the place, `dark`, `step`, `fade` and `slack`;
 ///   - twelve `f32` for each bone, see [[Pose3.rows]]. The first one moves nothing. Behind them is the grid of more than eight lamps, see
 ///     [[SpaceView.light_up]], which counts as bones too;
 ///   - the numbers of the effects as `f32`, see [[FX]], and behind them [[SPRAY]] for each spray;
@@ -94,7 +94,7 @@ priv fn cover_word(covers: [u32], mesh: u64) -> u32 { if mesh < covers.len() { c
 
 /// Whether any solid has this mesh.
 priv fn SpaceView.uses(s: SpaceView, i: u64) -> bool {
-    s.swarms.any { w => w.seen && w.kinds.any { k => k.mesh.to_u64() == i } } || i < s.counts.len() && s.counts[i] > 0 || s.glass.any { m => m.to_u64() == i }
+    s.swarms.any { w => !w.is_hidden() && w.kinds.any { k => k.mesh.to_u64() == i } } || i < s.counts.len() && s.counts[i] > 0 || s.glass.any { m => m.to_u64() == i }
 }
 
 /// Lets go of what no space showed in this frame. An effect stays for its return as pictures do: a chip needs long to make a large texture and to
@@ -129,7 +129,7 @@ priv fn SpaceView.keep_built(s: SpaceView, mut b: flodd.gpu.Batch, mut places: V
         if b.pictures.places[i].h == 0 && !(b.pictures.places[i].state is .Empty | .Gone) { known.put(b.pictures.places[i].key, i.to_u32()) }
     }
     let used = Vec.filled(s.meshes.len(), false)
-    for w in s.swarms { if w.seen { for k in w.kinds { used[k.mesh.to_u64()] = true } } }
+    for w in s.swarms { if !w.is_hidden() { for k in w.kinds { used[k.mesh.to_u64()] = true } } }
     for one in s.order { used[one.mesh.to_u64()] = true }
     for m in s.glass { used[m.to_u64()] = true }
     for i in 0..s.meshes.len() {
@@ -155,7 +155,7 @@ priv fn SpaceView.built_runs(s: SpaceView, places: Vec<u32>, mut runs: Vec<u32>)
     let starts: Vec<u32> = Vec.with_capacity(s.counts.len())
     let first: u32 = 0
     for n in s.counts { starts.push(first); first += n }
-    for one in s.order { let i = one.mesh.to_u64(); for v in [places[i], starts[i], s.counts[i], 0] { runs.push(v) } }
+    for one in s.order { let i = one.mesh.to_u64(); for v in [places[i], starts[i], s.counts[i] | one.hidden, 0] { runs.push(v) } }
 }
 
 /// All of a space but its solids.
@@ -174,7 +174,7 @@ priv fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, covers
     let homes: Vec<[u32; 3]> = []
     for i in 0..s.swarms.len() {
         let w = s.swarms[i]
-        if !w.seen {
+        if w.is_hidden() {
             // It may be back in the next picture.
             for key in [s.id ^ SWARM ^ i, s.id ^ STEP ^ (i * 2), s.id ^ STEP ^ (i * 2 + 1)] { for p in mut b.pictures.places { if p.key == key { p.used = b.pictures.frame } } }
             homes.push([0, 0, 0])
@@ -204,11 +204,11 @@ priv fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, covers
     }
     if parts.built && !s.order.is_empty() { s.built_runs(places, mut runs) }
     for i in 0..s.swarms.len() {
-        if !s.swarms[i].seen { continue }
+        if s.swarms[i].is_hidden() { continue }
         let from: u32 = 0
         for k in s.swarms[i].kinds {
             if k.count == 0 || parts.grains && !s.swarms[i].sand.words.is_empty() { continue }
-            for v in [places[k.mesh.to_u64()], from, k.count.to_u32(), i.to_u32() + 1 | (if k.full { 0x8000 } else { 0 }) | cover_word(covers, k.mesh.to_u64())] { runs.push(v) }
+            for v in [places[k.mesh.to_u64()], from, k.count.to_u32() | s.swarms[i].hidden, i.to_u32() + 1 | (if k.full { 0x8000 } else { 0 }) | cover_word(covers, k.mesh.to_u64())] { runs.push(v) }
             from += (if s.swarms[i].steps[0] > 0 { k.count } else { k.count * k.size() }).to_u32()
         }
     }
@@ -236,39 +236,33 @@ priv fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, covers
         1, w << 16 | h, (if e.coarse_if_slow { -e.near } else { e.near }).to_bits(), (runs.len() / 4).to_u32(), e.focus.to_bits(), e.sun.x.to_bits(), e.sun.y.to_bits(), e.sun.z.to_bits()
         e.sky.to_bits(), e.mist.to_bits(), opaque, if s.loose { last } else { last - 1 }, (bones + lamps.len() / 12).to_u32(), shade.side, fx.len().to_u32(), glow
     ]
-    // Whole pieces at once, as a space is written in each picture.
+    // Whole pieces at once into a list of the right size, as a space is written in each picture.
     let moved = head.len() + runs.len()
-    let out: Vec<u32> = Vec.filled(moved + homes.len() * 16, 0)
+    let at = moved + homes.len() * 16
+    let out: Vec<u32> = Vec.filled(at + (if s.loose { 16 } else { 0 }) + (if shade.side > 0 { 16 } else { 0 }) + bones * 12 + lamps.len() + fx.len(), 0)
     let _ = std.slice.copy_from(mut out[0..16], head)
     let _ = std.slice.copy_from(mut out[16..moved], runs)
     for i in 0..homes.len() {
-        let (f, first) = (s.swarms[i].frame, s.swarms[i].earlier())
-        let home: [u32; 16] = [
-            f.a.x.to_bits(), f.a.y.to_bits(), f.a.z.to_bits(), f.b.x.to_bits(), f.b.y.to_bits(), f.b.z.to_bits(), f.c.x.to_bits(), f.c.y.to_bits(), f.c.z.to_bits()
-            f.at.x.to_bits(), f.at.y.to_bits(), f.at.z.to_bits(), s.swarms[i].time.to_bits(), homes[i][0], homes[i][1 + first], homes[i][2 - first]
-        ]
-        let _ = std.slice.copy_from(mut out[moved + i * 16..moved + i * 16 + 16], home)
+        let w = s.swarms[i]
+        let first = w.earlier()
+        let _ = std.slice.copy_from(mut out[moved + i * 16..moved + i * 16 + 16], w.frame.words([w.time.to_bits(), homes[i][0], homes[i][1 + first], homes[i][2 - first]]))
     }
     if s.loose {
-        for v in [e.home.a, e.home.b, e.home.c, e.home.at] { v.words(mut out) }
-        for v in [0u32, 0xffffffff, 0, 0] { out.push(v) }
+        let _ = std.slice.copy_from(mut out[at..at + 16], e.home.words([0, 0xffffffff, 0, 0]))
+        at += 16
     }
     if shade.side > 0 {
-        for v in [shade.to.a, shade.to.b, shade.to.c, shade.to.at] { v.words(mut out) }
-        for v in [shade.dark, shade.step, 1.0 / shade.side.to_f32(), shade.slack] { out.push(v.to_bits()) }
+        let _ = std.slice.copy_from(mut out[at..at + 16], shade.to.words([shade.dark.to_bits(), shade.step.to_bits(), shade.fade.to_bits(), shade.slack.to_bits()]))
+        at += 16
     }
     if bones > 0 {
-        let rows: Vec<u32> = Vec.filled(bones * 12, 0)
-        STRAIGHT.rows(mut rows, 0)
-        for i in 0..s.bones.len() { s.bones[i].rows(mut rows, i * 12 + 12) }
-        out.append_copy(rows)
+        STRAIGHT.rows(mut out, at)
+        for i in 0..s.bones.len() { s.bones[i].rows(mut out, at + i * 12 + 12) }
+        at += bones * 12
     }
-    if parts.lamps && !lamps.is_empty() {
-        let rows: Vec<u32> = Vec.filled(lamps.len(), 0)
-        for i in 0..lamps.len() { rows[i] = lamps[i].to_bits() }
-        out.append_copy(rows)
-    }
-    for v in fx { out.push(v.to_bits()) }
+    if parts.lamps { for i in 0..lamps.len() { out[at + i] = lamps[i].to_bits() } }
+    at += lamps.len()
+    for i in 0..fx.len() { out[at + i] = fx[i].to_bits() }
     out
 }
 
@@ -343,6 +337,12 @@ priv fn Shape.write(s: Shape, mut out: [u32], at: u64) {
     let words = [f.a.x.to_bits(), f.a.y.to_bits(), f.a.z.to_bits(), f.b.x.to_bits(), f.b.y.to_bits(), f.b.z.to_bits(), f.c.x.to_bits(), f.c.y.to_bits()
         f.c.z.to_bits(), f.at.x.to_bits(), f.at.y.to_bits(), f.at.z.to_bits(), s.color, s.gloss.to_bits(), s.glow.to_bits(), s.what]
     std.simd.u32x16.store_slice(std.simd.u32x16.from_array(words), mut out, at)
+}
+
+/// Its directions and its place, and four more.
+@inline
+priv fn Pose3.words(f: Pose3, more: [u32; 4]) -> [u32; 16] {
+    [f.a.x.to_bits(), f.a.y.to_bits(), f.a.z.to_bits(), f.b.x.to_bits(), f.b.y.to_bits(), f.b.z.to_bits(), f.c.x.to_bits(), f.c.y.to_bits(), f.c.z.to_bits(), f.at.x.to_bits(), f.at.y.to_bits(), f.at.z.to_bits(), more[0], more[1], more[2], more[3]]
 }
 
 priv fn V3.words(v: V3, mut out: Vec<u32>) { out.push(v.x.to_bits()); out.push(v.y.to_bits()); out.push(v.z.to_bits()) }

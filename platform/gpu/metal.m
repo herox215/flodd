@@ -443,6 +443,7 @@ struct FloddGpu {
     uint32_t group = 0;
     int now = -1;
     for (uint32_t i = 0; i < runs; i++, run += 4) {
+        if (run[2] >> (cast ? 30 : 31) & 1) continue; // see NOT_SEEN in packages/flodd/extras/space/swarm.blood
         id<MTLBuffer> mesh = self.meshes[@(run[0])];
         const uint32_t *head = mesh.contents, next = run[3] & 0x7fff, extras = head[3];
         const uint32_t *swarm = swarms + (size_t)(next ? next - 1 : 0) * 16;
@@ -473,7 +474,7 @@ struct FloddGpu {
         }
 #endif
         [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:head[2] indexType:small ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32 indexBuffer:mesh
-                     indexBufferOffset:faces instanceCount:run[2] baseVertex:0 baseInstance:kind == SWARMS ? 0 : run[1]];
+                     indexBufferOffset:faces instanceCount:run[2] & 0x3fffffff baseVertex:0 baseInstance:kind == SWARMS ? 0 : run[1]];
     }
 }
 

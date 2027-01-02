@@ -81,6 +81,6 @@ void put(vec3 at, vec3 across, mat3 turn, vec3 mid, vec4 ink, vec2 look) {
     if (u_pass == 1) gl_Position = mat4(u_more[8], u_more[9], u_more[10], u_more[11]) * vec4(v_at, 1.0);
 #endif
 #ifdef SHADE
-    if (CAST) { vec3 q = u_to * vec4(v_at, 1.0); gl_Position = vec4(q.xy * 2.0 - 1.0, (q.z + u_shade.w) * 2.0 - 1.0, 1.0); }
+    if (CAST) { vec3 q = u_to * vec4(v_at, 1.0); gl_Position = vec4(q.xy * 2.0 - 1.0, max(q.z + u_shade.w, 0.0) * 2.0 - 1.0, 1.0); }
 #endif
 }

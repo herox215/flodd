@@ -56,7 +56,7 @@ struct Lens {
 // See LightMap in packages/flodd/extras/space/space_shade.blood.
 struct Light {
     packed_float3 a, b, c, at;
-    float dark, step, pixel, slack;
+    float dark, step, fade, slack;
     float3 see(float3 p) const constant { return float3(a) * p.x + float3(b) * p.y + float3(c) * p.z + float3(at); }
 };
 
@@ -134,7 +134,7 @@ static Varying put(float3 at, float3 across, float3x3 turn, float3 mid, float4 i
     v.spot = spot;
 #endif
 #ifdef SHADE
-    if (CAST) { float3 q = light.see(v.at); v.position = float4(q.x * 2 - 1, 1 - q.y * 2, q.z + light.slack, 1); }
+    if (CAST) { float3 q = light.see(v.at); v.position = float4(q.x * 2 - 1, 1 - q.y * 2, max(q.z + light.slack, 0.0), 1); }
 #endif
     return v;
 }
@@ -288,12 +288,13 @@ fragment float4 space_fragment(Varying v [[stage_in]], constant Air &air [[buffe
     float near = rsqrt(dot(ray, ray));
     half facing = half(max(toward, 0.0)), open = 1;
 #ifdef SHADE
-    if (light.dark > 0 && facing > 0) {
+    const float shade = light.dark * clamp(5 + v.at.z * light.fade, 0.0, 1.0);
+    if (shade > 0 && facing > 0) {
         constexpr sampler nearer(filter::linear, address::clamp_to_edge, compare_func::less_equal);
         float3 q = light.see(v.at + n * light.step * sqrt(max(1 - toward * toward, 0.0)));
-        float d = light.pixel, z = min(q.z, 1.0), lit = 0;
+        float d = 1.0 / depths.get_width(), z = min(q.z, 1.0), lit = 0;
         for (int i = 0; i < 4; i++) lit += depths.sample_compare(nearer, q.xy + float2(i & 1 ? d : -d, i & 2 ? d : -d), z);
-        open = half(1 - light.dark * (1 - lit * 0.25));
+        open = half(1 - shade * (1 - lit * 0.25));
     }
 #endif
     // How much the surface looks halfway between the sun and the eye, to the 32nd.

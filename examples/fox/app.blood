@@ -48,7 +48,7 @@ priv fn meadow(s: State, mut ui: flodd.Ui<Msg>) {
     let turn = (s.day - 0.5) * 2.4
     let camera = flodd.Camera { at: flodd.V3.of(0.0, 5.0 * far, 9.0 * far), to: flodd.V3.of(0.0, 0.3, 0.0), lens: 40.0, sun: flodd.V3.of(-turn.sin(), 0.35 + turn.cos() * 0.6, 0.45), sky: 0.45 }
     ui.space(camera, flodd.Style { w: .Fill, h: .Fill }) { mut g =>
-        g.shadows(0.8)
+        g.shadows(0.8, 16.0)
         g.picture("meadow.jpg", 4.0) { mut g => g.block(flodd.Solid { at: flodd.V3.of(0.0, -0.25, 0.0), size: flodd.V3.of(9.0, 0.5, 9.0), gloss: 0.0 }) }
         g.tappable("Fox in the middle", .Call) { mut g => g.figure(FOX, [FOX_SURVEY.at(t, 1.0 - up), FOX_WALK.at(t * 1.5, up)], standing(0.0, 0.0, -20.0 + up * 60.0)) }
         around(2.0, t * 0.45) { x, z, way => g.figure(FOX, [FOX_WALK.at(t)], standing(x, z, way)) }

@@ -154,7 +154,7 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
   "The looks of Material and of iPhones", and `examples/looks`. Only when the person wants it; other blocks take `look.th`.
 - A design from Figma: gradients, corners that differ, coloured shadows, dashed or uneven borders and glass are `ui.look` right after the block, other shapes `ui.clip`, modes to mix `ui.blend`, and its fonts go into `"fonts"` of `flodd.json`: the guide, "Looks from a design tool", and `examples/design`.
 - A map is `ui.map` with `ui.pin`, one that turns and tilts `ui.map3d` with `ui.pin3d`, a map for offline `w.keep_pictures(tiles.around(..), .Kept)`, a soft shadow `ui.raised`: the guide, "Shadows and maps", and `examples/tour`.
-- Things in three dimensions, moving or to tap, are `ui.space` with `g.block`, `g.ball` and `g.model`, and `flodd model FILE.glb` brings a shape. Shadows are `g.shadows(0.8)`,
+- Things in three dimensions, moving or to tap, are `ui.space` with `g.block`, `g.ball` and `g.model`, and `flodd model FILE.glb` brings a shape. Shadows are `g.shadows(0.8)`, in a large world with a reach as in `g.shadows(0.8, 60.0)`,
   a picture on solids `g.picture("grass.jpg", 4.0) { mut g => .. }`, a figure that walks `g.figure(FOX, [FOX_WALK.at(t)], solid)`, water and floors that mirror `g.mirror`, metal `gloss: flodd.METAL` with
   `g.sky`, lamps `g.lamp`, light around what glows `g.bloom`, and dust, smoke or sparks `g.spray`. Thousands that move are a `g.swarm`, or a `g.crowd` when a simulation moves them.
   Shapes that the app builds while it runs, such as pieces of a world, are `g.mesh(id, changes, solid) { mut m => m.quad(a, b, c, d, color) }`: `examples/delve`.

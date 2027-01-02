@@ -13,7 +13,7 @@ priv fn Looks.at(e: Looks, x: u64, y: u64) -> u32 { e.px[y * 100 + x] }
 priv fn looks_page(s: Demo, mut ui: Ui<Say>) {
     let front = Camera { sun: V3.of(0.0, 0.0, 1.0), sky: 0.5 }
     let above = Camera { at: V3.of(0.0, 8.0, 0.01), sun: V3.of(1.0, 1.0, 0.0), sky: 0.4 }
-    ui.space(if s.rev == 3 { above } else { front }, Style { w: .Fill, h: .Fill, bg: Color.hex(0xffffff) }) { mut g =>
+    ui.space(if s.rev == 3 || s.rev == 7 { above } else { front }, Style { w: .Fill, h: .Fill, bg: Color.hex(0xffffff) }) { mut g =>
         match s.rev {
             0 => g.picture("p", 1.0) { mut g => g.block(Solid { size: V3.all(2.0), ..FLAT }) }
             1 => g.picture("p", 1.0) { mut g => g.ball(Solid { size: V3.all(3.0), ..FLAT }) }
@@ -27,6 +27,13 @@ priv fn looks_page(s: Demo, mut ui: Ui<Say>) {
             6 => for i in 0..300u64 {
                 let (bend, solid) = (BEND.at(s.level + (i / 2).to_f32() * 0.137, if i % 2 == 0 { 1.0 } else { 0.4 }), Solid { at: V3.of(i.to_f32() * 0.01 - 1.5, 0.0, 0.0), ..FLAT })
                 if i % 2 == 0 { g.figure(TWIG, [bend], solid) } else { g.figure(TWIG, [BEND.at(0.3, 0.0), bend], solid) }
+            }
+            7 => {
+                // A large world with two blocks, of which the eye sees only the first one. The shadow of the second falls into the picture.
+                g.shadows(s.level, 20.0)
+                g.block(Solid { size: V3.of(4000.0, 0.1, 4000.0), gloss: 0.0 })
+                g.block(Solid { at: V3.of(0.0, 1.0, 0.0), color: Color.hex(0xff0000), gloss: 0.0 })
+                g.block(Solid { at: V3.of(11.0, 9.0, 0.0), color: Color.hex(0xff0000), gloss: 0.0 })
             }
             _ => g.figure(TWIG, [BEND.at(0.0), BEND.at(1.0, 1.0, true)], Solid { size: V3.all(2.0), ..FLAT })
         }
@@ -78,6 +85,15 @@ test "a shadow falls away from the sun, as dark as it should be" {
         let (a, b, c) = (bare.at(34, 50) & 255, half.at(34, 50) & 255, full.at(34, 50) & 255)
         assert a > b + 10 && b > c + 10
         assert bare.at(70, 50) == full.at(70, 50) && bare.at(50, 50) == full.at(50, 50) && bare.at(10, 50) == full.at(10, 50)
+    }
+}
+
+test "shadows with a reach are sharp in a large world, and what the eye does not see throws them as well" {
+    provide { std.sys.Host } {
+        let e = looks(7, 1.0)?
+        e.look(32.0)
+        // The sun is to the right, so the shadow of the near block lies on its left, and that of the other one comes from beyond the edge.
+        assert e.at(30, 50) & 255 < 180 && e.at(50, 50) & 255 > 220 && e.at(90, 50) & 255 < 180
     }
 }
 

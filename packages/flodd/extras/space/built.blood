@@ -179,24 +179,32 @@ priv fn signed_in(v: u32, bits: u32) -> f32 {
 
 /// Adds one of the built shapes to the picture, unless nobody sees it.
 @inline(never)
-priv fn Space.add_built<Msg>(mut g: Space<Msg>, at: u64, s: Solid) { g.pile.add_shape(g.meshes[at], at, s) }
+priv fn Space.add_built<Msg>(mut g: Space<Msg>, at: u64, s: Solid) {
+    let first = g.pile.counts.len() <= at || g.pile.counts[at] == 0
+    let hidden = g.pile.add_shape(g.meshes[at], at, s)
+    g.meshes[at].hidden = if first { hidden } else { g.meshes[at].hidden & hidden }
+}
 
+/// Says what can do without it, see [[NOT_SEEN]].
 @inline(never)
-priv fn Pile.add_shape(mut p: Pile, m: Mesh, at: u64, s: Solid) {
-    if s.color.a == 0 || m.edges == 0 { return }
+priv fn Pile.add_shape(mut p: Pile, m: Mesh, at: u64, s: Solid) -> u32 {
+    if s.color.a == 0 || m.edges == 0 { return NOT_SEEN | NOT_LIT }
     let f = p.inside.holding(s)
     let none = V3 { }
     let frame = Pose3 { a: none.plus(f.a, m.wide), b: none.plus(f.b, m.wide), c: none.plus(f.c, m.wide), at: f.point(m.middle) }
     let (a, b, c) = (none.plus(frame.a, m.half.x), none.plus(frame.b, m.half.y), none.plus(frame.c, m.half.z))
-    if p.sight.misses_box(frame.at, a, b, c) { return }
+    let lit = !p.casts || !p.light.misses_box(frame.at, a, b, c)
+    let hidden = (if p.sight.misses_box(frame.at, a, b, c) { NOT_SEEN } else { 0 }) | (if lit { 0 } else { NOT_LIT })
+    if hidden & NOT_SEEN != 0 && (!p.casts || !lit) { p.missed = true; return NOT_SEEN | NOT_LIT }
     let near = -frame.at.z - a.z.abs() - b.z.abs() - c.z.abs()
-    p.first = std.f32.min(p.first, near)
+    if hidden & NOT_SEEN == 0 { p.first = std.f32.min(p.first, near) }
     while p.counts.len() <= at { p.counts.push(0) }
     if s.color.a == 255 {
         if p.counts[at] == 0 { p.order.push(Rank { near, mesh: at.to_u32() }) }
         p.counts[at] += 1
     } else { p.clear.push(p.shapes.len().to_u32()) }
     p.shapes.push(Shape { frame, color: s.color.packed(), gloss: s.gloss, glow: s.glow, what: at.to_u32() })
+    hidden
 }
 
 @inline(never)
@@ -208,13 +216,14 @@ priv fn Swarm.add_built(mut w: Swarm, at: u64, s: Solid, d: Drift) {
 
 /// A built shape of the picture, and how near its nearest part can be. The nearest ones are drawn first, as a chip leaves out what they hide.
 @derive(Copy, Eq)
-priv struct Rank { near: f32, mesh: u32 }
+priv struct Rank { near: f32, mesh: u32, hidden: u32 = 0 }
 
 /// Forgets the built shapes that the picture did not name and that no swarm has, and puts the others in order.
 @inline(never)
 fn SpaceView.order_built(mut s: SpaceView) {
     if s.slots.len == 0 { return }
     s.order.sort_by_key { one => one.near }
+    for one in mut s.order { one.hidden = s.meshes[one.mesh.to_u64()].hidden }
     for w in s.swarms { for k in w.kinds { if s.meshes[k.mesh.to_u64()].seen == BUILT { s.meshes[k.mesh.to_u64()].used = s.turn } } }
     for i in 0..s.meshes.len() {
         if s.meshes[i].seen != BUILT || s.meshes[i].used == s.turn || s.meshes[i].id == 0 { continue }

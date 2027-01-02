@@ -993,7 +993,9 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   ```
 
 - `g.shadows` lets all solids of the space cast shadows on each other, also those of a swarm and figures as they stand right now. What one can see through casts none. The
-  shadows are as sharp as the scene is small: a floor that reaches far beyond what stands on it makes them soft.
+  shadows are as sharp as the scene is small: a floor that reaches far beyond what stands on it makes them soft. In a large world say how far they reach, `g.shadows(0.7, 60.0)`:
+  up to there from the eye they are as sharp as in a small one, they stay still while the eye turns, and the light does not look at what lies beyond, which saves the chip up to
+  half of its work.
 - `g.picture` covers blocks, balls and models with a picture from `assets/`, on all sides, and `color` dyes it. In a swarm it is `w.picture`. Until the file has been read the solid
   has its colour alone. JPEG and PNG work as for `ui.image`, but what is clear in a PNG is not here. A model from a file with pictures shows them without a word.
 - `FOX_WALK` is a movement of the file, and `.at(t)` says how many seconds after its start the figure is. It begins anew at its end, and `.at(t, 1.0, true)` stays there. Two
@@ -1066,7 +1068,7 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   pieces of a few thousand faces each, 16 by 16 blocks or 32 by 32 metres, because a change builds and sends one piece anew. A corner takes 16 bytes and a face 6. None can be tapped,
   and without a graphics chip each face has one colour, that of its first corner. `examples/delve` is a world of blocks that one digs in, with 1,257 pieces within sight.
 - What the eye does not see is left out before it is described to the chip: each solid, each built shape and each swarm as a whole. With `g.shadows` what throws a shadow into the
-  picture stays, with `g.mirror` everything does, and `Camera.mist` ends the world where nothing can be told apart any more. So name what is around the eye and let the space sort it out,
+  picture stays, without a reach that is all on the side of the sun, with `g.mirror` everything does, and `Camera.mist` ends the world where nothing can be told apart any more. So name what is around the eye and let the space sort it out,
   and cut a large swarm that stands still into several, one for each part of the world.
 - A space with square corners and without a mirror, glow or sprays is drawn right into the window on Android and the web, and one with `mist` as well if it lies straight on an
   opaque page of one colour. That saves the chip a copy of all its pixels in each picture.

@@ -23,13 +23,14 @@ priv struct Mesh {
     /// 0 for corners that lie where they are, or [[THREE_SIDES]], [[CAP]] or [[BUILT]].
     seen: u32 = 0
     /// Only for a shape that the app built, see `built.blood`: its packed corners and faces, and how many there are of both; the number that the app gave it, and another
-    /// one each time that it is built; the last picture that named it; and how its box lies, which reaches `half` of `wide` from the `middle`.
+    /// one each time that it is built; the last picture that named it, and whether it is [[NOT_SEEN]] or [[NOT_LIT]] there; and how its box lies, which reaches `half` of `wide` from the `middle`.
     built: Vec<u32> = []
     sides: u32 = 0
     edges: u32 = 0
     stamp: u64 = 0
     version: u64 = 0
     used: u32 = 0
+    hidden: u32 = 0
     half: V3 = V3 { }
     middle: V3 = V3 { }
     wide: f32 = 1.0
