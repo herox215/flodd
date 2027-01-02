@@ -1,0 +1,111 @@
+/// The picture of the yard. The parts of `assets/jarbreak.svg` have names here.
+namespace jarbreak
+
+const CRATE: flodd.Patch = flodd.Patch { x: 0.0, y: 0.0, w: 40.0, h: 40.0 }
+const PLANK: flodd.Patch = flodd.Patch { x: 44.0, y: 0.0, w: 120.0, h: 16.0 }
+const POST: flodd.Patch = flodd.Patch { x: 168.0, y: 0.0, w: 16.0, h: 64.0 }
+const STONE: flodd.Patch = flodd.Patch { x: 188.0, y: 0.0, w: 40.0, h: 40.0 }
+const JAR: flodd.Patch = flodd.Patch { x: 232.0, y: 0.0, w: 30.0, h: 38.0 }
+const TURNIP: flodd.Patch = flodd.Patch { x: 266.0, y: 0.0, w: 32.0, h: 32.0 }
+const MOLE: flodd.Patch = flodd.Patch { x: 300.0, y: 0.0, w: 64.0, h: 64.0 }
+const FORK: flodd.Patch = flodd.Patch { x: 368.0, y: 0.0, w: 40.0, h: 90.0 }
+const BAND: flodd.Patch = flodd.Patch { x: 414.0, y: 1.0, w: 28.0, h: 6.0 }
+const SHINE: flodd.Patch = flodd.Patch { x: 412.0, y: 12.0, w: 64.0, h: 64.0 }
+const FLY: flodd.Patch = flodd.Patch { x: 480.0, y: 0.0, w: 18.0, h: 14.0 }
+const SPLINTER: flodd.Patch = flodd.Patch { x: 480.0, y: 18.0, w: 16.0, h: 16.0 }
+const GRASS: flodd.Patch = flodd.Patch { x: 1.0, y: 93.0, w: 62.0, h: 62.0 }
+const SOIL: flodd.Patch = flodd.Patch { x: 70.0, y: 100.0, w: 24.0, h: 24.0 }
+const HILLS: flodd.Patch = flodd.Patch { x: 101.0, y: 120.0, w: 254.0, h: 71.0 }
+const FIR: flodd.Patch = flodd.Patch { x: 358.0, y: 103.0, w: 76.0, h: 100.0 }
+const MOON: flodd.Patch = flodd.Patch { x: 0.0, y: 168.0, w: 64.0, h: 64.0 }
+const NIGHT: flodd.Patch = flodd.Patch { x: 451.0, y: 81.0, w: 58.0, h: 254.0 }
+const WARM: flodd.Color = flodd.Color { r: 255, g: 214, b: 110 }
+
+/// How much larger than one pixel each of the yard is in a window of this size. A narrow one sees only a part of it.
+fn Yard.zoom(y: Yard, w: f32, h: f32) -> f32 {
+    let all = std.f32.min(w / y.wide, h / y.tall)
+    if y.wide > 2000.0 { all } else { std.f32.max(all, 0.45) }
+}
+
+fn yard(y: Yard, aims: bool, window: flodd.Size, mut ui: flodd.Ui<Msg>) {
+    let sharp = std.f32.ceil(y.zoom(window.w, window.h) * 2.0) * 0.5
+    ui.sprites("jarbreak.svg", flodd.SpriteSheet { scale: sharp }, flodd.Style { w: .Fill, h: .Fill }) { mut d =>
+        let zoom = y.zoom(d.w, d.h)
+        // In a narrow window the eye goes with the turnip.
+        let goal = if y.last is .Some(i) && y.calm < 4.0 && y.things[i].kind is .Turnip { y.bodies.place(i).0 + 150.0 } else if aims { 0.0 } else { y.wide * 0.5 }
+        let half = d.w * 0.5 / zoom
+        let x = if half * 2.0 >= y.wide { y.wide * 0.5 } else { std.f32.clamp(goal, half, y.wide - half) }
+        // What a high window shows more is sky for the larger part.
+        let under = GROUND + std.f32.max(d.h / zoom - y.tall, 0.0) * 0.3
+        let eye = y.tall - GROUND + under - d.h * 0.5 / zoom
+        behind(x, zoom, d.h - under * zoom + 6.0, mut d)
+        d.look(x, eye, zoom)
+        let seen = d.seen()
+        let (low, left) = (y.tall - GROUND, std.f32.floor(seen.x / 62.0))
+        for k in 0..(seen.w / 62.0).to_u64() + 2 { d.sprite(flodd.Sprite { patch: GRASS, x: (left + k.to_f32()) * 62.0 + 31.0, y: low + 24.0, w: 62.5, h: 62.0 }) }
+        d.sprite(flodd.Sprite { patch: SOIL, x, y: low + 54.0 + under * 0.5, w: seen.w, h: under })
+        if y.wide < 2000.0 { sling(y, aims, mut d) }
+        for i in 1..y.things.len() {
+            let n = y.things[i]
+            if n.kind is .Gone { continue }
+            let (x, up, turn) = y.bodies.place(i)
+            let patch = match n.kind { .Crate => CRATE, .Plank => PLANK, .Post => POST, .Stone => STONE, .Jar => JAR, _ => TURNIP }
+            let (w, h) = match n.kind { .Jar => (n.w + 2.0, n.h + 2.0), .Turnip => (n.w * 1.25, n.h * 1.25), _ => (n.w, n.h) }
+            d.sprite(flodd.Sprite { patch, x, y: up, w, h, turn })
+            if n.kind is .Jar {
+                let beat = 62.0 + (y.time * 3.0 + n.w * i.to_f32()).sin() * 9.0
+                d.sprite(flodd.Sprite { patch: SHINE, x, y: up, w: beat, h: beat, color: WARM.alpha(120), glow: 1.0 })
+            }
+        }
+        for b in y.bits {
+            if b.fly {
+                let a = (std.f32.min(b.left, 1.0) * 255.0).to_u8()
+                d.sprite(flodd.Sprite { patch: SHINE, x: b.x, y: b.y, w: 44.0, h: 44.0, color: WARM.alpha((std.f32.min(b.left, 1.0) * 190.0).to_u8()), glow: 1.0 })
+                d.sprite(flodd.Sprite { patch: FLY, x: b.x, y: b.y, w: 18.0, h: 14.0, flip: b.vx < 0.0, color: flodd.Color { r: 255, g: 255, b: 255, a } })
+            } else { d.sprite(flodd.Sprite { patch: SPLINTER, x: b.x, y: b.y, w: 14.0, h: 14.0, turn: b.left * 900.0 }) }
+        }
+    }
+}
+
+/// The night, and hills and firs that stand still while the yard moves.
+priv fn behind(x: f32, zoom: f32, low: f32, mut d: flodd.Sprites) {
+    d.look_away()
+    d.sprite(flodd.Sprite { patch: NIGHT, x: d.w * 0.5, y: d.h * 0.5, w: d.w, h: d.h })
+    d.sprite(flodd.Sprite { patch: SHINE, x: d.w * 0.78, y: d.h * 0.2, w: 260.0, h: 260.0, color: flodd.Color { r: 255, g: 244, b: 200, a: 90 }, glow: 1.0 })
+    d.sprite(flodd.Sprite { patch: MOON, x: d.w * 0.78, y: d.h * 0.2, w: 76.0, h: 76.0 })
+    for (speed, side, patch, tall, color) in [(0.1f32, 420.0f32, HILLS, 170.0f32, flodd.Color { r: 58, g: 78, b: 124, a: 255 }), (0.25, 118.0, FIR, 190.0, flodd.Color { r: 30, g: 48, b: 84, a: 255 })] {
+        let from = -(x * speed * zoom) % side
+        for k in 0..(d.w / side).to_u64() + 3 {
+            let n = k.to_f32()
+            let size = 1.0 + (n * 2.4 + 1.0).sin() * 0.22
+            d.sprite(flodd.Sprite { patch, x: from + n * side, y: low - tall * size * 0.5, w: side * size * (if tall > 180.0 { 1.0 } else { 1.5 }), h: tall * size, color })
+        }
+    }
+}
+
+priv fn sling(y: Yard, aims: bool, mut d: flodd.Sprites) {
+    let low = y.tall - GROUND
+    let (x, up) = (SLING_X + y.pull.x, low - SLING_UP + y.pull.y)
+    let ready = aims && y.can_throw()
+    d.sprite(flodd.Sprite { patch: MOLE, x: SLING_X - 110.0, y: low - 29.0 + (y.time * 2.0).sin(), w: 64.0, h: 64.0 })
+    if ready { band(SLING_X + 13.0, low - SLING_UP - 2.0, x, up, mut d) }
+    d.sprite(flodd.Sprite { patch: FORK, x: SLING_X, y: low - 52.0, w: 48.0, h: 108.0 })
+    if ready {
+        d.sprite(flodd.Sprite { patch: TURNIP, x, y: up, w: 35.0, h: 35.0 })
+        band(SLING_X - 15.0, low - SLING_UP - 2.0, x, up, mut d)
+        // The first part of its way.
+        let (vx, vy) = y.speed()
+        for k in 1..13 {
+            let t = k.to_f32() * 0.05
+            d.sprite(flodd.Sprite { patch: SHINE, x: x + vx * t, y: up + vy * t + y.bodies.gravity * 0.5 * t * t, w: 20.0 - k.to_f32(), h: 20.0 - k.to_f32(), color: flodd.Color { r: 255, g: 255, b: 255, a: 200 } })
+        }
+    }
+    // The turnips that are left lie beside the mole.
+    let rest = if ready { y.turnips - 1 } else { y.turnips }
+    for k in 0..rest { d.sprite(flodd.Sprite { patch: TURNIP, x: SLING_X - 62.0 + k.to_f32() * 20.0, y: low - 10.0, w: 24.0, h: 24.0, turn: k.to_f32() * 40.0 }) }
+}
+
+priv fn band(x: f32, y: f32, to_x: f32, to_y: f32, mut d: flodd.Sprites) {
+    let (dx, dy) = (to_x - x, to_y - y)
+    d.sprite(flodd.Sprite { patch: BAND, x: x + dx * 0.5, y: y + dy * 0.5, w: (dx * dx + dy * dy).sqrt(), h: 7.0, turn: std.f32.atan2(dy, dx) * 57.29578 })
+}

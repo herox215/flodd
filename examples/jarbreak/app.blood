@@ -1,0 +1,156 @@
+/// Jarbreak: a mole slings turnips at jars on stacked crates, to free the fireflies in them. `flodd.FlatBodies` lets everything fall, and `ui.sprites` draws it. It is
+/// played with a mouse, a finger, keys or a gamepad.
+namespace jarbreak
+
+@derive(Copy, Eq, flodd.Keep)
+enum Msg { Start, Held, Play(u64), Go, Trial(u64), Title, Rest, Drag(flodd.Finger), Tick(f32) }
+
+@derive(Copy, Eq, flodd.Keep)
+enum Page { Title, Play, Rest, Won, Lost, Trial, Over }
+
+@derive(flodd.Keep)
+struct State {
+    page: Page = .Title
+    held: flodd.Controls = flodd.Controls.new()
+    yard: Yard = Yard { }
+    level: u64 = 0
+    /// Where a finger or the mouse began to draw the sling.
+    from: Option<flodd.Lean> = .None
+    /// The benchmark that runs, its pictures and how long it took.
+    weight: u64 = 0
+    pictures: u64 = 0
+    time: f32 = 0.0
+}
+
+/// How many walls of crates each benchmark has, and how high they are.
+const WEIGHTS: [(u64, u64); 3] = [(0, 0), (10, 20), (25, 40)]
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { s.yard = Yard.of(0); s.held = w.hold(.Held) }
+        .Held => { s.held.hear(mut w, .Held); s.pressed() }
+        .Play(level) => s.begin(level)
+        .Go => s.page = .Play
+        .Trial(k) => s.begin_trial(k)
+        .Title => { s.page = .Title; s.weight = 0; s.yard = Yard.of(0) }
+        .Rest => if s.page is .Play { s.page = .Rest }
+        .Drag(f) => s.dragged(f)
+        .Tick(t) => {
+            let freed = s.yard.freed
+            s.move_on(t)
+            if s.yard.freed > freed && s.page is .Play { for p in s.held.pads { w.rumble(p.id, 0.5, 0.3, 120) } }
+        }
+    }
+}
+
+priv fn State.begin(mut s: State, level: u64) { s.level = level; s.yard = Yard.of(level); s.page = .Play; s.weight = 0; s.from = .None }
+
+priv fn State.begin_trial(mut s: State, k: u64) { s.weight = k; s.yard = Yard.walls(WEIGHTS[k].0, WEIGHTS[k].1); s.page = .Trial; s.pictures = 0; s.time = 0.0 }
+
+/// The sling goes as far as the finger does, wherever that began, and lets go with it. Back where it began nothing is thrown.
+priv fn State.dragged(mut s: State, f: flodd.Finger) {
+    if !(s.page is .Play) { return }
+    if f.phase is .Down { s.from = .Some(flodd.Lean { x: f.x, y: f.y }); return }
+    let .Some(from) = s.from else { return }
+    let zoom = s.yard.zoom(f.w, f.h)
+    let way = flodd.Lean { x: (f.x - from.x) / zoom, y: (f.y - from.y) / zoom }
+    if f.phase is .Move && way.length() > 12.0 { s.yard.draw(way.x, way.y) }
+    if f.phase is .Up && way.length() > 12.0 { let _ = s.yard.shoot() }
+    if f.phase is .Up | .Gone { s.from = .None }
+}
+
+priv fn State.pressed(mut s: State) {
+    let yes = s.held.hit("Enter") || s.held.hit("Space") || s.held.hit("Pad A")
+    let rest = s.held.hit("P") || s.held.hit("Escape") || s.held.hit("Pad Start")
+    match s.page {
+        .Play => if yes { let _ = s.yard.shoot() } else if rest { s.page = .Rest } else if s.held.hit("R") || s.held.hit("Pad Y") { s.begin(s.level) }
+        .Rest => if yes || rest { s.page = .Play }
+        .Title | .Over => if yes || rest { s.begin(0) } else if s.held.hit("B") { s.begin_trial(1) } else if s.held.hit("N") { s.begin_trial(2) }
+        .Won => if yes { s.begin((s.level + 1) % LEVELS.len()) }
+        .Lost => if yes { s.begin(s.level) }
+        .Trial => { }
+    }
+}
+
+/// One picture later.
+priv fn State.move_on(mut s: State, t: f32) {
+    match s.page {
+        .Play => {
+            s.steer(t)
+            s.yard.step(t)
+            if s.yard.won() { s.page = .Won } else if s.yard.lost() { s.page = .Lost }
+        }
+        // Behind the title the mole plays alone.
+        .Title => { s.yard.pilot(); s.yard.step(t); if s.yard.won() || s.yard.lost() { s.yard = Yard.of(0) } }
+        .Trial => {
+            s.pictures += 1
+            s.time += t
+            let before = s.yard.time
+            s.yard.step(t)
+            s.yard.rumble(before)
+            if s.time >= 40.0 { s.page = .Over }
+        }
+        _ => { }
+    }
+}
+
+/// Keys turn the sling and draw it farther. The stick of a gamepad is the sling itself.
+priv fn State.steer(mut s: State, t: f32) {
+    for p in s.held.pads { if p.way.length() > 0.3 { s.yard.draw(p.way.x * DRAWN, -p.way.y * DRAWN); return } }
+    let keys = s.held.way()
+    if keys.length() == 0.0 { return }
+    let far = std.f32.clamp(s.yard.pull.length() - keys.x * 70.0 * t, 20.0, DRAWN)
+    let turn = std.f32.atan2(s.yard.pull.y, -s.yard.pull.x) + keys.y * 0.8 * t
+    s.yard.draw(turn.cos() * -far, turn.sin() * far)
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.dark().with_accent(.Some(flodd.Color.hex(0xffcf5a)))
+    let window = ui.window()
+    ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: flodd.Color.hex(0x101a3c) }) { mut ui =>
+        ui.every_frame(s.page is .Play | .Title | .Trial) { t => .Tick(t) }
+        ui.label("The yard")
+        ui.touch(flodd.Style { w: .Fill, h: .Fill }, { f => .Drag(f) }) { mut ui => yard(s.yard, s.page is .Play | .Rest | .Title, window, mut ui) }
+        let edge = ui.insets
+        let pad = flodd.Insets { l: edge.l + 20.0, t: edge.t + 14.0, r: edge.r + 20.0, b: edge.b + 20.0 }
+        ui.wrap(flodd.Style { w: .Fill, main: .Between, cross: .Center, pad }) { mut ui =>
+            if s.page is .Trial { ui.text("${WEIGHTS[s.weight].0 * WEIGHTS[s.weight].1 * 5} crates", th.body()) } else if s.page is .Play {
+                ui.text("Level ${s.level + 1}, ${count(s.yard.jars, "jar")}, ${count(s.yard.turnips, "turnip")}", th.body())
+                ui.text_button("Pause", th, .Rest)
+            }
+        }
+        if s.page is .Play | .Trial { return }
+        ui.scroll(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center, gap: 16.0, pad, bg: flodd.Color { r: 9, g: 14, b: 34, a: 150 } }) { mut ui => page(s, th, mut ui) }
+    }
+}
+
+priv fn count(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "$n ${one}s" } }
+
+priv fn page(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let middle = flodd.TextStyle { align: .Center, ..th.body() }
+    match s.page {
+        .Rest => { ui.heading("A short rest", th.title()); ui.button("Go on", th, .Go); ui.text_button("Once more", th, .Play(s.level)); ui.text_button("Give up", th, .Title) }
+        .Won => {
+            let last = s.level + 1 == LEVELS.len()
+            ui.heading(if last { "The night is bright" } else { "All of them are free" }, th.title())
+            ui.text("Left for supper: ${count(s.yard.turnips, "turnip")}", middle)
+            ui.button(if last { "From the start" } else { "Next yard" }, th, .Play((s.level + 1) % LEVELS.len()))
+        }
+        .Lost => { ui.heading("No turnips are left", th.title()); ui.text("Still whole: ${count(s.yard.jars, "jar")}", middle); ui.button("Try again", th, .Play(s.level)); ui.text_button("Give up", th, .Title) }
+        .Over => {
+            ui.heading("${(s.pictures.to_f32() / std.f32.max(s.time, 0.001) + 0.5).to_u64()} pictures a second", th.title())
+            ui.text("${s.pictures} pictures in ${s.time.to_u64()} seconds", middle)
+            ui.button("To the start", th, .Title)
+        }
+        _ => {
+            ui.heading("Jarbreak", flodd.TextStyle { size: 48.0, color: th.accent, ..th.title() })
+            ui.text("Somebody put the fireflies in jars. Draw the sling, let go and set them free.", middle)
+            ui.text(if ui.has_mouse() { "Drag with the mouse, or aim with the arrows and throw with Space. R begins again, P is a pause" } else { "Draw a finger back from anywhere and let go" }, middle)
+            ui.button("To the yard", th, .Play(0))
+            ui.wrap(flodd.Style { w: .Fill, gap: 8.0, main: .Center }) { mut ui =>
+                ui.text_button("Benchmark", th, .Trial(1))
+                ui.text_button("Heavy benchmark", th, .Trial(2))
+            }
+        }
+    }
+}

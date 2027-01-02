@@ -1,0 +1,204 @@
+/// A yard with its crates, jars and turnips. `flodd.FlatBodies` moves them, and `things` says what each of its numbers is.
+namespace jarbreak
+
+@derive(Copy, Eq, flodd.Keep)
+enum Kind { Ground, Crate, Plank, Post, Stone, Jar, Turnip, Gone }
+
+@derive(Copy, flodd.Keep)
+struct Thing { kind: Kind, w: f32, h: f32, age: f32 = 0.0 }
+
+/// A splinter of glass, or a firefly that is free.
+@derive(Copy, flodd.Keep)
+struct Bit { x: f32, y: f32, vx: f32, vy: f32, left: f32, fly: bool = false }
+
+@derive(flodd.Keep)
+struct Yard {
+    bodies: flodd.FlatBodies = flodd.FlatBodies.new()
+    things: Vec<Thing> = []
+    bits: Vec<Bit> = []
+    /// Its size in pixels. The ground is the lowest 60 of it.
+    wide: f32 = 1120.0
+    tall: f32 = 560.0
+    /// Turnips that are not thrown yet, and jars that are whole.
+    turnips: u64 = 0
+    jars: u64 = 0
+    freed: u64 = 0
+    /// How far the sling is drawn, and the last that it threw.
+    pull: flodd.Lean = flodd.Lean { x: -70.0, y: 30.0 }
+    last: Option<u64> = .None
+    /// Seconds since the last throw, and since the last jar broke.
+    calm: f32 = 0.0
+    broke: f32 = 9.0
+    time: f32 = 0.0
+}
+
+const GROUND: f32 = 60.0
+/// The place of the turnip in the sling, how far it can be drawn, and how fast a pixel of that makes it.
+const SLING_X: f32 = 170.0
+const SLING_UP: f32 = 96.0
+const DRAWN: f32 = 110.0
+const SPRINGY: f32 = 10.5
+
+/// A level is columns of things: where each is, and what stands there from the ground up. C is a crate, D two beside each other, S a stone, T two posts, I the
+/// same with a jar between them, P a plank, J a jar and K two of them.
+const LEVELS: [str; 3] = ["560 CCJ 720 CJ 880 CCCJ", "540 TPJ 720 TPTPJ 930 SSJ", "500 CJ 640 IPJ 810 DPK 980 TPTPJ"]
+const GIVEN: [u64; 3] = [4, 5, 6]
+
+fn Yard.of(level: u64) -> Yard {
+    let y = Yard { turnips: GIVEN[level] }
+    y.floor()
+    let x: f32 = 0.0
+    for word in LEVELS[level].split(" ") {
+        let at: Option<u64> = try word.parse_u64()
+        if at is .Some(at) { x = at.to_f32() } else { y.column(x, word) }
+    }
+    y
+}
+
+/// For a benchmark: `many` walls of 5 crates side by side and `high` on top of each other.
+fn Yard.walls(many: u64, high: u64) -> Yard {
+    let y = Yard { wide: many.to_f32() * 250.0 + 700.0, tall: high.to_f32() * 48.0 + 340.0 }
+    y.floor()
+    for k in 0..many { for row in 0..high { for c in 0..5u64 { y.put(.Crate, 450.0 + k.to_f32() * 250.0 + c.to_f32() * 41.0, row.to_f32() * 40.0, 40.0, 40.0, 1.0) } } }
+    y
+}
+
+priv fn Yard.floor(mut y: Yard) {
+    let _ = y.bodies.wall(y.wide * 0.5, y.tall - GROUND + 500.0, y.wide * 3.0, 1000.0)
+    y.things.push(Thing { kind: .Ground, w: y.wide * 3.0, h: 1000.0 })
+}
+
+/// Puts a thing on what is `up` above the ground.
+priv fn Yard.put(mut y: Yard, kind: Kind, x: f32, up: f32, w: f32, h: f32, density: f32) {
+    let _ = y.bodies.block(x, y.tall - GROUND - up - h * 0.5, w, h, density)
+    y.things.push(Thing { kind, w, h })
+}
+
+priv fn Yard.column(mut y: Yard, x: f32, letters: str) {
+    let up: f32 = 0.0
+    for c in letters.chars() {
+        up += match c {
+            'C' => { y.put(.Crate, x, up, 40.0, 40.0, 1.0); 40.0 }
+            'D' => { y.put(.Crate, x - 36.0, up, 40.0, 40.0, 1.0); y.put(.Crate, x + 36.0, up, 40.0, 40.0, 1.0); 40.0 }
+            'S' => { y.put(.Stone, x, up, 40.0, 40.0, 4.0); 40.0 }
+            'T' | 'I' => { if c == 'I' { y.put(.Jar, x, up, 26.0, 36.0, 0.6); y.jars += 1 }; y.put(.Post, x - 46.0, up, 16.0, 64.0, 1.0); y.put(.Post, x + 46.0, up, 16.0, 64.0, 1.0); 64.0 }
+            'P' => { y.put(.Plank, x, up, 120.0, 16.0, 1.0); 16.0 }
+            'K' => { y.put(.Jar, x - 22.0, up, 26.0, 36.0, 0.6); y.put(.Jar, x + 22.0, up, 26.0, 36.0, 0.6); y.jars += 2; 36.0 }
+            _ => { y.put(.Jar, x, up, 26.0, 36.0, 0.6); y.jars += 1; 36.0 }
+        }
+    }
+}
+
+/// Draws the sling to a place beside where it rests, as far as it goes.
+fn Yard.draw(mut y: Yard, x: f32, up: f32) {
+    let k = std.f32.min(DRAWN / std.f32.max((x * x + up * up).sqrt(), 1.0), 1.0)
+    y.pull = flodd.Lean { x: x * k, y: up * k }
+}
+
+/// How fast a turnip flies from the sling as it is drawn now.
+fn Yard.speed(y: Yard) -> (f32, f32) { (y.pull.x * -SPRINGY, y.pull.y * -SPRINGY) }
+
+fn Yard.can_throw(y: Yard) -> bool { y.turnips > 0 && (y.last is .None || y.calm > 0.6) }
+
+/// Lets the sling go. Answers whether there was anything in it.
+fn Yard.shoot(mut y: Yard) -> bool {
+    if !y.can_throw() { return false }
+    let (vx, vy) = y.speed()
+    y.turnips -= 1
+    y.calm = 0.0
+    y.last = .Some(y.hurl(SLING_X + y.pull.x, y.tall - GROUND - SLING_UP + y.pull.y, 14.0, 3.0, vx, vy))
+    true
+}
+
+priv fn Yard.hurl(mut y: Yard, x: f32, up: f32, radius: f32, density: f32, vx: f32, vy: f32) -> u64 {
+    let i = y.bodies.ball(x, up, radius, density)
+    y.bodies.throw(i, vx, vy)
+    y.things.push(Thing { kind: .Turnip, w: radius * 2.0, h: radius * 2.0 })
+    i
+}
+
+fn Yard.step(mut y: Yard, t: f32) {
+    y.time += t
+    y.calm += t
+    y.broke += t
+    y.bodies.step(t)
+    for k in 0..y.bodies.hits.len() {
+        let (i, hard) = y.bodies.hits[k]
+        if y.things[i].kind is .Jar && hard > 260.0 { y.burst(i) }
+    }
+    // A turnip lies for a while and is gone then, and so is what left the yard.
+    for i in 1..y.things.len() {
+        if !(y.things[i].kind is .Turnip) { continue }
+        y.things[i].age += t
+        if y.things[i].age > 7.0 { y.things[i].kind = .Gone; y.bodies.remove(i) }
+    }
+    for b in mut y.bits {
+        b.left -= t
+        b.x += b.vx * t
+        b.y += b.vy * t
+        // A firefly rises in waves, a splinter falls.
+        if b.fly { b.vx += (b.left * 5.0 + b.y * 0.02).sin() * 160.0 * t; b.vy = std.f32.max(b.vy - 60.0 * t, -90.0) } else { b.vy += 900.0 * t }
+    }
+    y.bits.retain({ b => b.left > 0.0 })
+}
+
+priv fn Yard.burst(mut y: Yard, i: u64) {
+    let (x, up, _) = y.bodies.place(i)
+    y.things[i].kind = .Gone
+    y.bodies.remove(i)
+    y.jars -= 1
+    y.freed += 1
+    y.broke = 0.0
+    for k in 0..9u64 {
+        let a = k.to_f32() * 0.7 + x
+        y.bits.push(Bit { x, y: up, vx: a.cos() * 210.0, vy: a.sin() * 210.0 - 120.0, left: 0.5 + (k % 3).to_f32() * 0.15 })
+    }
+    for k in 0..3u64 { y.bits.push(Bit { x: x + k.to_f32() * 9.0 - 9.0, y: up, vx: k.to_f32() * 40.0 - 40.0, vy: -40.0 - k.to_f32() * 15.0, left: 5.0 + k.to_f32(), fly: true }) }
+}
+
+fn Yard.won(y: Yard) -> bool { y.jars == 0 && y.broke > 1.6 }
+
+/// Nothing is left to throw, and nothing falls any more.
+fn Yard.lost(y: Yard) -> bool { y.turnips == 0 && y.jars > 0 && y.calm > 6.0 }
+
+/// For a benchmark: every half second a heavy turnip for every five walls flies into them, and now and then all that lies around a place flies up.
+fn Yard.rumble(mut y: Yard, before: f32) {
+    let (now, then) = ((y.time * 2.0).to_u64(), (before * 2.0).to_u64())
+    if now == then { return }
+    let part = y.wide - 700.0
+    let many = std.f32.round(part / 1250.0)
+    for n in 0..many.to_u64() {
+        let x = (n.to_f32() + (now * 7 % 20).to_f32() / 20.0) * part / many
+        let _ = y.hurl(60.0 + x, 200.0, 45.0, 6.0, 900.0, 500.0)
+        if now % 6 == n % 2 * 3 { y.bodies.blast(x + 500.0, y.tall - 100.0, 900.0, 1300.0) }
+    }
+}
+
+/// What the game does alone, behind its title: it draws the sling so that a turnip comes down on a jar, and lets go.
+fn Yard.pilot(mut y: Yard) {
+    if !y.can_throw() || y.calm < 2.0 && y.last is .Some(_) { return }
+    for i in 1..y.things.len() {
+        if !(y.things[i].kind is .Jar) { continue }
+        let (x, up, _) = y.bodies.place(i)
+        y.aim(x, up)
+        let _ = y.shoot()
+        return
+    }
+}
+
+/// Draws the sling so far to the lower left that a turnip flies to this place, in a low bow where it can.
+fn Yard.aim(mut y: Yard, x: f32, up: f32) {
+    let best = 1.0e9f32
+    let found = y.pull
+    for n in 0..60u64 {
+        let a = n.to_f32() * 0.02
+        for far in [DRAWN, DRAWN * 0.85] {
+            let (px, py) = (a.cos() * -far, a.sin() * far)
+            let (vx, vy) = (px * -SPRINGY, py * -SPRINGY)
+            let t = (x - SLING_X - px) / vx
+            let miss = (y.tall - GROUND - SLING_UP + py + vy * t + y.bodies.gravity * 0.5 * t * t - up).abs()
+            if miss < best { best = miss; found = flodd.Lean { x: px, y: py } }
+        }
+    }
+    y.pull = found
+}
