@@ -1,0 +1,43 @@
+# It is played with keys, a finger and a gamepad.
+expect state.page is Title
+key Enter
+expect Wave 0 of 10
+expect 20 leaves
+expect 130 nectar
+# The square begins in the middle, and Space plants a hedge there.
+key Space
+expect 126 nectar
+key Right
+wait 100
+expect state.cell.0 is 13
+key 2
+key Space
+expect 101 nectar
+expect state.garden.shooters.0.column is 13
+# The same square again: nothing can grow there, and the spade gives half back.
+key Space
+expect Nothing can grow here
+key 5
+key Space
+expect 113 nectar
+# A finger draws a hedge.
+tap Hedge, 4 nectar
+finger 1 The garden
+finger 1 The garden 60,0
+finger 1 The garden 120,0
+lift 1
+expect state.shown is true
+key Pad R
+expect state.tool is 1
+key N
+wait 1500
+expect Wave 1 of 10
+key P
+expect A short rest
+wait 500
+tap Go on
+key Escape
+tap Give up
+tap Benchmark
+wait 1000
+expect 3000 ants on 2304 squares

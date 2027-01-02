@@ -1,0 +1,111 @@
+/// The picture of the garden. The parts of `assets/hedgerow.svg` have names here.
+namespace hedgerow
+
+const GRASS: [flodd.Patch; 2] = [flodd.Patch { x: 0.0, y: 0.0, w: 32.0, h: 32.0 }, flodd.Patch { x: 34.0, y: 0.0, w: 32.0, h: 32.0 }]
+const STONE: flodd.Patch = flodd.Patch { x: 68.0, y: 0.0, w: 32.0, h: 32.0 }
+const HEDGE: flodd.Patch = flodd.Patch { x: 102.0, y: 0.0, w: 32.0, h: 32.0 }
+const NETTLE: flodd.Patch = flodd.Patch { x: 136.0, y: 0.0, w: 32.0, h: 32.0 }
+const NEST: flodd.Patch = flodd.Patch { x: 170.0, y: 0.0, w: 32.0, h: 32.0 }
+const LEAVES: flodd.Patch = flodd.Patch { x: 204.0, y: 0.0, w: 32.0, h: 32.0 }
+const BLOOM: flodd.Patch = flodd.Patch { x: 238.0, y: 0.0, w: 32.0, h: 32.0 }
+const PUFF: flodd.Patch = flodd.Patch { x: 272.0, y: 0.0, w: 32.0, h: 32.0 }
+const CABBAGE: flodd.Patch = flodd.Patch { x: 0.0, y: 40.0, w: 64.0, h: 64.0 }
+/// Two steps of an ant, a beetle and the queen, and how large each kind is.
+const ANTS: [[flodd.Patch; 2]; 3] = [
+    [flodd.Patch { x: 70.0, y: 40.0, w: 24.0, h: 18.0 }, flodd.Patch { x: 98.0, y: 40.0, w: 24.0, h: 18.0 }]
+    [flodd.Patch { x: 126.0, y: 40.0, w: 36.0, h: 26.0 }, flodd.Patch { x: 164.0, y: 40.0, w: 36.0, h: 26.0 }]
+    [flodd.Patch { x: 202.0, y: 40.0, w: 50.0, h: 36.0 }, flodd.Patch { x: 202.0, y: 40.0, w: 50.0, h: 36.0 }]
+]
+const LARGE: [(f32, f32); 4] = [(20.0, 15.0), (17.0, 13.0), (36.0, 26.0), (64.0, 46.0)]
+const SHINE: flodd.Patch = flodd.Patch { x: 258.0, y: 42.0, w: 64.0, h: 64.0 }
+const RING: flodd.Patch = flodd.Patch { x: 326.0, y: 36.0, w: 128.0, h: 128.0 }
+const SEED: flodd.Patch = flodd.Patch { x: 460.0, y: 40.0, w: 12.0, h: 12.0 }
+const CLOUD: flodd.Patch = flodd.Patch { x: 456.0, y: 60.0, w: 50.0, h: 50.0 }
+const FULL: flodd.Patch = flodd.Patch { x: 8.0, y: 116.0, w: 16.0, h: 16.0 }
+const SPADES: flodd.Patch = flodd.Patch { x: 40.0, y: 108.0, w: 32.0, h: 34.0 }
+
+/// How much larger the garden is drawn in such a window, and what is in its middle. The bars above and below stay free.
+priv fn Garden.sight(g: Garden, w: f32, h: f32) -> (f32, f32, f32) {
+    let (wide, tall) = (g.map.wide.to_f32() * SIDE, g.map.tall.to_f32() * SIDE)
+    if g.weight > 0 { return (std.f32.min(w / wide, h / tall), wide * 0.5, tall * 0.5) }
+    let (top, low) = (56.0f32, 128.0f32)
+    let zoom = std.f32.max(std.f32.min(w / wide, (h - top - low) / tall), 0.2)
+    (zoom, wide * 0.5, tall * 0.5 + (low - top) * 0.5 / zoom)
+}
+
+/// The square at a place of the window.
+fn Garden.square_at(g: Garden, x: f32, y: f32, w: f32, h: f32) -> (i32, i32) {
+    let (zoom, eye_x, eye_y) = g.sight(w, h)
+    g.map.square((x - w * 0.5) / zoom + eye_x, (y - h * 0.5) / zoom + eye_y)
+}
+
+/// The sheet is drawn in steps of half its size, one for everything in the window.
+fn sharpness(g: Garden, window: flodd.Size) -> f32 { std.f32.ceil(g.sight(window.w, window.h).0 * 2.0) * 0.5 }
+
+/// A plant or the spade as it looks on its button.
+fn sample(k: u64, scale: f32, mut ui: flodd.Ui<Msg>) {
+    ui.sprites("hedgerow.svg", flodd.SpriteSheet { scale }, flodd.Style { w: .Px(34.0), h: .Px(34.0) }) { mut d =>
+        if k == 1 { d.sprite(flodd.Sprite { patch: LEAVES, x: 17.0, y: 17.0, w: 32.0, h: 32.0 }) }
+        let patch = match k { 0 => HEDGE, 1 => BLOOM, 2 => NETTLE, 3 => PUFF, _ => SPADES }
+        d.sprite(flodd.Sprite { patch, x: 17.0, y: 17.0, w: 32.0, h: 32.0 })
+    }
+}
+
+fn meadow(s: State, window: flodd.Size, mut ui: flodd.Ui<Msg>) {
+    let g = s.garden
+    ui.sprites("hedgerow.svg", flodd.SpriteSheet { scale: sharpness(g, window) }, flodd.Style { w: .Fill, h: .Fill }) { mut d =>
+        let (zoom, eye_x, eye_y) = g.sight(d.w, d.h)
+        d.look(eye_x, eye_y, zoom)
+        d.tiles(g.map) { _, c, r => .Some(GRASS[((c + r) % 2).to_u64()]) }
+        // Where the ants will go, while there are none.
+        if g.weight == 0 && g.ants.is_empty() {
+            g.trails { c, r =>
+                let (x, y) = g.map.middle(c, r)
+                let beat = (g.time * 5.0 - (g.field.far(c, r) ?? 0.0) * -0.9).sin()
+                d.sprite(flodd.Sprite { patch: SHINE, x, y, w: 15.0 + beat * 4.0, h: 15.0 + beat * 4.0, color: flodd.Color { r: 255, g: 250, b: 190, a: 230 } })
+            }
+        }
+        d.tiles(g.map) { letter, _, _ => match letter { 'o' => .Some(STONE), '#' => .Some(HEDGE), 'n' => .Some(NETTLE), 'N' => .Some(NEST), 's' => .Some(LEAVES), _ => .None } }
+        cabbage(g, mut d)
+        for i in 0..g.ants.len() {
+            let a = g.ants[i]
+            let kind = a.kind.to_u64()
+            let step = ((g.time * 12.0).to_u64() + i) % 2
+            let (w, h) = LARGE[kind]
+            let color = if kind == 1 { flodd.Color { r: 255, g: 190, b: 120 } } else { flodd.Color { r: 255, g: 255, b: 255 } }
+            d.sprite(flodd.Sprite { patch: ANTS[if kind < 2 { 0 } else { kind - 1 }][step], x: a.x, y: a.y, w, h, turn: a.turn, color })
+        }
+        for p in g.shooters {
+            // It shrinks back when it spits.
+            let side = 30.0 - std.f32.max(p.wait - if p.puffs { 1.1 } else { 0.25 }, 0.0) * 40.0
+            d.sprite(flodd.Sprite { patch: if p.puffs { PUFF } else { BLOOM }, x: p.x, y: p.y, w: side, h: side, turn: p.turn })
+        }
+        for k in g.seeds { let side: f32 = if k.puffs { 15.0 } else { 9.0 }; d.sprite(flodd.Sprite { patch: SEED, x: k.x, y: k.y, w: side, h: side }) }
+        for c in g.clouds {
+            let (side, a) = if c.left > 0.2 { (120.0 - c.left * 80.0, (c.left * 400.0).to_u8()) } else { (26.0 - c.left * 60.0, (c.left * 900.0).to_u8()) }
+            d.sprite(flodd.Sprite { patch: CLOUD, x: c.x, y: c.y, w: side, h: side, color: flodd.Color { r: 255, g: 255, b: 255, a } })
+        }
+        if s.shown && s.page is .Play { chosen(s, mut d) }
+    }
+}
+
+/// It gets smaller with each leaf that it loses.
+priv fn cabbage(g: Garden, mut d: flodd.Sprites) {
+    let (x, y) = (0.0f32, 0.0f32)
+    for (c, r) in g.goals { x += c.to_f32() + 0.5; y += r.to_f32() + 0.5 }
+    let by = SIDE / std.num.max(g.goals.len(), 1).to_f32()
+    let side = 46.0 + g.leaves.to_f32() * 1.7
+    d.sprite(flodd.Sprite { patch: CABBAGE, x: x * by, y: y * by, w: side, h: side, turn: (g.time * 1.3).sin() * 2.0 })
+}
+
+/// The square that a click plants, and how far the plant on it reaches.
+priv fn chosen(s: State, mut d: flodd.Sprites) {
+    let (c, r) = s.cell
+    let (x, y) = s.garden.map.middle(c, r)
+    let letter = s.garden.map.letter(c, r)
+    let fits = if s.tool == SPADE { letter is '#' | 'n' | 's' | 'p' } else { letter == '.' && s.garden.nectar >= PLANTS[s.tool].cost }
+    let color = if fits { flodd.Color { r: 255, g: 255, b: 255, a: 110 } } else { flodd.Color { r: 235, g: 60, b: 40, a: 110 } }
+    d.sprite(flodd.Sprite { patch: FULL, x, y, w: 30.0, h: 30.0, color })
+    let reach = if letter == 's' || letter == '.' && s.tool == 1 { reach_of(false) } else if letter == 'p' || letter == '.' && s.tool == 3 { reach_of(true) } else { 0.0 }
+    if reach > 0.0 { d.sprite(flodd.Sprite { patch: RING, x, y, w: reach * 2.06, h: reach * 2.06 }) }
+}
