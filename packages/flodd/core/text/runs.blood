@@ -141,7 +141,7 @@ priv fn break_runs(n: Node, fonts: Fonts, limit: f32, mut lines: Vec<Line>) -> f
             }
             let next = at
             let step: f32 = 0.0
-            let may = at > from && (c == 0x200b || breaks_between(last, c))
+            let may = at > from && (c == 0x200b || breaks_between(last, c) || last == '-' && parts_word(n.text, at, c))
             if r.word == 0 {
                 next = after(n.text, at)
                 step = face.step(if at == r.from { 0 } else { last }, c) * font.size + font.spacing

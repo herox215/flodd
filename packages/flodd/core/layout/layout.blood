@@ -340,9 +340,9 @@ priv fn break_lines(face: Font, text: str, size: f32, spacing: f32, limit: f32, 
     let widest: f32 = 0.0
     let from: u64 = 0
     let w: f32 = 0.0
-    // The last space seen on this line: where it is and how wide the text before it was.
-    let space: Option<(u64, f32)> = .None
-    // Where the word after that space starts, and the character before the next one.
+    // The last place to break on this line: where it is, how wide the text before it was. A space there is on no line.
+    let spot: Option<(u64, f32)> = .None
+    // Where the word after that place starts, and the character before the next one.
     let word_at: f32 = 0.0
     let before: std.text.Char = 0
     let at: u64 = 0
@@ -353,24 +353,25 @@ priv fn break_lines(face: Font, text: str, size: f32, spacing: f32, limit: f32, 
         if c == '\n' {
             lines.push(Line { from, to: at, w })
             widest = std.f32.max(widest, w)
-            from = next; w = 0.0; space = .None; before = c
+            from = next; w = 0.0; spot = .None; before = c
             at = next
             continue
         }
         let kern = face.kern(before, c) * size
         if before == ' ' { word_at = w + kern }
+        if before == '-' && at > from && parts_word(text, at, c) { spot = .Some((at, w)); word_at = w + kern }
         let step = kern + face.advance(face.glyph(c)) * size + spacing
         before = c
         if c == ' ' {
-            space = .Some((at, w))
+            spot = .Some((at, w))
         } else if w + step > limit {
-            if space is .Some(cut) {
+            if spot is .Some(cut) {
                 lines.push(Line { from, to: cut.0, w: cut.1 })
                 widest = std.f32.max(widest, cut.1)
-                from = cut.0 + 1
+                from = if text.byte(cut.0) == ' ' { cut.0 + 1 } else { cut.0 }
                 // The break may come at the first letter of the word, which then loses its kerning.
-                if at == cut.0 + 1 { step -= kern; w = 0.0 } else { w -= word_at }
-                space = .None
+                if at == from { step -= kern; w = 0.0 } else { w -= word_at }
+                spot = .None
             }
             // The rest may still be too long, and a word without a space before it always is.
             if at > from && w + step > limit {

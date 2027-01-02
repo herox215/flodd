@@ -17,11 +17,27 @@ test "pairs are kerned as the font says" {
 test "a wrapped line is as wide as its text alone" {
     provide { std.sys.Host } {
         let face = test_fonts()?.faces[0]
-        let text = "AV To Wä AVAVAV Ty To T. Yo"
+        let text = "AV To Wä AVAVAV Ty-To-AV T. Yo"
         for limit in 30..200u32 {
             let lines: Vec<Line> = []
             let _ = break_lines(face, text, 16.0, 0.0, limit.to_f32(), mut lines)
             for l in lines { assert (l.w - face.width(text[l.from..l.to], 16.0)).abs() < 0.001 }
+        }
+    }
+}
+
+test "a long word breaks after its hyphens, but no number, sign or date does" {
+    provide { std.sys.Host } {
+        let face = test_fonts()?.faces[0]
+        for (text, first) in [("a cross-platform", "a cross-"), ("ein 3D-Spiel", "ein 3D-"), ("so groß-artig", "so groß-")] {
+            let lines: Vec<Line> = []
+            let _ = break_lines(face, text, 16.0, 0.0, face.width(first, 16.0) + 1.0, mut lines)
+            assert text[lines[0].from..lines[0].to] == first && lines[1].from == lines[0].to
+        }
+        for (text, first) in [("on 2026-12-31", "on"), ("flodd -version", "flodd"), ("five --release", "five")] {
+            let lines: Vec<Line> = []
+            let _ = break_lines(face, text, 16.0, 0.0, face.width(text, 16.0) - 1.0, mut lines)
+            assert text[lines[0].from..lines[0].to] == first
         }
     }
 }

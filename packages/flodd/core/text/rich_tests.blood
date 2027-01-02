@@ -51,7 +51,7 @@ test "parts are drawn in their own look beside each other on one baseline" {
 
 test "a line breaks at the same places as in plain text" {
     provide { std.sys.Host } {
-        let words = "Eins zwei drei vier fünf sechs sieben acht neun zehn elf zwölf"
+        let words = "Eins-zwei drei vier fünf-sechs sieben acht neun zehn elf zwölf"
         let t = Rich.new()
         t.add(words[0..12], TextStyle { })
         t.add(words[12..30], TextStyle { color: Color.hex(0x00ff00) })

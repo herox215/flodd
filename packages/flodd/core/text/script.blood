@@ -299,6 +299,9 @@ priv fn breaks_between(a: u32, b: u32) -> bool {
     apart && a > ' ' && b > ' ' && a != 0xa0 && b != 0xa0 && !is_one_of(b, CLOSING) && !is_one_of(a, OPENING)
 }
 
+/// True when a line may break at `at`, right after the hyphen of a word of several, such as in `long-term`, but not in `-v`, `a - b` or `2026-12-31`.
+priv fn parts_word(text: str, at: u64, c: u32) -> bool { at > 1 && c >= 'A' && text.byte(at - 2) >= '0' }
+
 /// What a character looks like when it reads from right to left.
 priv fn mirrored(c: u32) -> u32 {
     if c == '(' || c == ')' { return c ^ 1 }
