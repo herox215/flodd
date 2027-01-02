@@ -8,7 +8,12 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
     ui.shaded(flodd.Shade { to: sky.around }, flodd.Style { w: .Fill, h: .Fill, bg: sky.above }) { mut ui =>
         ui.every_frame(true) { t => .Tick(t) }
         ui.label("A world of blocks. Drag to look around, tap to dig.")
-        ui.touches(flodd.Style { w: .Fill, h: .Fill }, { finger, f => .Look(finger, f, mouse) }) { mut ui => scene(s, sky, mut ui) }
+        ui.touches(flodd.Style { w: .Fill, h: .Fill }, { finger, f => .Look(finger, f, mouse) }) { mut ui =>
+            ui.stack(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center }) { mut ui =>
+                scene(s, sky, mut ui)
+                if s.page is .Play { ui.box(flodd.Style { w: .Px(6.0), h: .Px(6.0), radius: 3.0, bg: flodd.Color.hex(0xffffff), border: 1.0, border_color: PANEL }) }
+            }
+        }
         match s.page {
             .Title => title(mouse, th, mut ui)
             .Play => playing(s, mouse, th, mut ui)
@@ -35,7 +40,6 @@ priv fn title(mouse: bool, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 }
 
 priv fn playing(s: State, mouse: bool, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
-    ui.stack(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center }) { mut ui => ui.box(flodd.Style { w: .Px(6.0), h: .Px(6.0), radius: 3.0, bg: flodd.Color.hex(0xffffff), border: 1.0, border_color: PANEL }) }
     let edge = ui.insets
     ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: flodd.Insets { l: edge.l + 16.0, t: edge.t + 12.0, r: edge.r + 16.0, b: edge.b + 16.0 } }) { mut ui =>
         ui.column(flodd.Style { cross: .Center, gap: 2.0, pad: flodd.Insets.xy(16.0, 8.0), radius: 16.0, bg: PANEL }) { mut ui =>
@@ -109,7 +113,7 @@ priv fn scene(s: State, sky: flodd.Sky, mut ui: flodd.Ui<Msg>) {
             for dx in -s.range..s.range + 1 {
                 if dx * dx + dz * dz > s.range * s.range { continue }
                 let .Some(p) = place_of(i + dx, k + dz) else { continue }
-                if s.world.plots[p].whole { plot(s.world, p, mut g) }
+                if s.world.plots[p].shown { plot(s.world, p, mut g) }
             }
         }
         lamps(s, i, k, mut g)

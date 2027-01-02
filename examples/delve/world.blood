@@ -36,6 +36,8 @@ const COLORS: [flodd.Color; 13] = [
     changes: u64 = 0
     /// All plots around it are there, so what is at its edge is known.
     whole: bool = false
+    /// Its turn has come to become shapes, see [[State.grow]].
+    shown: bool = false
     /// Nothing is above.
     top: u64 = 0
     wet: bool = false
@@ -109,9 +111,11 @@ fn World.put(mut w: World, x: i32, y: i32, z: i32, what: u8) {
     if y < 1 || y >= TALL.to_i32() { return }
     let .Some(p) = place_of(x >> 4, z >> 4) else { return }
     if w.plots[p].cells.is_empty() { return }
-    w.plots[p].cells[cell(x & 15, y, z & 15)] = what
+    let at = cell(x & 15, y, z & 15)
+    let was = w.plots[p].cells[at]
+    w.plots[p].cells[at] = what
     w.plots[p].top = std.num.max(w.plots[p].top, y.to_u64() + 1)
-    w.plots[p].find_lights()
+    if shines(was) || shines(what) { w.plots[p].find_lights() }
     for dz in -1..2i32 {
         for dx in -1..2i32 {
             if (x + dx) >> 4 == x >> 4 && (z + dz) >> 4 == z >> 4 && (dx != 0 || dz != 0) { continue }
@@ -122,8 +126,11 @@ fn World.put(mut w: World, x: i32, y: i32, z: i32, what: u8) {
 
 priv fn Plot.find_lights(mut p: Plot) {
     p.lights.clear()
-    for i in 0..p.top << 8 { if p.cells[i] == LANTERN || p.cells[i] == CRYSTAL { p.lights.push(i) } }
+    for i in 0..p.top << 8 { if shines(p.cells[i]) { p.lights.push(i) } }
 }
+
+@inline
+fn shines(what: u8) -> bool { what == LANTERN || what == CRYSTAL }
 
 /// Is a block solid, so that one stands on it?
 @inline

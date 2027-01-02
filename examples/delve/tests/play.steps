@@ -23,3 +23,11 @@ tap Brick, 20
 expect state.hand is 4
 key Pad R
 expect state.hand is 5
+# A finger that goes down turns the view to the ground, and a tap on the middle of the picture digs there.
+finger 1 A world of blocks. Drag to look around, tap to dig.
+finger 1 A world of blocks. Drag to look around, tap to dig. 0,300
+lift 1
+wait 300
+finger 1 A world of blocks. Drag to look around, tap to dig.
+lift 1
+expect state.dust is 0

@@ -21,15 +21,17 @@ priv fn World.around(w: World, p: u64) -> Vec<u8> {
             let cells = w.plots[q].cells
             let (from_x, to_x) = (if dx < 0 { 15i32 } else { 0 }, if dx > 0 { 1i32 } else { 16 })
             let (from_z, to_z) = (if dz < 0 { 15i32 } else { 0 }, if dz > 0 { 1i32 } else { 16 })
-            for y in 0..top {
+            let wide = (to_x - from_x).to_u64()
+            for y in 0..std.num.min(top, TALL) {
                 for z in from_z..to_z {
-                    for x in from_x..to_x {
-                        out[(y + 1) * PAD * PAD + (z + dz * 16 + 1).to_u64() * PAD + (x + dx * 16 + 1).to_u64()] = if y < TALL { cells[cell(x, y.to_i32(), z)] } else { AIR }
-                    }
+                    let (to, from) = ((y + 1) * PAD * PAD + (z + dz * 16 + 1).to_u64() * PAD + (from_x + dx * 16 + 1).to_u64(), cell(from_x, y.to_i32(), z))
+                    if wide == 1 { out[to] = cells[from] } else { let _ = std.slice.copy_from(mut out[to..to + wide], cells[from..from + wide]) }
                 }
             }
         }
     }
+    out.truncate((std.num.min(top, TALL) + 1) * PAD * PAD)
+    for _ in std.num.min(top, TALL)..top { for _ in 0..PAD * PAD { out.push(AIR) } }
     out
 }
 
@@ -40,14 +42,17 @@ priv fn step_of(d: (i32, i32, i32)) -> i64 { d.0.to_i64() + d.2.to_i64() * 18 + 
 fn World.build(w: World, p: u64, kind: u64, mut m: flodd.MeshBuilder) {
     let around = w.around(p)
     let (x0, z0) = ((p % WIDE).to_i32() * 16, (p / WIDE).to_i32() * 16)
+    let ways: [i64; 6] = [step_of(FRONTS[0]), step_of(FRONTS[1]), step_of(FRONTS[2]), step_of(FRONTS[3]), step_of(FRONTS[4]), step_of(FRONTS[5])]
     for y in 0..w.plots[p].top {
         for z in 0..16u64 {
             for x in 0..16u64 {
                 let at = (y + 1) * PAD * PAD + (z + 1) * PAD + x + 1
                 let what = around[at]
                 if what == AIR || what == BEDROCK && y > 0 { continue }
-                let mine: u64 = if what == WATER { 2 } else if what == LANTERN || what == CRYSTAL { 1 } else { 0 }
+                let mine: u64 = if what == WATER { 2 } else if shines(what) { 1 } else { 0 }
                 if mine != kind { continue }
+                // Nearly all of them have blocks on each side.
+                if kind < 2 && is_solid(around[at + 1]) && is_solid(around[at - 1]) && is_solid(around[at + PAD * PAD]) && is_solid(around[at - PAD * PAD]) && is_solid(around[at + PAD]) && is_solid(around[at - PAD]) { continue }
                 let corner = flodd.V3 { x: x.to_f32(), y: y.to_f32(), z: z.to_f32() }
                 if kind == 2 {
                     if around[at + PAD * PAD] == AIR {
@@ -58,7 +63,7 @@ fn World.build(w: World, p: u64, kind: u64, mut m: flodd.MeshBuilder) {
                 }
                 let luck = chance(3, x0 + x.to_i32(), y.to_i32(), z0 + z.to_i32())
                 for f in 0..6u64 {
-                    let front = at.to_i64() + step_of(FRONTS[f])
+                    let front = at.to_i64() + ways[f]
                     let other = around[front.to_u64()]
                     if is_solid(other) { continue }
                     w.side(around, front, f, corner, tint(what, f, luck), mut m)

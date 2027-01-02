@@ -1088,6 +1088,8 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   thousands of trees. Name all shapes that are in reach in each picture: one that is not named any more is forgotten, and comes back only by being built again. Cut a world into
   pieces of a few thousand faces each, 16 by 16 blocks or 32 by 32 metres, because a change builds and sends one piece anew. A corner takes 16 bytes and a face 6. None can be tapped,
   and without a graphics chip each face has one colour, that of its first corner. `examples/delve` is a world of blocks that one digs in, with 1,257 pieces within sight.
+  A piece takes as long to build as all else in a picture, so let new ones take turns, two for each picture and the nearest ones first, as its `State.grow` does. Twenty at once are
+  a picture that comes late.
   Far away a piece can be coarser under another number: `examples/switchback` is a race through a landscape of 2 by 2 kilometres, whose pieces have a known height every 2 metres near
   the eye and every 16 at the horizon.
 - What the eye does not see is left out before it is described to the chip: each solid, each built shape and each swarm as a whole. With `g.shadows` what throws a shadow into the

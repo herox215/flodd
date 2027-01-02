@@ -13,8 +13,9 @@ namespace delve
     world: World = World { }
     /// How many plots one sees in each direction.
     range: i32 = 9
-    /// The next places around the eye at which a plot could be missing, as a number in the spiral, and for which plot that spiral was.
+    /// The next places around the eye at which a plot could be missing or could not be shown yet, as numbers in the spiral, and for which plot that spiral was.
     next: i32 = 0
+    unseen: i32 = 0
     from: Option<(i32, i32)> = .None
     held: flodd.Controls = flodd.Controls.new()
     mouse: flodd.CaughtMouse = flodd.CaughtMouse.new()
@@ -38,6 +39,8 @@ namespace delve
     hand: u64 = 0
     bag: Vec<u64> = [0, 0, 0, 0, 20, 12]
     crystals: u64 = 0
+    /// Whether all around the hero was there once. Until then the world grows faster than it may later.
+    near: bool = false
     /// Steps of the game so far, 60 in a second, and the seconds since a block was dug.
     steps: u64 = 0
     /// Seconds since the world began, which move the sun.
@@ -89,8 +92,8 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
 fn State.begin(mut s: State, page: Page) {
     s.page = page
     s.world = World.new(7)
-    s.next = 0
     s.from = .None
+    s.near = false
     s.steps = 0
     s.day = 40.0
     s.range = 9
@@ -140,22 +143,46 @@ fn State.move_on(mut s: State, t: f32) {
         s.steps += 1
         if s.page is .Bench && s.steps % 20 == 0 { s.blast() }
     }
-    s.grow(if s.page is .Bench { 3 } else { 2 })
+    s.grow(if s.near { 2 } else { 4 })
     s.aim = if s.page is .Play { s.world.ray(s.eye(), s.ahead(), 6.0) } else { .None }
 }
 
-/// Makes the next plots, the nearest ones first.
+/// Shows the next plots and makes those that are still missing, the nearest ones first. One of them takes about as long as all the rest of a picture,
+/// so each picture has time for a few only, and none comes late.
 fn State.grow(mut s: State, most: u64) {
     let (i, k) = plot_of(s.eye())
-    if s.from != .Some((i, k)) { s.from = .Some((i, k)); s.next = 0 }
-    let made: u64 = 0
-    let all = (s.range * 2 + 5) * (s.range * 2 + 5)
-    while s.next < all && made < most {
+    if s.from != .Some((i, k)) {
+        // What is out of reach now is forgotten by the space, and has to take its turn again when it comes back.
+        if s.from is .Some((oi, ok)) {
+            for dz in -s.range..s.range + 1 {
+                for dx in -s.range..s.range + 1 {
+                    let (x, z) = (oi + dx - i, ok + dz - k)
+                    if x * x + z * z > s.range * s.range && place_of(oi + dx, ok + dz) is .Some(p) { s.world.plots[p].shown = false }
+                }
+            }
+        }
+        s.from = .Some((i, k))
+        s.next = 0
+        s.unseen = 0
+    }
+    let done: u64 = 0
+    while s.unseen < (s.range * 2 + 1) * (s.range * 2 + 1) && done < most {
+        let (dx, dz) = spiral(s.unseen)
+        if dx * dx + dz * dz <= s.range * s.range && place_of(i + dx, k + dz) is .Some(p) && !s.world.plots[p].shown {
+            // Those around it are further out, and come next.
+            if !s.world.plots[p].whole { break }
+            s.world.plots[p].shown = true
+            done += 1
+        }
+        s.unseen += 1
+    }
+    while s.next < (s.range * 2 + 5) * (s.range * 2 + 5) && done < most {
         let (dx, dz) = spiral(s.next)
         // One ring more than is shown, as a plot is shown when those around it are there.
-        if dx * dx + dz * dz <= (s.range + 2) * (s.range + 2) && s.world.make(i + dx, k + dz) { made += 1 }
+        if dx * dx + dz * dz <= (s.range + 2) * (s.range + 2) && s.world.make(i + dx, k + dz) { done += 1 }
         s.next += 1
     }
+    if done < most { s.near = true }
 }
 
 /// The place with the number `n` of a way that winds around the middle.
