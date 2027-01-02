@@ -134,6 +134,8 @@ priv struct Eye { focus: f32 = 1.0, sun: V3 = V3 { z: 1.0 }, sky: f32 = 0.0, mis
     /// How far from it shadows end, 0 for nowhere.
     reach: f32 = 0.0
     coarse_if_slow: bool = false
+    /// See [[Space.skip_hidden]].
+    depths: bool = false
 }
 
 /// The shapes `from` to `to` belong to the node `id`, which can be tapped or has a name.
@@ -199,6 +201,7 @@ pub struct Space<Msg> {
     priv bones: Vec<Pose3> = []
     priv dark: f32 = 0.0
     priv reach: f32 = 0.0
+    priv depths: bool = false
     /// For [[Space.shadows]], with the box that is `wide` times as wide as high.
     priv camera: Camera = Camera { }
     priv wide: f32 = 1.0
@@ -511,7 +514,7 @@ priv fn Ui.end_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera, move g: Space<Msg>
         first = std.f32.min(first, near)
     }
     let home = c.frame()
-    let eye = Eye { focus: c.focus(), sun: home.way(c.sun).unit(), sky: c.sky, mist: c.mist, home, dark: g.dark, reach: g.reach, near: std.f32.max(first * 0.9, NEAREST), coarse_if_slow: c.coarse_if_slow }
+    let eye = Eye { focus: c.focus(), sun: home.way(c.sun).unit(), sky: c.sky, mist: c.mist, home, dark: g.dark, reach: g.reach, near: std.f32.max(first * 0.9, NEAREST), coarse_if_slow: c.coarse_if_slow, depths: g.depths }
     ui.tree.extras.spaces[k].light = g.pile.light
     let moves = ui.animating
     ui.tree.set_scene(k, n, move g.pile.shapes, move g.pile.counts, move g.pile.clear, eye, moves, changed)

@@ -1,5 +1,5 @@
 #version 300 es
-// The light on a solid. LIT is there for an app with any of the effects. The host puts the constants of solid.vert before it. The same formula as in packages/flodd/extras/space/space_paint.blood. For the picture of the light, CAST is true and only depth counts.
+// The light on a solid. LIT is there for an app with any of the effects. The host puts the constants of solid.vert before it. The same formula as in packages/flodd/extras/space/space_paint.blood. With CAST only depth counts.
 precision highp float;
 in highp vec3 v_at;
 ACROSS in highp vec3 v_across;
@@ -48,9 +48,7 @@ void shine_on(vec4 lamp, vec4 tint, vec3 n, vec3 look, float along, inout medium
 out vec4 o_color;
 
 void main() {
-#ifdef SHADE
     if (CAST) return;
-#endif
     // A flat side knows how far it turns to the sun, and how far its plane is from the eye.
     float toward = v_face.x, plane = v_face.y;
     vec3 n = v_across, ray = v_at;
@@ -91,7 +89,7 @@ void main() {
     mediump float shade = u_shade.x * clamp(5.0 + v_at.z * u_shade.z, 0.0, 1.0);
     if (shade > 0.0 && facing > 0.0) {
         vec3 q = u_to * vec4(v_at + n * u_shade.y * sqrt(max(1.0 - toward * toward, 0.0)), 1.0);
-        float lit = textureOffset(u_depths, q, ivec2(-1, -1)) + textureOffset(u_depths, q, ivec2(1, -1)) + textureOffset(u_depths, q, ivec2(-1, 1)) + textureOffset(u_depths, q, ivec2(1, 1));
+        float lit = textureLodOffset(u_depths, q, 0.0, ivec2(-1, -1)) + textureLodOffset(u_depths, q, 0.0, ivec2(1, -1)) + textureLodOffset(u_depths, q, 0.0, ivec2(-1, 1)) + textureLodOffset(u_depths, q, 0.0, ivec2(1, 1));
         open = 1.0 - shade * (1.0 - lit * 0.25);
     }
 #endif
@@ -141,7 +139,7 @@ void main() {
 #ifdef MIRRORS
     if (mirrors) {
         vec2 lean = n.xy - u_more[4].xy;
-        mediump vec4 behind = texture(u_mirror, gl_FragCoord.xy * u_more[5].zw + vec2(lean.x, -lean.y) * 0.5);
+        mediump vec4 behind = textureLod(u_mirror, gl_FragCoord.xy * u_more[5].zw + vec2(lean.x, -lean.y) * 0.5, 0.0);
         seen = vec4(seen.rgb * (1.0 - behind.a) + behind.rgb * behind.rgb / max(behind.a, 0.004), seen.a + behind.a * (1.0 - seen.a));
         share = u_more[5].x + (1.0 - u_more[5].x) * slant;
     }

@@ -210,27 +210,28 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   // Where the numbers of a run's swarm are, if it has one, and the program that draws the run.
   const swarmAt = (words, last) => HEAD + words[3] * 4 + (last & 0x7fff) * 16 - 16
   const kind = (mesh, last, home, old) => (last & 0x7fff ? home === 0xffffffff ? TURNED : old ? CROWDS : SWARMS + (last >> 15 & 1) : mesh.extras & 2 && HELD) + (mesh.extras >> 2 & 7) * SEEN
-  // Whether the driver has all programs for a space. It gets those that it lacks, and builds them beside the page.
-  const built = words => {
+  // Whether the driver has the programs for the first `count` solids of a space, and with `cast` those for their depths. It gets those that it lacks, and
+  // builds them beside the page.
+  const built = (words, count, cast) => {
     let ready = true
-    for (let i = 0; i < words[3]; i++) {
-      const [slot, , , last] = words.subarray(HEAD + i * 4), [home, old] = words.subarray(swarmAt(words, last) + 13), which = kind(all.get(slot), last, home, old)
-      for (const one of words[13] && i < words[10] ? [which, which + CASTS] : [which]) if (!at[one] && !done(build(one))) ready = false
+    for (let i = 0; i < count; i++) {
+      const [slot, , , last] = words.subarray(HEAD + i * 4), [home, old] = words.subarray(swarmAt(words, last) + 13), which = cast + kind(all.get(slot), last, home, old)
+      if (!at[which] && !done(build(which))) ready = false
     }
     return ready
   }
 //#ifdef LAMPS
   const EDGES = [1e9, 0.25, 0.354, 0.5, 0.7072, 1, 1.4143, 2] // see `Mesh.longest_edge`
 //#endif
-  // Draws all solids, or with `cast` the opaque ones as the light sees them.
-  const drawRuns = (words, cast) => {
+  // Draws all solids, or with `cast` only how far the opaque ones are, from the eye or from the light. The bit `unseen` of a run says that nobody there sees it.
+  const drawRuns = (words, cast, unseen) => {
     let now, group = 0
 //#ifdef SURFACES
     lies = 0
 //#endif
     for (let i = 0, run = HEAD; i < (cast ? words[10] : words[3]); i++, run += 4) {
       const first = words[run + 1], count = words[run + 2], last = words[run + 3]
-      if (count >>> (cast ? 30 : 31) & 1) continue // see NOT_SEEN in packages/flodd/extras/space/swarm.blood
+      if (count >>> unseen & 1) continue // see NOT_SEEN in packages/flodd/extras/space/swarm.blood
       const m = all.get(words[run]), next = last & 0x7fff, long = last >> 15 & 1, from = swarmAt(words, last), home = words[from + 13], old = words[from + 14], loose = next && home === 0xffffffff, which = cast + kind(m, last, home, old)
       if (i === words[10]) {
         gl.enable(gl.BLEND) // which does what `page` is for
@@ -289,6 +290,24 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.wide, 0, count & 0x3fffffff)
     }
   }
+//#ifdef DEPTHS
+  // Draws only how far the solids are, so that the chip then lights nothing that another solid hides, see space_depths.blood. Phones with Android have
+  // chips that look for that on their own, as their makers say.
+  const drawDepths = words => {
+    if (words[2] & 1 && scene.pass !== GLOW && !navigator.userAgent.includes("Android") && built(words, words[10], CASTS)) {
+      const lit = scene
+      scene = { ...lit, shade: lit.shade.slice() }
+      scene.shade[12] = -1 // see solid.vert
+      gl.colorMask(false, false, false, false)
+      gl.enable(gl.POLYGON_OFFSET_FILL)
+      gl.polygonOffset(1, 4) // a little further than they are, or they would hide themselves
+      drawRuns(words, CASTS, 31)
+      gl.disable(gl.POLYGON_OFFSET_FILL)
+      gl.colorMask(true, true, true, true)
+      scene = lit
+    }
+  }
+//#endif
 //#ifdef FIGURES LAMPS
   let bones
   const loadBones = rows => {
@@ -318,7 +337,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     gl.viewport(0, 0, side, side)
     gl.disable(gl.CULL_FACE) // a sheet is dark behind whichever side it shows
     gl.clear(gl.DEPTH_BUFFER_BIT)
-    drawRuns(words, CASTS)
+    drawRuns(words, CASTS, 30)
     gl.enable(gl.CULL_FACE)
     gl.activeTexture(gl.TEXTURE3)
     gl.bindTexture(gl.TEXTURE_2D, depths)
@@ -337,7 +356,10 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     gl.viewport(0, 0, to.w, to.h)
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-    drawRuns(words, 0)
+//#ifdef DEPTHS
+    drawDepths(words)
+//#endif
+    drawRuns(words, 0, 31)
     gl.enable(gl.BLEND)
 //#ifdef SPRAYS
     if (sprays.length) drawSprays(pass, more)
@@ -517,7 +539,8 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     // The memory can move with each call.
     const load = n => { e.fl_load(app, slot, at, n); return new Uint32Array(e.memory.buffer, at, n) }
     const [, , , runs, , , , , , , , swarms] = load(HEAD)
-    return built(load(HEAD + runs * 4 + swarms * 16 - 1))
+    const words = load(HEAD + runs * 4 + swarms * 16 - 1), lit = built(words, runs, 0)
+    return (!words[13] || built(words, words[10], CASTS)) && lit
   }
   // Does the steps that concern spaces before the page is drawn, and leaves the state of WebGL as it was.
   const space = (steps, pictures, load, boxAt) => {
@@ -618,7 +641,10 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       gl.frontFace(gl.CCW)
       gl.viewport(box[0] & 65535, high - (box[1] >>> 16), held[1] >>> 16, held[1] & 65535)
       const buffer = gl.getParameter(gl.ARRAY_BUFFER_BINDING)
-      drawRuns(held, 0)
+//#ifdef DEPTHS
+      drawDepths(held)
+//#endif
+      drawRuns(held, 0, 31)
       gl.enable(gl.BLEND)
 //#ifdef SPRAYS
       if (sprays.length) drawSprays(WHOLE, scene.more)

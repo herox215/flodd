@@ -1095,6 +1095,12 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
 - What the eye does not see is left out before it is described to the chip: each solid, each built shape and each swarm as a whole. With `g.shadows` what throws a shadow into the
   picture stays, without a reach that is all on the side of the sun, with `g.mirror` everything does, and `Camera.mist` ends the world where nothing can be told apart any more. So name what is around the eye and let the space sort it out,
   and cut a large swarm that stands still into several, one for each part of the world.
+- `g.skip_hidden()` lets the chip find out first which solids lie in front, and light only those. The picture stays the same. It pays where solids hide each other in many layers
+  and light costs a lot: a game with 2,260 foes in shadows and lamps went from 73 to 110 pictures a second in Chrome on a MacBook Air M4 with 2560 by 1440 pixels, and from 67 to 99 in
+  the engine of Safari. In the same game it was even with 80 to 190 foes, faster from about 300 on, and up to 5 % slower with fewer. Where little is hidden every solid is described twice for nothing. There a picture took longer, in `examples/storm` by 30 %, in `examples/switchback` by 18 %, in
+  `examples/delve` by 8 % and in four others by about 1 %, so measure it in your scene before you keep it. In `examples/lanterns` the key H switches it. It works in browsers and in apps
+  for Linux. Apps for macOS and iOS need none of it, as their chips leave out what is hidden by themselves, which they do not for a browser that smooths edges. On Android it does nothing:
+  the makers of those chips say that they look for it on their own. It costs 0.15 KB of a compressed web app.
 - A space with square corners and without a mirror or a glow, on Android also without sprays, is drawn right into the window on Android and the web, and one with `mist` as well if it lies straight on an
   opaque page of one colour or on `ui.shaded` that runs from the top down, as a sky does. That saves the chip a copy of all its pixels in each picture. Under
   sprays of light that page has to be almost black, no channel above 31, as at night. What else the page shows, turned or not, may change at any time.

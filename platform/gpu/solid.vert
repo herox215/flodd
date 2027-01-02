@@ -1,5 +1,5 @@
-// What space.vert and swarm.vert have in common, which the host puts before them, after a few constants: with CAST they draw the picture of the light, see
-// space_shade.blood, with HELD bones move the corner, see figure.blood, and SEEN is `Mesh.seen`, see space_mesh.blood. ACROSS says how normals change, and INKED how colours do.
+// What space.vert and swarm.vert have in common, which the host puts before them, after a few constants: with CAST they draw only how far solids are, for the picture of the light, see
+// space_shade.blood, or for the eye, with HELD bones move the corner, see figure.blood, and SEEN is `Mesh.seen`, see space_mesh.blood. ACROSS says how normals change, and INKED how colours do.
 layout(location = 0) in vec3 a_at;
 layout(location = 1) in vec3 a_across;
 layout(location = 2) in vec4 a_dye;
@@ -45,11 +45,15 @@ mat3 turned(vec3 angles) {
 // Draws the corner `at` of a solid that lies in `turn` around `mid` before the eye. The same as `Pose3.facing` in space_mesh.blood.
 void put(vec3 at, vec3 across, mat3 turn, vec3 mid, vec4 ink, vec2 look) {
     float far = 1.0;
+    bool sunny = false; // the light looks, not the eye
+#ifdef SHADE
+    sunny = CAST && u_shade.x >= 0.0;
+#endif
     if (SEEN == 1 || SEEN == 2) {
         // The light sees the far half of a ball, or its few faces would lie before those that the eye sees and darken them.
-        vec3 to = CAST ? SEEN == 1 ? u_sun : -u_sun : -mid;
+        vec3 to = sunny ? SEEN == 1 ? u_sun : -u_sun : -mid;
 #ifdef MIRRORS
-        if (!CAST) to += u_eye;
+        if (!sunny) to += u_eye;
 #endif
         vec3 side = vec3(dot(to, cross(turn[1], turn[2])), dot(to, cross(turn[2], turn[0])), dot(to, cross(turn[0], turn[1])));
         if (SEEN == 1) {
@@ -60,7 +64,7 @@ void put(vec3 at, vec3 across, mat3 turn, vec3 mid, vec4 ink, vec2 look) {
             across *= way;
         } else {
             // The part of the ball that one sees, as three directions within it.
-            float size = max(length(side), 1e-20), cosine = CAST ? 0.0 : min(0.5 * abs(dot(turn[0], cross(turn[1], turn[2]))) / size, 1.0), sine = sqrt(1.0 - cosine * cosine);
+            float size = max(length(side), 1e-20), cosine = sunny ? 0.0 : min(0.5 * abs(dot(turn[0], cross(turn[1], turn[2]))) / size, 1.0), sine = sqrt(1.0 - cosine * cosine);
             vec3 e = side / size;
             float s = e.z < 0.0 ? -1.0 : 1.0, a = -1.0 / (s + e.z), b = e.x * e.y * a, up = sqrt(max(1.0 - dot(across.xy, across.xy) * sine * sine, 0.0));
             vec3 u = vec3(1.0 + s * e.x * e.x * a, s * b, -s * e.x) * sine, v = vec3(b, s + e.y * e.y * a, -e.y) * sine;
@@ -103,6 +107,6 @@ void put(vec3 at, vec3 across, mat3 turn, vec3 mid, vec4 ink, vec2 look) {
     if (u_pass == 1) gl_Position = mat4(u_more[8], u_more[9], u_more[10], u_more[11]) * vec4(v_at, 1.0);
 #endif
 #ifdef SHADE
-    if (CAST) { vec3 q = u_to * vec4(v_at, 1.0); gl_Position = vec4(q.xy * 2.0 - 1.0, max(q.z + u_shade.w, 0.0) * 2.0 - 1.0, 1.0); }
+    if (sunny) { vec3 q = u_to * vec4(v_at, 1.0); gl_Position = vec4(q.xy * 2.0 - 1.0, max(q.z + u_shade.w, 0.0) * 2.0 - 1.0, 1.0); }
 #endif
 }
