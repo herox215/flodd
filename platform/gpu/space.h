@@ -633,10 +633,17 @@ static bool page_under(const FloddBatch *b, uint32_t first, float page[12]) {
 // sprays it was measured to cost 4 % more on a phone, as those then work on each sample of the window.
 static bool goes_direct(const FloddBatch *b, uint32_t place, const uint32_t *words, uint32_t *first, float page[12]) {
     uint32_t found = 0;
+    bool leaf = false, part = false;
     for (uint32_t i = 0; i < b->step_count; i++) {
         const FloddStep *step = &b->steps[i];
-        if (step->op == FLODD_BIND && step->texture == place) { found++; *first = step->a; }
-        if (step->op > FLODD_LOOK) return false;
+        // Glass copies the window. A leaf, which comes before the page, and a part of the page are no reason, as long as the space is not in them.
+        if (step->op == FLODD_BEHIND) return false;
+        if (step->op == FLODD_INTO) leaf = step->texture != FLODD_NO_TEXTURE;
+        if (step->op == FLODD_CLIP) part = step->b;
+        if (step->op != FLODD_BIND || step->texture != place) continue;
+        if (leaf || part) return false;
+        found++;
+        *first = step->a;
     }
     if (found != 1 || !*first || *first >= b->count || words[15] || words[14] > 120) return false;
     float mirror = 0, mist;

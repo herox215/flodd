@@ -1094,7 +1094,8 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   picture stays, without a reach that is all on the side of the sun, with `g.mirror` everything does, and `Camera.mist` ends the world where nothing can be told apart any more. So name what is around the eye and let the space sort it out,
   and cut a large swarm that stands still into several, one for each part of the world.
 - A space with square corners and without a mirror or a glow, on Android also without sprays, is drawn right into the window on Android and the web, and one with `mist` as well if it lies straight on an
-  opaque page of one colour or on `ui.shaded` that runs from the top down, as a sky does. That saves the chip a copy of all its pixels in each picture.
+  opaque page of one colour or on `ui.shaded` that runs from the top down, as a sky does. That saves the chip a copy of all its pixels in each picture. Under
+  sprays of light that page has to be almost black, no channel above 31, as at night. What else the page shows, turned or not, may change at any time.
 - Stones that fall, hit each other, pile up and come to rest need no simulation of the app's own, only their list:
 
   ```blood

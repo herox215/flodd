@@ -55,7 +55,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   const away = new Set() // the places of spaces whose programs the driver still builds
   // The space of the last picture without a texture of full size, as it went right into the page, see goes_direct in platform/gpu/space.h, or was drawn
   // coarser. For a chip that is too slow, spaces are that while they move, by the rule of platform/gpu/share.h.
-  let held, share = 1, step = 0, slow = 0, rest = 0, waits = 0, query, drew, samples
+  let held, share = 1, step = 0, slow = 0, rest = 0, waits = 0, query, drew, samples, straight = 0
   const timer = gl.getExtension("EXT_disjoint_timer_query_webgl2")
   const tell = busy => {
     slow = busy > 1e9 / 60 ? slow + 1 : Math.max(slow - 1, 0)
@@ -406,7 +406,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     }
     // From here on with numbers of its own, as `lay` needs them when those of the core are gone.
     if (when === LATER || fine < 1) held = words = words.slice(0, start)
-    const now = when === LATER ? {} : canvas(old, w, h), more = words[14] ? floats(effects, effects + 120) : new Float32Array(120)
+    const now = when === LATER ? old ?? {} : canvas(old, w, h), more = words[14] ? floats(effects, effects + 120) : new Float32Array(120)
     more[22] = 1 / w // of the picture that is drawn
     more[23] = 1 / h
 //#ifdef SPRAYS
@@ -460,16 +460,25 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   // Answers what the shaders need to know of the page: nothing, or its colour above and below and how far a pixel is between them, as `ui.shaded` draws
   // strips from one to the other.
   const goesDirect = (steps, slot, words, boxAt) => {
-    let first
+    let first, leaf, cut
     for (let i = 0; i < steps.length; i += 4) {
-      if (steps[i] > 4 || steps[i] === 2 && steps[i + 1] === slot && first !== undefined) return
-      if (steps[i] === 2 && steps[i + 1] === slot) first = steps[i + 2]
+      const [op, place, from, size] = steps.subarray(i, i + 4), here = op === 2 && place === slot
+      // Glass copies the canvas. A leaf, which comes before the page, and a part of the page are no reason, as long as the space is not in them.
+      if (op === 5 || here && (first !== undefined || leaf || cut)) return
+      if (here) first = from
+      if (op === 6) leaf = place !== 0xffffffff
+      if (op === 8) cut = size
     }
     if (first === undefined || !(samples ??= gl.getParameter(gl.SAMPLES))) return
     const box = boxAt(first), low = v => v & 65535, high = v => v >>> 16, number = at => new Float32Array(words.buffer, words.byteOffset + at * 4, 1)[0]
     if (box[0] !== box[2] || box[1] !== box[3] || box[4] >>> 24 !== 255 || box[6] || box[7] !== 3 << 16 || words[1] !== (low(box[1]) - low(box[0]) << 16 | high(box[1]) - high(box[0])) >>> 0) return
+    let light
+//#ifdef SPRAYS
+    const over = HEAD + words[3] * 4 + words[11] * 16 + (words[13] ? 16 : 0) + words[12] * 12 + words[14]
+    for (let i = over - words[14] + 120; i < over; i += 40) light ||= words[i + 33]
+//#endif
     // What fades in the mist shows the page, so the shaders have to know that.
-    if (!number(9)) return CLEAR
+    if (!number(9) && !light) return CLEAR
     const all = boxAt(0, first), middle = i => (high(all[i * 8]) + high(all[i * 8 + 1])) / 2, part = (i, by) => all[i * 8 + 4] >>> by & 255, last = first - 1
     let i = first, end = high(box[1])
     do {
@@ -478,6 +487,8 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       end = high(all[at])
     } while (end > high(box[0]))
     const long = middle(last) - middle(i) || 1, half = i + last >> 1, t = (middle(half) - middle(i)) / long
+    // Light adds to each colour of the page here, and to what is in a texture as a whole. Nobody sees that on a page that is almost black.
+    if (light && (all[i * 8 + 4] | all[last * 8 + 4]) & 0xe0e0e0) return
     if ([0, 8, 16].some(by => Math.abs(part(i, by) * (1 - t) + part(last, by) * t - part(half, by)) > 2)) return
     return [...[i, last].flatMap(n => [0, 8, 16, 24].map(by => part(n, by) / 255)), (gl.into.height - middle(i)) / long, -1 / long, 0, 0]
   }
@@ -518,7 +529,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       for (let i = 0; i < steps.length && steps[i] !== 2; i += 4) gone ||= steps[i + 1] === held.slot
       if (!gone) {
         keep()
-        const now = draw(held, held.direct ? undefined : all.get(held.slot), AGAIN)
+        const now = draw(held, all.get(held.slot), AGAIN)
         all.set(held.slot, now)
         pictures[held.slot] = now.texture
       }
@@ -560,8 +571,10 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       e.fl_load(app, slot, from, count)
       const words = new Uint32Array(e.memory.buffer, from, count), direct = spaces.length === 1 && (share === 1 || !(words[2] >>> 31)) && goesDirect(steps, slot, words, boxAt)
       drew ||= words[2] >>> 31 // only for one with `coarse_if_slow`, as the question for it costs time
-      if (direct) drop(old) // its texture is of no use now
-      const now = draw(words, old, direct ? LATER : AT_ONCE)
+      // Its texture is of no use then, but large, so one that goes back and forth between both ways keeps it.
+      straight = direct ? straight + 1 : 0
+      if (straight >= 60) drop(old)
+      const now = draw(words, straight < 60 ? old : undefined, direct ? LATER : AT_ONCE)
       if (held) Object.assign(held, { slot, direct })
       all.set(slot, now)
       pictures[slot] = now.texture
