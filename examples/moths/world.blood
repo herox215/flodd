@@ -174,18 +174,7 @@ priv fn World.fly(mut w: World, t: f32) {
     let (x, y, time) = (w.x, w.y, w.time)
     let bites: f32 = 0.0
     let drag = std.f32.min(4.0 * t, 1.0)
-    w.push_x.clear()
-    w.push_y.clear()
-    for _ in w.moths { w.push_x.push(0.0); w.push_y.push(0.0) }
-    w.near.pairs(ROOM) { i, k, ox, oy =>
-        let d = std.f32.sqrt(ox * ox + oy * oy) + 0.01
-        let by = 1.0 / d - 1.0 / ROOM
-        let (ox, oy) = (ox * by, oy * by)
-        w.push_x[i] -= ox
-        w.push_y[i] -= oy
-        w.push_x[k] += ox
-        w.push_y[k] += oy
-    }
+    w.near.apart(ROOM, mut w.push_x, mut w.push_y)
     for i in 0..w.moths.len() {
         let m = w.moths[i]
         let (px, py) = (w.push_x[i], w.push_y[i])
@@ -195,8 +184,8 @@ priv fn World.fly(mut w: World, t: f32) {
         let speed: f32 = if m.strong { 62.0 } else { 88.0 }
         let sway = wave(time * 0.7 + m.beat) * 0.8
         let k = speed / far
-        m.vx += ((dx - dy * sway) * k + px * 190.0 - m.vx) * drag
-        m.vy += ((dy + dx * sway) * k + py * 190.0 - m.vy) * drag
+        m.vx += ((dx - dy * sway) * k + px * 19.0 - m.vx) * drag
+        m.vy += ((dy + dx * sway) * k + py * 19.0 - m.vy) * drag
         m.x += m.vx * t
         m.y += m.vy * t
         w.moths[i] = m

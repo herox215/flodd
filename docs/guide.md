@@ -1230,7 +1230,7 @@ ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // 
   the app a mouse, and once the game has caught it there are `'mouse by 40,-10'`, `'mouse wheel 100'`, `'press Mouse Left'`, `'release Mouse Left'` and `'key Escape'`. Time only
   passes with `wait`. In the running app, `flodd use` has the fingers but not `press`, `release`, `stick` and `mouse by`.
 - Compressed WebAssembly: the held keys and gamepads take 2.3 KB and 1.5 KB of script, a caught mouse 0.2 KB and 1.4 KB of script, `ui.touches`, `ui.trigger` and `ui.stick` together 1.9 KB, a figure among walls 4.5 KB and a shot at them 1.8 KB, and `ui.every_frame` 0.4 KB. An app without them has none of it.
-- What is missing: the stones of `g.matter` are no walls, for which there is `flodd.Bodies`; two figures walk through each other, until the app moves them apart with `near.pairs` of a `flodd.Near`; on Android a mouse is not caught.
+- What is missing: the stones of `g.matter` are no walls, for which there is `flodd.Bodies`; two figures walk through each other, until the app moves them apart with `near.apart` of a `flodd.Near`; on Android a mouse is not caught.
 - A terminal knows no gamepads. Ghostty and kitty say when a key goes up. Others only repeat the last key that is down, so there a figure cannot walk and turn at once.
 - Tried with made-up keys, gamepads and fingers in Chrome and on a Mac, and with a made-up mouse in Chrome, on a Mac and on Linux with X11 and Wayland. Not tried: a real gamepad, two fingers on a phone, iPhones,
   and a caught mouse in Firefox and Safari.
@@ -1248,7 +1248,8 @@ ui.sprites("moths.svg", flodd.SpriteSheet { scale: 2.0 }, flodd.Style { w: .Fill
 
 s.near.fill(s.bats.len(), 24.0) { i => (s.bats[i].x, s.bats[i].y) }                 // `flodd.Near` in the state, filled in each step
 s.near.each(k.x, k.y, 14.0) { i, _, _ => s.bats[i].hurt = true }                    // whom a spark meets
-s.near.pairs(24.0) { i, k, dx, dy => s.push(i, k, dx, dy) }                         // all who are too close to each other, each two once
+s.near.apart(24.0, mut s.xs, mut s.ys)                                              // how far each should go so that all keep 24 from each other
+s.near.pairs(24.0) { i, k, dx, dy => s.meet(i, k) }                                 // all who are that close to each other, each two once
 if s.near.nearest(s.hero.x, s.hero.y, 400.0, { _ => true }) is .Some(i) { .. }      // whom to aim at
 ```
 
@@ -1300,7 +1301,7 @@ while s.field.next(at.0, at.1) is .Some(next) { at = next }                     
 
 - `cost` is 0 for a closed square, 1 for good ground and up to 255 for one that is as many times as slow: then they go around mud when that is shorter. There can be several goals, and each
   figure goes to the nearest. Any grid does, not only a `flodd.TileMap`.
-- `towards` never leads through a wall or between two that touch at a corner. Add to it what else moves a figure, such as `near.pairs` that keeps a crowd apart, and stop it where the map does.
+- `towards` never leads through a wall or between two that touch at a corner. Add to it what else moves a figure, such as `near.apart` that keeps a crowd apart, and stop it where the map does.
 - To fill 65,000 squares takes 3 ms on a slow server and as long for one figure as for 20,000, who then ask in 0.7 ms. Those who hunt different goals need a field each.
 - For a map of a million squares, which takes 56 ms, `begin` reads the map, and `go_on(20000)` in each step finds the ways in pieces of about 1 ms; until it says that all is done, those
   before count. To read it takes 20 ns for each square. An app with a `FlowField` takes 1.8 KB more, and one without it nothing.

@@ -256,18 +256,7 @@ fn Garden.call(mut g: Garden) {
 
 priv fn Garden.walk(mut g: Garden, t: f32) {
     let drag = std.f32.min(9.0 * t, 1.0)
-    g.push_x.clear()
-    g.push_y.clear()
-    for _ in g.ants { g.push_x.push(0.0); g.push_y.push(0.0) }
-    g.near.pairs(ROOM) { i, k, ox, oy =>
-        let d = std.f32.sqrt(ox * ox + oy * oy) + 0.1
-        let by = (ROOM - d) / d
-        let (ox, oy) = (ox * by, oy * by)
-        g.push_x[i] -= ox
-        g.push_y[i] -= oy
-        g.push_x[k] += ox
-        g.push_y[k] += oy
-    }
+    g.near.apart(ROOM, mut g.push_x, mut g.push_y)
     for i in 0..g.ants.len() {
         let a = g.ants[i]
         let (c, r) = g.map.square(a.x, a.y)
@@ -277,7 +266,7 @@ priv fn Garden.walk(mut g: Garden, t: f32) {
         if letter == 'n' { speed *= 0.5; a.life -= 3.0 * t }
         let (to_x, to_y) = g.field.towards(a.x / SIDE, a.y / SIDE)
         // A crowd may push, but not faster than the ants are.
-        let (px, py) = (std.f32.clamp(g.push_x[i] * 8.0, -speed, speed), std.f32.clamp(g.push_y[i] * 8.0, -speed, speed))
+        let (px, py) = (std.f32.clamp(g.push_x[i] * 16.0, -speed, speed), std.f32.clamp(g.push_y[i] * 16.0, -speed, speed))
         a.vx += (to_x * speed + px - a.vx) * drag
         a.vy += (to_y * speed + py - a.vy) * drag
         let (x, y) = (a.x + a.vx * t, a.y + a.vy * t)

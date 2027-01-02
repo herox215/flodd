@@ -42,11 +42,55 @@ test "it finds the same ones as a look at all, in a narrow and in a wide world" 
     }
 }
 
+test "a swarm goes apart as the sum over every two says" (seed: u64) {
+    let dice = Luck { next: seed.to_u32() & 0xffffff | 1 }
+    let count = (dice.roll() * 200.0).to_u64()
+    let all: Vec<(f32, f32)> = []
+    for _ in 0..count { all.push((dice.roll() * 150.0, dice.roll() * 90.0)) }
+    let n = Near.new()
+    let (xs, ys) = (Vec.new<f32>(), Vec.new<f32>())
+    // A second time with fewer, and what was in the lists does not stay.
+    for count in [count, count / 3] {
+        let gap = 4.0 + dice.roll() * 30.0
+        n.fill(count, gap + dice.roll() * 5.0) { i => all[i] }
+        n.apart(gap, mut xs, mut ys)
+        assert xs.len() == count && ys.len() == count
+        for i in 0..count {
+            let (x, y) = (0.0f32, 0.0f32)
+            for k in 0..count {
+                let (dx, dy) = (all[i].0 - all[k].0, all[i].1 - all[k].1)
+                let d = std.f32.sqrt(dx * dx + dy * dy)
+                if k != i && d > 0.0 && d <= gap { x += dx * (gap - d) * 0.5 / d; y += dy * (gap - d) * 0.5 / d }
+            }
+            assert (xs[i] - x).abs() < 0.02 && (ys[i] - y).abs() < 0.02
+        }
+    }
+}
+
+test "two that are too close stand as far apart as they should after one step" {
+    let n = Near.new()
+    let at = [(3.0f32, 4.0f32), (6.0, 8.0), (300.0, 8.0)]
+    let (xs, ys) = (Vec.new<f32>(), Vec.new<f32>())
+    n.fill(3, 20.0) { i => at[i] }
+    n.apart(20.0, mut xs, mut ys)
+    assert (xs[2], ys[2]) == (0.0, 0.0)
+    let (dx, dy) = (at[1].0 + xs[1] - at[0].0 - xs[0], at[1].1 + ys[1] - at[0].1 - ys[0])
+    assert (std.f32.sqrt(dx * dx + dy * dy) - 20.0).abs() < 0.001
+    n.fill(3, 20.0) { _ => (7.0, 7.0) }
+    n.apart(20.0, mut xs, mut ys)
+    assert ys == [0.0, 0.0, 0.0]
+    for i in 0..3u64 { assert (xs[i] - (i.to_f32() - 1.0) * 20.0).abs() < 0.001 }
+}
+
 test "nobody is near in an empty world" {
     let n = Near.new()
     n.each(0.0, 0.0, 1.0e9) { _, _, _ => assert false }
     n.fill(0, 10.0) { _ => (0.0, 0.0) }
     assert n.nearest(0.0, 0.0, 1.0e9, { _ => true }) is .None
+    let xs: Vec<f32> = [1.0]
+    let ys: Vec<f32> = [1.0]
+    n.apart(10.0, mut xs, mut ys)
+    assert xs.is_empty() && ys.is_empty()
     n.fill(3, 10.0) { _ => (7.0, 7.0) }
     let count = 0u64
     n.each(7.0, 7.0, 0.0) { _, _, _ => count += 1 }
