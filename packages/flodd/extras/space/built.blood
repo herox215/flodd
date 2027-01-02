@@ -185,11 +185,17 @@ priv fn Mesh.packed_corner(m: Mesh, i: u64) -> Corner {
     }
 }
 
-/// Gives the list what is new about a built shape. A graphics chip gets its corners from the tree, see [[load_space]].
+/// Gives the list what is new about the built shapes. A graphics chip gets their corners from the tree, see [[load_space]].
 @inline(never)
-priv fn renew_built(from: Mesh, mut to: Mesh, chip: bool, parts: Parts) {
-    if from.seen != BUILT || from.id == to.id && from.version == to.version && (chip || !to.corners.is_empty()) { return }
-    to = if chip { Mesh { id: from.id, seen: BUILT, sides: from.sides, edges: from.edges, version: from.version, half: from.half, built: from.first_words(), picture: from.picture, spread: from.spread } } else { from.unpacked(parts) }
+priv fn renew_built(from: [Mesh], mut to: [Mesh], chip: bool, parts: Parts) {
+    for i in 0..to.len() {
+        if from[i].seen == BUILT && (from[i].version != to[i].version || from[i].id != to[i].id || !chip && to[i].corners.is_empty()) { to[i] = from[i].copied(chip, parts) }
+    }
+}
+
+@inline(never)
+priv fn Mesh.copied(from: Mesh, chip: bool, parts: Parts) -> Mesh {
+    if chip { Mesh { id: from.id, seen: BUILT, sides: from.sides, edges: from.edges, version: from.version, half: from.half, built: from.first_words(), picture: from.picture, spread: from.spread } } else { from.unpacked(parts) }
 }
 
 /// Those that a host looks at before it asks for all, see [[SpaceView.keep_built]].
@@ -219,6 +225,12 @@ priv fn signed_in(v: u32, bits: u32) -> f32 {
 /// Adds one of the built shapes to the picture, unless nobody sees it.
 @inline(never)
 priv fn Space.add_built<Msg>(mut g: Space<Msg>, at: u64, s: Solid) {
+    if g.pile.counts.len() <= at && at + 1 < g.meshes.len() {
+        // All at once, as a world names a thousand of them in each picture.
+        let all: Vec<u32> = Vec.filled(g.meshes.len(), 0)
+        let _ = std.slice.copy_from(mut all[0..g.pile.counts.len()], g.pile.counts)
+        g.pile.counts = move all
+    }
     let first = g.pile.counts.len() <= at || g.pile.counts[at] == 0
     let hidden = g.pile.add_shape(g.meshes[at], at, s)
     g.meshes[at].hidden = if first { hidden } else { g.meshes[at].hidden & hidden }
@@ -228,6 +240,15 @@ priv fn Space.add_built<Msg>(mut g: Space<Msg>, at: u64, s: Solid) {
 @inline(never)
 priv fn Pile.add_shape(mut p: Pile, m: Mesh, at: u64, s: Solid) -> u32 {
     if s.color.a == 0 || m.edges == 0 { return NOT_SEEN | NOT_LIT }
+    if p.plain && s.turn.x == 0.0 && s.turn.y == 0.0 && s.turn.z == 0.0 {
+        // Most pieces of a large world are out of sight, and the sides of its box together say so for most of these, as in `Pile.add`.
+        if !p.ready { p.get_ready() }
+        let (x, y, z) = (all(s.at.x + s.size.x * m.middle.x), all(s.at.y + s.size.y * m.middle.y), all(s.at.z + s.size.z * m.middle.z))
+        let sides = m.wide * (s.size.x.abs() * m.half.x + s.size.y.abs() * m.half.y + s.size.z.abs() * m.half.z)
+        let eye = p.lens.at + p.lens.x * x + p.lens.y * y + p.lens.z * z
+        let at = V3 { x: eye.lane(0), y: eye.lane(1), z: eye.lane(2) }
+        if (-at.z - sides > p.sight.far || std.simd.boolx4.any(p.lens.side_at + p.lens.side_x * x + p.lens.side_y * y + p.lens.side_z * z < all(-sides))) && p.leaves_out(at, sides) { return NOT_SEEN | NOT_LIT }
+    }
     let f = p.inside.holding(s)
     let none = V3 { }
     let frame = Pose3 { a: none.plus(f.a, m.wide), b: none.plus(f.b, m.wide), c: none.plus(f.c, m.wide), at: f.point(m.middle) }

@@ -157,22 +157,29 @@ priv fn SpaceView.keep_built(s: SpaceView, mut b: flodd.gpu.Batch, mut places: V
 /// The runs of opaque built shapes, the nearest first.
 @inline(never)
 priv fn SpaceView.built_runs(s: SpaceView, places: Vec<u32>, covers: [u32], mut runs: Vec<u32>) {
-    let starts: Vec<u32> = Vec.with_capacity(s.counts.len())
+    let starts: Vec<u32> = Vec.filled(s.counts.len(), 0)
     let first: u32 = 0
-    for n in s.counts { starts.push(first); first += n }
-    for one in s.order { let i = one.mesh.to_u64(); for v in [places[i], starts[i], s.counts[i] | one.hidden, cover_word(covers, i)] { runs.push(v) } }
+    for i in 0..s.counts.len() { starts[i] = first; first += s.counts[i] }
+    let out: Vec<u32> = Vec.filled(s.order.len() * 4, 0)
+    let at: u64 = 0
+    for one in s.order {
+        let i = one.mesh.to_u64()
+        let _ = std.slice.copy_from(mut out[at..at + 4], [places[i], starts[i], s.counts[i] | one.hidden, cover_word(covers, i)])
+        at += 4
+    }
+    runs.append_move(move out)
 }
 
 /// All of a space but its solids.
 priv fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, covers: [u32], others: [u32], due: bool, parts: Parts) -> Vec<u32> {
     // The meshes stay as long as the space is seen, also when nothing in it changed.
-    let places: Vec<u32> = []
+    let places: Vec<u32> = Vec.filled(s.meshes.len(), 0)
     for i in 0..s.meshes.len() {
-        if parts.built && s.meshes[i].seen == BUILT || !s.uses(i) { places.push(0); continue }
+        if parts.built && s.meshes[i].seen == BUILT || !s.uses(i) { continue }
         let mesh = if parts.land && !others.is_empty() && others[i] > 0 { others[i].to_u64() } else { i }
         let (at, old) = b.pictures.keep_words(s.meshes[mesh].id ^ MESH, NO_PICTURE)
         if !old { b.pictures.places[at].set_words(s.meshes[mesh].words(parts)) }
-        places.push(at.to_u32())
+        places[i] = at.to_u32()
     }
     if parts.built && s.turn > 0 { s.keep_built(mut b, mut places) }
     // So do the solids of swarms, which the chip has once.
@@ -313,9 +320,9 @@ fn load_space(b: flodd.gpu.Batch, t: Tree, texture: u64, mut out: [u32], parts: 
 
 priv fn SpaceView.write_shapes(s: SpaceView, mut out: [u32]) {
     // Where the next one of each mesh goes.
-    let next: Vec<u64> = []
+    let next: Vec<u64> = Vec.filled(s.counts.len(), 0)
     let at = out.len() - s.shapes.len() * 16
-    for n in s.counts { next.push(at); at += n.to_u64() * 16 }
+    for i in 0..s.counts.len() { next[i] = at; at += s.counts[i].to_u64() * 16 }
     for i in 0..s.shapes.len() {
         if s.shapes[i].color >> 24 != 255 { continue }
         let m = s.shapes[i].mesh()
