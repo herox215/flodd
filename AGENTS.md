@@ -159,6 +159,7 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
   `g.sky`, lamps `g.lamp`, light around what glows `g.bloom`, and dust, smoke or sparks `g.spray`. Thousands that move are a `g.swarm`, or a `g.crowd` when a simulation moves them.
   Shapes that the app builds while it runs, such as pieces of a world, are `g.mesh(id, changes, solid) { mut m => m.quad(a, b, c, d, color) }`, also in a `g.picture`: `examples/delve`, `examples/switchback`.
   Stones that fall, hit each other and pile up are `g.matter(s.round, s.throws) { mut m => m.block(solid) }`, and a push to `s.throws` throws a ball: `examples/tumble`.
+  Crates that a figure pushes, stands on and shoots at are `flodd.Bodies` in the state of the game: `examples/yard`.
   Up to a million small balls that bounce off each other, moved by the graphics chip alone after rules in GLSL, are `g.grains(RULES, flodd.Grains { count: 1000000 })`: `examples/dust`. All of it:
   the guide, "Things in three dimensions", `examples/space`, `examples/fox`, `examples/lake` and `examples/storm`. `Camera { coarse_if_slow: true }` lets weak
   chips draw a moving space coarser; without it the look never changes.

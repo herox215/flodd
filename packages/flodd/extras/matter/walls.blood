@@ -33,7 +33,7 @@ pub fn Walls.new() -> Walls { Walls { } }
 pub fn Walls.block(mut w: Walls, s: Solid) { w.take(wall_of(s)) }
 
 /// A ball, as wide as `Solid.size.x`.
-pub fn Walls.ball(mut w: Walls, s: Solid) { w.take(Wall { at: s.at, round: s.size.x.abs() * 0.5, far: s.size.x.abs() * 0.5 }) }
+pub fn Walls.ball(mut w: Walls, s: Solid) { w.take(round_of(s)) }
 
 /// All faces of a shape that the app builds, such as a hill or a road: give it the same body as [[Space.mesh]] and the same solid. They hold on the side
 /// from which they are seen, and each counts as one. To add one takes 1 µs, so a large land is built once, and not for each picture.
@@ -69,6 +69,11 @@ pub fn Walls.len(w: Walls) -> u64 { w.all.len() }
 /// Puts another block in the place of the one with this number, for a door or a lift. With its next step a figure in its way is pushed aside, and who stands on it goes along,
 /// also when it turns.
 pub fn Walls.move_block(mut w: Walls, solid: u64, s: Solid) { if solid < w.all.len() { w.put(solid, wall_of(s)) } }
+
+/// The same for a ball.
+pub fn Walls.move_ball(mut w: Walls, solid: u64, s: Solid) { if solid < w.all.len() { w.put(solid, round_of(s)) } }
+
+priv fn round_of(s: Solid) -> Wall { Wall { at: s.at, round: s.size.x.abs() * 0.5, far: s.size.x.abs() * 0.5 } }
 
 priv fn wall_of(s: Solid) -> Wall {
     let f = STRAIGHT.holding(Solid { size: V3.all(1.0), ..s })

@@ -267,6 +267,8 @@ pub fn main() fails { std.sys.IoError, std.Malformed, flodd.BadFont, image.Error
         if args.len() < 1 { std.sys.Stdio.eprintln("usage: bench FONTS [CASE]"); return }
         let fonts = std.sys.Fs.read(args[0])?
         if args.len() > 1 && args[1] == "walls" { std.sys.Stdio.write_out("${walk_town(town(30), 20).0}\n")?; return }
+        if args.len() > 1 && args[1] == "heap" { std.sys.Stdio.write_out("${heap(300, 60).0}\n")?; return }
+        if args.len() > 1 && args[1] == "heaps" { std.sys.Stdio.write_out(heap_report())?; return }
         if args.len() > 1 && args[1] == "town" { std.sys.Stdio.write_out(walls_report())?; return }
         if args.len() > 1 {
             for j in JOBS {

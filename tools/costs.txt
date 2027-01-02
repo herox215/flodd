@@ -153,6 +153,7 @@ catch_mouse: { let c = w.catch_mouse(.Start); c.hear(mut w, .Start); if c.hit(.L
 walk: { let all = flodd.Walls.new(); all.block(flodd.Solid { }); let who = flodd.Walker { }; all.walk(mut who, flodd.V3 { x: 1.0 }, 0.02); who.at.x }
 walls_ray: { let all = flodd.Walls.new(); all.block(flodd.Solid { }); if all.ray(flodd.V3 { x: s.count.to_f32() }, flodd.V3 { x: 1.0 }) is .Some(hit) { hit.far } else { 0.0 } }
 walls_mesh: { let all = flodd.Walls.new(); all.mesh(flodd.Solid { }) { mut m => m.quad(flodd.V3 { }, flodd.V3 { z: 1.0 }, flodd.V3 { x: 1.0, z: 1.0 }, flodd.V3 { x: 1.0 }) }; let who = flodd.Walker { }; all.walk(mut who, flodd.V3 { x: 1.0 }, 0.02); who.at.x }
+bodies: { let all = flodd.Bodies.new(); let _ = all.wall(flodd.Solid { }); let _ = all.block(flodd.Solid { }); let walls = flodd.Walls.new(); all.step(0.02); all.stand_in(mut walls); all.push(flodd.Walker { }, flodd.V3 { x: 1.0 }, 1.0, 0.02); all.place(0).at.y }
 near: { let all = flodd.Near.new(); all.fill(s.count, 9.0) { i => (i.to_f32(), 1.0) }; let sum = 0.0f32; all.each(1.0, 1.0, 9.0) { _, x, _ => sum += x }; sum }
 tile_map: { let m = flodd.TileMap.of(["..#"], 32.0, "#", ""); let who = flodd.Runner { vx: s.count.to_f32() }; m.go(mut who, 0.02); who.x }
 flow_field: { let f = flodd.FlowField.new(); f.fill(9, 9, [(3, 3)]) { c, _ => if c == s.count.to_i32() { 0 } else { 1 } }; f.towards(s.count.to_f32(), 1.0).0 }

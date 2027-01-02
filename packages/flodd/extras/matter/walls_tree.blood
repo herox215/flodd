@@ -110,6 +110,37 @@ fn Walls.put(mut w: Walls, solid: u64, wall: Wall) {
     }
 }
 
+/// The box of a group in which something moved, and of all that it lies in.
+priv const OLD: Room = Room { low: V3 { x: 3.0e30 } }
+
+/// [[Walls.put]] for many at once: the boxes are right again after [[Walls.set_right]].
+fn Walls.put_one(mut w: Walls, solid: u64, wall: Wall) {
+    let slot = w.slots[solid].to_u64()
+    w.all[slot] = Wall { number: solid.to_u32(), ..wall }
+    let (group, groups, first) = (slot / HERD, w.all.len() / HERD, 0u64)
+    if group >= groups { return }
+    let size = power_below(groups)
+    while group >= first + size { first += size; size = power_below(groups - first) }
+    let k = size + group - first
+    while k > 0 && w.rooms[first * 2 + k].low.x != OLD.low.x { w.rooms[first * 2 + k] = OLD; k /= 2 }
+}
+
+fn Walls.set_right(mut w: Walls) {
+    let (first, groups) = (0u64, w.all.len() / HERD)
+    while first < groups {
+        let size = power_below(groups - first)
+        if w.rooms[first * 2 + 1].low.x == OLD.low.x {
+            for back in 1..size * 2 {
+                let k = size * 2 - back
+                let n = first * 2 + k
+                if w.rooms[n].low.x != OLD.low.x { continue }
+                w.rooms[n] = if k >= size { w.room_of(first + k - size) } else { w.rooms[first * 2 + k * 2].with(w.rooms[first * 2 + k * 2 + 1]) }
+            }
+        }
+        first += size
+    }
+}
+
 /// The largest power of two that is not above it, for a number above 0.
 priv fn power_below(n: u64) -> u64 { 1u64 << (63 - n.leading_zeros()) }
 

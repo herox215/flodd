@@ -1152,7 +1152,7 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
 
 ## Games
 
-`examples/yard` is a small one with all of this: a figure walks through a yard, climbs, jumps and shoots out the lamps, with a keyboard and a mouse, a gamepad or two thumbs.
+`examples/yard` is a small one with all of this: a figure walks through a yard, climbs, jumps, pushes crates over and shoots out the lamps, with a keyboard and a mouse, a gamepad or two thumbs.
 
 ```blood
 .Start => { s.walls.block(GROUND); for b in HOUSES { s.walls.block(b) }; s.held = w.hold(.Held) }    // the same solids that `g.block` draws
@@ -1195,13 +1195,31 @@ ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // 
 - There can be thousands of walls: in a town of 14,400 a figure takes 2 µs for each picture and a shot as well, as in one of 3,600, because only what is close is looked at. To add one takes 1 µs.
 - `walls.ball` is a round obstacle, and `hero.ray(from, way)` says whether a shot meets a figure. `walls.move_block(i, solid)` moves a block, such as a door or a lift, also when it turns,
   and who stands on it goes along.
+- Things with a weight are `flodd.Bodies`, the same physics as `g.matter` but in the state of the game, which asks where each one is and pushes it:
+
+  ```blood
+  .Start => { let _ = s.things.wall(GROUND); s.lift = s.things.block(LIFT); for c in CRATES { let _ = s.things.block(c, 0.3) } }    // a wall never moves; each has a number
+  .Tick(seconds) => {
+      s.things.lead(s.lift, lift_at(s.time))                                 // what the game moves itself: nothing stops it, and it takes along what lies on it
+      s.things.step(seconds)                                                 // the same on every screen: steps of a 60th of a second, and `place` says what lies between two
+      s.things.stand_in(mut s.walls)                                         // now figures stand on all of them, and shots hit them
+      s.walls.walk(mut s.hero, way, seconds)
+      s.things.push(s.hero, way, 400.0, seconds)                             // and who walks against one pushes it, with up to 400 newtons
+  }
+  .Shoot => if s.walls.ray(s.eye(), s.ahead()) is .Some(hit) { if s.things.find(hit) is .Some(i) { s.things.knock(i, hit.at, flodd.V3 { }.plus(s.ahead(), 50.0)) } }
+  g.bodies(s.things)                                                         // shows all of them, or `g.block(s.things.place(i))` one
+  ```
+
+  `throw`, `blast` and `remove` are there too, `hits` says what hit something in the last step and how hard, and a saved game has all of them where they were. They are blocks and balls: a hill or
+  a model is no wall for them, and nothing holds two of them together. 1,000 that fall on a heap and lie on each other take about 1 ms for each picture on one core, and what came to rest next to nothing.
+  It is 40 KB of a compressed web app, of which `g.matter` in the same app uses most.
 - Hills, roads and houses of any shape: `walls.mesh(solid) { mut m => hill(mut m) }` with the same body as `g.mesh`, or `walls.model(HOUSE, solid)` with a shape from a file. Each face is a wall then, which
   holds on the side from which it is seen. Hills of 20,000 faces take 20 ms to build, 0.5 µs for each picture of a figure, and 0.3 µs for a shot. Solids are quicker where they do, and hold from all sides.
 - For tests and agents: `flodd run yard 'press W' 'wait 500' 'press F' 'release W'`, `'stick left 0 1'`, `'key Pad X'`, `'finger 1 Walk'`, `'finger 1 Walk 0,-60'`, `'finger 2 Shoot'`, `'lift 1'`. `'system mouse'` gives
   the app a mouse, and once the game has caught it there are `'mouse by 40,-10'`, `'mouse wheel 100'`, `'press Mouse Left'`, `'release Mouse Left'` and `'key Escape'`. Time only
   passes with `wait`. In the running app, `flodd use` has the fingers but not `press`, `release`, `stick` and `mouse by`.
 - Compressed WebAssembly: the held keys and gamepads take 2.3 KB and 1.5 KB of script, a caught mouse 0.2 KB and 1.4 KB of script, `ui.touches`, `ui.trigger` and `ui.stick` together 1.9 KB, a figure among walls 4.5 KB and a shot at them 1.8 KB, and `ui.every_frame` 0.4 KB. An app without them has none of it.
-- What is missing: the stones of `g.matter` are no walls; two figures walk through each other, until the app moves them apart with `near.pairs` of a `flodd.Near`; on Android a mouse is not caught.
+- What is missing: the stones of `g.matter` are no walls, for which there is `flodd.Bodies`; two figures walk through each other, until the app moves them apart with `near.pairs` of a `flodd.Near`; on Android a mouse is not caught.
 - A terminal knows no gamepads. Ghostty and kitty say when a key goes up. Others only repeat the last key that is down, so there a figure cannot walk and turn at once.
 - Tried with made-up keys, gamepads and fingers in Chrome and on a Mac, and with a made-up mouse in Chrome, on a Mac and on Linux with X11 and Wayland. Not tried: a real gamepad, two fingers on a phone, iPhones,
   and a caught mouse in Firefox and Safari.

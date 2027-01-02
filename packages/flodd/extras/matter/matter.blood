@@ -550,8 +550,37 @@ pub fn World.blast(mut w: World, at: flodd.V3, reach: f32, speed: f32) {
 /// How fast something flies from now on.
 pub fn World.throw(mut w: World, i: u32, speed: flodd.V3) { w.speeds[i.to_u64()] = Twin { a: vec(speed, 0.0), b: all(0.0) } }
 
+/// Pushes a solid at the place `at` from its middle until that goes with `speed` along `way`, with no more than `most` newtons for a second.
+fn World.shove(mut w: World, n: u32, at: flodd.V3, way: flodd.V3, speed: f32, most: f32) {
+    let i = n.to_u64()
+    let (s, arm) = (w.speeds[i], cross(at, way))
+    let push = std.f32.min((speed - dot(xyz(s.a), way) - dot(xyz(s.b), arm)) / (w.light[i].0 + w.light[i].1 * dot(arm, arm)), most)
+    if !(push > 0.0) { return }
+    w.wake(n)
+    w.speeds[i] = Twin { a: s.a + vec(times(way, push * w.light[i].0), 0.0), b: s.b + vec(times(arm, push * w.light[i].1), 0.0) }
+}
+
 /// Where a solid is.
 pub fn World.place(w: World, i: u64) -> flodd.V3 { xyz(w.bodies[i].at) }
+
+/// Brings it to a place at once, and there it has no speed.
+fn World.bring(mut w: World, i: u64, at: flodd.V3, quat: simd<f32, 4>) {
+    let r = w.bodies[i].at.lane(3)
+    put(mut w.bodies, mut w.spans, mut w.turns, i, at, r, quat)
+    w.speeds[i] = REST
+}
+
+/// Wakes all that is no farther from a solid than `near`. What rests is as firm as a rock to what hits it, and that must not be so for the heaviest of all.
+fn World.wake_around(mut w: World, n: u32, near: f32) {
+    let (at, span) = (w.bodies[n.to_u64()].at, w.spans[n.to_u64()] + all(near))
+    for i in 1..w.bodies.len() {
+        let d = std.simd.f32x4.to_array(std.simd.f32x4.abs(w.bodies[i].at - at) - span - w.spans[i])
+        if d[0] < 0.0 && d[1] < 0.0 && d[2] < 0.0 { w.wake(i.to_u32()) }
+    }
+}
+
+/// How fast it is.
+fn World.pace(w: World, i: u64) -> flodd.V3 { xyz(w.speeds[i].a) }
 
 /// Takes a solid out for good. [[World.put_away]] must follow.
 fn World.remove(mut w: World, n: u32) {
