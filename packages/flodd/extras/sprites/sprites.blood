@@ -200,13 +200,16 @@ priv fn SpriteView.lay(s: SpriteView, mut b: flodd.gpu.Batch, mut out: [u32], cl
     let sharp: u32 = if s.sheet.sharp { flodd.gpu.SPRITE | 256 } else { flodd.gpu.SPRITE }
     let at = b.count * flodd.gpu.WORDS
     let out_of = false
+    let (place, size) = (std.simd.f32x4.from_array([left, top, 0.0, 0.0]), std.simd.f32x4.splat(scale))
+    let file = std.simd.f32x4.from_array([across, down, across, down])
     for one in s.all {
-        let (x, y, w, h) = (one.x * scale + left, one.y * scale + top, one.w * scale, one.h * scale)
+        let here = std.simd.f32x4.from_array([one.x, one.y, one.w, one.h]) * size + place
+        let (x, y, w, h) = (std.simd.f32x4.lane(here, 0), std.simd.f32x4.lane(here, 1), std.simd.f32x4.lane(here, 2), std.simd.f32x4.lane(here, 3))
         // Half of it, and as far as a turned one can reach.
         let (wide, high) = if one.turn == 0.0 { (w * 0.5, h * 0.5) } else { let r = (w + h) * 0.5; (r, r) }
         if x + wide <= x0 || x - wide >= x1 || y + high <= y0 || y - high >= y1 || one.color.a == 0 { continue }
         out_of = out_of || x - wide < x0 || x + wide > x1 || y - high < y0 || y + high > y1
-        if at + flodd.gpu.WORDS <= out.len() { one.write(mut out[at..at + flodd.gpu.WORDS], x, y, w, h, across, down, alpha, sharp) }
+        if at + flodd.gpu.WORDS <= out.len() { one.write(mut out[at..at + flodd.gpu.WORDS], here, file, alpha, sharp) }
         at += flodd.gpu.WORDS
     }
     b.count = at / flodd.gpu.WORDS
@@ -216,10 +219,14 @@ priv fn SpriteView.lay(s: SpriteView, mut b: flodd.gpu.Batch, mut out: [u32], cl
 /// Its eight words.
 @inline(always)
 @overflow(wrap)
-priv fn Sprite.write(one: Sprite, mut to: [u32], x: f32, y: f32, w: f32, h: f32, across: f32, down: f32, alpha: u32, kind: u32) {
-    let (xi, yi, wi, hi) = (fixed(x), fixed(y), fixed(w), fixed(h))
-    let (u0, v0) = ((one.patch.x * across).to_u32_sat(), (one.patch.y * down).to_u32_sat())
-    let (u1, v1) = (((one.patch.x + one.patch.w) * across).to_u32_sat(), ((one.patch.y + one.patch.h) * down).to_u32_sat())
+priv fn Sprite.write(one: Sprite, mut to: [u32], here: simd<f32, 4>, file: simd<f32, 4>, alpha: u32, kind: u32) {
+    // To the nearest 128th, as 256ths.
+    let half = whole_bits(std.simd.f32x4.clamp(here, -32000.0, 32000.0) * std.simd.f32x4.splat(128.0))
+    let at = std.simd.u32x4.wrapping_add(half, half)
+    let (xi, yi, wi, hi) = (std.simd.u32x4.lane(at, 0), std.simd.u32x4.lane(at, 1), std.simd.u32x4.lane(at, 2), std.simd.u32x4.lane(at, 3))
+    let p = one.patch
+    let edges = whole_bits(std.simd.f32x4.clamp(std.simd.f32x4.from_array([p.x, p.y, p.x + p.w, p.y + p.h]) * file, 0.0, 65535.0))
+    let (u0, v0, u1, v1) = (std.simd.u32x4.lane(edges, 0), std.simd.u32x4.lane(edges, 1), std.simd.u32x4.lane(edges, 2), std.simd.u32x4.lane(edges, 3))
     to[0] = (if one.flip { u1 } else { u0 }) | v0 << 16
     to[1] = (if one.flip { u0 } else { u1 }) | v1 << 16
     to[2] = xi >> 8 & 0xffff | yi >> 8 << 16
@@ -231,6 +238,8 @@ priv fn Sprite.write(one: Sprite, mut to: [u32], x: f32, y: f32, w: f32, h: f32,
     to[7] = kind | (one.glow * 255.0).to_u32_sat() & 255
 }
 
-/// In 256ths, as the bits of an `i32`.
+/// The nearest whole numbers, as the bits of an `i32` each, for those up to 4 million: with one and a half times 2^23 added, the last bit of each counts ones.
 @inline(always)
-priv fn fixed(v: f32) -> u32 { (std.f32.clamp(v, -32000.0, 32000.0) * 256.0).to_i32_sat().cast_unsigned() }
+priv fn whole_bits(v: simd<f32, 4>) -> simd<u32, 4> {
+    std.simd.u32x4.wrapping_sub(std.simd.f32x4.to_bits(v + std.simd.f32x4.splat(12582912.0)), std.simd.u32x4.splat(0x4b400000))
+}

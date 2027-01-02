@@ -1,0 +1,53 @@
+/// A game on a plane: a map, 20,000 figures that a field leads and that keep apart, and a sprite for each. What `flodd.Near`, `flodd.FlowField`, `flodd.TileMap` and
+/// `ui.sprites` take of a game.
+namespace bench
+
+const BUGS: u64 = 20000
+
+@derive(Copy, Eq) struct Bug { x: f32, y: f32, turn: f32 }
+
+struct Plane { map: flodd.TileMap, field: flodd.FlowField, near: flodd.Near, bugs: Vec<Bug> }
+
+/// 120 x 120 squares with a stone in every seventh.
+fn Plane.of(count: u64) -> Plane {
+    let p = Plane { map: flodd.TileMap.empty(120, 120, 32.0, "#", ""), field: flodd.FlowField.new(), near: flodd.Near.new(), bugs: [] }
+    for i in 0..120 * 120u64 { p.map.set(i % 120, i / 120, if i * 31 % 7 == 0 { '#' } else { '.' }) }
+    for i in 0..count { p.bugs.push(Bug { x: (i * 7919 % 38400).to_f32() * 0.1, y: (i * 104729 % 38400).to_f32() * 0.1, turn: (i % 360).to_f32() }) }
+    p
+}
+
+fn Plane.step(mut p: Plane, goal: i32) {
+    p.field.fill(120, 120, [(goal, 60)]) { c, r => if p.map.stops(c, r) { 0 } else { 1 } }
+    p.near.fill(p.bugs.len(), 16.0) { i => (p.bugs[i].x, p.bugs[i].y) }
+    p.near.pairs(16.0) { i, k, dx, dy =>
+        p.bugs[i].x -= dx * 0.02
+        p.bugs[i].y -= dy * 0.02
+        p.bugs[k].x += dx * 0.02
+        p.bugs[k].y += dy * 0.02
+    }
+    for b in mut p.bugs {
+        let (x, y) = p.field.towards(b.x / 32.0, b.y / 32.0)
+        b.x += x
+        b.y += y
+        b.turn += x
+    }
+}
+
+fn plane_view(p: Plane, mut ui: flodd.Ui<Msg>) {
+    ui.sprites("sheet", flodd.SpriteSheet { }, flodd.Style { w: .Fill, h: .Fill }) { mut d =>
+        // Everything is seen.
+        d.look(1920.0, 1920.0, 0.1)
+        d.tiles(p.map) { letter, _, _ => if letter == '#' { .Some(flodd.Patch { x: 40.0, y: 40.0, w: 32.0, h: 32.0 }) } else { .None } }
+        for i in 0..p.bugs.len() {
+            let b = p.bugs[i]
+            d.sprite(flodd.Sprite { patch: flodd.Patch { x: (i % 4).to_f32() * 32.0, y: 0.0, w: 32.0, h: 32.0 }, x: b.x, y: b.y, w: 24.0, h: 24.0, turn: b.turn })
+        }
+    }
+}
+
+/// Four figures and a stone, 128 by 128 pixels.
+fn plane_sheet() -> Vec<u8> fails { image.Error } {
+    let pixels: Vec<u8> = []
+    for i in 0..128 * 128u64 { for v in [(i % 128 * 2).to_u8(), (i / 128 * 2).to_u8(), 90u8, if (i % 32) + (i / 128 % 32) < 8 { 0u8 } else { 255u8 }] { pixels.push(v) } }
+    image.png_encode(image.Image { w: 128, h: 128, pixels })?
+}

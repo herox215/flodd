@@ -142,3 +142,15 @@ test "sprites come with their picture, rest with the page, and go with their box
         assert px[15 * 40 + 29] == EMPTY_PIXEL && h.app.ui.tree.extras.sprites.is_empty()
     }
 }
+
+test "four places become whole numbers as one does" {
+    for seed in 0..2000u64 {
+        // Also halves, and the ends of what a sprite can have.
+        let v = (seed * 2654435761 % 8192001).to_f32() - 4096000.0 + (seed % 8).to_f32() * 0.125
+        let bits = whole_bits(std.simd.f32x4.from_array([v, -v, 0.0, 4096000.0]))
+        for (k, one) in [(0u64, v), (1, -v), (2, 0.0), (3, 4096000.0)] {
+            let whole = std.simd.u32x4.to_array(bits)[k].cast_signed().to_f32()
+            assert std.f32.abs(whole - one) <= 0.5
+        }
+    }
+}
