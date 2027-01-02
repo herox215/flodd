@@ -24,7 +24,7 @@ pub struct Bodies {
     /// What only lies on something is not in it.
     pub hits: Vec<(u64, f32)> = []
     priv world: matter.World = matter.World { ground: -1.0 }
-    priv lumps: Vec<Lump> = []
+    priv lumps: Vec<Crate> = []
     /// How far the game is beyond the last step, in seconds. It is 0 or less: the last step is the one that is going on.
     priv late: f32 = 0.0
     /// For how many that move the lengths of the simulation were chosen.
@@ -36,7 +36,7 @@ pub struct Bodies {
 
 /// What the app gave, where it was before the last step and is after it, and how fast it is. `wall` is its number in the [[Walls]], and one more.
 @derive(Copy)
-priv struct Lump { solid: Solid, ball: bool, density: f32, at: V3, turn: simd<f32, 4>, old_at: V3, old_turn: simd<f32, 4>, speed: V3 = V3 { }, wall: u32 = 0, still: bool = false, led: bool = false, gone: bool = false }
+priv struct Crate { solid: Solid, ball: bool, density: f32, at: V3, turn: simd<f32, 4>, old_at: V3, old_turn: simd<f32, 4>, speed: V3 = V3 { }, wall: u32 = 0, still: bool = false, led: bool = false, gone: bool = false }
 
 /// What a saved game has of one.
 @derive(Copy, Keep)
@@ -63,8 +63,6 @@ impl Keep for Bodies {
     }
 }
 
-/// More than this at once is a page that stood still.
-priv const STOOD_STILL: f32 = 0.1
 /// How heavy one is that the app leads, for its size: nothing in its way slows it down.
 priv const LED: f32 = 1000000.0
 /// Whoever is so close to one that the app leads wakes before the two touch.
@@ -90,14 +88,14 @@ priv fn Bodies.add(mut b: Bodies, s: Solid, ball: bool, density: f32) -> u64 {
     let half = V3 { x: std.f32.max(s.size.x.abs(), 0.001) * 0.5, y: std.f32.max(s.size.y.abs(), 0.001) * 0.5, z: std.f32.max(s.size.z.abs(), 0.001) * 0.5 }
     let _ = b.world.add(s.at, turn, if ball { V3.all(half.x) } else { half }, if ball { half.x } else { 0.0 }, density * 1000.0, true)
     if density > 0.0 { b.moving += 1 }
-    b.lumps.push(Lump { solid: s, ball, density, at: s.at, turn, old_at: s.at, old_turn: turn })
+    b.lumps.push(Crate { solid: s, ball, density, at: s.at, turn, old_at: s.at, old_turn: turn })
     b.lumps.len() - 1
 }
 
 pub fn Bodies.len(b: Bodies) -> u64 { b.lumps.len() }
 
 /// Moves everything on. It does so in steps of a 60th of a second, and [[Bodies.place]] says what lies between two of them, so a game runs alike on every screen.
-/// What is stacked up before the first one stands until something hits it.
+/// What is stacked up before the first one stands until something hits it, and a fast one goes through no wall.
 pub fn Bodies.step(mut b: Bodies, seconds: f32) {
     b.hits.clear()
     if b.moving == 0 { return }
@@ -127,6 +125,7 @@ priv fn Bodies.once(mut b: Bodies, share: f32) {
         b.world.throw(n + 1, V3 { y: 0.6 * b.gravity * matter.STEP }.plus(way, share / matter.STEP))
     }
     b.world.step(matter.alone)
+    b.world.catch_fast()
     for n in b.led {
         // Where the app wants it, whatever was in its way.
         let i = n.to_u64()
@@ -145,7 +144,7 @@ priv fn Bodies.note(mut b: Bodies, i: u64) {
     let fall = b.gravity * matter.STEP
     let hit = speed.plus(l.speed, -1.0).plus(V3 { y: fall }).length()
     if hit > fall * 4.0 && !l.led { b.hits.push((i, hit)) }
-    b.lumps[i] = Lump { at, turn: b.world.turns[i + 1], old_at: l.at, old_turn: l.turn, speed, still: false, ..l }
+    b.lumps[i] = Crate { at, turn: b.world.turns[i + 1], old_at: l.at, old_turn: l.turn, speed, still: false, ..l }
 }
 
 /// How one lies now, as `g.block` and `g.ball` show it: with the size and the colours that it was given.

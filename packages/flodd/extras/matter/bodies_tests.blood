@@ -125,3 +125,13 @@ test "rays and figures find bodies where they are, also after all of them moved"
         assert b.find(hit) == .Some(i) && (hit.far - 19.5).abs() < 0.01
     }
 }
+
+test "a ball as fast as a shot stays in front of a thin wall" {
+    let b = tower(0)
+    let _ = b.wall(Solid { at: V3 { x: 10.0, y: 2.0 }, size: V3 { x: 0.1, y: 4.0, z: 20.0 } })
+    let balls: Vec<u64> = []
+    for i in 0..8u64 { balls.push(b.ball(Solid { at: V3 { y: 2.0, z: i.to_f32() * 2.0 - 7.0 }, size: V3.all(0.3) })) }
+    for i in balls { b.throw(i, V3 { x: 60.0 + i.to_f32() * 11.0 }) }
+    b.run(1.0)
+    for i in balls { assert b.place(i).at.x < 9.9 && b.place(i).at.y > 0.1 }
+}
