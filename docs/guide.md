@@ -370,6 +370,8 @@ permission, only for those. `examples/device` shows them all. What each adds, co
 .Film => w.full_screen(.Sideways)                                            // no bars, and a phone on its side; or .On, .Off; in a browser only for a tap
 .Cook(on) => w.stay_awake(on)                                               // the screen does not go dark
 .Ring => s.ring = w.play(flodd.Sound { url: "https://example.org/a.mp3" }, .Over)     // or `bytes`; w.cancel(s.ring) stops it
+.Shot(side) => { let _ = w.play(flodd.Sound { bytes: s.shot.clone(), speed: 0.94 + (s.shots % 3).to_f32() * 0.06, side }, .Heard) }   // no two alike, and from -1, the left, to 1
+.Drive(t) => w.tune(s.engine, flodd.Sound { volume: 0.5, speed: 0.6 + s.car.speed * 0.02 })  // changes one that plays; an engine `loops`
 .Start => { let _ = w.shortcuts(["Mod+K", "Mod+S", "?"], .Pressed) }        // Mod is Command on a Mac, iPhone and iPad and Control elsewhere
 .Pressed => if w.reply() is .Ok(r) { act(mut s, r.text()); let _ = w.shortcuts(["Mod+K", "Mod+S", "?"], .Pressed) }
 .Left => { let _ = w.when_back(.Again) }                                    // once, when the person returns to the app
@@ -385,12 +387,13 @@ permission, only for those. `examples/device` shows them all. What each adds, co
 ```
 
 `examples/gear` shows them all. As above, each is only in an app that calls it: the clipboard, a tremble and the screen take about 0.1 KB
-each, a shortcut 0.5 KB, a sound 0.7 KB and a line 3.6 KB of WebAssembly, and at most 1.1 KB of script for all of them but a sound, which takes 1.1 KB, and a line, which takes 0.4 KB.
+each, a shortcut 0.5 KB, a sound 1 KB and a line 3.6 KB of WebAssembly, and at most 1.1 KB of script for all of them but a sound, which takes 1.5 KB, and a line, which takes 0.4 KB.
 
 - Web, Android, iOS, Linux and macOS have all of them. A computer does not tremble, and a terminal answers `.Err(.Refused)`, but `w.shortcuts` and `w.when_back` work there, and `w.when_online` answers after five seconds.
-- Sounds play on Linux only where the parts of GStreamer are installed, and in a browser only after the first tap.
-- In a browser, `bytes` of up to 1 MB play through one speaker that stays open, so that a game can begin many in a second and no picture waits for them. Longer sounds and a `url` have
-  a player each, which Safari on an iPhone takes some pictures to start, so begin them where nothing moves.
+- Sounds play on Linux only where the parts of GStreamer are installed, and in a browser only after the first tap. Linux knows no `side`, and there `speed` is only for a WAV and stays as it began.
+- In a browser and on an iPhone and a Mac, `bytes` of up to 1 MB and ten seconds play through one speaker that stays open, so that a game can begin many in a second and no picture waits for them.
+  Longer sounds and a `url` have a player each, which Safari on an iPhone takes some pictures to start, so begin them where nothing moves. Such a player has no `side` in a browser, and with `bytes` it gets
+  only faster on an iPhone and a Mac, not higher.
 - Android allows `ws:` as little as `http:`, so a line needs `wss:`.
 - `flodd run` plays them: `'key Mod+K'` presses a shortcut, and `'hear TEXT'` lets the server speak. What the app copied, said and played stands in the output.
 

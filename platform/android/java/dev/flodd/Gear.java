@@ -9,6 +9,7 @@ import android.content.pm.ActivityInfo;
 import android.database.Cursor;
 import android.media.MediaDataSource;
 import android.media.MediaPlayer;
+import android.media.PlaybackParams;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -145,20 +146,45 @@ final class Gear {
 
     // Sounds
 
-    /** Plays until the end, and then tells whether it could. Answers how to stop it. */
-    static Runnable play(Context context, String url, String head, byte[] body, Consumer<Boolean> over) throws IOException {
+    /** Plays until the end, and then tells whether it could. */
+    static Sound play(Context context, String url, String head, byte[] body, Consumer<Boolean> over) throws IOException {
         String[] how = head.split("\n");
-        float volume = Integer.parseInt(how[0]) / 100f;
-        MediaPlayer player = new MediaPlayer();
+        Sound sound = new Sound();
+        MediaPlayer player = sound.player;
         if (body.length > 0) player.setDataSource(new Bytes(body));
         else player.setDataSource(context, Uri.parse(url));
-        player.setVolume(volume, volume);
+        sound.tune(head);
         player.setLooping(how[2].equals("1"));
-        player.setOnPreparedListener(p -> { p.seekTo(Integer.parseInt(how[1])); p.start(); });
+        player.setOnPreparedListener(p -> { p.seekTo(Integer.parseInt(how[1])); p.start(); sound.begun = true; sound.hurry(); });
         player.setOnCompletionListener(p -> over.accept(true));
         player.setOnErrorListener((p, what, extra) -> { over.accept(false); return true; });
         player.prepareAsync();
-        return player::release;
+        return sound;
+    }
+
+    /** One that plays, until it is run. */
+    static final class Sound implements Runnable {
+        private final MediaPlayer player = new MediaPlayer();
+        private boolean begun;
+        private float speed = 1, now = 1;
+
+        void tune(String head) {
+            String[] how = head.split("\n");
+            float volume = Integer.parseInt(how[0]) / 100f, side = Integer.parseInt(how[4]) / 100f - 1;
+            player.setVolume(volume * Math.min(1, 1 - side), volume * Math.min(1, 1 + side));
+            speed = Integer.parseInt(how[3]) / 1000f;
+            hurry();
+        }
+
+        /** A player takes this only once it plays. */
+        private void hurry() {
+            if (!begun || speed == now) return;
+            now = speed;
+            player.setPlaybackParams(new PlaybackParams().setSpeed(speed).setPitch(speed));
+        }
+
+        @Override
+        public void run() { player.release(); }
     }
 
     private static final class Bytes extends MediaDataSource {

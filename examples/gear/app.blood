@@ -2,11 +2,11 @@
 namespace gear
 
 @derive(Copy, Eq, flodd.Keep) enum Msg {
-    Start, Went, Pick, Picked, Copy, Buzz(flodd.Buzz), Awake, Full, Play, Played, Quiet, Keys, Key, Back, Away, Online
+    Start, Went, Pick, Picked, Copy, Buzz(flodd.Buzz), Awake, Full, Play, Played, Quiet, Fly, Flown, Keys, Key, Back, Away, Online
     Join, Line, Say, Leave
 }
 
-@derive(flodd.Keep) struct State { said: str = "Nothing yet", line_said: str = "Closed", awake: bool = false, full: bool = false, line: u32 = 0, sound: u32 = 0, url: str = "" }
+@derive(flodd.Keep) struct State { said: str = "Nothing yet", line_said: str = "Closed", awake: bool = false, full: bool = false, line: u32 = 0, sound: u32 = 0, way: f32 = 0.0, url: str = "" }
 
 fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
     match m {
@@ -25,6 +25,12 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
         .Play => { s.sound = w.play(flodd.Sound { bytes: tone(), volume: 0.4 }, .Played); s.said = "Playing" }
         .Played => s.said = match move w.reply() { .Ok(_) => "Played", .Err(why) => told(why) }
         .Quiet => { w.cancel(s.sound); s.said = "Stopped" }
+        // From the left to the right, and lower once it is past, as all that goes by sounds.
+        .Fly => { s.way = -1.0; s.sound = w.play(s.fly(tone()), .Played); s.said = "Flies past"; let _ = w.after(50.0, .Flown) }
+        .Flown => {
+            s.way += 0.05
+            if s.way <= 1.0 { w.tune(s.sound, s.fly([])); let _ = w.after(50.0, .Flown) } else { w.cancel(s.sound); s.said = "Flew past" }
+        }
         .Keys => listen(mut w)
         .Key => { if w.reply() is .Ok(r) { s.said = "Pressed ${r.text()}" }; listen(mut w) }
         .Away => { s.said = "Back again"; let _ = w.when_back(.Away) }
@@ -40,6 +46,10 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
         .Say => { w.say(s.line, "Hello ä"); w.say_bytes(s.line, [1, 2, 3]) }
         .Leave => { w.cancel(s.line); s.line_said = "Closed" }
     }
+}
+
+priv fn State.fly(s: State, move bytes: Vec<u8>) -> flodd.Sound {
+    flodd.Sound { bytes: move bytes, loops: true, volume: 0.6 - 0.4 * s.way.abs(), speed: if s.way < 0.0 { 1.2 } else { 0.9 }, side: s.way }
 }
 
 priv fn listen(mut w: flodd.Work<Msg>) { let _ = w.shortcuts(["Mod+K", "Mod+Shift+S", "?", "Up"], .Key) }
@@ -93,6 +103,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
             ui.button("Wrong", th, .Buzz(.Wrong))
             ui.button("Play a tone", th, .Play)
             ui.button("Stop it", th, .Quiet)
+            ui.button("Fly past", th, .Fly)
             ui.button("When online", th, .Back)
         }
         ui.row(flodd.Style { w: .Fill, cross: .Center }) { mut ui =>

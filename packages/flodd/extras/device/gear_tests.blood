@@ -1,7 +1,7 @@
 namespace flodd
 
 @derive(Copy, Eq)
-priv enum Chore { Join, Line, Say, Leave, Keys, Pick, Loud, Rest }
+priv enum Chore { Join, Line, Say, Leave, Keys, Pick, Loud, Faster, Rest }
 
 priv struct Talk { line: u32 = 0, heard: Vec<str> = [] }
 
@@ -13,7 +13,8 @@ priv fn talk_on(mut s: Talk, move m: Chore, mut w: Work<Chore>) {
         .Leave => w.cancel(s.line)
         .Keys => { let _ = w.shortcuts(["Mod+K", "?"], .Rest) }
         .Pick => { let _ = w.pick_file(".csv", .Rest) }
-        .Loud => { let _ = w.play(Sound { url: "a.mp3", volume: 0.5, from: 1500.0, loops: true }, .Rest) }
+        .Loud => s.line = w.play(Sound { url: "a.mp3", volume: 0.5, from: 1500.0, loops: true }, .Rest)
+        .Faster => w.tune(s.line, Sound { volume: 0.25, speed: 1.5, side: -0.5 })
         .Rest => s.heard.push(match move w.reply() { .Ok(r) => "${r.header("name") ?? ""} ${r.text()}", .Err(e) => "$e" })
     }
 }
@@ -48,10 +49,17 @@ test "the other orders say all that the host needs" {
         app.send(.Keys, talk_on)
         assert app.next_order() is .Some(k) && k.job == .Keys && std.text.from_utf8_lossy(k.body) == "Mod+K\n?\n"
         app.send(.Loud, talk_on)
-        assert app.next_order() is .Some(l) && l.job == .Sound && l.name == "a.mp3" && l.head == "50\n1500\n1"
+        let .Some(l) = app.next_order() else { assert false; return }
+        assert l.job == .Sound && l.name == "a.mp3" && l.head == "50\n1500\n1\n1000\n100"
+        app.send(.Faster, talk_on)
+        assert app.next_order() is .Some(f) && f.job == .Sound && f.ms == l.id && f.head == "25\n0\n0\n1500\n50"
+        // Nobody can change what is over.
+        assert app.answer(l.id, .Ok(Reply { }), talk_on)
+        app.send(.Faster, talk_on)
+        assert app.next_order() is .None
         app.send(.Pick, talk_on)
         let .Some(p) = app.next_order() else { assert false; return }
         assert p.name == ".csv" && app.answer(p.id, .Ok(Reply { headers: [Header { name: "Name", value: "a.csv" }], body: std.bytes.of_str("1;2") }), talk_on)
-        assert app.state.heard == ["a.csv 1;2"]
+        assert app.state.heard == [" ", "a.csv 1;2"]
     }
 }

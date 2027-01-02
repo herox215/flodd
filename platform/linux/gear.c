@@ -113,16 +113,32 @@ static void sound_ready(GObject *sound, GParamSpec *what, gpointer from) {
     if (gtk_media_stream_is_prepared(GTK_MEDIA_STREAM(sound)) && GPOINTER_TO_UINT(from)) gtk_media_stream_seek(GTK_MEDIA_STREAM(sound), (gint64)GPOINTER_TO_UINT(from) * 1000);
 }
 
+// How much faster, for a WAV, which says itself how many samples a second has. GTK knows no speed and no sides.
+static void hurry(const uint8_t *body, size_t len, int speed, uint8_t to[32]) {
+    memcpy(to, body, 32);
+    if (len < 44 || speed == 1000 || memcmp(body, "RIFF", 4) || memcmp(body + 12, "fmt ", 4)) return;
+    for (int at = 24; at < 32; at += 4) {
+        uint32_t a_second;
+        memcpy(&a_second, body + at, 4);
+        a_second = GUINT32_TO_LE((uint32_t)((uint64_t)GUINT32_FROM_LE(a_second) * speed / 1000));
+        memcpy(to + at, &a_second, 4);
+    }
+}
+
 static void play(uint32_t id, const char *url, const char *head, const uint8_t *body, size_t len) {
     if (!media_here()) { answer(id, RESULT_REFUSED); return; }
-    char **how = g_strsplit(head, "\n", 3);
+    char **how = g_strsplit(head, "\n", 5);
     Lasting *l = begin(id);
     if (len) {
         // GStreamer plays files only, so the bytes are one for as long as the sound lasts.
         GFileIOStream *open = NULL;
         l->made = g_file_new_tmp(NULL, &open, NULL);
         if (l->made) {
-            g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(open)), body, len, NULL, NULL, NULL);
+            uint8_t start[32];
+            const size_t first = len < 32 ? 0 : 32;
+            if (first) hurry(body, len, atoi(how[3]), start);
+            g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(open)), start, first, NULL, NULL, NULL);
+            g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(open)), body + first, len - first, NULL, NULL, NULL);
             g_object_unref(open);
             l->sound = gtk_media_file_new_for_file(l->made);
         }
@@ -218,7 +234,10 @@ void gear_order(uint32_t kind, uint32_t id, uint32_t ms, const char *name, const
     case ORDER_CLIP: face_copy((const char *)body, len); break;
     case ORDER_AWAKE: awake(ms); break;
     case ORDER_FULL: full(ms); break;
-    case ORDER_SOUND: play(id, name, head, body, len); break;
+    case ORDER_SOUND:
+        if (!ms) play(id, name, head, body, len);
+        else if (find(ms) && find(ms)->sound) gtk_media_stream_set_volume(find(ms)->sound, atof(head) / 100);
+        break;
     case ORDER_SOCKET: call(id, name); break;
     case ORDER_TELL: say(ms, !*head, body, len); break;
     case ORDER_ONLINE: online(id); break;

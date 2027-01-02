@@ -107,6 +107,27 @@ const tests = {
     await says("Playing")
     await says("Played")
   },
+  async "a sound comes from one side, is higher, and changes while it plays"() {
+    const { page, tap, says } = await open("", () => {
+      window.made = []
+      for (const kind of ["createGain", "createStereoPanner", "createBufferSource"]) {
+        const make = AudioContext.prototype[kind]
+        AudioContext.prototype[kind] = function () { const node = make.call(this); (made[kind] ??= []).push(node); return node }
+      }
+    })
+    // The first may come before the browser lets the speaker start.
+    await tap("Play a tone")
+    await says("Played")
+    await tap("Fly past")
+    await says("Flies past")
+    const now = () => page.evaluate(() => [made.createGain.at(-1).gain.value, made.createStereoPanner.at(-1).pan.value, made.createBufferSource.at(-1).playbackRate.value])
+    await page.waitForFunction(() => made.createStereoPanner?.length)
+    const [, left, high] = await now()
+    assert(left < -.5 && high > 1.1, `${left} ${high}`)
+    await says("Flew past")
+    const [, right, low] = await now()
+    assert(right > .8 && low < 1, `${right} ${low}`)
+  },
   async "shortcuts reach the app, and other keys do not"() {
     const { page, says } = await open()
     for (const [keys, said] of [["Control+k", "Mod+K"], ["Control+Shift+S", "Mod+Shift+S"], ["Shift+?", "?"], ["ArrowUp", "Up"]]) {

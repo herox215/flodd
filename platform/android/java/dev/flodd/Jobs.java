@@ -204,13 +204,13 @@ final class Jobs {
             case Order.AWAKE: if (Has.AWAKE) Gear.awake(context, ms != 0); break;
             case Order.FULL: if (Has.FULL) Gear.full(context, (ms & 1) != 0, (ms & 2) != 0); break;
             case Order.SOUND:
-                if (Has.SOUND) device(id, () -> {
-                    Runnable quiet = Gear.play(context, name, head, body, played -> {
+                if (Has.SOUND && ms != 0) { if (running.get((int) ms) instanceof Gear.Sound) ((Gear.Sound) running.get((int) ms)).tune(head); }
+                else if (Has.SOUND) device(id, () -> {
+                    running.put(id, Gear.play(context, name, head, body, played -> {
                         Runnable stop = running.get(id);
                         if (stop != null) stop.run();
                         finish(id, new Reply(played ? Result.DONE : Result.REFUSED));
-                    });
-                    running.put(id, quiet);
+                    }));
                     return null;
                 });
                 break;

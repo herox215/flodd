@@ -169,6 +169,10 @@ fn Work.ask<Msg>(mut w: Work<Msg>, move o: Order, move then: Msg) -> u32 {
     id
 }
 
+/// Whether the answer of this order is still to come.
+@inline
+fn Work.waits_for<Msg>(w: Work<Msg>, id: u32) -> bool { w.waiting.any({ one => one.id == id }) }
+
 priv fn Work.take<Msg>(mut w: Work<Msg>, id: u32) -> Option<Waiting<Msg>> {
     for i in 0..w.waiting.len() { if w.waiting[i].id == id { return w.waiting.try_remove(i) } }
     .None
