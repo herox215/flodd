@@ -1237,6 +1237,25 @@ d.tiles(s.level) { letter, _, _ => if letter == '#' { .Some(EARTH) } else { .Non
 - Move in short steps of 1/120 of a second, as `Works.step` does there: then a jump is as high on a slow phone as on a fast screen. Let a jump count that comes a moment too early or too late.
 - `go` takes about 0.1 µs for each who moves, the map 2 bytes for each square, and none of it is in an app that does not use it.
 
+### Ways for a crowd
+
+`examples/hedgerow` is a game in which ants march to a cabbage, around every hedge that the player plants, and its benchmark has 20,000 of them. They all ask one
+`flodd.FlowField`, which knows the shortest way to the goal from each square of a map.
+
+```blood
+s.field.fill(s.level.wide, s.level.tall, [(20, 6)]) { c, r => if s.level.stops(c, r) { 0 } else { 1 } }       // when the goal moved or something was built
+let (x, y) = s.field.towards(ant.x / 32.0, ant.y / 32.0)                            // in each step: where to go from here, on squares of 32
+if s.field.far(c, r) is .None { .. }                                                // no way leads there any more
+while s.field.next(at.0, at.1) is .Some(next) { at = next }                         // the way of one figure, square by square
+```
+
+- `cost` is 0 for a closed square, 1 for good ground and up to 255 for one that is as many times as slow: then they go around mud when that is shorter. There can be several goals, and each
+  figure goes to the nearest. Any grid does, not only a `flodd.TileMap`.
+- `towards` never leads through a wall or between two that touch at a corner. Add to it what else moves a figure, such as `near.pairs` that keeps a crowd apart, and stop it where the map does.
+- To fill 65,000 squares takes 3 ms on a slow server and as long for one figure as for 20,000, who then ask in 0.7 ms. Those who hunt different goals need a field each.
+- For a map of a million squares, which takes 56 ms, `begin` reads the map, and `go_on(20000)` in each step finds the ways in pieces of about 1 ms; until it says that all is done, those
+  before count. To read it takes 20 ns for each square. An app with a `FlowField` takes 1.8 KB more, and one without it nothing.
+
 ## Animations and effects from files
 
 ```blood

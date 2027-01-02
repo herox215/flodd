@@ -67,7 +67,8 @@ priv fn Near.sort(mut n: Near, cell: f32) {
     n.across = ((x1 - x0) * n.by).to_u64() + 1
     n.down = ((y1 - y0) * n.by).to_u64() + 1
     let cells = n.across * n.down
-    same_length(mut n.first, cells + 1)
+    n.first.clear()
+    as_long(mut n.first, cells + 1)
     n.cells.clear()
     for i in 0..count {
         let c = ((n.py[i] - y0) * n.by).to_u64() * n.across + ((n.px[i] - x0) * n.by).to_u64()
@@ -77,9 +78,9 @@ priv fn Near.sort(mut n: Near, cell: f32) {
     // Each cell begins where the one before ends. It is counted down while the things are put there, from the last one on.
     let sum: u32 = 0
     for c in 0..cells + 1 { sum += n.first[c]; n.first[c] = sum }
-    same_length(mut n.who, count)
-    same_length(mut n.xs, count + 3)
-    same_length(mut n.ys, count + 3)
+    as_long(mut n.who, count)
+    as_long(mut n.xs, count + 3)
+    as_long(mut n.ys, count + 3)
     let i = count
     while i > 0 {
         i -= 1
@@ -192,9 +193,9 @@ priv fn cells_from(lo: f32, hi: f32, count: u64) -> (u64, u64) {
     (std.f32.max(lo, 0.0).to_u64(), std.num.min(std.f32.min(hi, count.to_f32()).to_u64() + 1, count))
 }
 
-/// Makes a list as long as said, all zero, in the memory that it has.
-priv fn same_length<T: std.Default>(mut v: Vec<T>, count: u64) {
-    v.clear()
-    v.reserve(count)
-    for _ in 0..count { v.push(T.default()) }
+/// Makes a list as long as said. What was there before stays, and what is new is zero.
+priv fn as_long<T: std.Default>(mut v: Vec<T>, count: u64) {
+    v.truncate(count)
+    v.reserve(count - v.len())
+    for _ in v.len()..count { v.push(T.default()) }
 }

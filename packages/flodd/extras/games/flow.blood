@@ -1,0 +1,209 @@
+/// The shortest way to a goal, from everywhere at once: for a horde that hunts the hero, for ants in a maze, and for one figure as well.
+namespace flodd
+
+/// How far each square of a map is from the nearest goal. To fill it takes as long for one figure as for 20,000, and then each asks it where to go next.
+/// Fill it again when the goal is in another square or something is built, not in each step.
+///
+/// ```blood
+/// s.field.fill(s.level.wide, s.level.tall, [(12, 8)]) { column, row => if s.level.stops(column, row) { 0 } else { 1 } }
+/// let (x, y) = s.field.towards(foe.x / 32.0, foe.y / 32.0)            // a direction of length 1, on a map with squares of 32
+/// ```
+@derive(Eq, Keep)
+pub struct FlowField {
+    /// Those to ask, and those that [[FlowField.go_on]] works at.
+    priv now: Ways = Ways { }
+    priv next: Ways = Ways { }
+    /// What a square costs, 0 for a closed one.
+    priv costs: Vec<u8> = []
+    /// Squares that wait, by the length of their way: where the list of each length begins in `waits`, plus 1. Lengths `LENGTHS` apart share one.
+    priv heads: Vec<u32> = []
+    priv waits: Vec<Waits> = []
+    /// A list of the places in `waits` that nobody needs any more.
+    priv free: u32 = 0
+    /// The length whose turn it is, and how many before it had nobody. After a whole round of them all is done.
+    priv length: u32 = 0
+    priv idle: u64 = LENGTHS
+}
+
+/// The ways of a map. It has one more closed square at each side, so that nobody asks for what is beyond.
+@derive(Eq, Keep)
+priv struct Ways {
+    wide: u64 = 0
+    tall: u64 = 0
+    /// The way from each square in fifths of one, and one more: 0 is closed, `NO_WAY` has none.
+    far: Vec<u32> = []
+    /// Which of `AROUND` comes next on the way from each square, or `NO_TURN`.
+    turns: Vec<u8> = []
+}
+
+@derive(Copy, Eq, Keep)
+priv struct Waits { square: u32, next: u32 }
+
+priv const NO_WAY: u32 = 0xffffffff
+/// A step aside is 5 long and one across a corner 7, close to the square root of 2. The longest is 7 * 255.
+priv const LENGTHS: u64 = 2048
+/// The squares around one, by columns and rows from the one to the left and above it.
+priv const AROUND: [(u64, u64); 8] = [(1, 0), (0, 1), (2, 1), (1, 2), (0, 0), (2, 0), (0, 2), (2, 2)]
+priv const NO_TURN: u8 = 8
+
+pub fn FlowField.new() -> FlowField { FlowField { } }
+
+/// Finds the ways to the `goals`, each a column and a row. `cost` says what it takes to cross a square: 0 when it is closed, 1 on good ground, and up to 255 for
+/// one that is so many times as slow or dangerous. A goal may be closed itself, such as a house. Nobody goes between two closed squares that touch at a corner.
+@inline
+pub fn FlowField.fill(mut f: FlowField, wide: u64, tall: u64, goals: [(i32, i32)], cost: (i32, i32) -> u8) {
+    // In the memory of those before.
+    std.mem.swap(mut f.now, mut f.next)
+    f.make_room(wide, tall)
+    for row in 0..tall { for column in 0..wide { f.costs[(row + 1) * (wide + 2) + column + 1] = cost(column.to_i32(), row.to_i32()) } }
+    f.start(wide, tall, goals)
+    let _ = f.go_on(0xffffffffffffffff)
+}
+
+/// Like [[FlowField.fill]] for a map so large that a picture would wait for it: this only reads the map, and [[FlowField.go_on]] finds the ways in pieces.
+/// Until it has all of them, those before count.
+@inline
+pub fn FlowField.begin(mut f: FlowField, wide: u64, tall: u64, goals: [(i32, i32)], cost: (i32, i32) -> u8) {
+    f.make_room(wide, tall)
+    for row in 0..tall { for column in 0..wide { f.costs[(row + 1) * (wide + 2) + column + 1] = cost(column.to_i32(), row.to_i32()) } }
+    f.start(wide, tall, goals)
+}
+
+@inline(never)
+priv fn FlowField.make_room(mut f: FlowField, wide: u64, tall: u64) {
+    f.costs.clear()
+    for _ in 0..(wide + 2) * (tall + 2) { f.costs.push(0) }
+}
+
+@inline(never)
+priv fn FlowField.start(mut f: FlowField, wide: u64, tall: u64, goals: [(i32, i32)]) {
+    f.next.wide = wide
+    f.next.tall = tall
+    f.next.far.clear()
+    f.next.turns.clear()
+    for c in f.costs { f.next.far.push(if c == 0 { 0 } else { NO_WAY }); f.next.turns.push(NO_TURN) }
+    f.heads.clear()
+    for _ in 0..LENGTHS { f.heads.push(0) }
+    f.waits.clear()
+    f.free = 0
+    f.length = 1
+    f.idle = 0
+    for (column, row) in goals { if f.next.has(column, row) { let i = f.next.square(column, row); found_way(mut f.next, mut f.heads, mut f.waits, mut f.free, i, 1, NO_TURN) } }
+}
+
+/// Goes on with what [[FlowField.begin]] began for about so many squares, and says whether all is done. It is, too, when nothing was begun, so a game calls it in
+/// each step: `if s.field.go_on(20000) && s.built { s.field.begin(..) { .. } }`.
+@inline(never)
+@overflow(wrap)
+pub fn FlowField.go_on(mut f: FlowField, squares: u64) -> bool {
+    if f.idle == LENGTHS { return true }
+    // Here and not in `f` the loop has them at hand.
+    let (w, costs, heads, waits) = (std.mem.replace(mut f.next, Ways { }), std.mem.take(mut f.costs), std.mem.take(mut f.heads), std.mem.take(mut f.waits))
+    let (length, idle, free, left, across) = (f.length, f.idle, f.free, squares, w.wide + 2)
+    while left > 0 && idle < LENGTHS {
+        let list = length.to_u64() % LENGTHS
+        let first = heads[list]
+        if first == 0 { length += 1; idle += 1; continue }
+        idle = 0
+        let one = waits[first.to_u64() - 1]
+        heads[list] = one.next
+        waits[first.to_u64() - 1].next = free
+        free = first
+        let i = one.square.to_u64()
+        // A shorter way was found since.
+        if w.far[i] != length { continue }
+        left -= 1
+        let cost = std.num.max(costs[i].to_u32(), 1)
+        let (straight, aside) = (length + 5 * cost, length + 7 * cost)
+        let (u, l, r, d) = (w.far[i - across], w.far[i - 1], w.far[i + 1], w.far[i + across])
+        for (k, far, turn) in [(i - across, u, 3u8), (i - 1, l, 2), (i + 1, r, 1), (i + across, d, 0)] { if straight < far { found_way(mut w, mut heads, mut waits, mut free, k, straight, turn) } }
+        for (k, open, turn) in [(i - across - 1, u != 0 && l != 0, 7u8), (i - across + 1, u != 0 && r != 0, 6), (i + across - 1, d != 0 && l != 0, 5), (i + across + 1, d != 0 && r != 0, 4)] {
+            if open && aside < w.far[k] { found_way(mut w, mut heads, mut waits, mut free, k, aside, turn) }
+        }
+    }
+    f.next = move w
+    f.costs = move costs
+    f.heads = move heads
+    f.waits = move waits
+    f.length = length
+    f.idle = idle
+    f.free = free
+    if idle < LENGTHS { return false }
+    std.mem.swap(mut f.now, mut f.next)
+    true
+}
+
+/// The way from `square` has this length, as far as is known, and begins with `turn`.
+@inline(always)
+@overflow(wrap)
+priv fn found_way(mut w: Ways, mut heads: Vec<u32>, mut waits: Vec<Waits>, mut free: u32, square: u64, length: u32, turn: u8) {
+    w.far[square] = length
+    w.turns[square] = turn
+    let list = length.to_u64() % LENGTHS
+    let one = Waits { square: square.to_u32(), next: heads[list] }
+    if free == 0 { waits.push(one); heads[list] = waits.len().to_u32(); return }
+    let at = free
+    free = waits[at.to_u64() - 1].next
+    waits[at.to_u64() - 1] = one
+    heads[list] = at
+}
+
+@inline(always)
+priv fn Ways.square(w: Ways, column: i32, row: i32) -> u64 { (row + 1).to_u64() * (w.wide + 2) + (column + 1).to_u64() }
+
+@inline(always)
+priv fn Ways.has(w: Ways, column: i32, row: i32) -> bool { column >= 0 && row >= 0 && column.to_u64() < w.wide && row.to_u64() < w.tall }
+
+/// How long the way from a square is, in squares of good ground, or none when no way leads to a goal.
+pub fn FlowField.far(f: FlowField, column: i32, row: i32) -> Option<f32> {
+    let w = f.now
+    if !w.has(column, row) { return .None }
+    let way = w.far[w.square(column, row)]
+    if way == 0 || way == NO_WAY { .None } else { .Some((way - 1).to_f32() / 5.0) }
+}
+
+/// The square after this one on the way, or none at a goal and where no way leads. From a closed square it is one that is open, for who was built in.
+pub fn FlowField.next(f: FlowField, column: i32, row: i32) -> Option<(i32, i32)> {
+    let w = f.now
+    if !w.has(column, row) { return .None }
+    let i = w.square(column, row)
+    let turn = w.turns[i]
+    if turn == NO_TURN && w.far[i] == 0 { turn = w.out(i) }
+    if turn == NO_TURN { return .None }
+    let (x, y) = AROUND[turn.to_u64()]
+    .Some((column + x.to_i32() - 1, row + y.to_i32() - 1))
+}
+
+/// The shortest way out of a closed square.
+@inline(never)
+priv fn Ways.out(w: Ways, i: u64) -> u8 {
+    let (least, turn) = (NO_WAY, NO_TURN)
+    for k in 0..8u64 {
+        let (x, y) = AROUND[k]
+        let way = w.far[i + x + y * (w.wide + 2) - w.wide - 3]
+        if way != 0 && way < least { least = way; turn = k.to_u8() }
+    }
+    turn
+}
+
+/// The direction to walk in from any place, 1 long, or 0 and 0 at a goal and where no way leads. `x` and `y` count in squares, so 2.5 is the middle of the third one.
+/// Whoever follows it never walks into a closed square. Who is outside of the map comes in first.
+pub fn FlowField.towards(f: FlowField, x: f32, y: f32) -> (f32, f32) {
+    let (wide, tall) = (f.now.wide, f.now.tall)
+    if wide == 0 || tall == 0 || !(x.abs() < 1.0e6) || !(y.abs() < 1.0e6) { return (0.0, 0.0) }
+    let (column, row) = (inside(x, wide), inside(y, tall))
+    let (to_x, to_y) = (column, row)
+    if x >= 0.0 && y >= 0.0 && x < wide.to_f32() && y < tall.to_f32() {
+        let .Some((a, b)) = f.next(column, row) else { return (0.0, 0.0) }
+        to_x = a
+        to_y = b
+    }
+    // To the nearest place that is not at the edge of the next square, so that a crowd stays as wide as it is.
+    let dx = std.f32.max(std.f32.min(x, to_x.to_f32() + 0.7), to_x.to_f32() + 0.3) - x
+    let dy = std.f32.max(std.f32.min(y, to_y.to_f32() + 0.7), to_y.to_f32() + 0.3) - y
+    let long = std.f32.sqrt(dx * dx + dy * dy)
+    if long == 0.0 { (0.0, 0.0) } else { (dx / long, dy / long) }
+}
+
+@inline(always)
+priv fn inside(x: f32, count: u64) -> i32 { std.num.min(std.f32.max(x, 0.0).to_i32(), count.to_i32() - 1) }

@@ -1,0 +1,121 @@
+namespace flodd
+
+priv struct Maze { wide: u64, tall: u64, costs: Vec<u8>, goals: Vec<(i32, i32)> }
+
+priv fn maze(seed: u64) -> Maze {
+    let dice = Luck { next: seed.to_u32() & 0xffffff | 1 }
+    let (wide, tall) = (1 + (dice.roll() * 14.0).to_u64(), 1 + (dice.roll() * 11.0).to_u64())
+    let (closed, slow) = (dice.roll() * 0.5, if dice.roll() < 0.5 { 0.0f32 } else { 0.4 })
+    let m = Maze { wide, tall, costs: [], goals: [] }
+    for _ in 0..wide * tall { m.costs.push(if dice.roll() < closed { 0 } else if dice.roll() < slow { (1.0 + dice.roll() * 254.9).to_u8() } else { 1 }) }
+    for _ in 0..1 + (dice.roll() * 3.0).to_u64() { m.goals.push(((dice.roll() * wide.to_f32()).to_i32(), (dice.roll() * tall.to_f32()).to_i32())) }
+    m
+}
+
+priv fn Maze.at(m: Maze, column: i32, row: i32) -> u64 { row.to_u64() * m.wide + column.to_u64() }
+
+/// The cost of a square as a way sees it: a goal is never closed.
+priv fn Maze.cost(m: Maze, column: i32, row: i32) -> u32 {
+    if column < 0 || row < 0 || column >= m.wide.to_i32() || row >= m.tall.to_i32() { return 0 }
+    let cost = m.costs[m.at(column, row)].to_u32()
+    if cost == 0 && m.goals.contains((column, row)) { 1 } else { cost }
+}
+
+/// The lengths of all ways in fifths of a square, found the slow way: shorter ones are looked for until there are none.
+priv fn Maze.slowly(m: Maze) -> Vec<u32> {
+    let ways = Vec.filled(m.wide * m.tall, 1000000000u32)
+    for (c, r) in m.goals { ways[m.at(c, r)] = 0 }
+    let better = true
+    while better {
+        better = false
+        for r in 0..m.tall.to_i32() { for c in 0..m.wide.to_i32() {
+            if m.cost(c, r) == 0 { continue }
+            for (x, y) in [(0i32, -1i32), (-1, 0), (1, 0), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                let cost = m.cost(c + x, r + y)
+                if cost == 0 || m.cost(c + x, r) == 0 || m.cost(c, r + y) == 0 { continue }
+                let way = ways[m.at(c + x, r + y)] + cost * (if x != 0 && y != 0 { 7 } else { 5 })
+                let i = m.at(c, r)
+                if way < ways[i] { ways[i] = way; better = true }
+            }
+        } }
+    }
+    ways
+}
+
+test "ways are as short as those of a slow search, and who follows them arrives" (seed: u64) {
+    let m = maze(seed)
+    let f = FlowField.new()
+    // What was there before is forgotten.
+    f.fill(20, 3, [(5, 1)]) { _, _ => 3 }
+    f.fill(m.wide, m.tall, m.goals) { c, r => m.costs[m.at(c, r)] }
+    let right = m.slowly()
+    for r in 0..m.tall.to_i32() { for c in 0..m.wide.to_i32() {
+        let way = right[m.at(c, r)]
+        let open = m.cost(c, r) != 0
+        assert f.far(c, r) == if open && way < 1000000000 { .Some(way.to_f32() / 5.0) } else { .None }
+        if !open || way >= 1000000000 { continue }
+        // Square by square, each step as much shorter as the next square costs.
+        let (at, left) = ((c, r), way)
+        while f.next(at.0, at.1) is .Some((x, y)) {
+            let aside = x != at.0 && y != at.1
+            left -= m.cost(x, y) * (if aside { 7 } else { 5 })
+            at = (x, y)
+            assert right[m.at(x, y)] == left
+        }
+        assert left == 0 && m.goals.contains(at)
+    } }
+}
+
+test "nobody who walks along walks into a closed square" (seed: u64) {
+    let m = maze(seed)
+    let f = FlowField.new()
+    f.fill(m.wide, m.tall, m.goals) { c, r => m.costs[m.at(c, r)] }
+    let dice = Luck { next: seed.to_u32() | 1 }
+    for _ in 0..12u64 {
+        let (x, y) = (dice.roll() * m.wide.to_f32(), dice.roll() * m.tall.to_f32())
+        let way = f.far(x.to_i32(), y.to_i32())
+        let (walked, lost) = (0u64, false)
+        loop {
+            let (dx, dy) = f.towards(x, y)
+            if dx == 0.0 && dy == 0.0 { break }
+            x += dx * 0.05
+            y += dy * 0.05
+            walked += 1
+            if way is .Some(_) && m.cost(x.floor().to_i32(), y.floor().to_i32()) == 0 || walked > 20000 { lost = true; break }
+        }
+        assert !lost
+        assert way is .None || f.far(x.to_i32(), y.to_i32()) == .Some(0.0)
+    }
+}
+
+test "who is outside comes in, and an empty map leads nowhere" {
+    let f = FlowField.new()
+    assert f.towards(1.0, 1.0) == (0.0, 0.0)
+    assert f.far(0, 0) is .None && f.next(0, 0) is .None
+    f.fill(4, 1, [(3, 0), (9, 9)]) { _, _ => 1 }
+    assert f.towards(-3.0, 0.5) == (1.0, 0.0)
+    assert f.towards(0.5, 0.5) == (1.0, 0.0)
+    assert f.towards(3.5, 0.5) == (0.0, 0.0)
+    assert f.towards(9.0, 0.5) == (-1.0, 0.0)
+    assert f.far(0, 0) == .Some(3.0)
+    assert f.far(4, 0) is .None && f.far(-1, 0) is .None && f.next(0, -1) is .None
+    f.fill(4, 1, []) { _, _ => 1 }
+    assert f.towards(0.5, 0.5) == (0.0, 0.0)
+}
+
+test "in pieces it finds the same, and the ways before count until then" (seed: u64) {
+    let (m, dice) = (maze(seed), Luck { next: seed.to_u32() | 1 })
+    let (whole, parts) = (FlowField.new(), FlowField.new())
+    whole.fill(m.wide, m.tall, m.goals) { c, r => m.costs[m.at(c, r)] }
+    assert parts.go_on(0)
+    parts.fill(30, 2, [(0, 0)]) { _, _ => 1 }
+    parts.begin(m.wide, m.tall, m.goals) { c, r => m.costs[m.at(c, r)] }
+    while !parts.go_on(1 + (dice.roll() * 9.0).to_u64()) { assert parts.far(29, 0) == .Some(29.0) }
+    for r in 0..m.tall.to_i32() { for c in 0..m.wide.to_i32() { assert parts.far(c, r) == whole.far(c, r) && parts.next(c, r) == whole.next(c, r) } }
+    // One that is begun anew forgets what was done.
+    parts.begin(3, 1, [(2, 0)]) { _, _ => 1 }
+    assert !parts.go_on(1) && parts.far(0, 0) == whole.far(0, 0)
+    parts.begin(4, 1, [(3, 0)]) { _, _ => 1 }
+    while !parts.go_on(2) { }
+    assert parts.far(0, 0) == .Some(3.0) && parts.go_on(1)
+}
