@@ -5,6 +5,10 @@
 /// each item so its node, focus and animations move with it.
 namespace flodd
 
+/// When the last picture began, how many seconds it took from the one before, and whether the last build asked for a beat, see [[Ui.every_frame]].
+@derive(Copy)
+priv struct Pulse { at: f64 = NEXT_FRAME, took: f32 = 0.0, runs: bool = false }
+
 pub struct Ui<Msg> {
     tree: Tree = Tree { }
     /// What a tap on the node at the same index sends.
@@ -24,6 +28,9 @@ pub struct Ui<Msg> {
     priv animating: bool = false
     /// The nodes with a clock that sleeps, because they are out of sight.
     priv naps: Vec<u32> = []
+    /// What [[Ui.every_frame]] sends at the start of the next picture.
+    priv beats: Vec<Msg> = []
+    priv pulse: Pulse = Pulse { }
     /// A screen or a dialog is on its way, see [[App.arrive]].
     priv sliding: bool = false
     /// They end at once.

@@ -166,32 +166,39 @@ test "several fingers are followed at once, and a button works beside them" {
     }
 }
 
-test "a beat for each picture, and none for a pause" {
+test "a beat for each picture, with a single build, and none for a pause" {
     provide { std.sys.Host } {
         let d = two_hands()?
+        d.next()
         d.next()
         assert d.host.app.state.beats.is_empty()
         d.host.app.state.runs = true
         d.host.app.refresh()
-        for _ in 0..4u64 { d.next() }
+        for _ in 0..5u64 { d.next() }
         assert d.host.app.state.beats.len() == 3 && off_by(d.host.app.state.beats[0], 0.016, 0.0001)
-        // An event between two pictures is none.
+        assert d.host.app.ui.tree.stats.builds == 1
+        // An event between two pictures is none, and neither is the same picture once more.
         let _ = d.send(1, 9, 250.0, 150.0)
         let _ = d.send(3, 9, 250.0, 150.0)
+        d.now -= 16.0
+        d.next()
         assert d.host.app.state.beats.len() == 3
         // After a long time in the background it goes on slowly.
         d.now += 60000.0
         d.next()
-        assert d.host.app.state.beats.len() == 4 && off_by(d.host.app.state.beats[3], 0.1, 0.0001)
+        d.next()
+        assert d.host.app.state.beats.len() == 5 && off_by(d.host.app.state.beats[4], 0.1, 0.0001)
         d.host.app.state.runs = false
         d.host.app.refresh()
         d.next()
         assert !d.host.app.ui.animating
+        let count = d.host.app.state.beats.len()
         d.now += 500.0
         d.host.app.state.runs = true
         d.host.app.refresh()
         d.next()
         d.next()
-        assert d.host.app.state.beats.len() == 5 && off_by(d.host.app.state.beats[4], 0.016, 0.0001)
+        d.next()
+        assert d.host.app.state.beats.len() == count + 1 && off_by(d.host.app.state.beats[count], 0.016, 0.0001)
     }
 }
