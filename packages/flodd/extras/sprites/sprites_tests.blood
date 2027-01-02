@@ -114,9 +114,10 @@ test "the chip gets those that are seen, in one piece, and cuts them only where 
         assert boxes[0..8] == [8, 16 | 16 << 16, 20 | 15 << 16, 4 | 8 << 16, 0x04030201, 64 | 128 << 24, 3.1415927f32.to_bits(), flodd.gpu.SPRITE | 256 | 255]
         let loaded: [u32; 4] = [0; 4]
         assert b.load(0, mut loaded) && loaded == [RED_PIXEL, GREEN_PIXEL, BLUE_PIXEL, 0x80808080]
-        let steps = told_to_draw(mut app, mut b, mut boxes, mut atlas, [inner, Sprite { x: 0.0, flip: true, ..inner }])
+        let steps = told_to_draw(mut app, mut b, mut boxes, mut atlas, [inner, Sprite { x: 0.0, flip: true, glow: 1.5, ..inner }])
         assert b.count == 2 && steps == [flodd.gpu.BIND, 0, 0, 0, flodd.gpu.CLIP, 10 | 5 << 16, 0, 30 | 25 << 16, flodd.gpu.CLIP, 0, 2, 0]
-        assert boxes[8..10] == [16, 8 | 16 << 16]
+        // More than all of the light is all of it.
+        assert boxes[8..10] == [16, 8 | 16 << 16] && boxes[15] == flodd.gpu.SPRITE | 256 | 255
     }
 }
 

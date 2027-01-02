@@ -129,6 +129,7 @@ priv fn Near.four(n: Near, k: u64, to: u64, x: f32, y: f32, far: f32) -> u32 {
 /// `cell` of [[Near.fill]].
 @inline
 pub fn Near.pairs(n: Near, reach: f32, hear: (u64, u64, f32, f32) -> ()) {
+    if !(reach >= 0.0) { return }
     let reach = std.f32.min(reach, 0.9999 / n.by)
     let far = reach * reach
     for c in 0..n.across * n.down {
@@ -180,7 +181,7 @@ pub fn Near.apart(mut n: Near, gap: f32, mut xs: Vec<f32>, mut ys: Vec<f32>) {
     n.py.clear()
     as_long(mut n.px, count + 3)
     as_long(mut n.py, count + 3)
-    sum_apart(n.first, n.across, n.down, n.xs, n.ys, std.f32.min(gap, 0.9999 / n.by), mut n.px, mut n.py)
+    sum_apart(n.first, n.across, n.down, n.xs, n.ys, std.f32.min(std.f32.max(gap, 0.0), 0.9999 / n.by), mut n.px, mut n.py)
     as_long(mut xs, count)
     as_long(mut ys, count)
     for k in 0..count { let i = n.who[k].to_u64(); xs[i] = n.px[k]; ys[i] = n.py[k] }
@@ -250,7 +251,7 @@ pub fn Near.nearest(n: Near, x: f32, y: f32, reach: f32, may: (u64) -> bool) -> 
 priv fn Near.around(n: Near, x: f32, y: f32, reach: f32) -> (u64, u64, u64, u64) {
     let (x0, x1) = cells_from((x - reach - n.left) * n.by, (x + reach - n.left) * n.by, n.across)
     let (y0, y1) = cells_from((y - reach - n.top) * n.by, (y + reach - n.top) * n.by, n.down)
-    if n.who.is_empty() || x0 == x1 { return (0, 0, 0, 0) }
+    if n.who.is_empty() || x0 == x1 || !(reach >= 0.0) { return (0, 0, 0, 0) }
     (x0, x1, y0, y1)
 }
 

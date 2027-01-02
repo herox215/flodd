@@ -146,8 +146,9 @@ pub fn FlatBodies.place(b: FlatBodies, i: u64) -> (f32, f32, f32) {
 /// How fast it is, in pixels a second to the right and down.
 pub fn FlatBodies.speed(b: FlatBodies, i: u64) -> (f32, f32) { (b.lumps[i].vx, b.lumps[i].vy) }
 
-/// Lets it fly with this speed from now on.
+/// Lets it fly with this speed from now on. A wall stays where it is, and one that is gone stays gone.
 pub fn FlatBodies.throw(mut b: FlatBodies, i: u64, vx: f32, vy: f32) {
+    if b.world.light[i + 1].0 == 0.0 { return }
     b.world.wake((i + 1).to_u32())
     b.world.throw((i + 1).to_u32(), V3 { x: vx / METRE, y: -vy / METRE })
     b.lumps[i].vx = vx
@@ -159,7 +160,7 @@ pub fn FlatBodies.blast(mut b: FlatBodies, x: f32, y: f32, reach: f32, speed: f3
     for i in 0..b.lumps.len() {
         let (dx, dy) = (b.lumps[i].x - x, b.lumps[i].y - y)
         let d = (dx * dx + dy * dy).sqrt()
-        if d >= reach || b.world.light[i + 1].0 == 0.0 { continue }
+        if d >= reach { continue }
         let k = speed * (1.0 - d / reach) / std.f32.max(d, 1.0)
         b.throw(i, b.lumps[i].vx + dx * k, b.lumps[i].vy + dy * k)
     }

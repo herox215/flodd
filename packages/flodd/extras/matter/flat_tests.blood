@@ -173,3 +173,16 @@ test "in a game that is seen from above only a hit is a hit, and one that is tak
     for _ in 0..120u64 { b.step(0.016666668) }
     assert (b.place(high).1 - 74.0).abs() < 2.0
 }
+
+test "a wall that is thrown stays a wall, and one that is gone stays gone" {
+    let b = FlatBodies.new()
+    let (wall, crate) = (b.wall(0.0, 100.0, 1000.0, 20.0), b.block(0.0, 74.0, 32.0, 32.0))
+    b.throw(wall, 300.0, -300.0)
+    for _ in 0..60u64 { b.step(0.016666668) }
+    assert b.speed(wall) == (0.0, 0.0) && b.place(wall) == (0.0, 100.0, 0.0)
+    for _ in 0..2u64 { b.remove(crate) }
+    b.throw(crate, 300.0, 0.0)
+    b.blast(0.0, 74.0, 100.0, 500.0)
+    b.step(0.016666668)
+    assert b.speed(crate).0.abs() < 1.0 && b.speed(wall) == (0.0, 0.0)
+}

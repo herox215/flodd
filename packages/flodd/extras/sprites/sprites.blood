@@ -237,7 +237,7 @@ priv fn Sprite.write(one: Sprite, mut to: [u32], here: simd<f32, 4>, file: simd<
     to[4] = if alpha == 255 { c } else { c & 0xffffff | (c >> 24) * alpha / 255 << 24 }
     to[5] = xi & 255 | (yi & 255) << 8 | (wi & 255) << 16 | hi << 24
     to[6] = (one.turn * 0.017453292).to_bits()
-    to[7] = kind | (one.glow * 255.0).to_u32_sat() & 255
+    to[7] = kind | std.num.min((one.glow * 255.0).to_u32_sat(), 255)
 }
 
 /// The nearest whole numbers, as the bits of an `i32` each, for those up to 4 million: with one and a half times 2^23 added, the last bit of each counts ones.

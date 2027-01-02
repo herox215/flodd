@@ -106,3 +106,41 @@ test "only the squares that are seen are drawn" {
     d.tiles(m) { _, c, r => asked += 1; if c % 2 == 0 && c == r { .Some(Patch { w: 10.0, h: 10.0 }) } else { .None } }
     assert asked < 8 && d.all.len() >= 2 && d.all.len() <= 3
 }
+
+test "rows of any length make a map, and a game without a level goes on" {
+    let m = TileMap.of(["ab.", "", "abcdef"], 10.0, "#", "-")
+    assert m.wide == 6 && m.tall == 3 && m.letter(5, 0) == ' ' && m.letter(5, 2) == 'f'
+    m.set(0, 0, ' ')
+    let seen: Vec<u8> = []
+    m.within(Rect { x: -50.0, w: 1000.0, h: 1000.0 }) { letter, _, _ => seen.push(letter) }
+    assert seen == std.bytes.of_str("babcdef") && m.letter(0, 0) == ' '
+    let none = TileMap.of([], 10.0, "#", "-")
+    none.within(Rect { w: 1000.0, h: 1000.0 }) { _, _, _ => assert false }
+    let who = Runner { vy: 10.0 }
+    none.go(mut who, 1.0)
+    assert who.y == 10.0 && !who.stands && none.first('H') == (0.0, 0.0) && none.ray(5.0, 5.0, 1.0, 1.0, 100.0) is .None
+}
+
+test "what is far outside of the map, very fast or looks for ever takes no time" {
+    let m = cave()
+    // Two billion squares each, one by one, would take many seconds.
+    for (x, way) in [(-5.0f32, -1.0f32), (105.0, 1.0), (1.0e12, 0.0)] { assert m.ray(x, 25.0, way, 0.5, 1.0e30) is .None }
+    assert m.ray(15.0, 15.0, 1.0, 0.0, 1.0e30) == .Some(75.0) && m.ray(-5.0, 15.0, 1.0, 0.0, 1.0e30) == .Some(5.0)
+    let who = Runner { x: 200.0, y: 15.0, vx: 1.0e9, vy: 2.0e9 }
+    m.go(mut who, 1.0e9)
+    assert who.x > 1.0e12 && who.y > 1.0e12 && !who.stands
+    who.vy = -2.0e9
+    m.go(mut who, 10.0)
+    assert !who.bumps
+    // From out there it is stopped as ever.
+    let who = Runner { x: 25.0, y: -1.0e6, w: 6.0, h: 8.0, vy: 1.0e9 }
+    m.go(mut who, 1.0)
+    assert who.stands && who.y == -4.0
+    let who = Runner { x: 25.0, y: 25.0, w: 6.0, h: 8.0, vx: 1.0e9 }
+    for seconds in [0.0f32 / 0.0, 1.0 / 0.0] { m.go(mut who, seconds) }
+    assert who.x == 87.0 && who.wall == 1
+    // A speed that is no number ends, too.
+    let lost = Runner { x: -50.0, y: -50.0, vx: 0.0 / 0.0, vy: 0.0 / 0.0 }
+    m.go(mut lost, 1.0)
+    assert !lost.stands && m.ray(5.0, 5.0, lost.vx, 1.0, 1.0e30) is .None && m.ray(15.0, 15.0, 0.0, 0.0, 1.0e30) is .None
+}
