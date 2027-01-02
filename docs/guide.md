@@ -1217,6 +1217,14 @@ ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // 
   It is 40 KB of a compressed web app, of which `g.matter` in the same app uses most.
 - Hills, roads and houses of any shape: `walls.mesh(solid) { mut m => hill(mut m) }` with the same body as `g.mesh`, or `walls.model(HOUSE, solid)` with a shape from a file. Each face is a wall then, which
   holds on the side from which it is seen. Hills of 20,000 faces take 20 ms to build, 0.5 µs for each picture of a figure, and 0.3 µs for a shot. Solids are quicker where they do, and hold from all sides.
+- How fast it is: `flodd build release --platforms web` and `flodd serve build/release/web --pace`. Then each page that shows the game says every five seconds how long its pictures take, also on a phone at the cable:
+
+  ```
+  60.0 pictures a second, 0 late | script 1.92 ms, slowest 1 % 2.60 ms | chip 6.51 ms | 97 calls with 1,041,300 faces and 463 KB | 2560 x 1440
+  ```
+
+  `script` is the work of the processor for a picture, and has to stay well below 16 ms at 60 pictures a second, or 8 at 120. `chip` is there in Chrome for a game with a space, and a picture is late when it took half as long again
+  as usual. Measure the release and never `flodd dev`, whose code is not made for speed, and the busiest place of the game rather than its first.
 - For tests and agents: `flodd run yard 'press W' 'wait 500' 'press F' 'release W'`, `'stick left 0 1'`, `'key Pad X'`, `'finger 1 Walk'`, `'finger 1 Walk 0,-60'`, `'finger 2 Shoot'`, `'lift 1'`. `'system mouse'` gives
   the app a mouse, and once the game has caught it there are `'mouse by 40,-10'`, `'mouse wheel 100'`, `'press Mouse Left'`, `'release Mouse Left'` and `'key Escape'`. Time only
   passes with `wait`. In the running app, `flodd use` has the fingers but not `press`, `release`, `stick` and `mouse by`.

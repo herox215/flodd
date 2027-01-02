@@ -169,6 +169,7 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
   Names and bars of health over figures are `ui.over(camera, at) { .. }` after the space.
   A gamepad trembles with `w.rumble(p.id, 1.0, 0.4, 200)`, and `p.hit("A")` of one in `s.held.pads` is for two who play together.
   Its steps for `flodd run` are `'press W'`, `'release W'`, `'stick left 0 1'`, `'finger 1 Walk'` and `'lift 1'`, and after `'system mouse'` and a tap `'mouse by 40,-10'` and `'press Mouse Left'`.
+- How long its pictures take, on any browser or phone: `flodd build release --platforms web`, then `flodd serve build/release/web --pace`, which prints a line every five seconds.
 - A game on a plane draws thousands of figures and shots with `ui.sprites` from one sheet of pictures, and `flodd.Near` says who is near whom: the guide, "Sprites", and `examples/moths`.
 - A game that runs and jumps takes `flodd.TileMap`, whose levels are text, and `flodd.Runner`: the guide, "Worlds of tiles", and `examples/rivet`.
 - A crowd that goes to the same goal asks one `flodd.FlowField` for its way: the guide, "Ways for a crowd", and `examples/hedgerow`.
