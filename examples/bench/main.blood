@@ -194,7 +194,7 @@ fn measure(which: Case, name: str, reading: bool, fonts: [u8], photo: Vec<u8> = 
 struct Job { name: str, which: Case, rounds: u64, boxes: bool = false, pixels: bool = false, reading: bool = false, chip: bool = false }
 
 /// The cases for tools/speed.sh. `start` opens the app and shows its first frame, again and again.
-const JOBS: [Job; 19] = [
+const JOBS: [Job; 20] = [
     Job { name: "start", which: .Idle, rounds: 1, boxes: true }
     Job { name: "idle", which: .Idle, rounds: 1000000 }
     Job { name: "rebuild", which: .Rebuild, rounds: 300 }
@@ -214,6 +214,7 @@ const JOBS: [Job; 19] = [
     Job { name: "pack", which: .Space(.Pack), rounds: 30, chip: true }
     // Not an app, see walls.blood.
     Job { name: "walls", which: .Idle, rounds: 20 }
+    Job { name: "world", which: .Space(.World), rounds: 300, chip: true }
     Job { name: "soft-3d", which: .Space(.Solids), rounds: 1, pixels: true }
 ]
 
@@ -230,7 +231,7 @@ fn work(j: Job, fonts: [u8], figure: str) -> u64 fails { flodd.BadFont } {
     let words: Vec<u32> = Vec.filled(if j.reading { 1024 * flodd.embed.SENSE_WORDS } else { 0 }, 0)
     let text: Vec<u8> = Vec.filled(if j.reading { 65536 } else { 0 }, 0)
     let info: [u32; 2] = [0; 2]
-    let spare: Vec<u32> = []
+    let (steps, spare): (Vec<u32>, Vec<u32>) = (Vec.filled(if j.which is .Space(.World) { 8192 } else { 256 }, 0), [])
     let sum: u64 = 0
     // A space moves on by a picture of a screen with 60 a second.
     let long = if j.which is .Space(_) { 16.0 } else { 1000.0 }
@@ -241,7 +242,7 @@ fn work(j: Job, fonts: [u8], figure: str) -> u64 fails { flodd.BadFont } {
         if !f.changed { continue }
         if j.pixels { let _ = canvas.draw(host.app.list, host.app.fonts, mut px); sum += px[(i * 7919) % px.len()].to_u64() }
         if j.boxes { sum += batch.build(host.app.list, host.app.fonts, area, SCALE, mut list, mut atlas, 1024, false).count }
-        if j.chip { sum += hand_over(mut host, mut list, mut atlas, mut spare) }
+        if j.chip { sum += hand_over(mut host, mut list, mut atlas, mut steps, mut spare) }
         if j.reading { let _ = host.semantics(mut words, mut text, mut info); sum += info[0].to_u64() }
     }
     sum
