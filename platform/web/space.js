@@ -147,15 +147,16 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     gl.bufferData(gl.ARRAY_BUFFER, words.subarray(HEAD), gl.STATIC_DRAW)
     return old
   }
-  const room = (which, w, h) => {
+  // With a `texture` the solids are drawn right into that, with one sample a pixel.
+  const room = (which, w, h, texture) => {
     const r = rooms[which] ??= { frame: gl.createFramebuffer(), parts: [gl.createRenderbuffer(), gl.createRenderbuffer()] }
     gl.bindFramebuffer(gl.FRAMEBUFFER, r.frame)
-    if (r.w === w && r.h === h) return
-    r.w = w
-    r.h = h
+    if (r.w === w && r.h === h && r.texture === texture) return
+    Object.assign(r, { w, h, texture })
     for (const [i, format, part] of [[0, gl.RGBA8, gl.COLOR_ATTACHMENT0], [1, gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT]]) {
+      if (texture && !i) { gl.framebufferTexture2D(gl.FRAMEBUFFER, part, gl.TEXTURE_2D, texture, 0); continue }
       gl.bindRenderbuffer(gl.RENDERBUFFER, r.parts[i])
-      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, format, w, h)
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, texture ? 0 : 4, format, w, h)
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, part, gl.RENDERBUFFER, r.parts[i])
     }
   }
@@ -304,7 +305,9 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   // Draws the solids into a canvas. `more` are the numbers of the effects.
   const drawPass = (to, words, pass, more) => {
     scene = { ...scene, pass, eye: pass === MIRRORED ? more.subarray(52, 55) : [0, 0, 0] }
-    room(pass, to.w, to.h)
+    // Waves break what a mirror shows, so nobody sees steps at its edges. Without samples, what glows would jump as its edge moves from pixel to pixel.
+    const rough = pass === MIRRORED && more[21]
+    room(pass, to.w, to.h, rough ? to.texture : undefined)
     gl.frontFace(pass === MIRRORED ? gl.CCW : gl.CW) // the picture stands on its head, and what a mirror shows goes round the other way
     gl.enable(gl.DEPTH_TEST)
     gl.enable(gl.CULL_FACE)
@@ -326,6 +329,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     }
 //#endif
+    if (rough) return gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT])
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to.target)
     gl.blitFramebuffer(0, 0, to.w, to.h, 0, 0, to.w, to.h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
     gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT])
