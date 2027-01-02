@@ -4,6 +4,7 @@ namespace switchback
 const SKY: flodd.Sky = flodd.Sky { above: flodd.Color { r: 74, g: 134, b: 196 }, around: flodd.Color { r: 214, g: 226, b: 232 }, below: flodd.Color { r: 104, g: 108, b: 84 }, sun: flodd.Color { r: 255, g: 242, b: 216 } }
 const PANEL: flodd.Color = flodd.Color { r: 18, g: 22, b: 30, a: 215 }
 const COLORS: [u32; 8] = [0xe2452f, 0xf2c230, 0x2f79d8, 0x3aa35a, 0xf3f4f6, 0x8a4fc2, 0xf08a2c, 0x24b3b0]
+const NAMES: [str; 8] = ["You", "Nova", "Pike", "Juno", "Rook", "Wren", "Bix", "Tarn"]
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
     let th = flodd.Theme.from(flodd.Color.hex(0xffb23d), true)
@@ -11,7 +12,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
     ui.shaded(flodd.Shade { to: SKY.around }, flodd.Style { w: .Fill, h: .Fill, bg: SKY.above }) { mut ui =>
         ui.every_frame(true) { t => .Tick(t) }
         ui.label("A road over the hills of a valley, and the cars on it")
-        if !(s.page is .Loading) { scene(s, mut ui) }
+        if !(s.page is .Loading) { scene(s, th, mut ui) }
         match s.page {
             .Loading => ui.stack(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center }) { mut ui =>
                 ui.row(flodd.Style { pad: flodd.Insets.all(16.0), radius: 16.0, bg: PANEL }) { mut ui => ui.text("Raising the hills, ${s.land.rows * 100 / SIDE} %", th.body()) }
@@ -83,7 +84,7 @@ priv fn chip(mut ui: flodd.Ui<Msg>, text: str, th: flodd.Theme) {
     ui.row(flodd.Style { pad: flodd.Insets.xy(14.0, 6.0), radius: 14.0, bg: PANEL }) { mut ui => ui.text(text, th.body()) }
 }
 
-priv fn scene(s: State, mut ui: flodd.Ui<Msg>) {
+priv fn scene(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
     let window = ui.window()
     let camera = flodd.Camera { at: s.eye, to: s.to, lens: if window.h > window.w { 80.0 } else { 58.0 }, sun: flodd.V3 { x: 0.55, y: 0.6, z: 0.35 }, sky: 0.5, mist: s.far, coarse_if_slow: true }
     ui.space(camera, flodd.Style { w: .Fill, h: .Fill }) { mut g =>
@@ -94,6 +95,17 @@ priv fn scene(s: State, mut ui: flodd.Ui<Msg>) {
         arch(s.land, mut g)
         for (at, since) in s.dust {
             g.spray(flodd.Spray { at, from: flodd.V3.of(1.4, 0.2, 1.4), t: s.t - since, once: true, count: 9, lasts: 1.1, way: flodd.V3 { y: 1.2 }, spread: 0.9, slow: 2.0, size: 0.7, grows: 3.2, color: flodd.Color { r: 196, g: 178, b: 140, a: 120 }, fades: flodd.Color { r: 196, g: 178, b: 140, a: 0 } })
+        }
+    }
+    if s.page is .Race { names(s, camera, th, mut ui) }
+}
+
+/// Who drives in front.
+priv fn names(s: State, camera: flodd.Camera, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    for i in 1..s.cars.len() {
+        ui.key(i)
+        ui.over(camera, s.cars[i].at.plus(flodd.V3 { y: 2.0 }), 70.0) { mut ui =>
+            ui.row(flodd.Style { pad: flodd.Insets.xy(8.0, 2.0), radius: 8.0, bg: PANEL }) { mut ui => ui.text(NAMES[i], th.note()) }
         }
     }
 }

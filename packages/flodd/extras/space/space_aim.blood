@@ -1,0 +1,36 @@
+/// Names, bars of health and signs on the page over places in a space.
+namespace flodd
+
+/// Where a place of the space lies in a box of `w` by `h`, from its top left, and how far before the eye. `.None` for what is behind the eye.
+/// [[Camera.ray]] is the way back, from a point of the box into the space.
+pub fn Camera.spot(c: Camera, at: V3, w: f32, h: f32) -> Option<V3> {
+    let p = c.frame().point(at)
+    if p.z > -NEAREST { return .None }
+    let k = c.focus() * h * 0.5 / -p.z
+    .Some(V3 { x: w * 0.5 + p.x * k, y: h * 0.5 - p.y * k, z: -p.z })
+}
+
+/// Puts a name, a bar or a sign over something in a space: with its lower edge in the middle at the place `at`, as large as it is, however far away that
+/// lies. Call it after [[Ui.space]] with the same camera, in the same stack, which the space fills. What is behind the eye or in the mist is not built, and
+/// neither is what is further away than `reach`, when there is one.
+///
+/// ```
+/// ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui =>
+///     ui.space(camera, flodd.Style { w: .Fill, h: .Fill }) { mut g => .. }
+///     for one in s.team { ui.key(one.id); ui.over(camera, one.at.plus(flodd.V3 { y: 2.1 })) { mut ui => ui.text(one.name, th.note()) } }
+/// }
+/// ```
+pub fn Ui.over<Msg>(mut ui: Ui<Msg>, camera: Camera, at: V3, reach: f32 = 0.0, body: (mut Ui<Msg>) -> ()) {
+    if ui.parent == NIL { return }
+    let size = hears_size(mut ui.tree, ui.parent)
+    // Nobody knows the box before its first layout, which builds the page once more.
+    if size.h <= 0.0 { return }
+    let .Some(p) = camera.spot(at, size.w, size.h) else { return }
+    if reach > 0.0 && p.z > reach || camera.mist > 0.0 && p.z > camera.mist { return }
+    let turned = ui.turned
+    ui.turn_to(false)
+    let place = ui.hang_at(p.x, p.y, 1.0)
+    ui.turn_to(turned)
+    body(mut ui)
+    close(mut ui, place)
+}

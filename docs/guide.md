@@ -1165,6 +1165,9 @@ ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // 
   Right after Escape a browser waits for about a second before it gives the mouse again. `s.mouse.refused` is true where it never does, such as on a phone, so keep another way to look around.
 - A figure is an upright pillar with round ends, `tall` and `wide`. It slides along walls, goes up steps of `step` and ramps of up to 50 degrees, stands on edges, and falls. Each step of stairs must be at least half as deep as
   the figure is wide. `hero.stands` says whether it does, and `hero.at` is the place of its feet. However few pictures a device shows, it never goes through a wall.
+- A name, a bar of health or a sign over a figure is `ui.over(camera, hero.at.plus(flodd.V3 { y: 2.1 }), 70.0) { mut ui => .. }` after the space, in the same stack and with the same camera. What
+  is in it are blocks as everywhere, as sharp and as large near by as far away, up to 70 metres here. It lies over the whole picture, also where a wall hides the figure; ask `walls.ray` when that
+  matters. `camera.spot(at, w, h)` is only the place in the box, and `camera.ray(x, y, w, h)` the way back, from the mouse or a finger into the space. `examples/switchback` names its drivers so.
 - `walls.ball` is a round obstacle, `walls.move_block(i, solid)` moves one, such as a door, and `hero.ray(from, way)` says whether a shot meets a figure.
 - For tests and agents: `flodd run yard 'press W' 'wait 500' 'press F' 'release W'`, `'stick left 0 1'`, `'key Pad X'`, `'finger 1 Walk'`, `'finger 1 Walk 0,-60'`, `'finger 2 Shoot'`, `'lift 1'`. `'system mouse'` gives
   the app a mouse, and once the game has caught it there are `'mouse by 40,-10'`, `'mouse wheel 100'`, `'press Mouse Left'`, `'release Mouse Left'` and `'key Escape'`. Time only
@@ -1762,7 +1765,7 @@ the same with each call. Where a platform lacks something it does nothing or ans
 | `w.share`, `w.share_file`, `w.photo`, `w.notify`, `w.remind`, `w.withdraw`, `w.locate`, `w.locate_exactly`, `w.scan` | yes | yes | yes | yes | yes | no |
 | `w.pick_file`, `w.copy_text` | yes | yes | yes | yes | yes | no |
 | `w.buzz` | yes | yes | yes | yes | no | no |
-| `w.stay_awake`, `w.full_screen`, `w.play` | yes | yes | yes | yes | yes | no |
+| `w.stay_awake`, `w.full_screen`, `w.play`, `w.tune` | yes | yes | yes | yes | yes | no |
 | `w.products`, `w.buy`, `w.purchases`, `w.finish_purchase` | no | yes | no | no | no | no |
 | `w.push_on`, `w.push_off`, `w.hear_pushes` | yes | yes | no | no | no | no |
 | `w.record`, `w.finish_recording` | yes | yes | yes | yes | yes | no |
