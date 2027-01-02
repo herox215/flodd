@@ -1,0 +1,59 @@
+/// The rules of the race, without a screen.
+namespace switchback
+
+priv fn ready() -> State {
+    let s = State { land: Land.new() }
+    while !s.land.raise(200) { }
+    s
+}
+
+test "all eight find their way, and mostly stay on the road" {
+    let s = ready()
+    s.begin(.Bench)
+    let (on_road, all) = (0u64, 0u64)
+    for _ in 0..3600u64 {
+        s.move_on(BEAT)
+        for c in s.cars { all += 1; if c.off.abs() < HALF_ROAD { on_road += 1 } }
+    }
+    assert s.cars.all { c => c.passed > 250 } && on_road * 10 > all * 8
+}
+
+test "the road is where the cars drive, and the land lies under it" {
+    let s = ready()
+    for i in 0..PLACES {
+        let p = s.land.place(i)
+        let under = s.land.height(p.x, p.z)
+        assert under < p.y + 0.3 && under > p.y - 1.5
+        assert s.land.spot(i, p).0 == i
+    }
+}
+
+test "two laps end the race, and the player can turn back to the road" {
+    let s = ready()
+    s.begin(.Race)
+    s.t = 1.0
+    s.gas = true
+    for _ in 0..120u64 { s.move_on(BEAT) }
+    assert s.cars[0].pace() > 20.0 && s.cars[0].way.length() < 60.0
+    s.cars[0].off = 30.0
+    s.cars[0].back_on(s.land)
+    assert s.cars[0].off.abs() < HALF_ROAD && s.cars[0].pace() == 0.0
+    for lap in 1..3i64 { s.cars[0].passed = lap * PLACES.to_i64(); s.move_on(BEAT) }
+    assert s.page is .Over && s.rank == 1 && s.best > 0.0
+}
+
+test "a race is drawn from above, from behind and from inside" {
+    provide { std.sys.Host } {
+        let fonts = flodd.Fonts.unpack(std.sys.Fs.read("assets/WorkSans.fonts")?)?
+        let app = flodd.App.new<State, Msg>(State { }, move fonts, 200.0, 140.0)
+        app.send(.Start, on, PARTS)
+        for _ in 0..24u64 { app.send(.Tick(0.016), on, PARTS) }
+        assert app.state.page is .Title
+        for i in 0..3u64 { let _ = app.frame(i.to_f64() * 16.0, view, on, PARTS) }
+        app.send(.Bench(900.0), on, PARTS)
+        for i in 3..9u64 { let _ = app.frame(i.to_f64() * 16.0, view, on, PARTS) }
+        app.send(.View, on, PARTS)
+        for i in 9..12u64 { let _ = app.frame(i.to_f64() * 16.0, view, on, PARTS) }
+        assert app.state.steps >= 8 && app.state.inside
+    }
+}

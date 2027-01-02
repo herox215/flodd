@@ -1,0 +1,121 @@
+/// How cars drive: the one of the player, and the others, who look ahead and slow down before a bend.
+namespace switchback
+
+@derive(Copy, Eq, flodd.Keep) struct Car {
+    at: flodd.V3 = flodd.V3 { }
+    /// Metres a second, and how fast it rises or falls.
+    way: flodd.V3 = flodd.V3 { }
+    /// Where it looks, in radians to the left from north.
+    turn: f32 = 0.0
+    steer: f32 = 0.0
+    flies: bool = false
+    /// The place of the road beside it, how far it is to the right of it, and how many places it has passed since the start.
+    spot: u64 = 0
+    off: f32 = 0.0
+    passed: i64 = 0
+    /// For the others: where on the road they like to be, and how good they are.
+    lane: f32 = 0.0
+    skill: f32 = 1.0
+    wheels: f32 = 0.0
+    /// For how long it has not come forward.
+    stuck: f32 = 0.0
+}
+
+/// Puts it back on the road, where it was last.
+fn Car.back_on(mut c: Car, l: Land) {
+    let way = l.place(c.spot + 1).plus(l.place(c.spot), -1.0)
+    c.at = l.beside(c.spot, c.lane, 0.0)
+    c.turn = std.f32.atan2(-way.x, -way.z)
+    c.way = flodd.V3 { }
+    c.off = c.lane
+    c.stuck = 0.0
+}
+
+fn Car.ahead(c: Car) -> flodd.V3 { flodd.V3 { x: -c.turn.sin(), z: -c.turn.cos() } }
+/// Metres a second along where it looks.
+fn Car.pace(c: Car) -> f32 { c.way.dot(c.ahead()) }
+
+/// `gas` is from -1 for the brake to 1, and `steer` from -1 for the right to 1.
+fn Car.drive(mut c: Car, l: Land, gas: f32, steer: f32, slides: bool, t: f32) {
+    let ahead = c.ahead()
+    let side = flodd.V3 { x: -ahead.z, z: ahead.x }
+    let (u, w) = (c.way.dot(ahead), c.way.dot(side))
+    let paved = c.off.abs() < HALF_ROAD + 0.6
+    c.steer += (steer - c.steer) * std.f32.min(t * 9.0, 1.0)
+    if !c.flies {
+        let push = if gas < 0.0 && u > 1.0 { gas * 30.0 } else { gas * 17.0 * (if u < 0.0 { 0.5 } else { 1.0 }) }
+        let drag = 0.0042 * u * u.abs() + u * (if paved { 0.05 } else { 0.42 })
+        u += (push - drag - (if gas == 0.0 { u * 0.25 } else { 0.0 })) * t
+        c.turn += c.steer * std.f32.clamp(u / 11.0, -1.0, 1.0) * (1.75 / (1.0 + u.abs() * 0.021)) * (if slides { 1.4 } else { 1.0 }) * t
+        w -= w * std.f32.min((if slides { 1.3 } else if paved { 6.0 } else { 3.2 }) * t, 1.0)
+    }
+    let ahead = c.ahead()
+    let side = flodd.V3 { x: -ahead.z, z: ahead.x }
+    // What it had to the side before it turned is still to the side.
+    let up = c.way.y
+    c.way = flodd.V3 { }.plus(ahead, u).plus(side, w)
+    c.at = c.at.plus(c.way, t)
+    c.at.x = std.f32.clamp(c.at.x, 20.0, WIDE - 20.0)
+    c.at.z = std.f32.clamp(c.at.z, 20.0, WIDE - 20.0)
+    let (spot, off) = l.spot(c.spot, c.at)
+    let gone = (spot.to_i64() - c.spot.to_i64() + PLACES.to_i64() + PLACES.to_i64() / 2) % PLACES.to_i64() - PLACES.to_i64() / 2
+    c.passed += gone
+    c.spot = spot
+    c.off = off
+    let floor = l.floor(c.at, spot, off)
+    let fall = c.at.y + (up - 14.0 * t) * t
+    if fall > floor + 0.02 && t > 0.0 { c.flies = true; c.way.y = up - 14.0 * t; c.at.y = fall } else {
+        // It leaves the ground over a brow when the road falls away faster than it can.
+        c.way.y = std.f32.clamp((floor - c.at.y) / std.f32.max(t, 0.001), -30.0, 12.0)
+        c.at.y = floor
+        c.flies = false
+    }
+    c.wheels += u * t * 2.6
+    c.stuck = if gas > 0.0 && u.abs() < 3.0 { c.stuck + t } else { 0.0 }
+    // It glances off a tree.
+    let (i, k) = ((c.at.x / 8.0).to_i32(), (c.at.z / 8.0).to_i32())
+    if off.abs() > 9.0 {
+        for dk in -1..2i32 {
+            for di in -1..2i32 {
+                let .Some((tree, _)) = l.tree(i + di, k + dk) else { continue }
+                let d = flodd.V3 { x: c.at.x - tree.x, z: c.at.z - tree.z }
+                let far = d.length()
+                if far < 1.6 && far > 0.0 {
+                    let way = d.unit()
+                    c.at = c.at.plus(way, 1.6 - far)
+                    let hit = -c.way.dot(way)
+                    if hit > 0.0 { c.way = c.way.plus(way, hit * 1.4).plus(c.way, -0.25) }
+                }
+            }
+        }
+    }
+}
+
+/// What a driver does who looks at the road ahead.
+fn Car.plan(c: Car, l: Land) -> (f32, f32) {
+    let pace = c.pace()
+    let look = 3 + (std.f32.max(pace, 0.0) * 0.16).to_u64()
+    let to = l.place(c.spot + look)
+    let next = l.place(c.spot + look + 1)
+    let way = next.plus(to, -1.0)
+    let way = flodd.V3 { x: way.x, z: way.z }.unit()
+    let to = to.plus(flodd.V3 { x: -way.z, z: way.x }, c.lane)
+    let d = to.plus(c.at, -1.0)
+    let bend = turned(std.f32.atan2(-d.x, -d.z) - c.turn)
+    // The sharpest bend within the way that the brakes need.
+    let most = 70.0f32
+    for i in 0..10u64 {
+        let (a, b, e) = (l.place(c.spot + i * 3), l.place(c.spot + i * 3 + 4), l.place(c.spot + i * 3 + 8))
+        let sharp = turned(std.f32.atan2(b.x - a.x, b.z - a.z) - std.f32.atan2(e.x - b.x, e.z - b.z)).abs()
+        // Over a brow the road falls away, and a car that flies cannot steer.
+        let (up, down) = (b.plus(a, -1.0), e.plus(b, -1.0))
+        let falls = up.y / std.f32.max(up.length(), 1.0) - down.y / std.f32.max(down.length(), 1.0)
+        let brow = (14.0 * up.length() / std.f32.max(falls, 0.02)).sqrt() * 0.9
+        most = std.f32.min(most, std.f32.min(12.0 * c.skill / std.f32.max(sharp, 0.15), brow) + i.to_f32() * 3.2)
+    }
+    let most = std.f32.min(most, 52.0 * c.skill)
+    (if pace > most + 3.0 { -1.0 } else if pace > most { 0.0 } else { 1.0 }, std.f32.clamp(bend * 2.6, -1.0, 1.0))
+}
+
+/// The same angle between half a turn to the left and to the right.
+fn turned(a: f32) -> f32 { a - ((a + 3.1415927) / 6.2831855).floor() * 6.2831855 }
