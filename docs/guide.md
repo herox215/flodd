@@ -1149,7 +1149,9 @@ ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // 
   `F1` to `F12` and those with Command, Control or Alt. An app with other pages asks when the game opens and cancels when it closes. A field with the cursor keeps its keys.
   All keys are up when the window is no longer in front. On a Mac, iPhone and iPad they also are while Command is down, because the system does not say then when a key goes up.
 - `held.way()` is `W A S D`, the arrows, the left stick and the cross in one, and `held.look()` the right stick. Every button is there as `Pad A`, and `held.pads` has each gamepad by itself.
-  The middle 15 % of a stick count as rest. A browser shows a gamepad only after a button was pressed on it. On Linux they come from `/dev/input/js*`.
+  `p.has("A")` and `p.hit("A")` of one of them are for games in which several people play, each with their own, and `p.id` stays the same while it is connected.
+  The middle 15 % of a stick count as rest, and 95 % as all the way, because not every one gets farther. A browser shows a gamepad only after a button was pressed on it. On Linux they come from `/dev/input/js*`.
+- `w.rumble(p.id, 1.0, 0.4, 200)` lets a gamepad tremble for 200 ms, here with all of its heavy motor and a little of its light one. A browser that cannot, such as Firefox, and a gamepad without motors stay quiet.
 - `w.catch_mouse` is for a game in which the mouse looks around. Ask for it on a tap or a key, because a browser gives it only then, and only when `ui.has_mouse()`. While the game has it nothing else on the
   screen can be pressed: `s.mouse.x` and `y` are pixels to the right and down since the last message, `wheel` is about 100 for a notch, and `has` and `hit` know `.Left`, `.Right`, `.Middle`, `.Back` and
   `.Forward`. Escape and another window take it away, which comes as a `.Mouse` with `is_caught()` false. Say on the screen that Escape does it, show a menu then, and free it yourself before one comes.
@@ -1162,7 +1164,7 @@ ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // 
   passes with `wait`. In the running app, `flodd use` has the fingers but not `press`, `release`, `stick` and `mouse by`.
 - Compressed WebAssembly: the held keys and gamepads take 2.3 KB and 1.5 KB of script, a caught mouse 0.2 KB and 1.4 KB of script, `ui.touches`, `ui.trigger` and `ui.stick` together 1.9 KB, a figure among walls 2.3 KB, and `ui.every_frame` 0.4 KB. An app without them has none of it.
 - What is missing: a wall is a block or a ball and never the shape of a model; the stones of `g.matter` are no walls; a lift does not carry who stands on it; two figures walk through each other;
-  gamepads do not tremble; on Android a mouse is not caught.
+  on Android a mouse is not caught.
 - A terminal knows no gamepads. Ghostty and kitty say when a key goes up. Others only repeat the last key that is down, so there a figure cannot walk and turn at once.
 - Tried with made-up keys, gamepads and fingers in Chrome and on a Mac, and with a made-up mouse in Chrome, on a Mac and on Linux with X11 and Wayland. Not tried: a real gamepad, two fingers on a phone, iPhones,
   and a caught mouse in Firefox and Safari.
@@ -1743,6 +1745,7 @@ the same with each call. Where a platform lacks something it does nothing or ans
 
 | | Web | Android | macOS | iPhone and iPad | Linux | Terminal |
 |---|---|---|---|---|---|---|
+| `w.rumble` | yes | yes | yes | yes | yes | no |
 | `ui.video`, `ui.web_page`, `ui.moving_image` | yes | yes | yes | yes | yes | no |
 | `ui.native_view` | yes | yes | no | no | no | no |
 | `w.find_bluetooth`, `w.read_bluetooth`, `w.write_bluetooth`, `w.follow_bluetooth` | yes | yes | no | no | no | no |

@@ -240,6 +240,9 @@ final class Jobs {
                     running.put(id, () -> { now.stop(); if (held == now) held = null; });
                 }
                 break;
+            case Order.RUMBLE:
+                if (Has.RUMBLE && held != null) held.rumble((int) ms >>> 27, ((int) ms >> 20 & 127) / 100f, ((int) ms >> 13 & 127) / 100f, (int) ms & 8191);
+                break;
             case Order.VIEWS:
                 if (Has.VIEW) {
                     if (views == null) views = new Views(context, Has.TALK ? this::hear : null, said -> calls().view(said));

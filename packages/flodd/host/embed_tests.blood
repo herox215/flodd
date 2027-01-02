@@ -160,6 +160,6 @@ test "a host learns what a field is for, also when that changes" {
 test "the numbers of the orders are those that the hosts know" {
     let all: [(flodd.Job, u32)] = [(.Fetch, FETCH), (.Timer, TIMER), (.Load, LOAD), (.Save, SAVE), (.Remove, REMOVE), (.Cancel, FORGET), (.Open, OPEN), (.Address, ADDRESS), (.Visit, VISIT), (.Texts, TEXTS), (.Share, SHARE)
         (.File, FILE), (.Photo, PHOTO), (.Note, NOTE), (.Query, QUERY), (.Change, CHANGE), (.Place, PLACE), (.Scan, SCAN), (.Now, NOW), (.Pick, PICK), (.Clip, CLIP), (.Buzz, BUZZ), (.Awake, AWAKE), (.Sound, SOUND)
-        (.Socket, SOCKET), (.Tell, TELL), (.Keys, SHORTCUTS), (.Returned, RETURNED), (.Online, ONLINE), (.Views, VIEWS), (.Stream, STREAM), (.Talk, TALK), (.Full, FULL), (.Call, CALL)]
+        (.Socket, SOCKET), (.Tell, TELL), (.Keys, SHORTCUTS), (.Returned, RETURNED), (.Online, ONLINE), (.Views, VIEWS), (.Stream, STREAM), (.Talk, TALK), (.Full, FULL), (.Call, CALL), (.Held, CONTROLS), (.Compute, COMPUTE), (.Catch, CATCH), (.Rumble, RUMBLE)]
     for (job, number) in all { assert code(job) == number }
 }

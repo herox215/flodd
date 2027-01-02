@@ -7,7 +7,8 @@ case " $uses " in *" all "*|*" share "*|*" file "*|*" photo "*|*" note "*|*" rem
 case " $uses " in *" all "*|*" pick "*|*" clip "*|*" buzz "*|*" awake "*|*" full "*|*" sound "*|*" socket "*|*" keys "*|*" back "*|*" online "*) uses="$uses gear" ;; esac
 if [ "${uses/ device/}" != "$uses" ]; then c+=(-DDEVICE); more+=("$here"/device.m "$apple/share.m" "$apple/notes.m" "$apple/photos.m" -framework AVFoundation -framework UniformTypeIdentifiers -framework UserNotifications); fi
 if [ "${uses/ gear/}" != "$uses" ]; then c+=(-DGEAR); more+=("$here/gear_window.m" "$apple/gear.m" -framework AVFoundation -framework CoreMedia -framework UniformTypeIdentifiers -framework Network); fi
-case " $uses " in *" all "*|*" held "*) c+=(-DHOLDS); more+=("$desk/held.c" "$apple/held.m" -framework GameController) ;; esac
+case " $uses " in *" all "*|*" held "*|*" rumble "*) c+=(-DHOLDS); more+=("$desk/held.c" "$apple/held.m" -framework GameController) ;; esac
+case " $uses " in *" all "*|*" rumble "*) c+=(-DRUMBLES); more+=(-framework CoreHaptics) ;; esac
 case " $uses " in *" all "*|*" view "*) c+=(-DVIEW); more+=("$apple/views.m" -framework AVKit -framework AVFoundation -framework CoreMedia -framework WebKit) ;; esac
 case " $uses " in *" all "*|*" place "*|*" exact "*) c+=(-DPLACES); more+=("$apple/where.m" -framework CoreLocation) ;; esac
 case " $uses " in *" all "*|*" scan "*) c+=(-DSCANS); more+=("$here/scan_window.m" "$apple/scan.m" -framework AVFoundation) ;; esac

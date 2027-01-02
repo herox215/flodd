@@ -40,7 +40,11 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
         .Title => { s = State { held: s.held.clone(), works: Works.of(0) } }
         .Walk(a) => s.walk = a
         .Press(f) => { if f.phase is .Down { s.jump = true }; s.thumb = f.phase is .Down | .Move }
-        .Tick(t) => s.move_on(t)
+        .Tick(t) => {
+            let breaks = s.works.breaks
+            s.move_on(t)
+            if s.page is .Play && s.works.breaks > breaks { for p in s.held.pads { w.rumble(p.id, 1.0, 0.4, 220) } }
+        }
     }
 }
 

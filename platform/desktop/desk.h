@@ -118,6 +118,7 @@ bool forget_controls(uint32_t id);
 // Two numbers for a stick, each from -1 to 1 and ahead above 0. One that nobody touches trembles a little, which is left out.
 void add_stick(char **at, const char *end, float x, float y);
 void face_controls(bool on); // calls desk_pads, soon and then with each change, until it is `false`
+void face_rumble(uint32_t pad, float strong, float light, uint32_t ms); // both from 0 to 1, and 0 ends it
 #endif
 #ifdef CATCHES // catch.c, for packages/flodd/extras/device/caught.blood
 void desk_catch(uint32_t id);

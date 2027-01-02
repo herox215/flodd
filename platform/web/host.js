@@ -158,6 +158,11 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
   let fall
 //#endif
   const ask = () => { asked ||= requestAnimationFrame(frame) }
+//#ifdef HELD
+  // Gamepads are looked up before a picture, see held.js. After it the next one would show what is pressed now a picture too late.
+  let last
+  DEVICE.after = now => { if (asked && last === now) { cancelAnimationFrame(asked); asked = 0; ask() } }
+//#endif
   const now = (all = true) => {
     cancelAnimationFrame(asked)
     // The clock of requestAnimationFrame, which must not run backwards.
@@ -226,6 +231,9 @@ export async function start({ wasm, halves, fonts, more, pictures = {}, canvas, 
 
   function frame(now, all) {
     asked = 0
+//#ifdef HELD
+    last = now
+//#endif
     if (words.waits) return
     if (rest) step(now)
     const t0 = performance.now()

@@ -35,11 +35,27 @@ pub struct Gamepad {
     /// How far the lower buttons at the back are pulled, from 0 to 1.
     l2: f32 = 0.0
     r2: f32 = 0.0
-    /// What is down, with a space before and after each.
+    /// What is down, with a space before and after each, and what was before the last change.
     priv down: str = ""
+    priv old: str = ""
 }
 
+/// Whether a button is down now, such as `A`.
 pub fn Gamepad.has(p: Gamepad, button: str) -> bool { is_listed(p.down, button) }
+
+/// Whether it went down with this change, as [[Controls.hit]] says it of all gamepads together: for games in which each has one.
+pub fn Gamepad.hit(p: Gamepad, button: str) -> bool { is_listed(p.down, button) && !is_listed(p.old, button) }
+
+/// Lets a gamepad tremble for so many milliseconds, 5000 at most, such as after a hit: `strong` is its heavy motor and `light` its light one, both from 0 to 1.
+/// A new one takes the place of the last, and `0.0, 0.0` ends it. `pad` is the `id` of a [[Gamepad]]. One without motors stays quiet.
+pub fn Work.rumble<Msg>(mut w: Work<Msg>, pad: u32, strong: f32, light: f32, ms: u32) { let _ = w.order(device_rumble(pad, strong, light, ms)) }
+
+@inline(never)
+priv fn device_rumble(pad: u32, strong: f32, light: f32, ms: u32) -> Order {
+    Order { job: .Rumble, ms: (pad & 31) << 27 | motor_part(strong) << 20 | motor_part(light) << 13 | std.num.min(ms, 5000) }
+}
+
+priv fn motor_part(v: f32) -> u32 { (clampf(v, 0.0, 1.0) * 100.0 + 0.5).to_u32() }
 
 /// What is held now. The app keeps it, asks once with [[Work.hold]] and hears each change:
 ///
@@ -63,9 +79,8 @@ pub struct Controls {
     pads: Vec<Gamepad> = []
     /// The keys that are down, as in [[Gamepad]].
     priv keys: str = ""
-    /// Both as they were before the last change. The gamepads are one text here.
+    /// As they were before the last change.
     priv old_keys: str = ""
-    priv old_pads: str = ""
 }
 
 /// Nothing held, for the state before [[Work.hold]].
@@ -91,11 +106,10 @@ pub fn Controls.hear<Msg>(mut c: Controls, mut w: Work<Msg>, move then: Msg) {
         .Err(.Offline) => c.id = w.hold(move then).id
         .Err(_) => c.id = 0
     }
-    c.old_pads = ""
-    for p in c.pads { c.old_pads.push(p.down) }
     c.old_keys = std.mem.take(mut c.keys)
-    c.pads.clear()
+    let old = std.mem.take(mut c.pads)
     c.read(text)
+    for p in mut c.pads { for o in old { if o.id == p.id { p.old = o.down.clone() } } }
 }
 
 /// The keys that are down stand in the first line. Each other one is a gamepad: its number, both sticks and the two pulled buttons in percent, and
@@ -144,15 +158,16 @@ priv fn is_listed(all: str, name: str) -> bool {
 /// What follows `Pad ` in the name of a button.
 priv fn button_of(key: str) -> Option<str> { if key.starts_with("Pad ") { .Some(key[4..].clone()) } else { .None } }
 
-/// How far a stick can be off its middle although nobody touches it.
+/// How far a stick can be off its middle although nobody touches it, and how far it gets at least when it is pushed all the way: not every one gets to 1.
 priv const LOOSE: f32 = 0.15
+priv const PUSHED: f32 = 0.95
 
 /// A stick without its slack. Behind that it begins at 0 again, so that slow steps are possible.
 priv fn at_rest(x: f32, y: f32) -> Lean {
     let a = Lean { x: x * 0.01, y: y * 0.01 }
     let l = a.length()
     if l <= LOOSE { return Lean { } }
-    let k = (std.f32.min(l, 1.0) - LOOSE) / ((1.0 - LOOSE) * l)
+    let k = (std.f32.min(l, PUSHED) - LOOSE) / ((PUSHED - LOOSE) * l)
     Lean { x: a.x * k, y: a.y * k }
 }
 
@@ -163,7 +178,7 @@ pub fn Controls.has(c: Controls, key: str) -> bool {
 
 /// Whether it went down with this change, for what happens once each time, such as a jump. Ask right after [[Controls.hear]].
 pub fn Controls.hit(c: Controls, key: str) -> bool {
-    c.has(key) && !(match button_of(key) { .Some(b) => is_listed(c.old_pads, b), .None => is_listed(c.old_keys, key) })
+    match button_of(key) { .Some(b) => c.pads.any { p => p.hit(b) }, .None => is_listed(c.keys, key) && !is_listed(c.old_keys, key) }
 }
 
 /// Where to walk: `W A S D`, the arrows, and the left stick and the cross of every gamepad.

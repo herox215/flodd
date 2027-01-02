@@ -32,7 +32,8 @@ more=(); case " $uses " in *" all "*|*" share "*|*" file "*|*" photo "*|*" note 
 case " $uses " in *" all "*|*" pick "*|*" clip "*|*" buzz "*|*" awake "*|*" full "*|*" sound "*|*" socket "*|*" keys "*|*" back "*|*" online "*) uses="$uses gear" ;; esac
 if [ "${uses/ device/}" != "$uses" ]; then c+=(-DDEVICE); more=($here/device.c); fi
 if [ "${uses/ gear/}" != "$uses" ]; then c+=(-DGEAR); more+=($here/gear.c $here/media.c); fi
-case " $uses " in *" all "*|*" held "*) c+=(-DHOLDS); more+=($desk/held.c $here/held.c) ;; esac
+case " $uses " in *" all "*|*" held "*|*" rumble "*) c+=(-DHOLDS); more+=($desk/held.c $here/held.c) ;; esac
+case " $uses " in *" all "*|*" rumble "*) c+=(-DRUMBLES) ;; esac
 case " $uses " in *" all "*|*" catch "*) c+=(-DCATCHES); more+=($desk/catch.c $here/catch.c); libs="$libs x11 wayland-client" ;; esac
 case " $uses " in *" all "*|*" view "*) c+=(-DVIEW); more+=($here/views.c)
   case " ${more[*]} " in *"/media.c "*) ;; *) more+=($here/media.c) ;; esac ;;

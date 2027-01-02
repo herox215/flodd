@@ -60,7 +60,7 @@ const TESTS = [
   web("call", "code", "remote", "nearby", "tilt"), web("catch", "yard"), web("chat", "chat"), web("compute", "primes"), web("database", "notes"), web("decoder"), web("device", "device"),
   web("effect", "effects"), web("found", "walks"), web("fox", "fox"), web("gear", "gear"), web("halves", "tasks", "hello"), web("install", "tasks", "walks"), web("lake", "lake"), web("lanterns", "lanterns"), web("marks", "walks"),
   web("letters", "notes"), web("look", "design"), web("matter", "tumble"), web("pictures", "tasks"), web("reader", "tasks", "gallery", "effects", "looks"), web("resize", "tasks"),
-  web("site", "tasks", "gallery", "blog"), web("space", "space"), web("sprites", "moths"), web("system", "native"), web("vault", "vault"), web("views", "cinema"), web("words", "scripts"),
+  web("site", "tasks", "gallery", "blog"), web("space", "space"), web("sprites", "moths"), web("pads", "rivet"), web("system", "native"), web("vault", "vault"), web("views", "cinema"), web("words", "scripts"),
   { ...web("glass"), first: "platform/gpu/tests/glass.sh && out/glass/platform/web/build.sh fox", builds: true },
   { name: "web/picture", run: "node platform/first/picture_test.mjs" },
 

@@ -1,5 +1,8 @@
 // Gamepads of a Mac, iPhone or iPad, for packages/flodd/core/input/held.blood.
 #import <GameController/GameController.h>
+#ifdef RUMBLES
+#import <CoreHaptics/CoreHaptics.h>
+#endif
 #include "desk.h"
 #import "window.h"
 
@@ -30,6 +33,34 @@ static void tell(void) {
     }
     desk_pads(lines);
 }
+
+#ifdef RUMBLES
+// One engine for each gamepad that has trembled. What runs the longest here ends by itself after 5 seconds.
+static NSMapTable<GCController *, CHHapticEngine *> *engines;
+static NSMapTable<GCController *, id<CHHapticPatternPlayer>> *shakes;
+
+void face_rumble(uint32_t pad, float strong, float light, uint32_t ms) {
+    if (pad >= known.count || ![GCController.controllers containsObject:known[pad]]) return;
+    GCController *one = known[pad];
+    if (!engines) { engines = [NSMapTable weakToStrongObjectsMapTable]; shakes = [NSMapTable weakToStrongObjectsMapTable]; }
+    [[shakes objectForKey:one] stopAtTime:CHHapticTimeImmediate error:NULL];
+    [shakes removeObjectForKey:one];
+    float most = fmaxf(strong, light);
+    if (most <= 0 || !ms) return;
+    CHHapticEngine *engine = [engines objectForKey:one] ?: [one.haptics createEngineWithLocality:GCHapticsLocalityDefault];
+    if (!engine) return;
+    [engines setObject:engine forKey:one];
+    // The heavy motor feels dull and the light one sharp. It may have stopped while the app was elsewhere, and to start one that runs does nothing.
+    NSArray *how = @[[[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticIntensity value:most],
+        [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticSharpness value:light / (strong + light)]];
+    CHHapticEvent *shake = [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous parameters:how relativeTime:0 duration:ms / 1000.0];
+    CHHapticPattern *pattern = [[CHHapticPattern alloc] initWithEvents:@[shake] parameters:@[] error:NULL];
+    if (!pattern || ![engine startAndReturnError:NULL]) return;
+    id<CHHapticPatternPlayer> player = [engine createPlayerWithPattern:pattern error:NULL];
+    [player startAtTime:CHHapticTimeImmediate error:NULL];
+    if (player) [shakes setObject:player forKey:one];
+}
+#endif
 
 static void find(void) {
     for (GCController *one in GCController.controllers) {

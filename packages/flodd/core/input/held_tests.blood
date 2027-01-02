@@ -2,7 +2,7 @@
 namespace flodd
 
 @derive(Copy, Eq)
-priv enum Gaming { Ask, Held, Stop }
+priv enum Gaming { Ask, Held, Stop, Shake }
 priv struct Playing { held: Controls = Controls { } }
 
 priv fn playing(mut s: Playing, move m: Gaming, mut w: Work<Gaming>) {
@@ -10,6 +10,7 @@ priv fn playing(mut s: Playing, move m: Gaming, mut w: Work<Gaming>) {
         .Ask => s.held = w.hold(.Held)
         .Held => s.held.hear(mut w, .Held)
         .Stop => w.cancel(s.held.id)
+        .Shake => w.rumble(1, 1.5, 0.25, 9000)
     }
 }
 
@@ -55,7 +56,7 @@ test "gamepads with sticks that do not rest quite in the middle" {
         assert held.has("Pad A") && held.has("Pad B") && held.has("A") && held.pads[0].has("A") && !held.pads[1].has("A")
         assert is_at(held.look(), -1.0, 0.0) && held.way().y > 0.4 && held.way().x < -0.4
         // Halfway beyond the slack is half.
-        assert app.answer(o.id, says("\n0 0 -58 0 0 0 0"), playing)
+        assert app.answer(o.id, says("\n0 0 -55 0 0 0 0"), playing)
         assert off_by(app.state.held.way().y, -0.5, 0.01) && !app.state.held.has("Pad A")
         // A page that hot reload replaced.
         assert app.answer(o.id, .Err(.Offline), playing)
@@ -64,6 +65,27 @@ test "gamepads with sticks that do not rest quite in the middle" {
         assert app.answer(o.id, .Err(.Refused), playing)
         assert app.state.held.id == 0 && app.state.held.pads.is_empty()
         assert !app.answer(o.id, says("W"), playing)
+    }
+}
+
+test "two who play together each press for themselves, and a gamepad trembles" {
+    provide { std.sys.Host } {
+        let app = App.new<Playing, Gaming>(Playing { }, test_fonts()?, 100.0, 100.0)
+        app.send(.Ask, playing)
+        let .Some(o) = app.next_order() else { assert false; return }
+        assert app.answer(o.id, says("\n0 0 0 0 0 0 0 A\n1 0 0 0 0 0 0"), playing)
+        assert app.state.held.hit("Pad A") && app.state.held.pads[0].hit("A") && !app.state.held.pads[1].hit("A")
+        // The second presses while the first still holds.
+        assert app.answer(o.id, says("\n0 0 0 0 0 0 0 A\n1 0 0 0 0 0 0 A"), playing)
+        assert app.state.held.hit("Pad A") && !app.state.held.pads[0].hit("A") && app.state.held.pads[1].hit("A")
+        // The first leaves. The other one keeps its number and what it holds.
+        assert app.answer(o.id, says("\n1 96 0 0 0 0 0 A"), playing)
+        assert !app.state.held.hit("Pad A") && app.state.held.pads[0].id == 1 && app.state.held.pads[0].has("A")
+        // A stick that only gets to 96 percent is at its end.
+        assert is_at(app.state.held.way(), 1.0, 0.0)
+        app.send(.Shake, playing)
+        let .Some(r) = app.next_order() else { assert false; return }
+        assert r.job == .Rumble && r.ms == 1 << 27 | 100 << 20 | 25 << 13 | 5000
     }
 }
 

@@ -165,6 +165,7 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - A game: keys that are held and gamepads are `w.hold(.Held)` with `s.held.has("W")`, a mouse that looks around
   `w.catch_mouse(.Mouse)` with `s.mouse.x` and `s.mouse.hit(.Left)`, several fingers `ui.touches`, `ui.stick` and `ui.trigger`, a beat for each picture
   `ui.every_frame`, a figure that walls stop `s.walls.walk(mut s.hero, way, seconds)`, and what a shot hits `s.walls.ray(from, way)`: the guide, "Games", and `examples/yard`.
+  A gamepad trembles with `w.rumble(p.id, 1.0, 0.4, 200)`, and `p.hit("A")` of one in `s.held.pads` is for two who play together.
   Its steps for `flodd run` are `'press W'`, `'release W'`, `'stick left 0 1'`, `'finger 1 Walk'` and `'lift 1'`, and after `'system mouse'` and a tap `'mouse by 40,-10'` and `'press Mouse Left'`.
 - A game on a plane draws thousands of figures and shots with `ui.sprites` from one sheet of pictures, and `flodd.Near` says who is near whom: the guide, "Sprites", and `examples/moths`.
 - A game that runs and jumps takes `flodd.TileMap`, whose levels are text, and `flodd.Runner`: the guide, "Worlds of tiles", and `examples/rivet`.
