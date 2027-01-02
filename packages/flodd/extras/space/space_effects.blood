@@ -52,7 +52,7 @@ pub const MOST_LAMPS: u64 = 1024
 /// 0 what is up for the eye, and 1 with a sky; 1 to 3 its colours above, around and below, with the number of lamps after the second and the time of
 /// the mirror after the third; 4 the plane of the mirror; 5 `clear`, how steep its waves are, and one through the width and the height of the picture;
 /// 6 and 7 the place on the mirror in waves; 8 to 11 the matrix that draws what is in the mirror; 12 the colour of the sun, and the strength of the glow;
-/// 13 the eye behind the mirror; from 14 on for each lamp its place and its reach, and its light. With more than [[FEW_LAMPS]] the number of lamps is
+/// 13 the eye behind the mirror; from 14 on for each lamp its place and its reach, its light, and 1 by the square of its reach. With more than [[FEW_LAMPS]] the number of lamps is
 /// -1, and the numbers of their grid are there, see [[SpaceView.light_up]].
 priv const FX: u64 = 120
 priv const LAMPS: u64 = 56
@@ -123,12 +123,13 @@ priv fn device_lamps(mut fx: Vec<f32>, mut lamps: Vec<[f32; 8]>, f: Pose3, l: La
     room(mut fx)
     if lamps.len() >= MOST_LAMPS { return }
     let (at, c) = (f.point(l.at), tint_of(l.color))
-    lamps.push([at.x, at.y, at.z, std.f32.max(l.reach * f.a.length(), 1.0e-6), c.x * c.x * l.bright, c.y * c.y * l.bright, c.z * c.z * l.bright, 0.0])
+    let reach = std.f32.max(l.reach * f.a.length(), 1.0e-6)
+    lamps.push([at.x, at.y, at.z, reach, c.x * c.x * l.bright, c.y * c.y * l.bright, c.z * c.z * l.bright, 1.0 / (reach * reach)])
 }
 
 /// Puts the lamps into the numbers of a picture of `w` by `h`. A few go right there, and a shader asks each of them. More come back as a grid: rows of
 /// four numbers, which the host puts behind the bones from the row `first` on. They are
-/// - for each lamp its place and its reach, and its light;
+/// - for each lamp its place and its reach, its light, and 1 by the square of its reach;
 /// - for each cell of the grid one number, 64 times where its lamps begin in the list plus how many it has;
 /// - the list, a number for each lamp of each cell.
 ///
@@ -319,7 +320,7 @@ fn SpaceView.in_mirror(s: SpaceView, e: Effects, shades: Depths, parts: Parts) -
     let there = SpaceView { shapes: s.shapes.map { one => Shape { frame: f.after(one.frame), ..one } }, clear: s.clear.clone(), meshes: s.meshes.clone(), eye: Eye { sun: f.way(s.eye.sun), home: f.after(s.eye.home), ..s.eye }, figures: s.figures.clone(), bones: s.bones.clone(), id: s.id }
     let fx = e.fx.clone()
     put3(mut fx, 0, f.way(get3(fx, 0)))
-    for l in s.lamps { let p = f.point(V3 { x: l[0], y: l[1], z: l[2] }); there.lamps.push([p.x, p.y, p.z, l[3], l[4], l[5], l[6], 0.0]) }
+    for l in s.lamps { let p = f.point(V3 { x: l[0], y: l[1], z: l[2] }); there.lamps.push([p.x, p.y, p.z, l[3], l[4], l[5], l[6], l[7]]) }
     let grid = if parts.lamps && !s.lamps.is_empty() { there.light_up(mut fx, e.w, e.h, 0) } else { [] }
     let same = Depths { shade: LightMap { to: s.lit_by(shades).after(f), ..shades.shade }, px: shades.px.clone() }
     (move there, move same, Effects { fx: move fx, grid: move grid, pass: .Mirrored })

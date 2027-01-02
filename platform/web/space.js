@@ -7,11 +7,14 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   // packages/flodd/extras/space/space.blood. The same six draw the picture of the light, and all of them come once for corners that lie where they are, once for blocks with three sides, once for caps, once for shapes that the app built and once for those with flat sides, see `Mesh.seen` in packages/flodd/extras/space/space_mesh.blood.
   const SWARMS = 1, FULL = 2, HELD = 3, CROWDS = 4, TURNED = 5, CASTS = 6, SEEN = 12, HEAD = 16
   const all = new Map(), shared = `/*SOLID_VERT*/`, vert = `/*SPACE_VERT*/`, frag = `/*SPACE_FRAG*/`, programs = [], at = []
+  // Whether a space can go right into the canvas. Only then the programs know of the page.
+  let samples
+  const sampled = () => samples ??= gl.getParameter(gl.SAMPLES)
   // A program is built when the first solid needs it.
   const build = which => {
     if (!programs[which]) {
       const cast = which % SEEN >= CASTS, part = which % CASTS, seen = Math.floor(which / SEEN)
-      const constants = `\nconst bool CAST = ${cast}, HELD = ${part === HELD}, FULL = ${part === FULL}, TURNED = ${part === TURNED};\nconst int SEEN = ${seen};\n#define ACROSS ${seen === 1 || seen === 4 ? "flat" : ""}\n#define INKED ${seen === 3 ? "" : "flat"}\n`
+      const constants = `\nconst bool CAST = ${cast}, HELD = ${part === HELD}, FULL = ${part === FULL}, TURNED = ${part === TURNED}, PAGED = ${sampled() > 0};\nconst int SEEN = ${seen};\n#define ACROSS ${seen === 1 || seen === 4 ? "flat" : ""}\n#define INKED ${seen === 3 ? "" : "flat"}\n`
       let source = part === SWARMS || part === FULL ? `/*SWARM_VERT*/` : vert
 //#ifdef CROWDS
       if (part === CROWDS) source = `/*CROWD_VERT*/`
@@ -55,7 +58,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   const away = new Set() // the places of spaces whose programs the driver still builds
   // The space of the last picture without a texture of full size, as it went right into the page, see goes_direct in platform/gpu/space.h, or was drawn
   // coarser. For a chip that is too slow, spaces are that while they move, by the rule of platform/gpu/share.h.
-  let held, share = 1, step = 0, slow = 0, rest = 0, waits = 0, query, drew, samples, straight = 0
+  let held, share = 1, step = 0, slow = 0, rest = 0, waits = 0, query, drew, straight = 0
   const timer = gl.getExtension("EXT_disjoint_timer_query_webgl2")
   const tell = busy => {
     slow = busy > 1e9 / 60 ? slow + 1 : Math.max(slow - 1, 0)
@@ -477,7 +480,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       if (op === 6) leaf = place !== 0xffffffff
       if (op === 8) cut = size
     }
-    if (first === undefined || !(samples ??= gl.getParameter(gl.SAMPLES))) return
+    if (first === undefined || !sampled()) return
     const box = boxAt(first), low = v => v & 65535, high = v => v >>> 16, number = at => new Float32Array(words.buffer, words.byteOffset + at * 4, 1)[0]
     if (box[0] !== box[2] || box[1] !== box[3] || box[4] >>> 24 !== 255 || box[6] || box[7] !== 3 << 16 || words[1] !== (low(box[1]) - low(box[0]) << 16 | high(box[1]) - high(box[0])) >>> 0) return
     let light

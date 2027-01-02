@@ -118,10 +118,10 @@ static GLuint compile_solid(GLenum kind, const char *source, const char *constan
 }
 
 // `which` is SOLIDS to TURNED, or that and CASTS.
-enum { SOLID_CONSTANTS = 200 };
+enum { SOLID_CONSTANTS = 220 };
 static void write_constants(char to[SOLID_CONSTANTS], int which, int seen) {
     const int part = which % CASTS;
-    snprintf(to, SOLID_CONSTANTS, "const bool CAST = %s, HELD = %s, FULL = %s, TURNED = %s;\nconst int SEEN = %d;\n#define ACROSS %s\n#define INKED %s\n", which >= CASTS ? "true" : "false", part == HELD ? "true" : "false", part == FULL ? "true" : "false", part == TURNED ? "true" : "false", seen, seen == 1 || seen == FLAT_SIDES ? "flat" : "", seen == BUILT_SHAPE ? "" : "flat");
+    snprintf(to, SOLID_CONSTANTS, "const bool CAST = %s, HELD = %s, FULL = %s, TURNED = %s, PAGED = true;\nconst int SEEN = %d;\n#define ACROSS %s\n#define INKED %s\n", which >= CASTS ? "true" : "false", part == HELD ? "true" : "false", part == FULL ? "true" : "false", part == TURNED ? "true" : "false", seen, seen == 1 || seen == FLAT_SIDES ? "flat" : "", seen == BUILT_SHAPE ? "" : "flat");
 }
 
 static void start_program(struct FloddSpaces *s, int which) {

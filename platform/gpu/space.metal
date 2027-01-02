@@ -253,15 +253,18 @@ vertex Varying crowd_vertex(uint corner [[vertex_id]], uint index [[instance_id]
 #endif
 
 #ifdef LAMPS
-// Adds what a lamp gives to the light and the shine of the place `at`.
-static void shine_on(float4 lamp, float3 tint, float3 at, float3 n, float3 look, float gloss, thread float3 &more, thread float3 &gleam) {
+// Adds what a lamp gives to the light and the shine of the place `at`, which looks to `n`. The eye looks there along `look`, and `along` is how much of that is along `n`.
+static void shine_on(float4 lamp, float4 tint, float3 at, float3 n, float3 look, float along, float gloss, thread float3 &more, thread float3 &gleam) {
     float3 to = lamp.xyz - at;
-    float close = 1 - dot(to, to) / (lamp.w * lamp.w);
+    float far = dot(to, to), close = 1 - far * tint.w;
     if (close <= 0) return;
     close *= close;
-    to = normalize(to);
-    more += tint * (close * max(dot(n, to), 0.0));
-    gleam += tint * (close * pow(max(dot(n, normalize(to - look)), 0.0), 32.0) * gloss);
+    to *= rsqrt(far);
+    float facing = dot(n, to);
+    half spot = half(max((facing - along) * rsqrt(max(2 - 2 * dot(to, look), 1e-6)), 0.0));
+    spot *= spot; spot *= spot; spot *= spot; spot *= spot; spot *= spot;
+    more += tint.rgb * (close * max(facing, 0.0));
+    gleam += tint.rgb * (close * float(spot) * gloss);
 }
 #endif
 
@@ -322,8 +325,7 @@ fragment float4 space_fragment(Varying v [[stage_in]], constant Air &air [[buffe
     if (shade > 0 && facing > 0) {
         constexpr sampler nearer(filter::linear, address::clamp_to_edge, compare_func::less_equal);
         float3 q = light.see(v.at + n * light.step * sqrt(max(1 - toward * toward, 0.0)));
-        float d = 1.0 / depths.get_width(), z = min(q.z, 1.0), lit = 0;
-        for (int i = 0; i < 4; i++) lit += depths.sample_compare(nearer, q.xy + float2(i & 1 ? d : -d, i & 2 ? d : -d), z);
+        float z = min(q.z, 1.0), lit = depths.sample_compare(nearer, q.xy, z, int2(-1, -1)) + depths.sample_compare(nearer, q.xy, z, int2(1, -1)) + depths.sample_compare(nearer, q.xy, z, int2(-1, 1)) + depths.sample_compare(nearer, q.xy, z, int2(1, 1));
         open = half(1 - shade * (1 - lit * 0.25));
     }
 #endif
@@ -336,14 +338,16 @@ fragment float4 space_fragment(Varying v [[stage_in]], constant Air &air [[buffe
     // More light and more shine than the sun gives, what is mirrored here and how much there is of it, and how much this place mirrors.
     float3 look = ray * near, more = 0, gleam = 0;
     float4 seen = 0;
-    float gloss = v.look.z * 2, share = 0, slant = pow(1 - max(-dot(n, look), 0.0), 5.0);
+    float gloss = v.look.z * 2, share = 0, along = plane * near, flat_on = 1 - max(-along, 0.0), slant = flat_on * flat_on;
+    slant *= slant * flat_on;
 #endif
 #ifdef SKY
     if (fx.all[0].w > 0) {
         float3 up = fx.all[0].xyz, less = fx.all[12].rgb * fx.all[12].rgb - 1;
-        more = air.sky * (mix(fx.all[3].rgb, fx.all[1].rgb, dot(n, up) * 0.5 + 0.5) - 1) + less * ((1 - air.sky) * float(facing * open));
+        float rise = dot(n, up);
+        more = air.sky * (mix(fx.all[3].rgb, fx.all[1].rgb, rise * 0.5 + 0.5) - 1) + less * ((1 - air.sky) * float(facing * open));
         gleam = less * float(shine);
-        float y = dot(reflect(look, n), up);
+        float y = dot(look, up) - 2 * along * rise; // how much the way it mirrors goes up
         float3 c = y > 0 ? mix(fx.all[2].rgb, fx.all[1].rgb, y * (2 - y)) : mix(fx.all[2].rgb, fx.all[3].rgb, min(y * -4, 1.0));
         seen = float4(c * c, 1);
         share = min(gloss, 1.0) * (0.04 + 0.96 * slant);
@@ -352,13 +356,13 @@ fragment float4 space_fragment(Varying v [[stage_in]], constant Air &air [[buffe
 #ifdef LAMPS
     // The same two loops as in space.frag.
     const int count = int(fx.all[2].w);
-    for (int i = 0; i < count; i++) shine_on(fx.all[14 + i * 2], fx.all[15 + i * 2].rgb, v.at, n, look, v.look.z, more, gleam);
+    for (int i = 0; i < count; i++) shine_on(fx.all[14 + i * 2], fx.all[15 + i * 2], v.at, n, look, along, v.look.z, more, gleam);
     if (count < 0) {
         float3 cell = floor(float3(dot(v.at, fx.all[14].xyz), dot(v.at, fx.all[15].xyz), dot(v.at, fx.all[16].xyz)) + float3(fx.all[14].w, fx.all[15].w, fx.all[16].w)), size = fx.all[17].xyz;
         int at = int((cell.z * size.y + cell.y) * size.x + cell.x), found = all(cell >= 0) && all(cell < size) ? int(rows[int(fx.all[17].w) + at / 4][at % 4]) : 0;
         for (int i = found / 64, end = i + found % 64; i < end; i++) {
             int k = int(fx.all[18].y) + int(rows[int(fx.all[18].x) + i / 4][i % 4]) * 2;
-            shine_on(rows[k], rows[k + 1].rgb, v.at, n, look, v.look.z, more, gleam);
+            shine_on(rows[k], rows[k + 1], v.at, n, look, along, v.look.z, more, gleam);
         }
     }
 #endif
