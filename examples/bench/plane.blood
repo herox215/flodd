@@ -6,11 +6,11 @@ const BUGS: u64 = 20000
 
 @derive(Copy, Eq) struct Bug { x: f32, y: f32, turn: f32 }
 
-struct Plane { map: flodd.TileMap, field: flodd.FlowField, near: flodd.Near, bugs: Vec<Bug> }
+struct Plane { map: flodd.TileMap, field: flodd.FlowField, near: flodd.Near, bugs: Vec<Bug>, push_x: Vec<f32>, push_y: Vec<f32> }
 
 /// 120 x 120 squares with a stone in every seventh.
 fn Plane.of(count: u64) -> Plane {
-    let p = Plane { map: flodd.TileMap.empty(120, 120, 32.0, "#", ""), field: flodd.FlowField.new(), near: flodd.Near.new(), bugs: [] }
+    let p = Plane { map: flodd.TileMap.empty(120, 120, 32.0, "#", ""), field: flodd.FlowField.new(), near: flodd.Near.new(), bugs: [], push_x: [], push_y: [] }
     for i in 0..120 * 120u64 { p.map.set(i % 120, i / 120, if i * 31 % 7 == 0 { '#' } else { '.' }) }
     for i in 0..count { p.bugs.push(Bug { x: (i * 7919 % 38400).to_f32() * 0.1, y: (i * 104729 % 38400).to_f32() * 0.1, turn: (i % 360).to_f32() }) }
     p
@@ -19,12 +19,8 @@ fn Plane.of(count: u64) -> Plane {
 fn Plane.step(mut p: Plane, goal: i32) {
     p.field.fill(120, 120, [(goal, 60)]) { c, r => if p.map.stops(c, r) { 0 } else { 1 } }
     p.near.fill(p.bugs.len(), 16.0) { i => (p.bugs[i].x, p.bugs[i].y) }
-    p.near.pairs(16.0) { i, k, dx, dy =>
-        p.bugs[i].x -= dx * 0.02
-        p.bugs[i].y -= dy * 0.02
-        p.bugs[k].x += dx * 0.02
-        p.bugs[k].y += dy * 0.02
-    }
+    p.near.apart(16.0, mut p.push_x, mut p.push_y)
+    for i in 0..p.bugs.len() { p.bugs[i].x += p.push_x[i] * 0.3; p.bugs[i].y += p.push_y[i] * 0.3 }
     for b in mut p.bugs {
         let (x, y) = p.field.towards(b.x / 32.0, b.y / 32.0)
         b.x += x
