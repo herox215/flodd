@@ -182,16 +182,21 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   // stop the page in Safari until the chip has all before it.
   let repeat
   const halved = new WeakSet()
-  const coverWith = (place, color, cover) => {
-    gl.uniform4f(cover, (color & 255) / 255, (color >> 8 & 255) / 255, (color >> 16 & 255) / 255, place ? 1 : 0)
-    if (!place) return
+  // The picture that lies on the runs already: a world has hundreds of runs under one, and a browser checks each call.
+  let lies
+  const coverWith = (place, color, to) => {
+    if (to.ink !== (place ? -1 : color)) {
+      to.ink = place ? -1 : color
+      gl.uniform4f(to.cover, (color & 255) / 255, (color >> 8 & 255) / 255, (color >> 16 & 255) / 255, place ? 1 : 0)
+    }
+    if (!place || lies === pages[place - 1]) return
     if (!repeat) {
       repeat = gl.createSampler()
       gl.samplerParameteri(repeat, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
       gl.samplerParameteri(repeat, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
       gl.bindSampler(6, repeat) // the unit 2 belongs to behind.js, whose copies have no halves for it
     }
-    const picture = pages[place - 1]
+    const picture = lies = pages[place - 1]
     gl.activeTexture(gl.TEXTURE6)
     gl.bindTexture(gl.TEXTURE_2D, picture)
     if (!picture || halved.has(picture)) return
@@ -214,6 +219,9 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   // Draws all solids, or with `cast` the opaque ones as the light sees them.
   const drawRuns = (words, cast) => {
     let now, group = 0
+//#ifdef SURFACES
+    lies = 0
+//#endif
     for (let i = 0, run = HEAD; i < (cast ? words[10] : words[3]); i++, run += 4) {
       const first = words[run + 1], count = words[run + 2], last = words[run + 3]
       if (count >>> (cast ? 30 : 31) & 1) continue // see NOT_SEEN in packages/flodd/extras/space/swarm.blood
@@ -233,7 +241,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       now = which
       group = next
 //#ifdef SURFACES
-      if (!cast) coverWith(last >>> 16, m.extras >>> 8, at[which].cover)
+      if (!cast) coverWith(last >>> 16, m.extras >>> 8, at[which])
 //#endif
 //#ifdef CROWDS
       if (next && old) {

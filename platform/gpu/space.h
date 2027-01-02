@@ -34,7 +34,7 @@ typedef struct {
 } FloddSolid;
 
 // A program that draws solids, where its numbers are, and which numbers it has.
-typedef struct { GLuint id; bool ready; GLint lens, sun, air, frame, time, cover, to, shade, more, eye, pass, page; uint32_t told; } FloddProgram;
+typedef struct { GLuint id; bool ready; GLint lens, sun, air, frame, time, cover, to, shade, more, eye, pass, page; uint32_t told, ink; } FloddProgram;
 
 // Two buffers, which serve all spaces.
 typedef struct {
@@ -60,7 +60,7 @@ struct FloddSpaces {
     float share; // how much of its size a space is drawn in while it moves
     GLuint *const *pictures; // where the page has its own, for the surfaces; that list moves when it grows
 #ifdef SURFACES
-    GLuint repeat; // how a surface reads its picture
+    GLuint repeat, lies; // how a surface reads its picture, and the one that lies on the runs already
 #endif
 #ifdef SHADE
     GLuint depths, light; // the picture of the light, and what draws into it
@@ -391,10 +391,15 @@ static uintptr_t load_bodies(struct FloddSpaces *s, uint64_t app, const FloddSte
 
 #ifdef SURFACES
 // Puts a picture on the solids that come next. One that lies on a surface for the first time gets its halves, which its last level of detail tells.
-static void cover_with(const struct FloddSpaces *s, uint32_t place, uint32_t color, GLint cover) {
-    glUniform4f(cover, (float)(color & 255) / 255, (float)(color >> 8 & 255) / 255, (float)(color >> 16 & 255) / 255, place ? 1 : 0);
-    if (!place) return;
-    glBindTexture(GL_TEXTURE_2D, (*s->pictures)[place - 1]);
+static void cover_with(struct FloddSpaces *s, uint32_t place, uint32_t color, FloddProgram *program) {
+    const uint32_t ink = place ? 1 : color + 2; // 0 as long as the program knows none
+    if (program->ink != ink) {
+        program->ink = ink;
+        glUniform4f(program->cover, (float)(color & 255) / 255, (float)(color >> 8 & 255) / 255, (float)(color >> 16 & 255) / 255, place ? 1 : 0);
+    }
+    if (!place || s->lies == (*s->pictures)[place - 1]) return;
+    s->lies = (*s->pictures)[place - 1];
+    glBindTexture(GL_TEXTURE_2D, s->lies);
     GLfloat last = 0;
     glGetTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_MAX_LOD, &last);
     if (last == 999) return;
@@ -409,6 +414,9 @@ __attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uin
     glBindBuffer(GL_ARRAY_BUFFER, s->bodies[s->turn]);
     int now = -1;
     uint32_t group = 0;
+#ifdef SURFACES
+    s->lies = 0;
+#endif
     for (uint32_t i = 0; i < runs; i++, run += 4) {
         if (run[2] >> (cast ? 30 : 31) & 1) continue; // see NOT_SEEN in packages/flodd/extras/space/swarm.blood
         FloddSolid *mesh = &s->all[run[0]];
@@ -450,7 +458,7 @@ __attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uin
         now = which;
         group = next;
 #ifdef SURFACES
-        if (!cast) cover_with(s, run[3] >> 16, mesh->extras >> 8, program->cover);
+        if (!cast) cover_with(s, run[3] >> 16, mesh->extras >> 8, program);
 #endif
 #ifdef CROWDS
         if (crowd) {
