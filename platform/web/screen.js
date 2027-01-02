@@ -77,7 +77,7 @@ function pixelScreen(e, app, canvas) {
 }
 
 const BOX = 32 // bytes per box, see packages/flodd/core/paint/gpu.blood
-const DROP = 0, LOAD = 1, BIND = 2, LAYERS = 4, BEHIND = 5, INTO = 6, CUT = 7, STEP = 16 // bytes per step for the textures of pictures
+const DROP = 0, LOAD = 1, BIND = 2, LAYERS = 4, BEHIND = 5, INTO = 6, CUT = 7, CLIP = 8, STEP = 16 // bytes per step for the textures of pictures
 const LEAVES = 1, LATE = 4, EARLY = 8, WINDOW = 0xffffffff // what this host can do and what it lacked, see packages/flodd/core/paint/leaf_gpu.blood, and the place that is none
 
 // Hands the shaders to the graphics driver, which compiles them beside the page. Answers null without a graphics chip: then
@@ -411,6 +411,16 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
         gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA)
         drawBoxes(a, drawn)
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      }
+//#endif
+//#ifdef SPRITES
+      if (op === CLIP) {
+        drawBoxes(drawn, drawn = a)
+        if (b) {
+          const x = slot & 65535, y = slot >>> 16
+          gl.enable(gl.SCISSOR_TEST)
+          gl.scissor(x, gl.into.height - (b >>> 16), (b & 65535) - x, (b >>> 16) - y)
+        } else gl.disable(gl.SCISSOR_TEST)
       }
 //#endif
       if (op === LAYERS) {

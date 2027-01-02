@@ -1146,6 +1146,33 @@ ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // 
 - Tried with made-up keys, gamepads and fingers in Chrome and on a Mac, and with a made-up mouse in Chrome, on a Mac and on Linux with X11 and Wayland. Not tried: a real gamepad, two fingers on a phone, iPhones,
   and a caught mouse in Firefox and Safari.
 
+### Sprites
+
+`examples/moths` is a game on a plane: a figure with a lantern among thousands of moths, shots and sparks.
+
+```blood
+ui.sprites("moths.svg", flodd.SpriteSheet { scale: 2.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut d =>
+    d.look(s.hero.x, s.hero.y, 2.0)                          // that place of the world is in the middle, and everything 2 times as large
+    for b in s.bats { d.sprite(flodd.Sprite { patch: BAT[s.beat % 4], x: b.x, y: b.y, w: 32.0, h: 32.0, turn: b.turn }) }
+    for k in s.sparks { d.sprite(flodd.Sprite { patch: SPARK, x: k.x, y: k.y, w: 44.0, h: 18.0, turn: k.turn, color: GOLD, glow: 1.0 }) }
+}
+
+s.near.fill(s.bats.len(), 24.0) { i => (s.bats[i].x, s.bats[i].y) }                 // `flodd.Near` in the state, filled in each step
+s.near.each(k.x, k.y, 14.0) { i, _, _ => s.bats[i].hurt = true }                    // whom a spark meets
+s.near.pairs(24.0) { i, k, dx, dy => s.push(i, k, dx, dy) }                         // all who are too close to each other, each two once
+if s.near.nearest(s.hero.x, s.hero.y, 400.0, { _ => true }) is .Some(i) { .. }      // whom to aim at
+```
+
+- All pictures of a game lie in one file in `assets/`, a sheet, and a `flodd.Patch` says which part of it a sprite shows, in pixels of the file. The graphics chip draws all of a box in one call, those that come
+  later on top. Each can be turned, mirrored, dyed with `color`, whose opacity makes it clear, and lit with `glow: 1.0`, which adds its light to what is behind it.
+- An SVG is a good sheet: it is small, and `scale` says how large it is drawn, so its sprites are sharp on every screen. Take the zoom for it, rounded to halves, so that it is not drawn anew all the time.
+  For pixel art take a PNG and `sharp: true`. Leave a clear pixel around each part.
+- `d.look(x, y, zoom)` counts from the box anew, so a wood that is far away moves slower with `d.look(x * 0.3, y * 0.3, 1.0)`. `d.look_away()` is for what stays where it is, and `d.seen()` the part of the world that is seen.
+- A sprite outside of the box never reaches the chip. 29,000 of them take about 2.5 ms of script in Chrome on a slow computer, and 32 bytes each. Count what `on` does with them first: there, `flodd.Near` finds neighbours in
+  a fraction of the time that looking at all takes. It is for spaces too, with `x` and `z` of the ground.
+- A screen reader hears what `ui.label` says before the box. A test sees none of the sprites, so let it ask for the state: `'expect state.world.caught is 3'`.
+- They cost 4.7 KB of a compressed web app more than `ui.image`, and work on every platform; a terminal and a computer without a graphics chip draw them with the processor.
+
 ## Animations and effects from files
 
 ```blood
@@ -1797,7 +1824,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 | Web: `hello`, compressed, without them | | 53 KB, and 19 KB for the script and the ready-made first picture |
 
 - Say in `embed.blood` what the app has, and it does not carry the rest: `const PARTS: flodd.Parts = flodd.Parts { icons: true,
-  ..flodd.Parts.none() }`. Writing and selecting text is 13 KB of a compressed web app, icons 3 KB, `ui.draw` 3 KB more, pictures 7 KB, `ui.web_image` 3 KB more, `ui.turn` 8 KB, `passing` for `ui.passing` 0.9 KB, `mouse` for `ui.mouse` 1 KB, `particles` for `ui.particles` 2 KB,
+  ..flodd.Parts.none() }`. Writing and selecting text is 13 KB of a compressed web app, icons 3 KB, `ui.draw` 3 KB more, pictures 7 KB, `ui.web_image` 3 KB more, `ui.turn` 8 KB, `passing` for `ui.passing` 0.9 KB, `mouse` for `ui.mouse` 1 KB, `particles` for `ui.particles` 2 KB, `sprites` for `ui.sprites` 5 KB,
   `ui.zoom` 4 KB, `ui.space` 23 KB, `ui.lottie` 18 KB, `ui.effect` 13 KB, `ui.look` 12 KB, `translate` for the translation by a browser 1 KB, `scrollbars` 0.6 KB, `floats` for `ui.float`, `ui.hoverable` and `ui.tip` 1.6 KB. `flodd.Parts { }` is everything. The web and Android
   builds stop with a message when the app shows a part it left out; `tools/flodd parts APP` also names the parts it never shows.
 - A release for Android or Linux is linked by `packages/command/small/link.blood`: the app and its host become one library, and a heap of 150 lines takes

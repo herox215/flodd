@@ -787,6 +787,15 @@ struct FloddGpu {
                 continue;
             }
 #endif
+#ifdef SPRITES
+            if (step->op == FLODD_CLIP) {
+                [self drawBoxesFrom:drawn to:step->a with:encoder];
+                drawn = step->a;
+                const NSUInteger x = step->texture & 0xffff, y = step->texture >> 16, right = step->b & 0xffff, low = step->b >> 16;
+                [encoder setScissorRect:step->b ? (MTLScissorRect){x, y, right - x, low - y} : (MTLScissorRect){0, 0, (NSUInteger)width, (NSUInteger)height}];
+                continue;
+            }
+#endif
             if (step->op != FLODD_BIND) continue;
             [self drawBoxesFrom:drawn to:step->a with:encoder];
             [encoder setFragmentTexture:self.pictures[@(step->texture)] atIndex:1];

@@ -42,6 +42,16 @@ bool lit() {
 }
 
 void main() {
+#ifdef SPRITES
+    if (v_shape.z == 10.0) {
+        vec2 at = clamp(v_at, v_box.xy, v_box.zw);
+        if (v_shape.y >= 256.0) at = floor(at) + 0.5;
+        vec4 color = textureLod(u_picture, at / vec2(textureSize(u_picture, 0)), 0.0) * vec4(v_fill.rgb * v_fill.a, v_fill.a);
+        // What glows hides less of what is behind it.
+        o_color = vec4(color.rgb, color.a * (1.0 - mod(v_shape.y, 256.0) / 255.0));
+        return;
+    }
+#endif
     if (v_shape.z > 7.0) {
         // Mixed with their opacity, as in fade.blood, so a clear end has no colour of its own.
         float t = v_shape.z == 8.0 ? v_fade.x : length(v_fade);

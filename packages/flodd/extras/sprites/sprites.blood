@@ -1,0 +1,234 @@
+/// Thousands of small pictures for games in two dimensions: figures, shots, tiles, sparks. All lie in one file, a sheet, and the graphics chip turns,
+/// scales and dyes them, in one call however many there are.
+///
+/// A sprite travels as a box of its own kind, see `place_sprites`, and `sprites_paint.blood` draws the same on the CPU.
+namespace flodd
+
+/// A file in `assets/` with many small pictures in it. Leave a clear pixel around each that is turned, or its edges are not smooth.
+@derive(Copy, Eq, Show)
+pub struct SpriteSheet {
+    /// How large the sprites are shown, as pixels of the page for one pixel of the file. It decides how finely the file is read, and how large an SVG is drawn.
+    scale: f32 = 1.0
+    /// For pixel art: each pixel of the file stays a square.
+    sharp: bool = false
+}
+
+/// A part of a sheet, in pixels of the file from its upper left corner.
+@derive(Copy, Eq, Show, Keep)
+pub struct Patch { x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0 }
+
+/// One small picture on the page.
+@derive(Copy, Eq, Show)
+pub struct Sprite {
+    /// Which part of the sheet it shows.
+    patch: Patch
+    /// Where its middle is, in pixels from the upper left corner of the box, or in those of the world after [[Sprites.look]].
+    x: f32 = 0.0
+    y: f32 = 0.0
+    w: f32 = 0.0
+    h: f32 = 0.0
+    /// Degrees, clockwise.
+    turn: f32 = 0.0
+    /// Dyes it, and its opacity makes it clear. White leaves it as it is.
+    color: Color = UNDYED
+    /// From 0, where it lies over what is behind it, to 1, where it only adds its light, such as fire and shots.
+    glow: f32 = 0.0
+    /// Shows it mirrored, for a figure that looks the other way.
+    flip: bool = false
+}
+
+priv const UNDYED: Color = Color { r: 255, g: 255, b: 255, a: 255 }
+
+/// The sprites of one box, for the body of [[Ui.sprites]]. Those that come later lie on top.
+pub struct Sprites {
+    /// The size of the box, 0 in the very first build.
+    w: f32 = 0.0
+    h: f32 = 0.0
+    priv all: Vec<Sprite> = []
+    priv zoom: f32 = 1.0
+    priv left: f32 = 0.0
+    priv top: f32 = 0.0
+}
+
+/// Those of one node, in the tree and in the list. `key` is the picture.
+priv struct SpriteView { id: u64, key: u64 = 0, sheet: SpriteSheet = SpriteSheet { }, all: Vec<Sprite> = [], epoch: u32 = 0, fresh: bool = false }
+
+/// A box with sprites from the file `picture` in `assets/`, which cuts off what leaves it. Touch and screen readers do not notice them; `ui.label` says
+/// what the box shows.
+///
+/// ```blood
+/// ui.sprites("night.png", flodd.SpriteSheet { }, flodd.Style { w: .Fill, h: .Fill }) { mut d =>
+///     d.look(s.hero.x, s.hero.y, 2.0)                                       // what follows is in metres or whatever the world has, 2 pixels each
+///     for b in s.bats { d.sprite(flodd.Sprite { patch: BAT, x: b.x, y: b.y, w: 16.0, h: 16.0, flip: b.left }) }
+///     for b in s.bolts { d.sprite(flodd.Sprite { patch: BOLT, x: b.x, y: b.y, w: 12.0, h: 4.0, turn: b.turn, glow: 1.0 }) }
+/// }
+/// ```
+pub fn Ui.sprites<Msg>(mut ui: Ui<Msg>, picture: str, sheet: SpriteSheet, style: Style, body: (mut Sprites) -> ()) {
+    if !ui.next_label.is_empty() && ui.next_meaning.role is .Auto { ui.next_meaning.role = .Image }
+    let place = open(mut ui, .Stack, style)
+    let size = hears_size(mut ui.tree, place.node)
+    let k = ui.tree.sheet_of(place.node)
+    let d = Sprites { w: size.w, h: size.h, all: std.mem.take(mut ui.tree.extras.sprites[k].all) }
+    d.all.clear()
+    body(mut d)
+    needs_sprites(mut ui.tree, place.node, k, key_of(picture), sheet, std.mem.take(mut d.all))
+    close(mut ui, place)
+}
+
+/// Looks at the place `x`, `y` of the world: it lies in the middle of the box from now on, and everything is `zoom` times as large. Each call counts
+/// from the box anew, so that what is far away can move slower: `d.look(x * 0.3, y * 0.3, 1.0)`.
+pub fn Sprites.look(mut d: Sprites, x: f32, y: f32, zoom: f32) {
+    d.zoom = zoom
+    d.left = d.w * 0.5 - x * zoom
+    d.top = d.h * 0.5 - y * zoom
+}
+
+/// Places from here on count from the upper left corner of the box again, for what does not move with the world.
+pub fn Sprites.look_away(mut d: Sprites) { d.zoom = 1.0; d.left = 0.0; d.top = 0.0 }
+
+/// The part of the world that is seen, to leave out what is not. What lies outside costs little: it never reaches the chip.
+pub fn Sprites.seen(d: Sprites) -> Rect { Rect { x: -d.left / d.zoom, y: -d.top / d.zoom, w: d.w / d.zoom, h: d.h / d.zoom } }
+
+/// Adds a sprite over those so far.
+@inline(always)
+pub fn Sprites.sprite(mut d: Sprites, s: Sprite) {
+    d.all.push(Sprite { x: s.x * d.zoom + d.left, y: s.y * d.zoom + d.top, w: s.w * d.zoom, h: s.h * d.zoom, ..s })
+}
+
+/// The place in `Extras.sprites` for a node, a new one if need be.
+priv fn Tree.sheet_of(mut t: Tree, n: u32) -> u64 {
+    let id = t.nodes[n.to_u64()].id
+    for k in 0..t.extras.sprites.len() { if t.extras.sprites[k].id == id { return k } }
+    t.extras.sprites.push(SpriteView { id })
+    t.extras.sprites.len() - 1
+}
+
+/// Its name tells the build that the app has sprites.
+@inline(never)
+priv fn needs_sprites(mut t: Tree, n: u32, k: u64, key: u64, sheet: SpriteSheet, move all: Vec<Sprite>) {
+    let i = n.to_u64()
+    t.extras.sprites[k].epoch = t.nodes[i].epoch
+    t.extras.sprites[k].key = key
+    t.extras.sprites[k].sheet = sheet
+    t.extras.sprites[k].all = move all
+    t.extras.sprites[k].fresh = true
+    t.nodes[i].repaint = true
+}
+
+/// Drops those whose box is gone, or is there without sprites now.
+@inline(never)
+fn Tree.drop_sprites(mut t: Tree) {
+    let k: u64 = 0
+    while k < t.extras.sprites.len() {
+        if t.still_has(t.extras.sprites[k].id, t.extras.sprites[k].epoch) { k += 1; continue }
+        let last = t.extras.sprites.len() - 1
+        t.extras.sprites.swap(k, last)
+        t.extras.sprites.truncate(last)
+    }
+}
+
+/// The boxes that show this picture are drawn again: it arrived.
+fn Tree.repaint_sprites(mut t: Tree, key: u64) {
+    for k in 0..t.extras.sprites.len() {
+        let n = t.find(t.extras.sprites[k].id)
+        if t.extras.sprites[k].key == key && n != NIL { t.nodes[n.to_u64()].repaint = true }
+    }
+}
+
+/// Puts the sprites of a node into the list, cut to `seen`. New ones change places with the last ones there, so that none is copied.
+priv fn paint_sprites(mut t: Tree, i: u64, r: Rect, seen: Rect, clip: Rect, alpha: f32, mut out: DisplayList) {
+    let id = t.nodes[i].id
+    for k in 0..t.extras.sprites.len() {
+        if t.extras.sprites[k].id != id { continue }
+        let at: u64 = 0
+        while at < out.extras.sprites.len() && out.extras.sprites[at].id != id { at += 1 }
+        if at == out.extras.sprites.len() {
+            // One that the tree has no more makes room.
+            at = 0
+            while at < out.extras.sprites.len() && t.extras.sprites.any({ s => s.id == out.extras.sprites[at].id }) { at += 1 }
+            if at == out.extras.sprites.len() { out.extras.sprites.push(SpriteView { id }) } else { out.extras.sprites[at] = SpriteView { id } }
+        }
+        out.extras.sprites[at].key = t.extras.sprites[k].key
+        out.extras.sprites[at].sheet = t.extras.sprites[k].sheet
+        if t.extras.sprites[k].fresh {
+            let last = std.mem.take(mut out.extras.sprites[at].all)
+            out.extras.sprites[at].all = std.mem.replace(mut t.extras.sprites[k].all, move last)
+            t.extras.sprites[k].fresh = false
+        }
+        out.cmds.push(.Clip { rect: seen })
+        out.cmds.push(.Film { rect: r, id, radius: 0.0, alpha: (clampf(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() })
+        out.cmds.push(.Clip { rect: clip })
+    }
+}
+
+/// Where the sheet is on the shelf, and how many pixels there one of the file has across and down. None while it is not here; it asks for it then.
+fn SpriteView.place(s: SpriteView, mut shelf: flodd.shelf.Shelf, pictures: Pictures, scale: f32, parts: Parts) -> Option<(u64, f32, f32)> {
+    let .Some(p) = pictures.all.get(s.key) else { return .None }
+    let k = std.f32.max(s.sheet.scale * scale, 0.001)
+    // An SVG has the sides that it says.
+    let size = p.lies(parts.svg)
+    let own = Box2 { x0: 0, y0: 0, x1: std.f32.ceil(size.w * k).to_i32(), y1: std.f32.ceil(size.h * k).to_i32() }
+    let .Some(at) = shelf.place(p, s.key, own, true, parts) else { return .None }
+    .Some((at, shelf.places[at].w.to_f32() / size.w, shelf.places[at].h.to_f32() / size.h))
+}
+
+/// Hands the sprites to the graphics chip: one instance each of the kind `SPRITE`. Its words are, see `gpu.blood` for those of others:
+/// 0, 1  the part of the texture as four `u16`: left, top, right, bottom in eighths of a pixel, left and right the other way round when it is mirrored
+/// 2, 3  whole pixels of its middle and its size, as four `i16`
+/// 4     its colour, RGBA bytes
+/// 5     what is left of its middle and its size, in 256ths of a pixel
+/// 6     how far it is turned, in radians
+/// 7     how much it glows, 0 to 255, and 256 more when its pixels stay sharp
+fn place_sprites(mut b: flodd.gpu.Batch, mut out: [u32], clip: Box2, view: Box2, list: DisplayList, id: u64, rect: Rect, alpha: u8, scale: f32, parts: Parts) {
+    for s in list.extras.sprites {
+        if s.id != id || s.all.is_empty() || clip.is_empty() { continue }
+        let .Some((place, across, down)) = s.place(mut b.pictures, list.pictures, scale, parts) else { continue }
+        b.bind(place)
+        let first = b.count
+        // What sticks out of a box that is smaller than the window is cut by the chip.
+        if s.lay(mut b, mut out, clip, rect, scale, across * 8.0, down * 8.0, alpha.to_u32()) && clip != view { b.cut_to(clip, first) }
+    }
+}
+
+/// Writes those that `clip` shows, and says whether one reaches beyond it.
+@overflow(wrap)
+priv fn SpriteView.lay(s: SpriteView, mut b: flodd.gpu.Batch, mut out: [u32], clip: Box2, rect: Rect, scale: f32, across: f32, down: f32, alpha: u32) -> bool {
+    let (left, top) = (rect.x * scale, rect.y * scale)
+    let (x0, y0, x1, y1) = (clip.x0.to_f32(), clip.y0.to_f32(), clip.x1.to_f32(), clip.y1.to_f32())
+    let sharp: u32 = if s.sheet.sharp { flodd.gpu.SPRITE | 256 } else { flodd.gpu.SPRITE }
+    let at = b.count * flodd.gpu.WORDS
+    let out_of = false
+    for one in s.all {
+        let (x, y, w, h) = (one.x * scale + left, one.y * scale + top, one.w * scale, one.h * scale)
+        // Half of it, and as far as a turned one can reach.
+        let (wide, high) = if one.turn == 0.0 { (w * 0.5, h * 0.5) } else { let r = (w + h) * 0.5; (r, r) }
+        if x + wide <= x0 || x - wide >= x1 || y + high <= y0 || y - high >= y1 || one.color.a == 0 { continue }
+        out_of = out_of || x - wide < x0 || x + wide > x1 || y - high < y0 || y + high > y1
+        if at + flodd.gpu.WORDS <= out.len() { one.write(mut out[at..at + flodd.gpu.WORDS], x, y, w, h, across, down, alpha, sharp) }
+        at += flodd.gpu.WORDS
+    }
+    b.count = at / flodd.gpu.WORDS
+    out_of
+}
+
+/// Its eight words.
+@inline(always)
+@overflow(wrap)
+priv fn Sprite.write(one: Sprite, mut to: [u32], x: f32, y: f32, w: f32, h: f32, across: f32, down: f32, alpha: u32, kind: u32) {
+    let (xi, yi, wi, hi) = (fixed(x), fixed(y), fixed(w), fixed(h))
+    let (u0, v0) = ((one.patch.x * across).to_u32_sat(), (one.patch.y * down).to_u32_sat())
+    let (u1, v1) = (((one.patch.x + one.patch.w) * across).to_u32_sat(), ((one.patch.y + one.patch.h) * down).to_u32_sat())
+    to[0] = (if one.flip { u1 } else { u0 }) | v0 << 16
+    to[1] = (if one.flip { u0 } else { u1 }) | v1 << 16
+    to[2] = xi >> 8 & 0xffff | yi >> 8 << 16
+    to[3] = wi >> 8 & 0xffff | hi >> 8 << 16
+    let c = one.color.packed()
+    to[4] = if alpha == 255 { c } else { c & 0xffffff | (c >> 24) * alpha / 255 << 24 }
+    to[5] = xi & 255 | (yi & 255) << 8 | (wi & 255) << 16 | hi << 24
+    to[6] = (one.turn * 0.017453292).to_bits()
+    to[7] = kind | (one.glow * 255.0).to_u32_sat() & 255
+}
+
+/// In 256ths, as the bits of an `i32`.
+@inline(always)
+priv fn fixed(v: f32) -> u32 { (std.f32.clamp(v, -32000.0, 32000.0) * 256.0).to_i32_sat().cast_unsigned() }

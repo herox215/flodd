@@ -1,0 +1,82 @@
+/// Draws sprites on the CPU, pixel by pixel as `box.vert` and `box.frag` do on a graphics chip: a pixel belongs to a sprite when its middle lies in it.
+namespace flodd
+
+/// The software renderer's way.
+fn lay_sprites(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, alpha: u8, parts: Parts) {
+    for s in list.extras.sprites {
+        if s.id != id || s.all.is_empty() || clip.is_empty() { continue }
+        let .Some((place, across, down)) = s.place(mut c.shelf, list.pictures, c.scale, parts) else { continue }
+        for one in s.all {
+            let it = Sprite { x: (one.x + rect.x) * c.scale, y: (one.y + rect.y) * c.scale, w: one.w * c.scale, h: one.h * c.scale, color: one.color.dim(alpha.to_f32() / 255.0), ..one }
+            let cut = Patch { x: one.patch.x * across, y: one.patch.y * down, w: one.patch.w * across, h: one.patch.h * down }
+            lay_sprite(c, mut px, clip, c.shelf.places[place], it, cut, s.sheet.sharp)
+        }
+    }
+}
+
+/// One of them, in pixels of the window. `cut` is in those of the picture `p`.
+priv fn lay_sprite(on: flodd.raster.Canvas, mut px: [u32], clip: Box2, p: flodd.shelf.Shown, s: Sprite, cut: Patch, sharp: bool) {
+    if !(s.w > 0.0) || !(s.h > 0.0) || s.color.a == 0 || p.px.is_empty() { return }
+    let (a, b) = if s.turn == 0.0 { (1.0f32, 0.0f32) } else { let r = s.turn * 0.017453292; (r.cos(), r.sin()) }
+    let (wide, high) = ((a.abs() * s.w + b.abs() * s.h) * 0.5, (b.abs() * s.w + a.abs() * s.h) * 0.5)
+    let (top, end) = (first_in(s.y - high, clip.y0, clip.y1), first_in(s.y + high, clip.y0, clip.y1))
+    let (kx, ky) = (cut.w / s.w * (if s.flip { -1.0 } else { 1.0 }), cut.h / s.h)
+    let (mid_u, mid_v) = (cut.x + cut.w * 0.5, cut.y + cut.h * 0.5)
+    let (low_u, low_v) = (cut.x + 0.5, cut.y + 0.5)
+    let (top_u, top_v) = (std.f32.max(cut.x + cut.w - 0.5, low_u), std.f32.max(cut.y + cut.h - 0.5, low_v))
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    let (ink, glow) = (s.color, (clampf(s.glow, 0.0, 1.0) * 255.0).to_u32())
+    let plain = ink == UNDYED
+    let src = p.px.view_of()
+    for y in top..end {
+        let dy = y.to_f32() + 0.5 - s.y
+        // Where the row enters and leaves it, seen from its own two sides.
+        let (from, to) = span_in(a, b * dy, s.w * 0.5, span_in(-b, a * dy, s.h * 0.5, (s.x - wide, s.x + wide), s.x), s.x)
+        let (x0, x1) = (first_in(from, clip.x0, clip.x1), first_in(to, clip.x0, clip.x1))
+        let row = on.index(0, y)
+        for x in x0..x1 {
+            let dx = x.to_f32() + 0.5 - s.x
+            let u = clampf(mid_u + (dx * a + dy * b) * kx, low_u, top_u)
+            let v = clampf(mid_v + (dy * a - dx * b) * ky, low_v, top_v)
+            let color = if sharp { src[std.num.min(v.to_u64(), h - 1) * w + std.num.min(u.to_u64(), w - 1)] } else {
+                let (u, v) = (std.f32.max(u - 0.5, 0.0), std.f32.max(v - 0.5, 0.0))
+                let (i, k) = (std.num.min(u.to_u64(), w - 1), std.num.min(v.to_u64(), h - 1))
+                let (right, low) = (std.num.min(i + 1, w - 1), std.num.min(k + 1, h - 1))
+                flodd.sample.between(src[k * w + i], src[k * w + right], src[low * w + i], src[low * w + right], ((u - i.to_f32()) * 256.0).to_u64(), ((v - k.to_f32()) * 256.0).to_u64())
+            }
+            if color == 0 { continue }
+            if !plain { color = dyed(color, ink) }
+            let at = row + x.to_u64()
+            px[at] = if glow == 0 { color + weaken(px[at], 255 - (color >> 24)) } else { lit_by(px[at], color, glow) }
+        }
+    }
+}
+
+/// The first pixel whose middle is not left of `v`.
+@inline
+priv fn first_in(v: f32, least: i32, most: i32) -> i32 { std.num.clamp(std.f32.ceil(v - 0.5).to_i32_sat(), least, most) }
+
+/// The part of `so_far` in which `k` times the way from `mid` plus `by` is no further than `half`.
+@inline
+priv fn span_in(k: f32, by: f32, half: f32, so_far: (f32, f32), mid: f32) -> (f32, f32) {
+    if k.abs() < 1.0e-5 { return if by >= -half && by < half { so_far } else { (0.0, 0.0) } }
+    let (p, q) = ((-half - by) / k + mid, (half - by) / k + mid)
+    (std.f32.max(so_far.0, std.f32.min(p, q)), std.f32.min(so_far.1, std.f32.max(p, q)))
+}
+
+/// A premultiplied colour times another one.
+@inline
+priv fn dyed(c: u32, by: Color) -> u32 {
+    let a = by.a.to_u32()
+    let one = weaken(c, a)
+    let (r, g, b) = ((one & 255) * by.r.to_u32() + 127, (one >> 8 & 255) * by.g.to_u32() + 127, (one >> 16 & 255) * by.b.to_u32() + 127)
+    r / 255 | g / 255 << 8 | b / 255 << 16 | one & 0xff000000
+}
+
+/// Lays a colour on what is there, of which it hides the less the more it glows.
+@inline
+priv fn lit_by(under: u32, c: u32, glow: u32) -> u32 {
+    let kept = weaken(under, 255 - (c >> 24) * (255 - glow) / 255)
+    let (r, g, b) = ((kept & 255) + (c & 255), (kept >> 8 & 255) + (c >> 8 & 255), (kept >> 16 & 255) + (c >> 16 & 255))
+    std.num.min(r, 255) | std.num.min(g, 255) << 8 | std.num.min(b, 255) << 16 | 0xff000000
+}
