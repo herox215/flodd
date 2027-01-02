@@ -44,7 +44,7 @@ struct WarpExtras {
 /// Draws what the node `i` shows of them, after its own box.
 @inline(always)
 priv fn paint_extras(mut t: Tree, i: u64, r: Rect, seen: Rect, clip: Rect, alpha: f32, mut out: DisplayList, parts: Parts) {
-    if parts.space { paint_space(mut t, i, r, alpha, mut out, parts) }
+    if parts.space && !t.extras.spaces.is_empty() { paint_space(mut t, i, r, alpha, mut out, parts) }
     if parts.lottie { paint_lottie(t, i, r, alpha, mut out) }
     if parts.effects { paint_effect(t, i, r, alpha, mut out, parts) }
     if parts.sprites && !t.extras.sprites.is_empty() { paint_sprites(mut t, i, r, seen, clip, alpha, mut out) }
