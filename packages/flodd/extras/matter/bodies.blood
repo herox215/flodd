@@ -92,6 +92,7 @@ priv fn Bodies.add(mut b: Bodies, s: Solid, ball: bool, density: f32) -> u64 {
     b.lumps.len() - 1
 }
 
+/// How many there have been, also those that are gone.
 pub fn Bodies.len(b: Bodies) -> u64 { b.lumps.len() }
 
 /// Moves everything on. It does so in steps of a 60th of a second, and [[Bodies.place]] says what lies between two of them, so a game runs alike on every screen.

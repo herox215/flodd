@@ -92,6 +92,9 @@ priv fn FlatBodies.add(mut b: FlatBodies, x: f32, y: f32, turn: f32, half: V3, r
     i.to_u64() - 1
 }
 
+/// How many there have been, also those that are gone. They count from 0.
+pub fn FlatBodies.len(b: FlatBodies) -> u64 { b.lumps.len() }
+
 /// Moves everything on. It does so in steps of a 60th of a second, and [[FlatBodies.place]] says what lies between two of them, so a game runs alike on every screen.
 /// What is stacked up before the first one stands until something hits it.
 pub fn FlatBodies.step(mut b: FlatBodies, seconds: f32) {
