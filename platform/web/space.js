@@ -69,7 +69,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       rest = waits
     }
   }
-  const CLEAR = [0, 0, 0, 0], AT_ONCE = 0, LATER = 1, AGAIN = 2
+  const CLEAR = Array(12).fill(0), AT_ONCE = 0, LATER = 1, AGAIN = 2
   // A pair of buffers with four samples a pixel for the spaces, for what their mirrors show and for what glows in them.
   const rooms = [], WHOLE = 0, MIRRORED = 1, GLOW = 2
   const prepare = () => {
@@ -453,6 +453,8 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     for (const part of one.parts ?? []) gl.deleteBuffer(part)
   }
   // Whether a space needs no texture. `boxAt` answers the numbers of a box. An app with a mirror or a glow has a canvas without samples, see screen.js.
+  // Answers what the shaders need to know of the page: nothing, or its colour above and below and how far a pixel is between them, as `ui.shaded` draws
+  // strips from one to the other.
   const goesDirect = (steps, slot, words, boxAt) => {
     let first
     for (let i = 0; i < steps.length; i += 4) {
@@ -462,10 +464,18 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     if (first === undefined || !(samples ??= gl.getParameter(gl.SAMPLES))) return
     const box = boxAt(first), low = v => v & 65535, high = v => v >>> 16, number = at => new Float32Array(words.buffer, words.byteOffset + at * 4, 1)[0]
     if (box[0] !== box[2] || box[1] !== box[3] || box[4] >>> 24 !== 255 || box[6] || box[7] !== 3 << 16 || words[1] !== (low(box[1]) - low(box[0]) << 16 | high(box[1]) - high(box[0])) >>> 0) return
-    // What fades in the mist shows the page, so that has to be there in one colour.
-    if (!number(9)) return true
-    const page = boxAt(0)
-    return first === 1 && low(page[0]) <= low(box[0]) && high(page[0]) <= high(box[0]) && low(page[1]) >= low(box[1]) && high(page[1]) >= high(box[1]) && page[4] >>> 24 === 255 && !page[6] && !page[7]
+    // What fades in the mist shows the page, so the shaders have to know that.
+    if (!number(9)) return CLEAR
+    const all = boxAt(0, first), middle = i => (high(all[i * 8]) + high(all[i * 8 + 1])) / 2, part = (i, by) => all[i * 8 + 4] >>> by & 255, last = first - 1
+    let i = first, end = high(box[1])
+    do {
+      const at = --i * 8
+      if (i < 0 || low(all[at]) > low(box[0]) || low(all[at + 1]) < low(box[1]) || high(all[at + 1]) < end || part(i, 24) !== 255 || all[at + 6] || all[at + 7]) return
+      end = high(all[at])
+    } while (end > high(box[0]))
+    const long = middle(last) - middle(i) || 1, half = i + last >> 1, t = (middle(half) - middle(i)) / long
+    if ([0, 8, 16].some(by => Math.abs(part(i, by) * (1 - t) + part(last, by) * t - part(half, by)) > 2)) return
+    return [...[i, last].flatMap(n => [0, 8, 16, 24].map(by => part(n, by) / 255)), (gl.into.height - middle(i)) / long, -1 / long, 0, 0]
   }
   // Reads what comes before the solids, which tells the programs, and leaves the last word of that, so that the core keeps all.
   const ask = (slot, at) => {
@@ -560,12 +570,11 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     gl.activeTexture(gl.TEXTURE0)
   }
   // Draws a box with `draw` if it is nothing but a whole space, see show_space in platform/gpu/gl.c, and answers whether it was.
-  // `under` is the colour of the page.
-  space.lay = (slot, box, under, program, draw) => {
+  space.lay = (slot, box, program, draw) => {
     if (away.has(slot)) return true
     if (held?.direct && held.slot === slot) {
-      const { width: wide, height: high } = gl.into, page = [0, 8, 16].map(by => (under >> by & 255) / 255)
-      scene = { ...scene, lens: [scene.lens[0], -scene.lens[1], scene.lens[2]], page: [...page, 1] } // the page stands on its feet
+      const { width: wide, height: high } = gl.into
+      scene = { ...scene, lens: [scene.lens[0], -scene.lens[1], scene.lens[2]], page: held.direct } // the page stands on its feet
       gl.activeTexture(gl.TEXTURE6)
       gl.enable(gl.DEPTH_TEST)
       gl.enable(gl.CULL_FACE)

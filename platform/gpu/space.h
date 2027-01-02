@@ -53,10 +53,10 @@ struct FloddSpaces {
     // Each is built when the first solid needs it, and gets the numbers of a space once for each pass.
     FloddProgram programs[2 * CASTS * SEEN];
     uint32_t told;
-    struct { float lens[3], sun[3], air[2], shade[16], more[120], eye[3], page[4]; uint32_t high; int pass; } now; // `high` is the height of the picture
+    struct { float lens[3], sun[3], air[2], shade[16], more[120], eye[3], page[12]; uint32_t high; int pass; } now; // `high` is the height of the picture
     // The space of the last picture that has no texture of full size yet: its number, its words, where its solids are and its box, if it goes right into
     // the window, see `goes_direct`. Without a box it was drawn coarser than it is, see share.h.
-    struct { uint32_t place, *words, box; uintptr_t bodies; } held;
+    struct { uint32_t place, *words, box; uintptr_t bodies; float page[12]; } held;
     float share; // how much of its size a space is drawn in while it moves
     GLuint *const *pictures; // where the page has its own, for the surfaces; that list moves when it grows
 #ifdef SURFACES
@@ -171,7 +171,7 @@ static bool use_program(const struct FloddSpaces *s, FloddProgram *p) {
     glUniform2fv(p->air, 1, s->now.air);
     glUniformMatrix4x3fv(p->to, 1, GL_FALSE, s->now.shade);
     glUniform4fv(p->shade, 1, s->now.shade + 12);
-    glUniform4fv(p->page, 1, s->now.page);
+    glUniform4fv(p->page, 3, s->now.page);
 #ifdef LIT
     glUniform4fv(p->more, 30, s->now.more);
     glUniform3fv(p->eye, 1, s->now.eye);
@@ -601,10 +601,36 @@ static bool draw_pass(struct FloddSpaces *s, FloddSolid *to, const uint32_t *wor
     return ok;
 }
 
+// What is under the box `first`, if it is one colour, or strips from one to another from the top down, as `ui.shaded` draws them. `page` gets the
+// colour above and the one below, and how far the upper edge of the window is between them and each row of pixels further up.
+static bool page_under(const FloddBatch *b, uint32_t first, float page[12]) {
+    const uint32_t *box = b->boxes + (size_t)first * (FLODD_BOX / 4), *last = box - FLODD_BOX / 4, *at = box;
+    uint32_t end = box[1] >> 16;
+    do {
+        if (at == b->boxes) return false;
+        at -= FLODD_BOX / 4;
+        if ((at[0] & 65535) > (box[0] & 65535) || (at[1] & 65535) < (box[1] & 65535) || at[1] >> 16 < end || at[4] >> 24 != 255 || at[6] || at[7]) return false;
+        end = at[0] >> 16;
+    } while (end > box[0] >> 16);
+    const uint32_t *half = at + (size_t)(last - at) / (FLODD_BOX / 2) * (FLODD_BOX / 4);
+#define MIDDLE(one) ((float)(((one)[0] >> 16) + ((one)[1] >> 16)) / 2)
+    const float from = MIDDLE(at), size = at == last ? 1 : MIDDLE(last) - from, t = (MIDDLE(half) - from) / size;
+#undef MIDDLE
+    for (int i = 0; i < 4; i++) {
+        const float above = (float)(at[4] >> i * 8 & 255), below = (float)(last[4] >> i * 8 & 255);
+        if (fabsf(above + (below - above) * t - (float)(half[4] >> i * 8 & 255)) > 2) return false;
+        page[i] = above / 255;
+        page[4 + i] = below / 255;
+    }
+    page[8] = -from / size;
+    page[9] = -1 / size;
+    return true;
+}
+
 // Whether a space can do without a texture: the window has four samples a pixel and a depth buffer, and the space is not cut off. What fades in the
-// mist shows the page, so then that has to be there in one colour. This saves the chip a copy of the space in each picture. With a mirror, glow or
+// mist shows the page, so then the shaders have to know that. This saves the chip a copy of the space in each picture. With a mirror, glow or
 // sprays it was measured to cost 4 % more on a phone, as those then work on each sample of the window.
-static bool goes_direct(const FloddBatch *b, uint32_t place, const uint32_t *words, uint32_t *first) {
+static bool goes_direct(const FloddBatch *b, uint32_t place, const uint32_t *words, uint32_t *first, float page[12]) {
     uint32_t found = 0;
     for (uint32_t i = 0; i < b->step_count; i++) {
         const FloddStep *step = &b->steps[i];
@@ -615,20 +641,21 @@ static bool goes_direct(const FloddBatch *b, uint32_t place, const uint32_t *wor
     float mirror = 0, mist;
     memcpy(&mist, words + 9, sizeof mist);
     if (words[14]) memcpy(&mirror, words + SPACE_HEAD + (size_t)words[3] * 4 + (size_t)words[11] * 16 + (words[13] ? 16 : 0) + (size_t)words[12] * 12 + 20, sizeof mirror);
-    const uint32_t *page = b->boxes, *box = page + (size_t)*first * (FLODD_BOX / 4);
-    if (mist > 0 && (*first != 1 || (page[0] & 65535) > (box[0] & 65535) || page[0] >> 16 > box[0] >> 16 || (page[1] & 65535) < (box[1] & 65535) || page[1] >> 16 < box[1] >> 16 || page[4] >> 24 != 255 || page[6] || page[7])) return false;
+    const uint32_t *box = b->boxes + (size_t)*first * (FLODD_BOX / 4);
+    if (mist > 0 && !page_under(b, *first, page)) return false;
     const int32_t w = (int32_t)(box[1] & 65535) - (int32_t)(box[0] & 65535), h = (int32_t)(box[1] >> 16) - (int32_t)(box[0] >> 16);
     return !(mirror > 0) && box[0] == box[2] && box[1] == box[3] && box[4] >> 24 == 255 && !box[6] && box[7] == FLODD_STRETCHED << 16 && words[1] == ((uint32_t)w << 16 | (uint32_t)h);
 }
 
-// Draws the solids right into the window, whose depth is clear, over the page, which is the box before.
+// Draws the solids right into the window, whose depth is clear, over the page.
 static bool draw_direct(struct FloddSpaces *s, const FloddBatch *b, int32_t height) {
-    const uint32_t *box = b->boxes + (size_t)s->held.box * (FLODD_BOX / 4), *words = s->held.words, page = b->boxes[4];
+    const uint32_t *box = b->boxes + (size_t)s->held.box * (FLODD_BOX / 4), *words = s->held.words;
     s->told++;
     s->now.pass = WHOLE;
     s->now.high = words[1] & 65535;
     s->now.lens[1] = -s->now.lens[1]; // the window stands on its feet
-    memcpy(s->now.page, (float[]){(float)(page & 255) / 255, (float)(page >> 8 & 255) / 255, (float)(page >> 16 & 255) / 255, 1}, sizeof s->now.page);
+    memcpy(s->now.page, s->held.page, sizeof s->now.page);
+    s->now.page[8] -= (float)height * s->now.page[9];
     glActiveTexture(GL_TEXTURE0 + PICTURE_UNIT);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
@@ -774,7 +801,7 @@ static bool do_spaces(struct FloddSpaces **spaces, GLuint *const *pictures, uint
             if (s->told) start_ahead(s, head[13]); // after the first picture
             uint32_t box = 0;
             const float share = moved == 1 && words[2] >> 31 ? s->share : 1;
-            const bool direct = ok && share == 1 && moved == 1 && samples == 4 && depth >= 16 && goes_direct(b, step->texture, words, &box);
+            const bool direct = ok && share == 1 && moved == 1 && samples == 4 && depth >= 16 && goes_direct(b, step->texture, words, &box, s->held.page);
             if (direct) drop_solid(s, one); // its texture is of no use now
             ok = ok && draw_space(s, one, words, bodies, share, !direct);
             if (ok && (direct || share < 1)) {

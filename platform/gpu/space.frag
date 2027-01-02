@@ -8,7 +8,7 @@ flat in highp vec4 v_look;
 flat in highp vec2 v_face;
 uniform vec3 u_sun;
 uniform vec2 u_air;
-uniform mediump vec4 u_page; // the page behind it when it goes right into the window, or 0
+uniform vec4 u_page[3]; // the page behind it when it goes right into the window: its colour above and below, and how far the first row is between them and each after it; or 0
 #ifdef SURFACES
 in highp vec2 v_spot;
 uniform vec4 u_cover; // the colour without its picture, and 1 if that is here
@@ -82,7 +82,7 @@ void main() {
     mediump float k = v_look.x + v_look.y * facing * open;
     shine *= v_look.z * open;
     mediump float there = v_ink.a * (u_air.y > 0.0 ? clamp(1.0 + deep / u_air.y, 0.0, 1.0) : 1.0);
-    mediump vec4 under = u_page * (1.0 - there);
+    mediump vec4 under = mix(u_page[0], u_page[1], clamp(u_page[2].x + gl_FragCoord.y * u_page[2].y, 0.0, 1.0)) * (1.0 - there);
     o_color = vec4(sqrt(min(ink * k + shine, 1.0)) * there, there) + under;
 #ifdef BLOOM
     if (u_pass == 2) { o_color = vec4(sqrt(min(ink * v_look.w, 1.0)) * there, there); return; }

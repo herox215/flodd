@@ -374,7 +374,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, from, side, to - from, gl.RED, gl.UNSIGNED_BYTE, rows)
     }
     const todo = fetchSteps()
-    const boxAt = i => new Uint32Array(e.memory.buffer, boxes + i * BOX, 8)
+    const boxAt = (i, many = 1) => new Uint32Array(e.memory.buffer, boxes + i * BOX, 8 * many)
     gpu.space?.(todo, pictures, loadPicture, boxAt)
 //#ifdef EFFECT
     gpu.effect(todo, pictures, loadPicture)
@@ -392,7 +392,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
         gl.bindTexture(gl.TEXTURE_2D, pictures[slot])
         drawn = a
 //#ifdef SPACE
-        if (a < count && gpu.space.lay(slot, boxAt(a), boxAt(0)[4], gpu.program, () => drawBoxes(a, a + 1))) drawn++
+        if (a < count && gpu.space.lay(slot, boxAt(a), gpu.program, () => drawBoxes(a, a + 1))) drawn++
 //#endif
       }
       if (op === BEHIND) {
