@@ -2017,7 +2017,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
   cannot use: the notes about traps, the variables of threads, and what Blood repeats at every change of a `Vec`. Long functions of the app stay apart, so the
   browser compiles for the first frame only what that shows: in a planner for meals with three pages 17 % less. It needs `llvm-link`, `llvm-dis` and `llvm-as`, which come with LLVM. `FLODD_SMALL=0` leaves it out.
 - With the npm packages `binaryen` and `esbuild` on the path, the web build also shrinks the module by an eighth and the
-  script by a third. Both are optional.
+  script by a third. Both are optional, and `flodd build` says when one is missing.
 - The script of a page has only what the app's `PARTS` need: without `texts` no input for keyboards, 4 KB.
 - `--strip-blame` leaves out where a trap happened. To find one, build without it. On Android, `out/android/mapping.txt`
   translates the Java names in a crash report.

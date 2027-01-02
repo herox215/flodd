@@ -3,7 +3,7 @@
 #   FLODD_SMALL=0    lets Blood link it alone, to find out whether an error comes from here
 #   FLODD_CALLS=..   the functions that the page calls, see build.sh in platform/web; without it all stay
 # With LLVM's tools beside wasm-ld it goes through packages/command/small/wasm.blood, which saves 5 % compressed. With wasm-opt, from the npm package binaryen,
-# it gets another 9 % smaller. Without them it only gets larger.
+# it gets another 9 % smaller. Without them it only gets larger, and the last line here says what to install.
 set -eu
 app=$1; out=$2; small=$PWD/out/small
 mkdir -p "$small"
@@ -32,3 +32,7 @@ if command -v wasm-opt >/dev/null; then
 fi
 # Functions that are alike get next to each other: packages/command/small/order.blood.
 sh tools/flodd order "$out"
+lacks=
+command -v esbuild >/dev/null || lacks=" esbuild"
+command -v wasm-opt >/dev/null || lacks="$lacks binaryen"
+if [ -n "$lacks" ]; then echo "platform/small: the website is about an eighth smaller after npm install -g$lacks"; fi
