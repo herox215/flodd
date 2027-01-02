@@ -596,7 +596,12 @@ static bool draw_pass(struct FloddSpaces *s, FloddSolid *to, const uint32_t *wor
 #ifdef SPRAYS
     draw_sprays(s);
 #endif
+    if (!direct) {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to->target);
+        glBlitFramebuffer(0, 0, (GLint)to->w, (GLint)to->h, 0, 0, (GLint)to->w, (GLint)to->h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    }
 #ifdef BLOOM
+    // Laid on here it costs each pixel once, and before the samples were put together each of them.
     if (pass == WHOLE && words[15]) {
         glActiveTexture(GL_TEXTURE0 + SEEN_UNIT);
         glEnable(GL_BLEND);
@@ -608,8 +613,6 @@ static bool draw_pass(struct FloddSpaces *s, FloddSolid *to, const uint32_t *wor
     }
 #endif
     if (direct) { glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, (const GLenum[]){GL_DEPTH_ATTACHMENT}); return ok; }
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to->target);
-    glBlitFramebuffer(0, 0, (GLint)to->w, (GLint)to->h, 0, 0, (GLint)to->w, (GLint)to->h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     // The chip need not write these to memory.
     glInvalidateFramebuffer(GL_READ_FRAMEBUFFER, 2, (const GLenum[]){GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT});
     return ok;

@@ -344,16 +344,17 @@ DEVICE.space = (gl, core, link, done, redraw) => {
 //#endif
     gl.disable(gl.DEPTH_TEST)
     gl.disable(gl.CULL_FACE)
+    if (rough) return gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT])
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to.target)
+    gl.blitFramebuffer(0, 0, to.w, to.h, 0, 0, to.w, to.h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
 //#ifdef BLOOM
+    // Laid on here it costs each pixel once, and before the samples were put together each of them.
     if (pass === WHOLE && words[15]) {
       gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_COLOR, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       drawBlur(glow, 0, 0, Math.sqrt(more[51]))
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     }
 //#endif
-    if (rough) return gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT])
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to.target)
-    gl.blitFramebuffer(0, 0, to.w, to.h, 0, 0, to.w, to.h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
     gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT])
   }
 //#ifdef SPRAYS
