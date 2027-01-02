@@ -10,7 +10,7 @@ const H: f32 = 844.0
 const SCALE: f32 = 2.77
 const ROUNDS: u64 = 300
 
-@derive(Copy, Eq) enum Case { Idle, Rebuild, OneRow, OneRowMemo, Scroll, FullScreen, Dimmed, Photos, Cards, Looks, Long, Links, Space(Scene) }
+@derive(Copy, Eq) enum Case { Idle, Rebuild, OneRow, OneRowMemo, Scroll, FullScreen, Dimmed, Photos, Cards, Looks, Long, Links, Drawing, Space(Scene) }
 
 @derive(Copy, Eq) enum Msg { Tap(u64) }
 
@@ -61,6 +61,7 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
         ui.scroll(page) { mut ui => ui.rich(text, th.body(), flodd.Style { w: .Fill }) { n => Msg.Tap(n) } }
         return
     }
+    if s.which is .Drawing { gauges(s.marked, th, mut ui); return }
     if s.which is .Dimmed {
         ui.stack(page) { mut ui =>
             rows(th, page, mut ui)
@@ -81,6 +82,28 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
     }
 }
 
+/// What a game draws over its picture: a map with points that move, a ring that fills, two sticks and a curve. All of it changes with each picture.
+fn gauges(n: u64, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let t = (n % 628).to_f32() * 0.01
+    ui.draw(W, 400.0) { mut d =>
+        d.circle(80.0, 80.0, 70.0, th.surface)
+        for i in 0..24u64 {
+            let a = t + i.to_f32() * 0.7
+            d.circle(80.0 + a.cos() * (10.0 + i.to_f32() * 2.0), 80.0 + a.sin() * (10.0 + i.to_f32() * 2.0), 2.0, th.accent)
+        }
+        let ring: Vec<(f32, f32)> = []
+        for i in 0..48u64 { let a = t * 0.1 + i.to_f32() * 0.1; ring.push((300.0 + a.cos() * 50.0, 80.0 + a.sin() * 50.0)) }
+        d.line(ring, 8.0, th.accent)
+        for x in [80.0f32, 310.0] {
+            d.circle(x, 300.0, 56.0, th.surface)
+            d.circle(x + t.cos() * 20.0, 300.0 + t.sin() * 20.0, 24.0, th.muted)
+        }
+        let curve: Vec<(f32, f32)> = []
+        for i in 0..60u64 { curve.push((20.0 + i.to_f32() * 6.0, 200.0 + (t * 3.0 + i.to_f32() * 0.3).sin() * 20.0)) }
+        d.line(curve, 2.0, th.text)
+    }
+}
+
 fn at(times: [u64], part: u64) -> str {
     let tenth = times[(times.len() - 1) * part / 100] / 100
     "${tenth / 10}.${tenth % 10}"
@@ -91,7 +114,7 @@ fn change(which: Case, i: u64, mut host: flodd.embed.Host<State, Msg>) {
     match which {
         .Idle | .Space(_) => ()
         .Rebuild => host.app.refresh()
-        .Links => { host.app.state.marked = i; host.app.refresh() }
+        .Links | .Drawing => { host.app.state.marked = i; host.app.refresh() }
         .OneRow | .OneRowMemo => { host.app.state.marked = i % 8; host.app.refresh() }
         .Scroll | .Photos | .Cards | .Looks | .Long => { let _ = host.app.event(.Wheel { x: 50.0, y: 50.0, dy: 7.0 }, view, on) }
         .FullScreen | .Dimmed => { host.app.state.dark = !host.app.state.dark; host.app.refresh() }
@@ -171,7 +194,7 @@ fn measure(which: Case, name: str, reading: bool, fonts: [u8], photo: Vec<u8> = 
 struct Job { name: str, which: Case, rounds: u64, boxes: bool = false, pixels: bool = false, reading: bool = false, chip: bool = false }
 
 /// The cases for tools/speed.sh. `start` opens the app and shows its first frame, again and again.
-const JOBS: [Job; 17] = [
+const JOBS: [Job; 18] = [
     Job { name: "start", which: .Idle, rounds: 1, boxes: true }
     Job { name: "idle", which: .Idle, rounds: 1000000 }
     Job { name: "rebuild", which: .Rebuild, rounds: 300 }
@@ -180,6 +203,7 @@ const JOBS: [Job; 17] = [
     Job { name: "scroll", which: .Scroll, rounds: 5000 }
     Job { name: "long", which: .Long, rounds: 3000 }
     Job { name: "links", which: .Links, rounds: 40 }
+    Job { name: "drawing", which: .Drawing, rounds: 200, boxes: true }
     Job { name: "boxes", which: .Scroll, rounds: 5000, boxes: true }
     Job { name: "pixels", which: .Scroll, rounds: 60, pixels: true }
     Job { name: "reader", which: .Scroll, rounds: 3000, reading: true }
