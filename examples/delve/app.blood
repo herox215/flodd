@@ -144,12 +144,12 @@ fn State.move_on(mut s: State, t: f32) {
         s.steps += 1
         if s.page is .Bench && s.steps % 20 == 0 { s.blast() }
     }
-    s.grow(if s.near { 2 } else { 4 })
+    s.grow(if s.near { 4 } else { 8 })
     s.aim = if s.page is .Play { s.world.ray(s.eye(), s.ahead(), 6.0) } else { .None }
 }
 
-/// Shows the next plots and makes those that are still missing, the nearest ones first. One of them takes about as long as all the rest of a picture,
-/// so each picture has time for a few only, and none comes late.
+/// Shows the next plots and makes those that are still missing, the nearest ones first. To show one takes about as long as all the rest of a picture,
+/// and to make one half of that, so each picture has time for a few only, and none comes late.
 fn State.grow(mut s: State, most: u64) {
     let (i, k) = plot_of(s.eye())
     if s.from != .Some((i, k)) {
@@ -173,7 +173,7 @@ fn State.grow(mut s: State, most: u64) {
             // Those around it are further out, and come next.
             if !s.world.plots[p].whole { break }
             s.world.plots[p].shown = true
-            done += 1
+            done += 2
         }
         s.unseen += 1
     }
