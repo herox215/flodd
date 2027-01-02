@@ -50,13 +50,8 @@ pub fn Near.fill(mut n: Near, count: u64, cell: f32, at: (u64) -> (f32, f32)) {
 @overflow(wrap)
 priv fn Near.sort(mut n: Near, cell: f32) {
     let count = n.px.len()
-    let (x0, y0, x1, y1) = (1.0e30f32, 1.0e30f32, -1.0e30f32, -1.0e30f32)
-    for i in 0..count {
-        let (x, y) = (n.px[i], n.py[i])
-        x0 = std.f32.min(x0, x); x1 = std.f32.max(x1, x)
-        y0 = std.f32.min(y0, y); y1 = std.f32.max(y1, y)
-    }
-    if count == 0 { x0 = 0.0; y0 = 0.0; x1 = 0.0; y1 = 0.0 }
+    let (x0, x1) = ends(n.px)
+    let (y0, y1) = ends(n.py)
     let cell = std.f32.max(cell, 1.0e-6)
     let most = (count * ROOMY + 64).to_f32()
     while ((x1 - x0) / cell + 1.0) * ((y1 - y0) / cell + 1.0) > most { cell *= 1.5 }
@@ -66,31 +61,44 @@ priv fn Near.sort(mut n: Near, cell: f32) {
     n.by = 0.9999 / cell
     n.across = ((x1 - x0) * n.by).to_u64() + 1
     n.down = ((y1 - y0) * n.by).to_u64() + 1
-    let cells = n.across * n.down
-    n.first.clear()
-    as_long(mut n.first, cells + 1)
-    n.cells.clear()
-    for i in 0..count {
-        let c = ((n.py[i] - y0) * n.by).to_u64() * n.across + ((n.px[i] - x0) * n.by).to_u64()
-        n.cells.push(c.to_u32())
-        n.first[c] += 1
-    }
-    // Each cell begins where the one before ends. It is counted down while the things are put there, from the last one on.
-    let sum: u32 = 0
-    for c in 0..cells + 1 { sum += n.first[c]; n.first[c] = sum }
+    zeros(mut n.first, n.across * n.down + 1)
+    as_long(mut n.cells, count)
     as_long(mut n.who, count)
     as_long(mut n.xs, count + 3)
     as_long(mut n.ys, count + 3)
-    let i = count
+    lay_out(n.px, n.py, (x0, y0, n.by), n.across, mut n.first, mut n.cells, mut n.who, mut n.xs, mut n.ys)
+}
+
+/// The smallest and the largest number.
+priv fn ends(all: [f32]) -> (f32, f32) {
+    if all.len() == 0 { return (0.0, 0.0) }
+    let (low, high) = (1.0e30f32, -1.0e30f32)
+    for v in all { if v < low { low = v }; if v > high { high = v } }
+    (low, high)
+}
+
+/// Puts the things cell by cell. It has the lists as slices, because each place of a `Vec` in a struct costs a question whether somebody else has it too.
+@overflow(wrap)
+priv fn lay_out(px: [f32], py: [f32], from: (f32, f32, f32), across: u64, mut first: [u32], mut cells: [u32], mut who: [u32], mut xs: [f32], mut ys: [f32]) {
+    let (x0, y0, by) = from
+    for i in 0..px.len() {
+        let c = ((py[i] - y0) * by).to_u64() * across + ((px[i] - x0) * by).to_u64()
+        cells[i] = c.to_u32()
+        first[c] += 1
+    }
+    // Each cell begins where the one before ends. It is counted down while the things are put there, from the last one on.
+    let sum: u32 = 0
+    for c in 0..first.len() { sum += first[c]; first[c] = sum }
+    let i = px.len()
     while i > 0 {
         i -= 1
-        let c = n.cells[i].to_u64()
-        let to = n.first[c] - 1
-        n.first[c] = to
+        let c = cells[i].to_u64()
+        let to = first[c] - 1
+        first[c] = to
         let to = to.to_u64()
-        n.who[to] = i.to_u32()
-        n.xs[to] = n.px[i]
-        n.ys[to] = n.py[i]
+        who[to] = i.to_u32()
+        xs[to] = px[i]
+        ys[to] = py[i]
     }
 }
 
@@ -177,18 +185,15 @@ priv fn cells_beside(first: [u32], across: u64, down: u64, c: u64) -> (u64, u64,
 pub fn Near.apart(mut n: Near, gap: f32, mut xs: Vec<f32>, mut ys: Vec<f32>) {
     let count = n.who.len()
     // The sums of the things cell by cell, where their places as they came are not needed any more.
-    n.px.clear()
-    n.py.clear()
-    as_long(mut n.px, count + 3)
-    as_long(mut n.py, count + 3)
+    zeros(mut n.px, count + 3)
+    zeros(mut n.py, count + 3)
     sum_apart(n.first, n.across, n.down, n.xs, n.ys, std.f32.min(std.f32.max(gap, 0.0), 0.9999 / n.by), mut n.px, mut n.py)
     as_long(mut xs, count)
     as_long(mut ys, count)
     for k in 0..count { let i = n.who[k].to_u64(); xs[i] = n.px[k]; ys[i] = n.py[k] }
 }
 
-/// It has the lists as slices, because each place of a `Vec` in a struct costs a question whether somebody else has it too. And it does not ask whether one of
-/// the four is close at all, because mostly one is, and a wrong guess of the processor takes longer than the numbers.
+/// It does not ask whether one of the four is close at all, because mostly one is, and a wrong guess of the processor takes longer than the numbers.
 @overflow(wrap)
 priv fn sum_apart(first: [u32], across: u64, down: u64, xs: [f32], ys: [f32], gap: f32, mut px: [f32], mut py: [f32]) {
     let (far, half, least, none) = (all4(gap * gap), all4(gap * 0.5), all4(1.0e-12), all4(0.0))
@@ -267,3 +272,12 @@ priv fn as_long<T: std.Default>(mut v: Vec<T>, count: u64) {
     v.reserve(count - v.len())
     for _ in v.len()..count { v.push(T.default()) }
 }
+
+/// The same, and all of it is zero.
+priv fn zeros<T: std.Default>(mut v: Vec<T>, count: u64) {
+    v.truncate(count)
+    clear_all(mut v)
+    as_long(mut v, count)
+}
+
+priv fn clear_all<T: std.Default>(mut all: [T]) { for i in 0..all.len() { all[i] = T.default() } }

@@ -134,3 +134,16 @@ test "a swarm with no gap, one that is lost or nobody else stays where it is" {
     n.apart(4.0, mut xs, mut ys)
     assert xs == [0.0] && ys == [0.0]
 }
+
+test "a place that is no number, or far out, holds nobody up" {
+    let n = Near.new()
+    let (none, far) = (0.0f32 / 0.0, 1.0f32 / 0.0)
+    let (xs, ys) = (Vec.new<f32>(), Vec.new<f32>())
+    n.fill(2, 5.0) { _ => (none, none) }
+    n.apart(5.0, mut xs, mut ys)
+    for odd in [none, far, -far] {
+        n.fill(3, 5.0) { i => if i == 1 { (odd, 3.0) } else { (3.0, 3.0) } }
+        n.apart(5.0, mut xs, mut ys)
+        assert (xs[2] - xs[0] - 5.0).abs() < 0.001 && xs[1] == 0.0
+    }
+}
