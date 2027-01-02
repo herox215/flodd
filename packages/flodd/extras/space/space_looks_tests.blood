@@ -24,7 +24,10 @@ priv fn looks_page(s: Demo, mut ui: Ui<Say>) {
                 g.block(Solid { at: V3.of(0.0, 1.0, 0.0), color: Color.hex(0xff0000), gloss: 0.0 })
             }
             4 => g.figure(TWIG, [BEND.at(s.level, 1.0, true)], Solid { size: V3.all(2.0), ..FLAT })
-            6 => for i in 0..300u64 { g.figure(TWIG, [BEND.at(s.level + (i / 2).to_f32() * 0.137)], Solid { at: V3.of(i.to_f32() * 0.01 - 1.5, 0.0, 0.0), ..FLAT }) }
+            6 => for i in 0..300u64 {
+                let (bend, solid) = (BEND.at(s.level + (i / 2).to_f32() * 0.137, if i % 2 == 0 { 1.0 } else { 0.4 }), Solid { at: V3.of(i.to_f32() * 0.01 - 1.5, 0.0, 0.0), ..FLAT })
+                if i % 2 == 0 { g.figure(TWIG, [bend], solid) } else { g.figure(TWIG, [BEND.at(0.3, 0.0), bend], solid) }
+            }
             _ => g.figure(TWIG, [BEND.at(0.0), BEND.at(1.0, 1.0, true)], Solid { size: V3.all(2.0), ..FLAT })
         }
     }
@@ -102,7 +105,7 @@ test "figures that stand alike share their bones, and of hundreds all that are c
             e.app.refresh()
             let _ = e.look(32.0 + step.to_f64() * 16.0)
             let s = e.app.ui.tree.extras.spaces[0]
-            // The first 64 are as exact as ever, and the movement takes a second, which is 60 more.
+            // One that names another movement without any weight stands alike too. The first 64 are as exact as ever, and the movement takes a second, which is 60 more.
             assert s.figures.len() > 64 && s.figures.len() <= 64 + 61 && s.bones.len() == s.figures.len() * 2
             for i in 0..300u64 {
                 let at = (e.app.state.level + (i / 2).to_f32() * 0.137)

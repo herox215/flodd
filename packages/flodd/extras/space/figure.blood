@@ -67,15 +67,18 @@ priv fn Space.stance<Msg>(mut g: Space<Msg>, mesh: u32, acts: [ClipAt]) -> u64 {
     let many = g.figures.len() >= OWN_STANCES
     let key = mesh.to_u64()
     let near: [ClipAt; 4] = [ClipAt { clip: 0, t: 0.0, weight: 0.0, seconds: 0.0 }; 4]
-    let some = many && acts.len() <= near.len()
-    for i in 0..acts.len() {
-        let a = if some { g.nearly(mesh, acts[i]) } else { acts[i] }
-        if some { near[i] = a }
-        for v in [a.clip, a.t.to_bits(), a.weight.to_bits()] { key = (key ^ v.to_u64()).wrapping_mul(0x9e37_79b9_7f4a_7c15); key ^= key >> 29 }
-    }
+    let some = acts.len() <= near.len()
+    // A movement without any weight changes nothing, and how much there is of a single one does not matter.
+    let n: u64 = 0
+    if some { for a in acts {
+        let a = if many { g.nearly(mesh, a) } else { a }
+        if a.weight > 0.0 { near[n] = a; n += 1 }
+    } }
+    if n == 1 { near[0].weight = 1.0 }
+    let acts = if some { near[0..n] } else { acts }
+    for a in acts { for v in [a.clip, a.t.to_bits(), a.weight.to_bits()] { key = (key ^ v.to_u64()).wrapping_mul(0x9e37_79b9_7f4a_7c15); key ^= key >> 29 } }
     let at: u64 = 0
     for f in g.figures { if f.key == key { return at }; at += 1 }
-    let acts = if some { near[0..acts.len()] } else { acts }
     let (clip, t) = if acts.is_empty() { (0u32, 0.0f32) } else { (acts[0].clip, acts[0].t) }
     let stance = stand(g.meshes[mesh.to_u64()].rig, acts, mut g.bones)
     g.figures.push(Stance { key, mesh, clip, t, ..stance })
