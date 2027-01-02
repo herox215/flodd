@@ -1,0 +1,155 @@
+namespace flodd
+
+/// A floor at `y` 500, and on it a wall of crates of 40 by 40.
+priv fn wall_of_crates(wide: u64, high: u64) -> FlatBodies {
+    let b = FlatBodies.new()
+    let _ = b.wall(0.0, 520.0, 20000.0, 40.0)
+    for row in 0..high { for k in 0..wide { let _ = b.block(600.0 + k.to_f32() * 42.0, 480.0 - row.to_f32() * 40.0, 40.0, 40.0) } }
+    b
+}
+
+priv fn FlatBodies.run(mut b: FlatBodies, seconds: f32) { for _ in 0..(seconds * 60.0).to_u64() { b.step(0.016666668) } }
+
+/// Whether all of them are in the plane, and how far the deepest is in the floor.
+priv fn FlatBodies.flat_and_deep(b: FlatBodies) -> (bool, f32) {
+    let (flat, deep) = (true, -1.0e9f32)
+    for i in 2..b.world.bodies.len() {
+        let (at, q) = (b.world.place(i), std.simd.f32x4.to_array(b.world.turns[i]))
+        flat = flat && at.z == 0.0 && q[0] == 0.0 && q[1] == 0.0
+        deep = std.f32.max(deep, (std.simd.f32x4.lane(b.world.spans[i], 1) - at.y) * METRE - 500.0)
+    }
+    (flat, deep)
+}
+
+test "crates stand as they were stacked, a ball knocks them over, and all comes to rest in the plane" {
+    let b = wall_of_crates(3, 10)
+    b.run(2.0)
+    assert b.place(30) == (684.0, 120.0, 0.0) && b.hits.is_empty() && b.world.awake.is_empty()
+    let ball = b.ball(100.0, 250.0, 20.0, 30.0)
+    b.throw(ball, 1500.0, -100.0)
+    let hit = false
+    for _ in 0..40u64 { b.step(0.016666668); hit = hit || b.hits.any({ h => h.0 == ball && h.1 > 100.0 }) }
+    assert hit && b.world.awake.len() > 8
+    b.run(20.0)
+    let (flat, deep) = b.flat_and_deep()
+    assert flat && deep < 2.0 && b.place(30).1 > 200.0
+    // The ball may still roll away.
+    assert b.world.awake.len() < 3
+}
+
+test "a slope holds a crate that is rough enough, and balls roll down" {
+    // Down to the right, by 20 degrees: its tangent is 0.36.
+    for (friction, slides) in [(0.6f32, false), (0.1, true)] {
+        let b = FlatBodies.new()
+        b.friction = friction
+        let _ = b.wall(0.0, 500.0, 4000.0, 40.0, 20.0)
+        let (x, y) = (-400.0f32, 500.0f32 - 400.0 * 0.36397 - 20.0 / 0.93969)
+        let crate = b.block(x, y - 21.0 / 0.93969, 40.0, 40.0, 1.0, 20.0)
+        let ball = b.ball(x + 200.0, y + 200.0 * 0.36397 - 21.0 / 0.93969, 20.0)
+        b.run(1.0)
+        let ((cx, _, turn), (bx, _, rolled)) = (b.place(crate), b.place(ball))
+        assert (cx - x > 50.0) == slides && (cx - x < 2.0) != slides && (turn - 20.0).abs() < 2.0
+        assert bx - x - 200.0 > 90.0 && b.speed(ball).0 > 150.0 && b.speed(ball).1 > 50.0
+        // Clockwise, as a wheel that goes to the right.
+        assert rolled > 0.0 || slides
+    }
+}
+
+test "what lay on one that is taken away falls, also when it has slept for long" {
+    let b = wall_of_crates(1, 5)
+    b.run(3.0)
+    b.remove(2)
+    b.run(3.0)
+    let heights: Vec<f32> = []
+    for i in [1u64, 3, 4, 5] { heights.push((b.place(i).1 / 40.0).round() * 40.0) }
+    assert heights == [480.0, 440.0, 400.0, 360.0] && b.find(600.0, 440.0) == .Some(3) && b.find(600.0, 320.0) is .None
+    // Its number stays its own, and nothing happens to one that is gone.
+    assert b.block(900.0, 100.0, 10.0, 10.0) == 6
+    b.remove(2)
+    b.throw(2, 100.0, 0.0)
+    b.run(1.0)
+    assert b.find(900.0, 494.0) == .Some(6) && b.moving == 5
+}
+
+test "one finds what is at a place, and a blast throws it away from there" {
+    let b = FlatBodies.new()
+    b.gravity = 0.0
+    let (long, round) = (b.block(200.0, 100.0, 100.0, 10.0, 1.0, 45.0), b.ball(100.0, 100.0, 10.0))
+    // Down to the right, as a sprite with this turn.
+    assert b.find(230.0, 130.0) == .Some(long) && b.find(230.0, 70.0) is .None && b.find(107.0, 107.0) == .Some(round) && b.find(108.0, 108.0) is .None
+    b.blast(150.0, 100.0, 100.0, 400.0)
+    assert b.speed(long) == (200.0, 0.0) && b.speed(round) == (-200.0, 0.0)
+    b.run(0.5)
+    assert (b.place(long).0 - 300.0).abs() < 1.0 && (b.place(round).0 - 0.0).abs() < 1.0 && (b.place(long).2 - 45.0).abs() < 0.01
+}
+
+test "a game runs alike at any number of pictures a second, and a saved one goes on" {
+    let (slow, fast) = (FlatBodies.new(), FlatBodies.new())
+    let _ = slow.ball(0.0, 0.0, 10.0)
+    let _ = fast.ball(0.0, 0.0, 10.0)
+    for _ in 0..30u64 { slow.step(1.0 / 30.0) }
+    let last = 0.0f32
+    for i in 0..144u64 {
+        fast.step(1.0 / 144.0)
+        let y = fast.place(0).1
+        // It never waits for a step, and never jumps.
+        assert i == 0 || y > last && y - last < 8.0
+        last = y
+    }
+    assert (slow.place(0).1 - last).abs() < 1.0 && slow.hits.is_empty()
+    let b = wall_of_crates(2, 3)
+    let ball = b.ball(580.0, 200.0, 12.0, 2.0)
+    b.remove(4)
+    b.run(0.2)
+    let out: Vec<u8> = []
+    Keep.keep(b, mut out)
+    let lost: Vec<str> = []
+    let .Some(again) = Keep.back<FlatBodies>(out, mut lost) else { assert false; return }
+    assert lost.is_empty() && again.speed(ball) == b.speed(ball) && again.find(600.0, 480.0) == b.find(600.0, 480.0) && again.lumps.len() == b.lumps.len()
+    b.run(3.0)
+    again.run(3.0)
+    for i in 1..8u64 { if i != 4 && i != ball { assert (again.place(i).0 - b.place(i).0).abs() < 4.0 && (again.place(i).1 - b.place(i).1).abs() < 4.0 } }
+}
+
+/// From 0 to 1.
+priv fn any_part(mut d: u64) -> f32 { d = (d * 1103515245 + 12345) % 2147483648; (d / 65536).to_f32() / 32768.0 }
+
+test "things of all sizes that rain into a tub stay in it" (seed: u64) {
+    let dice = seed % 1000003 * 7919 + 12345
+    let b = FlatBodies.new()
+    let _ = b.wall(0.0, 620.0, 1000.0, 40.0)
+    let _ = b.wall(-480.0, -700.0, 40.0, 2700.0)
+    let _ = b.wall(480.0, -700.0, 40.0, 2700.0)
+    for i in 0..60u64 {
+        let (x, y) = (any_part(mut dice) * 700.0 - 350.0, 200.0 - i.to_f32() * 30.0)
+        let (w, h) = (8.0 + any_part(mut dice) * 70.0, 8.0 + any_part(mut dice) * 70.0)
+        let _ = if i % 3 == 0 { b.ball(x, y, w * 0.4, 0.5 + any_part(mut dice)) } else { b.block(x, y, w, h, 0.5 + any_part(mut dice), any_part(mut dice) * 360.0) }
+    }
+    for t in 0..720u64 {
+        b.step(0.016666668)
+        for i in 3..63u64 {
+            let (x, y, _) = b.place(i)
+            // What lies under a heavy one that comes down is pressed into the ground for a moment.
+            let deep = if t < 719 { 15.0f32 } else { 2.0 }
+            assert x.abs() < 460.0 + deep && y < 600.0 + deep
+        }
+    }
+}
+
+test "nothing is so fast that it gets through a wall" {
+    for wide in [2.0f32, 10.0, 40.0] {
+        for speed in [500.0f32, 1000.0, 4000.0, 20000.0] {
+            for k in 0..20u64 {
+                let b = FlatBodies.new()
+                b.gravity = 0.0
+                let x = 500.0 + k.to_f32() * 3.7
+                let _ = b.wall(x, 0.0, wide, 400.0)
+                let (ball, box) = (b.ball(0.0, 0.0, 6.0), b.block(0.0, 100.0, 12.0, 30.0))
+                b.throw(ball, speed, 0.0)
+                b.throw(box, speed, 0.0)
+                b.run(1.5)
+                assert b.place(ball).0 < x && b.place(box).0 < x
+            }
+        }
+    }
+}

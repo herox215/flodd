@@ -157,6 +157,7 @@ bodies: { let all = flodd.Bodies.new(); let _ = all.wall(flodd.Solid { }); let _
 near: { let all = flodd.Near.new(); all.fill(s.count, 9.0) { i => (i.to_f32(), 1.0) }; let sum = 0.0f32; all.each(1.0, 1.0, 9.0) { _, x, _ => sum += x }; sum }
 tile_map: { let m = flodd.TileMap.of(["..#"], 32.0, "#", ""); let who = flodd.Runner { vx: s.count.to_f32() }; m.go(mut who, 0.02); who.x }
 flow_field: { let f = flodd.FlowField.new(); f.fill(9, 9, [(3, 3)]) { c, _ => if c == s.count.to_i32() { 0 } else { 1 } }; f.towards(s.count.to_f32(), 1.0).0 }
+flat_bodies: { let b = flodd.FlatBodies.new(); let i = b.block(s.count.to_f32(), 0.0, 9.0, 9.0); let _ = b.ball(5.0, 90.0, 9.0); b.step(0.02); b.place(i).0 }
 full_screen: w.full_screen(.On)
 stay_awake: w.stay_awake(true)
 play: w.play(flodd.Sound { url: "a.mp3" }, .Start)

@@ -1189,6 +1189,8 @@ ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // 
   Right after Escape a browser waits for about a second before it gives the mouse again. `s.mouse.refused` is true where it never does, such as on a phone, so keep another way to look around.
 - A figure is an upright pillar with round ends, `tall` and `wide`. It slides along walls, goes up steps of `step` and ramps of up to 50 degrees, stands on edges, and falls. Each step of stairs must be at least half as deep as
   the figure is wide. `hero.stands` says whether it does, and `hero.at` is the place of its feet. However few pictures a device shows, it never goes through a wall.
+- Move the game by the `seconds` of each picture, once for each. Steps of a fixed length, such as `while s.behind >= 0.016`, show the same picture twice on a screen with 120 a second, and a game looks half as smooth as it could.
+  They are for what has to come out the same each time, such as a benchmark or a simulation that several computers share.
 - A name, a bar of health or a sign over a figure is `ui.over(camera, hero.at.plus(flodd.V3 { y: 2.1 }), 70.0) { mut ui => .. }` after the space, in the same stack and with the same camera. What
   is in it are blocks as everywhere, as sharp and as large near by as far away, up to 70 metres here. It lies over the whole picture, also where a wall hides the figure; ask `walls.ray` when that
   matters. `camera.spot(at, w, h)` is only the place in the box, and `camera.ray(x, y, w, h)` the way back, from the mouse or a finger into the space. `examples/switchback` names its drivers so.
@@ -1293,6 +1295,26 @@ while s.field.next(at.0, at.1) is .Some(next) { at = next }                     
 - To fill 65,000 squares takes 3 ms on a slow server and as long for one figure as for 20,000, who then ask in 0.7 ms. Those who hunt different goals need a field each.
 - For a map of a million squares, which takes 56 ms, `begin` reads the map, and `go_on(20000)` in each step finds the ways in pieces of about 1 ms; until it says that all is done, those
   before count. To read it takes 20 ns for each square. An app with a `FlowField` takes 1.8 KB more, and one without it nothing.
+
+### Crates that fall
+
+Blocks and balls that fall, hit each other, pile up and come to rest are `flodd.FlatBodies`, in pixels and degrees as `ui.sprites` has them. It is the simulation behind `g.matter`, for a game that is seen from the side:
+
+```blood
+let _ = s.bodies.wall(400.0, 580.0, 800.0, 40.0)                                    // never moves: the ground, a wall, a slope with a turn as its last number
+s.crates.push(s.bodies.block(600.0, 540.0, 40.0, 40.0))                             // its number; a density and a turn can follow
+s.bodies.step(seconds)                                                              // in each `.Tick(seconds)`
+let (x, y, turn) = s.bodies.place(crate)                                            // for its sprite
+s.bodies.throw(s.bodies.ball(40.0, 300.0, 12.0, 4.0), 900.0, -200.0)                // a ball four times as heavy as a crate of its size, to the right and a little up
+for (who, hard) in s.bodies.hits { if hard > 300.0 { s.crack(who) } }               // what something hit in this step: for sounds, and for what breaks
+if s.bodies.find(f.x, f.y) is .Some(who) { s.bodies.remove(who) }                   // what is under a finger; what lay on it falls
+```
+
+- What is stacked before the first step stands until something hits it, and what rests costs nothing. 1,000 crates of which all move take 0.9 ms a step on a slow server, and 200 take 0.2 ms.
+- It always goes on in steps of a 60th of a second, and `place` says where things are in this very picture. So a game is no easier on a faster screen, and one with 120 pictures a second still shows a new one each time. Below 20 pictures a second it goes on slower.
+- Nothing gets through a wall, however fast it is. `blast(x, y, reach, speed)` throws all around a place away from it. `gravity` and `friction` can change at any time, and a `gravity` of 0 is a table seen from above.
+- A state with one in it can be saved like any other. An app with it takes 35 KB more, and one without it nothing.
+- What is missing: shapes other than blocks and balls, and anything that holds two of them together, such as a hinge or a rope. What `wall` makes cannot be moved. What is more than a thousand times as heavy as what it hits can throw it much too far. A `flodd.Runner` does not see the crates.
 
 ## Animations and effects from files
 

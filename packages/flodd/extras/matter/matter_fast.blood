@@ -1,0 +1,71 @@
+/// What is so fast that it would be in a wall or behind it at the end of a step.
+namespace flodd.matter
+
+/// Call it after [[World.step]]: what moved farther than half of its size goes back to where it met something, and keeps its speed, so that the next step finds them
+/// together. A long thing counts as the ball that fits into it.
+pub fn World.catch_fast(mut w: World) {
+    for n in 0..w.awake.len() {
+        let i = w.awake[n].to_u64()
+        let b = w.bodies[i]
+        let way = xyz(w.moved[i].a)
+        let r = if b.at.lane(3) > 0.0 { b.at.lane(3) } else { std.f32.min(b.u.lane(3), std.f32.min(b.v.lane(3), b.w.lane(3))) }
+        if dot(way, way) <= r * r { continue }
+        let part = w.met(i, minus(xyz(b.at), way), way, r)
+        if part >= 1.0 { continue }
+        // Only its place changes.
+        w.bodies[i].at = vec(minus(xyz(b.at), times(way, 1.0 - part)), b.at.lane(3))
+        w.cells[i] = key_of(w.bodies[i].at, 1.0 / w.scale.cell, w.grid.mask)
+        w.flags[i] |= LOOKS
+        w.seen[i] = vec(xyz(w.bodies[i].at), 0.0)
+    }
+}
+
+/// After which part of its way a ball meets anything but `me`, or 1 and more.
+@inline(never)
+priv fn World.met(w: World, me: u64, from: flodd.V3, way: flodd.V3, r: f32) -> f32 {
+    let least: f32 = 1.0
+    for o in w.large { if o.to_u64() != me { least = std.f32.min(least, meets(w.bodies[o.to_u64()], from, way, r)) } }
+    let (k, e) = (1.0 / w.scale.cell, w.scale.reach + r)
+    let (c, h) = (plus(from, times(way, 0.5)), flodd.V3 { x: way.x.abs() * 0.5 + e, y: way.y.abs() * 0.5 + e, z: way.z.abs() * 0.5 + e })
+    for z in cell((c.z - h.z) * k)..=cell((c.z + h.z) * k) {
+        for y in cell((c.y - h.y) * k)..=cell((c.y + h.y) * k) {
+            let line = row(y, z)
+            for x in cell((c.x - h.x) * k)..=cell((c.x + h.x) * k) {
+                let at = spot(line, x, w.grid.mask).to_u64()
+                for j in w.grid.start[at].to_u64()..w.grid.start[at + 1].to_u64() {
+                    let o = w.grid.who[j].to_u64()
+                    if o != me { least = std.f32.min(least, meets(w.bodies[o], from, way, r)) }
+                }
+            }
+        }
+    }
+    least
+}
+
+/// The same for one solid. What already touches it may come closer by half of its size, and what is deeper in it until its middle is there.
+priv fn meets(b: Body, from: flodd.V3, way: flodd.V3, r: f32) -> f32 {
+    let p = minus(from, xyz(b.at))
+    for r in [r, r * 0.5, 0.0] {
+        let part: f32 = 2.0
+        if b.at.lane(3) > 0.0 {
+            let (a, h, c) = (dot(way, way), dot(p, way), dot(p, p) - (b.at.lane(3) + r) * (b.at.lane(3) + r))
+            if c <= 0.0 { continue }
+            let d = h * h - a * c
+            if d >= 0.0 && h < 0.0 { part = (-h - d.sqrt()) / a }
+        } else {
+            let (enter, leave, out) = (-1.0e9f32, 1.0e9f32, false)
+            for side in [b.u, b.v, b.w] {
+                let (at, go, half) = (dot(p, xyz(side)), dot(way, xyz(side)), side.lane(3) + r)
+                out = out || at.abs() > half
+                if go.abs() < 1.0e-9 { if at.abs() > half { enter = 2.0e9 }; continue }
+                let (one, two) = ((-half - at) / go, (half - at) / go)
+                enter = std.f32.max(enter, std.f32.min(one, two))
+                leave = std.f32.min(leave, std.f32.max(one, two))
+            }
+            if !out { continue }
+            if enter <= leave && enter >= 0.0 { part = enter }
+        }
+        return part
+    }
+    2.0
+}

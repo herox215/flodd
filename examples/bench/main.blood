@@ -204,7 +204,7 @@ fn measure(which: Case, name: str, reading: bool, fonts: [u8], photo: Vec<u8> = 
 struct Job { name: str, which: Case, rounds: u64, boxes: bool = false, pixels: bool = false, reading: bool = false, chip: bool = false }
 
 /// The cases for tools/speed.sh. `start` opens the app and shows its first frame, again and again.
-const JOBS: [Job; 21] = [
+const JOBS: [Job; 22] = [
     Job { name: "start", which: .Idle, rounds: 1, boxes: true }
     Job { name: "idle", which: .Idle, rounds: 1000000 }
     Job { name: "rebuild", which: .Rebuild, rounds: 300 }
@@ -222,8 +222,9 @@ const JOBS: [Job; 21] = [
     Job { name: "stones", which: .Space(.Stones), rounds: 200, chip: true }
     Job { name: "figures", which: .Space(.Figures), rounds: 30, chip: true }
     Job { name: "pack", which: .Space(.Pack), rounds: 30, chip: true }
-    // Not an app, see walls.blood.
+    // Not an app, see walls.blood and crates.blood.
     Job { name: "walls", which: .Idle, rounds: 20 }
+    Job { name: "crates", which: .Idle, rounds: 100 }
     Job { name: "plane", which: .Plane, rounds: 10, boxes: true }
     Job { name: "world", which: .Space(.World), rounds: 300, chip: true }
     Job { name: "soft-3d", which: .Space(.Solids), rounds: 1, pixels: true }
@@ -269,6 +270,8 @@ pub fn main() fails { std.sys.IoError, std.Malformed, flodd.BadFont, image.Error
         if args.len() > 1 && args[1] == "walls" { std.sys.Stdio.write_out("${walk_town(town(30), 20).0}\n")?; return }
         if args.len() > 1 && args[1] == "heap" { std.sys.Stdio.write_out("${heap(300, 60).0}\n")?; return }
         if args.len() > 1 && args[1] == "heaps" { std.sys.Stdio.write_out(heap_report())?; return }
+        if args.len() > 1 && args[1] == "crates" { let b = crates_of(50, 20); std.sys.Stdio.write_out("${throw_crates(mut b, 1000, 100).0}\n")?; return }
+        if args.len() > 1 && args[1] == "stacks" { std.sys.Stdio.write_out(crates_report())?; return }
         if args.len() > 1 && args[1] == "town" { std.sys.Stdio.write_out(walls_report())?; return }
         if args.len() > 1 {
             for j in JOBS {
@@ -295,6 +298,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, flodd.BadFont, image.Error
         std.sys.Stdio.write_out(measure(.Looks, "the same with looks", false, fonts)?)?
         std.sys.Stdio.write_out(measure(.Photos, "scroll a list of photos", false, fonts, std.sys.Fs.read("assets/valley.jpg")?)?)?
         std.sys.Stdio.write_out(walls_report())?
+        std.sys.Stdio.write_out(crates_report())?
         std.sys.Stdio.write_out(measure(.Plane, "a game with 20000 figures", false, fonts)?)?
         std.sys.Stdio.write_out("with a screen reader or keyboard user\n")?
         std.sys.Stdio.write_out(measure(.OneRow, "one checkbox of 1000 rows", true, fonts)?)?

@@ -172,6 +172,7 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - A game on a plane draws thousands of figures and shots with `ui.sprites` from one sheet of pictures, and `flodd.Near` says who is near whom: the guide, "Sprites", and `examples/moths`.
 - A game that runs and jumps takes `flodd.TileMap`, whose levels are text, and `flodd.Runner`: the guide, "Worlds of tiles", and `examples/rivet`.
 - A crowd that goes to the same goal asks one `flodd.FlowField` for its way: the guide, "Ways for a crowd", and `examples/hedgerow`.
+- Crates and balls that fall, pile up and are knocked over are `flodd.FlatBodies`: the guide, "Crates that fall".
 - Confetti, snow, sparks and other small things that fly over a page are `ui.particles`. They cost no build of the view.
 - An animation from a designer is `ui.lottie` after `flodd lottie FILE.json`, a shader `ui.effect` after `flodd effect FILE.frag`, or `ui.picture_effect` when it reads photos. `ui.space_effect` shows a space through one, such as a drawing with a pen: the guide, "Animations and effects from files", and `examples/effects`.
 - A video is `ui.video`, a web page inside the app `ui.web_page`, a GIF `ui.moving_image`: the guide, "Videos, moving pictures and web pages". An answer in Markdown is `ui.markdown`, numbers are `ui.chart`.
