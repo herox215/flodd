@@ -247,7 +247,8 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       now = which
       group = next
 //#ifdef LAMPS
-      if (!cast) gl.uniform1f(at[which].edge, EDGES[m.extras >> 5 & 7])
+      const rim = m.extras >> 5 & 7
+      if (!cast && at[which].rim !== rim) gl.uniform1f(at[which].edge, EDGES[at[which].rim = rim])
 //#endif
 //#ifdef SURFACES
       if (!cast) coverWith(last >>> 16, m.extras >>> 8, at[which])

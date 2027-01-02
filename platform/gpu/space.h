@@ -34,7 +34,7 @@ typedef struct {
 } FloddSolid;
 
 // A program that draws solids, where its numbers are, and which numbers it has.
-typedef struct { GLuint id; bool ready; GLint lens, sun, air, frame, time, cover, to, shade, more, eye, pass, page, edge; uint32_t told, ink; } FloddProgram;
+typedef struct { GLuint id; bool ready; GLint lens, sun, air, frame, time, cover, to, shade, more, eye, pass, page, edge; uint32_t told, ink, rim; } FloddProgram;
 
 // Two buffers, which serve all spaces.
 typedef struct {
@@ -459,7 +459,8 @@ __attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uin
         group = next;
 #ifdef LAMPS
         static const float edges[] = {1e9f, 0.25f, 0.354f, 0.5f, 0.7072f, 1, 1.4143f, 2}; // see `Mesh.longest_edge`
-        if (!cast) glUniform1f(program->edge, edges[mesh->extras >> 5 & 7]);
+        const uint32_t rim = (mesh->extras >> 5 & 7) + 1; // 0 as long as the program knows none
+        if (!cast && program->rim != rim) glUniform1f(program->edge, edges[(program->rim = rim) - 1]);
 #endif
 #ifdef SURFACES
         if (!cast) cover_with(s, run[3] >> 16, mesh->extras >> 8, program);
