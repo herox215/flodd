@@ -6,7 +6,7 @@ import { extname } from "node:path"
 import { createRequire } from "node:module"
 const { chromium } = createRequire(import.meta.url)("playwright")
 
-const KINDS = { ".html": "text/html", ".wasm": "application/wasm", ".fonts": "application/octet-stream", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp" }
+const KINDS = { ".html": "text/html", ".wasm": "application/wasm", ".fonts": "application/octet-stream", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".svg": "image/svg+xml" }
 
 // `app` is the name of the example.
 export const pagesOf = async app => {
@@ -63,7 +63,7 @@ export const pagesOf = async app => {
         }
         return
       }
-      window.clock = 0
+      window.clock = 1 // the page takes 0 for a picture that was never there
       const ask = requestAnimationFrame.bind(window)
       performance.now = () => window.clock
       Object.defineProperty(AnimationTimeline.prototype, "currentTime", { get: () => window.clock })

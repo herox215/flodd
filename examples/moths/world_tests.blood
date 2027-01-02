@@ -1,0 +1,37 @@
+namespace moths
+
+priv fn played(seed: u32, weight: u64, steps: u64) -> World {
+    let w = World.of(seed, weight)
+    for i in 0..steps { w.step(Wish { x: wave(i.to_f32() * 0.02) }, 0.0166667) }
+    w
+}
+
+test "the same seed plays the same night, and another one another" {
+    let (a, b, c) = (played(5, 0, 1200), played(5, 0, 1200), played(6, 0, 1200))
+    assert a.moths == b.moths && a.caught == b.caught && a.light == b.light && a.moths != c.moths
+    // Without anybody who aims, sparks still find moths, and motes come to who walks there.
+    assert a.caught > 10 && a.motes_had > 0 && a.light < a.most
+}
+
+test "a benchmark keeps its weight and its light" {
+    let w = played(5, 1, 240)
+    assert w.moths.len() == 4000 && w.queens.len() == 12 && w.dust.len() > 2000 && w.light == w.most
+}
+
+test "moths crowd the light, but not one place" {
+    let w = World.of(5, 0)
+    for _ in 0..200 { w.arrive(300.0) }
+    for _ in 0..400 { w.shot = 1.0; w.safe = 1.0; w.step(Wish { }, 0.0166667) }
+    w.near.fill(w.moths.len(), 8.0) { i => (w.moths[i].x, w.moths[i].y) }
+    let close = 0u64
+    w.near.pairs(4.0) { _, _, _, _ => close += 1 }
+    assert w.moths.len() > 200 && close < 12
+}
+
+test "a gift costs motes, and oil gives light" {
+    let w = World.of(5, 0)
+    w.motes_had = 9
+    w.light = 20.0
+    w.take(4)
+    assert w.motes_had == 1 && w.level == 2 && w.most == 120.0 && w.light == 65.0
+}

@@ -1,0 +1,127 @@
+/// The picture of the night wood. The parts of `assets/moths.svg` lie in `SHEET`.
+namespace moths
+
+const NIGHT: flodd.Color = flodd.Color { r: 9, g: 19, b: 24 }
+const FLAP: [flodd.Patch; 4] = [
+    flodd.Patch { x: 0.0, y: 0.0, w: 48.0, h: 48.0 }, flodd.Patch { x: 48.0, y: 0.0, w: 48.0, h: 48.0 }
+    flodd.Patch { x: 96.0, y: 0.0, w: 48.0, h: 48.0 }, flodd.Patch { x: 48.0, y: 0.0, w: 48.0, h: 48.0 }
+]
+const QUEEN: [flodd.Patch; 2] = [flodd.Patch { x: 0.0, y: 50.0, w: 128.0, h: 124.0 }, flodd.Patch { x: 128.0, y: 50.0, w: 124.0, h: 124.0 }]
+const WICK: [flodd.Patch; 2] = [flodd.Patch { x: 152.0, y: 1.0, w: 52.0, h: 56.0 }, flodd.Patch { x: 204.0, y: 1.0, w: 50.0, h: 56.0 }]
+const GLOW: flodd.Patch = flodd.Patch { x: 256.0, y: 0.0, w: 128.0, h: 128.0 }
+const DARK: flodd.Patch = flodd.Patch { x: 385.0, y: 1.0, w: 126.0, h: 126.0 }
+const DUST: flodd.Patch = flodd.Patch { x: 255.0, y: 128.0, w: 25.0, h: 25.0 }
+const SPARK: flodd.Patch = flodd.Patch { x: 283.0, y: 129.0, w: 50.0, h: 22.0 }
+const MOTE: flodd.Patch = flodd.Patch { x: 343.0, y: 128.0, w: 18.0, h: 24.0 }
+const GROUND: flodd.Patch = flodd.Patch { x: 289.0, y: 177.0, w: 126.0, h: 126.0 }
+const TREE: flodd.Patch = flodd.Patch { x: 188.0, y: 170.0, w: 88.0, h: 108.0 }
+/// Grass, a stone, a mushroom and a flower.
+const THINGS: [flodd.Patch; 4] = [
+    flodd.Patch { x: 2.0, y: 184.0, w: 42.0, h: 40.0 }, flodd.Patch { x: 54.0, y: 194.0, w: 40.0, h: 30.0 }
+    flodd.Patch { x: 100.0, y: 192.0, w: 32.0, h: 32.0 }, flodd.Patch { x: 142.0, y: 190.0, w: 24.0, h: 34.0 }
+]
+const WHITE: flodd.Color = flodd.Color { r: 255, g: 255, b: 255 }
+
+/// `short` is the shorter side of the window.
+fn wood(s: State, short: f32, mut ui: flodd.Ui<Msg>) {
+    let w = s.world
+    // The heavy benchmark looks from higher above, so that more is in the picture.
+    let zoom = std.f32.max(short / if w.weight == 2 { 1300.0 } else { 620.0 }, 0.3)
+    ui.sprites("moths.svg", flodd.SpriteSheet { scale: std.f32.ceil(zoom * 2.0) * 0.5 }, flodd.Style { w: .Fill, h: .Fill }) { mut d =>
+        let (jolt_x, jolt_y) = (wave(w.time * 61.0) * w.shake * 7.0, wave(w.time * 53.0) * w.shake * 7.0)
+        d.look(w.x + jolt_x, w.y + jolt_y, zoom)
+        let seen = d.seen()
+        floor(seen, mut d)
+        for m in w.motes { d.sprite(flodd.Sprite { patch: MOTE, x: m.x, y: m.y + wave(w.time * 3.0 + m.x) * 2.0, w: 9.0, h: 12.0 }) }
+        d.sprite(flodd.Sprite { patch: GLOW, x: w.x, y: w.y + 22.0, w: 46.0, h: 16.0, color: flodd.Color { a: 150 } })
+        for m in w.moths {
+            let wide: f32 = if m.strong { 50.0 } else { 34.0 }
+            let color = if m.strong { flodd.Color { r: 255, g: 150, b: 110 } } else { WHITE }
+            d.sprite(flodd.Sprite {
+                patch: FLAP[(w.time * 16.0 + m.beat * 8.0).to_u64() % 4], x: m.x, y: m.y, w: wide, h: wide, turn: std.f32.atan2(m.vy, m.vx) * 57.29578, color
+            })
+        }
+        for q in w.queens {
+            let turn = std.f32.atan2(w.y - q.y, w.x - q.x) * 57.29578
+            d.sprite(flodd.Sprite { patch: QUEEN[(w.time * 7.0).to_u64() % 2], x: q.x, y: q.y, w: 116.0, h: 116.0, turn })
+        }
+        // Wick blinks while nothing hurts.
+        if w.safe <= 0.0 || (w.time * 20.0).to_u64() % 2 == 0 {
+            d.sprite(flodd.Sprite { patch: WICK[w.gait.to_u64() % 2], x: w.x, y: w.y - wave(w.gait * 3.1).abs() * 3.0, w: 46.0, h: 50.0, flip: w.left })
+        }
+        woods(w.x, w.y, seen, mut d)
+        for k in w.sparks {
+            d.sprite(flodd.Sprite { patch: SPARK, x: k.x, y: k.y, w: 44.0, h: 18.0, turn: std.f32.atan2(k.vy, k.vx) * 57.29578, color: flodd.Color { r: 255, g: 214, b: 130 }, glow: 1.0 })
+        }
+        for k in w.dust { d.sprite(flodd.Sprite { patch: DUST, x: k.x, y: k.y, w: 20.0, h: 20.0, glow: 0.3 }) }
+        for e in w.embers {
+            let wide = 4.0 + e.left * 16.0
+            let color = if e.violet { flodd.Color { r: 214, g: 130, b: 255 } } else { flodd.Color { r: 255, g: 176, b: 84 } }
+            d.sprite(flodd.Sprite { patch: GLOW, x: e.x, y: e.y, w: wide, h: wide, color, glow: 1.0 })
+        }
+        let share = std.f32.clamp(w.light / w.most, 0.0, 1.0)
+        let flicker = 1.0 + wave(w.time * 11.0) * 0.02 + wave(w.time * 17.0) * 0.015
+        d.sprite(flodd.Sprite { patch: GLOW, x: w.x + 10.0, y: w.y, w: 420.0 * flicker, h: 420.0 * flicker, color: flodd.Color { r: 255, g: 190, b: 96, a: 90 }, glow: 1.0 })
+        // The night is closer when there is less light.
+        let wide = std.f32.max(seen.w, seen.h) * 1.15 + 160.0
+        let near = if w.weight > 0 { wide * 1.4 } else { std.f32.max(wide, 500.0) * (0.72 + share * 0.5) }
+        dark(w.x, w.y, near, seen, mut d)
+    }
+}
+
+/// The dark with a round hole, and all around it nothing but dark.
+priv fn dark(x: f32, y: f32, wide: f32, seen: flodd.Rect, mut d: flodd.Sprites) {
+    d.sprite(flodd.Sprite { patch: DARK, x, y, w: wide, h: wide })
+    let rim = flodd.Patch { x: 385.0, y: 1.0, w: 2.0, h: 2.0 }
+    let most = std.f32.max(seen.w, seen.h)
+    for side in [-1.0f32, 1.0] {
+        d.sprite(flodd.Sprite { patch: rim, x: x + side * (wide + most) * 0.5, y, w: most, h: most * 3.0 })
+        d.sprite(flodd.Sprite { patch: rim, x, y: y + side * (wide + most) * 0.5, w: wide, h: most })
+    }
+}
+
+/// A number for a place of the grid, always the same one.
+@overflow(wrap)
+priv fn lot(x: i32, y: i32) -> u32 {
+    let h = x.cast_unsigned() * 0x8da6b343 ^ y.cast_unsigned() * 0xd8163841
+    h = (h ^ h >> 13) * 0x5bd1e995
+    h ^ h >> 15
+}
+
+/// Each square of the grid that is seen, and its lot.
+@inline
+priv fn squares(seen: flodd.Rect, side: f32, more: f32, each: (f32, f32, u32) -> ()) {
+    let y = std.f32.floor((seen.y - more) / side)
+    while y * side < seen.y + seen.h + more {
+        let x = std.f32.floor((seen.x - more) / side)
+        while x * side < seen.x + seen.w + more {
+            each(x * side, y * side, lot(x.to_i32_sat(), y.to_i32_sat()))
+            x += 1.0
+        }
+        y += 1.0
+    }
+}
+
+priv fn floor(seen: flodd.Rect, mut d: flodd.Sprites) {
+    squares(seen, 126.0, 0.0) { x, y, _ => d.sprite(flodd.Sprite { patch: GROUND, x: x + 63.0, y: y + 63.0, w: 126.5, h: 126.5 }) }
+    squares(seen, 260.0, 200.0) { x, y, n =>
+        let color = if n & 1 == 0 { flodd.Color { r: 30, g: 74, b: 62, a: 80 } } else { flodd.Color { r: 22, g: 48, b: 84, a: 80 } }
+        d.sprite(flodd.Sprite { patch: GLOW, x: x + (n >> 4 & 255).to_f32(), y: y + (n >> 12 & 255).to_f32(), w: 460.0, h: 380.0, color })
+    }
+    squares(seen, 88.0, 40.0) { x, y, n =>
+        if n & 3 == 0 { return }
+        let what = THINGS[if n & 16 == 0 { 0 } else { (n >> 5).to_u64() % 4 }]
+        d.sprite(flodd.Sprite { patch: what, x: x + (n >> 8 & 63).to_f32(), y: y + (n >> 14 & 63).to_f32(), w: what.w * 0.8, h: what.h * 0.8, flip: n & 4 == 0 })
+    }
+}
+
+/// Trees hide what is behind them, but not Wick.
+priv fn woods(hero_x: f32, hero_y: f32, seen: flodd.Rect, mut d: flodd.Sprites) {
+    squares(seen, 340.0, 200.0) { x, y, n =>
+        if n & 7 > 2 { return }
+        let (x, y) = (x + (n >> 6 & 255).to_f32(), y + (n >> 14 & 255).to_f32())
+        d.sprite(flodd.Sprite { patch: GLOW, x, y: y + 74.0, w: 130.0, h: 40.0, color: flodd.Color { a: 170 } })
+        let hides = (x - hero_x).abs() < 80.0 && (y - hero_y).abs() < 100.0
+        d.sprite(flodd.Sprite { patch: TREE, x, y, w: 132.0, h: 162.0, flip: n & 8 == 0, color: if hides { WHITE.alpha(90) } else { WHITE } })
+    }
+}

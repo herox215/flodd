@@ -1,0 +1,217 @@
+/// Mothlight: Wick walks through a night wood with a lantern, and thousands of moths want its light. Everything on the plane is drawn with `ui.sprites`, in one
+/// call to the graphics chip, and `flodd.Near` says who meets whom. It is played with keys and a mouse, a gamepad or two thumbs.
+namespace moths
+
+@derive(Copy, Eq, flodd.Keep)
+enum Msg { Start, Held, Play, Rest, Title, Trial(u64), Tick(f32, f32, f32), Walk(flodd.Lean), Aim(flodd.Lean), Dash, Gift(u64) }
+
+@derive(Copy, Eq, flodd.Keep)
+enum Page { Title, Play, Rest, Gifts, Over }
+
+@derive(flodd.Keep)
+struct State {
+    page: Page = .Title
+    held: flodd.Controls = flodd.Controls.new()
+    world: World = World.of(7, 0)
+    walk: flodd.Lean = flodd.Lean { }
+    aim: flodd.Lean = flodd.Lean { }
+    dash: bool = false
+    /// The mouse is used since it moved last. Else the sparks find their way themselves.
+    mouse: flodd.Lean = flodd.Lean { }
+    aims: bool = false
+    /// The three gifts to choose from.
+    offer: [u64; 3] = [0, 1, 2]
+    /// Time that the steps of a benchmark still have to catch up with, its pictures, and how long it ran.
+    behind: f32 = 0.0
+    pictures: u64 = 0
+    ran: f32 = 0.0
+}
+
+const GIFTS: [(str, str); 6] = [
+    ("Twin sparks", "One more spark each time"), ("Quick hands", "Sparks fly more often"), ("Hot wick", "Sparks hurt more")
+    ("Long stride", "Wick walks faster"), ("Fresh oil", "More light, at once and for good"), ("Wide glow", "Motes come from farther away")
+]
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { s.world = World.of(7, 0); s.held = w.hold(.Held) }
+        .Held => { s.held.hear(mut w, .Held); s.pressed() }
+        .Play => if s.page is .Rest { s.page = .Play } else { s.begin(0) }
+        .Rest => if s.page is .Play { s.page = .Rest }
+        .Title => { s.page = .Title; s.world = World.of(7, 0) }
+        .Trial(weight) => s.begin(weight)
+        .Walk(a) => s.walk = a
+        .Aim(a) => s.aim = a
+        .Dash => s.dash = true
+        .Gift(k) => if s.page is .Gifts { s.world.take(s.offer[k]); s.page = .Play; s.grow() }
+        .Tick(t, x, y) => {
+            let mouse = flodd.Lean { x, y }
+            if mouse != s.mouse { s.aims = s.aims || s.mouse != flodd.Lean { }; s.mouse = mouse }
+            s.move_on(t)
+        }
+    }
+}
+
+fn State.begin(mut s: State, weight: u64) {
+    s.world = World.of(7919, weight)
+    s.page = .Play
+    s.behind = 0.0
+    s.pictures = 0
+    s.ran = 0.0
+    s.aims = false
+}
+
+priv fn State.pressed(mut s: State) {
+    let yes = s.held.hit("Enter") || s.held.hit("Pad A") || s.held.hit("Pad Start")
+    match s.page {
+        .Title | .Over => {
+            if yes || s.held.hit("Space") { s.begin(0) }
+            if s.held.hit("B") { s.begin(1) }
+            if s.held.hit("N") { s.begin(2) }
+        }
+        .Rest => if yes || s.held.hit("P") || s.held.hit("Escape") { s.page = .Play }
+        .Play => {
+            if s.held.hit("Space") || s.held.hit("Pad A") || s.held.hit("Pad R") { s.dash = true }
+            if s.held.hit("P") || s.held.hit("Escape") || s.held.hit("Pad Start") { s.page = .Rest }
+        }
+        .Gifts => for k in 0..3u64 {
+            let (key, button) = match k { 0 => ("1", "Pad X"), 1 => ("2", "Pad Y"), _ => ("3", "Pad B") }
+            if s.page is .Gifts && (s.held.hit(key) || s.held.hit(button)) { s.world.take(s.offer[k]); s.page = .Play; s.grow() }
+        }
+    }
+}
+
+/// One picture later.
+priv fn State.move_on(mut s: State, t: f32) {
+    if s.world.weight > 0 { s.trial(t); return }
+    let way = s.walk.plus(s.held.way())
+    let look = s.aim.plus(s.held.look())
+    let aim: Option<(f32, f32)> = if look.length() > 0.2 { .Some((look.x, -look.y)) } else if s.aims { .Some((s.mouse.x, s.mouse.y)) } else { .None }
+    s.world.step(Wish { x: way.x, y: -way.y, aim, dash: std.mem.replace(mut s.dash, false) }, std.f32.min(t, 0.0333))
+    s.grow()
+    if s.world.is_over() { s.page = .Over }
+}
+
+/// Offers three gifts when there are motes enough.
+priv fn State.grow(mut s: State) {
+    if s.world.motes_had < s.world.need() || s.world.weight > 0 { return }
+    let first = (s.world.roll() * 6.0).to_u64() % 6
+    let hop = 1 + (s.world.roll() * 2.0).to_u64() % 2
+    s.offer = [first, (first + hop) % 6, (first + 2 * hop) % 6]
+    s.page = .Gifts
+}
+
+/// A benchmark goes in steps of a sixtieth of a second, so that it is the same everywhere, and walks in a large eight.
+priv fn State.trial(mut s: State, t: f32) {
+    s.pictures += 1
+    s.ran += t
+    s.behind = std.f32.min(s.behind + t, 0.05)
+    while s.behind >= 0.016 {
+        s.behind -= 0.0166667
+        let at = s.world.time * 0.5
+        s.world.step(Wish { x: wave(at) * 0.9, y: wave(at * 2.0) * 0.9, aim: .Some((wave(at * 3.0), wave(at * 3.0 + 1.5708))) }, 0.0166667)
+    }
+    if s.ran >= 40.0 { s.page = .Over }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.dark().with_accent(.Some(flodd.Color.hex(0xffc35c)))
+    let window = ui.window()
+    ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: NIGHT }) { mut ui =>
+        let m = ui.mouse()
+        let (x, y) = if m.here { (m.x - m.w * 0.5, m.y - m.h * 0.5) } else { (0.0f32, 0.0f32) }
+        ui.every_frame(s.page is .Play) { t => .Tick(t, x, y) }
+        ui.label("The night wood")
+        wood(s, std.f32.min(window.w, window.h), mut ui)
+        let edge = ui.insets
+        let pad = flodd.Insets { l: edge.l + 20.0, t: edge.t + 16.0, r: edge.r + 20.0, b: edge.b + 20.0 }
+        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad }) { mut ui =>
+            top(s, th, mut ui)
+            if s.page is .Play && s.world.weight == 0 && !ui.has_mouse() { thumbs(s, th, mut ui) }
+        }
+        if s.page is .Play { return }
+        ui.scroll(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center, gap: 16.0, pad, bg: flodd.Color { r: 3, g: 5, b: 13, a: 150 } }) { mut ui =>
+            match s.page {
+                .Gifts => gifts(s, th, mut ui)
+                .Over => over(s, th, mut ui)
+                _ => title(s, th, mut ui)
+            }
+        }
+    }
+}
+
+/// The light, the time and the next gift.
+priv fn top(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let w = s.world
+    if s.page is .Title { return }
+    if w.weight > 0 {
+        ui.text("${w.moths.len()} moths, ${w.dust.len()} grains of dust, ${w.sparks.len()} sparks", th.body())
+        return
+    }
+    ui.column(flodd.Style { w: .Fill, cross: .Center, gap: 8.0 }) { mut ui =>
+        ui.label("Light")
+        ui.stack(flodd.Style { w: .Px(260.0), h: .Px(10.0), radius: 5.0, bg: th.text.alpha(40) }) { mut ui =>
+            ui.box(flodd.Style { w: .Px(260.0 * std.f32.clamp(w.light / w.most, 0.0, 1.0)), h: .Px(10.0), radius: 5.0, bg: if w.light < 30.0 { flodd.Color.hex(0xff7a59) } else { th.accent } })
+        }
+        let left = std.f32.max(DAWN - w.time, 0.0).to_u64()
+        let rest = left % 60
+        ui.text("${left / 60}:${if rest < 10 { "0" } else { "" }}$rest until dawn", th.body())
+        ui.text("${w.caught} caught, level ${w.level}, ${w.motes_had} of ${w.need()} motes", th.note())
+    }
+}
+
+priv fn thumbs(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    // On a narrow phone they are smaller.
+    let wide = std.f32.min((ui.window().w - 124.0) * 0.5, 128.0)
+    ui.row(flodd.Style { w: .Fill, main: .Between, cross: .End }) { mut ui =>
+        ui.label("Walk")
+        ui.stick(s.walk, wide, th) { a => .Walk(a) }
+        ui.trigger(flodd.Style { w: .Px(68.0), h: .Px(68.0), radius: 34.0, bg: th.accent, main: .Center, cross: .Center }, .Dash) { mut ui =>
+            ui.text("Dash", flodd.TextStyle { color: th.on_accent, ..th.body() })
+        }
+        ui.label("Aim")
+        ui.stick(s.aim, wide, th) { a => .Aim(a) }
+    }
+}
+
+priv fn title(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let rests = s.page is .Rest
+    let middle = flodd.TextStyle { align: .Center, ..th.body() }
+    ui.heading(if rests { "A short rest" } else { "Mothlight" }, flodd.TextStyle { size: 44.0, color: th.accent, ..th.title() })
+    ui.text("Keep the lantern burning for five minutes. Moths and the dust of their queens take its light, and motes bring it back.", middle)
+    ui.text(if ui.has_mouse() { "W A S D to walk, the mouse to aim, Space to dash, P to rest" } else { "The left thumb walks, the right one aims" }, middle)
+    ui.button(if rests { "Go on" } else { "Into the wood" }, th, .Play)
+    if rests { ui.text_button("Give up", th, .Title); return }
+    ui.wrap(flodd.Style { w: .Fill, gap: 8.0, main: .Center }) { mut ui =>
+        ui.text_button("Benchmark", th, .Trial(1))
+        ui.text_button("Heavy benchmark", th, .Trial(2))
+    }
+}
+
+priv fn gifts(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.heading("The lantern grows", th.title())
+    for k in 0..3u64 {
+        let (name, what) = GIFTS[s.offer[k]]
+        ui.key(k)
+        ui.tappable(flodd.Style { w: .Px(300.0), pad: flodd.Insets.all(14.0), gap: 14.0, cross: .Center, ..th.panel() }, .Gift(k)) { mut ui =>
+            ui.text("${k + 1}", flodd.TextStyle { color: th.accent, ..th.title() })
+            ui.column(flodd.Style { grow: 1.0 }) { mut ui =>
+                ui.text(name, th.heading())
+                ui.text(what, th.note())
+            }
+        }
+    }
+}
+
+priv fn over(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let w = s.world
+    if w.weight > 0 {
+        ui.heading("${(s.pictures.to_f32() / std.f32.max(s.ran, 0.001) + 0.5).to_u64()} pictures a second", th.title())
+        ui.text("${s.pictures} pictures in ${s.ran.to_u64()} seconds", th.body())
+    } else {
+        ui.heading(if w.light > 0.0 { "Dawn" } else { "The light went out" }, th.title())
+        ui.text("${w.caught} moths caught in ${w.time.to_u64()} seconds", th.body())
+    }
+    ui.button("Once more", th, .Play)
+    ui.text_button("To the start", th, .Title)
+}
