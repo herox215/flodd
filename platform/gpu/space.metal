@@ -305,7 +305,8 @@ fragment float4 space_fragment(Varying v [[stage_in]], constant Air &air [[buffe
     half shine = half(max((toward - plane * near) * rsqrt(max(2 - 2 * dot(sun, ray) * near, 1e-6)), 0.0));
     shine *= shine; shine *= shine; shine *= shine; shine *= shine; shine *= shine;
     const float4 own_ink = SEEN == 3 ? v.flow : v.ink;
-    half3 ink = half3(own_ink.rgb);
+    // At an edge the middle of the pixel can lie far beyond the corners between whose colours this is.
+    half3 ink = half3(clamp(own_ink.rgb, 0.0, 1.0));
 #ifdef SURFACES
     constexpr sampler again(filter::linear, mip_filter::linear, address::repeat);
     half3 on = half3(cover.a > 0 ? picture.sample(again, v.spot).rgb : cover.rgb);

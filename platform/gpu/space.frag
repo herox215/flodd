@@ -74,7 +74,8 @@ void main() {
     // How much the surface looks halfway between the sun and the eye, to the 32nd.
     mediump float shine = max((toward - plane * near) * inversesqrt(max(2.0 - 2.0 * dot(u_sun, ray) * near, 1e-6)), 0.0);
     shine *= shine; shine *= shine; shine *= shine; shine *= shine; shine *= shine;
-    mediump vec3 ink = v_ink.rgb;
+    // At an edge the middle of the pixel can lie far beyond the corners between whose colours this is.
+    mediump vec3 ink = clamp(v_ink.rgb, 0.0, 1.0);
 #ifdef SURFACES
     mediump vec3 cover = u_cover.a > 0.0 ? texture(u_picture, v_spot).rgb : u_cover.rgb;
     ink *= cover * cover;
