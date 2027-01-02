@@ -248,7 +248,7 @@ test "wherever it walks and jumps in a heap of blocks, it is never in one" {
 /// A heap of turned blocks and balls, some of them very large or thin.
 priv fn heap(count: u64, mut seed: u64) -> Walls {
     let w = Walls.new()
-    for i in 0..count { let s = lump(mut seed); if i % 5 == 4 { w.ball(s) } else { w.block(s) } }
+    for i in 0..count { let s = lump(mut seed); if i % 5 == 4 { w.ball(s) } else if i % 5 == 3 { w.face(s.at, s.at.plus(s.size), s.at.plus(V3 { x: s.size.z, y: -s.size.y })) } else { w.block(s) } }
     w
 }
 
@@ -281,7 +281,7 @@ test "the boxes around walls leave out none that a ray or a figure meets, also a
             let best: Option<Hit> = .None
             for k in 0..all.len() {
                 let d = all[k].at.plus(from, -1.0)
-                let (far, normal) = if all[k].round > 0.0 { ball_met(d, d.dot(way), all[k].round, way) } else { block_met(all[k], d, way) }
+                let (far, normal) = wall_met(all[k], d, d.dot(way), way)
                 if far >= 0.0 && far <= (if best is .Some(b) { b.far } else { most }) { best = .Some(Hit { solid: k, at: from.plus(way, far), normal, far }) }
             }
             assert found == best
@@ -294,8 +294,109 @@ test "the boxes around walls leave out none that a ray or a figure meets, also a
                 if i % 20 == 10 { who.jump(1.0); same.jump(1.0) }
                 w.walk(mut who, way, 0.0166667)
                 same.walk_on(way, 0.0166667) { _, _ => all.clone() }
-                assert who == same
+                assert who.at == same.at && who.lift == same.lift && who.stands == same.stands && who.ride.on == same.ride.on
             }
         }
     }
+}
+
+/// A hill as a game would build it: 2 high, and each square has two faces.
+priv fn rise(x: f32, z: f32) -> f32 { 2.0 * std.f32.exp(-(x * x + z * z) * 0.06) }
+priv fn land(mut m: MeshBuilder) {
+    for z in 0..41u32 { for x in 0..41u32 { let (x, z) = (x.to_f32() * 0.5 - 10.0, z.to_f32() * 0.5 - 10.0); let _ = m.corner(V3.of(x, rise(x, z), z), V3 { y: 1.0 }) } }
+    for z in 0..40u32 { for x in 0..40u32 { let a = z * 41 + x; m.face(a, a + 41, a + 42); m.face(a, a + 42, a + 1) } }
+}
+
+/// The six sides of a block of the size 1, each as two faces.
+priv fn crate(mut m: MeshBuilder) {
+    let h = 0.5f32
+    for (n, u) in [(V3 { x: 1.0 }, V3 { y: 1.0 }), (V3 { x: -1.0 }, V3 { z: 1.0 }), (V3 { y: 1.0 }, V3 { z: 1.0 }), (V3 { y: -1.0 }, V3 { x: 1.0 }), (V3 { z: 1.0 }, V3 { x: 1.0 }), (V3 { z: -1.0 }, V3 { y: 1.0 })] {
+        let (v, mid) = (n.cross(u), V3 { }.plus(n, h))
+        m.quad(mid.plus(u, -h).plus(v, -h), mid.plus(u, h).plus(v, -h), mid.plus(u, h).plus(v, h), mid.plus(u, -h).plus(v, h))
+    }
+}
+
+test "a figure walks over land that the app built, and a shot hits it" {
+    let w = Walls.new()
+    w.mesh(Solid { at: V3 { y: 3.0 }, turn: V3 { y: 90.0 } }) { mut m => land(mut m) }
+    assert w.len() == 3200
+    for rate in [30.0f32, 120.0] {
+        let who = Walker { at: V3.of(-8.0, 4.0, 0.3) }
+        go(w, mut who, V3 { }, 1.0, rate)
+        let (most, left) = (0.0f32, false)
+        for _ in 0..(rate * 4.0).to_u64() {
+            w.walk(mut who, V3 { x: 4.0 }, 1.0 / rate)
+            left = left || !who.stands
+            most = std.f32.max(most, (who.at.y - 3.0 - rise(who.at.x, who.at.z)).abs())
+        }
+        assert !left && most < 0.02 && off_by(who.at.x, 8.0, 0.01) && off_by(who.at.z, 0.3, 0.001)
+        // On a slope it stays where it is.
+        let at = who.at
+        go(w, mut who, V3 { }, 1.0, rate)
+        assert who.at == at
+    }
+    for (x, z) in [(0.0f32, 0.0f32), (3.3, -1.7), (-5.0, 5.0), (0.25, 0.25)] {
+        let .Some(hit) = w.ray(V3.of(x, 30.0, z), V3 { y: -1.0 }) else { assert false; return }
+        assert off_by(hit.at.y, 3.0 + rise(x, z), 0.02) && hit.normal.y > 0.7
+        // From behind nobody sees it, and it holds nothing there.
+        assert w.ray(V3.of(x, 0.0, z), V3 { y: 1.0 }) is .None
+    }
+    assert w.ray(V3.of(0.0, 30.0, 11.0), V3 { y: -1.0 }) is .None
+}
+
+test "a block of faces holds like a block" {
+    for turn in [V3 { }, V3.of(0.0, 25.0, 0.0), V3.of(0.0, 0.0, 30.0)] {
+        for z in [0.0f32, 0.9, 1.8] {
+            let (a, b) = (floor(), floor())
+            let s = slab(3.0, 1.0, 0.0, 2.0, 2.4, 3.0, turn)
+            a.block(s)
+            b.mesh(s) { mut m => crate(mut m) }
+            let (one, two) = (Walker { at: V3 { z } }, Walker { at: V3 { z } })
+            for _ in 0..150u64 {
+                a.walk(mut one, V3.of(3.0, 0.0, 0.8), 1.0 / 60.0)
+                b.walk(mut two, V3.of(3.0, 0.0, 0.8), 1.0 / 60.0)
+                assert one.at.plus(two.at, -1.0).length() < 0.01 && one.stands == two.stands
+            }
+            for way in [V3.of(1.0, 0.1, 0.05), V3.of(1.0, 0.3, 0.2), V3.of(1.0, 0.0, -0.3)] {
+                let (p, q) = (a.ray(V3.of(-4.0, 0.7, 0.1), way), b.ray(V3.of(-4.0, 0.7, 0.1), way))
+                assert p.is_some() == q.is_some()
+                if p is .Some(p) { if q is .Some(q) { assert off_by(p.far, q.far, 0.001) && p.normal.dot(q.normal) > 0.999 } }
+            }
+        }
+    }
+}
+
+test "a lift carries who stands on it, up, down, aside and around" {
+    let w = floor()
+    let lift = slab(4.0, 0.1, 0.0, 3.0, 0.2, 3.0)
+    w.block(lift)
+    let who = Walker { at: V3.of(4.5, 0.2, 0.5) }
+    let beside = Walker { at: V3.of(8.0, 0.0, 0.0) }
+    go(w, mut who, V3 { }, 0.1)
+    for i in 0..300u64 {
+        let t = i.to_f32() / 60.0
+        w.move_block(1, Solid { at: V3.of(4.0 - t, 0.1 + (t * 1.3).sin().abs() * 5.0, t * 0.5), turn: V3 { y: t * 36.0 }, ..lift })
+        w.walk(mut who, V3 { }, 1.0 / 60.0)
+        w.walk(mut beside, V3 { }, 1.0 / 60.0)
+        assert who.stands
+    }
+    let on = w.all[w.slots[1].to_u64()]
+    let turned = V3 { }.plus(on.a, 0.5).plus(on.c, 0.5).plus(on.at).plus(V3 { y: 0.1 })
+    assert who.at.plus(turned, -1.0).length() < 0.001 && off_by(beside.at.x, 8.0, 0.0001)
+    // It walks on it as on the ground, leaves it with a jump, and the app may put it elsewhere.
+    w.walk(mut who, V3 { x: 1.0 }, 0.05)
+    assert off_by(who.at.x, turned.x + 0.05, 0.01)
+    who.at = V3.of(20.0, 0.0, 0.0)
+    w.move_block(1, lift)
+    w.walk(mut who, V3 { }, 0.02)
+    assert off_by(who.at.x, 20.0) && who.stands
+}
+
+test "a shape from a file is a wall too" {
+    let w = floor()
+    w.model(DYED, Solid { at: V3 { y: 1.0 }, size: V3.all(2.0) })
+    let faces = unpack_model(DYED).faces.len() / 3
+    assert faces > 3 && w.len() == faces + 1
+    let .Some(hit) = w.ray(V3.of(0.1, 5.0, 0.2), V3 { y: -1.0 }) else { assert false; return }
+    assert hit.solid > 0 && hit.at.y > 0.1 && hit.at.y <= 2.001
 }

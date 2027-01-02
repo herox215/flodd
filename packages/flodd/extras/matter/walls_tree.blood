@@ -27,9 +27,15 @@ fn room_at(at: V3, x: f32, y: f32, z: f32) -> Room { Room { low: V3 { x: at.x - 
 /// The box around a wall, and a little more, because places are rounded.
 fn Wall.room(w: Wall) -> Room {
     let slack = 0.001 + (w.far + w.at.x.abs() + w.at.y.abs() + w.at.z.abs()) * 0.00001
-    let (a, b, c, h) = (w.a, w.b, w.c, w.half)
-    room_at(w.at, w.round + a.x.abs() * h.x + b.x.abs() * h.y + c.x.abs() * h.z + slack, w.round + a.y.abs() * h.x + b.y.abs() * h.y + c.y.abs() * h.z + slack
-        w.round + a.z.abs() * h.x + b.z.abs() * h.y + c.z.abs() * h.z + slack)
+    let (a, b, c) = (w.a, w.b, w.c)
+    room_at(w.at, w.reach(a.x, b.x, c.x) + slack, w.reach(a.y, b.y, c.y) + slack, w.reach(a.z, b.z, c.z) + slack)
+}
+
+/// How far it goes from its middle along an axis, of which its three directions or corners have these parts.
+@inline(never)
+priv fn Wall.reach(w: Wall, a: f32, b: f32, c: f32) -> f32 {
+    let (a, b, c) = (a.abs(), b.abs(), c.abs())
+    if w.round < 0.0 { std.f32.max(std.f32.max(a, b), c) } else { w.round + a * w.half.x + b * w.half.y + c * w.half.z }
 }
 
 /// The box around a group.

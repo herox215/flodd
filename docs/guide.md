@@ -1177,13 +1177,15 @@ ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // 
   is in it are blocks as everywhere, as sharp and as large near by as far away, up to 70 metres here. It lies over the whole picture, also where a wall hides the figure; ask `walls.ray` when that
   matters. `camera.spot(at, w, h)` is only the place in the box, and `camera.ray(x, y, w, h)` the way back, from the mouse or a finger into the space. `examples/switchback` names its drivers so.
 - There can be thousands of walls: in a town of 14,400 a figure takes 2 µs for each picture and a shot as well, as in one of 3,600, because only what is close is looked at. To add one takes 1 µs.
-- `walls.ball` is a round obstacle, `walls.move_block(i, solid)` moves one, such as a door, and `hero.ray(from, way)` says whether a shot meets a figure.
+- `walls.ball` is a round obstacle, and `hero.ray(from, way)` says whether a shot meets a figure. `walls.move_block(i, solid)` moves a block, such as a door or a lift, also when it turns,
+  and who stands on it goes along.
+- Hills, roads and houses of any shape: `walls.mesh(solid) { mut m => hill(mut m) }` with the same body as `g.mesh`, or `walls.model(HOUSE, solid)` with a shape from a file. Each face is a wall then, which
+  holds on the side from which it is seen. Hills of 20,000 faces take 20 ms to build, 0.5 µs for each picture of a figure, and 0.3 µs for a shot. Solids are quicker where they do, and hold from all sides.
 - For tests and agents: `flodd run yard 'press W' 'wait 500' 'press F' 'release W'`, `'stick left 0 1'`, `'key Pad X'`, `'finger 1 Walk'`, `'finger 1 Walk 0,-60'`, `'finger 2 Shoot'`, `'lift 1'`. `'system mouse'` gives
   the app a mouse, and once the game has caught it there are `'mouse by 40,-10'`, `'mouse wheel 100'`, `'press Mouse Left'`, `'release Mouse Left'` and `'key Escape'`. Time only
   passes with `wait`. In the running app, `flodd use` has the fingers but not `press`, `release`, `stick` and `mouse by`.
-- Compressed WebAssembly: the held keys and gamepads take 2.3 KB and 1.5 KB of script, a caught mouse 0.2 KB and 1.4 KB of script, `ui.touches`, `ui.trigger` and `ui.stick` together 1.9 KB, a figure among walls 3.1 KB and a shot at them 1.2 KB, and `ui.every_frame` 0.4 KB. An app without them has none of it.
-- What is missing: a wall is a block or a ball and never the shape of a model; the stones of `g.matter` are no walls; a lift does not carry who stands on it; two figures walk through each other;
-  on Android a mouse is not caught.
+- Compressed WebAssembly: the held keys and gamepads take 2.3 KB and 1.5 KB of script, a caught mouse 0.2 KB and 1.4 KB of script, `ui.touches`, `ui.trigger` and `ui.stick` together 1.9 KB, a figure among walls 4.5 KB and a shot at them 1.8 KB, and `ui.every_frame` 0.4 KB. An app without them has none of it.
+- What is missing: the stones of `g.matter` are no walls; two figures walk through each other, until the app moves them apart with `near.pairs` of a `flodd.Near`; on Android a mouse is not caught.
 - A terminal knows no gamepads. Ghostty and kitty say when a key goes up. Others only repeat the last key that is down, so there a figure cannot walk and turn at once.
 - Tried with made-up keys, gamepads and fingers in Chrome and on a Mac, and with a made-up mouse in Chrome, on a Mac and on Linux with X11 and Wayland. Not tried: a real gamepad, two fingers on a phone, iPhones,
   and a caught mouse in Firefox and Safari.

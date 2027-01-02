@@ -70,6 +70,28 @@ const LAMPS: [flodd.V3; 6] = [
     flodd.V3 { x: 0.0, y: 3.5, z: -10.5 }, flodd.V3 { x: 10.6, y: 0.8, z: -10.6 }, flodd.V3 { x: -2.0, y: 1.0, z: -2.0 }
 ]
 
+/// It goes from the ground to the roof and waits for a moment at each end.
+fn lift_at(time: f32) -> flodd.Solid {
+    let high = std.f32.clamp(0.5 - (time * 0.7).cos() * 0.7, 0.0, 1.0)
+    flodd.Solid { at: flodd.V3 { x: 3.0, y: 0.1 + high * 3.2, z: 5.0 }, size: flodd.V3 { x: 1.8, y: 0.2, z: 1.8 }, color: flodd.Color.hex(0x5b8fb9), gloss: 0.1 }
+}
+
+/// A round hill that the app builds itself. The eye and the feet get the same shape.
+const MOUND: flodd.Solid = flodd.Solid { at: flodd.V3 { x: -4.0, y: 0.0, z: 6.0 }, size: flodd.V3 { x: 2.2, y: 0.9, z: 2.2 }, color: flodd.Color.hex(0x789a5e), gloss: 0.0 }
+
+fn mound(mut m: flodd.MeshBuilder) {
+    for ring in 0..9u32 { for i in 0..24u32 {
+        let (r, turn) = (ring.to_f32() / 8.0, i.to_f32() * 0.2617994)
+        let (x, z) = (turn.sin() * r, turn.cos() * r)
+        let _ = m.corner(flodd.V3 { x, y: 0.5 + (r * 3.1415927).cos() * 0.5, z }, flodd.V3 { x: x * (r * 3.1415927).sin() * 1.6, y: 2.0, z: z * (r * 3.1415927).sin() * 1.6 })
+    } }
+    for ring in 0..8u32 { for i in 0..24u32 {
+        let (a, b) = (ring * 24 + i, ring * 24 + (i + 1) % 24)
+        m.face(a, a + 24, b + 24)
+        m.face(a, b + 24, b)
+    } }
+}
+
 fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
     match m {
         .Start => { s.begin(); s.held = w.hold(.Held) }
@@ -100,6 +122,8 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
 fn State.begin(mut s: State) {
     s.walls = flodd.Walls.new()
     for solid in YARD { s.walls.block(solid) }
+    s.walls.block(lift_at(0.0))
+    s.walls.mesh(MOUND) { mut m => mound(mut m) }
     s.out = LAMPS.to_vec().map { _ => false }
     s.hero = START
     s.rover = ROVER
@@ -114,6 +138,8 @@ fn State.is_over(s: State) -> bool { !s.out.is_empty() && s.out.all { o => o } }
 
 /// One picture later.
 fn State.move_on(mut s: State, t: f32) {
+    // Who stands on the lift goes up with it.
+    s.walls.move_block(YARD.len(), lift_at(s.time))
     let look = s.held.look()
     let side = (if s.held.has("Q") { 1.0 } else { 0.0 }) - (if s.held.has("E") { 1.0f32 } else { 0.0 })
     s.turn_by((side - look.x) * 140.0 * t, look.y * 90.0 * t)
@@ -242,6 +268,8 @@ priv fn yard(s: State, mut ui: flodd.Ui<Msg>) {
     ui.space(camera, flodd.Style { w: .Fill, h: .Fill }) { mut g =>
         g.shadows(0.6)
         for solid in YARD { g.block(solid) }
+        g.block(lift_at(s.time))
+        g.mesh(0, 1, MOUND) { mut m => mound(mut m) }
         for i in 0..s.out.len() { g.ball(lamp(i, s.out[i])) }
         figure(mut g, s.hero, s.turn, flodd.Color.hex(0x2f6fed))
         figure(mut g, s.rover, if s.rover_left { 90.0 } else { -90.0 }, flodd.Color.hex(0xb3261e))

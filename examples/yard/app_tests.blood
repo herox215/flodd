@@ -42,6 +42,20 @@ test "a jump leads onto a low block, and not onto a high one" {
     }
 }
 
+test "the hill is walked over, and the lift leads up to the roof" {
+    let s = started()
+    s.hero.at = flodd.V3 { x: -4.0, z: 9.0 }
+    go(mut s, 0.0, -1.0, 0.6)
+    assert (s.hero.at.y - 0.9).abs() < 0.05 && s.hero.stands
+    go(mut s, 0.0, -1.0, 0.6)
+    assert s.hero.at.y.abs() < 0.01
+    s.hero.at = flodd.V3 { x: 3.0, y: 0.2, z: 5.0 }
+    for _ in 0..240 { s.move_on(BEAT_OF_60); assert s.hero.stands }
+    assert (s.hero.at.y - 3.4).abs() < 0.01
+    go(mut s, 1.0, 0.0, 0.5)
+    assert s.hero.at.x > 5.0 && (s.hero.at.y - 3.4).abs() < 0.01
+}
+
 test "a shot puts out the lamp it hits, but none behind a wall" {
     let s = started()
     // Straight at the clay wall, which hides the lamp behind it.
