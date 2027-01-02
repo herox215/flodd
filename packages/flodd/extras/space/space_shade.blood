@@ -77,14 +77,16 @@ fn SpaceView.light_sees(s: SpaceView) -> Cast {
     let half = V3.all(0.5)
     for one in s.shapes {
         let one = one.placed(s.eye.home)
-        let (low, top) = if one.figure() > 0 { let f = s.figures[one.figure() - 1]; (f.low, f.top) } else { (V3.all(-0.5), half) }
+        let m = s.meshes[one.mesh()]
+        let (low, top) = if m.seen == BUILT { (V3 { }.plus(m.half, -1.0), m.half) } else if one.figure() > 0 { let f = s.figures[one.figure() - 1]; (f.low, f.top) } else { (V3.all(-0.5), half) }
         seen.hold(way.after(one.frame), low, top)
         deep.hold(one.frame, low, top)
     }
     for w in s.swarms {
-        let far = V3.all(w.reach)
-        seen.hold(way.after(w.frame), V3 { }.plus(far, -1.0), far)
-        deep.hold(w.frame, V3 { }.plus(far, -1.0), far)
+        if !w.seen { continue }
+        let (mid, half) = w.extent()
+        seen.hold(way.after(w.frame), mid.plus(half, -1.0), mid.plus(half))
+        deep.hold(w.frame, mid.plus(half, -1.0), mid.plus(half))
     }
     Cast { way, low: seen.low, top: seen.top, near: std.f32.max(-deep.top.z, s.eye.near), far: std.f32.max(-deep.low.z, s.eye.near) }
 }

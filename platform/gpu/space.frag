@@ -3,7 +3,7 @@
 precision highp float;
 in highp vec3 v_at;
 ACROSS in highp vec3 v_across;
-flat in highp vec4 v_ink;
+INKED in highp vec4 v_ink;
 flat in highp vec4 v_look;
 flat in highp vec2 v_face;
 uniform vec3 u_sun;

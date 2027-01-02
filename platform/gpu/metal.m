@@ -17,7 +17,7 @@ enum { IN_FLIGHT = 3 }; // frames the GPU may still read while the next one is w
 enum { SPACE_HEAD = 16 };
 // Solids, those that move on their own, those with bones, and crowds; each as it is, mixed with what lies behind, and as the light sees it.
 // All of them come once for corners that lie where they are, once for blocks with three sides and once for caps, see `Mesh.seen`.
-enum { SOLIDS, SWARMS, HELD, CROWDED, GLASS = 4, CASTS = 8, SEEN = 12, SPREAD = 3 * SEEN, LAY, SPRAYED, SPARKS };
+enum { SOLIDS, SWARMS, HELD, CROWDED, GLASS = 4, CASTS = 8, SEEN = 12, SPREAD = 4 * SEEN, LAY, SPRAYED, SPARKS };
 // What is drawn of a space: itself, what its mirror shows, and what glows. SPARE is where the glow spreads through.
 enum { WHOLE, MIRRORED, GLOW, SPARE };
 // `More` in space.metal.
@@ -276,12 +276,15 @@ struct FloddGpu {
     id<MTLLibrary> library = SHADERS(SPACE_METAL);
     if (!library) { NSLog(@"Flodd: no spaces: %@", error); return; }
     self.programs = [NSMutableDictionary dictionary];
-    for (int which = SOLIDS; which < 3 * SEEN; which++) {
+    for (int which = SOLIDS; which < 4 * SEEN; which++) {
         const int part = which % GLASS;
         bool held = part == HELD, cast = which % SEEN >= CASTS;
         const bool glass = !cast && which % SEEN >= GLASS;
         int seen = which / SEEN;
-        if ((glass && (part == SWARMS || part == CROWDED)) || (held && seen)) continue;
+        if ((glass && (part == SWARMS || part == CROWDED)) || (held && seen) || (part == CROWDED && seen == 3)) continue;
+#ifndef BUILT
+        if (seen == 3) continue;
+#endif
 #ifndef FIGURES
         if (held) continue;
 #endif
@@ -455,7 +458,8 @@ struct FloddGpu {
         if (kind == CROWDED && (which != now || next != group)) for (NSUInteger k = 0; k < 2; k++) [encoder setVertexBuffer:self.meshes[@(swarm[14 + k] - 1)] offset:SPACE_HEAD * 4 atIndex:10 + k];
         now = which;
         group = next;
-        const NSUInteger faces = 16 + (NSUInteger)head[1] * 28, spots = faces + (NSUInteger)head[2] * 4;
+        const bool built = (extras >> 2 & 3) == 3, small = built && head[1] <= 65536; // see `Mesh.build`
+        const NSUInteger faces = 16 + (NSUInteger)head[1] * (built ? 16 : 28), spots = faces + (NSUInteger)head[2] * 4;
         [encoder setVertexBuffer:mesh offset:16 atIndex:0];
         [encoder setVertexBytes:&extras length:4 atIndex:5];
         [encoder setVertexBuffer:mesh offset:extras & 1 ? spots : 0 atIndex:6];
@@ -468,7 +472,7 @@ struct FloddGpu {
             [encoder setFragmentTexture:picture ?: self.atlas atIndex:0];
         }
 #endif
-        [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:head[2] indexType:MTLIndexTypeUInt32 indexBuffer:mesh
+        [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:head[2] indexType:small ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32 indexBuffer:mesh
                      indexBufferOffset:faces instanceCount:run[2] baseVertex:0 baseInstance:kind == SWARMS ? 0 : run[1]];
     }
 }

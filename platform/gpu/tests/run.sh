@@ -23,9 +23,9 @@ clang $strict -DTURN -I$out platform/gpu/tests/compare.c platform/gpu/gl.c platf
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/compare
 clang $strict -DSPACE -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libspace.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/space
-clang $strict -DSPACE -DSURFACES -DSHADE -DFIGURES -DCROWDS -DPAUSE=0 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libfox.a $out/libdecoder.a \
+clang $strict -DSPACE -DSURFACES -DSHADE -DFIGURES -DCROWDS -DBUILT -DPAUSE=0 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libfox.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/fox
-clang $strict -DSPACE -DEFFECT -DLOOKS -DTURN -DBEHIND -DSURFACES -DSHADE -DFIGURES -DCROWDS -DPAUSE=0 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libglass.a $out/libdecoder.a \
+clang $strict -DSPACE -DEFFECT -DLOOKS -DTURN -DBEHIND -DSURFACES -DSHADE -DFIGURES -DCROWDS -DBUILT -DPAUSE=0 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libglass.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/glass-over
 clang $strict -DSPACE -DSHADE -DSKY -DMIRRORS -DLAMPS -DBLOOM -DSPRAYS -DCOARSE=true -DPAUSE=66 -DSLACK=4 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/liblake.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/lake
@@ -35,7 +35,7 @@ clang $strict -D_GNU_SOURCE -DSPACE -DGRAINS -ffunction-sections -Wl,--gc-sectio
 clang $strict -DSPACE -DGRAINS -Wno-unused-function -I$out platform/gpu/tests/dust.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libdust.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/dust
 # Most apps with grains have other things in a space as well.
-clang $strict -DSPACE -DGRAINS -DSURFACES -DSHADE -DFIGURES -DCROWDS -DSKY -DMIRRORS -DLAMPS -DBLOOM -DSPRAYS -Wno-unused-function -I$out platform/gpu/tests/dust.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libdust.a $out/libdecoder.a \
+clang $strict -DSPACE -DGRAINS -DSURFACES -DSHADE -DFIGURES -DCROWDS -DBUILT -DSKY -DMIRRORS -DLAMPS -DBLOOM -DSPRAYS -Wno-unused-function -I$out platform/gpu/tests/dust.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libdust.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/dust-all
 clang $strict -DEFFECT -DSAMPLES=92 -DPAUSE=40 -Wno-unused-function -I$out platform/gpu/tests/space.c platform/gpu/gl.c platform/gpu/loader.c platform/gpu/batch.c $out/libeffects.a $out/libdecoder.a \
   -lEGL -lGLESv2 -lm -lpthread -ldl -o $out/effects

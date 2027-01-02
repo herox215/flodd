@@ -4,14 +4,14 @@ import { DEVICE } from "./jobs.js"
 
 DEVICE.space = (gl, core, link, done, redraw) => {
   // Solids, those that move on their own, those of them that do all of it at once, those with bones, crowds, and solids that the chip turns, see `Shape.loose` in
-  // packages/flodd/extras/space/space.blood. The same six draw the picture of the light, and all of them come once for corners that lie where they are, once for blocks with three sides and once for caps, see `Mesh.seen` in packages/flodd/extras/space/space_mesh.blood.
+  // packages/flodd/extras/space/space.blood. The same six draw the picture of the light, and all of them come once for corners that lie where they are, once for blocks with three sides, once for caps and once for shapes that the app built, see `Mesh.seen` in packages/flodd/extras/space/space_mesh.blood.
   const SWARMS = 1, FULL = 2, HELD = 3, CROWDS = 4, TURNED = 5, CASTS = 6, SEEN = 12, HEAD = 16
   const all = new Map(), shared = `/*SOLID_VERT*/`, vert = `/*SPACE_VERT*/`, frag = `/*SPACE_FRAG*/`, programs = [], at = []
   // A program is built when the first solid needs it.
   const build = which => {
     if (!programs[which]) {
       const cast = which % SEEN >= CASTS, part = which % CASTS, seen = Math.floor(which / SEEN)
-      const constants = `\nconst bool CAST = ${cast}, HELD = ${part === HELD}, FULL = ${part === FULL}, TURNED = ${part === TURNED};\nconst int SEEN = ${seen};\n#define ACROSS ${seen === 1 ? "flat" : ""}\n`
+      const constants = `\nconst bool CAST = ${cast}, HELD = ${part === HELD}, FULL = ${part === FULL}, TURNED = ${part === TURNED};\nconst int SEEN = ${seen};\n#define ACROSS ${seen === 1 ? "flat" : ""}\n#define INKED ${seen === 3 ? "" : "flat"}\n`
       let source = part === SWARMS || part === FULL ? `/*SWARM_VERT*/` : vert
 //#ifdef CROWDS
       if (part === CROWDS) source = `/*CROWD_VERT*/`
@@ -86,8 +86,23 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     gl.vertexAttribDivisor(at, 1)
   }
   const mesh = words => {
-    const [, corners, count, extras] = words, end = 4 + corners * 7 + count, layout = gl.createVertexArray(), parts = [gl.createBuffer(), gl.createBuffer()]
+    const [, corners, count, extras] = words, layout = gl.createVertexArray(), parts = [gl.createBuffer(), gl.createBuffer()]
     gl.bindVertexArray(layout)
+//#ifdef BUILT
+    // See `Mesh.build` in packages/flodd/extras/space/built.blood.
+    if ((extras >> 2 & 3) === 3) {
+      const small = corners <= 65536, end = 4 + corners * 4
+      gl.bindBuffer(gl.ARRAY_BUFFER, parts[0])
+      gl.bufferData(gl.ARRAY_BUFFER, words.subarray(4, end), gl.STATIC_DRAW)
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, parts[1])
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, words.subarray(end), gl.STATIC_DRAW)
+      field(0, 3, gl.SHORT, true, 16, 0, 0)
+      field(1, 4, gl.INT_2_10_10_10_REV, true, 16, 8, 0)
+      field(2, 4, gl.UNSIGNED_BYTE, true, 16, 12, 0)
+      return { layout, count, parts, extras, wide: small ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT }
+    }
+//#endif
+    const end = 4 + corners * 7 + count
     gl.bindBuffer(gl.ARRAY_BUFFER, parts[0])
     gl.bufferData(gl.ARRAY_BUFFER, words.subarray(4, 4 + corners * 7), gl.STATIC_DRAW)
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, parts[1])
@@ -114,7 +129,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
         field(14, 4, gl.UNSIGNED_BYTE, true, 8, from + 4, 0)
       }
     }
-    return { layout, count, parts, extras }
+    return { layout, count, parts, extras, wide: gl.UNSIGNED_INT }
   }
   // The solids that move on their own stay with the chip.
   const swarm = words => {
@@ -228,7 +243,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
         for (let k = 0; k < 3; k++) field(3 + k, 4, gl.FLOAT, false, 64, first * 64 + k * 16, 1)
         numbers(6, 4, 64, first * 64 + 48)
       }
-      gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0, count)
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.wide, 0, count)
     }
   }
 //#ifdef FIGURES LAMPS

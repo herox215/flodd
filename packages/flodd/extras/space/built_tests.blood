@@ -1,0 +1,112 @@
+namespace flodd
+
+/// A green square 4 wide that faces the eye, built by the app, with a red block behind it that is out of sight to the right while `on`. `rev` is its number, and
+/// `level` how far the square is to the right.
+priv fn built_page(s: Demo, mut ui: Ui<Say>) {
+    ui.space(Camera { sun: V3.of(0.0, 0.0, 1.0), sky: 1.0 }, Style { w: .Fill, h: .Fill, bg: Color.hex(0xffffff) }) { mut g =>
+        g.block(Solid { at: V3.of(if s.on { 90.0 } else { 0.0 }, 0.0, -2.0), color: Color.hex(0xff0000), gloss: 0.0 })
+        let side = 1.0 + s.rev.to_f32()
+        g.mesh(5, s.rev, Solid { at: V3.of(s.level, 0.0, 0.0), gloss: 0.0 }) { mut m => m.quad(V3.of(-side, -side, 0.0), V3.of(side, -side, 0.0), V3.of(side, side, 0.0), V3.of(-side, side, 0.0), Color.hex(0x00ff00)) }
+        g.swarm(1, 0.0) { mut w =>
+            w.mesh(5, 1, Solid { at: V3.of(3.0, 0.0, 0.0), color: Color.hex(0x808080), gloss: 0.0 }, Drift { }) { mut m => m.quad(V3.of(-0.5, -0.5, 0.0), V3.of(0.5, -0.5, 0.0), V3.of(0.5, 0.5, 0.0), V3.of(-0.5, 0.5, 0.0)) }
+        }
+    }
+}
+
+priv struct Built { app: App<Demo, Say>, canvas: flodd.raster.Canvas, px: Vec<u32>, now: f64 = 0.0 }
+
+priv fn built(chip: bool) -> Built needs { std.sys.Fs } fails { std.sys.IoError, BadFont } {
+    let e = Built { app: App.new<Demo, Say>(Demo { rev: 1 }, test_fonts()?, 100.0, 100.0), canvas: flodd.raster.Canvas.new(100.0, 100.0, 1.0), px: Vec.filled(10000, 0) }
+    e.app.list.chip = chip
+    e.show(0.0, 1, false)
+    e.show(0.0, 1, false)
+    e
+}
+
+priv fn Built.show(mut e: Built, level: f32, rev: u64, away: bool) {
+    e.app.state.level = level
+    e.app.state.rev = rev
+    e.app.state.on = away
+    e.app.ui.stale = true
+    e.now += 16.0
+    if e.app.frame(e.now, built_page, demo_on).changed && !e.app.list.chip { let _ = e.canvas.draw(e.app.list, e.app.fonts, mut e.px) }
+}
+
+priv fn Built.at(e: Built, x: u64, y: u64) -> u32 { e.px[y * 100 + x] }
+
+test "a shape that the app builds covers what is behind it, and changes only with its number" {
+    provide { std.sys.Host } {
+        let e = built(false)?
+        // 2 to each side is 30 pixels. The one of the swarm is dyed.
+        assert e.at(50, 50) == 0xff00ff00 && e.at(24, 50) == 0xff00ff00 && e.at(18, 50) == 0xffffffff && e.at(50, 16) == 0xffffffff
+        assert e.at(95, 50) == 0xff808080 && e.at(95, 60) == 0xffffffff
+        e.show(0.0, 2, false)
+        assert e.at(8, 50) == 0xff00ff00 && e.at(50, 8) == 0xff00ff00
+        assert e.app.ui.tree.extras.spaces[0].meshes.filter({ m => m.seen == BUILT }).len() == 2
+        // From behind there is nothing of it, so the block shows.
+        e.show(-5.0, 1, false)
+        assert e.at(50, 50) == RED_SOLID
+    }
+}
+
+test "what nobody sees is left out and comes back" {
+    provide { std.sys.Host } {
+        let e = built(false)?
+        let all = e.app.ui.tree.extras.spaces[0].shapes.len()
+        assert all == 2 && e.app.ui.tree.extras.spaces[0].swarms[0].seen
+        e.show(0.0, 1, true)
+        assert e.app.ui.tree.extras.spaces[0].shapes.len() == 1
+        // Far to the side, but not so far that its edge is away as well.
+        e.show(5.0, 1, true)
+        assert e.app.ui.tree.extras.spaces[0].order.len() == 1
+        e.show(60.0, 1, true)
+        assert e.app.ui.tree.extras.spaces[0].shapes.is_empty() && e.app.ui.tree.extras.spaces[0].order.is_empty()
+        // It was named, so it is not built again.
+        let version = e.app.ui.tree.extras.spaces[0].meshes.fold(0u64) { sum, m => sum + m.version }
+        e.show(0.0, 1, false)
+        assert e.app.ui.tree.extras.spaces[0].shapes.len() == 2 && e.at(50, 50) == 0xff00ff00
+        assert e.app.ui.tree.extras.spaces[0].meshes.fold(0u64) { sum, m => sum + m.version } == version
+    }
+}
+
+test "corners at whole numbers stay there to the last bit, and the place of a shape is used again" {
+    let (meshes, slots): (Vec<Mesh>, Index) = ([Mesh { id: 4 }], Index { })
+    let at = needs_built(mut meshes, mut slots, 1, 9)
+    let m = MeshBuilder { }
+    m.quad(V3.of(0.0, 3.0, 16.0), V3.of(16.0, 3.0, 16.0), V3.of(16.0, 3.0, 0.0), V3.of(0.0, 3.0, 0.0))
+    let _ = m.corner(V3.of(7.0, 61.0, 1.0), V3.of(0.0, 1.0, 0.0))
+    meshes[at].build(m, 3, false)
+    let back = meshes[at].unpacked()
+    assert back.faces == [0, 1, 2, 0, 2, 3] && meshes[at].built.len() == meshes[at].built_size()
+    for (i, want) in [(0u64, V3.of(0.0, 3.0, 16.0)), (2, V3.of(16.0, 3.0, 0.0)), (4, V3.of(7.0, 61.0, 1.0))] { assert V3 { x: back.corners[i].p.x * back.wide, y: back.corners[i].p.y * back.wide, z: back.corners[i].p.z * back.wide }.plus(back.middle) == want }
+    assert (back.corners[0].n.y - 1.0).abs() < 0.001 && back.corners[0].n.x == 0.0
+    let s = SpaceView { id: 1, meshes: move meshes, slots: move slots, turn: 2 }
+    s.order_built()
+    assert s.meshes[at].id == 0 && s.meshes[at].built.is_empty()
+    assert needs_built(mut s.meshes, mut s.slots, 2, 77) == at && needs_built(mut s.meshes, mut s.slots, 2, 78) == at + 1
+}
+
+test "the chip gets the corners of a built shape once, and again when it changes" {
+    provide { std.sys.Host } {
+        let e = built(true)?
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(800, 0)
+        let atlas: Vec<u8> = Vec.filled(4096, 0)
+        // Both shapes, the swarm and the block; then the space alone, then also the shape that is another one now.
+        for (rev, want) in [(1u64, 2u64), (1, 0), (2, 1)] {
+            e.show(0.0, rev, false)
+            let _ = b.build(e.app.list, e.app.fonts, Box2 { x0: 0, y0: 0, x1: 100, y1: 100 }, 1.0, mut boxes, mut atlas, 64, false)
+            drop_spaces(mut b)
+            let steps: [u32; 64] = [0; 64]
+            let n = b.steps(mut steps)
+            let got: u64 = 0
+            for k in 0..n / 4 {
+                if steps[k * 4] != flodd.gpu.LOAD { continue }
+                let words: Vec<u32> = Vec.filled(steps[k * 4 + 2].to_u64(), 9)
+                assert load_space(b, e.app.ui.tree, steps[k * 4 + 1].to_u64(), mut words) && b.load(steps[k * 4 + 1].to_u64(), mut words)
+                if words[0] == 0 && words[3] >> 2 & 3 == BUILT { got += 1; assert words[1] == 4 && words[2] == 6 && words.len() == 4 + 16 + 3 && words[20] == 0x10000 && words[22] == 0x30002 }
+            }
+            assert got == want
+        }
+    }
+}

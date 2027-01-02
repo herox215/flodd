@@ -13,8 +13,8 @@ enum { SPACE_HEAD = 16 };
 // The programs for solids, for those that move on their own, for those of them that do all of it at once, for those with bones, for crowds, and for solids that the
 // chip turns, see `Shape.loose` in packages/flodd/extras/space/space.blood. The same six draw the picture of the light.
 enum { SOLIDS, SWARMS, FULL, HELD, CROWDED, TURNED, CASTS };
-// And all of them for corners that lie where they are, for blocks with three sides and for caps, see `Mesh.seen`.
-enum { SEEN = 3 };
+// And all of them for corners that lie where they are, for blocks with three sides, for caps and for shapes that the app built, see `Mesh.seen`.
+enum { SEEN = 4, BUILT_SHAPE = 3 };
 enum { DEPTHS_UNIT = 3, BONES_UNIT, SEEN_UNIT, PICTURE_UNIT }; // the page has the first two, and behind.h the third, which must not get the sampler of the pictures
 
 // What a picture of the solids is for: the space itself, what its mirror shows, and only what glows.
@@ -23,6 +23,7 @@ enum { WHOLE, MIRRORED, GLOW, PASSES };
 typedef struct {
     GLuint layout, corners, faces, more; // of a mesh
     GLsizei count;
+    GLenum wide; // the kind of its indices
     uint32_t extras; // what else it has, and its colour without a picture
     GLuint target, texture; // of a space
     uint32_t w, h;
@@ -103,10 +104,10 @@ static GLuint compile_solid(GLenum kind, const char *source, const char *constan
 }
 
 // `which` is SOLIDS to TURNED, or that and CASTS.
-enum { SOLID_CONSTANTS = 180 };
+enum { SOLID_CONSTANTS = 200 };
 static void write_constants(char to[SOLID_CONSTANTS], int which, int seen) {
     const int part = which % CASTS;
-    snprintf(to, SOLID_CONSTANTS, "const bool CAST = %s, HELD = %s, FULL = %s, TURNED = %s;\nconst int SEEN = %d;\n#define ACROSS %s\n", which >= CASTS ? "true" : "false", part == HELD ? "true" : "false", part == FULL ? "true" : "false", part == TURNED ? "true" : "false", seen, seen == 1 ? "flat" : "");
+    snprintf(to, SOLID_CONSTANTS, "const bool CAST = %s, HELD = %s, FULL = %s, TURNED = %s;\nconst int SEEN = %d;\n#define ACROSS %s\n#define INKED %s\n", which >= CASTS ? "true" : "false", part == HELD ? "true" : "false", part == FULL ? "true" : "false", part == TURNED ? "true" : "false", seen, seen == 1 ? "flat" : "", seen == BUILT_SHAPE ? "" : "flat");
 }
 
 static void start_program(struct FloddSpaces *s, int which) {
@@ -316,8 +317,24 @@ static void load_mesh(FloddSolid *m, const uint32_t *words) {
     glGenBuffers(1, &m->corners);
     glGenBuffers(1, &m->faces);
     m->count = (GLsizei)words[2];
+    m->wide = GL_UNSIGNED_INT;
     glBindVertexArray(m->layout);
     glBindBuffer(GL_ARRAY_BUFFER, m->corners);
+#ifdef BUILT
+    // See `Mesh.build` in packages/flodd/extras/space/built.blood.
+    if ((words[3] >> 2 & 3) == BUILT_SHAPE) {
+        const bool small = words[1] <= 65536;
+        if (small) m->wide = GL_UNSIGNED_SHORT;
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)words[1] * 16, words + 4, GL_STATIC_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->faces);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)words[2] * (small ? 2 : 4), words + 4 + (size_t)words[1] * 4, GL_STATIC_DRAW);
+        solid_field(0, 3, GL_SHORT, GL_TRUE, 16, 0, 0);
+        solid_field(1, 4, GL_INT_2_10_10_10_REV, GL_TRUE, 16, 8, 0);
+        solid_field(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 16, 12, 0);
+        m->extras = words[3];
+        return;
+    }
+#endif
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)words[1] * 28, words + 4, GL_STATIC_DRAW);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->faces);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)words[2] * 4, words + 4 + (size_t)words[1] * 7, GL_STATIC_DRAW);
@@ -444,7 +461,7 @@ __attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uin
             for (GLuint k = 0; k < 3; k++) solid_field(3 + k, 4, GL_FLOAT, GL_FALSE, 64, first + k * 16, 1);
             solid_words(6, 4, 64, first + 48);
         }
-        glDrawElementsInstanced(GL_TRIANGLES, mesh->count, GL_UNSIGNED_INT, NULL, (GLsizei)run[2]);
+        glDrawElementsInstanced(GL_TRIANGLES, mesh->count, mesh->wide, NULL, (GLsizei)run[2]);
     }
     return true;
 }

@@ -70,7 +70,7 @@ priv fn device_crowds(mut w: SwarmView, c: Crowd, f: Pose3, near: f32) -> bool {
     w.time = c.blend
     w.frame = f
     w.reach = c.reach
-    let ball = fit_ball(w.wide * f.a.length() * near, w.first())
+    let ball = fit_ball(w.wide * f.a.length() * near, w.nearest(Frustum.open()))
     if fresh || w.kinds[1].mesh != ball { w.kinds = [Flock { mesh: BLOCK, count: blocks }, Flock { mesh: ball, count: n - blocks }] }
     changed
 }

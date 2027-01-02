@@ -1,5 +1,5 @@
 // What space.vert and swarm.vert have in common, which the host puts before them, after a few constants: with CAST they draw the picture of the light, see
-// space_shade.blood, with HELD bones move the corner, see figure.blood, and SEEN is `Mesh.seen`, see space_mesh.blood. ACROSS says how normals change.
+// space_shade.blood, with HELD bones move the corner, see figure.blood, and SEEN is `Mesh.seen`, see space_mesh.blood. ACROSS says how normals change, and INKED how colours do.
 layout(location = 0) in vec3 a_at;
 layout(location = 1) in vec3 a_across;
 layout(location = 2) in vec4 a_dye;
@@ -20,7 +20,7 @@ uniform vec3 u_lens; // how much wide and high count, and the nearest distance
 uniform vec3 u_sun;
 out highp vec3 v_at;
 ACROSS out highp vec3 v_across;
-flat out highp vec4 v_ink;
+INKED out highp vec4 v_ink;
 flat out highp vec4 v_look; // the light in the shade, what the sun adds, how strong its highlight is, and `glow`
 flat out highp vec2 v_face; // of a flat side: how far it turns to the sun, and how far its plane is from the eye
 uniform vec2 u_air;
@@ -39,7 +39,7 @@ mat3 turned(vec3 angles) {
 // Draws the corner `at` of a solid that lies in `turn` around `mid` before the eye. The same as `Pose3.facing` in space_mesh.blood.
 void put(vec3 at, vec3 across, mat3 turn, vec3 mid, vec4 ink, vec2 look) {
     float far = 1.0;
-    if (SEEN > 0) {
+    if (SEEN == 1 || SEEN == 2) {
         // The light sees the far half of a ball, or its few faces would lie before those that the eye sees and darken them.
         vec3 to = CAST ? SEEN == 1 ? u_sun : -u_sun : -mid;
 #ifdef MIRRORS

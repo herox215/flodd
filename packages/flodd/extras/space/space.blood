@@ -4,7 +4,8 @@
 /// lie behind or in front of other content. An app says with [[Parts]] whether it has any of this, so that the others do not carry it.
 ///
 /// `space_paint.blood` draws it on the CPU, `space_gpu.blood` hands it to a graphics chip. Pictures on solids are in `space_cover.blood`, shadows in
-/// `space_shade.blood` and figures that move in `figure.blood`; each is a part of its own.
+/// `space_shade.blood`, figures that move in `figure.blood` and shapes that the app builds in `built.blood`; each is a part of its own. `space_sight.blood` leaves
+/// out what nobody sees.
 namespace flodd
 
 /// Where a solid is and how it looks.
@@ -154,6 +155,11 @@ struct SpaceView {
     eye: Eye = Eye { }
     /// Solids that move on their own, see `swarm.blood`.
     swarms: Vec<SwarmView> = []
+    /// Only for an app with shapes of its own, see `built.blood`: where each of them is, which picture this is (in a list how
+    /// many there are), and those that are seen, from the nearest on.
+    slots: Index = Index { }
+    turn: u32 = 0
+    order: Vec<Rank> = []
     /// How the figures stand, with all their bones one after the other, see `figure.blood`.
     figures: Vec<Stance> = []
     bones: Vec<Pose3> = []
@@ -175,7 +181,8 @@ struct SpaceView {
 pub struct Space<Msg> {
     priv pile: Pile = Pile { }
     priv meshes: Vec<Mesh> = []
-    /// Those of the picture before, of which the first `swarm_count` are in this one too. `swarmed` says that one of them changed.
+    /// Those of the picture before, of which the first `swarm_count` are in this one too. `swarmed` says that one of them or a shape
+    /// that the app builds changed.
     priv swarms: Vec<SwarmView> = []
     priv swarm_count: u64 = 0
     priv swarmed: bool = false
@@ -185,6 +192,10 @@ pub struct Space<Msg> {
     priv figures: Vec<Stance> = []
     priv bones: Vec<Pose3> = []
     priv dark: f32 = 0.0
+    /// See [[SpaceView.slots]]. `salt` is another number for each space.
+    priv slots: Index = Index { }
+    priv turn: u32 = 0
+    priv salt: u64 = 0
     priv named: Vec<Named<Msg>> = []
     priv fx: Vec<f32> = []
     priv lamps: Vec<[f32; 8]> = []
@@ -205,6 +216,16 @@ priv struct Pile {
     inside: Pose3 = STRAIGHT
     /// Whether that is just the way to the eye, and nothing of the app's.
     plain: bool = true
+    /// What can be seen, and whether anything was left out.
+    sight: Frustum = Frustum.open()
+    /// The way to the eye for what is plain, once something is.
+    lens: Lens = Lens.open()
+    ready: bool = false
+    missed: bool = false
+    /// How far something reaches from its middle that is 1 wide: more while a figure comes that stretches its arms.
+    reach: f32 = 0.5
+    /// See [[SpaceView.order]].
+    order: Vec<Rank> = []
 }
 
 /// A box of the page that shows a space. Give both sides in `style`, or `.Fill`. Nothing is drawn where no solid is, so what lies below
@@ -242,7 +263,17 @@ priv fn Ui.start_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera) -> Space<Msg> {
     let g = Space<Msg> { meshes: needs_space(mut ui.tree, n), swarms: last_swarms(mut ui.tree, n) }
     g.pile.shapes = spare_shapes(mut ui.tree, n)
     g.pile.inside = c.frame()
-    g.pile.near = ui.tree.nodes[n.to_u64()].size.h * 0.5 * c.focus() * dots_per_unit()
+    let size = ui.tree.nodes[n.to_u64()].size
+    g.pile.near = size.h * 0.5 * c.focus() * dots_per_unit()
+    let k = ui.tree.scene(ui.tree.nodes[n.to_u64()].id)
+    g.slots = std.mem.take(mut ui.tree.extras.spaces[k].slots)
+    g.turn = ui.tree.extras.spaces[k].turn.wrapping_add(1)
+    g.salt = ui.tree.extras.spaces[k].id
+    // A mirror shows what the eye does not see. Shadows and mirrors are mostly those of the picture before, see [[Ui.end_space]].
+    if !has_mirror(ui.tree.extras.spaces[k].fx) {
+        let away = if ui.tree.extras.spaces[k].eye.dark > 0.0 { V3 { }.plus(g.pile.inside.way(c.sun), -1.0) } else { V3 { } }
+        g.pile.sight = c.sight(size, away)
+    }
     if ui.in_frame { g.now = ui.now }
     g
 }
@@ -322,12 +353,16 @@ fn Space.add<Msg>(mut g: Space<Msg>, mesh: u32, s: Solid) { g.pile.add(mesh, s) 
 /// The way of thousands: with one pointer in place of all it needs, and what is rare in a function of its own.
 @inline(never)
 priv fn Pile.add(mut p: Pile, mesh: u32, s: Solid) {
-    if !p.plain || mesh > BALL || s.color.a != 255 || p.counts.is_empty() { p.add_rare(mesh, s); return }
-    let at = p.inside.point(s.at)
+    if !p.plain || mesh > BALL || s.color.a != 255 || !p.ready { p.add_rare(mesh, s); return }
+    let (x, y, z) = (all(s.at.x), all(s.at.y), all(s.at.z))
+    let eye = p.lens.at + p.lens.x * x + p.lens.y * y + p.lens.z * z
+    let at = V3 { x: eye.lane(0), y: eye.lane(1), z: eye.lane(2) }
     // However it is turned, it comes no nearer than half of its diagonal. A root takes a phone long, and its sides together are always longer than that, so only
     // a solid that could be the nearest so far needs one.
     let sides = 0.5 * (s.size.x.abs() + s.size.y.abs() + s.size.z.abs())
-    if -at.z - sides < p.first { p.first = std.f32.min(p.first, -at.z - 0.5 * s.size.length()) }
+    let near = -at.z - sides
+    if near > p.sight.far || std.simd.boolx4.any(p.lens.side_at + p.lens.side_x * x + p.lens.side_y * y + p.lens.side_z * z < all(-sides)) { p.missed = true; return }
+    if near < p.first { p.first = std.f32.min(p.first, -at.z - 0.5 * s.size.length()) }
     let mesh = if mesh == BALL { fit_ball(s.size.widest() * p.near, -at.z) } else { mesh }
     p.counts[mesh.to_u64()] += 1
     // Number by number, which takes a phone fewer steps than whole sizes and turns.
@@ -338,9 +373,17 @@ priv fn Pile.add(mut p: Pile, mesh: u32, s: Solid) {
 @inline(never)
 priv fn Pile.add_rare(mut p: Pile, mesh: u32, s: Solid) {
     if s.color.a == 0 { return }
-    if p.counts.is_empty() { p.counts = Vec.filled(GREAT_BALL.to_u64() + 1, 0); p.add(mesh, s); return }
+    if p.plain && !p.ready {
+        p.ready = true
+        p.lens = p.sight.lens(p.inside)
+        if p.counts.is_empty() { p.counts = Vec.filled(GREAT_BALL.to_u64() + 1, 0) }
+        while p.counts.len() <= GREAT_BALL.to_u64() { p.counts.push(0) }
+        p.add(mesh, s)
+        return
+    }
     let frame = p.inside.holding(s)
     // Every mesh is at most 1 wide around its middle.
+    if p.sight.misses(frame.at, p.reach * (frame.a.length() + frame.b.length() + frame.c.length())) { p.missed = true; return }
     p.first = std.f32.min(p.first, -frame.at.z - 0.5 * (frame.a.z.abs() + frame.b.z.abs() + frame.c.z.abs()))
     let mesh = if mesh == BALL { fit_ball(s.size.widest() * p.inside.a.length() * p.near, -frame.at.z) } else { mesh }
     while p.counts.len() <= mesh.to_u64() { p.counts.push(0) }
@@ -354,6 +397,9 @@ fn V3.widest(v: V3) -> f32 {
     let wide = if v.x > v.y { v.x } else { v.y }
     if wide > v.z { wide } else { v.z }
 }
+
+/// Whether the numbers of its effects have a mirror.
+priv fn has_mirror(fx: [f32]) -> bool { fx.len() > 20 && fx[20] > 0.0 }
 
 /// Its name tells the build that the host needs code for this.
 @inline(never)
@@ -410,6 +456,14 @@ priv fn Ui.end_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera, move g: Space<Msg>
     let size = if g.named.is_empty() { Size { } } else { hears_size(mut ui.tree, n) }
     let k = ui.tree.scene(id)
     ui.tree.extras.spaces[k].meshes = std.mem.take(mut g.meshes)
+    ui.tree.extras.spaces[k].slots = std.mem.take(mut g.slots)
+    ui.tree.extras.spaces[k].turn = g.turn
+    if g.pile.missed {
+        // What was left out depends on the size of the box, and on whether there are shadows and a mirror.
+        let _ = hears_size(mut ui.tree, n)
+        if g.dark > 0.0 && ui.tree.extras.spaces[k].eye.dark == 0.0 || has_mirror(g.fx) { ui.animating = true }
+    }
+    ui.tree.extras.spaces[k].order = std.mem.take(mut g.pile.order)
     // Most spaces have no bones, and then both lists are empty.
     let changed = g.swarmed || g.swarm_count < g.swarms.len() || ui.tree.extras.spaces[k].bones != g.bones || ui.tree.extras.spaces[k].fx != g.fx || ui.tree.extras.spaces[k].lamps != g.lamps
     ui.tree.extras.spaces[k].fx = std.mem.take(mut g.fx)
@@ -419,7 +473,11 @@ priv fn Ui.end_space<Msg>(mut ui: Ui<Msg>, n: u32, c: Camera, move g: Space<Msg>
     if g.swarm_count < g.swarms.len() { drop_swarms(g.swarms[g.swarm_count..]); g.swarms.truncate(g.swarm_count) }
     ui.tree.extras.spaces[k].swarms = std.mem.take(mut g.swarms)
     let first = g.pile.first
-    for w in ui.tree.extras.spaces[k].swarms { first = std.f32.min(first, w.first()) }
+    for w in mut ui.tree.extras.spaces[k].swarms {
+        let near = w.nearest(g.pile.sight)
+        if w.seen != near < OUT_OF_SIGHT { w.seen = !w.seen; changed = true }
+        first = std.f32.min(first, near)
+    }
     let home = c.frame()
     let eye = Eye { focus: c.focus(), sun: home.way(c.sun).unit(), sky: c.sky, mist: c.mist, home, dark: g.dark, near: std.f32.max(first * 0.9, NEAREST), coarse_if_slow: c.coarse_if_slow }
     let moves = ui.animating
@@ -477,6 +535,7 @@ priv fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayLi
         if at == out.extras.spaces.len() { out.extras.spaces.push(SpaceView { id: t.extras.spaces[k].id }) } else { out.extras.spaces[at] = SpaceView { id: t.extras.spaces[k].id } }
     }
     if out.extras.spaces[at].stamp != t.extras.spaces[k].stamp {
+        if parts.built && t.extras.spaces[k].slots.len > 0 { t.extras.spaces[k].order_built() }
         out.extras.spaces[at].stamp = t.extras.spaces[k].stamp
         out.extras.spaces[at].shapes.clear()
         if !out.chip { t.extras.spaces[k].copy_shapes(mut out.extras.spaces[at].shapes) }
@@ -487,6 +546,10 @@ priv fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayLi
         out.extras.spaces[at].clear = t.extras.spaces[k].clear.clone()
         out.extras.spaces[at].glass = t.extras.spaces[k].glass.clone()
         out.extras.spaces[at].eye = t.extras.spaces[k].eye
+        if parts.built && t.extras.spaces[k].slots.len > 0 {
+            out.extras.spaces[at].order = t.extras.spaces[k].order.clone()
+            out.extras.spaces[at].turn = t.extras.spaces[k].slots.len.to_u32()
+        }
         out.extras.spaces[at].moves = t.extras.spaces[k].moves
         if parts.figures {
             out.extras.spaces[at].figures = t.extras.spaces[k].figures.clone()
@@ -497,7 +560,11 @@ priv fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayLi
         if parts.shade && t.extras.spaces[k].eye.dark > 0.0 { out.extras.spaces[at].cast = t.extras.spaces[k].light_sees() }
         // Those of a map start again when there are too many.
         if out.extras.spaces[at].meshes.len() > t.extras.spaces[k].meshes.len() { out.extras.spaces[at].meshes.clear() }
-        for m in out.extras.spaces[at].meshes.len()..t.extras.spaces[k].meshes.len() { out.extras.spaces[at].meshes.push(t.extras.spaces[k].meshes[m].clone()) }
+        for m in out.extras.spaces[at].meshes.len()..t.extras.spaces[k].meshes.len() {
+            if parts.built && t.extras.spaces[k].meshes[m].seen == BUILT { out.extras.spaces[at].meshes.push(Mesh { id: 0, seen: BUILT }); continue }
+            out.extras.spaces[at].meshes.push(t.extras.spaces[k].meshes[m].clone())
+        }
+        if parts.built && t.extras.spaces[k].slots.len > 0 { for m in 0..out.extras.spaces[at].meshes.len() { renew_built(t.extras.spaces[k].meshes[m], mut out.extras.spaces[at].meshes[m], out.chip) } }
         if parts.land { for m in 0..t.extras.spaces[k].meshes.len() { out.extras.spaces[at].meshes[m].until = t.extras.spaces[k].meshes[m].until } }
     }
     out.cmds.push(.Film { rect: r, id: t.extras.spaces[k].id, radius: t.nodes[i].style.radius, alpha: (clampf(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() })
@@ -505,11 +572,12 @@ priv fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayLi
 
 /// Gives the list the shapes that it left out for a graphics chip, before the CPU draws it.
 @inline(never)
-fn give_shapes(t: Tree, mut list: DisplayList) {
+fn give_shapes(t: Tree, mut list: DisplayList, parts: Parts) {
     for s in mut list.extras.spaces {
         let k = t.scene(s.id)
         if k == t.extras.spaces.len() || t.extras.spaces[k].stamp != s.stamp { continue }
         copy_swarms(t.extras.spaces[k].swarms, mut s.swarms, false)
+        if parts.built { for m in 0..s.meshes.len() { renew_built(t.extras.spaces[k].meshes[m], mut s.meshes[m], false) } }
         if s.shapes.len() == s.count { continue }
         s.shapes.clear()
         t.extras.spaces[k].copy_shapes(mut s.shapes)

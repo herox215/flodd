@@ -51,7 +51,9 @@ priv const ALIKE: f32 = 60.0
 pub fn Space.figure<Msg, M: Shaped>(mut g: Space<Msg>, m: M, acts: [ClipAt], s: Solid) {
     let first = find_model(mut g.meshes, m)
     let from = g.pile.shapes.len()
+    g.pile.reach = 1.0
     g.model(m, s)
+    g.pile.reach = 0.5
     if g.pile.shapes.len() == from || g.meshes[first.to_u64()].rig.is_empty() { return }
     let at = g.stance(first, acts)
     let stance = g.figures[at]

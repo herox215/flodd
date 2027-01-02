@@ -218,7 +218,7 @@ pub fn Host.draw_leaves<S, Msg>(mut host: Host<S, Msg>, parts: flodd.Parts = flo
 
 @inline
 priv fn Host.give_shapes<S, Msg>(mut host: Host<S, Msg>, parts: flodd.Parts) {
-    if parts.space && host.app.list.chip { flodd.give_shapes(host.app.ui.tree, mut host.app.list) }
+    if parts.space && host.app.list.chip { flodd.give_shapes(host.app.ui.tree, mut host.app.list, parts) }
 }
 
 /// Draws the rows from `top` on of what the last frame changed, see [[flodd.raster.Canvas.rows]].

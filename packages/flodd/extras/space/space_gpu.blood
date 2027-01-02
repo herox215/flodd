@@ -8,6 +8,8 @@
 ///   upper 24 bits the colour that it has without its picture; then for each corner its place and its normal as three `f32` each and its colour as
 ///   RGBA bytes; then the indices, three for each face, counterclockwise from outside; then for each corner its place in the picture as two `f32`, and
 ///   then the four bones that hold it and how much each of them does, a byte for each.
+///   One that the app built, see `built.blood`, has 3 in the bits 2 and 3 of that last number. Each of its corners is four words, as [[Mesh.build]] packs them, and two indices
+///   lie in one word as long as it has no more than 65,536 corners;
 /// - a swarm, which stays as well until it is filled anew: 2 and fifteen of no meaning; then 18 words for each solid, or 23 in runs with 0x8000, see `Body.words` in
 ///   `swarm.blood`;
 /// - grains, which stay until their place is dropped, while their numbers come anew for each half of a step: see [[Sand]], whose first number is 3;
@@ -92,7 +94,7 @@ priv fn cover_word(covers: [u32], mesh: u64) -> u32 { if mesh < covers.len() { c
 
 /// Whether any solid has this mesh.
 priv fn SpaceView.uses(s: SpaceView, i: u64) -> bool {
-    s.swarms.any { w => w.kinds.any { k => k.mesh.to_u64() == i } } || i < s.counts.len() && s.counts[i] > 0 || s.glass.any { m => m.to_u64() == i }
+    s.swarms.any { w => w.seen && w.kinds.any { k => k.mesh.to_u64() == i } } || i < s.counts.len() && s.counts[i] > 0 || s.glass.any { m => m.to_u64() == i }
 }
 
 /// Lets go of what no space showed in this frame. An effect stays for its return as pictures do: a chip needs long to make a large texture and to
@@ -118,21 +120,66 @@ priv fn flodd.gpu.Batch.keep_list(mut b: flodd.gpu.Batch, key: u64, stamp: u64, 
     at.to_u32()
 }
 
+/// Gives each shape that the app built its place. [[load_space]] writes its corners. What is out of sight stays with the chip, but does not get there.
+@inline(never)
+priv fn SpaceView.keep_built(s: SpaceView, mut b: flodd.gpu.Batch, mut places: Vec<u32>) {
+    // There can be a thousand of them, so what the chip has and what the picture needs are looked through only once.
+    let known = Index { }
+    for i in 0..b.pictures.places.len() {
+        if b.pictures.places[i].h == 0 && !(b.pictures.places[i].state is .Empty | .Gone) { known.put(b.pictures.places[i].key, i.to_u32()) }
+    }
+    let used = Vec.filled(s.meshes.len(), false)
+    for w in s.swarms { if w.seen { for k in w.kinds { used[k.mesh.to_u64()] = true } } }
+    for one in s.order { used[one.mesh.to_u64()] = true }
+    for m in s.glass { used[m.to_u64()] = true }
+    for i in 0..s.meshes.len() {
+        let m = s.meshes[i]
+        if m.seen != BUILT || m.id == 0 { continue }
+        let last = known.get(m.id ^ MESH).to_u64()
+        if last != ABSENT.to_u64() { b.pictures.places[last].used = b.pictures.frame }
+        if !used[i] { continue }
+        if last != ABSENT.to_u64() && b.pictures.places[last].stamp == m.version | NO_PICTURE { places[i] = last.to_u32(); continue }
+        let (at, old) = b.pictures.keep_words(m.id ^ MESH, m.version | NO_PICTURE)
+        places[i] = at.to_u32()
+        if old { continue }
+        let words: Vec<u32> = [0, m.sides, m.edges, m.seen << 2 | 0xffffff00]
+        for v in m.built { words.push(v) }
+        b.pictures.places[at].set_words(move words)
+        b.pictures.places[at].w += (m.built_size() - m.built.len()).to_u32()
+    }
+}
+
+/// The runs of opaque built shapes, the nearest first.
+@inline(never)
+priv fn SpaceView.built_runs(s: SpaceView, places: Vec<u32>, mut runs: Vec<u32>) {
+    let starts: Vec<u32> = Vec.with_capacity(s.counts.len())
+    let first: u32 = 0
+    for n in s.counts { starts.push(first); first += n }
+    for one in s.order { let i = one.mesh.to_u64(); for v in [places[i], starts[i], s.counts[i], 0] { runs.push(v) } }
+}
+
 /// All of a space but its solids.
 priv fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, covers: [u32], others: [u32], due: bool, parts: Parts) -> Vec<u32> {
     // The meshes stay as long as the space is seen, also when nothing in it changed.
     let places: Vec<u32> = []
     for i in 0..s.meshes.len() {
-        if !s.uses(i) { places.push(0); continue }
+        if parts.built && s.meshes[i].seen == BUILT || !s.uses(i) { places.push(0); continue }
         let mesh = if parts.land && !others.is_empty() && others[i] > 0 { others[i].to_u64() } else { i }
         let (at, old) = b.pictures.keep_words(s.meshes[mesh].id ^ MESH, NO_PICTURE)
         if !old { b.pictures.places[at].set_words(s.meshes[mesh].words(parts)) }
         places.push(at.to_u32())
     }
+    if parts.built && s.turn > 0 { s.keep_built(mut b, mut places) }
     // So do the solids of swarms, which the chip has once.
     let homes: Vec<[u32; 3]> = []
     for i in 0..s.swarms.len() {
         let w = s.swarms[i]
+        if !w.seen {
+            // It may be back in the next picture.
+            for key in [s.id ^ SWARM ^ i, s.id ^ STEP ^ (i * 2), s.id ^ STEP ^ (i * 2 + 1)] { for p in mut b.pictures.places { if p.key == key { p.used = b.pictures.frame } } }
+            homes.push([0, 0, 0])
+            continue
+        }
         if parts.grains && !w.sand.words.is_empty() {
             let (at, old) = b.pictures.keep_words(s.id ^ SWARM ^ i, w.version | NO_PICTURE)
             if !old { b.pictures.places[at].set_words(w.sand.words.clone()) }
@@ -151,10 +198,13 @@ priv fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, covers
     // Opaque ones can come mesh by mesh, which makes one call of many.
     for i in 0..s.counts.len() {
         if s.counts[i] == 0 { continue }
-        for v in [places[i], first, s.counts[i], cover_word(covers, i) | (if s.loose && s.meshes[i].grips.is_empty() { last } else { 0 })] { runs.push(v) }
         first += s.counts[i]
+        if parts.built && s.meshes[i].seen == BUILT { continue }
+        for v in [places[i], first - s.counts[i], s.counts[i], cover_word(covers, i) | (if s.loose && s.meshes[i].grips.is_empty() { last } else { 0 })] { runs.push(v) }
     }
+    if parts.built && !s.order.is_empty() { s.built_runs(places, mut runs) }
     for i in 0..s.swarms.len() {
+        if !s.swarms[i].seen { continue }
         let from: u32 = 0
         for k in s.swarms[i].kinds {
             if k.count == 0 || parts.grains && !s.swarms[i].sand.words.is_empty() { continue }
@@ -181,18 +231,23 @@ priv fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, covers
     let fx = if parts.has_effects() { s.effects(w, h) } else { [] }
     // The grid of many lamps lies behind the bones, in rows of four numbers as well.
     let lamps = if parts.lamps && !s.lamps.is_empty() { s.light_up(mut fx, w, h, bones * 3) } else { [] }
-    let out: Vec<u32> = Vec.with_capacity(SPACE_HEAD + runs.len() + (homes.len() + 1) * 16 + (if shade.side > 0 { 16 } else { 0 }) + bones * 12 + lamps.len() + fx.len())
-    for v in [1u32, w << 16 | h, (if e.coarse_if_slow { -e.near } else { e.near }).to_bits(), (runs.len() / 4).to_u32()] { out.push(v) }
-    for v in [e.focus, e.sun.x, e.sun.y, e.sun.z, e.sky, e.mist] { out.push(v.to_bits()) }
-    out.push(opaque)
     let glow = if parts.bloom && !fx.is_empty() && fx[51] > 0.0 { let (gw, gh) = glow_size(w, h); gw << 16 | gh } else { 0 }
-    for v in [if s.loose { last } else { last - 1 }, (bones + lamps.len() / 12).to_u32(), shade.side, fx.len().to_u32(), glow] { out.push(v) }
-    for v in runs { out.push(v) }
+    let head: [u32; 16] = [
+        1, w << 16 | h, (if e.coarse_if_slow { -e.near } else { e.near }).to_bits(), (runs.len() / 4).to_u32(), e.focus.to_bits(), e.sun.x.to_bits(), e.sun.y.to_bits(), e.sun.z.to_bits()
+        e.sky.to_bits(), e.mist.to_bits(), opaque, if s.loose { last } else { last - 1 }, (bones + lamps.len() / 12).to_u32(), shade.side, fx.len().to_u32(), glow
+    ]
+    // Whole pieces at once, as a space is written in each picture.
+    let moved = head.len() + runs.len()
+    let out: Vec<u32> = Vec.filled(moved + homes.len() * 16, 0)
+    let _ = std.slice.copy_from(mut out[0..16], head)
+    let _ = std.slice.copy_from(mut out[16..moved], runs)
     for i in 0..homes.len() {
-        let f = s.swarms[i].frame
-        for v in [f.a, f.b, f.c, f.at] { v.words(mut out) }
-        let first = s.swarms[i].earlier()
-        for v in [s.swarms[i].time.to_bits(), homes[i][0], homes[i][1 + first], homes[i][2 - first]] { out.push(v) }
+        let (f, first) = (s.swarms[i].frame, s.swarms[i].earlier())
+        let home: [u32; 16] = [
+            f.a.x.to_bits(), f.a.y.to_bits(), f.a.z.to_bits(), f.b.x.to_bits(), f.b.y.to_bits(), f.b.z.to_bits(), f.c.x.to_bits(), f.c.y.to_bits(), f.c.z.to_bits()
+            f.at.x.to_bits(), f.at.y.to_bits(), f.at.z.to_bits(), s.swarms[i].time.to_bits(), homes[i][0], homes[i][1 + first], homes[i][2 - first]
+        ]
+        let _ = std.slice.copy_from(mut out[moved + i * 16..moved + i * 16 + 16], home)
     }
     if s.loose {
         for v in [e.home.a, e.home.b, e.home.c, e.home.at] { v.words(mut out) }
@@ -226,6 +281,15 @@ fn load_space(b: flodd.gpu.Batch, t: Tree, texture: u64, mut out: [u32], parts: 
     let head = place.px.len()
     if place.h != 0 || place.w >> 31 != 0 || !(place.state is .Here) || out.len() <= head { return true } // or it only asks for the first words
     for s in t.extras.spaces {
+        if parts.built {
+            for m in s.meshes {
+                if m.seen != BUILT || m.id ^ MESH != place.key || m.version | NO_PICTURE != place.stamp { continue }
+                let (end, all) = (out.len(), m.built.len())
+                if all + 4 != end { return false }
+                let _ = std.slice.copy_from(mut out[4..end], m.built[0..all])
+                return true
+            }
+        }
         for i in 0..s.swarms.len() {
             let w = s.swarms[i]
             if parts.crowds && !w.crowd.is_empty() {

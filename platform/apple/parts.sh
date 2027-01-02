@@ -16,7 +16,7 @@ case " $uses " in *" all "*|*" prove "*) c+=(-DPROVES); more+=("$apple/prove.m" 
 case " $uses " in *" all "*|*" enter "*) c+=(-DENTERS); more+=("$apple/enter.m" -framework AuthenticationServices -framework Security) ;; esac
 case " $uses " in *" all "*|*" stream "*) c+=(-DSTREAMS) ;; esac
 case " $uses " in *" all "*|*" space "*) c+=(-DSPACE) ;; esac
-for part in surfaces shade figures crowds sky mirrors lamps bloom sprays samples sprites; do case " $uses " in *" all "*|*" $part "*) c+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done
+for part in surfaces shade figures crowds built sky mirrors lamps bloom sprays samples sprites; do case " $uses " in *" all "*|*" $part "*) c+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done
 case " $uses " in *" all "*|*" effect "*) c+=(-DEFFECT) ;; esac
 case " $uses " in *" all "*|*" looks "*) c+=(-DLOOKS) ;; esac
 case " $uses " in *" all "*|*" behind "*) c+=(-DBEHIND) ;; esac

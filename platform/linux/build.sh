@@ -50,7 +50,7 @@ case " $uses " in *" all "*|*" stream "*) c+=(-DSTREAMS) ;; esac
 # because an app can come to use them while it runs.
 case " $uses " in *" all "*|*" space "*|*" effect "*|*" sprites "*) c+=(-DGPU) ;; esac
 case " $uses " in *" all "*|*" space "*) c+=(-DSPACE) ;; esac
-for part in surfaces shade figures crowds grains sky mirrors lamps bloom sprays samples turn sprites; do case " $uses " in *" all "*|*" $part "*) c+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done
+for part in surfaces shade figures crowds built grains sky mirrors lamps bloom sprays samples turn sprites; do case " $uses " in *" all "*|*" $part "*) c+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done
 case " $uses " in *" all "*|*" effect "*) c+=(-DEFFECT) ;; esac
 case " $uses " in *" all "*|*" looks "*) c+=(-DLOOKS) ;; esac
 case " $uses " in *" all "*|*" behind "*) c+=(-DBEHIND) ;; esac

@@ -64,6 +64,7 @@ space_effect [space effects samples pictures]: ui.space_effect(flodd.Effect { id
 space_shadow [space shade]: ui.space(flodd.Camera { }, STYLE) { mut g => g.shadows(0.5); g.block(color: th.accent) }
 space_model [space]: ui.space(flodd.Camera { }, STYLE) { mut g => g.model(flodd.Model { id: 9, data: "" }, flodd.Solid { }) }
 space_crowd [space crowds]: ui.space(flodd.Camera { }, STYLE) { mut g => g.crowd(flodd.Crowd { }) }
+space_mesh [space built]: ui.space(flodd.Camera { }, STYLE) { mut g => g.mesh(1, 1, flodd.Solid { }) { mut m => m.quad(flodd.V3 { }, flodd.V3 { x: 1.0 }, flodd.V3 { x: 1.0, y: 1.0 }, flodd.V3 { y: 1.0 }, th.accent) } }
 space_grains [space grains]: ui.space(flodd.Camera { }, STYLE) { mut g => g.grains("", flodd.Grains { }) }
 space_figure [space figures]: ui.space(flodd.Camera { }, STYLE) { mut g => g.figure(flodd.Figure { id: 9, data: "" }, [flodd.Clip { index: 0, seconds: 1.0 }.at(0.5)], flodd.Solid { }) }
 space_sky [space sky]: ui.space(flodd.Camera { }, STYLE) { mut g => g.sky(flodd.Sky { }); g.block(gloss: flodd.METAL) }

@@ -1046,6 +1046,25 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   With `grows` the waves move only the far side, as with a column that stands on the ground. `g.group` moves the whole swarm. Solids of a swarm are opaque and cannot be tapped.
 - Thousands of solids that a simulation moves, such as stones that fall, are a crowd. `g.crowd(c)` takes a `flodd.Crowd` with how they look and where they stood after its last two
   steps, and `blend` says how far the picture is from one to the other. The simulation can run at 60 steps a second, and pictures between them cost the processor one number.
+- Shapes that no file has, because the app works them out while it runs, are a `g.mesh`: a piece of a world of blocks, a hill, a road.
+
+  ```blood
+  for c in s.chunks {
+      g.mesh(c.id, c.changes, flodd.Solid { at: c.at, gloss: 0.0 }) { mut m =>      // runs again only when c.changes is another number
+          for q in c.sides { m.quad(q.a, q.b, q.c, q.d, q.color) }                  // a flat side; its corners go round counterclockwise, seen from outside
+          let a = m.corner(at, normal, color)                                       // or corners that faces share: between them their normals and colours
+          m.face(a, b, c)                                                           // pass over into each other, so a hill looks round
+      }
+  }
+  ```
+
+  The first number is a name of its own in the space, and the same one again in a picture shows the same shape in one more place. `w.mesh` is the same in a swarm, for a wood of
+  thousands of trees. Name all shapes that are in reach in each picture: one that is not named any more is forgotten, and comes back only by being built again. Cut a world into
+  pieces of a few thousand faces each, 16 by 16 blocks or 32 by 32 metres, because a change builds and sends one piece anew. A corner takes 16 bytes and a face 6. None can be tapped,
+  and without a graphics chip each face has one colour, that of its first corner. `examples/delve` is a world of blocks that one digs in, with 1,257 pieces within sight.
+- What the eye does not see is left out before it is described to the chip: each solid, each built shape and each swarm as a whole. With `g.shadows` what throws a shadow into the
+  picture stays, with `g.mirror` everything does, and `Camera.mist` ends the world where nothing can be told apart any more. So name what is around the eye and let the space sort it out,
+  and cut a large swarm that stands still into several, one for each part of the world.
 - A space with square corners and without a mirror, glow or sprays is drawn right into the window on Android and the web, and one with `mist` as well if it lies straight on an
   opaque page of one colour. That saves the chip a copy of all its pixels in each picture.
 - Stones that fall, hit each other, pile up and come to rest need no simulation of the app's own, only their list:
