@@ -131,12 +131,12 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     }
     return { layout, count, parts, extras, wide: gl.UNSIGNED_INT }
   }
-  // The solids that move on their own stay with the chip.
-  const swarm = words => {
-    const parts = [gl.createBuffer()]
-    gl.bindBuffer(gl.ARRAY_BUFFER, parts[0])
+  // The solids that move on their own stay with the chip. Those that come anew in each picture keep their buffer.
+  const swarm = (words, old) => {
+    if (!old?.parts || old.layout) { drop(old); old = { parts: [gl.createBuffer()] } }
+    gl.bindBuffer(gl.ARRAY_BUFFER, old.parts[0])
     gl.bufferData(gl.ARRAY_BUFFER, words.subarray(HEAD), gl.STATIC_DRAW)
-    return { parts }
+    return old
   }
   const room = (which, w, h) => {
     const r = rooms[which] ??= { frame: gl.createFramebuffer(), parts: [gl.createRenderbuffer(), gl.createRenderbuffer()] }
@@ -506,7 +506,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       if (new Uint32Array(e.memory.buffer, at, 1)[0] === 1) { spaces.push([slot, at, count, old]); continue }
       e.fl_load(app, slot, at, count)
       const words = new Uint32Array(e.memory.buffer, at, count)
-      if (words[0]) { drop(old); all.set(slot, swarm(words)) }
+      if (words[0]) all.set(slot, swarm(words, old))
       else { drop(old); all.set(slot, mesh(words)) }
       e.blood_free(at, count * 4)
     }
