@@ -22,9 +22,11 @@ DEVICE[ORDER.controls] = (_, done) => {
     const lines = [[...new Set(down.values())].join(" ")]
     const found = pads()
     // A page behind another window hears no more of them, and what was held then would stay.
-    for (const { index, axes, buttons } of document.hasFocus() ? found : []) {
+    for (const { index, axes, buttons, mapping } of document.hasFocus() ? found : []) {
       const pulled = i => Math.round((buttons[i]?.value ?? 0) * 100)
-      lines.push([index, stick(axes[0], axes[1]), stick(axes[2], axes[3]), pulled(6), pulled(7), ...PAD_BUTTONS.filter((_, i) => buttons[i]?.pressed)].join(" "))
+      // One that the browser does not know may have a button at the back there, which rests at -1, and the eye would turn for ever.
+      const look = mapping === "standard" ? stick(axes[2], axes[3]) : stick()
+      lines.push([index, stick(axes[0], axes[1]), look, pulled(6), pulled(7), ...PAD_BUTTONS.filter((_, i) => buttons[i]?.pressed)].join(" "))
     }
     const all = lines.join("\n")
     if (all !== said) done(RESULT.piece, new TextEncoder().encode(said = all), "", stop)

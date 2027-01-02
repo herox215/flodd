@@ -12,7 +12,7 @@ try {
     window.shakes = []
     window.order = ""
     const made = index => ({
-      index, connected: true, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+      index, mapping: "standard", connected: true, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
       vibrationActuator: { playEffect: (kind, how) => { shakes.push([index, kind, how]); return Promise.reject(new Error("taken away")) } },
     })
     window.pads = []

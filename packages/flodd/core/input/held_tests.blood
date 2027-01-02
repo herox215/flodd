@@ -99,8 +99,8 @@ test "ahead is where the figure looks" {
 }
 
 @derive(Copy, Eq)
-priv enum Hands { Left(u64, Finger), Stick(Lean), Shoot, Beat(f32) }
-priv struct Handed { left: Vec<(u64, Finger)> = [], stick: Lean = Lean { }, shots: u64 = 0, beats: Vec<f32> = [], runs: bool = false, covered: bool = false }
+priv enum Hands { Left(u64, Finger), Stick(Lean), Shoot, Beat(f32), Rest(bool) }
+priv struct Handed { left: Vec<(u64, Finger)> = [], stick: Lean = Lean { }, shots: u64 = 0, beats: Vec<f32> = [], runs: bool = false, covered: bool = false, rests: bool = false }
 
 priv fn handed(mut s: Handed, move m: Hands, mut _w: Work<Hands>) {
     match m {
@@ -108,6 +108,7 @@ priv fn handed(mut s: Handed, move m: Hands, mut _w: Work<Hands>) {
         .Stick(a) => s.stick = a
         .Shoot => s.shots += 1
         .Beat(t) => s.beats.push(t)
+        .Rest(on) => s.rests = on
     }
 }
 
@@ -118,7 +119,7 @@ priv fn hands_view(s: Handed, mut ui: Ui<Hands>) {
         ui.row(Style { w: .Fill, h: .Fill }) { mut ui =>
             ui.touches(Style { w: .Px(200.0), h: .Fill }, { i, f => .Left(i, f) }) { mut ui => ui.tappable(Style { w: .Px(40.0), h: .Px(40.0) }, .Shoot) { mut _ui => } }
             ui.column(Style { }) { mut ui =>
-                ui.stick(s.stick, 100.0, Theme.light()) { a => .Stick(a) }
+                if !s.rests { ui.stick(s.stick, 100.0, Theme.light()) { a => .Stick(a) } }
                 ui.tappable(Style { w: .Px(100.0), h: .Px(100.0) }, .Shoot) { mut _ui => }
             }
         }
@@ -222,5 +223,25 @@ test "a beat for each picture, with a single build, and none for a pause" {
         d.next()
         d.next()
         assert d.host.app.state.beats.len() == count + 1 && off_by(d.host.app.state.beats[count], 0.016, 0.0001)
+    }
+}
+
+test "a stick that went away while a thumb held it is in the middle when it comes back" {
+    provide { std.sys.Host } {
+        let d = two_hands()?
+        let _ = d.send(1, 72, 250.0, 15.0)
+        d.next()
+        assert is_at(d.host.app.state.stick, 0.0, 1.0)
+        // Such as for a pause. The thumb goes up where no stick is.
+        d.host.app.send(.Rest(true), handed)
+        d.next()
+        let _ = d.send(3, 72, 250.0, 15.0)
+        d.host.app.send(.Rest(false), handed)
+        d.next()
+        d.next()
+        assert d.host.app.state.stick == Lean { }
+        let _ = d.send(1, 73, 250.0, 85.0)
+        d.next()
+        assert is_at(d.host.app.state.stick, 0.0, -1.0)
     }
 }
