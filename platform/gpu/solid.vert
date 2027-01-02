@@ -67,8 +67,11 @@ void put(vec3 at, vec3 across, mat3 turn, vec3 mid, vec4 ink, vec2 look) {
     // A normal of something stretched leans the other way.
     if (SEEN != 1) across /= vec3(dot(turn[0], turn[0]), dot(turn[1], turn[1]), dot(turn[2], turn[2]));
     v_across = normalize(turn * across) * far;
+    // What this corner glows and gleams on its own, see `Corner` in space_mesh.blood.
+    uint own = 255u - uint(a_dye.a * 255.0 + 0.5);
+    look = max(look, vec2(own & 15u, own >> 4) / 15.0);
     // Linear light is about the square of a colour.
-    v_ink = ink * a_dye;
+    v_ink = vec4(ink.rgb * a_dye.rgb, ink.a);
     v_ink.rgb *= v_ink.rgb;
     v_look = vec4(mix(u_air.x, 1.0, look.y), (1.0 - u_air.x) * (1.0 - look.y), look.x * 0.5, look.y);
     v_face = vec2(dot(v_across, u_sun), dot(v_across, v_at));

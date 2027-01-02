@@ -106,7 +106,7 @@ priv fn SpaceView.draw_pieces<K: SceneKind + std.Shareable>(s: SpaceView, w: u32
         let color: Vec<u32> = Vec.filled(rows.len() * 4, 0)
         for one in heaps { for k in one.rows[i] {
             let f = one.faces[k.to_u64()]
-            let on = s.shapes[f.shape.to_u64()].mesh()
+            let on = s.shapes[f.place()].mesh()
             let cover = if rich && parts.surfaces && on < covers.len() && covers[on] > 0 { Option.Some(covers[on] - 1) } else { Option<u64>.None }
             s.fill(f, w.to_i32(), top, end, pyramids, cover, shades, more, mut depth, mut color, kind, parts)
         } }

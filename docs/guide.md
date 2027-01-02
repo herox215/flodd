@@ -986,8 +986,8 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   space in which nothing moves is not drawn again. For someone who wants no movement `ui.seconds` stays at 0, so things should look good there, too.
 - `g.tappable` is a button with a name for a finger, a mouse, a screen reader and a test. A tap meets what is seen in front, by its shape and not by the box around it. Give
   a name to what matters, because each is a stop for a screen reader; the space as a whole takes `ui.label` like a picture.
-- `flodd model FILE.glb` writes `file.blood` with a constant in capital letters. Colours of materials and corners come along, and pictures on the surface, which become
-  files in `assets/`. A file with movements becomes a figure, see below. Mirrors, bumps and holes of a surface and faces that speak are left out, and the
+- `flodd model FILE.glb` writes `file.blood` with a constant in capital letters. Colours of materials and corners come along, what glows and what is metal, and pictures on the
+  surface, which become files in `assets/`. So eyes that glow belong to the same shape as the head. A file with movements becomes a figure, see below. Mirrors, bumps and holes of a surface and faces that speak are left out, and the
   command says so. 1,000 faces are about 7 KB of a compressed web app, and 9 KB with places in a picture and bones.
 - The light comes from `sun`, seen from the camera, and `sky` is the light in the shade. A `color` with an alpha lets one see through.
 - Shadows, pictures on surfaces and figures that move are one line each:

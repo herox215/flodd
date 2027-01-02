@@ -11,7 +11,7 @@ pub struct MeshBuilder { priv corners: Vec<Corner> = [], priv faces: Vec<u32> = 
 /// when its faces share them. Answers its number for [[MeshBuilder.face]].
 @inline
 pub fn MeshBuilder.corner(mut m: MeshBuilder, at: V3, normal: V3, color: Color = Color { r: 255, g: 255, b: 255 }) -> u32 {
-    m.corners.push(Corner { p: at, n: normal, color: color.packed() })
+    m.corners.push(Corner { p: at, n: normal, color: color.alpha(255).packed() })
     (m.corners.len() - 1).to_u32()
 }
 

@@ -1,7 +1,8 @@
 /// The shapes that solids are made of: corners, and three of them for each face, counterclockwise as seen from outside.
 namespace flodd
 
-/// `color` dyes the shape at this corner, white for not at all.
+/// `color` dyes the shape at this corner, white for not at all. Its upper byte is 255 less what the corner has of its own, 15 for all: `gloss` in the lower half
+/// and `glow` in the upper one. What `Solid` says counts where that is more.
 @derive(Copy)
 priv struct Corner { p: V3, n: V3, color: u32 = 0xffffffff }
 
@@ -206,12 +207,14 @@ priv fn unpack_model(from: Model) -> Mesh {
 /// its place there in four more numbers. With `held` a corner says at its end how many bones hold it, and which.
 fn Digits.mesh(mut r: Digits, id: u64, painted: bool, held: bool) -> Mesh {
     let m = Mesh { id }
-    let (colors, corners, faces) = (r.next(), r.next() * 4096 + r.next(), r.next() * 4096 + r.next())
+    let (colors, corners, faces) = (r.next(), r.wide(), r.wide())
+    // Some colours glow or gleam on their own.
+    let (corners, lit) = (corners & (LIT_INKS - 1), corners & LIT_INKS != 0)
     let (step, x, y, z) = (r.number(), r.number(), r.number(), r.number())
     let (across, left, top) = if painted { (r.number(), r.number(), r.number()) } else { (0.0f32, 0.0f32, 0.0f32) }
     if r.text.len() < r.at + (colors * 2 + corners * 6 + faces * 3).to_u64() * 2 { r.at = r.text.len(); return m }
     let inks: Vec<u32> = []
-    for _ in 0..colors { let high = r.next(); inks.push(0xff000000 | high << 12 | r.next()) }
+    for _ in 0..colors { let ink = r.wide(); inks.push((255 - (if lit { r.next() & 255 } else { 0 })) << 24 | ink) }
     for _ in 0..corners {
         let p = V3 { x: x + r.next().to_f32() * step, y: y + r.next().to_f32() * step, z: z + r.next().to_f32() * step }
         // A normal is a point on a ball unfolded to a square.
@@ -236,6 +239,9 @@ fn Digits.mesh(mut r: Digits, id: u64, painted: bool, held: bool) -> Mesh {
     }
     m
 }
+
+/// In the number of corners of a mesh: each of its colours has a number more, for the upper byte of [[Corner.color]].
+priv const LIT_INKS: u32 = 1 << 23
 
 priv struct Digits { text: str, at: u64 = 0 }
 

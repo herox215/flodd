@@ -86,7 +86,7 @@ struct Varying {
 };
 
 // The same as in solid.vert.
-static Varying put(float3 at, float3 across, float3x3 turn, float3 mid, float4 ink, float2 look, float2 spot, constant Air &air, constant Lens &lens, constant Light &light,
+static Varying put(float3 at, float3 across, float3x3 turn, float3 mid, float4 ink, float4 dye, float2 look, float2 spot, constant Air &air, constant Lens &lens, constant Light &light,
                    constant More &more) {
     float far = 1;
     if (SEEN == 1 || SEEN == 2) {
@@ -116,8 +116,11 @@ static Varying put(float3 at, float3 across, float3x3 turn, float3 mid, float4 i
     if (SEEN != 1) across /= float3(dot(turn[0], turn[0]), dot(turn[1], turn[1]), dot(turn[2], turn[2]));
     across = normalize(turn * across) * far;
     if (FLAT) v.side = across; else v.across = across;
+    // What this corner glows and gleams on its own, see `Corner` in space_mesh.blood.
+    const uint own = 255 - uint(dye.a + 0.5);
+    look = max(look, float2(own & 15, own >> 4) / 15);
     // Linear light is about the square of a colour.
-    ink /= 65025;
+    ink *= float4(dye.rgb, 255) / 65025;
     ink.rgb *= ink.rgb;
     if (SEEN == 3) v.flow = ink; else v.ink = ink;
     v.look = float4(mix(air.sky, 1.0, look.y), (1 - air.sky) * (1 - look.y), look.x * 0.5, look.y);
@@ -169,7 +172,8 @@ vertex Varying space_vertex(uint corner [[vertex_id]], uint index [[instance_id]
 #ifdef FIGURES
     if (HELD) {
         float4 x = 0, y = 0, z = 0;
-        for (int k = 0; k < 4; k++) {
+        // The first bone does the most, and the ones after it may do nothing.
+        for (int k = 0; k < 4 && grips[corner].shares[k] > 0; k++) {
             device const float4 *rows = bones + (b.bone + grips[corner].bones[k]) * 3;
             float share = float(grips[corner].shares[k]) / 255;
             x += rows[0] * share;
@@ -180,7 +184,7 @@ vertex Varying space_vertex(uint corner [[vertex_id]], uint index [[instance_id]
         across = float3(dot(x.xyz, across), dot(y.xyz, across), dot(z.xyz, across));
     }
 #endif
-    return put(at, across, turn, float3(b.at), float4(b.ink) * c.dye, float2(b.gloss, glow), extras & 1 ? spots[corner] : float2(0), air, lens, light, more);
+    return put(at, across, turn, float3(b.at), float4(b.ink), c.dye, float2(b.gloss, glow), extras & 1 ? spots[corner] : float2(0), air, lens, light, more);
 }
 
 static float2 halves(uint v) { return float2(as_type<half2>(v)); }
@@ -216,7 +220,7 @@ vertex Varying swarm_vertex(uint corner [[vertex_id]], uint index [[instance_id]
     float around = spin.w * swarm.time * degree, rs = sin(around), rc = cos(around);
     at = float3(at.x * rc + at.z * rs, at.y, at.z * rc - at.x * rs);
     float3x3 frame = float3x3(float3(swarm.a), float3(swarm.b), float3(swarm.c)), turn = turned((angle * 180 + spin.xyz * swarm.time) * degree, size, swarm);
-    return put(c.at, c.across, turn, frame * at + float3(swarm.at), float4(as_type<uchar4>(b[3])) * c.dye, look, extras & 1 ? spots[corner] : float2(0), air, lens, light, more);
+    return put(c.at, c.across, turn, frame * at + float3(swarm.at), float4(as_type<uchar4>(b[3])), c.dye, look, extras & 1 ? spots[corner] : float2(0), air, lens, light, more);
 }
 
 #ifdef CROWDS
@@ -244,7 +248,7 @@ vertex Varying crowd_vertex(uint corner [[vertex_id]], uint index [[instance_id]
     float3x3 turn = float3x3(frame * float3(1 - 2 * (d.y + d.z), 2 * (m.x + r.z), 2 * (m.z - r.y)) * b.size[0],
         frame * float3(2 * (m.x - r.z), 1 - 2 * (d.x + d.z), 2 * (m.y + r.x)) * b.size[1],
         frame * float3(2 * (m.z + r.y), 2 * (m.y - r.x), 1 - 2 * (d.x + d.y)) * b.size[2]);
-    return put(c.at, c.across, turn, frame * at + float3(swarm.at), float4(b.ink) * c.dye, float2(b.look.xy) / 255, extras & 1 ? spots[corner] : float2(0), air, lens, light, more);
+    return put(c.at, c.across, turn, frame * at + float3(swarm.at), float4(b.ink), c.dye, float2(b.look.xy) / 255, extras & 1 ? spots[corner] : float2(0), air, lens, light, more);
 }
 #endif
 

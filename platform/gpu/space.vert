@@ -21,7 +21,9 @@ void main() {
 #ifdef FIGURES
     if (HELD) {
         // The rows of a bone are the columns here.
-        mat3x4 to = bone(a_bones.x) * a_shares.x + bone(a_bones.y) * a_shares.y + bone(a_bones.z) * a_shares.z + bone(a_bones.w) * a_shares.w;
+        mat3x4 to = bone(a_bones.x) * a_shares.x;
+        // Most corners hang on one bone.
+        if (a_shares.x < 1.0) to += bone(a_bones.y) * a_shares.y + bone(a_bones.z) * a_shares.z + bone(a_bones.w) * a_shares.w;
         at = vec4(at, 1.0) * to;
         across = vec4(across, 0.0) * to;
     }
