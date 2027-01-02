@@ -1,7 +1,7 @@
 <h1 align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/art/header-dark.webp">
-  <img src="docs/art/header-light.webp" alt="Flodd. A UI framework written in Blood." width="640">
+  <img src="docs/art/header-light.webp" alt="Flodd. A cross-platform framework for apps and games, written in Blood." width="640">
 </picture>
 </h1>
 

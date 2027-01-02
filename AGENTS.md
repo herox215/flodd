@@ -1,7 +1,7 @@
 # Flodd for agents
 
-Flodd is a UI framework in [Blood](https://github.com/anomalyco/blood), a young language that you probably do not know. This file is enough
-to write an app; [docs/guide.md](docs/guide.md) has the details, by heading. Everything is in English: code, names, comments and texts.
+Flodd is a cross-platform framework for apps and games in [Blood](https://github.com/anomalyco/blood), a young language that you probably do not know.
+This file is enough to write an app; [docs/guide.md](docs/guide.md) has the details, by heading. Everything is in English: code, names, comments and texts.
 
 - `packages/flodd` is the framework, `examples/*` are apps, `platform/*` the hosts for web, Android, iOS, Linux, macOS and terminals.
 - Blood 0.0.30 lies in `~/.blood/bin`. If it is missing, `tools/install/install.sh` of https://github.com/anomalyco/blood installs it.
