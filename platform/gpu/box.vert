@@ -36,5 +36,17 @@ void main() {
     v_fill = a_fill;
     v_edge = a_edge;
     v_shape = vec3(a_radius, a_kind);
+#ifdef SPRITES
+    if (a_kind.y == 10.0) {
+        // A part of a picture, turned about its middle; sprites.blood describes the numbers.
+        vec4 place = a_box + a_edge * (255.0 / 256.0);
+        vec2 d = (corner - 0.5) * place.zw, by = vec2(cos(a_radius), sin(a_radius));
+        at = place.xy + vec2(d.x * by.x - d.y * by.y, d.x * by.y + d.y * by.x);
+        vec4 part = a_quad * 0.125;
+        v_at = mix(part.xy, part.zw, corner);
+        // Never as near to its edges as to mix with what lies beside it on the sheet.
+        v_box = vec4(min(part.xy, part.zw) + 0.5, max(part.xy, part.zw) - 0.5);
+    }
+#endif
     gl_Position = vec4(at.x / u_view.x * 2.0 - 1.0, 1.0 - at.y / u_view.y * 2.0, 0.0, 1.0);
 }

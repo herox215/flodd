@@ -1,0 +1,304 @@
+/// A fox carries light through a dark forest and lights all lanterns, while a pack of hundreds that fears the light roams between the trees. The game
+/// shows what many lamps and many figures take: each lantern and each firefly shines on what is near it. The key B plays the same half minute each
+/// time, to measure it.
+namespace lanterns
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Held, Tick(f32), Stick(flodd.Lean), Again, Measure, Pause, Heard }
+
+@derive(flodd.Keep) struct State {
+    held: flodd.Controls = flodd.Controls.new()
+    stick: flodd.Lean = flodd.Lean { }
+    hero: Animal = Animal { }
+    /// How much of its light the hero has, from 0 to 1. It gets new light from a lantern.
+    ember: f32 = 1.0
+    lanterns: Vec<Lantern> = []
+    pack: Vec<Animal> = []
+    trees: Vec<Tree> = []
+    /// Where the eye is, in degrees around the hero.
+    turn: f32 = 0.0
+    time: f32 = 0.0
+    /// The game is over and won.
+    done: bool = false
+    paused: bool = false
+    /// How long a run to measure still takes, in seconds.
+    run: f32 = 0.0
+    /// What a lantern sounds like once it is lit.
+    bell: Vec<u8> = []
+}
+
+/// Something with four legs: where it is, the way it looks in degrees, and how fast it goes. `mood` tells one from another.
+@derive(Copy, Eq, flodd.Keep) struct Animal { x: f32 = 0.0, z: f32 = 0.0, way: f32 = 0.0, speed: f32 = 0.0, mood: f32 = 0.0 }
+
+/// `light` goes from 0 to 1 after it was lit.
+@derive(Copy, Eq, flodd.Keep) struct Lantern { x: f32 = 0.0, z: f32 = 0.0, lit: bool = false, light: f32 = 0.0 }
+
+@derive(Copy, Eq, flodd.Keep) struct Tree { x: f32 = 0.0, z: f32 = 0.0, high: f32 = 0.0 }
+
+/// The forest is so many cells wide and deep.
+const WIDE: u64 = 40
+const CELL: f32 = 4.0
+const EDGE: f32 = 78.0
+const LANTERNS: u64 = 40
+const FLIES: u64 = 240
+const PACK: u64 = 300
+/// How many there are while it is measured.
+const MANY: u64 = 600
+const RUN: f32 = 30.0
+/// How far a lantern keeps the pack away.
+const SAFE: f32 = 5.0
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { s.begin(PACK); s.bell = bell(); s.held = w.hold(.Held) }
+        .Held => { s.held.hear(mut w, .Held); if s.held.hit("B") { s.measure() }; if s.held.hit("P") || s.held.hit("Pad Start") { s.paused = !s.paused } }
+        .Stick(a) => s.stick = a
+        .Tick(t) => {
+            let before = s.burning()
+            s.move_on(std.f32.min(t, 0.05))
+            let now = s.burning()
+            // Each one rings a little higher than the one before.
+            if now > before && s.run <= 0.0 { let _ = w.play(flodd.Sound { bytes: s.bell.clone(), volume: 0.5, speed: STEPS[(now - 1) % 5] * (if now > 20 { 1.5 } else { 1.0 }), side: s.side_of_last() }, .Heard) }
+        }
+        .Heard => ()
+        .Again => s.begin(PACK)
+        .Measure => s.measure()
+        .Pause => s.paused = !s.paused
+    }
+}
+
+/// Five tones that sound well one after the other.
+const STEPS: [f32; 5] = [1.0, 1.125, 1.25, 1.5, 1.6667]
+
+fn State.burning(s: State) -> u64 { let n: u64 = 0; for l in s.lanterns { if l.lit { n += 1 } }; n }
+
+/// Whether the lantern at the hero stands left or right of it, as the eye sees it.
+fn State.side_of_last(s: State) -> f32 {
+    for l in s.lanterns { if apart(s.hero, l.x, l.z) <= 2.4 { return flodd.V3 { x: l.x - s.hero.x, z: l.z - s.hero.z }.dot(ahead_of(s.turn + 90.0)) / 3.0 } }
+    0.0
+}
+
+/// A second of a bell, as a WAV file with one byte for each of its 16,000 steps a second.
+fn bell() -> Vec<u8> {
+    let n: u32 = 16000
+    let out = std.bytes.of_str("RIFF")
+    for (text, numbers) in [("", [n + 36, 0]), ("WAVEfmt ", [16, 0x10001]), ("", [n, n]), ("", [0x80001, 0]), ("data", [n, 0])] {
+        out.push_bytes(std.bytes.of_str(text))
+        out.push_u32_le(numbers[0])
+        if numbers[1] > 0 { out.push_u32_le(numbers[1]) }
+    }
+    for i in 0..n {
+        let t = i.to_f32() / n.to_f32()
+        let tone = (t * 3288.0).sin() * 0.6 + (t * 6641.0).sin() * 0.3 * (1.0 - t) + (t * 9930.0).sin() * 0.1 * (1.0 - t) * (1.0 - t)
+        // It fades, and begins within a few steps.
+        out.push((128.0 + tone * 110.0 * (1.0 - t) * (1.0 - t) * (1.0 - t) * std.f32.min(i.to_f32() * 0.02, 1.0)).to_u8())
+    }
+    out
+}
+
+/// A number from 0 to 1 that is always the same for the same `n`.
+fn chance(n: u64) -> f32 {
+    let v = n.wrapping_mul(0x9e3779b97f4a7c15)
+    let v = (v ^ v >> 29).wrapping_mul(0xbf58476d1ce4e5b9)
+    ((v >> 40) & 0xffff).to_f32() / 65536.0
+}
+
+fn State.begin(mut s: State, many: u64) {
+    s.hero = Animal { }
+    s.ember = 1.0
+    s.turn = 0.0
+    s.time = 0.0
+    s.done = false
+    s.paused = false
+    s.run = 0.0
+    s.lanterns = []
+    // In rings around the middle, where the first one burns.
+    for i in 0..LANTERNS {
+        let (far, turn) = ((i.to_f32() / LANTERNS.to_f32()).sqrt() * (EDGE - 8.0), i.to_f32() * 2.399963)
+        s.lanterns.push(Lantern { x: turn.sin() * far, z: turn.cos() * far, lit: i == 0, light: if i == 0 { 1.0 } else { 0.0 } })
+    }
+    s.trees = plant(s.lanterns)
+    s.pack = []
+    for i in 0..many {
+        let (far, turn) = (14.0 + chance(i * 3 + 1) * (EDGE - 16.0), chance(i * 3 + 2) * 6.2831853)
+        s.pack.push(Animal { x: turn.sin() * far, z: turn.cos() * far, way: chance(i * 3 + 3) * 360.0, mood: chance(i * 7) })
+    }
+}
+
+/// Every other lantern burns, and the hero goes in a circle by itself.
+fn State.measure(mut s: State) {
+    s.begin(MANY)
+    s.run = RUN
+    for i in 0..LANTERNS { if i % 2 == 0 { s.lanterns[i].lit = true; s.lanterns[i].light = 1.0 } }
+}
+
+fn State.move_on(mut s: State, t: f32) {
+    s.time += t
+    if s.run > 0.0 { s.run -= t; if s.run <= 0.0 { s.begin(PACK); return } }
+    let want = if s.run > 0.0 { flodd.V3 { }.plus(ahead_of(s.time * 12.0), 5.0) } else if s.done { flodd.V3 { } } else {
+        s.turn -= s.held.look().x * 120.0 * t + ((if s.held.has("E") { 1.0f32 } else { 0.0 }) - (if s.held.has("Q") { 1.0f32 } else { 0.0 })) * 120.0 * t
+        s.stick.plus(s.held.way()).over_ground(s.turn, if s.held.has("Shift") || s.held.has("Pad A") { 9.0 } else { 6.0 })
+    }
+    guide(s.trees, mut s.hero, want, t, 14.0)
+    for l in mut s.lanterns {
+        if l.lit { l.light = std.f32.min(l.light + t * 1.5, 1.0) }
+        if apart(s.hero, l.x, l.z) > 2.4 { continue }
+        if l.lit { s.ember = 1.0 } else if s.ember > 0.0 { l.lit = true }
+    }
+    if s.run <= 0.0 && s.lanterns.all({ l => l.lit }) { s.done = true }
+    let caught = s.roam(t)
+    if caught && s.run <= 0.0 { s.ember = 0.0 }
+}
+
+/// The pack moves on. Each one walks about, turns away from light, and runs after a hero that is near in the dark. The answer is whether one got it.
+fn State.roam(mut s: State, t: f32) -> bool {
+    let (hero, time, caught) = (s.hero, s.time, false)
+    let bright: Vec<(f32, f32)> = []
+    for l in s.lanterns { if l.lit { bright.push((l.x, l.z)) } }
+    for one in mut s.pack {
+        let (dx, dz) = (hero.x - one.x, hero.z - one.z)
+        let near = dx * dx + dz * dz
+        let sway = (time * (0.2 + one.mood * 0.3) + one.mood * 40.0).sin()
+        let want = ahead_of(one.mood * 720.0 + sway * 110.0)
+        let speed = if one.mood < 0.25 && sway > 0.3 { 0.0 } else { 1.3 + one.mood }
+        let hunts = near < 144.0 && apart(hero, 0.0, 0.0) > 6.0
+        if hunts { want = flodd.V3 { x: dx, z: dz }.unit(); speed = 4.6 + one.mood }
+        // Away from the light, and back from the edge.
+        for (x, z) in bright {
+            let (ax, az) = (one.x - x, one.z - z)
+            let far = ax * ax + az * az
+            if far < SAFE * SAFE { want = flodd.V3 { x: ax, z: az }.unit(); speed = 3.0; hunts = false }
+        }
+        if one.x.abs() > EDGE || one.z.abs() > EDGE { want = flodd.V3 { x: -one.x, z: -one.z }.unit() }
+        guide(s.trees, mut one, flodd.V3 { }.plus(want, speed), t, 5.0)
+        if hunts && near < 0.8 { caught = true }
+    }
+    caught
+}
+
+fn ahead_of(way: f32) -> flodd.V3 { let a = way * 0.017453292; flodd.V3 { x: a.sin(), z: a.cos() } }
+
+fn apart(a: Animal, x: f32, z: f32) -> f32 { ((a.x - x) * (a.x - x) + (a.z - z) * (a.z - z)).sqrt() }
+
+/// Takes up the speed `want`, turns there, and goes around trees.
+fn guide(trees: Vec<Tree>, mut a: Animal, want: flodd.V3, t: f32, eager: f32) {
+    let fast = want.length()
+    a.speed += (fast - a.speed) * std.f32.min(eager * t, 1.0)
+    if fast > 0.1 {
+        let off = std.f32.atan2(want.x, want.z) * 57.29578 - a.way
+        a.way += (off - std.f32.round(off / 360.0) * 360.0) * std.f32.min(eager * t, 1.0)
+    }
+    let way = ahead_of(a.way)
+    a.x = std.f32.clamp(a.x + way.x * a.speed * t, -EDGE - 1.0, EDGE + 1.0)
+    a.z = std.f32.clamp(a.z + way.z * a.speed * t, -EDGE - 1.0, EDGE + 1.0)
+    // Only the tree of this cell can be near enough.
+    let tree = trees[cell_of(a.x) * WIDE + cell_of(a.z)]
+    let far = apart(a, tree.x, tree.z)
+    if tree.high > 0.0 && far < 0.75 && far > 0.001 { let k = 0.75 / far; a.x = tree.x + (a.x - tree.x) * k; a.z = tree.z + (a.z - tree.z) * k }
+}
+
+fn cell_of(v: f32) -> u64 { ((v + EDGE + 2.0) / CELL).to_u64() }
+
+/// A tree for each cell, at least as far from its edge as an animal is thick. Around a lantern there is none, which has a height of 0.
+fn plant(lanterns: Vec<Lantern>) -> Vec<Tree> {
+    let out: Vec<Tree> = []
+    for i in 0..WIDE { for j in 0..WIDE {
+        let n = i * WIDE + j
+        let at = Animal { x: (i.to_f32() + 0.3 + chance(n * 5 + 1) * 0.4) * CELL - EDGE - 2.0, z: (j.to_f32() + 0.3 + chance(n * 5 + 2) * 0.4) * CELL - EDGE - 2.0 }
+        let free = chance(n * 5 + 3) < 0.3 || lanterns.any { l => apart(at, l.x, l.z) < 2.8 }
+        out.push(Tree { x: at.x, z: at.z, high: if free { 0.0 } else { 2.8 + chance(n * 5 + 4) * 2.4 } })
+    } }
+    out
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.dark()
+    let lit = s.lanterns.filter({ l => l.lit }).len()
+    ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: NIGHT }) { mut ui =>
+        ui.every_frame(!s.paused) { t => .Tick(t) }
+        ui.label("A dark forest with lanterns")
+        forest(s, mut ui)
+        let edge = ui.insets
+        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: flodd.Insets { l: edge.l + 16.0, t: edge.t + 12.0, r: edge.r + 16.0, b: edge.b + 20.0 } }) { mut ui =>
+            ui.column(flodd.Style { cross: .Center, gap: 2.0, pad: flodd.Insets.xy(16.0, 8.0), radius: 16.0, bg: th.page.alpha(170) }) { mut ui =>
+                ui.heading("$lit of $LANTERNS lanterns", th.title())
+                ui.text(if s.run > 0.0 { "Measuring, ${std.f32.ceil(s.run).to_u64()} s left" } else if s.done { "All lit after ${s.time.to_u64()} s" } else if s.ember > 0.0 { "Carry the light to the others" } else { "Your light is out. Get it back from a lantern." }, th.body())
+            }
+            if s.done { ui.button("Play again", th, .Again) } else if s.run <= 0.0 {
+                ui.row(flodd.Style { w: .Fill, main: .Between, cross: .End }) { mut ui =>
+                    ui.label("Walk")
+                    ui.stick(s.stick, 132.0, th) { a => .Stick(a) }
+                    ui.column(flodd.Style { cross: .End, gap: 8.0 }) { mut ui =>
+                        ui.button(if s.paused { "Go on" } else { "Pause" }, th, .Pause)
+                        ui.button("Measure", th, .Measure)
+                    }
+                }
+            }
+        }
+    }
+}
+
+const NIGHT: flodd.Color = flodd.Color { r: 8, g: 12, b: 22 }
+const FLAME: flodd.Color = flodd.Color { r: 255, g: 190, b: 110 }
+
+priv fn forest(s: State, mut ui: flodd.Ui<Msg>) {
+    let window = ui.window()
+    let hero = flodd.V3 { x: s.hero.x, y: 0.5, z: s.hero.z }
+    let back = ahead_of(s.turn)
+    let far = if window.h > window.w { 1.4 } else { 1.0 }
+    let camera = flodd.Camera { at: hero.plus(back, 9.0 * far).plus(flodd.V3 { y: 10.0 * far }), to: hero.plus(back, -2.0), lens: 50.0, sun: flodd.V3 { x: -0.4, y: 0.8, z: -0.35 }, sky: 0.45, mist: 46.0 }
+    ui.space(camera, flodd.Style { w: .Fill, h: .Fill }) { mut g =>
+        let t = s.time
+        g.sky(flodd.Sky { above: flodd.Color.hex(0x2a3a64), around: flodd.Color.hex(0x141f38), below: flodd.Color.hex(0x0c1018), sun: flodd.Color.hex(0x5a6ea8) })
+        g.bloom(0.8)
+        g.shadows(0.6, 30.0)
+        g.picture("meadow.jpg", 5.0) { mut g => g.block(flodd.Solid { at: flodd.V3 { y: -0.5 }, size: flodd.V3 { x: 190.0, y: 1.0, z: 190.0 }, gloss: 0.0 }) }
+        g.swarm(1, 0.0) { mut w => for one in s.trees { if one.high > 0.0 { tree(one, mut w) } } }
+        for l in s.lanterns {
+            g.block(flodd.Solid { at: flodd.V3 { x: l.x, y: 0.8, z: l.z }, size: flodd.V3 { x: 0.12, y: 1.6, z: 0.12 }, color: flodd.Color.hex(0x3b3026), gloss: 0.1 })
+            g.block(flodd.Solid { at: flodd.V3 { x: l.x, y: 1.8, z: l.z }, size: flodd.V3 { x: 0.34, y: 0.42, z: 0.34 }, color: if l.lit { FLAME } else { flodd.Color.hex(0x4a5468) }, glow: l.light })
+            if l.light > 0.0 { g.lamp(flodd.Lamp { at: flodd.V3 { x: l.x, y: 2.4, z: l.z }, color: FLAME, reach: 9.0, bright: 2.2 * l.light * (0.94 + (t * 9.0 + l.x).sin() * 0.06) }) }
+        }
+        for i in 0..FLIES {
+            let k = i.to_f32()
+            let (x, z) = (chance(i * 2 + 9000) * 150.0 - 75.0, chance(i * 2 + 9001) * 150.0 - 75.0)
+            let at = flodd.V3 { x: x + (t * 0.7 + k).sin() * 1.5, y: 1.0 + (t * 1.1 + k * 2.0).sin() * 0.5, z: z + (t * 0.5 + k * 3.0).cos() * 1.5 }
+            let color = if i % 3 == 0 { flodd.Color.hex(0x9dff7a) } else { flodd.Color.hex(0x7ad7ff) }
+            g.ball(flodd.Solid { at, size: flodd.V3.all(0.1), color, glow: 1.0 })
+            g.lamp(flodd.Lamp { at, color, reach: 2.6, bright: 1.0 })
+        }
+        // Mushrooms that shine at the feet of some trees.
+        for i in 0..s.trees.len() {
+            let one = s.trees[i]
+            if i % 5 != 0 || one.high == 0.0 { continue }
+            let (x, z, color) = (one.x + 0.7, one.z + 0.5, if i % 2 == 0 { flodd.Color.hex(0xd070ff) } else { flodd.Color.hex(0x58e0d0) })
+            g.ball(flodd.Solid { at: flodd.V3 { x, y: 0.22, z }, size: flodd.V3 { x: 0.34, y: 0.2, z: 0.34 }, color, glow: 0.8 })
+            g.lamp(flodd.Lamp { at: flodd.V3 { x, y: 0.5, z }, color, reach: 2.2, bright: 0.8 })
+        }
+        if s.ember > 0.0 { g.lamp(flodd.Lamp { at: hero.plus(flodd.V3 { y: 1.1 }).plus(ahead_of(s.hero.way), 0.7), color: FLAME, reach: 7.0, bright: 1.1 }) }
+        show(mut g, s.hero, t, if s.ember > 0.0 { 0.25 } else { 0.0 })
+        for one in s.pack { if near(one, s.hero) { show(mut g, one, t, 0.0) } }
+    }
+}
+
+/// The mist hides what is further away.
+priv fn near(one: Animal, hero: Animal) -> bool { (one.x - hero.x).abs() < 46.0 && (one.z - hero.z).abs() < 46.0 }
+
+/// A fox is 1.25 long and stands on the ground. Its file has it look along z.
+priv fn show(mut g: flodd.Space<Msg>, a: Animal, t: f32, glow: f32) {
+    let solid = flodd.Solid { at: flodd.V3 { x: a.x, y: 0.32, z: a.z }, size: flodd.V3.all(1.25), turn: flodd.V3 { y: a.way }, gloss: 0.05, color: if glow > 0.0 { flodd.Color.hex(0xffffff) } else { flodd.Color.hex(0x8fa0d8) }, glow }
+    let t = t + a.mood * 3.0
+    // Only the hero goes over from one movement to another. Hundreds that do each one the same few things share their bones.
+    let run = std.f32.clamp(a.speed * 0.5 - 1.0, 0.0, 1.0)
+    if a.mood > 0.0 { run = std.f32.round(run) }
+    if a.speed < 0.3 { g.figure(FOX, [FOX_SURVEY.at(t)], solid) } else { g.figure(FOX, [FOX_WALK.at(t, 1.0 - run), FOX_RUN.at(t, run)], solid) }
+}
+
+/// A trunk and three layers, which get smaller and are turned a little.
+priv fn tree(one: Tree, mut w: flodd.Swarm) {
+    w.block(flodd.Solid { at: flodd.V3 { x: one.x, y: one.high * 0.15, z: one.z }, size: flodd.V3 { x: 0.35, y: one.high * 0.3, z: 0.35 }, color: flodd.Color.hex(0x5a4030), gloss: 0.0 })
+    for i in 0..3u64 {
+        let k = i.to_f32()
+        let wide = (2.0 - k * 0.55) * (0.6 + one.high * 0.08)
+        w.block(flodd.Solid { at: flodd.V3 { x: one.x, y: one.high * (0.4 + k * 0.22), z: one.z }, size: flodd.V3 { x: wide, y: one.high * 0.2, z: wide }, turn: flodd.V3 { y: one.x * 50.0 + k * 30.0 }, color: if i % 2 == 0 { flodd.Color.hex(0x24503a) } else { flodd.Color.hex(0x2d5f44) }, gloss: 0.0 })
+    }
+}

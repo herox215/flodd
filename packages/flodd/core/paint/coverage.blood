@@ -12,6 +12,9 @@ pub struct Rasterizer {
     priv sums: Vec<f32> = []
     /// The tiles that an edge goes through, row by row.
     priv touched: Vec<bool> = []
+    /// What each edge adds to a row of tiles, with the place of the next piece in the same row, or 0. Before them each row has an entry that only says where
+    /// its first piece is.
+    priv pieces: Vec<(flodd.Edge, u32)> = []
 }
 
 pub fn Rasterizer.new() -> Rasterizer { Rasterizer { } }
@@ -124,42 +127,52 @@ priv fn Rasterizer.tiled(mut r: Rasterizer, size: f32) -> Shape {
     let across = stride / TILE_W + 1
     r.touched.clear()
     for _ in 0..across * (s.h.to_u64() / TILE_H + 1) { r.touched.push(false) }
+    r.pieces.clear()
+    for _ in 0..s.h.to_u64() / TILE_H + 1 { r.pieces.push((flodd.Edge { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 }, 0)) }
+    r.sums = Vec.filled(stride * TILE_H, 0.0)
     let (left, top) = (s.dx.to_f32(), s.dy.to_f32())
-    for e in mut r.edges {
-        e.x0 = e.x0 * size - left; e.x1 = e.x1 * size - left
-        e.y0 = e.y0 * size - top; e.y1 = e.y1 * size - top
+    // From the last to the first, as each row of tiles finds the newest of its pieces first.
+    for i in 0..r.edges.len() {
+        let e = r.edges[r.edges.len() - 1 - i]
+        e = flodd.Edge { x0: e.x0 * size - left, y0: e.y0 * size - top, x1: e.x1 * size - left, y1: e.y1 * size - top }
         for y in std.f32.min(e.y0, e.y1).to_u64() / TILE_H..std.f32.max(e.y0, e.y1).to_u64() / TILE_H + 1 {
-            let .Some(c) = within(e, y, TILE_H) else { continue }
+            let .Some(c) = within(e, y) else { continue }
             // An edge adds to its own pixels and the one after them.
             for x in std.f32.min(c.x0, c.x1).to_u64() / TILE_W..(std.f32.max(c.x0, c.x1).to_u64() + 2) / TILE_W + 1 { r.touched[y * across + x] = true }
+            let next = r.pieces[y].1
+            r.pieces[y].1 = r.pieces.len().to_u32()
+            r.pieces.push((c, next))
         }
     }
     s
 }
 
-/// Prepares the tiles of row `y`. Call it before those are asked for. The whole of a large drawing at once would need megabytes.
+/// Prepares the tiles of row `y`. Call it before those are asked for, and ask for each that is touched. The whole of a large drawing at once would need megabytes.
 pub fn Rasterizer.band(mut r: Rasterizer, s: Shape, y: u64) {
     let stride = s.w.to_u64() + 2
-    let across = stride / TILE_W + 1
-    if r.sums.len() < stride * TILE_H { r.sums = Vec.filled(stride * TILE_H, 0.0) }
-    // Only what is touched is ever read.
-    for x in 0..across {
-        if !r.touched[y * across + x] { continue }
-        for row in 0..TILE_H { std.slice.fill(mut r.sums[row * stride + x * TILE_W..row * stride + std.num.min((x + 1) * TILE_W, stride)], 0.0) }
-    }
+    // [[Rasterizer.tile]] leaves zeros where it read, and nobody reads the last two of a row.
+    for row in 1..TILE_H + 1 { r.sums[row * stride - 2] = 0.0; r.sums[row * stride - 1] = 0.0 }
     let high = std.num.min(TILE_H, s.h.to_u64() - y * TILE_H)
-    for e in r.edges { if within(e, y, high) is .Some(c) { accumulate(mut r.sums, stride, high, c.x0, c.y0, c.x1, c.y1) } }
+    let next = r.pieces[y].1
+    while next > 0 {
+        let (c, then) = r.pieces[next.to_u64()]
+        next = then
+        accumulate(mut r.sums, stride, high, c.x0, c.y0, c.x1, c.y1)
+    }
 }
 
-/// The part of an edge that lies in the first `high` pixels of row `y` of the tiles, from the top of that row.
-priv fn within(e: flodd.Edge, y: u64, high: u64) -> Option<flodd.Edge> {
-    let (top, end) = ((y * TILE_H).to_f32(), high.to_f32())
+/// The part of an edge that lies in row `y` of the tiles, from the top of that row.
+@inline
+priv fn within(e: flodd.Edge, y: u64) -> Option<flodd.Edge> {
+    let (top, end) = ((y * TILE_H).to_f32(), TILE_H.to_f32())
     let (y0, y1) = (e.y0 - top, e.y1 - top)
-    if std.f32.max(y0, y1) <= 0.0 || std.f32.min(y0, y1) >= end || y0 == y1 { return .None }
+    let (up, down) = (std.f32.min(y0, y1), std.f32.max(y0, y1))
+    if down <= 0.0 || up >= end || y0 == y1 { return .None }
+    if up >= 0.0 && down <= end { return .Some(flodd.Edge { y0, y1, ..e }) }
     let slope = (e.x1 - e.x0) / (y1 - y0)
     let (lo, hi) = (std.f32.min(e.x0, e.x1), std.f32.max(e.x0, e.x1))
-    let (a, c) = (std.num.clamp(y0, 0.0, end), std.num.clamp(y1, 0.0, end))
-    .Some(flodd.Edge { x0: std.num.clamp(e.x0 + (a - y0) * slope, lo, hi), y0: a, x1: std.num.clamp(e.x0 + (c - y0) * slope, lo, hi), y1: c })
+    let (a, c) = (std.f32.max(0.0, std.f32.min(y0, end)), std.f32.max(0.0, std.f32.min(y1, end)))
+    .Some(flodd.Edge { x0: std.f32.max(lo, std.f32.min(e.x0 + (a - y0) * slope, hi)), y0: a, x1: std.f32.max(lo, std.f32.min(e.x0 + (c - y0) * slope, hi)), y1: c })
 }
 
 /// How many tiles its outline goes through.
@@ -185,7 +198,7 @@ pub fn Rasterizer.solid(r: Rasterizer, s: Shape, x: u64, y: u64, high: u64, befo
 }
 
 /// Stores the pixels of a tile, top left at `at`, rows `pitch` apart, or how much of them is `outside`.
-pub fn Rasterizer.tile(r: Rasterizer, s: Shape, x: u64, y: u64, mut before: [f32; 16], mut out: [u8], at: u64, pitch: u64, outside: bool) {
+pub fn Rasterizer.tile(mut r: Rasterizer, s: Shape, x: u64, y: u64, mut before: [f32; 16], mut out: [u8], at: u64, pitch: u64, outside: bool) {
     let stride = s.w.to_u64() + 2
     let flip: u8 = if outside { 255 } else { 0 }
     let wide = std.num.min(TILE_W, s.w.to_u64() - x * TILE_W)
@@ -195,15 +208,29 @@ pub fn Rasterizer.tile(r: Rasterizer, s: Shape, x: u64, y: u64, mut before: [f32
         let ink = share(sum) ^ flip
         let from = i * stride + x * TILE_W
         let to = at + i * pitch
-        if !touched { for k in 0..wide { out[to + k] = ink }; continue }
-        let sums = r.sums[from..from + wide]
-        for k in 0..wide {
+        let k: u64 = 0
+        while k < wide {
             // Most pixels are as the one before.
-            if sums[k] != 0.0 { sum += sums[k]; ink = share(sum) ^ flip }
-            out[to + k] = ink
+            let end = std.num.min(k + 16, wide)
+            if end == k + 16 && !(touched && r.inked(from + k)) { std.simd.u8x16.store_slice(std.simd.u8x16.splat(ink), mut out, to + k) } else {
+                for n in k..end {
+                    let more = if touched { r.sums[from + n] } else { 0.0 }
+                    if more != 0.0 { sum += more; ink = share(sum) ^ flip; r.sums[from + n] = 0.0 }
+                    out[to + n] = ink
+                }
+            }
+            k = end
         }
         before[i] = sum
     }
+}
+
+/// Whether an edge goes through one of 16 pixels.
+@inline
+priv fn Rasterizer.inked(r: Rasterizer, at: u64) -> bool {
+    let none = std.simd.f32x4.splat(0.0)
+    for k in 0..4u64 { if std.simd.boolx4.any(std.simd.f32x4.load_slice(r.sums, at + k * 4) != none) { return true } }
+    false
 }
 
 @inline

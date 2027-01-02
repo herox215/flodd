@@ -8,8 +8,8 @@
 enum { FLODD_BOX = 32 };
 
 // What to do with textures, in order: free one, fill one with FloddBatch pixels, or use one from
-// the box `a` on, nothing for one that is done already, or draw the next `b` as layers of looks, or copy what is behind the look that follows. packages/flodd/core/paint/gpu.blood describes the fields.
-enum { FLODD_DROP = 0, FLODD_LOAD = 1, FLODD_BIND = 2, FLODD_DONE = 3, FLODD_LOOK = 4, FLODD_BEHIND = 5, FLODD_INTO = 6, FLODD_CUT = 7 };
+// the box `a` on, nothing for one that is done already, or draw the next `b` as layers of looks, copy what is behind the look that follows, or cut what comes next to a part of the window. packages/flodd/core/paint/gpu.blood describes the fields.
+enum { FLODD_DROP = 0, FLODD_LOAD = 1, FLODD_BIND = 2, FLODD_DONE = 3, FLODD_LOOK = 4, FLODD_BEHIND = 5, FLODD_INTO = 6, FLODD_CUT = 7, FLODD_CLIP = 8 };
 // What a renderer says that it can: draw parts of the page into textures, whose first row is the lowest, and move grains.
 enum { FLODD_LEAVES = 1, FLODD_GRAINS = 2 };
 // The kind of a box with a picture stretched to it.

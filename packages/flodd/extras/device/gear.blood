@@ -9,6 +9,19 @@ pub fn Work.pick_file<Msg>(mut w: Work<Msg>, kinds: str, move then: Msg) -> u32 
 @inline(never)
 priv fn device_pick(kinds: str) -> Order { Order { job: .Pick, name: kinds.clone() } }
 
+/// Reads a file of the app itself, from `assets/`: a sound, a level, a table or a large [[Model]]. The reply has its bytes. Each build packs the files whose
+/// full name stands between quotes in the app's source, and the app does not get larger by them: a browser loads one when it is asked for, and keeps it.
+///
+/// ```
+/// .Start => { let _ = w.asset("jump.mp3", .Jump); let _ = w.asset("cave.txt", .Cave) }
+/// .Jump => if move w.reply() is .Ok(r) { s.jump = move r.body }          // for `w.play(flodd.Sound { bytes: s.jump.clone() }, .Heard)`
+/// .Cave => if w.reply() is .Ok(r) { s.map = flodd.TileMap.of(r.text().lines(), 16.0, "#", "-") }
+/// ```
+pub fn Work.asset<Msg>(mut w: Work<Msg>, name: str, move then: Msg) -> u32 { w.ask(device_asset(name), move then) }
+
+@inline(never)
+priv fn device_asset(name: str) -> Order { Order { job: .Asset, name: name.clone() } }
+
 /// Puts a text on the clipboard. Browsers allow it only in answer to a tap or key.
 pub fn Work.copy_text<Msg>(mut w: Work<Msg>, text: str) { let _ = w.order(device_clip(text)) }
 
@@ -64,16 +77,27 @@ pub struct Sound {
     /// Where to begin, in milliseconds.
     from: f64 = 0.0
     loops: bool = false
+    /// From 0.25 to 4. What plays faster is higher as well: 2 is an octave up. Shots and steps at 0.9 to 1.1 do not sound like one that is repeated.
+    speed: f32 = 1.0
+    /// Where it comes from: -1 is left, 1 is right.
+    side: f32 = 0.0
 }
 
 /// Plays a sound beside those that already play. `then` comes when it is over, `.Err` when it cannot be played. [[Work.cancel]] with the answer of this
 /// stops it, and `from` goes on from there. A browser plays nothing before the first tap.
 pub fn Work.play<Msg>(mut w: Work<Msg>, move sound: Sound, move then: Msg) -> u32 { w.ask(device_sound(move sound), move then) }
 
+/// Changes a sound while it plays: its `volume`, `speed` and `side`, such as of an engine that goes faster or of a wasp that flies past. `id` is the answer of
+/// [[Work.play]], and nothing happens once that sound is over.
+pub fn Work.tune<Msg>(mut w: Work<Msg>, id: u32, sound: Sound) {
+    if w.waits_for(id) { let _ = w.order(Order { ms: id, ..device_sound(Sound { volume: sound.volume, speed: sound.speed, side: sound.side }) }) }
+}
+
 @inline(never)
 priv fn device_sound(move s: Sound) -> Order {
-    let Sound { url, bytes, volume, from, loops } = move s
-    Order { job: .Sound, name: move url, body: move bytes, head: "${(clampf(volume, 0.0, 1.0) * 100.0).to_u32()}\n${whole_ms(from)}\n${if loops { "1" } else { "0" }}" }
+    let Sound { url, bytes, volume, from, loops, speed, side } = move s
+    let (loud, fast, place) = ((clampf(volume, 0.0, 1.0) * 100.0).to_u32(), (clampf(speed, 0.25, 4.0) * 1000.0).to_u32(), (clampf(side + 1.0, 0.0, 2.0) * 100.0).to_u32())
+    Order { job: .Sound, name: move url, body: move bytes, head: "$loud\n${whole_ms(from)}\n${if loops { "1" } else { "0" }}\n$fast\n$place" }
 }
 
 /// Asks for shortcuts of a keyboard, such as `["Mod+K", "Mod+Shift+N", "?"]`: `then` comes with the first one that is pressed, which is the text of

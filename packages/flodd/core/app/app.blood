@@ -161,6 +161,7 @@ pub fn App.frame<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, now: f6
     app.ui.in_frame = true
     app.ui.tree.stats = Stats { }
     if app.ui.animating { app.ui.stale = true }
+    if parts.beat && app.ui.pulse.runs { app.ui.beat() }
     let flinging = app.touching.go_on(mut app.ui, now, parts)
     if parts.texts { app.hold(now); app.follow(now, parts) }
     app.hold_press(now, parts)
@@ -206,6 +207,23 @@ pub fn App.frame<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, now: f6
     }
 }
 
+/// After a pause a game goes on where it was, instead of far away.
+priv const LONGEST_BEAT: f64 = 100.0
+
+/// Sends the beats that the last build left, at the start of a picture.
+priv fn Ui.beat<Msg: std.Storable>(mut ui: Ui<Msg>) {
+    // A picture that is asked for once more is no other one.
+    if ui.now <= ui.pulse.at { return }
+    ui.pulse.took = if ui.pulse.at == NEXT_FRAME { 0.0 } else { (std.f64.min(ui.now - ui.pulse.at, LONGEST_BEAT) / 1000.0).to_f32() }
+    ui.pulse.at = ui.now
+    let sent = std.mem.take(mut ui.beats)
+    for m in move sent { ui.out.push(move m) }
+}
+
+/// Before a build, and after it: a game that rests has no time.
+priv fn Ui.ask_beat<Msg>(mut ui: Ui<Msg>) { ui.beats.clear(); ui.pulse.runs = false }
+priv fn Pulse.rest(mut p: Pulse, now: f64) { if !p.runs { p.at = NEXT_FRAME; p.took = 0.0 } else if p.at == NEXT_FRAME { p.at = now } }
+
 /// Moves on what a finger or a wheel set going and what flies, and answers whether something moved.
 priv fn Touching.go_on<Msg>(mut touching: Touching, mut ui: Ui<Msg>, now: f64, parts: Parts) -> bool {
     touching.roll_out(mut ui, now)
@@ -250,6 +268,7 @@ fn App.settle<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, view: (S, 
         app.ui.epoch = if app.ui.epoch == std.u32.MAX { 1 } else { app.ui.epoch + 1 }
         app.ui.animating = false
         app.ui.naps.clear()
+        if parts.beat { app.ui.ask_beat() }
         app.ui.sliding = false
         app.ui.parent = NIL
         app.ui.cursor = NIL
@@ -263,6 +282,7 @@ fn App.settle<S, Msg: std.Storable + std.Clone>(mut app: App<S, Msg>, view: (S, 
         app.ui.tree.stats.builds += 1
         app.ui.tree.short_list = false
         view(app.state, mut app.ui)
+        if parts.beat { app.ui.pulse.rest(if app.ui.in_frame { app.ui.now } else { NEXT_FRAME }) }
         app.choose_font()
         app.ui.turn_to(false)
         if parts.web || parts.views { app.ui.tree.find_outside() }

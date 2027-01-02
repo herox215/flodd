@@ -1,0 +1,309 @@
+/// The world: plots of 16 by 16 blocks, 64 high. Each is made from the seed when somebody comes near, so the world is large and costs memory only where
+/// somebody was. What was dug or built stays in its plot.
+namespace delve
+
+const SIDE: u64 = 16
+const TALL: u64 = 64
+/// How many plots the world is wide.
+const WIDE: u64 = 64
+/// Where the water ends.
+const SEA: u64 = 18
+
+const AIR: u8 = 0
+const GRASS: u8 = 1
+const SOIL: u8 = 2
+const STONE: u8 = 3
+const SAND: u8 = 4
+const SNOW: u8 = 5
+const WOOD: u8 = 6
+const LEAVES: u8 = 7
+const BRICK: u8 = 8
+const LANTERN: u8 = 9
+const CRYSTAL: u8 = 10
+const BEDROCK: u8 = 11
+const WATER: u8 = 12
+
+const COLORS: [flodd.Color; 13] = [
+    flodd.Color { }, flodd.Color { r: 118, g: 176, b: 82 }, flodd.Color { r: 142, g: 104, b: 72 }, flodd.Color { r: 138, g: 142, b: 152 }, flodd.Color { r: 226, g: 208, b: 154 }
+    flodd.Color { r: 240, g: 245, b: 250 }, flodd.Color { r: 116, g: 84, b: 58 }, flodd.Color { r: 74, g: 138, b: 70 }, flodd.Color { r: 196, g: 102, b: 78 }
+    flodd.Color { r: 255, g: 206, b: 112 }, flodd.Color { r: 122, g: 226, b: 255 }, flodd.Color { r: 58, g: 58, b: 66 }, flodd.Color { r: 58, g: 132, b: 196, a: 168 }
+]
+
+/// 16 by 16 blocks. `cells` is empty until the plot has been made.
+@derive(flodd.Keep) struct Plot {
+    cells: Vec<u8> = []
+    /// How often it changed, which tells `g.mesh` to build it again.
+    changes: u64 = 0
+    /// All plots around it are there, so what is at its edge is known.
+    whole: bool = false
+    /// Its turn has come to become shapes, see [[State.grow]].
+    shown: bool = false
+    /// Nothing is above.
+    top: u64 = 0
+    wet: bool = false
+    /// Where something shines, as places in `cells`.
+    lights: Vec<u64> = []
+}
+
+@derive(flodd.Keep) struct World { plots: Vec<Plot> = [], seed: u32 = 7 }
+
+fn World.new(seed: u32) -> World {
+    let w = World { seed }
+    for _ in 0..WIDE * WIDE { w.plots.push(Plot { }) }
+    w
+}
+
+/// Four bytes that look like chance and are always the same for a place.
+@inline
+fn chance(seed: u32, x: i32, y: i32, z: i32) -> u32 {
+    let h = seed ^ x.cast_unsigned().wrapping_mul(0x9e3779b1) ^ y.cast_unsigned().wrapping_mul(0x85ebca77) ^ z.cast_unsigned().wrapping_mul(0xc2b2ae3d)
+    let h = (h ^ h >> 15).wrapping_mul(0x2c1b3c6d)
+    let h = (h ^ h >> 12).wrapping_mul(0x297a2d39)
+    h ^ h >> 15
+}
+
+@inline
+priv fn part(seed: u32, x: i32, y: i32, z: i32) -> f32 { (chance(seed, x, y, z) >> 16).to_f32() / 65535.0 }
+
+@inline
+priv fn eased(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+@inline
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// Hills from 0 to 1, each `wide`.
+priv fn hills(seed: u32, x: i32, z: i32, wide: f32) -> f32 {
+    let (x, z) = (x.to_f32() / wide, z.to_f32() / wide)
+    let (fx, fz) = (x.floor(), z.floor())
+    let (i, k, u, v) = (fx.to_i32(), fz.to_i32(), eased(x - fx), eased(z - fz))
+    mix(mix(part(seed, i, 0, k), part(seed, i + 1, 0, k), u), mix(part(seed, i, 0, k + 1), part(seed, i + 1, 0, k + 1), u), v)
+}
+
+/// How high the ground is.
+fn World.ground(w: World, x: i32, z: i32) -> u64 {
+    let low = hills(w.seed, x, z, 61.0) * 0.62 + hills(w.seed + 1, x, z, 23.0) * 0.28 + hills(w.seed + 2, x, z, 9.0) * 0.1
+    let steep = hills(w.seed + 3, x, z, 117.0)
+    if steep <= 0.45 { return (9.0 + low * 20.0).to_u64() }
+    let ridge = 1.0 - (hills(w.seed + 4, x, z, 47.0) * 2.0 - 1.0).abs()
+    let high = eased(std.f32.clamp((steep - 0.45) * 3.4, 0.0, 1.0)) * ridge * ridge
+    (9.0 + low * 20.0 + high * 30.0).to_u64()
+}
+
+/// The plot at `i` from the west and `k` from the north.
+@inline
+fn place_of(i: i32, k: i32) -> Option<u64> {
+    if i < 0 || k < 0 || i >= WIDE.to_i32() || k >= WIDE.to_i32() { .None } else { .Some(k.to_u64() * WIDE + i.to_u64()) }
+}
+
+/// What is at a place. Outside of the world is rock, and above it air.
+fn World.at(w: World, x: i32, y: i32, z: i32) -> u8 {
+    if y < 0 { return BEDROCK }
+    if y >= TALL.to_i32() { return AIR }
+    let .Some(p) = place_of(x >> 4, z >> 4) else { return BEDROCK }
+    if w.plots[p].cells.is_empty() { return BEDROCK }
+    w.plots[p].cells[cell(x & 15, y, z & 15)]
+}
+
+@inline(always)
+fn cell(x: i32, y: i32, z: i32) -> u64 { (y.to_u64() << 8) | (z.to_u64() << 4) | x.to_u64() }
+
+/// Puts a block there or takes it away, and has all plots that show it built again.
+fn World.put(mut w: World, x: i32, y: i32, z: i32, what: u8) {
+    if y < 1 || y >= TALL.to_i32() { return }
+    let .Some(p) = place_of(x >> 4, z >> 4) else { return }
+    if w.plots[p].cells.is_empty() { return }
+    let at = cell(x & 15, y, z & 15)
+    let was = w.plots[p].cells[at]
+    w.plots[p].cells[at] = what
+    w.plots[p].top = std.num.max(w.plots[p].top, y.to_u64() + 1)
+    if shines(was) || shines(what) { w.plots[p].find_lights() }
+    for dz in -1..2i32 {
+        for dx in -1..2i32 {
+            if (x + dx) >> 4 == x >> 4 && (z + dz) >> 4 == z >> 4 && (dx != 0 || dz != 0) { continue }
+            if place_of((x + dx) >> 4, (z + dz) >> 4) is .Some(q) { w.plots[q].changes += 1 }
+        }
+    }
+}
+
+priv fn Plot.find_lights(mut p: Plot) {
+    p.lights.clear()
+    for i in 0..p.top << 8 { if shines(p.cells[i]) { p.lights.push(i) } }
+}
+
+@inline
+fn shines(what: u8) -> bool { what == LANTERN || what == CRYSTAL }
+
+/// Is a block solid, so that one stands on it?
+@inline
+fn is_solid(what: u8) -> bool { what != AIR && what != WATER }
+
+/// Makes the plot, if it is not there yet. The answer says whether there was something to do.
+fn World.make(mut w: World, i: i32, k: i32) -> bool {
+    let .Some(p) = place_of(i, k) else { return false }
+    if !w.plots[p].cells.is_empty() { return false }
+    let (x0, z0) = (i * 16, k * 16)
+    let cells = Vec.filled(SIDE * SIDE * TALL, AIR)
+    let heights = Vec.filled(256, 0u64)
+    let lit = false
+    let top = SEA
+    for n in 0..256u64 {
+        let (ax, az) = (x0 + (n & 15).to_i32(), z0 + (n >> 4).to_i32())
+        let h = w.ground(ax, az)
+        heights[n] = h
+        top = std.num.max(top, h)
+        if h < SEA { w.plots[p].wet = true }
+        let luck = chance(w.seed + 9, ax, 0, az)
+        lay(mut cells, n, h, 40 + (luck & 3).to_u64())
+        if h > 44 && luck % 211 == 0 { cells[h << 8 | n] = CRYSTAL; lit = true; top = std.num.max(top, h + 1) }
+    }
+    if w.caves(mut cells, heights, top, x0, z0) { lit = true }
+    for z in -2..18i32 { for x in -2..18i32 { top = std.num.max(top, w.tree(mut cells, x0 + x, z0 + z, x, z)) } }
+    w.plots[p].cells = move cells
+    w.plots[p].top = std.num.min(top, TALL)
+    if lit { w.plots[p].find_lights() }
+    // Plots whose last neighbour this was can be shown now.
+    for dz in -1..2i32 { for dx in -1..2i32 { if place_of(i + dx, k + dz) is .Some(q) { w.plots[q].whole = w.is_whole(i + dx, k + dz) } } }
+    true
+}
+
+/// Puts the ground of one column in, which is `h` high, and the water over it. Whoever is higher than `snow` has some on top.
+priv fn lay(mut cells: [u8], n: u64, h: u64, snow: u64) {
+    let (under, over) = if h > 36 && h < snow { (STONE, STONE) } else if h <= SEA + 1 { (SAND, SAND) } else if h >= snow { (STONE, SNOW) } else { (SOIL, GRASS) }
+    cells[n] = BEDROCK
+    for y in 1..h - 4 { cells[y << 8 | n] = STONE }
+    for y in h - 4..h - 1 { cells[y << 8 | n] = under }
+    cells[(h - 1) << 8 | n] = over
+    for y in h..SEA { cells[y << 8 | n] = WATER }
+}
+
+priv fn World.is_whole(w: World, i: i32, k: i32) -> bool {
+    for dz in -1..2i32 { for dx in -1..2i32 { if place_of(i + dx, k + dz) is .Some(q) { if w.plots[q].cells.is_empty() { return false } } } }
+    true
+}
+
+/// Tunnels where two fields of chance are both near their middle. The fields are known every 4 blocks, and in between they are mixed. The answer says
+/// whether crystals grew there.
+priv fn World.caves(w: World, mut cells: [u8], heights: [u64], top: u64, x0: i32, z0: i32) -> bool {
+    let grew = false
+    let fields: [[f32; 2]; 425] = [[0.0f32, 0.0]; 425]
+    // Nothing is dug above the ground, so nobody has to know the fields there.
+    let most = std.num.min(top, TALL - 4)
+    for n in 0..(most / 4 + 2) * 25 {
+        let (x, y, z) = (x0 + (n % 5).to_i32() * 4, (n / 25).to_i32() * 4, z0 + (n / 5 % 5).to_i32() * 4)
+        fields[n] = [w.field(0, x, y, z), w.field(1, x, y, z)]
+    }
+    for box in 0..(most + 3) / 4 * 16 {
+        let (j, k, i) = (box >> 4, box >> 2 & 3, box & 3)
+        let at = j * 25 + k * 5 + i
+        let ends = [fields[at], fields[at + 1], fields[at + 5], fields[at + 6], fields[at + 25], fields[at + 26], fields[at + 30], fields[at + 31]]
+        // Most boxes of 4 by 4 by 4 blocks have a field that is far from its middle on one side at all corners, and so in between.
+        if far(ends, 0) || far(ends, 1) { continue }
+        for n in 0..16u64 {
+            let (u, t, column) = ((n & 3).to_f32() * 0.25, (n >> 2).to_f32() * 0.25, (k * 4 + (n >> 2)) << 4 | i * 4 + (n & 3))
+            let h = heights[column]
+            let (a, b) = (across(ends, 0, u, t), across(ends, 1, u, t))
+            for s in 0..4u64 {
+                let y = j * 4 + s
+                // Under the sea a roof stays, or the water would hang over nothing.
+                if y < 2 || y >= h || y >= TALL - 4 || h <= SEA + 2 && y + 4 > h { continue }
+                let v = s.to_f32() * 0.25
+                if (mix(a.0, a.1, v) - 0.5).abs() + (mix(b.0, b.1, v) - 0.5).abs() >= 0.085 { continue }
+                let at = y << 8 | column
+                cells[at] = AIR
+                if cells[at - 256] == STONE && chance(w.seed + 5, x0 + (column & 15).to_i32(), y.to_i32(), z0 + (column >> 4).to_i32()) % 193 == 0 {
+                    cells[at] = CRYSTAL
+                    grew = true
+                }
+            }
+        }
+    }
+    grew
+}
+
+/// Is a field on one side of its middle at all corners of a box, and not near it?
+@inline
+priv fn far(ends: [[f32; 2]; 8], f: u64) -> bool {
+    let (low, high) = (ends[0][f], ends[0][f])
+    for e in ends { low = std.f32.min(low, e[f]); high = std.f32.max(high, e[f]) }
+    low >= 0.5851 || high <= 0.4149
+}
+
+/// A field at the bottom and at the top of a box.
+@inline
+priv fn across(ends: [[f32; 2]; 8], f: u64, u: f32, t: f32) -> (f32, f32) {
+    (mix(mix(ends[0][f], ends[1][f], u), mix(ends[2][f], ends[3][f], u), t), mix(mix(ends[4][f], ends[5][f], u), mix(ends[6][f], ends[7][f], u), t))
+}
+
+priv fn World.field(w: World, f: u32, x: i32, y: i32, z: i32) -> f32 {
+    let (px, py, pz) = (x.to_f32() / 21.0, y.to_f32() / 13.0, z.to_f32() / 21.0)
+    let (fx, fy, fz) = (px.floor(), py.floor(), pz.floor())
+    let (i, j, k) = (fx.to_i32(), fy.to_i32(), fz.to_i32())
+    let (u, v, t, s) = (eased(px - fx), eased(py - fy), eased(pz - fz), w.seed + 20 + f)
+    let low = mix(mix(part(s, i, j, k), part(s, i + 1, j, k), u), mix(part(s, i, j, k + 1), part(s, i + 1, j, k + 1), u), t)
+    let high = mix(mix(part(s, i, j + 1, k), part(s, i + 1, j + 1, k), u), mix(part(s, i, j + 1, k + 1), part(s, i + 1, j + 1, k + 1), u), t)
+    mix(low, high, v)
+}
+
+/// The part of a tree at `ax` and `az` that is in this plot, where the tree is at `x` and `z`. Answers how high it is.
+priv fn World.tree(w: World, mut cells: [u8], ax: i32, az: i32, x: i32, z: i32) -> u64 {
+    let luck = chance(w.seed + 11, ax, 1, az)
+    // Woods are where the hills of another field are high. Most places have no luck in any wood.
+    if luck % 1000 > 53 || luck % 1000 > (std.f32.max(hills(w.seed + 12, ax, az, 53.0) - 0.42, 0.0) * 90.0).to_u32() { return 0 }
+    let h = w.ground(ax, az)
+    if h <= SEA + 1 || h > 36 { return 0 }
+    let trunk = 4 + (luck >> 12 & 3).to_u64()
+    let end = h + trunk
+    for y in end - 2..end + 2 {
+        let r: i32 = if y >= end { 1 } else { 2 }
+        for dz in -r..r + 1 {
+            for dx in -r..r + 1 {
+                let (i, k) = (x + dx, z + dz)
+                if i < 0 || k < 0 || i > 15 || k > 15 || dx.abs() == r && dz.abs() == r && (y >= end || luck >> 20 & 1 == 0) { continue }
+                let at = cell(i, y.to_i32(), k)
+                if cells[at] == AIR { cells[at] = LEAVES }
+            }
+        }
+    }
+    if x >= 0 && z >= 0 && x < 16 && z < 16 { for y in h..end { cells[cell(x, y.to_i32(), z)] = WOOD } }
+    end + 2
+}
+
+/// A block that a ray meets, and the free place before it.
+@derive(Copy, Eq, flodd.Keep) struct Aim { x: i32, y: i32, z: i32, fx: i32, fy: i32, fz: i32 }
+
+/// The first block on the way from `from`, by going from one block to the next.
+fn World.ray(w: World, from: flodd.V3, way: flodd.V3, most: f32) -> Option<Aim> {
+    let d = way.unit()
+    let (x, y, z) = (from.x.floor().to_i32(), from.y.floor().to_i32(), from.z.floor().to_i32())
+    let (sx, tx, wx) = pace(from.x, d.x)
+    let (sy, ty, wy) = pace(from.y, d.y)
+    let (sz, tz, wz) = pace(from.z, d.z)
+    let (fx, fy, fz) = (x, y, z)
+    for _ in 0..200u64 {
+        if std.f32.min(tx, std.f32.min(ty, tz)) > most { return .None }
+        fx = x
+        fy = y
+        fz = z
+        if tx <= ty && tx <= tz { x += sx; tx += wx } else if ty <= tz { y += sy; ty += wy } else { z += sz; tz += wz }
+        if is_solid(w.at(x, y, z)) { return .Some(Aim { x, y, z, fx, fy, fz }) }
+    }
+    .None
+}
+
+/// Which way it goes along one side, how far the first border is, and how far it is from one to the next.
+priv fn pace(at: f32, d: f32) -> (i32, f32, f32) {
+    if d.abs() < 0.000001 { return (0, 1000000.0, 1000000.0) }
+    let wide = 1.0 / d.abs()
+    let inside = at - at.floor()
+    if d > 0.0 { (1, (1.0 - inside) * wide, wide) } else { (-1, inside * wide, wide) }
+}
+
+/// Is there room for a figure, 0.6 wide and 1.8 tall, whose feet are at `at`?
+fn World.fits(w: World, at: flodd.V3) -> bool {
+    for y in at.y.floor().to_i32()..(at.y + 1.8).floor().to_i32() + 1 {
+        for z in (at.z - 0.3).floor().to_i32()..(at.z + 0.3).floor().to_i32() + 1 {
+            for x in (at.x - 0.3).floor().to_i32()..(at.x + 0.3).floor().to_i32() + 1 { if is_solid(w.at(x, y, z)) { return false } }
+        }
+    }
+    true
+}

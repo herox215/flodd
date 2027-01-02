@@ -47,6 +47,18 @@ vertex Varying box_vertex(uint corner [[vertex_id]], uint index [[instance_id]],
     v.fill = half4(b.fill) / 255.0h;
     v.edge = half4(b.edge) / 255.0h;
     v.shape = float3(b.radius, float2(b.kind));
+#ifdef SPRITES
+    if (b.kind.y == 10) {
+        // A part of a picture, turned about its middle; sprites.blood describes the numbers.
+        float4 place = float4(b.box) + float4(b.edge) / 256;
+        float2 d = (side - 0.5) * place.zw, by = float2(cos(b.radius), sin(b.radius));
+        at = place.xy + float2(d.x * by.x - d.y * by.y, d.x * by.y + d.y * by.x);
+        v.position = float4(at.x / view.x * 2 - 1, 1 - at.y / view.y * 2, 0, 1);
+        float4 part = quad * 0.125;
+        v.at = mix(part.xy, part.zw, side);
+        v.box = float4(min(part.xy, part.zw) + 0.5, max(part.xy, part.zw) - 0.5);
+    }
+#endif
     return v;
 }
 
@@ -82,6 +94,16 @@ static bool lit(Varying v) {
 
 fragment half4 box_fragment(Varying v [[stage_in]], texture2d<half> atlas [[texture(0)]],
                             texture2d<half> source [[texture(1)]]) {
+#ifdef SPRITES
+    if (v.shape.z == 10) {
+        constexpr sampler smooth(filter::linear, address::clamp_to_edge);
+        float2 at = clamp(v.at, v.box.xy, v.box.zw);
+        if (v.shape.y >= 256) at = floor(at) + 0.5;
+        half4 color = source.sample(smooth, at / float2(source.get_width(), source.get_height()), level(0)) * half4(v.fill.rgb * v.fill.a, v.fill.a);
+        // What glows hides less of what is behind it.
+        return half4(color.rgb, color.a * (1 - half(fmod(v.shape.y, 256.0)) / 255));
+    }
+#endif
     if (v.shape.z > 7) {
         // Mixed with their opacity, as in fade.blood, so a clear end has no colour of its own.
         float t = v.shape.z == 8 ? v.fade.x : length(v.fade);

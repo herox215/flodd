@@ -1,0 +1,283 @@
+/// Who is near whom, among thousands of things that move: shots and figures, a swarm that keeps its distance, the next one to aim at.
+namespace flodd
+
+/// Places sorted into square cells, so that a question looks at a few of them and not at all. Fill it anew in each step of the game: that takes about as
+/// long as to move the things. In a space `x` and `z` of the ground do as well as `x` and `y` of a page.
+///
+/// ```blood
+/// s.near.fill(s.bats.len(), 32.0) { i => (s.bats[i].x, s.bats[i].y) }
+/// s.near.each(shot.x, shot.y, 12.0) { i, _, _ => s.bats[i].hurt = true }        // all whose place is no farther than 12 from there
+/// ```
+@derive(Eq, Keep)
+pub struct Near {
+    priv left: f32 = 0.0
+    priv top: f32 = 0.0
+    /// 1 by the side of a cell.
+    priv by: f32 = 1.0
+    priv across: u64 = 0
+    priv down: u64 = 0
+    /// Where the things of each cell begin in the lists below, row by row, and their end after the last one.
+    priv first: Vec<u32> = []
+    /// The things cell by cell: their numbers and places, and behind those three more, because four are compared at once.
+    priv who: Vec<u32> = []
+    priv xs: Vec<f32> = []
+    priv ys: Vec<f32> = []
+    /// The places in the order in which they came, and the cell of each.
+    priv px: Vec<f32> = []
+    priv py: Vec<f32> = []
+    priv cells: Vec<u32> = []
+}
+
+pub fn Near.new() -> Near { Near { } }
+
+/// More cells than this times the number of things would mostly be empty, and then they are made larger.
+priv const ROOMY: u64 = 4
+
+/// Takes the places of `count` things and forgets those before. `cell` is best as large as what [[Near.each]] usually looks for.
+@inline
+pub fn Near.fill(mut n: Near, count: u64, cell: f32, at: (u64) -> (f32, f32)) {
+    n.px.clear()
+    n.py.clear()
+    for i in 0..count {
+        let (x, y) = at(i)
+        n.px.push(x)
+        n.py.push(y)
+    }
+    n.sort(cell)
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn Near.sort(mut n: Near, cell: f32) {
+    let count = n.px.len()
+    let (x0, x1) = ends(n.px)
+    let (y0, y1) = ends(n.py)
+    let cell = std.f32.max(cell, 1.0e-6)
+    let most = (count * ROOMY + 64).to_f32()
+    while ((x1 - x0) / cell + 1.0) * ((y1 - y0) / cell + 1.0) > most { cell *= 1.5 }
+    n.left = x0
+    n.top = y0
+    // A little larger than said, so that what is a cell away is in the next one however the numbers are rounded.
+    n.by = 0.9999 / cell
+    n.across = ((x1 - x0) * n.by).to_u64() + 1
+    n.down = ((y1 - y0) * n.by).to_u64() + 1
+    zeros(mut n.first, n.across * n.down + 1)
+    as_long(mut n.cells, count)
+    as_long(mut n.who, count)
+    as_long(mut n.xs, count + 3)
+    as_long(mut n.ys, count + 3)
+    lay_out(n.px, n.py, (x0, y0, n.by), n.across, mut n.first, mut n.cells, mut n.who, mut n.xs, mut n.ys)
+}
+
+/// The smallest and the largest number.
+priv fn ends(all: [f32]) -> (f32, f32) {
+    if all.len() == 0 { return (0.0, 0.0) }
+    let (low, high) = (1.0e30f32, -1.0e30f32)
+    for v in all { if v < low { low = v }; if v > high { high = v } }
+    (low, high)
+}
+
+/// Puts the things cell by cell. It has the lists as slices, because each place of a `Vec` in a struct costs a question whether somebody else has it too.
+@overflow(wrap)
+priv fn lay_out(px: [f32], py: [f32], from: (f32, f32, f32), across: u64, mut first: [u32], mut cells: [u32], mut who: [u32], mut xs: [f32], mut ys: [f32]) {
+    let (x0, y0, by) = from
+    for i in 0..px.len() {
+        let c = ((py[i] - y0) * by).to_u64() * across + ((px[i] - x0) * by).to_u64()
+        cells[i] = c.to_u32()
+        first[c] += 1
+    }
+    // Each cell begins where the one before ends. It is counted down while the things are put there, from the last one on.
+    let sum: u32 = 0
+    for c in 0..first.len() { sum += first[c]; first[c] = sum }
+    let i = px.len()
+    while i > 0 {
+        i -= 1
+        let c = cells[i].to_u64()
+        let to = first[c] - 1
+        first[c] = to
+        let to = to.to_u64()
+        who[to] = i.to_u32()
+        xs[to] = px[i]
+        ys[to] = py[i]
+    }
+}
+
+/// Calls `hear` for each thing that is no farther than `reach` from `x`, `y`, always in the same order: with its number, and with how far it is from there to the
+/// right and down, as the places were in [[Near.fill]]. It may be the one that asks.
+@inline
+pub fn Near.each(n: Near, x: f32, y: f32, reach: f32, hear: (u64, f32, f32) -> ()) {
+    let (x0, x1, y0, y1) = n.around(x, y, reach)
+    for row in y0..y1 {
+        let from = n.first[row * n.across + x0].to_u64()
+        let to = n.first[row * n.across + x1].to_u64()
+        let k = from
+        while k < to {
+            let close = n.four(k, to, x, y, reach * reach)
+            while close != 0 {
+                let i = k + close.trailing_zeros().to_u64()
+                close &= close - 1
+                hear(n.who[i].to_u64(), n.xs[i] - x, n.ys[i] - y)
+            }
+            k += 4
+        }
+    }
+}
+
+/// Which of the four things from `k` on, but before `to`, are close enough, one bit for each. `far` is the square of how far they may be.
+@inline(always)
+priv fn Near.four(n: Near, k: u64, to: u64, x: f32, y: f32, far: f32) -> u32 {
+    let dx = std.simd.f32x4.load_slice(n.xs, k) - std.simd.f32x4.splat(x)
+    let dy = std.simd.f32x4.load_slice(n.ys, k) - std.simd.f32x4.splat(y)
+    let close = std.simd.boolx4.bitmask(dx * dx + dy * dy <= std.simd.f32x4.splat(far))
+    if to - k < 4 { close & ((1 << (to - k).to_u32()) - 1) } else { close }
+}
+
+/// Calls `hear` once for every two things that are no farther than `reach` from each other, with the numbers of both and how far the second one is from
+/// the first one to the right and down. So a swarm keeps its distance in less than half the time that [[Near.each]] takes for it. `reach` can be at most the
+/// `cell` of [[Near.fill]].
+@inline
+pub fn Near.pairs(n: Near, reach: f32, hear: (u64, u64, f32, f32) -> ()) {
+    if !(reach >= 0.0) { return }
+    let reach = std.f32.min(reach, 0.9999 / n.by)
+    let far = reach * reach
+    for c in 0..n.across * n.down {
+        let (from, to, end, low, low_end) = cells_beside(n.first, n.across, n.down, c)
+        for k in from..to {
+            let (who, px, py) = (n.who[k].to_u64(), n.xs[k], n.ys[k])
+            for (a, b) in [(k + 1, end), (low, low_end)] {
+                let j = a
+                while j < b {
+                    let close = n.four(j, b, px, py, far)
+                    while close != 0 {
+                        let i = j + close.trailing_zeros().to_u64()
+                        close &= close - 1
+                        hear(who, n.who[i].to_u64(), n.xs[i] - px, n.ys[i] - py)
+                    }
+                    j += 4
+                }
+            }
+        }
+    }
+}
+
+/// The things of a cell, from the first one to the one after the last. Then what each of them is compared with, so that every two meet once: the rest of its own
+/// cell and the next one to the right, which end at the third number, and the three cells below.
+@inline(always)
+priv fn cells_beside(first: [u32], across: u64, down: u64, c: u64) -> (u64, u64, u64, u64, u64) {
+    let (from, to) = (first[c].to_u64(), first[c + 1].to_u64())
+    if from == to { return (from, to, to, 0, 0) }
+    let (x, y) = (c % across, c / across)
+    let end = if x + 1 < across { first[c + 2].to_u64() } else { to }
+    if y + 1 >= down { return (from, to, end, 0, 0) }
+    (from, to, end, first[c + across - (if x > 0 { 1 } else { 0 })].to_u64(), first[c + across + (if x + 1 < across { 2 } else { 1 })].to_u64())
+}
+
+/// What keeps a swarm apart: how far each thing should go so that all others are `gap` away from it, in `xs` and `ys` in the order of [[Near.fill]]. Two that
+/// are too close share the way, and one between two others stays where it is. Added as it is, a crowd trembles, so take a part of it. Four are done at once,
+/// which is much faster than sums of your own in [[Near.pairs]]. `gap` can be at most the `cell` of [[Near.fill]].
+///
+/// ```blood
+/// s.near.fill(s.bats.len(), 32.0) { i => (s.bats[i].x, s.bats[i].y) }
+/// s.near.apart(32.0, mut s.xs, mut s.ys)
+/// for i in 0..s.bats.len() { s.bats[i].x += s.xs[i] * 0.3; s.bats[i].y += s.ys[i] * 0.3 }
+/// ```
+@inline(never)
+pub fn Near.apart(mut n: Near, gap: f32, mut xs: Vec<f32>, mut ys: Vec<f32>) {
+    let count = n.who.len()
+    // The sums of the things cell by cell, where their places as they came are not needed any more.
+    zeros(mut n.px, count + 3)
+    zeros(mut n.py, count + 3)
+    sum_apart(n.first, n.across, n.down, n.xs, n.ys, std.f32.min(std.f32.max(gap, 0.0), 0.9999 / n.by), mut n.px, mut n.py)
+    as_long(mut xs, count)
+    as_long(mut ys, count)
+    for k in 0..count { let i = n.who[k].to_u64(); xs[i] = n.px[k]; ys[i] = n.py[k] }
+}
+
+/// It does not ask whether one of the four is close at all, because mostly one is, and a wrong guess of the processor takes longer than the numbers.
+@overflow(wrap)
+priv fn sum_apart(first: [u32], across: u64, down: u64, xs: [f32], ys: [f32], gap: f32, mut px: [f32], mut py: [f32]) {
+    let (far, half, least, none) = (all4(gap * gap), all4(gap * 0.5), all4(1.0e-12), all4(0.0))
+    let lanes = std.simd.u32x4.from_array([0, 1, 2, 3])
+    for c in 0..across * down {
+        let (from, to, end, low, low_end) = cells_beside(first, across, down, c)
+        for k in from..to {
+            let (x, y) = (all4(xs[k]), all4(ys[k]))
+            let (sum_x, sum_y) = (none, none)
+            for (a, b) in [(k + 1, end), (low, low_end)] {
+                let j = a
+                while j < b {
+                    let dx = std.simd.f32x4.load_slice(xs, j) - x
+                    let dy = std.simd.f32x4.load_slice(ys, j) - y
+                    let d = dx * dx + dy * dy
+                    let close = d <= far
+                    if b - j < 4 { close = close & (lanes < std.simd.u32x4.splat((b - j).to_u32())) }
+                    // Those at the same place go to the left and to the right.
+                    let dx = std.simd.f32x4.select(d < least, all4(1.0e-6), dx)
+                    let by = half / std.simd.f32x4.sqrt(std.simd.f32x4.max(d, least)) - all4(0.5)
+                    let (dx, dy) = (std.simd.f32x4.select(close, dx * by, none), std.simd.f32x4.select(close, dy * by, none))
+                    sum_x = sum_x + dx
+                    sum_y = sum_y + dy
+                    std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(px, j) + dx, mut px, j)
+                    std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(py, j) + dy, mut py, j)
+                    j += 4
+                }
+            }
+            px[k] -= std.simd.f32x4.reduce_add(sum_x)
+            py[k] -= std.simd.f32x4.reduce_add(sum_y)
+        }
+    }
+}
+
+@inline(always)
+priv fn all4(v: f32) -> simd<f32, 4> { std.simd.f32x4.splat(v) }
+
+/// The nearest one that is no farther than `reach` and that `may` allows, or none: whom a tower aims at.
+@inline
+pub fn Near.nearest(n: Near, x: f32, y: f32, reach: f32, may: (u64) -> bool) -> Option<u64> {
+    let (x0, x1, y0, y1) = n.around(x, y, reach)
+    let best: Option<u64> = .None
+    let far = reach * reach
+    for row in y0..y1 {
+        let from = n.first[row * n.across + x0].to_u64()
+        let to = n.first[row * n.across + x1].to_u64()
+        for k in from..to {
+            let (dx, dy) = (n.xs[k] - x, n.ys[k] - y)
+            let d = dx * dx + dy * dy
+            if d > far || best is .Some(_) && d == far || !may(n.who[k].to_u64()) { continue }
+            far = d
+            best = .Some(n.who[k].to_u64())
+        }
+    }
+    best
+}
+
+/// The first column and row that it reaches, and those after the last ones. None are the same.
+@inline(never)
+priv fn Near.around(n: Near, x: f32, y: f32, reach: f32) -> (u64, u64, u64, u64) {
+    let (x0, x1) = cells_from((x - reach - n.left) * n.by, (x + reach - n.left) * n.by, n.across)
+    let (y0, y1) = cells_from((y - reach - n.top) * n.by, (y + reach - n.top) * n.by, n.down)
+    if n.who.is_empty() || x0 == x1 || !(reach >= 0.0) { return (0, 0, 0, 0) }
+    (x0, x1, y0, y1)
+}
+
+@inline(always)
+priv fn cells_from(lo: f32, hi: f32, count: u64) -> (u64, u64) {
+    if !(hi >= 0.0) || !(lo < count.to_f32()) { return (0, 0) }
+    (std.f32.max(lo, 0.0).to_u64(), std.num.min(std.f32.min(hi, count.to_f32()).to_u64() + 1, count))
+}
+
+/// Makes a list as long as said. What was there before stays, and what is new is zero.
+priv fn as_long<T: std.Default>(mut v: Vec<T>, count: u64) {
+    v.truncate(count)
+    v.reserve(count - v.len())
+    for _ in v.len()..count { v.push(T.default()) }
+}
+
+/// The same, and all of it is zero.
+priv fn zeros<T: std.Default>(mut v: Vec<T>, count: u64) {
+    v.truncate(count)
+    clear_all(mut v)
+    as_long(mut v, count)
+}
+
+priv fn clear_all<T: std.Default>(mut all: [T]) { for i in 0..all.len() { all[i] = T.default() } }

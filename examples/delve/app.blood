@@ -1,0 +1,302 @@
+/// Delve, a world of blocks: dig tunnels, build with what you dug, and find the crystals that shine in the caves. The world grows around whoever walks through it.
+///
+/// It shows what a large world needs: shapes that the app builds while it runs (`g.mesh`), one for each 16 by 16 blocks, and only what the eye sees is drawn.
+/// Press B on the first screen for a flight that is the same each time, to measure it: 314 plots around the eye, and 1,257 with N.
+namespace delve
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Play, Title, Bench(i32), Held, Mouse, Tick(f32), Stick(flodd.Lean), Look(u64, flodd.Finger, bool), Jump, Dig, Place, Choose(u64), Fly }
+
+@derive(Copy, Eq, flodd.Keep) enum Page { Title, Play, Bench }
+
+@derive(flodd.Keep) struct State {
+    page: Page = .Title
+    world: World = World { }
+    /// How many plots one sees in each direction.
+    range: i32 = 9
+    /// The next places around the eye at which a plot could be missing or could not be shown yet, as numbers in the spiral, and for which plot that spiral was.
+    next: i32 = 0
+    unseen: i32 = 0
+    from: Option<(i32, i32)> = .None
+    held: flodd.Controls = flodd.Controls.new()
+    mouse: flodd.CaughtMouse = flodd.CaughtMouse.new()
+    stick: flodd.Lean = flodd.Lean { }
+    /// The feet of the hero, how fast they move, and whether they stand on something.
+    at: flodd.V3 = flodd.V3 { }
+    fall: f32 = 0.0
+    stands: bool = false
+    flies: bool = false
+    /// Where the hero looks, in degrees to the left and up.
+    turn: f32 = 0.0
+    tilt: f32 = -12.0
+    /// The finger that turns the view, where it was, and how far it went.
+    looker: Option<u64> = .None
+    x: f32 = 0.0
+    y: f32 = 0.0
+    went: f32 = 0.0
+    /// The block in reach that the hero looks at.
+    aim: Option<Aim> = .None
+    /// What the hero holds, and how many of each there are.
+    hand: u64 = 0
+    bag: Vec<u64> = [0, 0, 0, 0, 20, 12]
+    crystals: u64 = 0
+    /// Whether all around the hero was there once. Until then the world grows faster than it may later.
+    near: bool = false
+    /// Steps of the game so far, 60 in a second, and the seconds since a block was dug.
+    steps: u64 = 0
+    /// Seconds since the world began, which move the sun.
+    day: f32 = 40.0
+    again: f32 = 0.0
+    dust: f32 = 9.0
+    dust_at: flodd.V3 = flodd.V3 { }
+    dust_of: u8 = 0
+}
+
+/// What one can build with.
+const KINDS: [u8; 6] = [GRASS, SOIL, STONE, SAND, BRICK, LANTERN]
+const NAMES: [str; 6] = ["Grass", "Soil", "Stone", "Sand", "Brick", "Lantern"]
+const GOAL: u64 = 12
+const BEAT: f32 = 1.0 / 60.0
+/// How many seconds a day has.
+const DAY: f32 = 480.0
+const EYES: f32 = 1.62
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { s.begin(.Title); s.held = w.hold(.Held) }
+        .Play => { s.begin(.Play); if s.mouse.refused { } else { s.mouse = w.catch_mouse(.Mouse) } }
+        .Title => { s.mouse.free(mut w); s.begin(.Title) }
+        .Bench(range) => { s.begin(.Bench); s.range = range }
+        .Held => { s.held.hear(mut w, .Held); s.keys(mut w) }
+        .Mouse => {
+            s.mouse.hear(mut w, .Mouse)
+            s.turn_by(s.mouse.x * -0.12, s.mouse.y * -0.12)
+            if s.mouse.wheel != 0.0 { s.hand = (s.hand + (if s.mouse.wheel > 0.0 { 1u64 } else { 5 })) % 6 }
+            if s.mouse.hit(.Left) { s.dig() }
+            if s.mouse.hit(.Right) { s.place() }
+        }
+        .Stick(a) => s.stick = a
+        .Look(finger, f, mouse) => if s.look(finger, f) && s.page is .Play {
+            // The first click catches the mouse. A finger that taps digs.
+            if mouse && !s.mouse.refused { s.mouse = w.catch_mouse(.Mouse) } else { s.dig() }
+        }
+        .Jump => s.jump()
+        .Fly => { s.flies = !s.flies; s.fall = 0.0 }
+        .Dig => s.dig()
+        .Place => s.place()
+        .Choose(i) => s.hand = i
+        .Tick(t) => s.move_on(t)
+    }
+}
+
+/// A new world. The first page shows it from above.
+fn State.begin(mut s: State, page: Page) {
+    s.page = page
+    s.world = World.new(7)
+    s.from = .None
+    s.near = false
+    s.steps = 0
+    s.day = 40.0
+    s.range = 9
+    s.bag = [0, 0, 0, 0, 20, 12]
+    s.crystals = 0
+    s.stands = false
+    s.flies = false
+    s.fall = 0.0
+    // On a meadow, with the first crystals in a cave ahead.
+    s.turn = 232.0
+    s.tilt = -5.0
+    s.at = flodd.V3 { x: 580.5, y: s.world.ground(580, 564).to_f32() + 1.0, z: 564.5 }
+    // What is right around the hero is there from the beginning.
+    let (i, k) = plot_of(s.at)
+    for dz in -2..3i32 { for dx in -2..3i32 { let _ = s.world.make(i + dx, k + dz) } }
+}
+
+fn plot_of(at: flodd.V3) -> (i32, i32) { (at.x.floor().to_i32() >> 4, at.z.floor().to_i32() >> 4) }
+
+fn State.keys(mut s: State, mut w: flodd.Work<Msg>) {
+    match s.page {
+        .Title => {
+            if s.held.hit("B") { s.begin(.Bench); s.range = 10 }
+            if s.held.hit("N") { s.begin(.Bench); s.range = 20 }
+            if s.held.hit("Enter") || s.held.hit("Space") || s.held.hit("Pad A") || s.held.hit("Pad Start") { s.begin(.Play); if !s.mouse.refused { s.mouse = w.catch_mouse(.Mouse) } }
+        }
+        .Bench => if s.held.hit("Escape") || s.held.hit("Pad B") { s.begin(.Title) }
+        .Play => {
+            if s.held.hit("Space") || s.held.hit("Pad A") { s.jump() }
+            if s.held.hit("F") || s.held.hit("Pad Y") { s.flies = !s.flies; s.fall = 0.0 }
+            if s.held.hit("E") || s.held.hit("Pad R2") { s.dig() }
+            if s.held.hit("Q") || s.held.hit("Pad L2") { s.place() }
+            if s.held.hit("Pad R") { s.hand = (s.hand + 1) % 6 }
+            if s.held.hit("Pad L") { s.hand = (s.hand + 5) % 6 }
+            for i in 0..6u64 { if s.held.hit(DIGITS[i]) { s.hand = i } }
+        }
+    }
+}
+
+const DIGITS: [str; 6] = ["1", "2", "3", "4", "5", "6"]
+
+/// One picture later.
+fn State.move_on(mut s: State, t: f32) {
+    s.day += t
+    s.dust += t
+    if s.page is .Play { s.walk(t) } else {
+        // The flight takes the same way each time, one step for each picture, no matter how long the picture took.
+        s.steps += 1
+        if s.page is .Bench && s.steps % 20 == 0 { s.blast() }
+    }
+    s.grow(if s.near { 4 } else { 8 })
+    s.aim = if s.page is .Play { s.world.ray(s.eye(), s.ahead(), 6.0) } else { .None }
+}
+
+/// Shows the next plots and makes those that are still missing, the nearest ones first. To show one takes about as long as all the rest of a picture,
+/// and to make one half of that, so each picture has time for a few only, and none comes late.
+fn State.grow(mut s: State, most: u64) {
+    let (i, k) = plot_of(s.eye())
+    if s.from != .Some((i, k)) {
+        // What is out of reach now is forgotten by the space, and has to take its turn again when it comes back.
+        if s.from is .Some((oi, ok)) {
+            for dz in -s.range..s.range + 1 {
+                for dx in -s.range..s.range + 1 {
+                    let (x, z) = (oi + dx - i, ok + dz - k)
+                    if x * x + z * z > s.range * s.range && place_of(oi + dx, ok + dz) is .Some(p) { s.world.plots[p].shown = false }
+                }
+            }
+        }
+        s.from = .Some((i, k))
+        s.next = 0
+        s.unseen = 0
+    }
+    let done: u64 = 0
+    while s.unseen < (s.range * 2 + 1) * (s.range * 2 + 1) && done < most {
+        let (dx, dz) = spiral(s.unseen)
+        if dx * dx + dz * dz <= s.range * s.range && place_of(i + dx, k + dz) is .Some(p) && !s.world.plots[p].shown {
+            // Those around it are further out, and come next.
+            if !s.world.plots[p].whole { break }
+            s.world.plots[p].shown = true
+            done += 2
+        }
+        s.unseen += 1
+    }
+    while s.next < (s.range * 2 + 5) * (s.range * 2 + 5) && done < most {
+        let (dx, dz) = spiral(s.next)
+        // One ring more than is shown, as a plot is shown when those around it are there.
+        if dx * dx + dz * dz <= (s.range + 2) * (s.range + 2) && s.world.make(i + dx, k + dz) { done += 1 }
+        s.next += 1
+    }
+    if done < most { s.near = true }
+}
+
+/// The place with the number `n` of a way that winds around the middle.
+fn spiral(n: i32) -> (i32, i32) {
+    if n == 0 { return (0, 0) }
+    let ring = ((n.to_f32().sqrt() + 1.0) * 0.5).to_i32()
+    let (side, at) = (ring * 2, n - (ring * 2 - 1) * (ring * 2 - 1))
+    let (edge, along) = (at / side, at % side - ring + 1)
+    match edge { 0 => (ring, along), 1 => (-along, ring), 2 => (-ring, -along), _ => (along, -ring) }
+}
+
+/// Once in a while the flight blows a hole into the ground, so that plots are built again as in a game.
+fn State.blast(mut s: State) {
+    let n = s.steps / 20
+    let (x, z) = (s.eye().x + (chance(5, n.to_i32(), 0, 0) % 60).to_f32() - 30.0, s.eye().z + (chance(6, n.to_i32(), 0, 0) % 60).to_f32() - 30.0)
+    let (x, z) = (x.to_i32(), z.to_i32())
+    let y = s.world.ground(x, z).to_i32()
+    for dy in -3..4i32 { for dz in -3..4i32 { for dx in -3..4i32 { if dx * dx + dy * dy + dz * dz < 12 && is_solid(s.world.at(x + dx, y + dy, z + dz)) { s.world.put(x + dx, y + dy, z + dz, AIR) } } } }
+}
+
+fn State.walk(mut s: State, t: f32) {
+    let t = std.f32.min(t, 0.1)
+    let look = s.held.look()
+    s.turn_by(look.x * -150.0 * t, look.y * 100.0 * t)
+    let swims = s.world.at(s.at.x.floor().to_i32(), (s.at.y + 0.6).floor().to_i32(), s.at.z.floor().to_i32()) == WATER
+    let fast = if s.held.has("ShiftLeft") || s.held.has("Pad L3") { 1.7f32 } else { 1.0 }
+    let way = s.stick.plus(s.held.way()).over_ground(s.turn, (if s.flies { 14.0 } else if swims { 2.6 } else { 4.8 }) * fast)
+    let up = s.held.has("Space") || s.held.has("Pad A")
+    if s.flies {
+        s.fall = (if up { 9.0 } else { 0.0 }) - (if s.held.has("ControlLeft") || s.held.has("C") || s.held.has("Pad B") { 9.0f32 } else { 0.0 })
+    } else if swims { s.fall = if up { 3.2 } else { std.f32.max(s.fall - 8.0 * t, -2.0) } } else { s.fall = std.f32.max(s.fall - 26.0 * t, -40.0) }
+    // Steps of less than half a block, so that nobody gets through a wall.
+    let far = std.f32.max(way.length(), s.fall.abs()) * t
+    let parts = std.num.max((far / 0.4).ceil().to_u64(), 1)
+    let part = t / parts.to_f32()
+    for _ in 0..parts {
+        let x = s.at.plus(flodd.V3 { x: way.x * part })
+        let bumped = false
+        if s.world.fits(x) { s.at = x } else { bumped = true }
+        let z = s.at.plus(flodd.V3 { z: way.z * part })
+        if s.world.fits(z) { s.at = z } else { bumped = true }
+        // Who runs against a single block jumps up by themselves.
+        if bumped && s.stands && s.world.fits(s.at.plus(flodd.V3 { y: 1.05 })) && s.world.fits(s.at.plus(flodd.V3 { y: 1.05 }).plus(way.unit(), 0.4)) { s.jump() }
+        if bumped && swims { s.fall = 4.0 }
+        let y = s.at.plus(flodd.V3 { y: s.fall * part })
+        s.stands = false
+        if s.world.fits(y) { s.at = y } else {
+            if s.fall < 0.0 { s.stands = true; s.at.y = (s.at.y + 0.001).floor() }
+            s.fall = 0.0
+        }
+    }
+    s.again -= t
+    if s.again <= 0.0 && !(s.mouse.has(.Left) || s.held.has("E") || s.held.has("Pad R2")) { s.again = 0.0 }
+    if s.again <= 0.0 && (s.mouse.has(.Left) || s.held.has("E") || s.held.has("Pad R2")) { s.dig() }
+}
+
+fn State.jump(mut s: State) { if s.stands && !s.flies { s.fall = 8.4; s.stands = false } }
+
+fn State.turn_by(mut s: State, left: f32, up: f32) {
+    s.turn += left
+    s.tilt = std.f32.clamp(s.tilt + up, -88.0, 88.0)
+}
+
+/// A finger that moves turns the view. The answer is true for one that only tapped.
+fn State.look(mut s: State, finger: u64, f: flodd.Finger) -> bool {
+    if f.phase is .Down && s.looker is .None { s.looker = .Some(finger); s.went = 0.0 } else if s.looker != .Some(finger) { return false } else {
+        let (dx, dy) = (f.x - s.x, f.y - s.y)
+        s.went += dx.abs() + dy.abs()
+        if s.went > 8.0 { s.turn_by(dx * -0.3, dy * -0.3) }
+    }
+    s.x = f.x
+    s.y = f.y
+    if f.phase is .Up | .Gone { s.looker = .None }
+    f.phase is .Up && s.went <= 8.0
+}
+
+fn State.dig(mut s: State) {
+    let .Some(a) = s.aim else { return }
+    let what = s.world.at(a.x, a.y, a.z)
+    if what == BEDROCK || s.page is .Title { return }
+    s.world.put(a.x, a.y, a.z, AIR)
+    if what == CRYSTAL { s.crystals += 1 }
+    let kept = if what == SNOW { STONE } else if what == WOOD || what == LEAVES { BRICK } else { what }
+    for i in 0..6u64 { if KINDS[i] == kept { s.bag[i] += 1 } }
+    s.again = 0.24
+    s.dust = 0.0
+    s.dust_of = what
+    s.dust_at = flodd.V3 { x: a.x.to_f32() + 0.5, y: a.y.to_f32() + 0.5, z: a.z.to_f32() + 0.5 }
+    s.aim = s.world.ray(s.eye(), s.ahead(), 6.0)
+}
+
+fn State.place(mut s: State) {
+    let .Some(a) = s.aim else { return }
+    if s.bag[s.hand] == 0 { return }
+    let was = s.world.at(a.fx, a.fy, a.fz)
+    s.world.put(a.fx, a.fy, a.fz, KINDS[s.hand])
+    // Nobody can build where they stand.
+    if !s.world.fits(s.at) { s.world.put(a.fx, a.fy, a.fz, was); return }
+    s.bag[s.hand] -= 1
+    s.aim = s.world.ray(s.eye(), s.ahead(), 6.0)
+}
+
+/// The direction of the view.
+fn State.ahead(s: State) -> flodd.V3 {
+    let (turn, tilt) = if s.page is .Play { (s.turn * 0.017453292, s.tilt * 0.017453292) } else { (-s.round() - 2.0, -0.3f32) }
+    flodd.V3 { x: -turn.sin() * tilt.cos(), y: tilt.sin(), z: -turn.cos() * tilt.cos() }
+}
+
+/// How far the flight is on its circle.
+fn State.round(s: State) -> f32 { s.steps.to_f32() * (if s.page is .Bench { 0.0011 } else { 0.0003 }) }
+
+fn State.eye(s: State) -> flodd.V3 {
+    if s.page is .Play { return s.at.plus(flodd.V3 { y: EYES }) }
+    let k = s.round()
+    flodd.V3 { x: 512.0 + k.cos() * 230.0, y: 52.0 + (k * 7.0).sin() * 6.0, z: 512.0 + k.sin() * 230.0 }
+}

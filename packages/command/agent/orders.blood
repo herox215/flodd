@@ -66,9 +66,11 @@ fn App.carry_out(mut a: App, raw: [u8]) needs { Agent } fails { Problem, std.sys
         flodd.embed.AWAKE => a.says(if ms != 0 { "keeps the screen on" } else { "lets the screen go dark" })
         flodd.embed.FULL => a.says(if ms == 0 { "gives the whole screen back" } else { "takes the whole screen${if ms & 2 != 0 { " on its side" } else { "" }}" })
         flodd.embed.SOUND => {
-            // Nobody hears it, so it is over at once, but for one that goes on until it is stopped.
-            a.says("played ${if name.is_empty() { "${body.len()} bytes" } else { name.clone() }}")
-            if !head.ends_with("1") { a.answer(id, flodd.embed.DONE)? }
+            // A number is that of a sound which changes. A new one is over at once, as nobody hears it, but for one that goes on until it is stopped.
+            if ms == 0 {
+                a.says("played ${if name.is_empty() { "${body.len()} bytes" } else { name.clone() }}")
+                if head.split("\n")[2] != "1" { a.answer(id, flodd.embed.DONE)? }
+            }
         }
         flodd.embed.SOCKET => {
             a.says("called $name; `hear TEXT` lets the server say something")
@@ -80,6 +82,11 @@ fn App.carry_out(mut a: App, raw: [u8]) needs { Agent } fails { Problem, std.sys
         flodd.embed.SHORTCUTS => { let all = std.text.split_whitespace(lossy(body)); a.host.shortcuts_id = id; a.host.shortcuts = all.map { w => w.clone() } }
         flodd.embed.CONTROLS => { a.host.hands.order = .Some(id); a.tell_hands()? }
         flodd.embed.CATCH => { a.says("caught the mouse"); a.host.hands.caught = .Some(id); a.tell_mouse(0.0, 0.0, 0.0)? }
+        flodd.embed.ASSET => {
+            let all = (try command.tools.assets_of(a.name)).ok() ?? []
+            if all.find({ p => command.tools.name_of(p) == name }) is .Some(p) { let bytes = std.sys.Fs.read(p)?; a.says("read $name, ${bytes.len()} bytes"); a.answer(id, flodd.embed.DONE, "", bytes)? } else { a.answer(id, flodd.embed.MISSING)? }
+        }
+        flodd.embed.RUMBLE => a.says("gamepad ${ms >> 27} trembles for ${ms & 8191} ms")
         flodd.embed.ONLINE => a.answer(id, flodd.embed.DONE)?
         flodd.embed.VIEWS => for line in lossy(body).split("\u{1e}") {
             let cells = line.split("\u{1f}")

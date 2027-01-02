@@ -1,23 +1,43 @@
 /// The spaces that tools/speed.sh watches.
 namespace bench
 
-/// `Solids` all move and are written anew for every picture, as things that fall and roll do. `Swarm` moves without that.
-@derive(Copy, Eq) enum Scene { Solids, Swarm, Stones }
+/// `Solids` all move and are written anew for every picture, as things that fall and roll do. `Swarm` moves without that. Each of `Figures` mixes two
+/// movements in a way of its own, and those of a `Pack` run. A `World` has 1,681 pieces that the app built, and the eye turns in its middle.
+@derive(Copy, Eq) enum Scene { Solids, Swarm, Stones, Figures, Pack, World }
 
-fn scene(which: Scene, mut ui: flodd.Ui<Msg>) {
-    ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui => show(which, mut ui) }
+fn scene(which: Scene, figure: str, mut ui: flodd.Ui<Msg>) {
+    ui.stack(flodd.Style { w: .Fill, h: .Fill }) { mut ui => show(which, figure, mut ui) }
 }
 
-priv fn show(which: Scene, mut ui: flodd.Ui<Msg>) {
+/// What stands between the quotes of a file that `flodd model` made.
+fn figure_of(file: str) -> str { let parts = std.text.split(file, "\"") ; let best = ""; for p in parts { if p.len() > best.len() { best = p.clone() } }; best }
+
+priv fn show(which: Scene, figure: str, mut ui: flodd.Ui<Msg>) {
     let t = ui.seconds(true)
-    ui.space(flodd.Camera { at: flodd.V3.of(0.0, 8.0, 30.0) }, flodd.Style { w: .Fill, h: .Fill, bg: flodd.Color.hex(0x101020) }) { mut g =>
+    let to = if which is .World { flodd.V3.of(flodd.quick_sin(t) * 9.0, 7.0, flodd.quick_sin(t + 1.57) * 9.0 + 30.0) } else { flodd.V3 { } }
+    ui.space(flodd.Camera { at: flodd.V3.of(0.0, 8.0, 30.0), to }, flodd.Style { w: .Fill, h: .Fill, bg: flodd.Color.hex(0x101020) }) { mut g =>
         match which {
             .Solids => for i in 0..2000u64 {
                 let s = solid(i, t)
                 if i % 4 == 0 { g.ball(s) } else { g.block(s) }
             }
+            .World => {
+                g.shadows(0.5, 60.0)
+                for i in 0..1681u64 {
+                    let at = flodd.V3.of((i % 41).to_f32() * 16.0 - 328.0, 0.0, (i / 41).to_f32() * 16.0 - 298.0)
+                    g.mesh(i, 1, flodd.Solid { at }) { mut m => m.quad(flodd.V3.of(0.0, 0.0, 16.0), flodd.V3.of(16.0, 1.0, 16.0), flodd.V3.of(16.0, 0.0, 0.0), flodd.V3.of(0.0, 2.0, 0.0), flodd.Color.hex(0x60a050)) }
+                }
+            }
             .Swarm => g.swarm(1, t) { mut w =>
                 for i in 0..20000u64 { w.block(solid(i, 0.0), flodd.Drift { spin: flodd.V3.of(50.0, 35.0, 0.0), orbit: 9.0 }) }
+            }
+            .Figures => {
+                let fox = flodd.PaintedFigure { id: 4711, data: figure.clone() }
+                for i in 0..20u64 { let k = i.to_f32(); g.figure(fox, [flodd.Clip { index: 1, seconds: 0.7 }.at(t + k * 0.137, 0.3 + k * 0.01), flodd.Clip { index: 2, seconds: 1.15 }.at(t + k * 0.137)], solid(i, 0.0)) }
+            }
+            .Pack => {
+                let fox = flodd.PaintedFigure { id: 4711, data: figure.clone() }
+                for i in 0..1000u64 { let k = i.to_f32(); g.figure(fox, [flodd.Clip { index: 2, seconds: 1.15 }.at(t + k * 0.137)], solid(i, 0.0)) }
             }
             .Stones => {
                 let ball: Vec<flodd.Throw> = if t == 0.0 { [] } else { [.Ball { solid: flodd.Solid { at: flodd.V3.of(-9.0, 4.0, 0.0), size: flodd.V3.all(2.0) }, speed: flodd.V3.of(30.0, 0.0, 0.0), density: 6.0 }] }
@@ -36,11 +56,10 @@ priv fn solid(i: u64, t: f32) -> flodd.Solid {
     }
 }
 
-/// Fetches what a graphics chip needs for the last frame, as a host does, and answers how many words that is.
-fn hand_over(mut host: flodd.embed.Host<State, Msg>, mut boxes: [u32], mut atlas: [u8], mut spare: Vec<u32>) -> u64 {
+/// Fetches what a graphics chip needs for the last frame, as a host does, and answers how many words that is. The first picture of a world has a step for each of its pieces.
+fn hand_over(mut host: flodd.embed.Host<State, Msg>, mut boxes: [u32], mut atlas: [u8], mut steps: [u32], mut spare: Vec<u32>) -> u64 {
     let info: [u32; 3] = [0; 3]
     assert host.boxes(mut boxes, mut atlas, 1024, false, mut info) == 0
-    let steps: [u32; 256] = [0; 256]
     let n = host.steps(mut steps).to_u64()
     assert n <= steps.len()
     let sum = n

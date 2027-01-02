@@ -1,0 +1,274 @@
+namespace flodd
+
+priv fn V3.near(a: V3, b: V3, off: f32) -> bool { a.plus(b, -1.0).length() < off }
+
+/// A floor at 0 and a tower of cubes of 1 on it.
+priv fn tower(high: u64) -> Bodies {
+    let b = Bodies.new()
+    let _ = b.wall(Solid { at: V3 { y: -0.5 }, size: V3 { x: 100.0, y: 1.0, z: 100.0 } })
+    for k in 0..high { let _ = b.block(Solid { at: V3 { y: 0.5 + k.to_f32() } }, 0.3) }
+    b
+}
+
+priv fn Bodies.run(mut b: Bodies, seconds: f32) { for _ in 0..(seconds * 60.0).to_u64() { b.step(0.016666668) } }
+
+test "what a turn becomes as a quaternion and back is the same turn" {
+    for t in [V3 { x: 20.0, y: 30.0, z: 40.0 }, V3 { x: -170.0, y: 80.0, z: 95.0 }, V3 { y: 90.0, z: 25.0 }, V3 { x: 30.0, y: -90.0 }] {
+        let (one, two) = (std.simd.f32x4.to_array(quat_of(t)), std.simd.f32x4.to_array(quat_of(turn_of(quat_of(t)))))
+        let same = one[0] * two[0] + one[1] * two[1] + one[2] * two[2] + one[3] * two[3]
+        assert same.abs() > 0.9999
+    }
+}
+
+test "crates in a space stand as they were stacked, a ball knocks them over, and all comes to rest" {
+    let b = tower(6)
+    b.run(2.0)
+    assert b.place(6).at.near(V3 { y: 5.5 }, 0.01) && b.place(6).turn.length() < 0.5 && b.hits.is_empty() && b.world.awake.is_empty()
+    let ball = b.ball(Solid { at: V3 { x: -6.0, y: 4.5 } }, 2.0)
+    b.throw(ball, V3 { x: 20.0 })
+    let hit = false
+    for _ in 0..40u64 { b.step(0.016666668); hit = hit || b.hits.any { h => h.0 == ball && h.1 > 1.0 } }
+    assert hit
+    b.run(15.0)
+    assert b.place(6).at.y < 2.0 && b.place(6).at.y > 0.4 && b.world.awake.len() < 2
+}
+
+test "a heap stays a heap when its crates lie half beside each other" {
+    let b = tower(0)
+    // Eight layers of 25, which fall on each other. Each crate lies up to 0.4 beside the one below, and 0.45 is where it would tip.
+    for i in 0..200u64 {
+        let (x, y, z) = ((i % 5).to_f32(), i / 25, (i / 5 % 5).to_f32())
+        let _ = b.block(Solid { at: V3 { x: x * 1.1 + (y % 3).to_f32() * 0.2, y: 1.0 + y.to_f32() * 1.5, z: z * 1.1 + (y % 2).to_f32() * 0.3 }, size: V3.all(0.9) }, 0.3)
+    }
+    b.run(5.0)
+    let fell = 0u64
+    for i in 0..200u64 { if b.place(i + 1).at.y < (i / 25).to_f32() * 0.9 + 0.15 { fell += 1 } }
+    assert fell < 8
+}
+
+test "a screen of 120 pictures sees what lies between two steps" {
+    let b = Bodies.new()
+    b.gravity = 0.0
+    let ball = b.ball(Solid { })
+    b.throw(ball, V3 { x: 6.0 })
+    let all: Vec<f32> = []
+    for _ in 0..6u64 { b.step(0.008333334); all.push((b.place(ball).at.x * 1000.0).round()) }
+    assert all == [50.0, 100.0, 150.0, 200.0, 250.0, 300.0]
+}
+
+test "what lay on one in a space that is taken away falls, and its number stays its own" {
+    let b = tower(4)
+    b.run(3.0)
+    b.remove(2)
+    b.run(3.0)
+    assert b.place(1).at.near(V3 { y: 0.5 }, 0.02) && b.place(3).at.near(V3 { y: 1.5 }, 0.02) && b.place(4).at.near(V3 { y: 2.5 }, 0.02)
+    assert b.ball(Solid { at: V3 { x: 9.0, y: 0.5 } }) == 5
+    b.remove(2)
+    b.throw(2, V3 { x: 1.0 })
+    b.run(1.0)
+    assert b.moving == 4
+}
+
+test "a figure stands on a crate, pushes one that is light enough, and none that is too heavy" {
+    for (density, moves) in [(0.3f32, true), (3.0, false)] {
+        let (b, walls) = (Bodies.new(), Walls.new())
+        let _ = b.wall(Solid { at: V3 { y: -0.5 }, size: V3 { x: 100.0, y: 1.0, z: 100.0 } })
+        let crate = b.block(Solid { at: V3 { x: 2.0, y: 0.5 } }, density)
+        let who = Walker { stands: true }
+        for _ in 0..120u64 {
+            b.step(0.016666668)
+            b.stand_in(mut walls)
+            walls.walk(mut who, V3 { x: 2.0 }, 0.016666668)
+            b.push(who, V3 { x: 2.0 }, 3000.0, 0.016666668)
+        }
+        let at = b.place(crate)
+        assert walls.len() == 2 && (at.at.x > 3.5) == moves && (at.at.x < 2.01) != moves && at.at.y < 0.55 && at.turn.length() < 5.0
+        // Right behind it, and not in it.
+        assert at.at.x - who.at.x > 0.84 && at.at.x - who.at.x < 0.95
+        // And on it.
+        b.run(1.0)
+        b.stand_in(mut walls)
+        let up = Walker { at: V3 { x: b.place(crate).at.x, y: 1.4 } }
+        for _ in 0..60u64 { walls.walk(mut up, V3 { }, 0.016666668) }
+        assert up.stands && (up.at.y - 1.0).abs() < 0.02
+        assert if walls.ray(V3 { x: at.at.x, y: 5.0 }, V3 { y: -1.0 }) is .Some(h) { b.find(h) == .Some(crate) } else { false }
+    }
+}
+
+test "a lift carries what lies on it, and nothing stops a door" {
+    let b = tower(0)
+    let lift = b.block(Solid { at: V3 { y: 0.1 }, size: V3 { x: 3.0, y: 0.2, z: 3.0 } })
+    let crate = b.block(Solid { at: V3 { y: 0.7 } })
+    for k in 0..180u64 { b.lead(lift, Solid { at: V3 { y: 0.1 + k.to_f32() / 60.0 } }); b.step(0.016666668) }
+    assert (b.place(lift).at.y - 3.08).abs() < 0.05 && (b.place(crate).at.y - b.place(lift).at.y - 0.6).abs() < 0.01
+    b.run(3.0)
+    assert (b.place(crate).at.y - 3.683).abs() < 0.03 && b.place(lift).at.y > 3.08
+    let door = b.block(Solid { at: V3 { x: -4.0, y: 1.0, z: 10.0 }, size: V3 { x: 0.2, y: 2.0, z: 2.0 } })
+    let heavy = b.block(Solid { at: V3 { x: -2.0, y: 0.5, z: 10.0 } }, 8.0)
+    for k in 0..120u64 { b.lead(door, Solid { at: V3 { x: -4.0 + k.to_f32() / 30.0, y: 1.0, z: 10.0 } }); b.step(0.016666668) }
+    assert (b.place(door).at.x + 0.033).abs() < 0.05 && b.place(heavy).at.x > 0.5
+}
+
+test "a saved game has all bodies where they were" {
+    let b = tower(3)
+    let ball = b.ball(Solid { at: V3 { x: 5.0, y: 3.0 }, color: Color.hex(0xff0000) })
+    b.throw(ball, V3 { x: 1.0 })
+    b.remove(1)
+    b.run(0.4)
+    let out: Vec<u8> = []
+    Keep.keep(b, mut out)
+    let lost: Vec<str> = []
+    let .Some(again) = Keep.back<Bodies>(out, mut lost) else { assert false }
+    assert lost.is_empty() && again.len() == b.len() && again.moving == b.moving
+    b.run(3.0)
+    again.run(3.0)
+    for i in 2..5u64 { assert again.place(i).at.near(b.place(i).at, 0.1) && again.place(i).color == b.place(i).color }
+}
+
+test "rays and figures find bodies where they are, also after all of them moved" {
+    let (b, walls) = (tower(0), Walls.new())
+    for i in 0..60u64 { let _ = b.ball(Solid { at: V3 { x: (i % 10).to_f32() * 2.0, y: 2.0, z: (i / 10).to_f32() * 2.0 } }, 1.0) }
+    for i in 1..61u64 { b.throw(i, V3 { x: (i * 7 % 11).to_f32() - 5.0, z: (i * 5 % 13).to_f32() - 6.0 }) }
+    for _ in 0..90u64 {
+        b.step(0.016666668)
+        b.stand_in(mut walls)
+    }
+    for i in 1..61u64 {
+        let .Some(hit) = walls.ray(b.place(i).at.plus(V3 { y: 20.0 }), V3 { y: -1.0 }) else { assert false }
+        assert b.find(hit) == .Some(i) && (hit.far - 19.5).abs() < 0.01
+    }
+}
+
+test "a ball as fast as a shot stays in front of a thin wall" {
+    let b = tower(0)
+    let _ = b.wall(Solid { at: V3 { x: 10.0, y: 2.0 }, size: V3 { x: 0.1, y: 4.0, z: 20.0 } })
+    let balls: Vec<u64> = []
+    for i in 0..8u64 { balls.push(b.ball(Solid { at: V3 { y: 2.0, z: i.to_f32() * 2.0 - 7.0 }, size: V3.all(0.3) })) }
+    for i in balls { b.throw(i, V3 { x: 60.0 + i.to_f32() * 11.0 }) }
+    b.run(1.0)
+    for i in balls { assert b.place(i).at.x < 9.9 && b.place(i).at.y > 0.1 }
+}
+
+test "one that is taken away while it moves lets go of what rests on it" {
+    for steps in [0u64, 1, 2, 5] {
+        let b = tower(2)
+        b.run(2.0)
+        b.throw(1, V3 { x: 0.02 })
+        for _ in 0..steps { b.step(0.016666668) }
+        b.remove(1)
+        b.run(3.0)
+        assert b.place(2).at.near(V3 { y: 0.5 }, 0.1) && b.world.still_pairs.len() == 1
+    }
+}
+
+test "what is thrown before the first step flies, and a saved game goes on sliding" {
+    let b = tower(1)
+    b.throw(1, V3 { x: 8.0 })
+    b.run(0.2)
+    assert b.place(1).at.x > 1.0
+    let out: Vec<u8> = []
+    Keep.keep(b, mut out)
+    let lost: Vec<str> = []
+    let .Some(again) = Keep.back<Bodies>(out, mut lost) else { assert false }
+    b.run(1.0)
+    again.run(1.0)
+    assert b.place(1).at.x > 3.0 && again.place(1).at.near(b.place(1).at, 0.3)
+}
+
+test "a saved game whose walls were not saved with it puts its bodies into the new ones" {
+    let (b, walls) = (tower(2), Walls.new())
+    b.step(0.016666668)
+    b.stand_in(mut walls)
+    let (out, lost): (Vec<u8>, Vec<str>) = ([], [])
+    Keep.keep(b, mut out)
+    let .Some(again) = Keep.back<Bodies>(out, mut lost) else { assert false }
+    let fresh = Walls.new()
+    for _ in 0..2u64 { again.step(0.016666668); again.stand_in(mut fresh) }
+    assert fresh.len() == 3 && fresh.ray(V3 { y: 9.0 }, V3 { y: -1.0 }).map { move h => h.solid } == .Some(2)
+}
+
+test "a time that is no number, less than nothing or very long stops nothing" {
+    let b = tower(0)
+    let ball = b.ball(Solid { at: V3 { y: 5.0 } })
+    for seconds in [0.0f32 / 0.0, -5.0, 10.0, 0.0] { b.step(seconds) }
+    assert b.place(ball).at.y > 4.8
+    b.run(2.0)
+    assert b.place(ball).at.near(V3 { y: 0.5 }, 0.02)
+}
+
+test "where nothing falls only a hit is a hit" {
+    let b = Bodies.new()
+    b.gravity = 0.0
+    let (one, two) = (b.ball(Solid { }), b.ball(Solid { at: V3 { x: 3.0 } }))
+    b.throw(one, V3 { x: 6.0 })
+    let heard: Vec<u64> = []
+    for _ in 0..60u64 { b.step(0.016666668); for h in b.hits { heard.push(h.0) } }
+    assert heard.len() == 2 && heard.contains(one) && heard.contains(two)
+}
+
+test "who stands on one that is taken away falls to the floor, and one that comes down on a figure pushes it through none" {
+    let (b, walls) = (Bodies.new(), Walls.new())
+    let _ = b.wall(Solid { at: V3 { y: -0.05 }, size: V3 { x: 100.0, y: 0.1, z: 100.0 } })
+    let under = b.block(Solid { at: V3 { y: 0.5 } }, 1.0)
+    let who = Walker { at: V3 { y: 1.0 }, stands: true }
+    for k in 0..240u64 {
+        b.step(0.016666668)
+        b.stand_in(mut walls)
+        walls.walk(mut who, V3 { }, 0.016666668)
+        if k == 30 { assert who.stands && (who.at.y - 1.0).abs() < 0.01; b.remove(under) }
+        if k == 90 { assert who.stands && who.at.y.abs() < 0.01; let _ = b.block(Solid { at: V3 { y: 4.0 } }, 1.0) }
+        assert who.at.y > -0.01
+    }
+}
+
+priv fn luck(mut s: u64) -> f32 { s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (s >> 40).to_f32() / 16777216.0 }
+
+test "in any order of what a game does nothing gets lost, falls through the floor or hangs in the air" {
+    for seed in 1..7u64 {
+        let (s, b, walls, who) = (seed * 991, tower(0), Walls.new(), Walker { at: V3 { x: 1.0, y: 6.0 } })
+        let (live, lift): (u64, Option<(u64, V3)>) = (0, .None)
+        for round in 0..200u64 {
+            for _ in 0..(luck(mut s) * 4.0).to_u64() {
+                let (what, i) = ((luck(mut s) * 11.0).to_u64(), (luck(mut s) * b.len().to_f32()).to_u64())
+                let moves = !b.lumps[i].gone && i > 0
+                let at = V3.of(luck(mut s) * 12.0 - 6.0, 0.7 + luck(mut s) * 8.0, luck(mut s) * 12.0 - 6.0)
+                let size = V3.of(0.4 + luck(mut s), 0.4 + luck(mut s), 0.4 + luck(mut s))
+                match what {
+                    n if n < 4 => { let _ = b.block(Solid { at, size, turn: V3 { y: luck(mut s) * 90.0 } }, 0.2 + luck(mut s)); live += 1 }
+                    4 => { let _ = b.ball(Solid { at, size }, 0.2 + luck(mut s)); live += 1 }
+                    5 if moves => { b.remove(i); live -= 1; if lift is .Some(l) { if l.0 == i { lift = .None } } }
+                    6 => b.throw(i, at.plus(V3 { y: 4.0 }, -1.0))
+                    7 => b.knock(i, b.place(i).at.plus(size, 0.3), at)
+                    8 => b.blast(at, 3.0, 6.0)
+                    9 if moves && lift is .None => { lift = .Some((i, b.place(i).at)) }
+                    10 => {
+                        let (out, lost): (Vec<u8>, Vec<str>) = ([], [])
+                        Keep.keep(b, mut out)
+                        let .Some(again) = Keep.back<Bodies>(out, mut lost) else { assert false }
+                        b = move again
+                    }
+                    _ => {}
+                }
+            }
+            if lift is .Some((i, home)) { b.lead(i, Solid { at: home.plus(V3 { y: 1.0 + (round.to_f32() * 0.05).sin() }) }) }
+            b.step(luck(mut s) * 0.04)
+            b.stand_in(mut walls)
+            walls.walk(mut who, V3 { x: luck(mut s) * 4.0 - 2.0, z: luck(mut s) * 4.0 - 2.0 }, 0.016666668)
+            b.push(who, V3 { x: 2.0 }, 400.0, 0.016666668)
+            assert b.moving == live && who.at.y > -0.01
+            for i in 1..b.len() { assert b.place(i).at.y > 0.0 && b.place(i).at.length() < 70.0 && b.speed(i).length() < 100.0 }
+        }
+        b.run(12.0)
+        for i in 1..b.len() {
+            let span = b.world.spans[i + 1]
+            if b.lumps[i].gone || b.lumps[i].led || b.world.has((i + 1).to_u32(), matter.AWAKE) { continue }
+            // What it lies on may be the floor, which is one of them.
+            let held = false
+            for o in 0..b.len() {
+                let d = std.simd.f32x4.to_array(std.simd.f32x4.abs(b.world.bodies[o + 1].at - b.world.bodies[i + 1].at) - span - b.world.spans[o + 1])
+                held = held || o != i && !b.lumps[o].gone && d[0] < 0.06 && d[1] < 0.06 && d[2] < 0.06
+            }
+            assert held
+        }
+    }
+}

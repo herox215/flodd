@@ -6,6 +6,7 @@ namespace flodd
 priv const ABSENT: u32 = 0xffffffff
 
 /// Open addressing: a key lies at its place or behind it, with no gap between.
+@derive(std.Default)
 priv struct Index {
     priv keys: Vec<u64> = []
     priv values: Vec<u32> = []

@@ -39,7 +39,7 @@ priv fn exploring(app: str) -> Result needs { Agent } fails { Problem, std.sys.I
     for (w, h, big) in looks { jobs.push(again(["explore", app.clone(), if big { large.clone() } else { normal.clone() }, w.clone(), h.clone()])?) }
     jobs.push(again(["tests", app.clone(), normal])?)
     let done = std.sys.run_batch(jobs, 4)?
-    let (out, known): (Result, Set<str>) = (Result { lines: command.tools.lost_pictures(".", app)? }, Set.new())
+    let (out, known): (Result, Set<str>) = (Result { lines: command.tools.lost_files(".", app)? }, Set.new())
     let screens: u64 = 0
     for n in 0..looks.len() {
         let (w, h, big) = looks[n]

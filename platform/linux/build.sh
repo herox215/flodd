@@ -32,7 +32,9 @@ more=(); case " $uses " in *" all "*|*" share "*|*" file "*|*" photo "*|*" note 
 case " $uses " in *" all "*|*" pick "*|*" clip "*|*" buzz "*|*" awake "*|*" full "*|*" sound "*|*" socket "*|*" keys "*|*" back "*|*" online "*) uses="$uses gear" ;; esac
 if [ "${uses/ device/}" != "$uses" ]; then c+=(-DDEVICE); more=($here/device.c); fi
 if [ "${uses/ gear/}" != "$uses" ]; then c+=(-DGEAR); more+=($here/gear.c $here/media.c); fi
-case " $uses " in *" all "*|*" held "*) c+=(-DHOLDS); more+=($desk/held.c $here/held.c) ;; esac
+case " $uses " in *" all "*|*" held "*|*" rumble "*) c+=(-DHOLDS); more+=($desk/held.c $here/held.c) ;; esac
+case " $uses " in *" all "*|*" asset "*) c+=(-DASSETS) ;; esac
+case " $uses " in *" all "*|*" rumble "*) c+=(-DRUMBLES) ;; esac
 case " $uses " in *" all "*|*" catch "*) c+=(-DCATCHES); more+=($desk/catch.c $here/catch.c); libs="$libs x11 wayland-client" ;; esac
 case " $uses " in *" all "*|*" view "*) c+=(-DVIEW); more+=($here/views.c)
   case " ${more[*]} " in *"/media.c "*) ;; *) more+=($here/media.c) ;; esac ;;
@@ -48,9 +50,9 @@ case " $uses " in *" all "*|*" enter "*) c+=(-DENTERS); more+=($here/enter.c) ;;
 case " $uses " in *" all "*|*" stream "*) c+=(-DSTREAMS) ;; esac
 # These are a lot to draw, so the program starts with the GPU, see platform/linux/slim.h. A development build has them from the start,
 # because an app can come to use them while it runs.
-case " $uses " in *" all "*|*" space "*|*" effect "*) c+=(-DGPU) ;; esac
+case " $uses " in *" all "*|*" space "*|*" effect "*|*" sprites "*) c+=(-DGPU) ;; esac
 case " $uses " in *" all "*|*" space "*) c+=(-DSPACE) ;; esac
-for part in surfaces shade figures crowds grains sky mirrors lamps bloom sprays samples turn; do case " $uses " in *" all "*|*" $part "*) c+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done
+for part in surfaces shade figures crowds built grains sky mirrors lamps bloom sprays samples turn sprites; do case " $uses " in *" all "*|*" $part "*) c+=("-D$(echo $part | tr a-z A-Z)") ;; esac; done
 case " $uses " in *" all "*|*" effect "*) c+=(-DEFFECT) ;; esac
 case " $uses " in *" all "*|*" looks "*) c+=(-DLOOKS) ;; esac
 case " $uses " in *" all "*|*" behind "*) c+=(-DBEHIND) ;; esac

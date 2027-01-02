@@ -53,11 +53,11 @@ pub fn flodd.raster.Canvas.draw_ahead(mut c: flodd.raster.Canvas, list: DisplayL
 priv fn SpaceView.pixels_together(s: SpaceView, w: u32, h: u32, covers: [u64] = [], pyramids: [flodd.shelf.Shown] = [], parts: Parts = Parts { }) -> Vec<u32> needs { std.tasks.Tasks } {
     if !s.swarms.is_empty() { return s.whole().pixels_together(w, h, covers, pyramids, parts) }
     let shades = if parts.shade { s.depths_together(w, h) } else { Depths { } }
-    let e = Effects { fx: if parts.has_effects() { s.effects(w, h) } else { [] } }
+    let e = if parts.has_effects() { s.all_effects(w, h, parts) } else { Effects { } }
     if !e.fx.is_empty() && parts.mirrors && e.fx[20] > 0.0 {
         e.w = (w + 1) / 2
         e.h = (h + 1) / 2
-        let (there, same, seen) = s.in_mirror(e, shades)
+        let (there, same, seen) = s.in_mirror(e, shades, parts)
         e.mirror = there.draw_together(e.w, e.h, covers, pyramids, same, seen, parts)
     }
     let out = s.draw_together(w, h, covers, pyramids, shades, e, parts)
@@ -106,7 +106,7 @@ priv fn SpaceView.draw_pieces<K: SceneKind + std.Shareable>(s: SpaceView, w: u32
         let color: Vec<u32> = Vec.filled(rows.len() * 4, 0)
         for one in heaps { for k in one.rows[i] {
             let f = one.faces[k.to_u64()]
-            let on = s.shapes[f.shape.to_u64()].mesh()
+            let on = s.shapes[f.place()].mesh()
             let cover = if rich && parts.surfaces && on < covers.len() && covers[on] > 0 { Option.Some(covers[on] - 1) } else { Option<u64>.None }
             s.fill(f, w.to_i32(), top, end, pyramids, cover, shades, more, mut depth, mut color, kind, parts)
         } }

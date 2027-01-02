@@ -1,0 +1,328 @@
+/// The night wood: what flies there and how. It knows nothing of the screen, so a test can play it too.
+namespace moths
+
+/// The smaller ones want the light, and so do their stronger sisters.
+@derive(Copy, Eq, flodd.Keep)
+struct Moth { x: f32, y: f32, vx: f32 = 0.0, vy: f32 = 0.0, life: f32 = 1.0, strong: bool = false, beat: f32 = 0.0 }
+
+/// A large one that strews dust in spirals.
+@derive(Copy, Eq, flodd.Keep)
+struct Queen { x: f32, y: f32, life: f32 = 60.0, turn: f32 = 0.0, wait: f32 = 0.0 }
+
+@derive(Copy, Eq, flodd.Keep)
+struct Dust { x: f32, y: f32, vx: f32, vy: f32, left: f32 }
+
+@derive(Copy, Eq, flodd.Keep)
+struct Spark { x: f32, y: f32, vx: f32, vy: f32, left: f32, power: f32 }
+
+/// What a moth leaves behind: light.
+@derive(Copy, Eq, flodd.Keep)
+struct Mote { x: f32, y: f32, pulled: bool = false }
+
+@derive(Copy, Eq, flodd.Keep)
+struct Ember { x: f32, y: f32, vx: f32, vy: f32, left: f32, violet: bool = false }
+
+@derive(flodd.Keep)
+struct World {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// Where Wick looks, and how long the steps are.
+    left: bool = false
+    gait: f32 = 0.0
+    /// What is left of the light, and how much there can be.
+    light: f32 = 100.0
+    most: f32 = 100.0
+    /// Seconds that a dash still takes, until the next one, and in which nothing hurts.
+    dash: f32 = 0.0
+    tired: f32 = 0.0
+    safe: f32 = 0.0
+    dash_x: f32 = 0.0
+    dash_y: f32 = 0.0
+    time: f32 = 0.0
+    /// Until the next sparks, moths and queen.
+    shot: f32 = 0.0
+    brood: f32 = 0.0
+    queen: f32 = 45.0
+    shake: f32 = 0.0
+    caught: u64 = 0
+    motes_had: u64 = 0
+    level: u64 = 1
+    /// What the level ups have given so far, see `GIFTS`.
+    gifts: [u64; 6] = [0, 0, 0, 0, 0, 0]
+    moths: Vec<Moth> = []
+    queens: Vec<Queen> = []
+    dust: Vec<Dust> = []
+    sparks: Vec<Spark> = []
+    motes: Vec<Mote> = []
+    embers: Vec<Ember> = []
+    near: flodd.Near = flodd.Near.new()
+    /// How each moth is pushed by those around it.
+    push_x: Vec<f32> = []
+    push_y: Vec<f32> = []
+    dice: u32 = 1
+    /// The weight of a benchmark: so many moths and so much dust stay there, and the light does not go out. 0 is the game.
+    weight: u64 = 0
+}
+
+/// What Wick is told to do in a step.
+@derive(Copy, Eq, flodd.Keep)
+struct Wish { x: f32 = 0.0, y: f32 = 0.0, aim: Option<(f32, f32)> = .None, dash: bool = false }
+
+/// Seconds until dawn.
+const DAWN: f32 = 300.0
+/// How close moths like to fly to each other, and how close one must be to take light.
+const ROOM: f32 = 20.0
+const BITE: f32 = 22.0
+/// Farther away nothing matters any more.
+const FAR: f32 = 1500.0
+/// Moths and dust of the two benchmarks.
+const WEIGHTS: [(u64, u64); 3] = [(2500, 6000), (4000, 8000), (20000, 20000)]
+
+fn World.of(seed: u32, weight: u64) -> World {
+    let w = World { dice: seed, weight }
+    if weight > 0 {
+        w.gifts = [5, 6, 2, 0, 0, 0]
+        for _ in 0..WEIGHTS[weight].0 { w.arrive(w.roll() * 900.0 * weight.to_f32() + 120.0) }
+        for _ in 0..12 * weight { w.queens.push(w.queen_at(300.0 + w.roll() * 500.0)) }
+    } else { for _ in 0..12 { w.arrive(620.0) } }
+    w
+}
+
+/// The next number from 0 to 1, always the same ones for the same seed.
+@overflow(wrap)
+fn World.roll(mut w: World) -> f32 {
+    w.dice ^= w.dice << 13
+    w.dice ^= w.dice >> 17
+    w.dice ^= w.dice << 5
+    (w.dice >> 8).to_f32() / 16777216.0
+}
+
+fn World.is_over(w: World) -> bool { w.light <= 0.0 || w.time >= DAWN && w.weight == 0 }
+
+/// So many motes lead to the next gift.
+fn World.need(w: World) -> u64 { 6 + w.level * w.level * 2 }
+
+/// A moth `far` away on any side.
+fn World.arrive(mut w: World, far: f32) {
+    let (sin, cos) = std.f32.sin_cos(w.roll() * 6.2831853)
+    let strong = w.roll() < std.f32.min(w.time / 400.0, 0.4)
+    w.moths.push(Moth { x: w.x + cos * far, y: w.y + sin * far, strong, life: if strong { 4.0 } else { 1.0 }, beat: w.roll() * 6.0 })
+}
+
+fn World.queen_at(mut w: World, far: f32) -> Queen {
+    let (sin, cos) = std.f32.sin_cos(w.roll() * 6.2831853)
+    Queen { x: w.x + cos * far, y: w.y + sin * far, life: 50.0 + w.time * 0.5, turn: w.roll() * 6.0 }
+}
+
+/// Everything goes on by `t` seconds, at most a thirtieth of one, so that no spark flies over a moth.
+fn World.step(mut w: World, wish: Wish, t: f32) {
+    w.time += t
+    w.walk(wish, t)
+    w.near.fill(w.moths.len(), ROOM) { i => (w.moths[i].x, w.moths[i].y) }
+    w.shoot(wish, t)
+    w.fly(t)
+    w.burn(t)
+    w.strew(t)
+    w.gather(t)
+    for e in mut w.embers { e.x += e.vx * t; e.y += e.vy * t; e.vx *= 1.0 - 3.0 * t; e.vy *= 1.0 - 3.0 * t; e.left -= t }
+    w.embers.retain { e => e.left > 0.0 }
+    w.shake = std.f32.max(w.shake - t * 3.0, 0.0)
+    w.brood_on(t)
+}
+
+priv fn World.walk(mut w: World, wish: Wish, t: f32) {
+    let speed = 165.0 * (1.0 + w.gifts[3].to_f32() * 0.14)
+    w.tired -= t
+    w.safe -= t
+    if wish.dash && w.tired <= 0.0 && (wish.x != 0.0 || wish.y != 0.0) {
+        w.dash = 0.16
+        w.safe = 0.3
+        w.tired = 1.2
+        w.dash_x = wish.x
+        w.dash_y = wish.y
+    }
+    let (x, y) = (wish.x * speed, wish.y * speed)
+    if w.dash > 0.0 { w.dash -= t; x = w.dash_x * 720.0; y = w.dash_y * 720.0 }
+    w.x += x * t
+    w.y += y * t
+    if x != 0.0 { w.left = x < 0.0 }
+    w.gait = if x == 0.0 && y == 0.0 { 0.0 } else { w.gait + t * 9.0 }
+}
+
+/// Sparks fly to where the player aims, or else to the nearest moth.
+priv fn World.shoot(mut w: World, wish: Wish, t: f32) {
+    w.shot -= t
+    if w.shot > 0.0 { return }
+    let aim = wish.aim
+    if aim is .None {
+        let reach = 420.0f32
+        if w.near.nearest(w.x, w.y, reach, { _ => true }) is .Some(i) { aim = .Some((w.moths[i].x - w.x, w.moths[i].y - w.y)) }
+        for q in w.queens { if aim is .None && length(q.x - w.x, q.y - w.y) < reach { aim = .Some((q.x - w.x, q.y - w.y)) } }
+    }
+    let .Some((ax, ay)) = aim else { return }
+    w.shot = 0.34 / (1.0 + w.gifts[1].to_f32() * 0.3)
+    let count = 1 + w.gifts[0]
+    let base = std.f32.atan2(ay, ax)
+    for k in 0..count {
+        let (sin, cos) = std.f32.sin_cos(base + (k.to_f32() - (count - 1).to_f32() * 0.5) * 0.13)
+        w.sparks.push(Spark { x: w.x + cos * 16.0, y: w.y + sin * 16.0, vx: cos * 620.0, vy: sin * 620.0, left: 0.85, power: 1.0 + w.gifts[2].to_f32() })
+    }
+}
+
+/// Each moth flies to the light, in a wavering line, and keeps clear of the others.
+priv fn World.fly(mut w: World, t: f32) {
+    let (x, y, time) = (w.x, w.y, w.time)
+    let bites: f32 = 0.0
+    let drag = std.f32.min(4.0 * t, 1.0)
+    w.near.apart(ROOM, mut w.push_x, mut w.push_y)
+    for i in 0..w.moths.len() {
+        let m = w.moths[i]
+        let (px, py) = (w.push_x[i], w.push_y[i])
+        let (dx, dy) = (x - m.x, y - m.y)
+        let far = std.f32.sqrt(dx * dx + dy * dy) + 0.001
+        if far < BITE { bites += if m.strong { 2.0 } else { 1.0 } }
+        let speed: f32 = if m.strong { 62.0 } else { 88.0 }
+        let sway = wave(time * 0.7 + m.beat) * 0.8
+        let k = speed / far
+        m.vx += ((dx - dy * sway) * k + px * 19.0 - m.vx) * drag
+        m.vy += ((dy + dx * sway) * k + py * 19.0 - m.vy) * drag
+        m.x += m.vx * t
+        m.y += m.vy * t
+        w.moths[i] = m
+    }
+    if w.safe <= 0.0 && bites > 0.0 { w.hurt(std.f32.min(bites, 6.0) * 9.0 * t) }
+}
+
+priv fn World.hurt(mut w: World, by: f32) {
+    if w.weight > 0 { return }
+    w.light -= by
+    w.shake = std.f32.min(w.shake + by * 0.15, 1.0)
+}
+
+/// Sparks go out in the first moth that they meet.
+priv fn World.burn(mut w: World, t: f32) {
+    for s in mut w.sparks {
+        s.x += s.vx * t
+        s.y += s.vy * t
+        s.left -= t
+        let met: Option<u64> = .None
+        w.near.each(s.x, s.y, 17.0) { i, _, _ => if met is .None && w.moths[i].life > 0.0 { met = .Some(i) } }
+        if met is .Some(i) { w.moths[i].life -= s.power; s.left = 0.0; continue }
+        for q in mut w.queens { if s.left > 0.0 && length(q.x - s.x, q.y - s.y) < 40.0 { q.life -= s.power; s.left = 0.0 } }
+    }
+    w.sparks.retain { s => s.left > 0.0 }
+    let i: u64 = 0
+    while i < w.moths.len() {
+        let m = w.moths[i]
+        if m.life > 0.0 && length(m.x - w.x, m.y - w.y) < FAR { i += 1; continue }
+        if m.life <= 0.0 { w.caught += 1; w.motes.push(Mote { x: m.x, y: m.y }); w.burst(m.x, m.y, 5, false) }
+        let _ = w.moths.swap_remove(i) ?? m
+    }
+    i = 0
+    while i < w.queens.len() {
+        let q = w.queens[i]
+        if q.life > 0.0 { i += 1; continue }
+        w.caught += 1
+        w.shake = 1.0
+        w.burst(q.x, q.y, 60, true)
+        for _ in 0..14 { w.motes.push(Mote { x: q.x + w.roll() * 90.0 - 45.0, y: q.y + w.roll() * 90.0 - 45.0 }) }
+        let _ = w.queens.swap_remove(i) ?? q
+    }
+}
+
+priv fn World.burst(mut w: World, x: f32, y: f32, count: u64, violet: bool) {
+    for _ in 0..count {
+        if w.embers.len() >= 6000 { return }
+        let (sin, cos) = std.f32.sin_cos(w.roll() * 6.2831853)
+        let speed = 60.0 + w.roll() * if violet { 320.0 } else { 120.0 }
+        w.embers.push(Ember { x, y, vx: cos * speed, vy: sin * speed, left: 0.3 + w.roll() * 0.5, violet })
+    }
+}
+
+/// Queens keep their distance and strew dust, and dust takes light.
+priv fn World.strew(mut w: World, t: f32) {
+    let most = WEIGHTS[w.weight].1
+    let (x, y) = (w.x, w.y)
+    let gap: f32 = if w.weight == 0 { 0.11 } else { 0.014 }
+    for q in mut w.queens {
+        let (dx, dy) = (x - q.x, y - q.y)
+        let far = length(dx, dy) + 0.001
+        let k = (if far > 340.0 { 52.0f32 } else { -30.0 }) / far
+        q.x += (dx * k - dy * k * 0.6) * t
+        q.y += (dy * k + dx * k * 0.6) * t
+        q.wait -= t
+        while q.wait <= 0.0 {
+            q.wait += gap
+            q.turn += 2.49
+            if w.dust.len() >= most || far > 900.0 { continue }
+            let (sin, cos) = std.f32.sin_cos(q.turn)
+            w.dust.push(Dust { x: q.x + cos * 20.0, y: q.y + sin * 20.0, vx: cos * 95.0, vy: sin * 95.0, left: 9.0 })
+        }
+    }
+    let hits: u64 = 0
+    for d in mut w.dust {
+        d.x += d.vx * t
+        d.y += d.vy * t
+        d.left -= t
+        let (dx, dy) = (d.x - x, d.y - y)
+        if dx * dx + dy * dy < 169.0 { hits += 1; d.left = 0.0 }
+    }
+    w.dust.retain { d => d.left > 0.0 }
+    if hits > 0 && w.safe <= 0.0 { w.hurt(7.0 * hits.to_f32()) }
+}
+
+/// Motes that are near fly to the lantern and feed it.
+priv fn World.gather(mut w: World, t: f32) {
+    let reach = 74.0 * (1.0 + w.gifts[5].to_f32() * 0.5)
+    let (x, y) = (w.x, w.y)
+    let had: u64 = 0
+    for m in mut w.motes {
+        let (dx, dy) = (x - m.x, y - m.y)
+        let far = length(dx, dy) + 0.001
+        if far < reach { m.pulled = true }
+        if m.pulled { m.x += dx / far * 420.0 * t; m.y += dy / far * 420.0 * t }
+    }
+    w.motes.retain { m => let took = m.pulled && length(x - m.x, y - m.y) < 14.0; if took { had += 1 }; !took }
+    // The oldest ones fade when there are too many.
+    if w.motes.len() > 1500 { w.motes.drop_front(w.motes.len() - 1500) }
+    w.motes_had += had
+    w.light = std.f32.min(w.light + had.to_f32() * 0.8, w.most)
+    if w.weight == 0 { w.light -= t * 0.7 }
+}
+
+/// More and more of them come.
+priv fn World.brood_on(mut w: World, t: f32) {
+    let (most, _) = WEIGHTS[w.weight]
+    if w.weight > 0 {
+        while w.moths.len() < most { w.arrive(700.0 + w.roll() * 300.0) }
+        while w.queens.len() < 12 * w.weight { w.queens.push(w.queen_at(500.0)) }
+        return
+    }
+    w.brood -= t
+    while w.brood <= 0.0 {
+        w.brood += 1.0 / (4.0 + w.time * 0.32)
+        if w.moths.len() < most { w.arrive(760.0) }
+    }
+    w.queen -= t
+    if w.queen <= 0.0 { w.queen = std.f32.max(32.0 - w.time * 0.07, 8.0); w.queens.push(w.queen_at(620.0)) }
+}
+
+/// Takes one of the gifts of a level up.
+fn World.take(mut w: World, gift: u64) {
+    w.motes_had = std.num.max(w.motes_had, w.need()) - w.need()
+    w.level += 1
+    w.gifts[gift] += 1
+    if gift == 4 { w.most += 20.0; w.light = std.f32.min(w.light + 45.0, w.most) }
+}
+
+@inline
+priv fn length(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) }
+
+/// Nearly a sine, for less work.
+@inline
+fn wave(x: f32) -> f32 {
+    let p = x * 0.15915494
+    let f = p - std.f32.floor(p)
+    let y = f * 2.0 - 1.0
+    -4.0 * y * (1.0 - y.abs())
+}

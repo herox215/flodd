@@ -15,25 +15,65 @@ namespace flodd
 /// if walls.ray(eye, look) is .Some(hit) { s.spark = hit.at }
 /// ```
 @derive(Eq, Keep)
-pub struct Walls { priv all: Vec<Wall> = [] }
+pub struct Walls {
+    /// Those that are close to each other lie together, see `walls_tree.blood`, and `slots` says for the number of each where it is.
+    priv all: Vec<Wall> = []
+    priv slots: Vec<u32> = []
+    priv rooms: Vec<Room> = []
+}
 
-/// A ball where `round` is not 0. `far` is how far it reaches from its middle.
+/// A ball where `round` is above 0, and a face where it is below: then `a`, `b` and `c` lead from `at` to its corners, and `half` is the direction away from it. `far` is how far
+/// it reaches from its middle, and `number` is the one that the app knows.
 @derive(Copy, Eq, Keep)
-priv struct Wall { at: V3, a: V3 = V3 { }, b: V3 = V3 { }, c: V3 = V3 { }, half: V3 = V3 { }, round: f32 = 0.0, far: f32 = 0.0 }
+struct Wall { at: V3, a: V3 = V3 { }, b: V3 = V3 { }, c: V3 = V3 { }, half: V3 = V3 { }, round: f32 = 0.0, far: f32 = 0.0, number: u32 = 0 }
 
 pub fn Walls.new() -> Walls { Walls { } }
 
 /// A block that may be turned, such as a wall, a floor or a ramp.
-pub fn Walls.block(mut w: Walls, s: Solid) { w.all.push(wall_of(s)) }
+pub fn Walls.block(mut w: Walls, s: Solid) { w.take(wall_of(s)) }
 
 /// A ball, as wide as `Solid.size.x`.
-pub fn Walls.ball(mut w: Walls, s: Solid) { w.all.push(Wall { at: s.at, round: s.size.x.abs() * 0.5, far: s.size.x.abs() * 0.5 }) }
+pub fn Walls.ball(mut w: Walls, s: Solid) { w.take(round_of(s)) }
+
+/// All faces of a shape that the app builds, such as a hill or a road: give it the same body as [[Space.mesh]] and the same solid. They hold on the side
+/// from which they are seen, and each counts as one. To add one takes 1 µs, so a large land is built once, and not for each picture.
+@inline
+pub fn Walls.mesh(mut w: Walls, s: Solid, fill: (mut MeshBuilder) -> ()) {
+    let m = MeshBuilder { }
+    fill(mut m)
+    let f = STRAIGHT.holding(s)
+    for i in m.faces { w.face(f.point(m.corners[i[0].to_u64()].p), f.point(m.corners[i[1].to_u64()].p), f.point(m.corners[i[2].to_u64()].p)) }
+}
+
+/// The same with a shape from a file, as [[Space.model]] shows it. One that was made for it with few faces is quicker to walk on and smaller than what the eye sees.
+pub fn Walls.model<M: Shaped>(mut w: Walls, m: M, s: Solid) {
+    let f = STRAIGHT.holding(s)
+    for mesh in m.unpack() {
+        for i in 0..mesh.faces.len() / 3 { let at = [0u64, 1, 2].map { k => f.point(mesh.corners[mesh.faces[i * 3 + k].to_u64()].p) }; w.face(at[0], at[1], at[2]) }
+    }
+}
+
+/// One without an area is none.
+@inline(never)
+fn Walls.face(mut w: Walls, a: V3, b: V3, c: V3) {
+    let n = b.plus(a, -1.0).cross(c.plus(a, -1.0))
+    if !(n.dot(n) > 0.0) { return }
+    let at = V3 { }.plus(a, 0.33333334).plus(b, 0.33333334).plus(c, 0.33333334)
+    let (a, b, c) = (a.plus(at, -1.0), b.plus(at, -1.0), c.plus(at, -1.0))
+    w.take(Wall { at, a, b, c, half: n.unit(), round: -1.0, far: std.f32.max(std.f32.max(a.length(), b.length()), c.length()) })
+}
 
 /// How many there are. They count from 0 in the order in which they came, which is `Hit.solid`.
 pub fn Walls.len(w: Walls) -> u64 { w.all.len() }
 
-/// Puts another block in the place of the one with this number, for a door or a lift. A figure in its way is pushed aside with its next step.
-pub fn Walls.move_block(mut w: Walls, solid: u64, s: Solid) { if solid < w.all.len() { w.all[solid] = wall_of(s) } }
+/// Puts another block in the place of the one with this number, for a door or a lift. With its next step a figure in its way is pushed aside, and who stands on it goes along,
+/// also when it turns.
+pub fn Walls.move_block(mut w: Walls, solid: u64, s: Solid) { if solid < w.all.len() { w.put(solid, wall_of(s)) } }
+
+/// The same for a ball.
+pub fn Walls.move_ball(mut w: Walls, solid: u64, s: Solid) { if solid < w.all.len() { w.put(solid, round_of(s)) } }
+
+priv fn round_of(s: Solid) -> Wall { Wall { at: s.at, round: s.size.x.abs() * 0.5, far: s.size.x.abs() * 0.5 } }
 
 priv fn wall_of(s: Solid) -> Wall {
     let f = STRAIGHT.holding(Solid { size: V3.all(1.0), ..s })
@@ -60,18 +100,48 @@ pub fn Walls.ray(w: Walls, from: V3, way: V3, most: f32 = 1.0e9) -> Option<Hit> 
     let way = V3 { }.plus(way, 1.0 / l)
     let best = Hit { far: most }
     let any = false
-    for i in 0..w.all.len() {
-        let wall = w.all[i]
+    // Along an axis that the ray does not move on, both sides of a box are very far away, and on the same side when it lies beside the box.
+    let by = V3 { x: 1.0 / off_zero(way.x), y: 1.0 / off_zero(way.y), z: 1.0 / off_zero(way.z) }
+    w.each_near({ room =>
+        let (a, b, c) = ((room.low.x - from.x) * by.x, (room.low.y - from.y) * by.y, (room.low.z - from.z) * by.z)
+        let (p, q, r) = ((room.top.x - from.x) * by.x, (room.top.y - from.y) * by.y, (room.top.z - from.z) * by.z)
+        let enter = std.f32.max(std.f32.max(std.f32.min(a, p), std.f32.min(b, q)), std.f32.max(std.f32.min(c, r), 0.0))
+        let leave = std.f32.min(std.f32.min(std.f32.max(a, p), std.f32.max(b, q)), std.f32.max(c, r))
+        if enter <= leave { enter } else { 2.0e30 }
+    }) { wall =>
         let d = wall.at.plus(from, -1.0)
         let along = d.dot(way)
-        if along + wall.far < 0.0 || along - wall.far > best.far || d.dot(d) - along * along > wall.far * wall.far * 1.001 { continue }
-        let (far, normal) = if wall.round > 0.0 { ball_met(d, along, wall.round, way) } else { block_met(wall, d, way) }
-        if far >= 0.0 && far <= best.far {
-            any = true
-            best = Hit { solid: i, at: from.plus(way, far), normal, far }
+        if !(along + wall.far < 0.0 || along - wall.far > best.far || d.dot(d) - along * along > wall.far * wall.far * 1.001) {
+            let (far, normal) = wall_met(wall, d, along, way)
+            let solid = wall.number.to_u64()
+            // Of two that are as far the later one counts, in whatever order they are looked at.
+            if far >= 0.0 && (far < best.far || far == best.far && solid >= best.solid) {
+                any = true
+                best = Hit { solid, at: from.plus(way, far), normal, far }
+            }
         }
+        best.far
     }
     if any { .Some(best) } else { .None }
+}
+
+/// A number that one can divide by.
+priv fn off_zero(v: f32) -> f32 { if v.abs() < 1.0e-9 { 1.0e-9 } else { v } }
+
+/// How far a wall is whose middle is at `d`, or -1, and the direction away from it there.
+@inline
+priv fn wall_met(wall: Wall, d: V3, along: f32, way: V3) -> (f32, V3) {
+    if wall.round > 0.0 { ball_met(d, along, wall.round, way) } else if wall.round < 0.0 { face_met(wall, d, way) } else { block_met(wall, d, way) }
+}
+
+/// From behind a ray goes through, as the eye does. One that hits the edge between two faces hits one of them.
+@inline(never)
+priv fn face_met(wall: Wall, d: V3, way: V3) -> (f32, V3) {
+    let (ab, ac, from) = (wall.b.plus(wall.a, -1.0), wall.c.plus(wall.a, -1.0), V3 { }.plus(d, -1.0).plus(wall.a, -1.0))
+    let (p, q) = (way.cross(ac), from.cross(ab))
+    let by = 1.0 / off_zero(ab.dot(p))
+    let (u, v, far) = (from.dot(p) * by, way.dot(q) * by, ac.dot(q) * by)
+    if u < -0.00001 || v < -0.00001 || u + v > 1.00001 || way.dot(wall.half) >= 0.0 { (-1.0, wall.half) } else { (far, wall.half) }
 }
 
 /// How far a ball is whose middle is at `d`, or -1.
@@ -113,6 +183,18 @@ pub struct Walker {
     gravity: f32 = 9.81
     /// It stands on something. False while it jumps or falls.
     stands: bool = false
+    /// What it stands on, so that it goes along when that moves.
+    ride: Ride = Ride { }
+}
+
+/// On which block a [[Walker]] stands, and where on it.
+@derive(Copy, Eq, Show, Keep)
+pub struct Ride {
+    /// The number of the block, and one more.
+    priv on: u32 = 0
+    /// Seen from the block, and the place of the feet then: when the app puts the figure elsewhere the ride is over.
+    priv spot: V3 = V3 { }
+    priv left: V3 = V3 { }
 }
 
 /// Jumps so high, if it stands on something.
@@ -159,6 +241,36 @@ priv const FASTEST: f32 = 60.0
 /// Moves a figure on by `seconds`. `way` is how fast it wants to go along x and z; it falls by itself, and [[Walker.jump]] lets it rise. It goes
 /// through nothing, however fast it is, and pushes nothing away. Longer times than a quarter of a second count as one.
 pub fn Walls.walk(w: Walls, mut who: Walker, way: V3, seconds: f32) {
+    if who.stands && who.ride.on > 0 && who.ride.on.to_u64() <= w.slots.len() && who.at == who.ride.left {
+        let to = w.block_at(who.ride.on)
+        let at = to.at.plus(to.a, who.ride.spot.x).plus(to.b, who.ride.spot.y).plus(to.c, who.ride.spot.z)
+        // Places are rounded, and who stands on what stands still must not creep. A block that became a ball is gone, see [[Bodies.stand_in]].
+        if to.round == 0.0 && at.plus(who.at, -1.0).length() > 0.0001 { who.at = at }
+    }
+    who.walk_on(way, seconds) { middle, reach =>
+        let near: Vec<Wall> = []
+        let around = room_at(middle, reach, reach, reach)
+        w.each_near({ room => if room.misses(around) { 2.0e30 } else { 0.0 } }) { wall =>
+            if !wall.room().misses(around) {
+                // In the order of their numbers, because one pushes before the other.
+                near.push(wall)
+                let i = near.len() - 1
+                while i > 0 && near[i - 1].number > wall.number { near.swap(i - 1, i); i -= 1 }
+            }
+            1.0e30
+        }
+        near
+    }
+    who.ride.left = who.at
+    if who.ride.on > 0 { let on = w.block_at(who.ride.on); let d = who.at.plus(on.at, -1.0); who.ride.spot = V3 { x: d.dot(on.a), y: d.dot(on.b), z: d.dot(on.c) } }
+}
+
+@inline
+priv fn Walls.block_at(w: Walls, on: u32) -> Wall { w.all[w.slots[on.to_u64() - 1].to_u64()] }
+
+/// The same among the walls that `all_near` answers for a middle and how far it can reach from there.
+@inline
+fn Walker.walk_on(mut who: Walker, way: V3, seconds: f32, all_near: (V3, f32) -> Vec<Wall>) {
     let time = std.f32.min(seconds, 0.25)
     if !(time > 0.0) { return }
     if who.stands { who.lift = 0.0 }
@@ -173,12 +285,7 @@ pub fn Walls.walk(w: Walls, mut who: Walker, way: V3, seconds: f32) {
     // Only what it can reach at all is looked at again and again.
     let middle = who.at.plus(V3 { y: who.tall * 0.5 })
     let reach = far + who.tall * 0.5 + r + step_of(who) * 2.0
-    let near: Vec<Wall> = []
-    for wall in w.all {
-        let d = wall.at.plus(middle, -1.0)
-        let most = wall.far + reach
-        if d.dot(d) <= most * most { near.push(wall) }
-    }
+    let near = all_near(middle, reach)
     let move_by = V3 { x: way.x * time / parts, y: down / parts, z: way.z * time / parts }
     for _ in 0..parts.to_u64() { step_on(near, mut who, move_by) }
     if who.stands { who.lift = 0.0 }
@@ -196,7 +303,8 @@ priv fn step_on(near: [Wall], mut who: Walker, by: V3) {
     if stood || who.lift <= 0.0 {
         let ground = ground_below(near, who, step, if stood { step * 2.0 } else { step })
         who.stands = ground is .Some(_)
-        if ground is .Some(y) && (y - who.at.y).abs() > 0.00001 { who.at.y = y }
+        who.ride.on = 0
+        if ground is .Some((y, on)) { who.ride.on = on; if (y - who.at.y).abs() > 0.00001 { who.at.y = y } }
     }
     if deepest(near, who) <= most { return }
     // It does not fit there, such as below a slanting roof or between two walls that meet. Perhaps it can still fall.
@@ -229,20 +337,28 @@ priv fn push_out(near: [Wall], mut who: Walker) {
     // In a corner one wall pushes it into the other.
     for _ in 0..6u64 {
         let any = false
+        let (deepest, way) = (0.00001f32, V3 { })
         for wall in near {
             let (low, long) = pillar(who)
             let (deep, n) = touch_of(wall, low, long, r)
             if deep <= 0.00001 { continue }
             any = true
-            let flat = (n.x * n.x + n.z * n.z).sqrt()
-            if flat > 0.2 {
-                who.at = who.at.plus(V3 { x: n.x, z: n.z }, std.f32.min(deep / flat, r) / flat)
-            } else {
-                who.at.y += deep / n.y
-                if n.y < 0.0 { who.lift = std.f32.min(who.lift, 0.0) }
-            }
+            // Two faces may be one flat side. Where they meet is no corner, so only the deepest counts, and then the next one is mostly free.
+            if wall.round >= 0.0 { who.push_by(deep, n, r) } else if deep > deepest { deepest = deep; way = n }
         }
         if !any { return }
+        if deepest > 0.00001 { who.push_by(deepest, way, r) }
+    }
+}
+
+priv fn Walker.push_by(mut who: Walker, deep: f32, n: V3, r: f32) {
+    let flat = (n.x * n.x + n.z * n.z).sqrt()
+    if flat > 0.2 {
+        who.at = who.at.plus(V3 { x: n.x, z: n.z }, std.f32.min(deep / flat, r) / flat)
+    } else if n.y > 0.0 || !who.stands {
+        // What comes down on a figure does not push it through the floor. Once it is deep enough in there, the way out is aside.
+        who.at.y += deep / n.y
+        if n.y < 0.0 { who.lift = std.f32.min(who.lift, 0.0) }
     }
 }
 
@@ -255,18 +371,20 @@ priv fn touch_of(wall: Wall, low: V3, long: f32, r: f32) -> (f32, V3) {
         let far = away.length()
         return (wall.round + r - far, if far > 0.00001 { V3 { }.plus(away, 1.0 / far) } else { V3 { y: 1.0 } })
     }
+    if wall.round < 0.0 {
+        // Most faces are too far from the pillar on one side.
+        let (one, two) = (d.dot(wall.half), d.dot(wall.half) + wall.half.y * long)
+        if std.f32.min(one, two) > r || std.f32.max(one, two) < 0.0 { return (-1.0, V3 { }) }
+        let out = off_face(wall, d.plus(V3 { y: nearest(d, V3 { y: long }) { p => off_face(wall, p) } * long }))
+        let far = out.length()
+        // Behind it is nothing. When the middle itself is in there the way out is the one that it came.
+        if out.dot(wall.half) < 0.0 { return (-1.0, out) }
+        return if far > 0.00001 { (r - far, V3 { }.plus(out, 1.0 / far)) } else { (r - std.f32.min(one, two), wall.half) }
+    }
     // Seen from the block, which is not turned then.
     let p = V3 { x: d.dot(wall.a), y: d.dot(wall.b), z: d.dot(wall.c) }
     let e = V3 { x: wall.a.y * long, y: wall.b.y * long, z: wall.c.y * long }
-    // Along the pillar the way to the block first gets shorter and then longer, so halving finds the nearest place.
-    let (from, to) = (0.0f32, 1.0f32)
-    if outside_of(p, wall.half).dot(e) >= 0.0 { to = 0.0 } else if outside_of(p.plus(e), wall.half).dot(e) <= 0.0 { from = 1.0 } else {
-        for _ in 0..18u64 {
-            let mid = (from + to) * 0.5
-            if outside_of(p.plus(e, mid), wall.half).dot(e) < 0.0 { from = mid } else { to = mid }
-        }
-    }
-    let out = outside_of(p.plus(e, (from + to) * 0.5), wall.half)
+    let out = outside_of(p.plus(e, nearest(p, e) { p => outside_of(p, wall.half) }), wall.half)
     let far = out.length()
     if far > 0.00001 { return (r - far, V3 { }.plus(wall.a, out.x / far).plus(wall.b, out.y / far).plus(wall.c, out.z / far)) }
     // The middle itself is in there, which only a door that closes can do. The nearest side is the way out.
@@ -279,6 +397,35 @@ priv fn touch_of(wall: Wall, low: V3, long: f32, r: f32) -> (f32, V3) {
     (deep, normal)
 }
 
+/// Which share of the pillar from `p` to `p` + `e` is nearest to something. Along it the way there first gets shorter and then longer, so halving finds the place.
+@inline
+priv fn nearest(p: V3, e: V3, off: (V3) -> V3) -> f32 {
+    let (from, to) = (0.0f32, 1.0f32)
+    for i in 0..20u64 {
+        // Mostly it is one of the ends.
+        let at = if i == 0 { 0.0f32 } else if i == 1 { 1.0 } else { (from + to) * 0.5 }
+        let way = off(p.plus(e, at)).dot(e)
+        if i == 0 && way >= 0.0 || i == 1 && way <= 0.0 { return at }
+        if way < 0.0 { from = at } else { to = at }
+    }
+    (from + to) * 0.5
+}
+
+/// From the nearest place of a face to `p`, seen from its middle.
+@inline(never)
+priv fn off_face(wall: Wall, p: V3) -> V3 {
+    let best = V3 { }
+    let (least, inside) = (1.0e30f32, true)
+    for (a, b) in [(wall.a, wall.b), (wall.b, wall.c), (wall.c, wall.a)] {
+        let (side, to) = (b.plus(a, -1.0), p.plus(a, -1.0))
+        if wall.half.cross(side).dot(to) >= 0.0 { continue }
+        inside = false
+        let off = to.plus(side, -std.f32.clamp(to.dot(side) / side.dot(side), 0.0, 1.0))
+        if off.dot(off) < least { least = off.dot(off); best = off }
+    }
+    if inside { V3 { }.plus(wall.half, p.plus(wall.a, -1.0).dot(wall.half)) } else { best }
+}
+
 /// How far a place is outside of a block around 0, in each direction.
 @inline
 priv fn outside_of(p: V3, half: V3) -> V3 {
@@ -286,21 +433,21 @@ priv fn outside_of(p: V3, half: V3) -> V3 {
 }
 
 /// The height of what it can stand on, seen from `up` above its feet and `most` down from there: below its middle, or beside that at an edge.
-/// What is too steep to stand on does not count, or its tip on a floor would let the figure sink into the floor.
-priv fn ground_below(near: [Wall], who: Walker, up: f32, most: f32) -> Option<f32> {
+/// What is too steep to stand on does not count, or its tip on a floor would let the figure sink into the floor. With it comes `Ride.on`.
+priv fn ground_below(near: [Wall], who: Walker, up: f32, most: f32) -> Option<(f32, u32)> {
     let from = who.at.plus(V3 { y: up })
-    let best = -1.0e30f32
+    let (best, on) = (-1.0e30f32, 0u32)
     let r = who.wide * 0.35
     for (x, z) in [(0.0f32, 0.0f32), (r, 0.0f32), (-r, 0.0f32), (0.0f32, r), (0.0f32, -r)] {
         let from = from.plus(V3 { x, z })
         for wall in near {
             let d = wall.at.plus(from, -1.0)
             if d.x * d.x + d.z * d.z > wall.far * wall.far { continue }
-            let (far, normal) = if wall.round > 0.0 { ball_met(d, -d.y, wall.round, V3 { y: -1.0 }) } else { block_met(wall, d, V3 { y: -1.0 }) }
-            if far >= 0.0 && far <= most + 0.0001 && normal.y >= LEVEL { best = std.f32.max(best, from.y - far) }
+            let (far, normal) = wall_met(wall, d, -d.y, V3 { y: -1.0 })
+            if far >= 0.0 && far <= most + 0.0001 && normal.y >= LEVEL && from.y - far > best { best = from.y - far; on = if wall.round == 0.0 { wall.number + 1 } else { 0 } }
         }
         // The sides count only where nothing is below the middle, or it would creep up a ramp.
-        if best > -1.0e30 { return .Some(best) }
+        if best > -1.0e30 { return .Some((best, on)) }
     }
     .None
 }

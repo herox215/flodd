@@ -365,11 +365,15 @@ permission, only for those. `examples/device` shows them all. What each adds, co
 ```blood
 .Open => { let _ = w.pick_file(".csv,application/pdf", .Opened) }           // any file; "" for all kinds
 .Opened => if move w.reply() is .Ok(r) { s.name = r.header("Name") ?? ""; s.data = move r.body }
+.Start => { let _ = w.asset("jump.mp3", .Jump) }                            // a file of the app itself, from `assets/`
+.Jump => if move w.reply() is .Ok(r) { s.jump = move r.body }               // its bytes, or `r.text()` of a level or a table
 .Copy => w.copy_text(s.code)
 .Turned => w.buzz(.Tick)                                                    // a tremble: .Tick .Push .Done .Wrong
 .Film => w.full_screen(.Sideways)                                            // no bars, and a phone on its side; or .On, .Off; in a browser only for a tap
 .Cook(on) => w.stay_awake(on)                                               // the screen does not go dark
 .Ring => s.ring = w.play(flodd.Sound { url: "https://example.org/a.mp3" }, .Over)     // or `bytes`; w.cancel(s.ring) stops it
+.Shot(side) => { let _ = w.play(flodd.Sound { bytes: s.shot.clone(), speed: 0.94 + (s.shots % 3).to_f32() * 0.06, side }, .Heard) }   // no two alike, and from -1, the left, to 1
+.Drive(t) => w.tune(s.engine, flodd.Sound { volume: 0.5, speed: 0.6 + s.car.speed * 0.02 })  // changes one that plays; an engine `loops`
 .Start => { let _ = w.shortcuts(["Mod+K", "Mod+S", "?"], .Pressed) }        // Mod is Command on a Mac, iPhone and iPad and Control elsewhere
 .Pressed => if w.reply() is .Ok(r) { act(mut s, r.text()); let _ = w.shortcuts(["Mod+K", "Mod+S", "?"], .Pressed) }
 .Left => { let _ = w.when_back(.Again) }                                    // once, when the person returns to the app
@@ -385,12 +389,17 @@ permission, only for those. `examples/device` shows them all. What each adds, co
 ```
 
 `examples/gear` shows them all. As above, each is only in an app that calls it: the clipboard, a tremble and the screen take about 0.1 KB
-each, a shortcut 0.5 KB, a sound 0.7 KB and a line 3.6 KB of WebAssembly, and at most 1.1 KB of script for all of them but a sound, which takes 1.1 KB, and a line, which takes 0.4 KB.
+each, a shortcut 0.5 KB, a sound 1 KB and a line 3.6 KB of WebAssembly, and at most 1.1 KB of script for all of them but a sound, which takes 1.5 KB, and a line, which takes 0.4 KB.
 
 - Web, Android, iOS, Linux and macOS have all of them. A computer does not tremble, and a terminal answers `.Err(.Refused)`, but `w.shortcuts` and `w.when_back` work there, and `w.when_online` answers after five seconds.
-- Sounds play on Linux only where the parts of GStreamer are installed, and in a browser only after the first tap.
-- In a browser, `bytes` of up to 1 MB play through one speaker that stays open, so that a game can begin many in a second and no picture waits for them. Longer sounds and a `url` have
-  a player each, which Safari on an iPhone takes some pictures to start, so begin them where nothing moves.
+- `w.asset` reads any file in `assets/` but a picture: sounds, levels, tables and the text of a large model. Each build packs those whose full name stands between quotes in the source,
+  so write the names out, as for pictures. In a browser each is a file of its own beside the page, which is loaded when the app asks for it and then kept, so a game with a hundred levels
+  starts as fast as one with two. An app with `"offline": true` has them all without a network. Elsewhere they lie in the app. `.Err(.Missing)` says that there is none, and `flodd run`
+  and `check` name the line.
+- Sounds play on Linux only where the parts of GStreamer are installed, and in a browser only after the first tap. Linux knows no `side`, and there `speed` is only for a WAV and stays as it began.
+- In a browser and on an iPhone and a Mac, `bytes` of up to 1 MB and ten seconds play through one speaker that stays open, so that a game can begin many in a second and no picture waits for them.
+  Longer sounds and a `url` have a player each, which Safari on an iPhone takes some pictures to start, so begin them where nothing moves. Such a player has no `side` in a browser, and with `bytes` it gets
+  only faster on an iPhone and a Mac, not higher.
 - Android allows `ws:` as little as `http:`, so a line needs `wss:`.
 - `flodd run` plays them: `'key Mod+K'` presses a shortcut, and `'hear TEXT'` lets the server speak. What the app copied, said and played stands in the output.
 
@@ -977,9 +986,18 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   space in which nothing moves is not drawn again. For someone who wants no movement `ui.seconds` stays at 0, so things should look good there, too.
 - `g.tappable` is a button with a name for a finger, a mouse, a screen reader and a test. A tap meets what is seen in front, by its shape and not by the box around it. Give
   a name to what matters, because each is a stop for a screen reader; the space as a whole takes `ui.label` like a picture.
-- `flodd model FILE.glb` writes `file.blood` with a constant in capital letters. Colours of materials and corners come along, and pictures on the surface, which become
-  files in `assets/`. A file with movements becomes a figure, see below. Mirrors, bumps and holes of a surface and faces that speak are left out, and the
+- `flodd model FILE.glb` writes `file.blood` with a constant in capital letters. Colours of materials and corners come along, what glows and what is metal, and pictures on the
+  surface, which become files in `assets/`. So eyes that glow belong to the same shape as the head. A file with movements becomes a figure, see below. Mirrors, bumps and holes of a surface and faces that speak are left out, and the
   command says so. 1,000 faces are about 7 KB of a compressed web app, and 9 KB with places in a picture and bones.
+- With `flodd model ship.glb --to assets` the shape is the file `assets/ship.model`, and the code has the function `ship_from` in place of the constant, so a game with fifty
+  models starts as fast as one with two. Movements and bones stay constants:
+
+  ```blood
+  .Start => { let _ = w.asset("ship.model", .Ship) }
+  .Ship => if w.reply() is .Ok(r) { s.ship = .Some(ship_from(r.text())) }     // `ship: Option<flodd.Model> = .None` in the state
+  if s.ship is .Some(ship) { g.model(ship, flodd.Solid { }) }                 // in `view`
+  ```
+
 - The light comes from `sun`, seen from the camera, and `sky` is the light in the shade. A `color` with an alpha lets one see through.
 - Shadows, pictures on surfaces and figures that move are one line each:
 
@@ -990,12 +1008,18 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   ```
 
 - `g.shadows` lets all solids of the space cast shadows on each other, also those of a swarm and figures as they stand right now. What one can see through casts none. The
-  shadows are as sharp as the scene is small: a floor that reaches far beyond what stands on it makes them soft.
+  shadows are as sharp as the scene is small: a floor that reaches far beyond what stands on it makes them soft. In a large world say how far they reach, `g.shadows(0.7, 60.0)`:
+  up to there from the eye they are as sharp as in a small one, they stay still while the eye turns, and the light does not look at what lies beyond, which saves the chip up to
+  half of its work.
 - `g.picture` covers blocks, balls and models with a picture from `assets/`, on all sides, and `color` dyes it. In a swarm it is `w.picture`. Until the file has been read the solid
   has its colour alone. JPEG and PNG work as for `ui.image`, but what is clear in a PNG is not here. A model from a file with pictures shows them without a word.
 - `FOX_WALK` is a movement of the file, and `.at(t)` says how many seconds after its start the figure is. It begins anew at its end, and `.at(t, 1.0, true)` stays there. Two
   movements at once pass one over into the other: `[FOX_WALK.at(t, 1.0 - run), FOX_RUN.at(t, run)]` with `let run = ui.animate("run", if s.fast { 1.0 } else { 0.0 }, 300.0)`.
   Up to four bones hold a corner and up to 255 a figure. The figure stays where `Solid.at` says, so the app moves it forward.
+- A sword in a hand or a hat on a head is `g.on_bone(FOX, [FOX_WALK.at(t)], solid, FOX_B_HEAD_05) { mut g => .. }` beside the figure, with the same movements and the same solid. What is in it goes
+  along with the bone, which begins at 0 there, and 1 is as long as the figure. `flodd model` writes a constant for each bone that has a name in the file. `examples/fox` has a fox with a hat.
+- A thousand figures in a space are fine. Those that stand alike share their bones, and from the 65th on a figure takes the stance of one that is less than a 120th of a second ahead of it or behind
+  in the same movement, which nobody sees. So give each of a crowd a start of its own, `FOX_RUN.at(t + k * 0.37)`, and the processor works out some 130 stances for a picture instead of a thousand.
 - What makes a scene look real is one line each, too, and `examples/lake` has all of it:
 
   ```blood
@@ -1008,7 +1032,9 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
 
 - `g.sky` is not seen itself: a `ui.shaded` behind the space with the same colours shows it, as in the example. A dark `sun` makes it night.
 - `g.mirror` takes blocks and models that are flat on top at the height `at`, and only one height in a space. It draws all solids once more at half the size, so it costs the
-  most of these. A lamp casts no shadow and cannot be seen, so put a ball with `glow: 1.0` at its place. A space has up to `flodd.MOST_LAMPS`, which is 8.
+  most of these, and less with `waves`: a browser then leaves its edges unsmoothed, as nobody sees them. A lamp casts no shadow and cannot be seen, so put a ball with `glow: 1.0` at its place. A space has up to `flodd.MOST_LAMPS`,
+  which is 1,024. Each face asks only those that reach it, and from the ninth on, where they lie in a grid, each place does: hundreds with a small `reach` cost little more than a few, and ten that light
+  everything cost ten times as much as one. So a game with blasts or candles sets a number of its own, such as the twelve nearest, and does not fill up what there is room for. Grains take light only from the first eight. `examples/lanterns` has hundreds, in a forest with hundreds of foxes.
 - Dust, smoke, sparks, fire and snow are a `g.spray`. One line describes thousands of small soft things, and where each is follows from the time, so the state holds only when
   it began:
 
@@ -1042,8 +1068,36 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   With `grows` the waves move only the far side, as with a column that stands on the ground. `g.group` moves the whole swarm. Solids of a swarm are opaque and cannot be tapped.
 - Thousands of solids that a simulation moves, such as stones that fall, are a crowd. `g.crowd(c)` takes a `flodd.Crowd` with how they look and where they stood after its last two
   steps, and `blend` says how far the picture is from one to the other. The simulation can run at 60 steps a second, and pictures between them cost the processor one number.
-- A space with square corners and without a mirror, glow or sprays is drawn right into the window on Android and the web, and one with `mist` as well if it lies straight on an
-  opaque page of one colour. That saves the chip a copy of all its pixels in each picture.
+- Shapes that no file has, because the app works them out while it runs, are a `g.mesh`: a piece of a world of blocks, a hill, a road.
+
+  ```blood
+  for c in s.chunks {
+      g.mesh(c.id, c.changes, flodd.Solid { at: c.at, gloss: 0.0 }) { mut m =>      // runs again only when c.changes is another number
+          for q in c.sides { m.quad(q.a, q.b, q.c, q.d, q.color) }                  // a flat side; its corners go round counterclockwise, seen from outside
+          let a = m.corner(at, normal, color)                                       // or corners that faces share: between them their normals and colours
+          m.face(a, b, c)                                                           // pass over into each other, so a hill looks round
+      }
+  }
+  ```
+
+  `g.picture("soil.webp", 0.125) { mut g => g.mesh(..) }` puts a picture on it, here once for 8 units: from above on all that is flat or a slope, upright on walls, and on across
+  from one piece of a world to the next. `m.spots([(0.0, 1.0), (0.5, 1.0), (0.5, 0.0), (0.0, 0.0)])` after a `quad` says it itself, here with the left half of the picture, for a road
+  or for many small pictures in one file. The colours of the corners dye it. A shape has one picture at a time, and it takes 8 bytes more for each corner.
+
+  The first number is a name of its own in the space, and the same one again in a picture shows the same shape in one more place. `w.mesh` is the same in a swarm, for a wood of
+  thousands of trees. Name all shapes that are in reach in each picture: one that is not named any more is forgotten, and comes back only by being built again. Cut a world into
+  pieces of a few thousand faces each, 16 by 16 blocks or 32 by 32 metres, because a change builds and sends one piece anew. A corner takes 16 bytes and a face 6. None can be tapped,
+  and without a graphics chip each face has one colour, that of its first corner. `examples/delve` is a world of blocks that one digs in, with 1,257 pieces within sight.
+  A piece takes as long to build as all else in a picture, so let new ones take turns, two for each picture and the nearest ones first, as its `State.grow` does. Twenty at once are
+  a picture that comes late.
+  Far away a piece can be coarser under another number: `examples/switchback` is a race through a landscape of 2 by 2 kilometres, whose pieces have a known height every 2 metres near
+  the eye and every 16 at the horizon.
+- What the eye does not see is left out before it is described to the chip: each solid, each built shape and each swarm as a whole. With `g.shadows` what throws a shadow into the
+  picture stays, without a reach that is all on the side of the sun, with `g.mirror` everything does, and `Camera.mist` ends the world where nothing can be told apart any more. So name what is around the eye and let the space sort it out,
+  and cut a large swarm that stands still into several, one for each part of the world.
+- A space with square corners and without a mirror or a glow, on Android also without sprays, is drawn right into the window on Android and the web, and one with `mist` as well if it lies straight on an
+  opaque page of one colour or on `ui.shaded` that runs from the top down, as a sky does. That saves the chip a copy of all its pixels in each picture. Under
+  sprays of light that page has to be almost black, no channel above 31, as at night. What else the page shows, turned or not, may change at any time.
 - Stones that fall, hit each other, pile up and come to rest need no simulation of the app's own, only their list:
 
   ```blood
@@ -1098,7 +1152,7 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
 
 ## Games
 
-`examples/yard` is a small one with all of this: a figure walks through a yard, climbs, jumps and shoots out the lamps, with a keyboard and a mouse, a gamepad or two thumbs.
+`examples/yard` is a small one with all of this: a figure walks through a yard, climbs, jumps, pushes crates over and shoots out the lamps, with a keyboard and a mouse, a gamepad or two thumbs.
 
 ```blood
 .Start => { s.walls.block(GROUND); for b in HOUSES { s.walls.block(b) }; s.held = w.hold(.Held) }    // the same solids that `g.block` draws
@@ -1126,23 +1180,154 @@ ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // 
   `F1` to `F12` and those with Command, Control or Alt. An app with other pages asks when the game opens and cancels when it closes. A field with the cursor keeps its keys.
   All keys are up when the window is no longer in front. On a Mac, iPhone and iPad they also are while Command is down, because the system does not say then when a key goes up.
 - `held.way()` is `W A S D`, the arrows, the left stick and the cross in one, and `held.look()` the right stick. Every button is there as `Pad A`, and `held.pads` has each gamepad by itself.
-  The middle 15 % of a stick count as rest. A browser shows a gamepad only after a button was pressed on it. On Linux they come from `/dev/input/js*`.
+  `p.has("A")` and `p.hit("A")` of one of them are for games in which several people play, each with their own, and `p.id` stays the same while it is connected.
+  The middle 15 % of a stick count as rest, and 95 % as all the way, because not every one gets farther. A browser shows a gamepad only after a button was pressed on it, and of one that it does not know
+  only the left stick and the buttons count, because nobody can say what the rest is. On Linux they come from `/dev/input/js*`.
+- `w.rumble(p.id, 1.0, 0.4, 200)` lets a gamepad tremble for 200 ms, here with all of its heavy motor and a little of its light one. A browser that cannot, such as Firefox, and a gamepad without motors stay quiet.
 - `w.catch_mouse` is for a game in which the mouse looks around. Ask for it on a tap or a key, because a browser gives it only then, and only when `ui.has_mouse()`. While the game has it nothing else on the
   screen can be pressed: `s.mouse.x` and `y` are pixels to the right and down since the last message, `wheel` is about 100 for a notch, and `has` and `hit` know `.Left`, `.Right`, `.Middle`, `.Back` and
   `.Forward`. Escape and another window take it away, which comes as a `.Mouse` with `is_caught()` false. Say on the screen that Escape does it, show a menu then, and free it yourself before one comes.
   Right after Escape a browser waits for about a second before it gives the mouse again. `s.mouse.refused` is true where it never does, such as on a phone, so keep another way to look around.
 - A figure is an upright pillar with round ends, `tall` and `wide`. It slides along walls, goes up steps of `step` and ramps of up to 50 degrees, stands on edges, and falls. Each step of stairs must be at least half as deep as
   the figure is wide. `hero.stands` says whether it does, and `hero.at` is the place of its feet. However few pictures a device shows, it never goes through a wall.
-- `walls.ball` is a round obstacle, `walls.move_block(i, solid)` moves one, such as a door, and `hero.ray(from, way)` says whether a shot meets a figure.
+- Move the game by the `seconds` of each picture, once for each. Steps of a fixed length, such as `while s.behind >= 0.016`, show the same picture twice on a screen with 120 a second, and a game looks half as smooth as it could.
+  They are for what has to come out the same each time, such as a benchmark or a simulation that several computers share.
+- A name, a bar of health or a sign over a figure is `ui.over(camera, hero.at.plus(flodd.V3 { y: 2.1 }), 70.0) { mut ui => .. }` after the space, in the same stack and with the same camera. What
+  is in it are blocks as everywhere, as sharp and as large near by as far away, up to 70 metres here. It lies over the whole picture, also where a wall hides the figure; ask `walls.ray` when that
+  matters. `camera.spot(at, w, h)` is only the place in the box, and `camera.ray(x, y, w, h)` the way back, from the mouse or a finger into the space. `examples/switchback` names its drivers so.
+- There can be thousands of walls: in a town of 14,400 a figure takes 2 µs for each picture and a shot as well, as in one of 3,600, because only what is close is looked at. To add one takes 1 µs.
+- `walls.ball` is a round obstacle, and `hero.ray(from, way)` says whether a shot meets a figure. `walls.move_block(i, solid)` moves a block, such as a door or a lift, also when it turns,
+  and who stands on it goes along.
+- Things with a weight are `flodd.Bodies`, the same physics as `g.matter` but in the state of the game, which asks where each one is and pushes it:
+
+  ```blood
+  .Start => { let _ = s.things.wall(GROUND); s.lift = s.things.block(LIFT); for c in CRATES { let _ = s.things.block(c, 0.3) } }    // a wall never moves; each has a number
+  .Tick(seconds) => {
+      s.things.lead(s.lift, lift_at(s.time))                                 // what the game moves itself: nothing stops it, and it takes along what lies on it
+      s.things.step(seconds)                                                 // the same on every screen: steps of a 60th of a second, and `place` says what lies between two
+      s.things.stand_in(mut s.walls)                                         // now figures stand on all of them, and shots hit them
+      s.walls.walk(mut s.hero, way, seconds)
+      s.things.push(s.hero, way, 400.0, seconds)                             // and who walks against one pushes it, with up to 400 newtons
+  }
+  .Shoot => if s.walls.ray(s.eye(), s.ahead()) is .Some(hit) { if s.things.find(hit) is .Some(i) { s.things.knock(i, hit.at, flodd.V3 { }.plus(s.ahead(), 50.0)) } }
+  g.bodies(s.things)                                                         // shows all of them, or `g.block(s.things.place(i))` one
+  ```
+
+  `throw`, `blast` and `remove` are there too, `hits` says what hit something in the last step and how hard, and a saved game has all of them where they were. They are blocks and balls: a hill or
+  a model is no wall for them, and nothing holds two of them together. 1,000 that fall on a heap and lie on each other take about 1 ms for each picture on one core, and what came to rest next to nothing.
+  A heap stays a heap, also when each crate lies half beside the one below.
+  It is 40 KB of a compressed web app, of which `g.matter` in the same app uses most.
+- Hills, roads and houses of any shape: `walls.mesh(solid) { mut m => hill(mut m) }` with the same body as `g.mesh`, or `walls.model(HOUSE, solid)` with a shape from a file. Each face is a wall then, which
+  holds on the side from which it is seen. Hills of 20,000 faces take 20 ms to build, 0.5 µs for each picture of a figure, and 0.3 µs for a shot. Solids are quicker where they do, and hold from all sides.
+- How fast it is: `flodd build release --platforms web` and `flodd serve build/release/web --pace`. Then each page that shows the game says every five seconds how long its pictures take, also on a phone at the cable:
+
+  ```
+  60.0 pictures a second, 0 late | script 1.92 ms, slowest 1 % 2.60 ms | chip 6.51 ms | 97 calls with 1,041,300 faces and 463 KB | 2560 x 1440
+  ```
+
+  `script` is the work of the processor for a picture, and has to stay well below 16 ms at 60 pictures a second, or 8 at 120. `chip` is there in Chrome for a game with a space, and a picture is late when it took half as long again
+  as usual. Measure the release and never `flodd dev`, whose code is not made for speed, and the busiest place of the game rather than its first.
 - For tests and agents: `flodd run yard 'press W' 'wait 500' 'press F' 'release W'`, `'stick left 0 1'`, `'key Pad X'`, `'finger 1 Walk'`, `'finger 1 Walk 0,-60'`, `'finger 2 Shoot'`, `'lift 1'`. `'system mouse'` gives
   the app a mouse, and once the game has caught it there are `'mouse by 40,-10'`, `'mouse wheel 100'`, `'press Mouse Left'`, `'release Mouse Left'` and `'key Escape'`. Time only
   passes with `wait`. In the running app, `flodd use` has the fingers but not `press`, `release`, `stick` and `mouse by`.
-- Compressed WebAssembly: the held keys and gamepads take 2.3 KB and 1.5 KB of script, a caught mouse 0.2 KB and 1.4 KB of script, `ui.touches`, `ui.trigger` and `ui.stick` together 1.9 KB, a figure among walls 2.3 KB, and `ui.every_frame` 0.4 KB. An app without them has none of it.
-- What is missing: a wall is a block or a ball and never the shape of a model; the stones of `g.matter` are no walls; a lift does not carry who stands on it; two figures walk through each other;
-  gamepads do not tremble; on Android a mouse is not caught.
+- Compressed WebAssembly: the held keys and gamepads take 2.3 KB and 1.5 KB of script, a caught mouse 0.2 KB and 1.4 KB of script, `ui.touches`, `ui.trigger` and `ui.stick` together 1.9 KB, a figure among walls 4.5 KB and a shot at them 1.8 KB, and `ui.every_frame` 0.4 KB. An app without them has none of it.
+- What is missing: the stones of `g.matter` are no walls, for which there is `flodd.Bodies`; two figures walk through each other, until the app moves them apart with `near.apart` of a `flodd.Near`; on Android a mouse is not caught.
 - A terminal knows no gamepads. Ghostty and kitty say when a key goes up. Others only repeat the last key that is down, so there a figure cannot walk and turn at once.
 - Tried with made-up keys, gamepads and fingers in Chrome and on a Mac, and with a made-up mouse in Chrome, on a Mac and on Linux with X11 and Wayland. Not tried: a real gamepad, two fingers on a phone, iPhones,
   and a caught mouse in Firefox and Safari.
+
+### Sprites
+
+`examples/moths` is a game on a plane: a figure with a lantern among thousands of moths, shots and sparks.
+
+```blood
+ui.sprites("moths.svg", flodd.SpriteSheet { scale: 2.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut d =>
+    d.look(s.hero.x, s.hero.y, 2.0)                          // that place of the world is in the middle, and everything 2 times as large
+    for b in s.bats { d.sprite(flodd.Sprite { patch: BAT[s.beat % 4], x: b.x, y: b.y, w: 32.0, h: 32.0, turn: b.turn }) }
+    for k in s.sparks { d.sprite(flodd.Sprite { patch: SPARK, x: k.x, y: k.y, w: 44.0, h: 18.0, turn: k.turn, color: GOLD, glow: 1.0 }) }
+}
+
+s.near.fill(s.bats.len(), 24.0) { i => (s.bats[i].x, s.bats[i].y) }                 // `flodd.Near` in the state, filled in each step
+s.near.each(k.x, k.y, 14.0) { i, _, _ => s.bats[i].hurt = true }                    // whom a spark meets
+s.near.apart(24.0, mut s.xs, mut s.ys)                                              // how far each should go so that all keep 24 from each other
+s.near.pairs(24.0) { i, k, dx, dy => s.meet(i, k) }                                 // all who are that close to each other, each two once
+if s.near.nearest(s.hero.x, s.hero.y, 400.0, { _ => true }) is .Some(i) { .. }      // whom to aim at
+```
+
+- All pictures of a game lie in one file in `assets/`, a sheet, and a `flodd.Patch` says which part of it a sprite shows, in pixels of the file. The graphics chip draws all of a box in one call, those that come
+  later on top. Each can be turned, mirrored, dyed with `color`, whose opacity makes it clear, and lit with `glow: 1.0`, which adds its light to what is behind it.
+- An SVG is a good sheet: it is small, and `scale` says how large it is drawn, so its sprites are sharp on every screen. Take the zoom for it, rounded to halves, so that it is not drawn anew all the time.
+  For pixel art take a PNG and `sharp: true`. Leave a clear pixel around each part.
+- A sheet is loaded when a box asks for it for the first time, and its sprites are missing until it is here. So let the level before ask for the one of the next level, with a box of one pixel that has no sprites and the same
+  `scale`: `ui.sprites("ice.svg", flodd.SpriteSheet { scale: 2.0 }, flodd.Style { w: .Px(1.0), h: .Px(1.0) }) { _ => () }`.
+- `d.look(x, y, zoom)` counts from the box anew, so a wood that is far away moves slower with `d.look(x * 0.3, y * 0.3, 1.0)`. `d.look_away()` is for what stays where it is, and `d.seen()` the part of the world that is seen.
+- A sprite outside of the box never reaches the chip. 29,000 of them take about 2.5 ms of script in Chrome on a slow computer, and 32 bytes each. Count what `on` does with them first: there, `flodd.Near` finds neighbours in
+  a fraction of the time that looking at all takes. It is for spaces too, with `x` and `z` of the ground.
+- A screen reader hears what `ui.label` says before the box. A test sees none of the sprites, so let it ask for the state: `'expect state.world.caught is 3'`.
+- They cost 4.7 KB of a compressed web app more than `ui.image`, and work on every platform; a terminal and a computer without a graphics chip draw them with the processor.
+
+### Worlds of tiles
+
+`examples/rivet` is a game that runs and jumps: three levels with lifts, springs and spikes, and a benchmark with 12,000 creatures on a map of 288,000 squares.
+
+```blood
+const MEADOW: [str; 4] = [".....cc...", "....----..", ".H......m.", "######..##"]     // a level is text, and a dot is a gap
+
+s.level = flodd.TileMap.of(MEADOW, 32.0, "#", "-")                                  // `#` stops everybody; on `-` one stands, and jumps through it from below
+s.hero.vy += 2000.0 * t                                                             // a `flodd.Runner`: a box with a speed
+s.level.go(mut s.hero, t)                                                           // moves it, and stops it at walls
+if s.hero.stands && s.held.hit("Space") { s.hero.vy = -650.0 }
+s.level.within(s.hero.rect()) { letter, column, row => .. }                         // the squares that it touches: cogs, spikes, a door
+
+d.tiles(s.level) { letter, _, _ => if letter == '#' { .Some(EARTH) } else { .None } }   // in `ui.sprites`
+```
+
+- `go` never lets anybody through a wall, however fast they are, and slides along it. `hero.stands`, `hero.bumps` and `hero.wall` say what it met, and `hero.drops` lets it fall through ledges.
+- `map.ray(x, y, way_x, way_y, most)` says how far a shot or a look gets. `map.set(column, row, letter)` changes a square, such as when a cog is taken. `map.each('m') { x, y => .. }` and `map.first('H')` find who is where.
+- `d.tiles` draws only what is seen, without seams, however large the map is.
+- Move in short steps of 1/120 of a second, as `Works.step` does there: then a jump is as high on a slow phone as on a fast screen. Let a jump count that comes a moment too early or too late.
+- `go` takes about 0.1 µs for each who moves, the map 2 bytes for each square, and none of it is in an app that does not use it.
+
+### Ways for a crowd
+
+`examples/hedgerow` is a game in which ants march to a cabbage, around every hedge that the player plants, and its benchmark has 20,000 of them. They all ask one
+`flodd.FlowField`, which knows the shortest way to the goal from each square of a map.
+
+```blood
+s.field.fill(s.level.wide, s.level.tall, [(20, 6)]) { c, r => if s.level.stops(c, r) { 0 } else { 1 } }       // when the goal moved or something was built
+let (x, y) = s.field.towards(ant.x / 32.0, ant.y / 32.0)                            // in each step: where to go from here, on squares of 32
+if s.field.far(c, r) is .None { .. }                                                // no way leads there any more
+while s.field.next(at.0, at.1) is .Some(next) { at = next }                         // the way of one figure, square by square
+```
+
+- `cost` is 0 for a closed square, 1 for good ground and up to 255 for one that is as many times as slow: then they go around mud when that is shorter. There can be several goals, and each
+  figure goes to the nearest. Any grid does, not only a `flodd.TileMap`.
+- `towards` never leads through a wall or between two that touch at a corner. Add to it what else moves a figure, such as `near.apart` that keeps a crowd apart, and stop it where the map does.
+- To fill 65,000 squares takes 3 ms on a slow server and as long for one figure as for 20,000, who then ask in 0.7 ms. Those who hunt different goals need a field each.
+- For a map of a million squares, which takes 56 ms, `begin` reads the map, and `go_on(20000)` in each step finds the ways in pieces of about 1 ms; until it says that all is done, those
+  before count. To read it takes 20 ns for each square. An app with a `FlowField` takes 1.8 KB more, and one without it nothing.
+
+### Crates that fall
+
+Blocks and balls that fall, hit each other, pile up and come to rest are `flodd.FlatBodies`, in pixels and degrees as `ui.sprites` has them. It is the simulation behind `g.matter`, for a game that is seen from the side:
+
+```blood
+let _ = s.bodies.wall(400.0, 580.0, 800.0, 40.0)                                    // never moves: the ground, a wall, a slope with a turn as its last number
+s.crates.push(s.bodies.block(600.0, 540.0, 40.0, 40.0))                             // its number; a density and a turn can follow
+s.bodies.step(seconds)                                                              // in each `.Tick(seconds)`
+let (x, y, turn) = s.bodies.place(crate)                                            // for its sprite
+s.bodies.throw(s.bodies.ball(40.0, 300.0, 12.0, 4.0), 900.0, -200.0)                // a ball four times as heavy as a crate of its size, to the right and a little up
+for (who, hard) in s.bodies.hits { if hard > 300.0 { s.crack(who) } }               // what something hit in this step: for sounds, and for what breaks
+if s.bodies.find(f.x, f.y) is .Some(who) { s.bodies.remove(who) }                   // what is under a finger; what lay on it falls
+```
+
+`examples/jarbreak` is such a game: a mole slings turnips at jars on stacked crates, and its benchmark throws them into 5,000 crates.
+
+- What is stacked before the first step stands until something hits it, and what rests costs nothing. 1,000 crates of which all move take 0.5 ms a step on a slow server, and 5,000 take 5 ms.
+- It always goes on in steps of a 60th of a second, and `place` says where things are in this very picture. So a game is no easier on a faster screen, and one with 120 pictures a second still shows a new one each time. Below 20 pictures a second it goes on slower.
+- Nothing gets through a wall, however fast it is. `blast(x, y, reach, speed)` throws all around a place away from it. `gravity` and `friction` can change at any time, and a `gravity` of 0 is a table seen from above.
+- A state with one in it can be saved like any other. An app with it takes 28 KB more, and one without it nothing.
+- What is missing: shapes other than blocks and balls, and anything that holds two of them together, such as a hinge or a rope. What `wall` makes cannot be moved. What is more than a thousand times as heavy as what it hits can throw it much too far. A `flodd.Runner` does not see the crates.
 
 ## Animations and effects from files
 
@@ -1671,6 +1856,7 @@ the same with each call. Where a platform lacks something it does nothing or ans
 
 | | Web | Android | macOS | iPhone and iPad | Linux | Terminal |
 |---|---|---|---|---|---|---|
+| `w.rumble` | yes | yes | yes | yes | yes | no |
 | `ui.video`, `ui.web_page`, `ui.moving_image` | yes | yes | yes | yes | yes | no |
 | `ui.native_view` | yes | yes | no | no | no | no |
 | `w.find_bluetooth`, `w.read_bluetooth`, `w.write_bluetooth`, `w.follow_bluetooth` | yes | yes | no | no | no | no |
@@ -1678,9 +1864,9 @@ the same with each call. Where a platform lacks something it does nothing or ans
 | `w.catch_mouse` | yes | no | yes | no | yes | no |
 | `w.compute` | yes | yes | yes | yes | yes | no |
 | `w.share`, `w.share_file`, `w.photo`, `w.notify`, `w.remind`, `w.withdraw`, `w.locate`, `w.locate_exactly`, `w.scan` | yes | yes | yes | yes | yes | no |
-| `w.pick_file`, `w.copy_text` | yes | yes | yes | yes | yes | no |
+| `w.pick_file`, `w.asset`, `w.copy_text` | yes | yes | yes | yes | yes | no |
 | `w.buzz` | yes | yes | yes | yes | no | no |
-| `w.stay_awake`, `w.full_screen`, `w.play` | yes | yes | yes | yes | yes | no |
+| `w.stay_awake`, `w.full_screen`, `w.play`, `w.tune` | yes | yes | yes | yes | yes | no |
 | `w.products`, `w.buy`, `w.purchases`, `w.finish_purchase` | no | yes | no | no | no | no |
 | `w.push_on`, `w.push_off`, `w.hear_pushes` | yes | yes | no | no | no | no |
 | `w.record`, `w.finish_recording` | yes | yes | yes | yes | yes | no |
@@ -1795,7 +1981,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
 | Web: `hello`, compressed, without them | | 53 KB, and 19 KB for the script and the ready-made first picture |
 
 - Say in `embed.blood` what the app has, and it does not carry the rest: `const PARTS: flodd.Parts = flodd.Parts { icons: true,
-  ..flodd.Parts.none() }`. Writing and selecting text is 13 KB of a compressed web app, icons 3 KB, `ui.draw` 3 KB more, pictures 7 KB, `ui.web_image` 3 KB more, `ui.turn` 8 KB, `passing` for `ui.passing` 0.9 KB, `mouse` for `ui.mouse` 1 KB, `particles` for `ui.particles` 2 KB,
+  ..flodd.Parts.none() }`. Writing and selecting text is 13 KB of a compressed web app, icons 3 KB, `ui.draw` 3 KB more, pictures 7 KB, `ui.web_image` 3 KB more, `ui.turn` 8 KB, `passing` for `ui.passing` 0.9 KB, `mouse` for `ui.mouse` 1 KB, `particles` for `ui.particles` 2 KB, `sprites` for `ui.sprites` 5 KB,
   `ui.zoom` 4 KB, `ui.space` 23 KB, `ui.lottie` 18 KB, `ui.effect` 13 KB, `ui.look` 12 KB, `translate` for the translation by a browser 1 KB, `scrollbars` 0.6 KB, `floats` for `ui.float`, `ui.hoverable` and `ui.tip` 1.6 KB. `flodd.Parts { }` is everything. The web and Android
   builds stop with a message when the app shows a part it left out; `tools/flodd parts APP` also names the parts it never shows.
 - A release for Android or Linux is linked by `packages/command/small/link.blood`: the app and its host become one library, and a heap of 150 lines takes
@@ -1834,7 +2020,7 @@ yours has and leaves the rest out. The examples say it in their `PARTS`.
   cannot use: the notes about traps, the variables of threads, and what Blood repeats at every change of a `Vec`. Long functions of the app stay apart, so the
   browser compiles for the first frame only what that shows: in a planner for meals with three pages 17 % less. It needs `llvm-link`, `llvm-dis` and `llvm-as`, which come with LLVM. `FLODD_SMALL=0` leaves it out.
 - With the npm packages `binaryen` and `esbuild` on the path, the web build also shrinks the module by an eighth and the
-  script by a third. Both are optional.
+  script by a third. Both are optional, and `flodd build` says when one is missing.
 - The script of a page has only what the app's `PARTS` need: without `texts` no input for keyboards, 4 KB.
 - `--strip-blame` leaves out where a trap happened. To find one, build without it. On Android, `out/android/mapping.txt`
   translates the Java names in a crash report.

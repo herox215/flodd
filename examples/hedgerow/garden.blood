@@ -1,0 +1,364 @@
+/// The garden: who walks, what grows and what flies there. Nothing here draws.
+namespace hedgerow
+
+/// '.' is grass, 'o' a stone, 'N' a nest and 'C' the cabbage. What is planted has the letters of `PLANTS`.
+const GARDENS: [[str; 14]; 2] = [
+    [
+        "........................", "....oo..................", "..........o.......o.....", "N.......................", "........................"
+        ".....o.......oo.........", "............oo......CC..", "....................CC..", ".......o..........o.....", "........................"
+        "N.............o.........", "....oo............oo....", "..........o.............", "........................"
+    ], [
+        "N..........oo..........N", "...........oo...........", "....o..............o....", "...........oo...........", "...ooo.....oo.....ooo..."
+        "...........oo...........", "...........CC...........", "...........CC...........", "........o......o........", "..oo................oo.."
+        "...........oo...........", ".....o.....oo.....o.....", "...........oo...........", "N..........oo..........N"
+    ]
+]
+
+@derive(Eq)
+struct Plant { name: str, letter: u8, cost: u64, what: str }
+
+const PLANTS: [Plant; 4] = [
+    Plant { name: "Hedge", letter: '#', cost: 4, what: "Ants must go around it" }
+    Plant { name: "Snapdragon", letter: 's', cost: 25, what: "Spits at the nearest ant" }
+    Plant { name: "Nettles", letter: 'n', cost: 12, what: "Slow and sting, so ants avoid them" }
+    Plant { name: "Puffball", letter: 'p', cost: 60, what: "Its clouds hit many at once" }
+]
+
+/// A worker, a runner, a beetle or the queen.
+@derive(Copy, Eq, flodd.Keep)
+struct Ant { x: f32, y: f32, vx: f32 = 0.0, vy: f32 = 0.0, turn: f32 = 0.0, life: f32, kind: u8 = 0, home: bool = false }
+
+/// How fast each kind is, and what one leaves behind.
+const SPEED: [f32; 4] = [52.0, 92.0, 30.0, 22.0]
+const WORTH: [u64; 4] = [1, 1, 5, 80]
+
+/// A plant that shoots, and the way that it looks.
+@derive(Copy, Eq, flodd.Keep)
+struct Shooter { column: i32, row: i32, x: f32, y: f32, puffs: bool, wait: f32 = 0.0, turn: f32 = 0.0 }
+
+@derive(Copy, Eq, flodd.Keep)
+struct Seed { x: f32, y: f32, vx: f32, vy: f32, left: f32, puffs: bool }
+
+@derive(Copy, Eq, flodd.Keep)
+struct Cloud { x: f32, y: f32, left: f32 }
+
+const SIDE: f32 = 32.0
+/// How much an ant of each garden bears. In the second one they come from four sides.
+const TOUGH: [f32; 2] = [1.5, 0.8]
+const WAVES: u64 = 10
+/// How far ants like to be from each other.
+const ROOM: f32 = 11.0
+
+@derive(flodd.Keep)
+struct Garden {
+    map: flodd.TileMap = flodd.TileMap.empty(1, 1, SIDE, "#osp", "")
+    /// The way to the cabbage from everywhere.
+    field: flodd.FlowField = flodd.FlowField.new()
+    goals: Vec<(i32, i32)> = []
+    nests: Vec<(f32, f32)> = []
+    ants: Vec<Ant> = []
+    near: flodd.Near = flodd.Near.new()
+    push_x: Vec<f32> = []
+    push_y: Vec<f32> = []
+    shooters: Vec<Shooter> = []
+    seeds: Vec<Seed> = []
+    clouds: Vec<Cloud> = []
+    nectar: u64 = 130
+    leaves: u64 = 20
+    caught: u64 = 0
+    /// The wave that comes or came last, how many of it are still in the nests, and the seconds until the next ant or wave.
+    wave: u64 = 0
+    hidden: u64 = 0
+    wait: f32 = 0.0
+    calm: f32 = 25.0
+    time: f32 = 0.0
+    steps: u64 = 0
+    dice: u32 = 7
+    tough: f32 = 1.0
+    /// A benchmark keeps so many ants there, and its cabbage lasts. 0 is the game.
+    weight: u64 = 0
+}
+
+/// One of the two gardens. On a screen that is higher than wide it stands upright.
+fn Garden.of(level: u64, upright: bool) -> Garden {
+    let g = Garden { tough: TOUGH[level % 2] }
+    let rows = GARDENS[level % 2]
+    let (wide, tall) = (rows[0].len(), rows.len())
+    g.map = flodd.TileMap.empty(if upright { tall } else { wide }, if upright { wide } else { tall }, SIDE, "#osp", "")
+    for r in 0..tall {
+        let line = std.bytes.of_str(rows[r])
+        for c in 0..wide { if upright { g.map.set(r, c, line[c]) } else { g.map.set(c, r, line[c]) } }
+    }
+    g.settle()
+    g
+}
+
+/// Long hedges with gaps, and a snapdragon or puffball beside each gap, for a benchmark with so many ants.
+fn Garden.large(wide: u64, tall: u64, ants: u64) -> Garden {
+    let g = Garden { weight: ants }
+    g.map = flodd.TileMap.empty(wide, tall, SIDE, "#osp", "")
+    for r in 0..tall { for c in 0..wide {
+        let gap = (r + c / 8 * 11) % 17
+        let letter = if c % 8 == 4 && gap > 2 { '#' } else if c % 8 == 2 && gap == 1 { if c % 16 == 2 { 'p' } else { 's' } } else if g.roll() < 0.04 { 'o' } else if g.roll() < 0.03 { 'n' } else { '.' }
+        g.map.set(c, r, letter)
+    } }
+    for (c, r) in [(0u64, 0u64), (1, 0), (0, 1), (1, 1)] { g.map.set(wide / 2 + c, tall / 2 + r, 'C') }
+    for c in 0..wide { for r in 0..tall { if g.map.letter(c.to_i32(), r.to_i32()) is 's' | 'p' { g.shooters.push(shooter(c.to_i32(), r.to_i32(), g.map.letter(c.to_i32(), r.to_i32()) == 'p')) } } }
+    g.settle()
+    for _ in 0..ants { g.drop_in() }
+    g
+}
+
+priv fn shooter(column: i32, row: i32, puffs: bool) -> Shooter { Shooter { column, row, x: (column.to_f32() + 0.5) * SIDE, y: (row.to_f32() + 0.5) * SIDE, puffs } }
+
+/// The next number from 0 to 1, always the same ones.
+@overflow(wrap)
+fn Garden.roll(mut g: Garden) -> f32 {
+    g.dice ^= g.dice << 13
+    g.dice ^= g.dice >> 17
+    g.dice ^= g.dice << 5
+    (g.dice >> 8).to_f32() / 16777216.0
+}
+
+priv fn Garden.settle(mut g: Garden) {
+    for r in 0..g.map.tall { for c in 0..g.map.wide {
+        let letter = g.map.letter(c.to_i32(), r.to_i32())
+        if letter == 'C' { g.goals.push((c.to_i32(), r.to_i32())) }
+        if letter == 'N' { g.nests.push(g.map.middle(c.to_i32(), r.to_i32())) }
+    } }
+    g.find_ways()
+}
+
+/// After each change of the ground. Nettles cost as much as four squares, so ants take them only when everything else is longer.
+fn Garden.find_ways(mut g: Garden) {
+    g.field.fill(g.map.wide, g.map.tall, g.goals) { c, r =>
+        match g.map.letter(c, r) { 'n' => 4, '#' | 'o' | 's' | 'p' => 0, _ => 1 }
+    }
+}
+
+/// An ant of a benchmark, anywhere on open ground.
+priv fn Garden.drop_in(mut g: Garden) {
+    for _ in 0..50 {
+        let (x, y) = (g.roll() * g.map.wide.to_f32() * SIDE, g.roll() * g.map.tall.to_f32() * SIDE)
+        let (c, r) = g.map.square(x, y)
+        let far = g.field.far(c, r) ?? 0.0
+        if far < 4.0 { continue }
+        let luck = g.roll()
+        g.ants.push(Ant { x, y, life: if luck < 0.05 { 30.0 } else { 6.0 }, kind: if luck < 0.05 { 2 } else if luck < 0.3 { 1 } else { 0 } })
+        return
+    }
+}
+
+/// Whether a plant may grow there: on grass that nobody stands on, and only when all ants still find a way.
+fn Garden.plant(mut g: Garden, column: i32, row: i32, kind: u64) -> bool {
+    let p = PLANTS[kind]
+    if g.nectar < p.cost || g.map.letter(column, row) != '.' { return false }
+    if kind != 2 {
+        if g.is_walked(column, row) { return false }
+        g.map.set(column.to_u64(), row.to_u64(), p.letter)
+        g.find_ways()
+        if !g.all_find() {
+            g.map.set(column.to_u64(), row.to_u64(), '.')
+            g.find_ways()
+            return false
+        }
+    } else {
+        g.map.set(column.to_u64(), row.to_u64(), p.letter)
+        g.find_ways()
+    }
+    g.nectar -= p.cost
+    if kind == 1 || kind == 3 { g.shooters.push(shooter(column, row, kind == 3)) }
+    true
+}
+
+priv fn Garden.is_walked(g: Garden, column: i32, row: i32) -> bool { g.ants.any { a => g.map.square(a.x, a.y) == (column, row) } }
+
+priv fn Garden.all_find(g: Garden) -> bool {
+    for (x, y) in g.nests { if !g.finds(x, y) { return false } }
+    for a in g.ants { if !g.finds(a.x, a.y) { return false } }
+    true
+}
+
+priv fn Garden.finds(g: Garden, x: f32, y: f32) -> bool { let (c, r) = g.map.square(x, y); g.field.far(c, r) is .Some(_) }
+
+/// Takes a plant away for half of what it cost.
+fn Garden.dig(mut g: Garden, column: i32, row: i32) -> bool {
+    let letter = g.map.letter(column, row)
+    for p in PLANTS {
+        if p.letter != letter { continue }
+        g.map.set(column.to_u64(), row.to_u64(), '.')
+        g.shooters.retain { s => s.column != column || s.row != row }
+        g.nectar += p.cost / 2
+        g.find_ways()
+        return true
+    }
+    false
+}
+
+fn Garden.won(g: Garden) -> bool { g.weight == 0 && g.wave == WAVES && g.hidden == 0 && g.ants.is_empty() && g.leaves > 0 }
+
+/// Everything goes on by `t` seconds, at most a thirtieth of one.
+fn Garden.step(mut g: Garden, t: f32) {
+    g.time += t
+    g.steps += 1
+    if g.weight == 0 { g.come(t) } else {
+        while g.ants.len() < g.weight { g.drop_in() }
+        // Somebody works in the garden all the time.
+        if g.steps % 30 == 0 { g.change() }
+    }
+    g.near.fill(g.ants.len(), ROOM) { i => (g.ants[i].x, g.ants[i].y) }
+    g.walk(t)
+    g.shoot(t)
+    g.fly(t)
+    for c in mut g.clouds { c.left -= t }
+    g.clouds.retain { c => c.left > 0.0 }
+    g.count()
+}
+
+/// Opens or closes a hedge of a benchmark, where nobody is.
+priv fn Garden.change(mut g: Garden) {
+    let (c, r) = ((g.roll() * g.map.wide.to_f32()).to_u64() / 8 * 8 + 4, (g.roll() * g.map.tall.to_f32()).to_u64())
+    let letter = g.map.letter(c.to_i32(), r.to_i32())
+    if letter == '#' { g.map.set(c, r, '.') } else if letter == '.' && !g.is_walked(c.to_i32(), r.to_i32()) { g.map.set(c, r, '#') }
+    g.find_ways()
+}
+
+/// Ants leave their nests, a wave after the other.
+priv fn Garden.come(mut g: Garden, t: f32) {
+    if g.hidden == 0 {
+        if g.wave == WAVES || !g.ants.is_empty() { return }
+        g.calm -= t
+        if g.calm <= 0.0 { g.call() }
+        return
+    }
+    g.wait -= t
+    while g.wait <= 0.0 && g.hidden > 0 {
+        g.hidden -= 1
+        let wave = g.wave.to_f32()
+        g.wait += 9.0 / (10.0 + wave * 6.0)
+        let (x, y) = g.nests[g.hidden % g.nests.len()]
+        let (off_x, off_y) = (g.roll() * 16.0 - 8.0, g.roll() * 16.0 - 8.0)
+        let (kind, life) = if g.wave == WAVES && g.hidden == 0 { (3u8, 900.0f32) } else if g.wave > 3 && g.hidden % 9 == 4 { (2u8, 8.0 + wave * 5.0) }
+            else if g.wave > 1 && g.hidden % 4 == 1 { (1u8, 1.0 + wave * 0.5) } else { (0u8, 1.5 + wave * 0.8) }
+        g.ants.push(Ant { x: x + off_x, y: y + off_y, life: life * g.tough, kind })
+    }
+}
+
+/// The next wave, now.
+fn Garden.call(mut g: Garden) {
+    if g.hidden > 0 || g.wave == WAVES || !g.ants.is_empty() { return }
+    g.nectar += if g.wave == 0 { 0 } else { 15 + g.wave * 5 } + std.f32.max(g.calm, 0.0).to_u64()
+    g.wave += 1
+    g.hidden = 8 + g.wave * 6 + g.wave * g.wave
+    g.calm = 12.0
+    g.wait = 0.0
+}
+
+priv fn Garden.walk(mut g: Garden, t: f32) {
+    let drag = std.f32.min(9.0 * t, 1.0)
+    g.near.apart(ROOM, mut g.push_x, mut g.push_y)
+    for i in 0..g.ants.len() {
+        let a = g.ants[i]
+        let (c, r) = g.map.square(a.x, a.y)
+        let letter = g.map.letter(c, r)
+        if letter == 'C' { a.home = true; g.ants[i] = a; continue }
+        let speed = SPEED[a.kind.to_u64()]
+        if letter == 'n' { speed *= 0.5; a.life -= 3.0 * t }
+        let (to_x, to_y) = g.field.towards(a.x / SIDE, a.y / SIDE)
+        // A crowd may push, but not faster than the ants are.
+        let (px, py) = (std.f32.clamp(g.push_x[i] * 16.0, -speed, speed), std.f32.clamp(g.push_y[i] * 16.0, -speed, speed))
+        a.vx += (to_x * speed + px - a.vx) * drag
+        a.vy += (to_y * speed + py - a.vy) * drag
+        let (x, y) = (a.x + a.vx * t, a.y + a.vy * t)
+        let (c1, r1) = g.map.square(x, y)
+        // Nobody is pushed into a hedge. Who stands in one that was just planted walks out of it.
+        if (c1, r1) == (c, r) || g.map.stops(c, r) || !g.map.stops(c1, r1) { a.x = x; a.y = y }
+        else if !g.map.stops(c1, r) { a.x = x } else if !g.map.stops(c, r1) { a.y = y }
+        if (i + g.steps) % 4 == 0 { a.turn = std.f32.atan2(a.vy, a.vx) * 57.29578 }
+        g.ants[i] = a
+    }
+}
+
+priv fn Garden.shoot(mut g: Garden, t: f32) {
+    for i in 0..g.shooters.len() {
+        let s = g.shooters[i]
+        s.wait -= t
+        if s.wait <= 0.0 {
+            s.wait = 0.0
+            if g.near.nearest(s.x, s.y, reach_of(s.puffs), { k => g.ants[k].life > 0.0 }) is .Some(k) {
+                // To where the ant will be when the seed comes.
+                let a = g.ants[k]
+                let fast: f32 = if s.puffs { 220.0 } else { 420.0 }
+                let far = std.f32.sqrt((a.x - s.x) * (a.x - s.x) + (a.y - s.y) * (a.y - s.y))
+                let (dx, dy) = (a.x + a.vx * far / fast - s.x, a.y + a.vy * far / fast - s.y)
+                let way = std.f32.sqrt(dx * dx + dy * dy) + 0.001
+                g.seeds.push(Seed { x: s.x + dx / way * 12.0, y: s.y + dy / way * 12.0, vx: dx / way * fast, vy: dy / way * fast, left: if s.puffs { way / fast } else { 0.45 }, puffs: s.puffs })
+                s.turn = std.f32.atan2(dy, dx) * 57.29578
+                s.wait = if s.puffs { 1.4 } else { 0.4 }
+            }
+        }
+        g.shooters[i] = s
+    }
+}
+
+fn reach_of(puffs: bool) -> f32 { if puffs { 150.0 } else { 105.0 } }
+
+/// A seed hits the first ant that it meets, and the cloud of a puffball all in it.
+priv fn Garden.fly(mut g: Garden, t: f32) {
+    for s in mut g.seeds {
+        s.x += s.vx * t
+        s.y += s.vy * t
+        s.left -= t
+        if s.puffs {
+            if s.left > 0.0 { continue }
+            g.near.each(s.x, s.y, 46.0) { i, _, _ => g.ants[i].life -= 3.0 }
+            g.clouds.push(Cloud { x: s.x, y: s.y, left: 0.5 })
+            continue
+        }
+        let met: Option<u64> = .None
+        g.near.each(s.x, s.y, 10.0) { i, _, _ => if met is .None && g.ants[i].life > 0.0 { met = .Some(i) } }
+        if met is .Some(i) { g.ants[i].life -= 1.5; s.left = 0.0 }
+    }
+    g.seeds.retain { s => s.left > 0.0 }
+}
+
+/// Who came to the cabbage takes a leaf, the queen ten, and who was hit leaves nectar.
+priv fn Garden.count(mut g: Garden) {
+    let i: u64 = 0
+    while i < g.ants.len() {
+        let a = g.ants[i]
+        if a.life > 0.0 && !a.home { i += 1; continue }
+        if a.home { if g.weight == 0 { g.leaves -= std.num.min(g.leaves, if a.kind == 3 { 10 } else if a.kind == 2 { 3 } else { 1 }) } } else {
+            g.caught += 1
+            g.nectar += WORTH[a.kind.to_u64()]
+            if g.clouds.len() < 3000 { g.clouds.push(Cloud { x: a.x, y: a.y, left: 0.2 }) }
+        }
+        let _ = g.ants.swap_remove(i) ?? a
+    }
+}
+
+/// The squares on the way from every nest, one after the other.
+fn Garden.trails(g: Garden, hear: (i32, i32) -> ()) {
+    for (x, y) in g.nests {
+        let at = g.map.square(x, y)
+        while g.field.next(at.0, at.1) is .Some(next) { hear(at.0, at.1); at = next }
+    }
+}
+
+/// A gardener who plays behind the title and in the tests: plants where most of the way is in reach, whenever there is nectar enough.
+fn Garden.tend(mut g: Garden) {
+    let kind: u64 = if g.shooters.len() % 4 == 3 { 3 } else { 1 }
+    if g.nectar < PLANTS[kind].cost || g.steps % 20 != 0 { return }
+    let way: Vec<(i32, i32)> = []
+    g.trails { c, r => way.push((c, r)) }
+    let (best, most) = ((0i32, 0i32), 0i32)
+    for r in 0..g.map.tall.to_i32() { for c in 0..g.map.wide.to_i32() {
+        if g.map.letter(c, r) != '.' || way.contains((c, r)) { continue }
+        let sum: i32 = 0
+        for (x, y) in way { if (x - c) * (x - c) + (y - r) * (y - r) <= 9 { sum += 1 } }
+        // Not all at one place.
+        for s in g.shooters { if (s.column - c).abs() + (s.row - r).abs() < 3 { sum -= 2 } }
+        if sum > most { most = sum; best = (c, r) }
+    } }
+    if most > 0 { let _ = g.plant(best.0, best.1, kind) }
+}

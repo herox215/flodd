@@ -1,0 +1,175 @@
+/// What lets [[Walls]] look at a few of its solids instead of all. They lie in groups of eight, and a tree of boxes says where each group is. A tree holds 1, 2, 4 or more
+/// groups, always a power of two, so its boxes need no numbers of each other. When the last group is full, the trees at the end that are as large as what is new are made
+/// one, as when counting in twos: so the solids may come one by one, and there are never more than a few trees.
+namespace flodd
+
+priv const HERD: u64 = 8
+
+/// A box along the axes.
+@derive(Copy, Eq, Keep)
+struct Room { low: V3 = V3 { }, top: V3 = V3 { } }
+
+priv fn Room.with(a: Room, b: Room) -> Room {
+    let (p, q, u, v) = (a.low, b.low, a.top, b.top)
+    Room {
+        low: V3 { x: std.f32.min(p.x, q.x), y: std.f32.min(p.y, q.y), z: std.f32.min(p.z, q.z) }
+        top: V3 { x: std.f32.max(u.x, v.x), y: std.f32.max(u.y, v.y), z: std.f32.max(u.z, v.z) }
+    }
+}
+
+fn Room.misses(a: Room, b: Room) -> bool {
+    a.low.x > b.top.x || a.top.x < b.low.x || a.low.y > b.top.y || a.top.y < b.low.y || a.low.z > b.top.z || a.top.z < b.low.z
+}
+
+/// The box around a place that reaches so far.
+fn room_at(at: V3, x: f32, y: f32, z: f32) -> Room { Room { low: V3 { x: at.x - x, y: at.y - y, z: at.z - z }, top: V3 { x: at.x + x, y: at.y + y, z: at.z + z } } }
+
+/// The box around a wall, and a little more, because places are rounded.
+fn Wall.room(w: Wall) -> Room {
+    let slack = 0.001 + (w.far + w.at.x.abs() + w.at.y.abs() + w.at.z.abs()) * 0.00001
+    let (a, b, c) = (w.a, w.b, w.c)
+    room_at(w.at, w.reach(a.x, b.x, c.x) + slack, w.reach(a.y, b.y, c.y) + slack, w.reach(a.z, b.z, c.z) + slack)
+}
+
+/// How far it goes from its middle along an axis, of which its three directions or corners have these parts.
+@inline(never)
+priv fn Wall.reach(w: Wall, a: f32, b: f32, c: f32) -> f32 {
+    let (a, b, c) = (a.abs(), b.abs(), c.abs())
+    if w.round < 0.0 { std.f32.max(std.f32.max(a, b), c) } else { w.round + a * w.half.x + b * w.half.y + c * w.half.z }
+}
+
+/// The box around a group.
+priv fn Walls.room_of(w: Walls, group: u64) -> Room {
+    let all = w.all[group * HERD].room()
+    for i in group * HERD + 1..(group + 1) * HERD { all = all.with(w.all[i].room()) }
+    all
+}
+
+/// Takes in another solid behind all others.
+fn Walls.take(mut w: Walls, wall: Wall) {
+    let n = w.all.len()
+    w.all.push(Wall { number: n.to_u32(), ..wall })
+    w.slots.push(n.to_u32())
+    if (n + 1) % HERD != 0 { return }
+    let groups = (n + 1) / HERD
+    let size = groups & (~groups + 1)
+    for _ in 0..2u64 { w.rooms.push(Room { }) }
+    w.grow_tree(groups - size, size)
+}
+
+/// Makes one tree of so many groups. Its boxes are in `rooms` from `first` * 2 on: the whole of it at 1, and the two halves of the box `k` at 2 * `k` and 2 * `k` + 1.
+@inline(never)
+priv fn Walls.grow_tree(mut w: Walls, first: u64, size: u64) {
+    let (level, long) = (1u64, size * HERD)
+    while level < size {
+        for k in 0..level { w.halve(first * HERD + k * long, long) }
+        level *= 2
+        long /= 2
+    }
+    for i in first * HERD..(first + size) * HERD { w.slots[w.all[i].number.to_u64()] = i.to_u32() }
+    for k in 0..size { w.rooms[first * 2 + size + k] = w.room_of(first + k) }
+    for back in 1..size { let k = size - back; w.rooms[first * 2 + k] = w.rooms[first * 2 + k * 2].with(w.rooms[first * 2 + k * 2 + 1]) }
+}
+
+/// Sorts a part so that one half of it lies on one side of the other, along the axis on which it is widest.
+priv fn Walls.halve(mut w: Walls, first: u64, long: u64) {
+    let room = Room { low: w.all[first].at, top: w.all[first].at }
+    for i in first..first + long { let at = w.all[i].at; room = room.with(Room { low: at, top: at }) }
+    let d = room.top.plus(room.low, -1.0)
+    let axis = if d.x >= d.y && d.x >= d.z { V3 { x: 1.0 } } else if d.y >= d.z { V3 { y: 1.0 } } else { V3 { z: 1.0 } }
+    let (from, to, middle) = (first, first + long - 1, first + long / 2)
+    while from < to {
+        let pivot = w.all[(from + to) / 2].at.dot(axis)
+        let (i, k) = (from, to)
+        while i <= k {
+            while w.all[i].at.dot(axis) < pivot { i += 1 }
+            while w.all[k].at.dot(axis) > pivot { k -= 1 }
+            if i > k { break }
+            w.all.swap(i, k)
+            i += 1
+            if k == 0 { break }
+            k -= 1
+        }
+        if middle <= k { to = k } else if middle >= i { from = i } else { return }
+    }
+}
+
+/// Puts another wall in the place of one, and sets the boxes around it right.
+fn Walls.put(mut w: Walls, solid: u64, wall: Wall) {
+    let slot = w.slots[solid].to_u64()
+    w.all[slot] = Wall { number: solid.to_u32(), ..wall }
+    let (group, groups, first) = (slot / HERD, w.all.len() / HERD, 0u64)
+    if group >= groups { return }
+    let size = power_below(groups)
+    while group >= first + size { first += size; size = power_below(groups - first) }
+    let k = size + group - first
+    w.rooms[first * 2 + k] = w.room_of(group)
+    while k > 1 {
+        k /= 2
+        w.rooms[first * 2 + k] = w.rooms[first * 2 + k * 2].with(w.rooms[first * 2 + k * 2 + 1])
+    }
+}
+
+/// The box of a group in which something moved, and of all that it lies in.
+priv const OLD: Room = Room { low: V3 { x: 3.0e30 } }
+
+/// [[Walls.put]] for many at once: the boxes are right again after [[Walls.set_right]].
+fn Walls.put_one(mut w: Walls, solid: u64, wall: Wall) {
+    let slot = w.slots[solid].to_u64()
+    w.all[slot] = Wall { number: solid.to_u32(), ..wall }
+    let (group, groups, first) = (slot / HERD, w.all.len() / HERD, 0u64)
+    if group >= groups { return }
+    let size = power_below(groups)
+    while group >= first + size { first += size; size = power_below(groups - first) }
+    let k = size + group - first
+    while k > 0 && w.rooms[first * 2 + k].low.x != OLD.low.x { w.rooms[first * 2 + k] = OLD; k /= 2 }
+}
+
+fn Walls.set_right(mut w: Walls) {
+    let (first, groups) = (0u64, w.all.len() / HERD)
+    while first < groups {
+        let size = power_below(groups - first)
+        if w.rooms[first * 2 + 1].low.x == OLD.low.x {
+            for back in 1..size * 2 {
+                let k = size * 2 - back
+                let n = first * 2 + k
+                if w.rooms[n].low.x != OLD.low.x { continue }
+                w.rooms[n] = if k >= size { w.room_of(first + k - size) } else { w.rooms[first * 2 + k * 2].with(w.rooms[first * 2 + k * 2 + 1]) }
+            }
+        }
+        first += size
+    }
+}
+
+/// The largest power of two that is not above it, for a number above 0.
+priv fn power_below(n: u64) -> u64 { 1u64 << (63 - n.leading_zeros()) }
+
+/// Hears of every wall whose group lies in a box that is `near`, which answers how far it is, or 2e30 when it does not count. Nearer boxes come first. `hear` answers how far
+/// it still wants to look.
+@inline
+fn Walls.each_near(w: Walls, near: (Room) -> f32, hear: (Wall) -> f32) {
+    let groups = w.all.len() / HERD
+    let (first, most) = (0u64, 1.0e30f32)
+    let wait: [(u64, f32); 32] = [(0, 0.0); 32]
+    while first * HERD < w.all.len() {
+        // The last group is not full and in no tree.
+        let size = if first < groups { power_below(groups - first) } else { 1 }
+        let n: u64 = 1
+        wait[0] = (1, 0.0)
+        while n > 0 {
+            n -= 1
+            let (k, far) = wait[n]
+            if far > most { continue }
+            if k >= size {
+                let at = (first + k - size) * HERD
+                for i in at..std.num.min(at + HERD, w.all.len()) { most = hear(w.all[i]) }
+                continue
+            }
+            let both: [f32; 2] = [0.0, 0.0]
+            for i in 0..2u64 { both[i] = near(w.rooms[(first + k) * 2 + i]) }
+            let nearer: u64 = if both[0] <= both[1] { 0 } else { 1 }
+            for i in [1 - nearer, nearer] { if both[i] <= most { wait[n] = (k * 2 + i, both[i]); n += 1 } }
+        }
+        first += size
+    }
+}

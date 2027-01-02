@@ -7,6 +7,7 @@ memo: ui.memo(1, STYLE) WORDS
 room [room]: ui.room(STYLE) { mut ui, w, _h => if w > 90.0 { ui.text("Text", FONT) } }
 passing [passing]: ui.passing(STYLE) { mut ui, _x, y => if y < 0.9 { ui.text("Text", FONT) } }
 particles [particles]: ui.particles(flodd.Particles { }, [th.accent], STYLE)
+sprites [sprites pictures]: ui.sprites("a.png", flodd.SpriteSheet { }, STYLE) { mut d => d.look(d.w, 0.0, 2.0); d.sprite(flodd.Sprite { patch: flodd.Patch { w: 9.0, h: 9.0 }, w: 9.0, h: 9.0, turn: 9.0 }) }
 mouse [mouse]: { let m = ui.mouse(); if m.over() { ui.text("Text", FONT) } }
 list [scrollbars]: ui.list(1000, 40.0, STYLE) CELL
 feed [scrollbars]: ui.feed(1000, flodd.Feed { }, STYLE) CELL
@@ -63,6 +64,7 @@ space_effect [space effects samples pictures]: ui.space_effect(flodd.Effect { id
 space_shadow [space shade]: ui.space(flodd.Camera { }, STYLE) { mut g => g.shadows(0.5); g.block(color: th.accent) }
 space_model [space]: ui.space(flodd.Camera { }, STYLE) { mut g => g.model(flodd.Model { id: 9, data: "" }, flodd.Solid { }) }
 space_crowd [space crowds]: ui.space(flodd.Camera { }, STYLE) { mut g => g.crowd(flodd.Crowd { }) }
+space_mesh [space built]: ui.space(flodd.Camera { }, STYLE) { mut g => g.mesh(1, 1, flodd.Solid { }) { mut m => m.quad(flodd.V3 { }, flodd.V3 { x: 1.0 }, flodd.V3 { x: 1.0, y: 1.0 }, flodd.V3 { y: 1.0 }, th.accent) } }
 space_grains [space grains]: ui.space(flodd.Camera { }, STYLE) { mut g => g.grains("", flodd.Grains { }) }
 space_figure [space figures]: ui.space(flodd.Camera { }, STYLE) { mut g => g.figure(flodd.Figure { id: 9, data: "" }, [flodd.Clip { index: 0, seconds: 1.0 }.at(0.5)], flodd.Solid { }) }
 space_sky [space sky]: ui.space(flodd.Camera { }, STYLE) { mut g => g.sky(flodd.Sky { }); g.block(gloss: flodd.METAL) }
@@ -145,9 +147,17 @@ pick_file: w.pick_file(".csv", .Start)
 copy_text: w.copy_text("Text")
 buzz: w.buzz(.Tick)
 hold: { let c = w.hold(.Start); c.hear(mut w, .Start); if c.hit("F") { 1.0 } else { c.way().x } }
+rumble: w.rumble(0, 1.0, 0.5, 200)
+asset: let _ = w.asset("fox.txt", .Done)
 catch_mouse: { let c = w.catch_mouse(.Start); c.hear(mut w, .Start); if c.hit(.Left) { 1.0 } else { c.x } }
 walk: { let all = flodd.Walls.new(); all.block(flodd.Solid { }); let who = flodd.Walker { }; all.walk(mut who, flodd.V3 { x: 1.0 }, 0.02); who.at.x }
 walls_ray: { let all = flodd.Walls.new(); all.block(flodd.Solid { }); if all.ray(flodd.V3 { x: s.count.to_f32() }, flodd.V3 { x: 1.0 }) is .Some(hit) { hit.far } else { 0.0 } }
+walls_mesh: { let all = flodd.Walls.new(); all.mesh(flodd.Solid { }) { mut m => m.quad(flodd.V3 { }, flodd.V3 { z: 1.0 }, flodd.V3 { x: 1.0, z: 1.0 }, flodd.V3 { x: 1.0 }) }; let who = flodd.Walker { }; all.walk(mut who, flodd.V3 { x: 1.0 }, 0.02); who.at.x }
+bodies: { let all = flodd.Bodies.new(); let _ = all.wall(flodd.Solid { }); let _ = all.block(flodd.Solid { }); let walls = flodd.Walls.new(); all.step(0.02); all.stand_in(mut walls); all.push(flodd.Walker { }, flodd.V3 { x: 1.0 }, 1.0, 0.02); all.place(0).at.y }
+near: { let all = flodd.Near.new(); all.fill(s.count, 9.0) { i => (i.to_f32(), 1.0) }; let sum = 0.0f32; all.each(1.0, 1.0, 9.0) { _, x, _ => sum += x }; sum }
+tile_map: { let m = flodd.TileMap.of(["..#"], 32.0, "#", ""); let who = flodd.Runner { vx: s.count.to_f32() }; m.go(mut who, 0.02); who.x }
+flow_field: { let f = flodd.FlowField.new(); f.fill(9, 9, [(3, 3)]) { c, _ => if c == s.count.to_i32() { 0 } else { 1 } }; f.towards(s.count.to_f32(), 1.0).0 }
+flat_bodies: { let b = flodd.FlatBodies.new(); let i = b.block(s.count.to_f32(), 0.0, 9.0, 9.0); let _ = b.ball(5.0, 90.0, 9.0); b.step(0.02); b.place(i).0 }
 full_screen: w.full_screen(.On)
 stay_awake: w.stay_awake(true)
 play: w.play(flodd.Sound { url: "a.mp3" }, .Start)

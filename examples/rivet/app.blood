@@ -1,0 +1,163 @@
+/// Rivet: a small copper robot runs and jumps through an old clockwork to its bells. The levels are texts, `flodd.TileMap` stops who moves in them, and `ui.sprites`
+/// draws all of it. It is played with keys, a gamepad or two thumbs.
+namespace rivet
+
+@derive(Copy, Eq, flodd.Keep)
+enum Msg { Start, Held, Play, Trial(u64), Title, Tick(f32), Walk(flodd.Lean), Press(flodd.Finger) }
+
+@derive(Copy, Eq, flodd.Keep)
+enum Page { Title, Play, Rest, Won, Trial, Over }
+
+@derive(flodd.Keep)
+struct State {
+    page: Page = .Title
+    held: flodd.Controls = flodd.Controls.new()
+    works: Works = Works { }
+    level: u64 = 0
+    walk: flodd.Lean = flodd.Lean { }
+    /// A jump was asked for since the last step, and a thumb is on the button.
+    jump: bool = false
+    thumb: bool = false
+    /// Of the levels before.
+    cogs: u64 = 0
+    breaks: u64 = 0
+    time: f32 = 0.0
+    /// The benchmark that runs, its pictures and how long it took, and what its steps still have to catch up with.
+    weight: u64 = 0
+    pictures: u64 = 0
+    behind: f32 = 0.0
+}
+
+/// How long the way of each benchmark is, and how many mites are on it.
+const WEIGHTS: [(u64, u64); 3] = [(0, 0), (1200, 1000), (6000, 12000)]
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { s.works = Works.of(0); s.held = w.hold(.Held) }
+        .Held => { s.held.hear(mut w, .Held); s.pressed() }
+        .Play => s.go_on()
+        .Trial(k) => { s.weight = k; s.works = Works.long(WEIGHTS[k].0, WEIGHTS[k].1); s.page = .Trial; s.pictures = 0; s.behind = 0.0; s.time = 0.0 }
+        .Title => { s = State { held: s.held.clone(), works: Works.of(0) } }
+        .Walk(a) => s.walk = a
+        .Press(f) => { if f.phase is .Down { s.jump = true }; s.thumb = f.phase is .Down | .Move }
+        .Tick(t) => {
+            let breaks = s.works.breaks
+            s.move_on(t)
+            if s.page is .Play && s.works.breaks > breaks { for p in s.held.pads { w.rumble(p.id, 1.0, 0.4, 220) } }
+        }
+    }
+}
+
+/// What the button in the middle of a page does.
+priv fn State.go_on(mut s: State) {
+    match s.page {
+        .Rest => { s.page = .Play }
+        .Won if s.level < 2 => {
+            s.cogs += s.works.cogs
+            s.breaks += s.works.breaks
+            s.time += s.works.time
+            s.level += 1
+            s.works = Works.of(s.level)
+            s.page = .Play
+        }
+        _ => { s.level = 0; s.cogs = 0; s.breaks = 0; s.time = 0.0; s.weight = 0; s.works = Works.of(0); s.page = .Play }
+    }
+}
+
+priv fn State.pressed(mut s: State) {
+    let leap = s.held.hit("Space") || s.held.hit("Up") || s.held.hit("W") || s.held.hit("Pad A")
+    if s.page is .Play {
+        if leap { s.jump = true }
+        if s.held.hit("P") || s.held.hit("Escape") || s.held.hit("Pad Start") { s.page = .Rest }
+        return
+    }
+    if s.page is .Trial { return }
+    if s.held.hit("Enter") || s.held.hit("Space") || s.held.hit("Pad A") || s.held.hit("Pad Start") { s.go_on(); return }
+    if s.page is .Title | .Over {
+        for (key, k) in [("B", 1u64), ("N", 2)] { if s.held.hit(key) { s.works = Works.long(WEIGHTS[k].0, WEIGHTS[k].1); s.weight = k; s.page = .Trial; s.pictures = 0; s.behind = 0.0; s.time = 0.0 } }
+    }
+}
+
+/// One picture later.
+priv fn State.move_on(mut s: State, t: f32) {
+    match s.page {
+        .Play => {
+            let way = s.walk.plus(s.held.way())
+            let held = s.thumb || s.held.has("Space") || s.held.has("Up") || s.held.has("W") || s.held.has("Pad A")
+            s.works.step(Wish { way: if way.x.abs() < 0.2 { 0.0 } else { way.x }, jump: std.mem.replace(mut s.jump, false), held, down: way.y < -0.6 }, t)
+            if s.works.done { s.page = .Won }
+        }
+        // Behind the title Rivet finds its way alone.
+        .Title => { s.works.step(s.works.pilot(), t); if s.works.done || s.works.breaks > 2 { s.works = Works.of(0) } }
+        .Trial => {
+            s.pictures += 1
+            s.time += t
+            s.behind = std.f32.min(s.behind + t, 0.05)
+            while s.behind >= 0.016 { s.behind -= 0.0166667; s.works.step(s.works.pilot(), 0.0166667) }
+            if s.time >= 40.0 { s.page = .Over }
+        }
+        _ => { }
+    }
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.dark().with_accent(.Some(flodd.Color.hex(0xffb25a)))
+    let window = ui.window()
+    ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: flodd.Color.hex(0x1d2145) }) { mut ui =>
+        ui.every_frame(s.page is .Play | .Title | .Trial) { t => .Tick(t) }
+        ui.label("The clockwork")
+        clockwork(s.works, std.f32.max(std.f32.min(window.w / 560.0, window.h / 430.0), 0.6) * (if s.weight == 2 { 0.45 } else { 1.0 }), mut ui)
+        let edge = ui.insets
+        let pad = flodd.Insets { l: edge.l + 20.0, t: edge.t + 14.0, r: edge.r + 20.0, b: edge.b + 20.0 }
+        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad }) { mut ui =>
+            if s.page is .Trial {
+                ui.text("${s.works.mites.len()} mites on ${s.works.map.wide * s.works.map.tall} squares", th.body())
+            } else if s.page is .Play {
+                let time = (s.time + s.works.time).to_u64()
+                ui.text("Level ${s.level + 1}, ${s.cogs + s.works.cogs} cogs, $time s", th.body())
+                if !ui.has_mouse() { thumbs(s, th, mut ui) }
+            }
+        }
+        if s.page is .Play | .Trial { return }
+        ui.scroll(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center, gap: 16.0, pad, bg: flodd.Color { r: 15, g: 12, b: 34, a: 150 } }) { mut ui => page(s, th, mut ui) }
+    }
+}
+
+priv fn page(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let middle = flodd.TextStyle { align: .Center, ..th.body() }
+    match s.page {
+        .Rest => { ui.heading("A short rest", th.title()); ui.button("Go on", th, .Play); ui.text_button("Give up", th, .Title) }
+        .Won => {
+            let last = s.level == 2
+            ui.heading(if last { "All bells ring" } else { "The bell rings" }, th.title())
+            ui.text("${s.cogs + s.works.cogs} cogs in ${(s.time + s.works.time).to_u64()} seconds, ${s.breaks + s.works.breaks} repairs", middle)
+            ui.button(if last { "Once more" } else { "Next level" }, th, .Play)
+        }
+        .Over => {
+            ui.heading("${(s.pictures.to_f32() / std.f32.max(s.time, 0.001) + 0.5).to_u64()} pictures a second", th.title())
+            ui.text("${s.pictures} pictures in ${s.time.to_u64()} seconds", middle)
+            ui.button("To the start", th, .Title)
+        }
+        _ => {
+            ui.heading("Rivet", flodd.TextStyle { size: 48.0, color: th.accent, ..th.title() })
+            ui.text("The bells of the clockwork are silent. Run, leap and slide down the walls to ring them.", middle)
+            ui.text(if ui.has_mouse() { "A and D or the arrows run, Space leaps, longer for a higher leap, P rests" } else { "The left thumb runs, the right one leaps" }, middle)
+            ui.button("Wind it up", th, .Play)
+            ui.wrap(flodd.Style { w: .Fill, gap: 8.0, main: .Center }) { mut ui =>
+                ui.text_button("Benchmark", th, .Trial(1))
+                ui.text_button("Heavy benchmark", th, .Trial(2))
+            }
+        }
+    }
+}
+
+priv fn thumbs(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.row(flodd.Style { w: .Fill, main: .Between, cross: .End }) { mut ui =>
+        ui.label("Run")
+        ui.stick(s.walk, 128.0, th) { a => .Walk(a) }
+        ui.label("Leap")
+        ui.touches(flodd.Style { w: .Px(96.0), h: .Px(96.0), radius: 48.0, bg: th.accent.alpha(if s.thumb { 255 } else { 190 }), main: .Center, cross: .Center }, { _, f => .Press(f) }) { mut ui =>
+            ui.text("Leap", flodd.TextStyle { color: th.on_accent, ..th.body() })
+        }
+    }
+}

@@ -1,0 +1,62 @@
+/// The rules of the world, without a screen.
+namespace delve
+
+const BEAT_OF_60: f32 = 0.016666668
+
+priv fn started() -> State { let s = State { }; s.begin(.Play); s }
+
+test "the same seed makes the same world, and a plot is whole once those around it are there" {
+    let (a, b) = (World.new(7), World.new(7))
+    for k in 30..35i32 { for i in 30..35i32 { let _ = a.make(i, k) } }
+    for k in 30..35i32 { for i in 30..35i32 { let _ = b.make(34 - i + 30, k) } }
+    let .Some(p) = place_of(32, 32) else { assert false; return }
+    assert a.plots[p].whole && a.plots[p].cells == b.plots[p].cells
+    assert !a.plots[p - 2].whole
+    assert !a.make(32, 32)
+}
+
+test "the hero falls onto the ground and stands there, and walls stop them" {
+    let s = started()
+    for _ in 0..120u64 { s.walk(BEAT_OF_60) }
+    assert s.stands && s.world.fits(s.at) && !s.world.fits(s.at.plus(flodd.V3 { y: -0.1 }))
+    let (x, y, z) = (s.at.x.floor().to_i32(), s.at.y.floor().to_i32(), s.at.z.floor().to_i32())
+    for dy in 0..4i32 { for dz in -3..4i32 { s.world.put(x, y + dy, z + dz, AIR); s.world.put(x + 1, y + dy, z + dz, BRICK) } }
+    s.turn = -90.0
+    s.stick = flodd.Lean { y: 1.0 }
+    for _ in 0..60u64 { s.walk(BEAT_OF_60) }
+    assert s.at.x < (x + 1).to_f32() - 0.29 && s.at.x > (x + 1).to_f32() - 0.4
+}
+
+test "a ray meets the nearest block, and digging and building change it" {
+    let s = started()
+    for _ in 0..120u64 { s.walk(BEAT_OF_60) }
+    s.tilt = -88.0
+    s.move_on(BEAT_OF_60)
+    let .Some(a) = s.aim else { assert false; return }
+    assert a.fy == a.y + 1 && a.y == s.at.y.to_i32() - 1
+    let what = s.world.at(a.x, a.y, a.z)
+    s.dig()
+    assert s.world.at(a.x, a.y, a.z) == AIR
+    // Not where the hero stands, but where the next ray ends after they stepped aside.
+    s.hand = 4
+    let .Some(p) = place_of(a.x >> 4, a.z >> 4) else { assert false; return }
+    let changes = s.world.plots[p].changes
+    s.world.put(a.x, a.y, a.z, BRICK)
+    assert s.world.at(a.x, a.y, a.z) == BRICK && s.world.plots[p].changes == changes + 1 && what != AIR
+}
+
+test "the spiral visits each place once" {
+    let seen: Vec<(i32, i32)> = []
+    for n in 0..81i32 { let p = spiral(n); assert !seen.contains(p) && p.0.abs() <= 4 && p.1.abs() <= 4; seen.push(p) }
+}
+
+test "the flight goes on by itself and is drawn" {
+    provide { std.sys.Host } {
+        let fonts = flodd.Fonts.unpack(std.sys.Fs.read("assets/WorkSans.fonts")?)?
+        let app = flodd.App.new<State, Msg>(State { }, move fonts, 200.0, 140.0)
+        app.send(.Start, on, PARTS)
+        app.send(.Bench(4), on, PARTS)
+        for i in 0..30u64 { let _ = app.frame(i.to_f64() * 16.0, view, on, PARTS) }
+        assert app.state.steps >= 28 && app.state.page is .Bench
+    }
+}

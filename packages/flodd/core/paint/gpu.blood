@@ -24,7 +24,8 @@ namespace flodd.gpu
 ///       8 and 9 are icons that fade from the first colour to the second. 8 does so along a line: word 6 is how
 ///       far it is at the upper left corner, 0 to 1, and word 3 how much further it gets along the upper and along the left
 ///       side, as two `i16`, 32767 being the first half of this word. 9 does so around a point: word 3 is
-///       that point from the upper left corner in half pixels, and word 6 is 1 by the radius
+///       that point from the upper left corner in half pixels, and word 6 is 1 by the radius.
+///       10 is a sprite, whose words `place_sprites` describes
 pub const WORDS: u64 = 8
 
 priv const GLYPH: u32 = 1 << 16
@@ -36,6 +37,7 @@ priv const FLOODED: u32 = 5 << 16
 pub const LEAF: u32 = 7 << 16
 pub const FADE: u32 = 8 << 16
 pub const ROUND: u32 = 9 << 16
+pub const SPRITE: u32 = 10 << 16
 
 /// The key of the covered part that large icons share, and how wide it is.
 priv const SOLID: u64 = 1
@@ -61,6 +63,8 @@ pub const LOOK: u32 = 4
 pub const INTO: u32 = 6
 /// `CUT`, `NO_TEXTURE`, instance, count: as much as these instances cover goes from the texture.
 pub const CUT: u32 = 7
+/// `CLIP`, left and upper edge, instance, right and lower edge: from there on only this part of the window is drawn, or all of it when it is empty.
+pub const CLIP: u32 = 8
 pub const NO_TEXTURE: u64 = 0xffffffff
 pub const STEP_WORDS: u64 = 4
 
@@ -113,6 +117,9 @@ pub struct Batch {
     count: u64 = 0
     /// Its places are the numbers of the textures.
     pictures: flodd.shelf.Shelf = flodd.shelf.Shelf.new()
+    /// Where the shapes are that an app built for this space, by their numbers there.
+    homes: Vec<u32> = []
+    homes_of: u64 = 0
     /// The effects whose shader the host has.
     shaders: Vec<u64> = []
     runs: Vec<Run> = []
@@ -177,7 +184,7 @@ priv fn Batch.start_over(mut b: Batch, list: flodd.DisplayList, fonts: flodd.Fon
 pub fn Batch.steps(mut b: Batch, mut out: [u32], parts: flodd.Parts = flodd.Parts { }) -> u64 {
     let count = b.runs.len()
     for p in b.pictures.places { if p.state is .Gone | .Blank | .Here { count += 1 } }
-    if parts.behind { for r in b.runs { if r.behind is .Some(_) { count += 1 } } }
+    if parts.behind { for r in b.runs { if r.behind is .Some(_) && r.op != CLIP { count += 1 } } }
     if count * STEP_WORDS > out.len() { return count * STEP_WORDS }
     let at: u64 = 0
     for i in 0..b.pictures.places.len() {
@@ -191,8 +198,13 @@ pub fn Batch.steps(mut b: Batch, mut out: [u32], parts: flodd.Parts = flodd.Part
         if p.state is .Here { step(mut out, mut at, LOAD, i, p.w, p.h) }
     }
     for r in b.runs {
-        if parts.behind && r.behind is .Some(s) {
+        if parts.behind && r.op != CLIP && r.behind is .Some(s) {
             step(mut out, mut at, BEHIND, pair(s.area.x0, s.area.y0).to_u64(), pair(s.area.x1, s.area.y1), s.halves | (s.sigma * 4096.0 + 0.5).to_u32() << 8)
+        }
+        if parts.sprites && r.op == CLIP {
+            let area = if r.behind is .Some(s) { s.area } else { flodd.NOTHING }
+            step(mut out, mut at, CLIP, pair(area.x0, area.y0).to_u64(), r.first.to_u32(), pair(area.x1, area.y1))
+            continue
         }
         if parts.turn && r.op == INTO && r.place != NO_TEXTURE { b.pictures.places[r.place].state = if r.waits { .Due } else { .Loaded } }
         step(mut out, mut at, r.op, r.place, r.first.to_u32(), r.count)
@@ -357,7 +369,7 @@ fn Batch.pass(mut b: Batch, list: flodd.DisplayList, cmds: [flodd.Cmd], fonts: f
             .Leaf { id, lies, alpha } => {
                 if parts.turn { flodd.place_leaf(mut b, mut boxes, clip, list, id, lies, alpha, scale, parts) }
             }
-            .Film { rect, id, radius, alpha } => flodd.place_extra(mut b, mut boxes, clip, list, id, rect, radius, alpha, scale, parts)
+            .Film { rect, id, radius, alpha } => flodd.place_extra(mut b, mut boxes, clip, view, list, id, rect, radius, alpha, scale, parts)
             .Text { x, y, size, color, face, gap, at, len } => {
                 if color.a == 0 { continue }
                 let text = list.text[at..at + len]
@@ -386,6 +398,12 @@ fn Batch.pass(mut b: Batch, list: flodd.DisplayList, cmds: [flodd.Cmd], fonts: f
 /// The next instance needs this texture.
 fn Batch.bind(mut b: Batch, place: u64) {
     if b.runs.is_empty() || b.runs[b.runs.len() - 1].place != place || b.runs[b.runs.len() - 1].op != BIND { b.runs.push(Run { place, first: b.count }) }
+}
+
+/// The chip cuts the instances from `first` on, up to the next one.
+fn Batch.cut_to(mut b: Batch, area: flodd.Box2, first: u64) {
+    b.runs.push(Run { op: CLIP, place: NO_TEXTURE, first, behind: .Some(flodd.Behind { area }) })
+    b.runs.push(Run { op: CLIP, place: NO_TEXTURE, first: b.count })
 }
 
 /// The next layer of a look needs a copy of what is drawn so far.

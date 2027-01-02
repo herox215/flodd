@@ -1,8 +1,14 @@
 /// Opens a built website on this computer, and on an Android phone at its USB cable: `flodd serve FOLDER [PORT]`. Browsers install apps
-/// only from https and from localhost, so the phone gets the page as its own localhost, through adb.
+/// only from https and from localhost, so the phone gets the page as its own localhost, through adb. With `--pace` each page that shows it says how long its pictures take.
 namespace command.live
 
-fn serve(folder: str, wish: u64) -> u8 needs { Outside, std.sys.Env } fails { command.Refused, std.sys.IoError } {
+/// What the pages load first with `--pace`.
+priv const PACE: str = "<script src=\"/pace.js\"></script>"
+/// No page needs more words for it.
+priv const LONGEST: u64 = 400
+
+fn serve(folder: str, wish: u64, pace: bool) -> u8 needs { Outside, std.sys.Env } fails { command.Refused, std.sys.IoError } {
+    let script = if pace { std.sys.Fs.read("${std.sys.Env.var("FLODD_HOME") ?? "."}/platform/dev/pace.js")? } else { [] }
     if !is_folder(folder) || !std.sys.Fs.list(folder)?.any({ e => e.name.ends_with(".html") }) { fail command.tools.refuse("$folder has no page, such as index.html") }
     let http = listen(wish)?
     let port = "tcp:${http.port}"
@@ -12,7 +18,13 @@ fn serve(folder: str, wish: u64) -> u8 needs { Outside, std.sys.Env } fails { co
     command.say(if phone { "The same address works on the phone." } else { "No phone with USB debugging found." })?
     let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
     let trouble: Result<(), std.sys.IoError> = try {
-        while std.sys.Signals.try_recv(signals)? is .None { for r in http.turn(100)? { send_file(mut http, folder, r) } }
+        while std.sys.Signals.try_recv(signals)? is .None {
+            for r in http.turn(100)? {
+                if pace && r.path == "/pace" && r.method == "POST" { command.say(paced(r.body))?; http.answer(r.from, "200 OK", "text/plain", b""); continue }
+                if pace && r.path == "/pace.js" { http.answer(r.from, "200 OK", type_of(r.path), script); continue }
+                send_file(mut http, folder, r, pace)
+            }
+        }
     }
     std.sys.Signals.close(move signals) ?? ()
     http.close() ?? ()
@@ -20,7 +32,17 @@ fn serve(folder: str, wish: u64) -> u8 needs { Outside, std.sys.Env } fails { co
     0
 }
 
-priv fn send_file(mut http: Http, folder: str, r: Request) needs { std.sys.Fs, std.sys.Net, std.os.Libc } {
+/// A page that says how long its pictures take, also when it was written without a head.
+fn with_pace(page: str) -> str { if page.contains("<head>") { command.tools.replace_first(page, "<head>", "<head>$PACE") } else { "$page$PACE" } }
+
+/// One line of what a page said, whoever that was.
+fn paced(body: [u8]) -> str {
+    let line: Vec<u8> = []
+    for c in body[0..std.num.min(body.len(), LONGEST)] { if c >= ' ' && c <= '~' { line.push(c) } }
+    std.text.from_utf8_lossy(line)
+}
+
+priv fn send_file(mut http: Http, folder: str, r: Request, pace: bool) needs { std.sys.Fs, std.sys.Net, std.os.Libc } {
     let more = "Cache-Control: no-cache\r\n"
     let name = decoded(r.path)
     if (r.method != "GET" && r.method != "HEAD") || !name.starts_with("/") || name.split("/").contains("..") { http.missing(r.from); return }
@@ -29,16 +51,17 @@ priv fn send_file(mut http: Http, folder: str, r: Request) needs { std.sys.Fs, s
         if !name.ends_with("/") { http.answer(r.from, "301 Moved Permanently", "text/plain", b"", "Location: ${r.path}/\r\n"); return }
         path.push("index.html")
     }
-    let body = std.sys.Fs.read(path) ?? { no_page(mut http, folder, r.from); return }
+    let body = std.sys.Fs.read(path) ?? { no_page(mut http, folder, r.from, pace); return }
+    if pace && path.ends_with(".html") { body = std.bytes.of_str(with_pace(std.text.from_utf8_lossy(body))) }
     http.answer(r.from, "200 OK", type_of(path), body, more)
 }
 
 /// Answers an address without a file as the servers of websites do, with the page 404.html if there is one. That knows the folder of its website
 /// on its server, and here it is the root.
-priv fn no_page(mut http: Http, folder: str, id: u64) needs { std.sys.Fs, std.sys.Net, std.os.Libc } {
+priv fn no_page(mut http: Http, folder: str, id: u64, pace: bool) needs { std.sys.Fs, std.sys.Net, std.os.Libc } {
     let page = command.read_text("$folder/404.html") ?? { http.missing(id); return }
     if command.tools.between(page, "<base href=\"", "\"") is .Some((from, to)) { page = "${page[0..from]}/${page[to..page.len()]}" }
-    http.answer(id, "404 Not Found", "text/html", std.bytes.of_str(page), "Cache-Control: no-cache\r\n")
+    http.answer(id, "404 Not Found", "text/html", std.bytes.of_str(if pace { with_pace(page) } else { page }), "Cache-Control: no-cache\r\n")
 }
 
 fn is_folder(path: str) -> bool needs { std.sys.Fs } { match move try std.sys.Fs.stat(path) { .Ok(s) => s.kind is .Dir, .Err(_) => false } }

@@ -1,0 +1,272 @@
+/// Hedgerow: ants by the hundred march to a cabbage, and hedges, snapdragons, nettles and puffballs keep them from it. `flodd.FlowField` tells every ant its way, also
+/// around a hedge that grew just now. It is played with a mouse, a finger, keys or a gamepad.
+namespace hedgerow
+
+@derive(Copy, Eq, flodd.Keep)
+enum Msg { Start, Held, Play(u64), Go, Trial(u64), Title, Rest, Tool(u64), Wave, Touch(flodd.Finger), Tick(f32, f32, f32, f32, f32) }
+
+@derive(Copy, Eq, flodd.Keep)
+enum Page { Title, Play, Rest, Won, Lost, Trial, Over }
+
+@derive(flodd.Keep)
+struct State {
+    page: Page = .Title
+    held: flodd.Controls = flodd.Controls.new()
+    garden: Garden = Garden { }
+    level: u64 = 0
+    /// Which of `PLANTS` grows next, or the spade after them, and the square where.
+    tool: u64 = 0
+    cell: (i32, i32) = MIDDLE
+    /// The square shows since the mouse, a finger or a key moved it. How long a key is held for the next one.
+    shown: bool = false
+    hop: f32 = 0.0
+    mouse: flodd.Lean = flodd.Lean { }
+    /// The window is higher than wide.
+    upright: bool = false
+    /// Which of `SAYS` shows, and for how long still.
+    say: u64 = 0
+    says: f32 = 0.0
+    /// The benchmark that runs, its pictures and how long it took, and what its steps still have to catch up with.
+    weight: u64 = 0
+    pictures: u64 = 0
+    time: f32 = 0.0
+    behind: f32 = 0.0
+}
+
+const SPADE: u64 = 4
+const MIDDLE: (i32, i32) = (12, 7)
+const RED: flodd.Color = flodd.Color { r: 184, g: 40, b: 26 }
+const SAYS: [str; 3] = ["Not enough nectar", "Nothing can grow here", "The ants need a way to the cabbage"]
+/// Squares across and down and the ants of each benchmark.
+const WEIGHTS: [(u64, u64, u64); 3] = [(0, 0, 0), (64, 36, 3000), (144, 81, 20000)]
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { s.show(); s.held = w.hold(.Held) }
+        .Held => { s.held.hear(mut w, .Held); s.pressed() }
+        .Play(level) => s.begin(level)
+        .Go => s.page = .Play
+        .Trial(k) => s.begin_trial(k)
+        .Title => { s.page = .Title; s.weight = 0; s.show() }
+        .Rest => if s.page is .Play { s.page = .Rest }
+        .Tool(k) => s.tool = k
+        .Wave => s.garden.call()
+        .Touch(f) => s.touched(f)
+        .Tick(t, x, y, wide, high) => {
+            let leaves = s.garden.leaves
+            s.upright = high > wide
+            let mouse = flodd.Lean { x, y }
+            if mouse != s.mouse && s.page is .Play {
+                if s.mouse.length() > 0.0 { s.cell = s.garden.square_at(x, y, wide, high); s.shown = true }
+                s.mouse = mouse
+            }
+            s.move_on(std.f32.min(t, 0.0333), t)
+            if s.garden.leaves < leaves && s.page is .Play { for p in s.held.pads { w.rumble(p.id, 0.6, 0.2, 120) } }
+        }
+    }
+}
+
+/// The garden behind the title, where the ants come at once.
+priv fn State.show(mut s: State) { s.garden = Garden.of(0, s.upright); s.garden.nectar = 300; s.garden.calm = 0.5 }
+
+priv fn State.begin(mut s: State, level: u64) {
+    s.level = level
+    s.garden = Garden.of(level, s.upright)
+    s.page = .Play
+    s.weight = 0
+    s.tool = 0
+    s.says = 0.0
+    s.cell = (s.garden.map.wide.to_i32() / 2, s.garden.map.tall.to_i32() / 2)
+    s.shown = false
+}
+
+priv fn State.begin_trial(mut s: State, k: u64) {
+    s.weight = k
+    s.garden = Garden.large(WEIGHTS[k].0, WEIGHTS[k].1, WEIGHTS[k].2)
+    s.page = .Trial
+    s.pictures = 0
+    s.time = 0.0
+    s.behind = 0.0
+    s.shown = false
+}
+
+/// A finger or the mouse goes down or moves on the garden. Hedges and the spade follow it.
+priv fn State.touched(mut s: State, f: flodd.Finger) {
+    if !(s.page is .Play) { return }
+    let cell = s.garden.square_at(f.x, f.y, f.w, f.h)
+    match f.phase {
+        .Down => { s.cell = cell; s.shown = true; s.act(true) }
+        .Move => if cell != s.cell { s.cell = cell; if s.tool == 0 || s.tool == SPADE { s.act(false) } }
+        _ => { }
+    }
+}
+
+/// Plants or digs at the square. `tells` is whether it says why it cannot.
+priv fn State.act(mut s: State, tells: bool) {
+    let (c, r) = s.cell
+    if s.tool == SPADE { let _ = s.garden.dig(c, r); return }
+    let (poor, free) = (s.garden.nectar < PLANTS[s.tool].cost, s.garden.map.letter(c, r) == '.')
+    if s.garden.plant(c, r, s.tool) || !tells { return }
+    s.say = if !free { 1 } else if poor { 0 } else { 2 }
+    s.says = 2.0
+}
+
+priv fn State.pressed(mut s: State) {
+    let yes = s.held.hit("Enter") || s.held.hit("Space") || s.held.hit("Pad A")
+    match s.page {
+        .Play => {
+            for k in 0..5u64 { if s.held.hit(["1", "2", "3", "4", "5"][k]) { s.tool = k } }
+            if s.held.hit("Pad R") || s.held.hit("E") { s.tool = (s.tool + 1) % 5 }
+            if s.held.hit("Pad L") || s.held.hit("Q") { s.tool = (s.tool + 4) % 5 }
+            if s.held.hit("N") || s.held.hit("Pad Y") { s.garden.call() }
+            if s.held.hit("P") || s.held.hit("Escape") || s.held.hit("Pad Start") { s.page = .Rest; return }
+            if yes { s.shown = true; s.act(true) }
+        }
+        .Rest => if yes || s.held.hit("P") || s.held.hit("Escape") || s.held.hit("Pad Start") { s.page = .Play }
+        .Title | .Over => {
+            if yes || s.held.hit("Pad Start") { s.begin(0) }
+            if s.held.hit("B") { s.begin_trial(1) }
+            if s.held.hit("N") { s.begin_trial(2) }
+        }
+        .Won => if yes { s.begin((s.level + 1) % 2) }
+        .Lost => if yes { s.begin(s.level) }
+        .Trial => { }
+    }
+}
+
+/// One picture later. `whole` is the time without a limit, for the benchmark.
+priv fn State.move_on(mut s: State, t: f32, whole: f32) {
+    match s.page {
+        .Play => {
+            s.says -= t
+            s.walk(t)
+            s.garden.step(t)
+            if s.garden.leaves == 0 { s.page = .Lost } else if s.garden.won() { s.page = .Won }
+        }
+        // Behind the title a gardener works alone.
+        .Title => { s.garden.tend(); s.garden.step(t); if s.garden.won() || s.garden.leaves == 0 || s.upright != (s.garden.map.tall > s.garden.map.wide) { s.show() } }
+        .Trial => {
+            s.pictures += 1
+            s.time += whole
+            s.behind = std.f32.min(s.behind + whole, 0.05)
+            while s.behind >= 0.016 { s.behind -= 0.0166667; s.garden.step(0.0166667) }
+            if s.time >= 40.0 { s.page = .Over }
+        }
+        _ => { }
+    }
+}
+
+/// Keys and sticks move the square, one at once and more while they are held.
+priv fn State.walk(mut s: State, t: f32) {
+    let way = s.held.way()
+    let x: i32 = if way.x > 0.5 { 1 } else if way.x < -0.5 { -1 } else { 0 }
+    let y: i32 = if way.y > 0.5 { -1 } else if way.y < -0.5 { 1 } else { 0 }
+    if x == 0 && y == 0 { s.hop = 0.0; return }
+    let first = s.hop == 0.0
+    s.hop += t
+    if !first && s.hop < 0.28 { return }
+    if !first { s.hop = 0.2 }
+    s.shown = true
+    s.cell = (std.num.clamp(s.cell.0 + x, 0, s.garden.map.wide.to_i32() - 1), std.num.clamp(s.cell.1 + y, 0, s.garden.map.tall.to_i32() - 1))
+}
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.light().with_accent(.Some(flodd.Color.hex(0x2f7d3f)))
+    let window = ui.window()
+    ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: flodd.Color.hex(0x4f8a45) }) { mut ui =>
+        let m = ui.mouse()
+        let (x, y) = if m.here { (m.x, m.y) } else { (0.0f32, 0.0f32) }
+        ui.every_frame(s.page is .Play | .Title | .Trial) { t => .Tick(t, x, y, window.w, window.h) }
+        ui.label("The garden")
+        ui.touch(flodd.Style { w: .Fill, h: .Fill }, { f => .Touch(f) }) { mut ui => meadow(s, window, mut ui) }
+        let edge = ui.insets
+        let pad = flodd.Insets { l: edge.l + 10.0, t: edge.t + 10.0, r: edge.r + 10.0, b: edge.b + 10.0 }
+        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad }) { mut ui =>
+            if s.page is .Trial {
+                plate(th, mut ui) { mut ui => ui.text("${s.garden.ants.len()} ants on ${s.garden.map.wide * s.garden.map.tall} squares, ${s.garden.shooters.len()} plants, ${s.garden.seeds.len()} seeds", th.body()) }
+            } else if s.page is .Play { top(s, th, mut ui); tools(s, window, th, mut ui) }
+        }
+        if s.page is .Play | .Trial { return }
+        ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center, pad: flodd.Insets.all(16.0) }) { mut ui =>
+            let card = flodd.Style { w: .Px(std.f32.min(window.w - 32.0, 520.0)), cross: .Center, gap: 14.0, pad: flodd.Insets.all(24.0), radius: 24.0, bg: th.surface.alpha(252) }
+            ui.scroll(card) { mut ui => page(s, th, mut ui) }
+        }
+    }
+}
+
+priv fn plate(th: flodd.Theme, mut ui: flodd.Ui<Msg>, body: (mut flodd.Ui<Msg>) -> ()) {
+    ui.wrap(flodd.Style { pad: flodd.Insets { l: 14.0, t: 6.0, r: 14.0, b: 6.0 }, gap: 16.0, radius: 16.0, main: .Center, bg: th.surface }, body)
+}
+
+priv fn top(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let g = s.garden
+    plate(th, mut ui) { mut ui =>
+        ui.text("Wave ${g.wave} of $WAVES", th.body())
+        ui.text("${g.leaves} leaves", flodd.TextStyle { color: if g.leaves < 6 { RED } else { th.text }, ..th.body() })
+        ui.text("${g.nectar} nectar", th.body())
+    }
+}
+
+/// What can be planted, and above it what there is to say.
+priv fn tools(s: State, window: flodd.Size, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let g = s.garden
+    ui.column(flodd.Style { w: .Fill, cross: .Center, gap: 8.0 }) { mut ui =>
+        if s.says > 0.0 {
+            plate(th, mut ui) { mut ui => ui.text(SAYS[s.say], th.body()) }
+        } else if g.hidden == 0 && g.ants.is_empty() && g.wave < WAVES {
+            ui.button("Wave ${g.wave + 1} comes in ${std.f32.ceil(std.f32.max(g.calm, 0.0)).to_u64()} s", th, .Wave)
+        } else if s.tool < SPADE { plate(th, mut ui) { mut ui => ui.text(PLANTS[s.tool].what, th.note()) } }
+        ui.wrap(flodd.Style { gap: 6.0, main: .Center }) { mut ui =>
+            for k in 0..5u64 {
+                let (name, cost) = if k == SPADE { ("Spade", 0u64) } else { (PLANTS[k].name, PLANTS[k].cost) }
+                let bg = if s.tool == k { flodd.Color.hex(0xffe08a) } else { th.surface }
+                ui.key(k)
+                ui.label(if k == SPADE { name } else { "$name, $cost nectar" })
+                ui.tappable(flodd.Style { w: .Least(64.0), h: .Least(64.0), radius: 14.0, bg, main: .Center, cross: .Center }, .Tool(k)) { mut ui =>
+                    ui.column(flodd.Style { cross: .Center }) { mut ui =>
+                        sample(k, sharpness(g, window), mut ui)
+                        ui.text(if k == SPADE { "half" } else { "$cost" }, flodd.TextStyle { color: if cost > g.nectar { RED } else { th.text }, ..th.note() })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn page(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let middle = flodd.TextStyle { align: .Center, ..th.body() }
+    let g = s.garden
+    match s.page {
+        .Rest => { ui.heading("A short rest", th.title()); ui.button("Go on", th, .Go); ui.text_button("Give up", th, .Title) }
+        .Won => {
+            ui.heading("The cabbage is safe", th.title())
+            ui.text("${g.leaves} leaves are left, and ${g.caught} ants went home without one", middle)
+            ui.button("The other garden", th, .Play((s.level + 1) % 2))
+            ui.text_button("To the start", th, .Title)
+        }
+        .Lost => {
+            ui.heading("Only the stalk is left", th.title())
+            ui.text("Wave ${g.wave} of $WAVES ate the last leaf", middle)
+            ui.button("Once more", th, .Play(s.level))
+            ui.text_button("To the start", th, .Title)
+        }
+        .Over => {
+            ui.heading("${(s.pictures.to_f32() / std.f32.max(s.time, 0.001) + 0.5).to_u64()} pictures a second", th.title())
+            ui.text("${s.pictures} pictures in ${s.time.to_u64()} seconds", middle)
+            ui.button("To the start", th, .Title)
+        }
+        _ => {
+            ui.heading("Hedgerow", flodd.TextStyle { size: 48.0, color: th.accent, ..th.title() })
+            ui.text("Ten waves of ants want the cabbage. Let hedges lead them a long way round, past everything that bites.", middle)
+            ui.text(if ui.has_mouse() { "Click to plant, 1 to 5 choose, N calls the next wave, P rests. Arrows and Space do it, too, and so does a gamepad." } else { "Tap to plant, and draw hedges with a finger" }, middle)
+            ui.wrap(flodd.Style { w: .Fill, gap: 12.0, main: .Center }) { mut ui =>
+                ui.button("The green garden", th, .Play(0))
+                ui.button("The four nests", th, .Play(1))
+            }
+            ui.wrap(flodd.Style { w: .Fill, gap: 8.0, main: .Center }) { mut ui =>
+                ui.text_button("Benchmark", th, .Trial(1))
+                ui.text_button("Heavy benchmark", th, .Trial(2))
+            }
+        }
+    }
+}

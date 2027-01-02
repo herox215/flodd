@@ -14,7 +14,10 @@ priv const SAMPLES: [(f32, f32); 4] = [(-0.125, -0.375), (0.375, -0.125), (-0.37
 @derive(Copy)
 priv struct Pin { x: f32, y: f32, w: f32, n: V3, p: V3, spot: Spot2 }
 
-priv struct Face { a: Pin, b: Pin, c: Pin, ink: V3, top: i32, end: i32, shape: u32 }
+/// `of` is the place of its shape, and in the upper byte what its colour has of its own, see [[Corner.color]].
+priv struct Face { a: Pin, b: Pin, c: Pin, ink: V3, top: i32, end: i32, of: u32 }
+@inline(always)
+fn Face.place(f: Face) -> u64 { (f.of & 0xffffff).to_u64() }
 
 fn lay_space(mut c: flodd.raster.Canvas, mut px: [u32], clip: Box2, list: DisplayList, id: u64, rect: Rect, radius: f32, alpha: u8, parts: Parts) {
     for s in list.extras.spaces { if s.id == id { s.lay(mut c, mut px, clip, list, rect, radius, alpha, parts) } }
@@ -100,7 +103,7 @@ priv fn SpaceView.draw_all<K: SceneKind>(s: SpaceView, w: u32, h: u32, covers: [
         for f in faces {
             if f.end <= top || f.top >= end { continue }
             if !any { any = true; for i in 0..cells { depth[i] = 0.0; color[i] = 0 } }
-            let on = s.shapes[f.shape.to_u64()].mesh()
+            let on = s.shapes[f.place()].mesh()
             let cover = if rich && parts.surfaces && on < covers.len() && covers[on] > 0 { Option.Some(covers[on] - 1) } else { Option<u64>.None }
             s.fill(f, w.to_i32(), top, end, pyramids, cover, shades, more, mut depth, mut color, kind, parts)
         }
@@ -177,24 +180,26 @@ fn SpaceView.add_faces<K: SceneKind>(s: SpaceView, k: u64, w: f32, h: f32, mut o
         let whole = pins[first].w > 0.0 && pins[second].w > 0.0 && pins[third].w > 0.0
         // Half of all faces look away.
         if whole && twice(pins[first], pins[second], pins[third]) >= 0.0 || pins[first].w <= 0.0 && pins[second].w <= 0.0 && pins[third].w <= 0.0 { continue }
-        // Its first corner has the colour of a face.
-        let color = m.corners[first].color
+        // The first corner has the colour of a face, and where all sides are flat the last one.
+        let flat = m.seen == THREE_SIDES || m.seen == FLAT_SIDES
+        let color = m.corners[if flat { m.faces[i - 1].to_u64() } else { first }].color
         if !known || color != last { ink = ink_of(one.color, color); last = color; known = true }
-        if whole && m.seen != THREE_SIDES { push_face(mut out, pins[first], pins[second], pins[third], w, h, ink, k.to_u32()); continue }
+        let of = k.to_u32() | (255 - (color >> 24)) << 24
+        if whole && !flat { push_face(mut out, pins[first], pins[second], pins[third], w, h, ink, of); continue }
         let t = [pins[first], pins[second], pins[third]]
-        if m.seen == THREE_SIDES {
+        if flat {
             // The last corner of a face has its normal.
-            let own = pins[m.faces[i - 1].to_u64()]
-            for j in 0..3u64 { t[j].n = V3 { }.plus(undone(own.n, own.w), if t[j].w > 0.0 { t[j].w } else { 1.0 }) }
-            if whole { push_face(mut out, t[0], t[1], t[2], w, h, ink, k.to_u32()); continue }
+            let side = pins[m.faces[i - 1].to_u64()]
+            for j in 0..3u64 { t[j].n = V3 { }.plus(undone(side.n, side.w), if t[j].w > 0.0 { t[j].w } else { 1.0 }) }
+            if whole { push_face(mut out, t[0], t[1], t[2], w, h, ink, of); continue }
         }
         // It reaches behind the eye, so it is cut there.
         let start: Option<Pin> = .None
         let before = t[0]
         for j in 0..3u64 {
             let (a, b) = (t[j], t[(j + 1) % 3])
-            if a.w > 0.0 { push_next(mut out, mut start, mut before, a, w, h, ink, k.to_u32()) }
-            if (a.w > 0.0) != (b.w > 0.0) { push_next(mut out, mut start, mut before, s.cut(a, b, w, h), w, h, ink, k.to_u32()) }
+            if a.w > 0.0 { push_next(mut out, mut start, mut before, a, w, h, ink, of) }
+            if (a.w > 0.0) != (b.w > 0.0) { push_next(mut out, mut start, mut before, s.cut(a, b, w, h), w, h, ink, of) }
         }
     }
 }
@@ -221,9 +226,9 @@ priv fn SpaceView.cut(s: SpaceView, a: Pin, b: Pin, w: f32, h: f32) -> Pin {
 }
 
 /// The next corner of what is left of a cut face.
-priv fn push_next(mut out: Vec<Face>, mut first: Option<Pin>, mut before: Pin, next: Pin, w: f32, h: f32, ink: V3, shape: u32) {
+priv fn push_next(mut out: Vec<Face>, mut first: Option<Pin>, mut before: Pin, next: Pin, w: f32, h: f32, ink: V3, of: u32) {
     if first is .Some(f) {
-        if before.x != f.x || before.y != f.y || before.w != f.w { push_face(mut out, f, before, next, w, h, ink, shape) }
+        if before.x != f.x || before.y != f.y || before.w != f.w { push_face(mut out, f, before, next, w, h, ink, of) }
     } else { first = .Some(next) }
     before = next
 }
@@ -232,11 +237,11 @@ priv fn push_next(mut out: Vec<Face>, mut first: Option<Pin>, mut before: Pin, n
 @inline(always)
 priv fn twice(a: Pin, b: Pin, c: Pin) -> f32 { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
 
-priv fn push_face(mut out: Vec<Face>, a: Pin, b: Pin, c: Pin, w: f32, h: f32, ink: V3, shape: u32) {
+priv fn push_face(mut out: Vec<Face>, a: Pin, b: Pin, c: Pin, w: f32, h: f32, ink: V3, of: u32) {
     if twice(a, b, c) >= 0.0 { return }
     let top = clampf(std.f32.floor(std.f32.min(a.y, std.f32.min(b.y, c.y))), 0.0, h).to_i32()
     let end = clampf(std.f32.ceil(std.f32.max(a.y, std.f32.max(b.y, c.y))), 0.0, h).to_i32()
-    if end > top && std.f32.max(a.x, std.f32.max(b.x, c.x)) > 0.0 && std.f32.min(a.x, std.f32.min(b.x, c.x)) < w { out.push(Face { a, b, c, ink, top, end, shape }) }
+    if end > top && std.f32.max(a.x, std.f32.max(b.x, c.x)) > 0.0 && std.f32.min(a.x, std.f32.min(b.x, c.x)) < w { out.push(Face { a, b, c, ink, top, end, of }) }
 }
 
 /// Draws the part of a face in the rows `top` to `end`, with one of the `pyramids` on it if `cover` says so.
@@ -252,7 +257,9 @@ fn SpaceView.fill<K: SceneKind>(s: SpaceView, f: Face, w: i32, top: i32, end: i3
     let (dw_b, dw_c) = (b.w - a.w, c.w - a.w)
     let x0 = clampf(std.f32.floor(std.f32.min(a.x, std.f32.min(b.x, c.x))), 0.0, w.to_f32()).to_i32()
     let x1 = clampf(std.f32.ceil(std.f32.max(a.x, std.f32.max(b.x, c.x))), 0.0, w.to_f32()).to_i32()
-    let one = s.shapes[f.shape.to_u64()]
+    let one = s.shapes[f.place()]
+    let own = f.of >> 24
+    if own > 0 { one = Shape { gloss: std.f32.max(one.gloss, (own & 15).to_f32() / 15.0), glow: std.f32.max(one.glow, (own >> 4).to_f32() / 15.0), ..one } }
     let opaque = one.color >> 24 == 255
     let tint = s.meshes[one.mesh()].tint
     let none = Spot2 { x: 0.0, y: 0.0 }

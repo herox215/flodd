@@ -16,8 +16,10 @@ namespace flodd.matter
 
 /// A step in seconds.
 pub const STEP: f32 = 0.016666668
-/// Parts of a step. With fewer of them a high tower cannot carry itself.
-priv const PARTS: u64 = 5
+/// Parts of a step. With fewer of them what is heavy sinks into what carries it.
+priv const PARTS: u64 = 3
+/// How far something that starts to fall gets in a step, for the speed that it has in the end.
+pub const FALLS: f32 = 0.6666667
 
 @inline(always)
 priv fn all(v: f32) -> simd<f32, 4> { std.simd.f32x4.splat(v) }
@@ -108,6 +110,8 @@ pub struct World {
     pub friction: f32 = 0.6
     /// How far the ground reaches along x and z.
     pub ground: f32 = 1.0e9
+    /// Everything stays where z is 0, see [[World.step_in_plane]].
+    pub flat: bool = false
     scale: Scale = Scale { }
     bodies: Vec<Body> = []
     turns: Vec<simd<f32, 4>> = []
@@ -269,14 +273,16 @@ pub fn World.fit(mut w: World) {
 }
 
 /// Lets everything rest that something holds, with the load that each solid carries, so that a high tower stands from the first step on.
-pub fn World.settle(mut w: World) {
+pub fn World.settle(mut w: World) { w.settle_with(alone) }
+
+fn World.settle_with(mut w: World, crew: |mut World, u64| -> ()) {
     w.fit()
     let count = w.bodies.len()
     w.awake.clear()
     for i in 1..count { w.flags[i] &= ~AWAKE; w.wake(i.to_u32()) }
     w.share_out()
-    w.look(alone)
-    w.meet(alone)
+    w.look(crew)
+    w.meet(crew)
     let active: Vec<u32> = []
     for c in 0..w.pairs.len() { if w.pairs[c].n > 0 { active.push(c.to_u32()) } }
     // What holds a solid lies below it, and on both sides of its middle.
@@ -316,7 +322,7 @@ pub fn World.settle(mut w: World) {
         if y.abs() < 0.5 { continue }
         let (up, down) = if y > 0.0 { (p.b.to_u64(), p.a.to_u64()) } else { (p.a.to_u64(), p.b.to_u64()) }
         let b = box[up]
-        if firm[down] && y.abs() > level && b.lane(0) < slop && b.lane(1) < slop && b.lane(2) > -slop && b.lane(3) > -slop { firm[up] = true }
+        if firm[down] && w.is_calm(up) && y.abs() > level && b.lane(0) < slop && b.lane(1) < slop && b.lane(2) > -slop && b.lane(3) > -slop { firm[up] = true }
     }
     let load: Vec<f32> = Vec.filled(count, 0.0)
     for i in 1..count { if firm[i] && w.light[i].0 > 0.0 { load[i] = w.gravity * STEP / PARTS.to_f32() / w.light[i].0 } }
@@ -337,6 +343,12 @@ pub fn World.settle(mut w: World) {
     for n in w.awake { if firm[n.to_u64()] { w.flags[n.to_u64()] &= ~AWAKE; w.calm.push(n) } }
     w.put_away()
     w.woke = false
+}
+
+/// It is so slow that it may come to rest. Nobody threw it before the first step.
+priv fn World.is_calm(w: World, i: u64) -> bool {
+    let (s, unit) = (w.speeds[i], w.scale.unit)
+    dot(xyz(s.a), xyz(s.a)) + dot(xyz(s.b), xyz(s.b)) * 0.1 * unit * unit < 0.02 * unit * unit
 }
 
 /// Moves pairs to the still ones where both lie still, and forgets who rests now. Whoever moves has its pairs, so those of the ones in `calm` are all there is to look at.
@@ -460,7 +472,7 @@ priv fn move_on(mut o: Share, mut key: [u32], g: Grid, s: Scale, mut bodies: [Bo
 }
 
 /// Wakes what the solids hit or no longer hold, and lets rest what is calm.
-priv fn World.go(mut w: World) {
+fn World.go(mut w: World) {
     let count = w.awake.len()
     // Whatever pushes a solid at rest much harder than before wakes it. Deep in a pile all pushes are strong.
     for s in 0..w.shares.len() {
@@ -537,7 +549,7 @@ pub fn World.blast(mut w: World, at: flodd.V3, reach: f32, speed: f32) {
         if w.light[i].0 == 0.0 { continue }
         let d = minus(xyz(w.bodies[i].at), at)
         let l = length(d)
-        if l > reach { continue }
+        if !(l < reach) { continue }
         w.wake(i.to_u32())
         let k = speed * (1.0 - l / reach) / std.f32.max(l, 0.05 * reach)
         let s = w.speeds[i]
@@ -550,12 +562,54 @@ pub fn World.blast(mut w: World, at: flodd.V3, reach: f32, speed: f32) {
 /// How fast something flies from now on.
 pub fn World.throw(mut w: World, i: u32, speed: flodd.V3) { w.speeds[i.to_u64()] = Twin { a: vec(speed, 0.0), b: all(0.0) } }
 
+/// Pushes a solid at the place `at` from its middle until that goes with `speed` along `way`, with no more than `most` newtons for a second.
+fn World.shove(mut w: World, n: u32, at: flodd.V3, way: flodd.V3, speed: f32, most: f32) {
+    let i = n.to_u64()
+    let (s, arm) = (w.speeds[i], cross(at, way))
+    let push = std.f32.min((speed - dot(xyz(s.a), way) - dot(xyz(s.b), arm)) / (w.light[i].0 + w.light[i].1 * dot(arm, arm)), most)
+    if !(push > 0.0) { return }
+    w.wake(n)
+    w.speeds[i] = Twin { a: s.a + vec(times(way, push * w.light[i].0), 0.0), b: s.b + vec(times(arm, push * w.light[i].1), 0.0) }
+}
+
 /// Where a solid is.
 pub fn World.place(w: World, i: u64) -> flodd.V3 { xyz(w.bodies[i].at) }
 
-/// Takes a solid out for good. [[World.put_away]] must follow.
+/// Brings it to a place at once, and there it has no speed.
+fn World.bring(mut w: World, i: u64, at: flodd.V3, quat: simd<f32, 4>) {
+    let r = w.bodies[i].at.lane(3)
+    put(mut w.bodies, mut w.spans, mut w.turns, i, at, r, quat)
+    w.speeds[i] = REST
+}
+
+/// Wakes all that is no farther from a solid than `near`. What rests is as firm as a rock to what hits it, and that must not be so for the heaviest of all.
+fn World.wake_around(mut w: World, n: u32, near: f32) {
+    let (at, span) = (w.bodies[n.to_u64()].at, w.spans[n.to_u64()] + all(near))
+    for i in 1..w.bodies.len() {
+        let d = std.simd.f32x4.to_array(std.simd.f32x4.abs(w.bodies[i].at - at) - span - w.spans[i])
+        if d[0] < 0.0 && d[1] < 0.0 && d[2] < 0.0 { w.wake(i.to_u32()) }
+    }
+}
+
+/// How fast it is.
+fn World.pace(w: World, i: u64) -> flodd.V3 { xyz(w.speeds[i].a) }
+
+/// Takes a solid out for good, and wakes all that it touched. [[World.put_away]] must follow.
 fn World.remove(mut w: World, n: u32) {
     let i = n.to_u64()
+    let k: u64 = 0
+    while k < w.still_pairs.len() {
+        let p = w.still_pairs[k]
+        if p.a != n && p.b != n { k += 1; continue }
+        w.wake(p.a ^ p.b ^ n)
+        let last = w.still_pairs.len() - 1
+        w.still_pairs[k] = w.still_pairs[last]
+        w.still_touches[k] = w.still_touches[last]
+        w.still_pairs.truncate(last)
+        w.still_touches.truncate(last)
+    }
+    // One that moves has its pairs among those of the last step, and what lies on it may rest.
+    for k in 0..w.pairs.len() { let p = w.pairs[k]; if p.a == n || p.b == n { w.pairs[k].n = 0; if p.n > 0 { w.wake(p.a ^ p.b ^ n) } } }
     w.flags[i] &= ~(AWAKE | LARGE)
     w.large.retain { k => k != n }
     w.light[i] = (0.0, 0.0)

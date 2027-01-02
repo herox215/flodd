@@ -273,6 +273,26 @@ static uint32_t start_window(const FloddGl *gl, uint32_t first, int32_t width, i
     return first + page;
 }
 
+#ifdef SPRITES
+// Only what lies in the part of this step is drawn, and in that of the window that is drawn at all.
+static void clip_to(const FloddStep *step, int32_t height, const int32_t part[4]) {
+    int32_t x0 = (int32_t)(step->texture & 0xffff), y0 = (int32_t)(step->texture >> 16), x1 = (int32_t)(step->b & 0xffff), y1 = (int32_t)(step->b >> 16);
+    if (part) {
+        const int32_t right = part[0] + part[2], low = part[1] + part[3];
+        if (!step->b) { x0 = part[0]; y0 = part[1]; x1 = right; y1 = low; }
+        if (x0 < part[0]) x0 = part[0];
+        if (y0 < part[1]) y0 = part[1];
+        if (x1 > right) x1 = right;
+        if (y1 > low) y1 = low;
+    } else if (!step->b) {
+        glDisable(GL_SCISSOR_TEST);
+        return;
+    }
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(x0, height - y1, x1 > x0 ? x1 - x0 : 0, y1 > y0 ? y1 - y0 : 0);
+}
+#endif
+
 // Performs the steps on texture unit 1 and draws in between.
 static bool draw_steps(FloddGl *gl, uint64_t app, int32_t width, int32_t height, const int32_t part[4]) {
     bool ok = true;
@@ -323,6 +343,12 @@ static bool draw_steps(FloddGl *gl, uint64_t app, int32_t width, int32_t height,
             glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
             draw_boxes(step->a, drawn);
             glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+#endif
+#ifdef SPRITES
+        } else if (step->op == FLODD_CLIP) {
+            draw_boxes(drawn, step->a);
+            drawn = step->a;
+            clip_to(step, h, part);
 #endif
 #ifdef LOOKS
         } else if (step->op == FLODD_LOOK) {

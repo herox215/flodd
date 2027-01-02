@@ -1,0 +1,292 @@
+/// The clockwork and who moves in it. It knows nothing of the screen, so a test can play it too.
+namespace rivet
+
+/// The levels: `#` plates, `-` boards to jump through, `^` spikes, `S` springs, `c` cogs, `L` lamps that remember the way, `m` mites, `=` lifts, `H` where
+/// Rivet begins, and `B` the bell at the end.
+const LEVELS: [[str; 13]; 3] = [[
+    "..............................................................................................."
+    "..............................................................................................."
+    "..............................................................................................."
+    "............................................................................cc................."
+    "...........................................................cc.............................c...."
+    "..............cc..........................................----.............----..........ccc..."
+    "..........................ccc...........................................................ccccc.."
+    ".............----..................ccc.............-----........c........----.................."
+    ".......................................................................................#......."
+    ".........cc..........##..-----...#....m..#.........................#...m....cc........##......."
+    "..H................m.##..........#########....c..m........L......-.#########.........###....B.."
+    "#####################################...#########################...########...################"
+    "#####################################...#########################...########...################"
+], [
+    ".................................................................................................."
+    ".................................................................................................."
+    "...............................................................................cc................."
+    "................................ccc..............................................................."
+    "..............................................................................----................"
+    "....................cc.........-----.......................ccc...................................."
+    ".................................................................................................."
+    "..................------.................c................------.........------................c.."
+    "..........c.............................ccc..............................................c..ccc..."
+    ".........................................................#.............................###........"
+    "..H....#......m...............L..........S......#..m....##....L...................#...####....B..."
+    "#############...#######..#########^^########..#############..####^^^#######^^##########.########.."
+    "#############...#######..###################..#############...#########################.########.."
+], [
+    "...................................................................................................."
+    "...................................................................................................."
+    "..........................................cccc...................................ccc................"
+    "...................................................................................................."
+    ".........................................------...ccc..........................-----................"
+    "...............cc.............cc.................-----................cc............................"
+    "..............................................................................................cc...."
+    "..............----..........------.....................=.........c...------...............S........."
+    ".................................................c..c............cc.......................##........"
+    "..............................................=............................m.............###........"
+    "..H.....m..........#...m..#........L....S...................L....................m..L....####....B.."
+    "############..######...########..##########...............#######...########^^########..###########."
+    "############..######^^^########..##########...............#######...##################..###########."
+]]
+
+@derive(Copy, Eq, flodd.Keep)
+struct Mite { at: flodd.Runner, left: bool = true }
+
+/// A board that goes to and fro, `span` to the right of where it began.
+@derive(Copy, Eq, flodd.Keep)
+struct Lift { x: f32, y: f32, from: f32, span: f32, back: bool = false }
+
+/// Dust, sparks and springs that fly off.
+@derive(Copy, Eq, flodd.Keep)
+struct Bit { x: f32, y: f32, vx: f32, vy: f32, left: f32, bright: bool = false }
+
+@derive(flodd.Keep)
+struct Works {
+    map: flodd.TileMap = flodd.TileMap.empty(0, 0, 32.0, "", "")
+    hero: flodd.Runner = flodd.Runner { }
+    left: bool = false
+    gait: f32 = 0.0
+    /// Seconds in which a jump still counts after the edge of a board, and in which a press before the ground counts.
+    late: f32 = 0.0
+    early: f32 = 0.0
+    /// It still rises because the button is held.
+    rises: bool = false
+    /// How much it is squeezed by the ground, from 1 on.
+    squeeze: f32 = 0.0
+    /// Seconds for which it is in pieces.
+    broken: f32 = 0.0
+    breaks: u64 = 0
+    cogs: u64 = 0
+    done: bool = false
+    time: f32 = 0.0
+    /// Where it goes on after a fall.
+    home_x: f32 = 0.0
+    home_y: f32 = 0.0
+    /// What the eye looks at.
+    eye_x: f32 = 0.0
+    eye_y: f32 = 0.0
+    mites: Vec<Mite> = []
+    lifts: Vec<Lift> = []
+    bits: Vec<Bit> = []
+    dice: u32 = 77
+}
+
+/// What the player wants in a step.
+@derive(Copy, Eq)
+struct Wish { way: f32 = 0.0, jump: bool = false, held: bool = false, down: bool = false }
+
+const RUN: f32 = 235.0
+const LEAP: f32 = 650.0
+const PULL: f32 = 2000.0
+
+fn Works.of(level: u64) -> Works { Works.open(flodd.TileMap.of(LEVELS[level % 3], 32.0, "#", "-")) }
+
+/// Lets mites and lifts out of the map.
+fn Works.open(move map: flodd.TileMap) -> Works {
+    let w = Works { map: move map }
+    let (x, y) = w.map.first('H')
+    w.hero = flodd.Runner { x, y: y + 2.0, w: 20.0, h: 28.0 }
+    w.home_x = x
+    w.home_y = y + 2.0
+    w.eye_x = x
+    w.eye_y = y
+    w.map.each('m') { x, y => w.mites.push(Mite { at: flodd.Runner { x, y: y + 4.0, w: 26.0, h: 24.0 } }) }
+    w.map.each('=') { x, y => w.lifts.push(Lift { x, y, from: x, span: 224.0 }) }
+    for y in 0..w.map.tall { for x in 0..w.map.wide {
+        let l = w.map.letter(x.to_i32(), y.to_i32())
+        if l == 'H' || l == 'm' || l == '=' { w.map.set(x, y, ' ') }
+    } }
+    w
+}
+
+/// A long way with hills and holes, full of mites and cogs, for a benchmark: always the same one.
+fn Works.long(wide: u64, mites: u64) -> Works {
+    let map = flodd.TileMap.empty(wide, 48, 32.0, "#", "-")
+    let w = Works { }
+    let ground: u64 = 36
+    for x in 0..wide {
+        let d = w.roll()
+        if x % 7 == 0 && x > 8 { ground = std.num.clamp(ground + (d * 5.0).to_u64(), 24, 42) - 2 }
+        if x > 8 && x % 41 < 2 { continue }
+        for y in ground..48 { map.set(x, y, '#') }
+        if x % 11 < 5 && x > 8 { map.set(x, ground - 5, '-'); map.set(x, ground - 6, 'c'); if x % 22 < 5 { map.set(x, ground - 9, '-'); map.set(x, ground - 10, 'c') } }
+        if x % 3 == 0 { map.set(x, ground - 2, 'c') }
+    }
+    map.set(3, 20, 'H')
+    let new = Works.open(move map)
+    for i in 0..mites {
+        let x = (wide - 20).to_f32() * 32.0 * i.to_f32() / mites.to_f32() + 320.0
+        new.mites.push(Mite { at: flodd.Runner { x, y: 300.0 + (i % 5).to_f32() * 60.0, w: 26.0, h: 24.0 }, left: i % 2 == 0 })
+    }
+    new
+}
+
+@overflow(wrap)
+fn Works.roll(mut w: Works) -> f32 {
+    w.dice ^= w.dice << 13
+    w.dice ^= w.dice >> 17
+    w.dice ^= w.dice << 5
+    (w.dice >> 8).to_f32() / 16777216.0
+}
+
+/// Everything goes on by `t` seconds. However long a picture takes, each step is short, so that a jump is as high on every screen.
+fn Works.step(mut w: Works, wish: Wish, seconds: f32) {
+    let steps = std.f32.ceil(seconds * 120.0 - 0.01).to_u64()
+    let wish = wish
+    for _ in 0..steps {
+        let t = seconds / steps.to_f32()
+        w.time += t
+        w.crawl(t)
+        if w.broken > 0.0 { w.mend(t) } else if !w.done { w.run(wish, t); w.touch() }
+        wish.jump = false
+        for b in mut w.bits { b.x += b.vx * t; b.y += b.vy * t; b.vy += 700.0 * t; b.left -= t }
+    }
+    w.bits.retain { b => b.left > 0.0 }
+    // The eye runs a little ahead and does not follow each hop.
+    let ease = 1.0 - std.f32.max(1.0 - seconds * 5.0, 0.0)
+    w.eye_x += (w.hero.x + (if w.left { -50.0 } else { 50.0 }) - w.eye_x) * ease
+    w.eye_y += (w.hero.y - w.eye_y) * ease * (if w.hero.stands || w.hero.y > w.eye_y { 1.0 } else { 0.4 })
+}
+
+priv fn Works.run(mut w: Works, wish: Wish, t: f32) {
+    let h = w.hero
+    let grip: f32 = if h.stands { 2200.0 } else { 1500.0 }
+    let goal = wish.way * RUN
+    h.vx = if h.vx < goal { std.f32.min(h.vx + grip * t, goal) } else { std.f32.max(h.vx - grip * t, goal) }
+    if wish.way != 0.0 { w.left = wish.way < 0.0 }
+    w.late = if h.stands { 0.09 } else { w.late - t }
+    w.early = if wish.jump { 0.12 } else { w.early - t }
+    let slides = !h.stands && h.wall != 0 && h.vy > 0.0
+    if w.early > 0.0 && (w.late > 0.0 || slides) {
+        if w.late <= 0.0 { h.vx = -(h.wall.to_f32()) * RUN * 1.15 }
+        h.vy = -LEAP
+        w.late = 0.0
+        w.early = 0.0
+        w.rises = true
+        w.puff(h.x, h.y + 14.0, 5, false)
+    }
+    if h.vy >= 0.0 { w.rises = false } else if w.rises && !wish.held { w.rises = false; h.vy *= 0.45 }
+    // Half of the pull before the move and half after it, so that the height does not depend on the length of a step.
+    let pull = (if h.vy > 0.0 { PULL * 1.3 } else { PULL }) * t
+    h.vy = std.f32.min(h.vy + pull * 0.5, if slides && wish.way != 0.0 { 90.0 } else { 760.0 })
+    h.drops = wish.down
+    let (fast, feet) = (h.vy, h.y + h.h * 0.5)
+    let stood = h.stands
+    w.map.go(mut h, t)
+    for l in w.lifts {
+        if fast < 0.0 || (h.x - l.x).abs() > 38.0 || feet > l.y + 6.0 || h.y + h.h * 0.5 < l.y { continue }
+        h.y = l.y - h.h * 0.5
+        h.vy = 0.0
+        h.stands = true
+        h.x += (if l.back { -70.0 } else { 70.0 }) * t
+    }
+    if !h.stands { h.vy += pull * 0.5 } else if !stood && fast > 200.0 { w.squeeze = 1.0; w.puff(h.x, h.y + 14.0, 4, false) }
+    w.squeeze = std.f32.max(w.squeeze - t * 6.0, 0.0)
+    w.gait = if h.vx == 0.0 { 0.0 } else { w.gait + h.vx.abs() * t * 0.05 }
+    w.hero = h
+}
+
+/// Cogs, lamps, springs, spikes, mites and the bell.
+priv fn Works.touch(mut w: Works) {
+    let r = w.hero.rect()
+    let (feet, falls) = (r.y + r.h, w.hero.vy >= 0.0)
+    let (broke, sprung) = (feet > w.map.tall.to_f32() * 32.0 + 60.0, false)
+    let took: Vec<(i32, i32)> = []
+    w.map.within(r) { l, c, k =>
+        let (x, y) = w.map.middle(c, k)
+        match l {
+            'c' => took.push((c, k))
+            '^' => if feet > y - 2.0 && (w.hero.x - x).abs() < 20.0 { broke = true }
+            'S' => if falls && feet > y - 8.0 { sprung = true }
+            'L' => if w.home_x != x { w.home_x = x; w.home_y = y + 2.0 }
+            'B' => w.done = true
+            _ => { }
+        }
+    }
+    for (c, k) in took {
+        let (x, y) = w.map.middle(c, k)
+        w.map.set(c.to_u64(), k.to_u64(), ' ')
+        w.cogs += 1
+        w.puff(x, y, 6, true)
+    }
+    if sprung { w.hero.vy = -980.0; w.rises = false; w.squeeze = 1.0 }
+    for i in 0..w.mites.len() {
+        let m = w.mites[i].at
+        if !m.meets(w.hero) { continue }
+        if falls && feet < m.y + 4.0 && w.hero.vy > 0.0 {
+            w.mites[i].at.h = 0.0
+            w.hero.vy = -460.0
+            w.puff(m.x, m.y, 10, false)
+        } else { broke = true }
+    }
+    w.mites.retain { m => m.at.h > 0.0 }
+    if broke {
+        w.broken = 0.7
+        w.breaks += 1
+        w.puff(w.hero.x, w.hero.y, 24, true)
+    }
+}
+
+/// Back to the last lamp.
+priv fn Works.mend(mut w: Works, t: f32) {
+    w.broken -= t
+    if w.broken > 0.0 { return }
+    w.broken = 0.0
+    w.hero = flodd.Runner { x: w.home_x, y: w.home_y, w: 20.0, h: 28.0 }
+}
+
+/// Mites turn around at walls and before a hole.
+priv fn Works.crawl(mut w: Works, t: f32) {
+    for m in mut w.mites {
+        let way: f32 = if m.left { -1.0 } else { 1.0 }
+        m.at.vx = way * 48.0
+        m.at.vy = std.f32.min(m.at.vy + PULL * t, 700.0)
+        w.map.go(mut m.at, t)
+        if m.at.wall != 0 { m.left = !m.left } else if m.at.stands {
+            let (c, r) = w.map.square(m.at.x + way * 14.0, m.at.y + 20.0)
+            if !w.map.stops(c, r) && w.map.letter(c, r) != '-' { m.left = !m.left }
+        }
+    }
+    for l in mut w.lifts {
+        l.x += (if l.back { -70.0 } else { 70.0 }) * t
+        if l.x > l.from + l.span { l.back = true } else if l.x < l.from { l.back = false }
+    }
+}
+
+priv fn Works.puff(mut w: Works, x: f32, y: f32, count: u64, bright: bool) {
+    for _ in 0..count {
+        let (sin, cos) = std.f32.sin_cos(w.roll() * 6.2831853)
+        let speed = 30.0 + w.roll() * 130.0
+        w.bits.push(Bit { x, y, vx: cos * speed, vy: sin * speed - 60.0, left: 0.25 + w.roll() * 0.35, bright })
+    }
+}
+
+/// What somebody does who always runs to the right, and jumps before walls, holes, spikes and mites: it plays behind the title, in the benchmark and in the tests.
+fn Works.pilot(w: Works) -> Wish {
+    let h = w.hero
+    let (c, r) = w.map.square(h.x, h.y)
+    let blocked = w.map.stops(c + 1, r) && (c + 1).to_f32() * 32.0 - h.x < 26.0
+    let hole = h.x - c.to_f32() * 32.0 > 14.0 && { let found = true; for k in r + 1..r + 5 { if w.map.stops(c + 1, k) || w.map.letter(c + 1, k) == '-' { found = false } }; found }
+    let hurts = w.map.letter(c + 1, r + 1) == '^' || w.map.letter(c + 1, r) == '^'
+    let foe = w.mites.any { m => m.at.x > h.x && m.at.x - h.x < 64.0 && (m.at.y - h.y).abs() < 30.0 }
+    let jump = h.stands && (blocked || hole || hurts || foe) || !h.stands && h.wall == 1 && h.vy > 0.0
+    Wish { way: 1.0, jump, held: true }
+}

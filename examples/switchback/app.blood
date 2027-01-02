@@ -1,0 +1,181 @@
+/// Switchback, a race over the hills of a large valley: two laps against seven others, over brows that lift the car off the ground.
+///
+/// It shows what a large landscape needs: pieces of land that the app builds while it runs, finer where the eye is near, and only what one sees is drawn.
+/// Press B on the first screen for a race that is the same each time, to measure it: one sees 900 metres far, and 1,800 with N.
+namespace switchback
+
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Title, Race, Bench(f32), Held, Tick(f32), Stick(flodd.Lean), Gas(u64, flodd.Finger), Brake(u64, flodd.Finger), View }
+
+@derive(Copy, Eq, flodd.Keep) enum Page { Loading, Title, Race, Bench, Over }
+
+@derive(flodd.Keep) struct State {
+    page: Page = .Loading
+    land: Land = Land { }
+    held: flodd.Controls = flodd.Controls.new()
+    stick: flodd.Lean = flodd.Lean { }
+    gas: bool = false
+    brake: bool = false
+    /// The first one is the player's.
+    cars: Vec<Car> = []
+    /// How far one sees, and seconds since the start of the race, which begins at 0.
+    far: f32 = 900.0
+    t: f32 = -3.0
+    steps: u64 = 0
+    best: f32 = 0.0
+    lap_at: f32 = 0.0
+    lap: i64 = 0
+    /// The place of the player at the end.
+    rank: u64 = 0
+    /// Where the eye is, which follows the car.
+    eye: flodd.V3 = flodd.V3 { }
+    to: flodd.V3 = flodd.V3 { }
+    inside: bool = false
+    /// Clouds of dust behind the wheels: where, and when they began.
+    dust: Vec<(flodd.V3, f32)> = []
+    puffed: f32 = 0.0
+}
+
+const OTHERS: u64 = 7
+const LAPS: i64 = 2
+const BEAT: f32 = 1.0 / 60.0
+
+fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
+    match m {
+        .Start => { s.land = Land.new(); s.held = w.hold(.Held) }
+        .Title => s.begin(.Title)
+        .Race => s.begin(.Race)
+        .Bench(far) => { s.begin(.Bench); s.far = far }
+        .Held => {
+            s.held.hear(mut w, .Held)
+            if s.page is .Loading { return }
+            if s.held.hit("C") || s.held.hit("Pad Y") { s.inside = !s.inside }
+            if s.page is .Title {
+                if s.held.hit("B") { s.begin(.Bench) }
+                if s.held.hit("N") { s.begin(.Bench); s.far = 1800.0 }
+            }
+            if s.held.hit("Enter") || s.held.hit("Pad Start") || s.held.hit("Pad A") { if s.page is .Title | .Over { s.begin(.Race) } }
+            if s.held.hit("R") || s.held.hit("Pad L") { s.cars[0].back_on(s.land) }
+            if s.held.hit("Escape") || s.held.hit("Pad Select") { s.begin(.Title) }
+        }
+        .Stick(a) => s.stick = a
+        .Gas(_, f) => s.gas = f.phase is .Down | .Move
+        .Brake(_, f) => s.brake = f.phase is .Down | .Move
+        .View => s.inside = !s.inside
+        .Tick(t) => s.move_on(t)
+    }
+}
+
+/// All cars stand on the road, one behind the other on both sides of it.
+fn State.begin(mut s: State, page: Page) {
+    s.page = page
+    s.cars = []
+    s.far = 900.0
+    s.t = -3.0
+    s.steps = 0
+    s.lap = 0
+    s.best = 0.0
+    s.lap_at = 0.0
+    s.rank = 0
+    s.gas = false
+    s.brake = false
+    s.dust = []
+    for i in 0..OTHERS + 1 {
+        // The player starts last.
+        let back = if i == 0 { OTHERS } else { i - 1 }
+        let spot = PLACES - 3 - back * 2
+        let lane: f32 = if back % 2 == 0 { -2.3 } else { 2.3 }
+        let way = s.land.place(spot + 1).plus(s.land.place(spot), -1.0)
+        s.cars.push(Car { at: s.land.beside(spot, lane, 0.0), turn: std.f32.atan2(-way.x, -way.z), spot, off: lane, passed: -3 - back.to_i64() * 2, lane, skill: 0.84 + (i * 5 % 8).to_f32() * 0.022 })
+    }
+    s.follow(1.0)
+}
+
+/// One picture later.
+fn State.move_on(mut s: State, t: f32) {
+    if s.page is .Loading { if !s.land.heights.is_empty() && s.land.raise(48) { s.begin(.Title) }; return }
+    s.steps += 1
+    // The race to measure takes the same way each time, one step for each picture, no matter how long the picture took.
+    let t = if s.page is .Bench | .Title { BEAT } else { std.f32.min(t, 0.05) }
+    s.t += t
+    if s.t < 0.0 { s.follow(t); return }
+    for i in 0..s.cars.len() {
+        let (gas, steer) = s.cars[i].plan(s.land)
+        let (gas, steer, slides) = if i == 0 && s.page is .Race { s.wheel() } else { (gas, steer, false) }
+        s.cars[i].drive(s.land, gas, steer, slides, t)
+        if s.cars[i].stuck > 2.0 { s.cars[i].back_on(s.land) }
+    }
+    s.push_apart()
+    s.puff(t)
+    let lap = s.cars[0].passed / PLACES.to_i64()
+    if lap > s.lap && s.cars[0].passed > 0 {
+        let took = s.t - s.lap_at
+        if s.best == 0.0 || took < s.best { s.best = took }
+        s.lap = lap
+        s.lap_at = s.t
+        if lap == LAPS && s.page is .Race { s.rank = s.place_of(0); s.page = .Over }
+    }
+    s.follow(t)
+}
+
+/// What the player does: gas, steering, and whether the hand brake is on.
+fn State.wheel(s: State) -> (f32, f32, bool) {
+    let way = s.held.way().plus(s.stick)
+    let touches = s.stick != flodd.Lean { }
+    let go = s.gas || s.held.has("Pad R2") || s.held.has("Pad A") || way.y > 0.3 && !touches
+    let stop = s.brake || s.held.has("Pad L2") || s.held.has("Pad B") || way.y < -0.3 && !touches
+    (if stop { -1.0 } else if go { 1.0 } else { 0.0 }, std.f32.clamp(-way.x, -1.0, 1.0), s.held.has("Space") || s.held.has("Pad X"))
+}
+
+/// Two cars that touch push each other away.
+fn State.push_apart(mut s: State) {
+    for i in 0..s.cars.len() {
+        for k in i + 1..s.cars.len() {
+            let d = s.cars[k].at.plus(s.cars[i].at, -1.0)
+            let far = d.length()
+            if far > 2.4 || far < 0.01 { continue }
+            let way = d.unit()
+            s.cars[i].at = s.cars[i].at.plus(way, (far - 2.4) * 0.5)
+            s.cars[k].at = s.cars[k].at.plus(way, (2.4 - far) * 0.5)
+            let hit = s.cars[i].way.plus(s.cars[k].way, -1.0).dot(way)
+            if hit > 0.0 { s.cars[i].way = s.cars[i].way.plus(way, -hit * 0.5); s.cars[k].way = s.cars[k].way.plus(way, hit * 0.5) }
+        }
+    }
+}
+
+/// How many are in front of this one, and itself.
+fn State.place_of(s: State, i: u64) -> u64 { s.cars.filter({ c => c.passed > s.cars[i].passed }).len() + 1 }
+
+/// Wheels beside the road and wheels that slide leave dust.
+fn State.puff(mut s: State, t: f32) {
+    s.puffed += t
+    if s.puffed < 0.07 { return }
+    s.puffed = 0.0
+    s.dust = s.dust.filter { d => s.t - d.1 < 1.1 }
+    for c in s.cars {
+        let side = c.way.cross(c.ahead()).y.abs()
+        if c.flies || c.pace() < 8.0 || c.off.abs() < HALF_ROAD && side < 5.0 || c.at.plus(s.cars[0].at, -1.0).length() > 120.0 { continue }
+        s.dust.push((c.at.plus(c.ahead(), -1.6), s.t))
+    }
+    while s.dust.len() > 24 { s.dust = s.dust.slice(1, s.dust.len()) }
+}
+
+/// The eye goes after the car, a little late.
+fn State.follow(mut s: State, t: f32) {
+    let c = s.cars[0]
+    if s.page is .Title {
+        // From a helicopter that circles over the start.
+        let a = s.steps.to_f32() * 0.0016
+        s.to = c.at.plus(flodd.V3 { y: 4.0 })
+        s.eye = s.to.plus(flodd.V3 { x: a.sin() * 46.0, y: 17.0, z: a.cos() * 46.0 })
+        s.eye.y = std.f32.max(s.eye.y, s.land.height(s.eye.x, s.eye.z) + 3.0)
+        return
+    }
+    if s.inside { s.eye = c.at.plus(flodd.V3 { y: 1.15 }).plus(c.ahead(), 0.2); s.to = s.eye.plus(c.ahead(), 10.0).plus(flodd.V3 { y: std.f32.clamp(c.way.y * 0.25, -3.0, 3.0) }); return }
+    let eye = c.at.plus(c.ahead(), -6.4).plus(flodd.V3 { y: 2.6 })
+    let soft = if t >= 1.0 { 1.0 } else { 1.0 - (-t * 7.0).exp() }
+    // It keeps up with the car, and only the turning and the height lag behind.
+    let old = s.eye.plus(c.way, if t >= 1.0 { 0.0 } else { t })
+    s.eye = old.plus(eye.plus(old, -1.0), soft)
+    s.eye.y = std.f32.max(s.eye.y, s.land.height(s.eye.x, s.eye.z) + 0.9)
+    s.to = c.at.plus(c.ahead(), 7.0).plus(flodd.V3 { y: 1.0 })
+}

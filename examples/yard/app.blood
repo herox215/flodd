@@ -1,5 +1,5 @@
-/// A small game: a figure walks through a yard, climbs, jumps and shoots out the lamps. It shows what games need: keys that are held, a mouse that the
-/// game catches, gamepads, several fingers at once, a beat for each picture, figures that walls stop, and rays for shots.
+/// A small game: a figure walks through a yard, climbs, jumps, pushes crates and shoots out the lamps. It shows what games need: keys that are held, a mouse that the
+/// game catches, gamepads, several fingers at once, a beat for each picture, figures that walls stop, crates with a weight, and rays for shots.
 namespace yard
 
 @derive(Copy, Eq, flodd.Keep) enum Msg { Start, Held, Mouse, Tick(f32), Stick(flodd.Lean), Look(u64, flodd.Finger, bool), Jump, Shoot, Again }
@@ -9,6 +9,8 @@ namespace yard
     mouse: flodd.CaughtMouse = flodd.CaughtMouse.new()
     stick: flodd.Lean = flodd.Lean { }
     walls: flodd.Walls = flodd.Walls.new()
+    /// What stands, the lift and the crates, with these numbers.
+    things: flodd.Bodies = flodd.Bodies.new()
     hero: flodd.Walker = START
     /// Walks to and fro on the wall, and falls down when it is hit.
     rover: flodd.Walker = ROVER
@@ -70,6 +72,36 @@ const LAMPS: [flodd.V3; 6] = [
     flodd.V3 { x: 0.0, y: 3.5, z: -10.5 }, flodd.V3 { x: 10.6, y: 0.8, z: -10.6 }, flodd.V3 { x: -2.0, y: 1.0, z: -2.0 }
 ]
 
+/// It goes from the ground to the roof and waits for a moment at each end.
+fn lift_at(time: f32) -> flodd.Solid {
+    let high = std.f32.clamp(0.5 - (time * 0.7).cos() * 0.7, 0.0, 1.0)
+    flodd.Solid { at: flodd.V3 { x: 3.0, y: 0.1 + high * 3.2, z: 5.0 }, size: flodd.V3 { x: 1.8, y: 0.2, z: 1.8 }, color: flodd.Color.hex(0x5b8fb9), gloss: 0.1 }
+}
+
+const LIFT: u64 = YARD.len()
+
+/// Three rows of crates, 30 kilos each.
+fn crate_at(i: u64) -> flodd.Solid {
+    let (x, y): (f32, f32) = match i { 0 => (-0.66, 0.3), 1 => (0.0, 0.3), 2 => (0.66, 0.3), 3 => (-0.33, 0.9), 4 => (0.33, 0.9), _ => (0.0, 1.5) }
+    flodd.Solid { at: flodd.V3 { x, y, z: 5.2 }, size: flodd.V3.all(0.6), color: flodd.Color.hex(0xc98f4e), gloss: 0.1 }
+}
+
+/// A round hill that the app builds itself. The eye and the feet get the same shape.
+const MOUND: flodd.Solid = flodd.Solid { at: flodd.V3 { x: -4.0, y: 0.0, z: 6.0 }, size: flodd.V3 { x: 2.2, y: 0.9, z: 2.2 }, color: flodd.Color.hex(0x789a5e), gloss: 0.0 }
+
+fn mound(mut m: flodd.MeshBuilder) {
+    for ring in 0..9u32 { for i in 0..24u32 {
+        let (r, turn) = (ring.to_f32() / 8.0, i.to_f32() * 0.2617994)
+        let (x, z) = (turn.sin() * r, turn.cos() * r)
+        let _ = m.corner(flodd.V3 { x, y: 0.5 + (r * 3.1415927).cos() * 0.5, z }, flodd.V3 { x: x * (r * 3.1415927).sin() * 1.6, y: 2.0, z: z * (r * 3.1415927).sin() * 1.6 })
+    } }
+    for ring in 0..8u32 { for i in 0..24u32 {
+        let (a, b) = (ring * 24 + i, ring * 24 + (i + 1) % 24)
+        m.face(a, a + 24, b + 24)
+        m.face(a, b + 24, b)
+    } }
+}
+
 fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
     match m {
         .Start => { s.begin(); s.held = w.hold(.Held) }
@@ -99,7 +131,12 @@ fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
 
 fn State.begin(mut s: State) {
     s.walls = flodd.Walls.new()
-    for solid in YARD { s.walls.block(solid) }
+    s.walls.mesh(MOUND) { mut m => mound(mut m) }
+    s.things = flodd.Bodies.new()
+    for solid in YARD { let _ = s.things.wall(solid) }
+    let _ = s.things.block(lift_at(0.0))
+    for i in 0..6u64 { let _ = s.things.block(crate_at(i), 0.14) }
+    s.things.stand_in(mut s.walls)
     s.out = LAMPS.to_vec().map { _ => false }
     s.hero = START
     s.rover = ROVER
@@ -114,10 +151,16 @@ fn State.is_over(s: State) -> bool { !s.out.is_empty() && s.out.all { o => o } }
 
 /// One picture later.
 fn State.move_on(mut s: State, t: f32) {
+    // Who stands on the lift goes up with it, and so does a crate.
+    s.things.lead(LIFT, lift_at(s.time))
+    s.things.step(t)
+    s.things.stand_in(mut s.walls)
     let look = s.held.look()
     let side = (if s.held.has("Q") { 1.0 } else { 0.0 }) - (if s.held.has("E") { 1.0f32 } else { 0.0 })
     s.turn_by((side - look.x) * 140.0 * t, look.y * 90.0 * t)
-    s.walls.walk(mut s.hero, s.stick.plus(s.held.way()).over_ground(s.turn, 5.0), t)
+    let way = s.stick.plus(s.held.way()).over_ground(s.turn, 5.0)
+    s.walls.walk(mut s.hero, way, t)
+    s.things.push(s.hero, way, 600.0, t)
     if s.rover.at.x.abs() > 6.5 { s.rover_left = s.rover.at.x > 0.0 }
     s.walls.walk(mut s.rover, flodd.V3 { x: if s.rover_left { -1.5 } else { 1.5 } }, t)
     s.flash = std.f32.max(s.flash - t, 0.0)
@@ -173,7 +216,11 @@ fn State.shoot(mut s: State) {
     s.flash = 0.12
     s.from = from
     s.to = from.plus(way.unit(), most)
-    if s.walls.ray(from, way, most) is .Some(hit) { most = hit.far; s.to = hit.at }
+    if s.walls.ray(from, way, most) is .Some(hit) {
+        most = hit.far
+        s.to = hit.at
+        if s.things.find(hit) is .Some(i) { s.things.knock(i, hit.at, flodd.V3 { }.plus(way.unit(), 150.0)) }
+    }
     if s.rover.ray(from, way, most) is .Some(hit) {
         s.to = hit.at
         // It is thrown off the wall, and walks on below.
@@ -241,7 +288,8 @@ priv fn yard(s: State, mut ui: flodd.Ui<Msg>) {
     let camera = flodd.Camera { at: eye, to: eye.plus(s.ahead()), lens, sun: flodd.V3 { x: 0.5, y: 0.9, z: 0.35 }, sky: 0.45, coarse_if_slow: true }
     ui.space(camera, flodd.Style { w: .Fill, h: .Fill }) { mut g =>
         g.shadows(0.6)
-        for solid in YARD { g.block(solid) }
+        g.bodies(s.things)
+        g.mesh(0, 1, MOUND) { mut m => mound(mut m) }
         for i in 0..s.out.len() { g.ball(lamp(i, s.out[i])) }
         figure(mut g, s.hero, s.turn, flodd.Color.hex(0x2f6fed))
         figure(mut g, s.rover, if s.rover_left { 90.0 } else { -90.0 }, flodd.Color.hex(0xb3261e))

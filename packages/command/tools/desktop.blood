@@ -29,15 +29,24 @@ fn source_of(app: str) -> str needs { std.sys.Fs } fails { command.Refused, std.
 /// Whether an app may call this file as a picture. The Android build has the same endings.
 fn is_picture(name: str) -> bool { let low = name.lower(); [".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"].any({ end => low.ends_with(end) }) }
 
-/// What `ui.image` asks for in an app and no build packs, each with its line and what to do. An app that adds pictures itself calls them as it likes.
-fn lost_pictures(root: str, app: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+/// What `ui.image` and `w.asset` ask for in an app and no build packs, each with its line and what to do. An app that adds pictures itself calls them as it likes.
+fn lost_files(root: str, app: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let there = listed("$root/assets", "")?.map { path => name_of(path) }
-    let out: Vec<str> = []
+    let (out, adds): (Vec<str>, bool) = ([], false)
+    for path in listed("$root/examples/$app", ".blood")? { if std.text.from_utf8_lossy(std.sys.Fs.read(path)?).contains(".add_picture(") { adds = true } }
     for path in listed("$root/examples/$app", ".blood")? {
         let lines = std.text.from_utf8_lossy(std.sys.Fs.read(path)?).split("\n")
         for n in 0..lines.len() {
-            if lines[n].contains(".add_picture(") { return [] }
             let at: u64 = 0
+            while find(lines[n], ".asset(\"", at) is .Some(from) {
+                at = find(lines[n], "\"", from + 8) ?? lines[n].len()
+                let name = cut(lines[n], from + 8, at)
+                if name.contains("$$") || there.contains(name) && !is_picture(name) { continue }
+                let fix = if is_picture(name) { "show it with `ui.image`" } else { "put it there, not into a folder inside, and name it without a path" }
+                out.push("examples/$app/${name_of(path)}:${n + 1}: assets/ has no file ${quoted(name)} for `w.asset` | fix: $fix")
+            }
+            if adds { continue }
+            at = 0
             while find(lines[n], "ui.image(\"", at) is .Some(from) {
                 at = find(lines[n], "\"", from + 10) ?? lines[n].len()
                 let name = cut(lines[n], from + 10, at)
@@ -70,6 +79,13 @@ fn pictures_of(app: str, quotes: bool = false) -> Vec<str> needs { std.sys.Fs } 
         let name = name_of(path)
         is_picture(name) && source.contains(if quotes { "\"$name\"" } else { name })
     }
+}
+
+/// The other files of assets/ that an app names between quotes, for `w.asset`, in order.
+fn assets_of(app: str) -> Vec<str> needs { std.sys.Fs } fails { command.Refused, std.sys.IoError } {
+    let source = source_of(app)?
+    if !source.contains(".asset(") { return [] }
+    listed("assets", "")?.filter { path => let name = name_of(path); !is_picture(name) && source.contains("\"$name\"") }
 }
 
 /// What people call the app.
@@ -107,6 +123,13 @@ fn desktop(app: str, folder: str, plain: bool) -> Vec<str> needs { std.sys.Fs } 
         rows.push("{${quoted(name_of(files[i]))}, file$i, file${i}_end}, ")
     }
     lines.push("const DeskFile desk_files[] = {$rows{0}};\n")
+    let assets = assets_of(app)?
+    rows = ""
+    for i in 0..assets.len() {
+        lines.push("FILE_IN(asset$i, ${quoted(std.sys.Fs.resolve(assets[i])?)});")
+        rows.push("{${quoted(name_of(assets[i]))}, asset$i, asset${i}_end}, ")
+    }
+    lines.push("const DeskFile desk_assets[] = {$rows{0}};\n")
     command.put("$folder/files.c", std.bytes.of_str(std.text.join(lines, "\n")))?
     if std.sys.Fs.exists("$web/icon.png")? { command.put("$folder/icon.png", std.sys.Fs.read("$web/icon.png")?)? }
     [title, id]

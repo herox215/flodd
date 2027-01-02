@@ -138,7 +138,7 @@ priv fn play_all(name: str, w: Wish, mut app: Vec<App>, mut done: Vec<str>) need
         }
         if w.json { print("{${a.facts("[${std.text.join(done, ", ")}]")?}}"); continue }
         a.report(w.rects, w.all || w.steps.is_empty())?
-        for line in command.tools.lost_pictures(".", name)? { print("! $line") }
+        for line in command.tools.lost_files(".", name)? { print("! $line") }
         for line in command.tools.svg_notes(".", name)? { print("! $line") }
     }
     if !w.save.is_empty() { print("> saved ${save(name, w.save, w.steps, w.w, w.h)?}") }

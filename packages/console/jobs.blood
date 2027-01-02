@@ -93,7 +93,7 @@ fn Jobs.run<S, Msg: std.Storable + std.Clone>(mut j: Jobs, mut host: flodd.embed
                     let _ = host.answer(o.id, if text == "" { flodd.embed.REFUSED } else { flodd.embed.DONE }, [], std.bytes.of_str(text), on, parts)
                 }
                 // A terminal has none of them.
-                .Share | .File | .Photo | .Note | .Place | .Scan | .Pick | .Clip | .Buzz | .Awake | .Sound | .Socket | .Tell | .Views | .Secret | .Prove | .Enter | .Record | .Recorded | .Call | .Compute | .Catch => { let _ = host.answer(o.id, flodd.embed.REFUSED, [], [], on, parts) }
+                .Share | .File | .Photo | .Note | .Place | .Scan | .Pick | .Clip | .Buzz | .Awake | .Sound | .Socket | .Tell | .Views | .Secret | .Prove | .Enter | .Record | .Recorded | .Call | .Compute | .Catch | .Rumble | .Asset => { let _ = host.answer(o.id, flodd.embed.REFUSED, [], [], on, parts) }
             }
             continue
         }

@@ -1,0 +1,180 @@
+namespace flodd
+
+/// What a box of 20 by 20 in a window of 40 by 30 shows, 10 from the left and 5 from above.
+priv struct Swarming { all: Vec<Sprite> = [], sheet: SpriteSheet = SpriteSheet { sharp: true }, zoom: f32 = 0.0, there: bool = true }
+@derive(Copy)
+priv enum Silent { Never }
+
+priv fn swarm_on(mut _s: Swarming, move _m: Silent, mut _w: Work<Silent>) { }
+
+priv fn swarm(s: Swarming, mut ui: Ui<Silent>) {
+    ui.column(Style { w: .Fill, h: .Fill, pad: Insets { l: 10.0, t: 5.0 } }) { mut ui =>
+        if !s.there { return }
+        ui.label("A sheet")
+        ui.sprites("sheet", s.sheet, Style { w: .Px(20.0), h: .Px(20.0) }) { mut d =>
+            if s.zoom > 0.0 { d.look(0.0, 0.0, s.zoom) }
+            for one in s.all { d.sprite(one) }
+        }
+    }
+}
+
+/// Four pixels of a file, 2 by 2: red, green, blue and one that is half clear and white.
+priv fn small_sheet() -> Vec<u8> fails { image.Error } {
+    image.png_encode(image.Image { w: 2, h: 2, pixels: [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128] })?
+}
+
+priv const WHOLE_SHEET: Patch = Patch { x: 0.0, y: 0.0, w: 2.0, h: 2.0 }
+priv const RED_PIXEL: u32 = 0xff0000ff
+/// What a window has where nothing is.
+priv const EMPTY_PIXEL: u32 = 0xffffffff
+priv const GREEN_PIXEL: u32 = 0xff00ff00
+priv const BLUE_PIXEL: u32 = 0xffff0000
+
+/// The software renderer's picture of it, 40 by 30 pixels.
+priv fn picture_of(move s: Swarming) -> Vec<u32> needs { std.sys.Fs } fails { std.sys.IoError, BadFont, image.Error } {
+    let app = App.new<Swarming, Silent>(move s, test_fonts()?, 40.0, 30.0)
+    app.add_picture("sheet", small_sheet()?)?
+    let c = flodd.raster.Canvas.new(40.0, 30.0, 1.0)
+    let px: Vec<u32> = Vec.filled(1200, 0)
+    for t in [0.0f64, 16.0] {
+        let _ = app.frame(t, swarm, swarm_on)
+        let _ = c.draw(app.list, app.fonts, mut px)
+        for key in decode_waiting(mut c.shelf, app.list.pictures) { app.repaint_picture(key) }
+    }
+    px
+}
+
+/// A pixel of that box.
+priv fn in_box(px: Vec<u32>, x: u64, y: u64) -> u32 { px[(5 + y) * 40 + 10 + x] }
+
+test "a sprite shows its part of the sheet, turned, mirrored and dyed, and none of it leaves the box" {
+    provide { std.sys.Host } {
+        let one = Sprite { patch: WHOLE_SHEET, x: 8.0, y: 8.0, w: 8.0, h: 8.0 }
+        let plain = picture_of(move Swarming { all: [one] })?
+        assert in_box(plain, 4, 4) == RED_PIXEL && in_box(plain, 11, 4) == GREEN_PIXEL && in_box(plain, 4, 11) == BLUE_PIXEL && in_box(plain, 3, 4) == EMPTY_PIXEL && in_box(plain, 12, 4) == EMPTY_PIXEL
+        // White that is half clear, over white.
+        assert in_box(plain, 11, 11) == EMPTY_PIXEL
+        let turned = picture_of(move Swarming { all: [Sprite { turn: 90.0, ..one }] })?
+        assert in_box(turned, 11, 5) == RED_PIXEL && in_box(turned, 5, 5) == BLUE_PIXEL && in_box(turned, 11, 11) == GREEN_PIXEL
+        let mirrored = picture_of(move Swarming { all: [Sprite { flip: true, ..one }] })?
+        assert in_box(mirrored, 11, 4) == RED_PIXEL && in_box(mirrored, 4, 4) == GREEN_PIXEL
+        // Of white a dye leaves itself.
+        let corner = Patch { x: 1.0, y: 1.0, w: 1.0, h: 1.0 }
+        let dyed = picture_of(move Swarming { all: [Sprite { patch: corner, color: Color { r: 200, g: 100, b: 0 }, ..one }] })?
+        assert in_box(dyed, 8, 8) == 0xff7fb1e3
+        // Light adds itself to what is there, and something that only lies there hides half of it.
+        let red = Sprite { patch: Patch { w: 1.0, h: 1.0 }, ..one }
+        let lit = picture_of(move Swarming { all: [red, Sprite { patch: corner, glow: 1.0, ..one }] })?
+        let hidden = picture_of(move Swarming { all: [red, Sprite { patch: corner, ..one }] })?
+        assert in_box(lit, 8, 8) == 0xff8080ff && in_box(hidden, 8, 8) == 0xff8080ff && in_box(lit, 8, 8) & 255 == 255
+        let wide = picture_of(move Swarming { all: [Sprite { x: 10.0, y: 10.0, w: 200.0, h: 200.0, ..red }] })?
+        for y in 0..30u64 { for x in 0..40u64 { assert (wide[y * 40 + x] != EMPTY_PIXEL) == (x >= 10 && x < 30 && y >= 5 && y < 25) } }
+    }
+}
+
+test "the world moves under the middle of the box" {
+    provide { std.sys.Host } {
+        let red = Patch { w: 1.0, h: 1.0 }
+        let px = picture_of(move Swarming { zoom: 2.0, all: [Sprite { patch: red, x: 2.0, y: -1.0, w: 2.0, h: 2.0 }] })?
+        // Its middle is 4 to the right of that of the box and 2 above it, and it is 4 wide.
+        for y in 0..30u64 { for x in 0..40u64 { assert (px[y * 40 + x] == RED_PIXEL) == (x >= 22 && x < 26 && y >= 11 && y < 15) } }
+        let d = Sprites { w: 20.0, h: 10.0 }
+        d.look(100.0, 50.0, 2.0)
+        assert d.seen() == Rect { x: 95.0, y: 47.5, w: 10.0, h: 5.0 }
+        d.look_away()
+        assert d.seen() == Rect { x: 0.0, y: 0.0, w: 20.0, h: 10.0 }
+    }
+}
+
+/// What the host is told for these, once it has the picture. The words of the sprites are in `boxes`.
+priv fn told_to_draw(mut app: App<Swarming, Silent>, mut b: flodd.gpu.Batch, mut boxes: [u32], mut atlas: [u8], all: [Sprite]) -> Vec<u32> {
+    app.state.all = all.to_vec()
+    app.refresh()
+    for t in [0.0f64, 1.0] {
+        let _ = app.frame(t, swarm, swarm_on)
+        assert b.build(app.list, app.fonts, Box2 { x0: 0, y0: 0, x1: 40, y1: 30 }, 1.0, mut boxes, mut atlas, 256, false).need is .Nothing
+        for key in decode_waiting(mut b.pictures, app.list.pictures) { app.repaint_picture(key) }
+    }
+    let steps: Vec<u32> = Vec.filled(64, 0)
+    let n = b.steps(mut steps)
+    steps[0..n].to_vec()
+}
+
+test "the chip gets those that are seen, in one piece, and cuts them only where they leave a smaller box" {
+    provide { std.sys.Host } {
+        let app = App.new<Swarming, Silent>(Swarming { all: [] }, test_fonts()?, 40.0, 30.0)
+        app.add_picture("sheet", small_sheet()?)?
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(1024, 0)
+        let atlas: Vec<u8> = Vec.filled(65536, 0)
+        let inner = Sprite { patch: Patch { x: 1.0, y: 0.0, w: 1.0, h: 2.0 }, x: 10.25, y: 10.0, w: 4.0, h: 8.5, turn: 180.0, color: Color { r: 1, g: 2, b: 3, a: 4 }, glow: 1.0 }
+        // One that is far away goes nowhere.
+        let steps = told_to_draw(mut app, mut b, mut boxes, mut atlas, [inner, Sprite { x: 90.0, ..inner }])
+        assert b.count == 1 && steps == [flodd.gpu.LOAD, 0, 2, 2, flodd.gpu.BIND, 0, 0, 0]
+        assert boxes[0..8] == [8, 16 | 16 << 16, 20 | 15 << 16, 4 | 8 << 16, 0x04030201, 64 | 128 << 24, 3.1415927f32.to_bits(), flodd.gpu.SPRITE | 256 | 255]
+        let loaded: [u32; 4] = [0; 4]
+        assert b.load(0, mut loaded) && loaded == [RED_PIXEL, GREEN_PIXEL, BLUE_PIXEL, 0x80808080]
+        let steps = told_to_draw(mut app, mut b, mut boxes, mut atlas, [inner, Sprite { x: 0.0, flip: true, glow: 1.5, ..inner }])
+        assert b.count == 2 && steps == [flodd.gpu.BIND, 0, 0, 0, flodd.gpu.CLIP, 10 | 5 << 16, 0, 30 | 25 << 16, flodd.gpu.CLIP, 0, 2, 0]
+        // More than all of the light is all of it.
+        assert boxes[8..10] == [16, 8 | 16 << 16] && boxes[15] == flodd.gpu.SPRITE | 256 | 255
+    }
+}
+
+test "a box without sprites asks for its sheet, so that the next page has it in its first picture" {
+    provide { std.sys.Host } {
+        let app = App.new<Swarming, Silent>(Swarming { all: [] }, test_fonts()?, 40.0, 30.0)
+        app.add_picture("sheet", small_sheet()?)?
+        let b = flodd.gpu.Batch.new()
+        let boxes: Vec<u32> = Vec.filled(1024, 0)
+        let atlas: Vec<u8> = Vec.filled(65536, 0)
+        assert told_to_draw(mut app, mut b, mut boxes, mut atlas, []) == [flodd.gpu.LOAD, 0, 2, 2] && b.count == 0
+        app.state.all = [Sprite { patch: WHOLE_SHEET, x: 8.0, y: 8.0, w: 8.0, h: 8.0 }]
+        app.refresh()
+        let _ = app.frame(2.0, swarm, swarm_on)
+        assert b.build(app.list, app.fonts, Box2 { x0: 0, y0: 0, x1: 40, y1: 30 }, 1.0, mut boxes, mut atlas, 256, false).count == 1
+        // So does one that is drawn without a chip.
+        app.state.all = []
+        app.refresh()
+        let _ = app.frame(3.0, swarm, swarm_on)
+        let c = flodd.raster.Canvas.new(40.0, 30.0, 1.0)
+        let px: Vec<u32> = Vec.filled(1200, 0)
+        let _ = c.draw(app.list, app.fonts, mut px)
+        assert decode_waiting(mut c.shelf, app.list.pictures).len() == 1
+    }
+}
+
+test "sprites come with their picture, rest with the page, and go with their box" {
+    provide { std.sys.Host } {
+        let red = Sprite { patch: Patch { w: 1.0, h: 1.0 }, x: 10.0, y: 10.0, w: 20.0, h: 20.0 }
+        let h = flodd.embed.Host.open<Swarming, Silent>(Swarming { all: [red] }, 40.0, 30.0, 1.0, std.sys.Fs.read("assets/WorkSans.fonts")?)?
+        let px: Vec<u32> = Vec.filled(1200, 0)
+        let damage: [i32; 4] = [0; 4]
+        for t in [0.0f64, 1.0, 2.0] { let _ = h.frame(t, mut px, mut damage, swarm, swarm_on); let _ = h.decode_waiting() }
+        assert px[15 * 40 + 20] == EMPTY_PIXEL
+        assert h.picture("sheet", small_sheet()?)
+        for t in [3.0f64, 4.0, 5.0] { let _ = h.frame(t, mut px, mut damage, swarm, swarm_on); let _ = h.decode_waiting() }
+        assert px[15 * 40 + 20] == RED_PIXEL && !h.app.frame(6.0, swarm, swarm_on).changed
+        h.app.state.all = [Sprite { x: 25.0, ..red }]
+        h.app.refresh()
+        let _ = h.frame(7.0, mut px, mut damage, swarm, swarm_on)
+        // Half of it is outside.
+        assert px[15 * 40 + 20] == EMPTY_PIXEL && px[15 * 40 + 29] == RED_PIXEL && px[15 * 40 + 30] == EMPTY_PIXEL && damage == [10, 5, 20, 20]
+        h.app.state.there = false
+        h.app.refresh()
+        let _ = h.frame(8.0, mut px, mut damage, swarm, swarm_on)
+        assert px[15 * 40 + 29] == EMPTY_PIXEL && h.app.ui.tree.extras.sprites.is_empty()
+    }
+}
+
+test "four places become whole numbers as one does" {
+    for seed in 0..2000u64 {
+        // Also halves, and the ends of what a sprite can have.
+        let v = (seed * 2654435761 % 8192001).to_f32() - 4096000.0 + (seed % 8).to_f32() * 0.125
+        let bits = whole_bits(std.simd.f32x4.from_array([v, -v, 0.0, 4096000.0]))
+        for (k, one) in [(0u64, v), (1, -v), (2, 0.0), (3, 4096000.0)] {
+            let whole = std.simd.u32x4.to_array(bits)[k].cast_signed().to_f32()
+            assert std.f32.abs(whole - one) <= 0.5
+        }
+    }
+}

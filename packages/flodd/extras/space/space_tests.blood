@@ -105,6 +105,13 @@ test "a model has the colours of its corners, and one cut short is empty" {
     }
 }
 
+test "a mesh says how long its edges are, so that a face asks only the lamps that reach it" {
+    let wide = block_mesh()
+    for i in 0..wide.corners.len() { wide.corners[i].p = V3 { }.plus(wide.corners[i].p, 3.0) }
+    // The way across a side of 1 is 1.41 long.
+    assert three_sides().longest_edge() == 6 && block_mesh().longest_edge() == 6 && wide.longest_edge() == 0
+}
+
 test "only a space that allows it is drawn coarser" {
     let b = flodd.gpu.Batch.new()
     for (coarse_if_slow, near) in [(false, 2.0f32), (true, -2.0)] {
@@ -184,6 +191,27 @@ test "a swarm moves by its time alone, and is filled again only when its number 
         assert e.at(50, 25) == RED_SOLID && e.at(50, 70) != RED_SOLID
         assert e.at(12, 50) == 0xffffffff && e.at(88, 50) == 0xff00ff00
         assert e.swarm(1.0, 1, 48.0) == first + 1 && e.at(88, 50) == 0xffff0000
+    }
+}
+
+/// `level` is how far the eye is, and `rev` 1 adds a ball.
+priv fn near_swarm(s: Demo, mut ui: Ui<Say>) {
+    ui.space(Camera { at: V3.of(0.0, 0.0, s.level) }, Style { w: .Fill, h: .Fill }) { mut g => g.swarm(0, 0.0) { mut w => w.block(Solid { }); if s.rev == 1 { w.ball(Solid { }) } } }
+}
+
+test "blocks of a swarm stay as they are when the eye comes near, and only balls get more corners" {
+    provide { std.sys.Host } {
+        for rev in [0u64, 1] {
+            let app = App.new<Demo, Say>(Demo { rev, level: 20.0 }, test_fonts()?, 100.0, 100.0)
+            let first: u64 = 0
+            for i in 0..8u64 {
+                app.state.level = 20.0 - i.to_f32() * 2.0
+                app.refresh()
+                let _ = app.frame(i.to_f64() * 16.0, near_swarm, demo_on)
+                if i == 1 { first = app.ui.tree.extras.spaces[0].swarms[0].version }
+            }
+            assert app.ui.tree.extras.spaces[0].swarms[0].version == first == (rev == 0)
+        }
     }
 }
 

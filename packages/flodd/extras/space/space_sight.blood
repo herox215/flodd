@@ -1,0 +1,52 @@
+/// What a space leaves out because nobody can see it: all that lies beside the picture, behind the eye or beyond the mist. That costs a few numbers for each
+/// solid and saves the processor its sixteen words, and the chip its corners.
+namespace flodd
+
+/// Four planes, one for each edge of the picture or of what the light has to look at, each as how much `x`, `y` and `z` count and what is added. Inside of all of them
+/// the sum is above 0. Those of the picture go through the eye.
+@derive(Copy)
+priv struct Frustum { x: simd<f32, 4>, y: simd<f32, 4>, z: simd<f32, 4>, more: simd<f32, 4>
+    /// Nothing further away is seen.
+    far: f32 = 1.0e30
+}
+
+/// For this one everything is in sight.
+fn Frustum.open() -> Frustum { Frustum { x: all(0.0), y: all(0.0), z: all(0.0), more: all(0.0) } }
+
+/// What a box of this size shows. A `shadow` is where the shadows of the picture fall, or 0: what lies beside the picture can throw one into it, so a plane that
+/// a shadow passes on its way in does not count.
+fn Camera.sight(c: Camera, size: Size, shadow: V3) -> Frustum {
+    // Before the first layout nobody knows the box.
+    if size.w <= 0.0 || size.h <= 0.0 { return Frustum.open() }
+    let up = c.focus()
+    let side = up * size.h / size.w
+    let (i, k) = (1.0 / (side * side + 1.0).sqrt(), 1.0 / (up * up + 1.0).sqrt())
+    let (x, y, z): ([f32; 4], [f32; 4], [f32; 4]) = ([side * i, -side * i, 0.0, 0.0], [0.0, 0.0, up * k, -up * k], [-i, -i, -k, -k])
+    for n in 0..4u64 { if x[n] * shadow.x + y[n] * shadow.y + z[n] * shadow.z > 0.0 { x[n] = 0.0; y[n] = 0.0; z[n] = 0.0 } }
+    Frustum { x: std.simd.f32x4.from_array(x), y: std.simd.f32x4.from_array(y), z: std.simd.f32x4.from_array(z), more: all(0.0), far: if c.mist > 0.0 && shadow.z <= 0.0 { c.mist } else { 1.0e30 } }
+}
+
+/// How far `v` goes to the inside of each plane.
+@inline(always)
+priv fn Frustum.along(s: Frustum, v: V3) -> simd<f32, 4> { s.x * all(v.x) + s.y * all(v.y) + s.z * all(v.z) }
+
+/// Whether nothing is seen of a ball around `at` that reaches so far.
+fn Frustum.misses(s: Frustum, at: V3, reach: f32) -> bool { std.simd.boolx4.any(s.along(at) + s.more < all(-reach)) || -at.z - reach > s.far }
+
+/// The same for a box around `at` whose sides reach `a`, `b` and `c` to either side.
+fn Frustum.misses_box(s: Frustum, at: V3, a: V3, b: V3, c: V3) -> bool {
+    let reach = std.simd.f32x4.abs(s.along(a)) + std.simd.f32x4.abs(s.along(b)) + std.simd.f32x4.abs(s.along(c))
+    std.simd.boolx4.any(s.along(at) + s.more + reach < all(0.0)) || -at.z - a.z.abs() - b.z.abs() - c.z.abs() > s.far
+}
+
+/// How much `x`, `y` and `z` of a place in the space count, and what is added to them, for where the eye sees it and for the planes: both at once for thousands.
+@derive(Copy)
+priv struct Lens { x: simd<f32, 4>, y: simd<f32, 4>, z: simd<f32, 4>, at: simd<f32, 4>, side_x: simd<f32, 4>, side_y: simd<f32, 4>, side_z: simd<f32, 4>, side_at: simd<f32, 4> }
+
+fn Lens.open() -> Lens { Lens { x: all(0.0), y: all(0.0), z: all(0.0), at: all(0.0), side_x: all(0.0), side_y: all(0.0), side_z: all(0.0), side_at: all(0.0) } }
+
+fn Frustum.lens(s: Frustum, f: Pose3) -> Lens {
+    Lens { x: as_lanes(f.a), y: as_lanes(f.b), z: as_lanes(f.c), at: as_lanes(f.at), side_x: s.along(f.a), side_y: s.along(f.b), side_z: s.along(f.c), side_at: s.along(f.at) + s.more }
+}
+
+priv fn as_lanes(v: V3) -> simd<f32, 4> { std.simd.f32x4.from_array([v.x, v.y, v.z, 0.0]) }

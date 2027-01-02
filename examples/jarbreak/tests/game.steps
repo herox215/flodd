@@ -1,0 +1,34 @@
+# The sling is drawn with a finger, keys and a gamepad.
+expect state.page is Title
+key Enter
+expect Level 1
+wait 300
+expect state.yard.jars is 3
+finger 1 The yard
+finger 1 The yard -60,20
+expect state.yard.turnips is 4
+lift 1
+wait 100
+expect state.yard.turnips is 3
+wait 1000
+press Right
+wait 300
+release Right
+key Space
+wait 100
+expect state.yard.turnips is 2
+wait 1000
+key Pad A
+wait 50
+expect state.yard.turnips is 1
+key R
+expect 4 turnips
+tap Pause
+expect A short rest
+wait 500
+tap Go on
+key Escape
+tap Give up
+tap Heavy benchmark
+wait 500
+expect 5000 crates

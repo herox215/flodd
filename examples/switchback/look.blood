@@ -1,0 +1,171 @@
+/// What one sees: the valley, the cars, and what lies over them.
+namespace switchback
+
+const SKY: flodd.Sky = flodd.Sky { above: flodd.Color { r: 74, g: 134, b: 196 }, around: flodd.Color { r: 214, g: 226, b: 232 }, below: flodd.Color { r: 104, g: 108, b: 84 }, sun: flodd.Color { r: 255, g: 242, b: 216 } }
+const PANEL: flodd.Color = flodd.Color { r: 18, g: 22, b: 30, a: 215 }
+const COLORS: [u32; 8] = [0xe2452f, 0xf2c230, 0x2f79d8, 0x3aa35a, 0xf3f4f6, 0x8a4fc2, 0xf08a2c, 0x24b3b0]
+const NAMES: [str; 8] = ["You", "Nova", "Pike", "Juno", "Rook", "Wren", "Bix", "Tarn"]
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.from(flodd.Color.hex(0xffb23d), true)
+    let mouse = ui.has_mouse()
+    ui.shaded(flodd.Shade { to: SKY.around }, flodd.Style { w: .Fill, h: .Fill, bg: SKY.above }) { mut ui =>
+        ui.every_frame(true) { t => .Tick(t) }
+        ui.label("A road over the hills of a valley, and the cars on it")
+        if !(s.page is .Loading) { scene(s, th, mut ui) }
+        match s.page {
+            .Loading => ui.stack(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center }) { mut ui =>
+                ui.row(flodd.Style { pad: flodd.Insets.all(16.0), radius: 16.0, bg: PANEL }) { mut ui => ui.text("Raising the hills, ${s.land.rows * 100 / SIDE} %", th.body()) }
+            }
+            .Title => card(mut ui) { mut ui =>
+                ui.heading("Switchback", th.title())
+                ui.text("$LAPS laps over the hills, against $OTHERS others", flodd.TextStyle { align: .Center, ..th.body() })
+                ui.button("Race", th, .Race)
+                ui.wrap(flodd.Style { gap: 8.0, main: .Center }) { mut ui =>
+                    ui.text_button("Benchmark", th, .Bench(900.0))
+                    ui.text_button("Heavy benchmark", th, .Bench(1800.0))
+                }
+                if mouse { ui.text("W A S D or arrows, Space for the hand brake, C for the view", flodd.TextStyle { align: .Center, ..th.note() }) }
+            }
+            .Over => card(mut ui) { mut ui =>
+                ui.heading(if s.rank == 1 { "You won" } else { "Place ${s.rank} of ${OTHERS + 1}" }, th.title())
+                ui.text("Best lap ${clock(s.best)}", th.body())
+                ui.button("Race again", th, .Race)
+                ui.text_button("Back", th, .Title)
+            }
+            .Race => racing(s, mouse, th, mut ui)
+            .Bench => { }
+        }
+    }
+}
+
+@inline
+priv fn card(mut ui: flodd.Ui<Msg>, body: (mut flodd.Ui<Msg>) -> ()) {
+    ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center, pad: flodd.Insets.all(16.0) }) { mut ui =>
+        ui.column(flodd.Style { cross: .Center, gap: 12.0, pad: flodd.Insets.all(24.0), radius: 24.0, bg: PANEL }) { mut ui => body(mut ui) }
+    }
+}
+
+/// Minutes, seconds and tenths.
+fn clock(t: f32) -> str {
+    let tenths = (std.f32.max(t, 0.0) * 10.0).to_u64()
+    let (m, s) = (tenths / 600, tenths / 10 % 60)
+    "$m:${if s < 10 { "0" } else { "" }}$s.${tenths % 10}"
+}
+
+priv fn racing(s: State, mouse: bool, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let edge = ui.insets
+    ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, pad: flodd.Insets { l: edge.l + 16.0, t: edge.t + 12.0, r: edge.r + 16.0, b: edge.b + 16.0 } }) { mut ui =>
+        ui.wrap(flodd.Style { w: .Fill, gap: 8.0, main: .Center }) { mut ui =>
+            chip(mut ui, "Place ${s.place_of(0)} of ${OTHERS + 1}", th)
+            chip(mut ui, "Lap ${std.num.min(s.lap + 1, LAPS)} of $LAPS", th)
+            chip(mut ui, clock(s.t), th)
+            chip(mut ui, "${(std.f32.max(s.cars[0].pace(), 0.0) * 3.6).to_u64()} km/h", th)
+        }
+        if s.t < 0.0 { ui.row(flodd.Style { w: .Fill, main: .Center }) { mut ui => chip(mut ui, "${(-s.t).ceil().to_u64()}", flodd.Theme { text_size: 40.0, ..th }) } }
+        if !mouse {
+            ui.row(flodd.Style { w: .Fill, main: .Between, cross: .End, gap: 12.0 }) { mut ui =>
+                ui.label("Steer")
+                ui.stick(s.stick, 124.0, th) { a => .Stick(a) }
+                ui.wrap(flodd.Style { grow: 1.0, gap: 10.0, main: .End }) { mut ui =>
+                    ui.label("Brake")
+                    ui.touches(pedal(), { finger, f => .Brake(finger, f) }) { mut ui => ui.text("Brake", th.body()) }
+                    ui.label("Gas")
+                    ui.touches(pedal(), { finger, f => .Gas(finger, f) }) { mut ui => ui.text("Gas", th.body()) }
+                }
+            }
+        } else { ui.box(flodd.Style { }) }
+    }
+}
+
+priv fn pedal() -> flodd.Style { flodd.Style { w: .Least(78.0), h: .Least(78.0), pad: flodd.Insets.all(8.0), radius: 39.0, bg: PANEL, main: .Center, cross: .Center } }
+
+priv fn chip(mut ui: flodd.Ui<Msg>, text: str, th: flodd.Theme) {
+    ui.row(flodd.Style { pad: flodd.Insets.xy(14.0, 6.0), radius: 14.0, bg: PANEL }) { mut ui => ui.text(text, th.body()) }
+}
+
+priv fn scene(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let window = ui.window()
+    let camera = flodd.Camera { at: s.eye, to: s.to, lens: if window.h > window.w { 80.0 } else { 58.0 }, sun: flodd.V3 { x: 0.55, y: 0.6, z: 0.35 }, sky: 0.5, mist: s.far, coarse_if_slow: true }
+    ui.space(camera, flodd.Style { w: .Fill, h: .Fill }) { mut g =>
+        g.sky(SKY)
+        g.shadows(0.6, 50.0)
+        valley(s, mut g)
+        for i in 0..s.cars.len() { one_car(s.land, s.cars[i], flodd.Color.hex(COLORS[i]), i == 0 && s.inside, mut g) }
+        arch(s.land, mut g)
+        for (at, since) in s.dust {
+            g.spray(flodd.Spray { at, from: flodd.V3.of(1.4, 0.2, 1.4), t: s.t - since, once: true, count: 9, lasts: 1.1, way: flodd.V3 { y: 1.2 }, spread: 0.9, slow: 2.0, size: 0.7, grows: 3.2, color: flodd.Color { r: 196, g: 178, b: 140, a: 120 }, fades: flodd.Color { r: 196, g: 178, b: 140, a: 0 } })
+        }
+    }
+    if s.page is .Race { names(s, camera, th, mut ui) }
+}
+
+/// Who drives in front.
+priv fn names(s: State, camera: flodd.Camera, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    for i in 1..s.cars.len() {
+        ui.key(i)
+        ui.over(camera, s.cars[i].at.plus(flodd.V3 { y: 2.0 }), 70.0) { mut ui =>
+            ui.row(flodd.Style { pad: flodd.Insets.xy(8.0, 2.0), radius: 8.0, bg: PANEL }) { mut ui => ui.text(NAMES[i], th.note()) }
+        }
+    }
+}
+
+/// Each piece of the land that is near enough, the nearer the finer.
+priv fn valley(s: State, mut g: flodd.Space<Msg>) {
+    let (i, k) = ((s.eye.x / TILE).floor().to_i32(), (s.eye.z / TILE).floor().to_i32())
+    let reach = (s.far / TILE).to_i32() + 1
+    for dz in -reach..reach + 1 {
+        for dx in -reach..reach + 1 {
+            let (x, z) = (i + dx, k + dz)
+            if x < 0 || z < 0 || x >= TILES || z >= TILES { continue }
+            let (wx, wz) = ((x.to_f32() + 0.5) * TILE - s.eye.x, (z.to_f32() + 0.5) * TILE - s.eye.z)
+            let far = (wx * wx + wz * wz).sqrt()
+            if far > s.far + TILE { continue }
+            let step: i32 = if far < 120.0 { 1 } else if far < 260.0 { 2 } else if far < 560.0 { 4 } else { 8 }
+            let key = ((z * TILES + x) * 16 + step).to_u64()
+            g.picture("soil.webp", 0.125) { mut g =>
+                g.mesh(key, 1, flodd.Solid { at: flodd.V3 { x: x.to_f32() * TILE, z: z.to_f32() * TILE }, gloss: 0.0 }) { mut m => s.land.tile(x, z, step, mut m) }
+            }
+        }
+    }
+    for n in 0..PLACES / STRETCH {
+        let at = s.land.place(n * STRETCH)
+        if at.plus(s.eye, -1.0).length() > s.far + 80.0 { continue }
+        g.picture("road.webp", 1.0) { mut g => g.mesh(100000 + n, 1, flodd.Solid { at, gloss: 0.1 }) { mut m => s.land.stretch(n, mut m) } }
+    }
+    g.block(flodd.Solid { at: flodd.V3 { x: WIDE * 0.5, y: 0.3, z: WIDE * 0.5 }, size: flodd.V3 { x: WIDE, y: 1.0, z: WIDE }, color: flodd.Color { r: 74, g: 126, b: 150 }, gloss: 1.0 })
+}
+
+/// A car leans as the ground does, and into its bends.
+priv fn one_car(l: Land, c: Car, color: flodd.Color, inside: bool, mut g: flodd.Space<Msg>) {
+    let ahead = c.ahead()
+    let (front, back) = (l.floor(c.at.plus(ahead, 1.4), c.spot, c.off), l.floor(c.at.plus(ahead, -1.4), c.spot, c.off))
+    let side = flodd.V3 { x: -ahead.z, z: ahead.x }
+    let (right, left) = (l.floor(c.at.plus(side, 0.9), c.spot, c.off), l.floor(c.at.plus(side, -0.9), c.spot, c.off))
+    let up = if c.flies { c.way.y * 1.4 } else { std.f32.atan2(front - back, 2.8) * 57.29578 }
+    let roll = (if c.flies { 0.0 } else { std.f32.atan2(left - right, 1.8) * -57.29578 }) + c.steer * std.f32.clamp(c.pace() * 0.09, -4.0, 4.0)
+    g.group(flodd.Solid { at: c.at, turn: flodd.V3 { y: c.turn * 57.29578 } }) { mut g =>
+        g.group(flodd.Solid { turn: flodd.V3 { x: up, z: roll } }) { mut g =>
+            if !inside { g.mesh(90001, 1, flodd.Solid { color, gloss: 0.5 }) { mut m => car(mut m) } }
+            for n in 0..4u64 {
+                let x: f32 = if n % 2 == 0 { -0.86 } else { 0.86 }
+                let z: f32 = if n < 2 { -1.28 } else { 1.24 }
+                let steer = if n < 2 { c.steer * 24.0 } else { 0.0 }
+                g.group(flodd.Solid { at: flodd.V3 { x, y: 0.36, z }, turn: flodd.V3 { y: steer } }) { mut g =>
+                    g.mesh(90002, 1, flodd.Solid { turn: flodd.V3 { x: c.wheels * -57.29578 % 360.0 }, gloss: 0.1 }) { mut m => wheel(mut m) }
+                }
+            }
+        }
+    }
+}
+
+/// The start is also the finish.
+priv fn arch(l: Land, mut g: flodd.Space<Msg>) {
+    let way = l.place(1).plus(l.place(PLACES - 1), -1.0)
+    let turn = flodd.V3 { y: std.f32.atan2(-way.x, -way.z) * 57.29578 }
+    let red = flodd.Color { r: 206, g: 62, b: 52 }
+    g.group(flodd.Solid { at: l.place(0), turn }) { mut g =>
+        for x in [-6.4f32, 6.4] { g.block(flodd.Solid { at: flodd.V3 { x, y: 2.6 }, size: flodd.V3.of(0.5, 6.4, 0.5), color: red }) }
+        for i in 0..13u64 { g.block(flodd.Solid { at: flodd.V3 { x: i.to_f32() - 6.0, y: 5.4 }, size: flodd.V3.of(1.0, 1.0, 0.4), color: if i % 2 == 0 { flodd.Color.hex(0xf3f4f6) } else { flodd.Color.hex(0x24262c) } }) }
+    }
+}

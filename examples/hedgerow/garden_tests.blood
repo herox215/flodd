@@ -1,0 +1,42 @@
+namespace hedgerow
+
+/// Plays a garden to its end, with or without the gardener. Answers the leaves that are left.
+priv fn played(level: u64, upright: bool, tended: bool) -> (u64, u64) {
+    let g = Garden.of(level, upright)
+    for _ in 0..60 * 600 {
+        if tended { g.tend() }
+        g.step(0.0166667)
+        if g.won() || g.leaves == 0 { break }
+    }
+    (g.leaves, g.wave)
+}
+
+test "a gardener saves the cabbage in both gardens, and nobody does not" {
+    for level in 0..2u64 {
+        let (left, wave) = played(level, level == 1, true)
+        assert left > 0 && wave == WAVES
+        assert played(level, false, false).0 == 0
+    }
+}
+
+test "no hedge closes the last way, and a plant gives half of its nectar back" {
+    let g = Garden.of(0, false)
+    g.nectar = 1000
+    let grown: u64 = 0
+    for r in 0..14i32 { if g.plant(10, r, 0) { grown += 1 } }
+    // A stone is in this column, and one gap stays.
+    assert grown == 11
+    assert g.field.far(0, 3) is .Some(_)
+    assert !g.plant(0, 3, 0) && !g.plant(20, 6, 0)
+    assert g.nectar == 1000 - 11 * 4
+    assert g.dig(10, 0) && g.nectar == 1000 - 11 * 4 + 2 && !g.dig(10, 0)
+}
+
+test "ants go around hedges and never through them" {
+    let g = Garden.large(40, 30, 500)
+    for _ in 0..600 {
+        g.step(0.0166667)
+        for a in g.ants { let (c, r) = g.map.square(a.x, a.y); assert !g.map.stops(c, r) }
+    }
+    assert g.caught > 30
+}

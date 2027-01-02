@@ -7,13 +7,34 @@ constant bool CAST [[function_constant(0)]];
 constant bool HELD [[function_constant(1)]];
 // `Mesh.seen`, see packages/flodd/extras/space/space_mesh.blood.
 constant int SEEN [[function_constant(2)]];
-constant bool FLAT = SEEN == 1;
-constant bool ROUND = SEEN != 1;
+constant bool FLAT = SEEN == 1 || SEEN == 4;
+constant bool ROUND = !FLAT;
+constant bool BUILT_SHAPE = SEEN == 3;
+constant bool FILE_SHAPE = SEEN != 3;
 
 struct Corner {
     packed_float3 at, across;
     uchar4 dye;
 };
+
+// One with all its numbers, also of a shape that the app built, which packs them into four words: see `Mesh.build` in packages/flodd/extras/space/built.blood.
+struct Point {
+    float3 at, across;
+    float4 dye;
+};
+
+static Point point(device const Corner *corners, uint i) {
+#ifdef BUILT
+    if (SEEN == 3) {
+        device const uint *w = (device const uint *)corners + i * 4;
+        const short2 low = as_type<short2>(w[0]), high = as_type<short2>(w[1]);
+        const int n = as_type<int>(w[2]);
+        return {float3(low.x, low.y, high.x) / 32767, float3(n << 22 >> 22, n << 12 >> 22, n << 2 >> 22) / 511, float4(as_type<uchar4>(w[3]))};
+    }
+#endif
+    device const Corner &c = corners[i];
+    return {float3(c.at), float3(c.across), float4(c.dye)};
+}
 
 struct Body {
     packed_float3 a, b, c, at;
@@ -35,7 +56,7 @@ struct Lens {
 // See LightMap in packages/flodd/extras/space/space_shade.blood.
 struct Light {
     packed_float3 a, b, c, at;
-    float dark, step, pixel, slack;
+    float dark, step, fade, slack;
     float3 see(float3 p) const constant { return float3(a) * p.x + float3(b) * p.y + float3(c) * p.z + float3(at); }
 };
 
@@ -55,19 +76,27 @@ struct Varying {
     float3 at;
     float3 across [[function_constant(ROUND)]];
     float3 side [[flat, function_constant(FLAT)]]; // its normal, the same on the whole face
-    float4 ink [[flat]];
+    float4 ink [[flat, function_constant(FILE_SHAPE)]];
+    float4 flow [[function_constant(BUILT_SHAPE)]]; // the same, between the corners
     float4 look [[flat]]; // the light in the shade, what the sun adds, how strong its highlight is, and `glow`
     float2 face [[flat]]; // of a flat side: how far it turns to the sun, and how far its plane is from the eye
 #ifdef SURFACES
     float2 spot;
 #endif
+#ifdef LAMPS
+    uint lamps [[flat]]; // a bit for each of a few lamps that can reach this face
+#endif
 };
 
+#ifdef LAMPS
+constant float EDGES[] = {1e9, 0.25, 0.354, 0.5, 0.7072, 1, 1.4143, 2}; // see `Mesh.longest_edge`
+#endif
+
 // The same as in solid.vert.
-static Varying put(float3 at, float3 across, float3x3 turn, float3 mid, float4 ink, float2 look, float2 spot, constant Air &air, constant Lens &lens, constant Light &light,
-                   constant More &more) {
+static Varying put(float3 at, float3 across, float3x3 turn, float3 mid, float4 ink, float4 dye, float2 look, float2 spot, constant Air &air, constant Lens &lens, constant Light &light,
+                   constant More &more, uint extras) {
     float far = 1;
-    if (SEEN > 0) {
+    if (SEEN == 1 || SEEN == 2) {
         float3 to = CAST ? SEEN == 1 ? float3(air.sun) : -float3(air.sun) : -mid;
 #ifdef MIRRORS
         if (!CAST) to += float3(more.eye);
@@ -94,9 +123,13 @@ static Varying put(float3 at, float3 across, float3x3 turn, float3 mid, float4 i
     if (SEEN != 1) across /= float3(dot(turn[0], turn[0]), dot(turn[1], turn[1]), dot(turn[2], turn[2]));
     across = normalize(turn * across) * far;
     if (FLAT) v.side = across; else v.across = across;
+    // What this corner glows and gleams on its own, see `Corner` in space_mesh.blood.
+    const uint own = 255 - uint(dye.a + 0.5);
+    look = max(look, float2(own & 15, own >> 4) / 15);
     // Linear light is about the square of a colour.
-    v.ink = ink / 65025;
-    v.ink.rgb *= v.ink.rgb;
+    ink *= float4(dye.rgb, 255) / 65025;
+    ink.rgb *= ink.rgb;
+    if (SEEN == 3) v.flow = ink; else v.ink = ink;
     v.look = float4(mix(air.sky, 1.0, look.y), (1 - air.sky) * (1 - look.y), look.x * 0.5, look.y);
     v.face = float2(dot(across, float3(air.sun)), dot(across, v.at));
     v.position = float4(v.at.x * air.focus / lens.wide, v.at.y * air.focus, -v.at.z - lens.near, -v.at.z);
@@ -107,11 +140,24 @@ static Varying put(float3 at, float3 across, float3x3 turn, float3 mid, float4 i
         v.position = float4(q.x, -q.y, (q.z + q.w) * 0.5, q.w);
     }
 #endif
+#ifdef LAMPS
+    v.lamps = 0;
+    if (!CAST && more.pass != 2 && more.all[2].w > 0) {
+        float edge = EDGES[extras >> 5 & 7] * sqrt(max3(dot(turn[0], turn[0]), dot(turn[1], turn[1]), dot(turn[2], turn[2])));
+        for (int i = 0; i < int(more.all[2].w); i++) {
+            float4 lamp = more.all[14 + i * 2];
+            float3 to = lamp.xyz - v.at;
+            float reach = lamp.w + edge;
+            // What is behind a flat side gives it no light.
+            if (dot(to, to) < reach * reach && (!FLAT || dot(to, across) > 0)) v.lamps |= 1u << i;
+        }
+    }
+#endif
 #ifdef SURFACES
     v.spot = spot;
 #endif
 #ifdef SHADE
-    if (CAST) { float3 q = light.see(v.at); v.position = float4(q.x * 2 - 1, 1 - q.y * 2, q.z + light.slack, 1); }
+    if (CAST) { float3 q = light.see(v.at); v.position = float4(q.x * 2 - 1, 1 - q.y * 2, max(q.z + light.slack, 0.0), 1); }
 #endif
     return v;
 }
@@ -134,7 +180,7 @@ vertex Varying space_vertex(uint corner [[vertex_id]], uint index [[instance_id]
                             device const Body *bodies [[buffer(1)]], constant Air &air [[buffer(2)]], constant Lens &lens [[buffer(3)]], constant Swarm &swarm [[buffer(4)]],
                             constant uint &extras [[buffer(5)]], device const float2 *spots [[buffer(6)]], constant Light &light [[buffer(7)]], constant More &more [[buffer(12)]],
                             device const Grip *grips [[buffer(8), function_constant(HELD)]], device const float4 *bones [[buffer(9), function_constant(HELD)]]) {
-    device const Corner &c = corners[corner];
+    const Point c = point(corners, corner);
     device const Body &b = bodies[index];
     float3x3 turn = float3x3(float3(b.a), float3(b.b), float3(b.c));
     float glow = b.glow;
@@ -142,11 +188,12 @@ vertex Varying space_vertex(uint corner [[vertex_id]], uint index [[instance_id]
         turn = turned(float3(b.b) * 0.017453292, float3(b.a), swarm);
         glow = -1 - glow;
     }
-    float3 at = float3(c.at), across = float3(c.across);
+    float3 at = c.at, across = c.across;
 #ifdef FIGURES
     if (HELD) {
         float4 x = 0, y = 0, z = 0;
-        for (int k = 0; k < 4; k++) {
+        // The first bone does the most, and the ones after it may do nothing.
+        for (int k = 0; k < 4 && grips[corner].shares[k] > 0; k++) {
             device const float4 *rows = bones + (b.bone + grips[corner].bones[k]) * 3;
             float share = float(grips[corner].shares[k]) / 255;
             x += rows[0] * share;
@@ -157,7 +204,7 @@ vertex Varying space_vertex(uint corner [[vertex_id]], uint index [[instance_id]
         across = float3(dot(x.xyz, across), dot(y.xyz, across), dot(z.xyz, across));
     }
 #endif
-    return put(at, across, turn, float3(b.at), float4(b.ink) * float4(c.dye), float2(b.gloss, glow), extras & 1 ? spots[corner] : float2(0), air, lens, light, more);
+    return put(at, across, turn, float3(b.at), float4(b.ink), c.dye, float2(b.gloss, glow), extras & 1 ? spots[corner] : float2(0), air, lens, light, more, extras);
 }
 
 static float2 halves(uint v) { return float2(as_type<half2>(v)); }
@@ -170,7 +217,7 @@ vertex Varying swarm_vertex(uint corner [[vertex_id]], uint index [[instance_id]
                             constant Swarm &swarm [[buffer(4)]], constant uint &words [[buffer(13)]],
                             constant uint &extras [[buffer(5)]], device const float2 *spots [[buffer(6)]], constant Light &light [[buffer(7)]], constant More &more [[buffer(12)]]) {
     const float degree = 0.017453292;
-    device const Corner &c = corners[corner];
+    const Point c = point(corners, corner);
     device const uint *b = bodies + index * words;
     float2 look = halves(b[7]), half_way = halves(b[9]), last = halves(b[12]), start = parts(b[16]), rest = parts(b[17]);
     float3 swing = sin((float3(start, rest.x) * 180 + as_type<float3>(uint3(b[13], b[14], b[15])) * swarm.time) * degree);
@@ -193,7 +240,7 @@ vertex Varying swarm_vertex(uint corner [[vertex_id]], uint index [[instance_id]
     float around = spin.w * swarm.time * degree, rs = sin(around), rc = cos(around);
     at = float3(at.x * rc + at.z * rs, at.y, at.z * rc - at.x * rs);
     float3x3 frame = float3x3(float3(swarm.a), float3(swarm.b), float3(swarm.c)), turn = turned((angle * 180 + spin.xyz * swarm.time) * degree, size, swarm);
-    return put(float3(c.at), float3(c.across), turn, frame * at + float3(swarm.at), float4(as_type<uchar4>(b[3])) * float4(c.dye), look, extras & 1 ? spots[corner] : float2(0), air, lens, light, more);
+    return put(c.at, c.across, turn, frame * at + float3(swarm.at), float4(as_type<uchar4>(b[3])), c.dye, look, extras & 1 ? spots[corner] : float2(0), air, lens, light, more, extras);
 }
 
 #ifdef CROWDS
@@ -213,7 +260,7 @@ vertex Varying crowd_vertex(uint corner [[vertex_id]], uint index [[instance_id]
                             constant Swarm &swarm [[buffer(4)]],
                             constant uint &extras [[buffer(5)]], device const float2 *spots [[buffer(6)]], constant Light &light [[buffer(7)]], constant More &more [[buffer(12)]],
                             device const Pose *before [[buffer(10)]], device const Pose *after [[buffer(11)]]) {
-    device const Corner &c = corners[corner];
+    const Point c = point(corners, corner);
     device const Look &b = looks[index];
     float4 q = normalize(mix(max(float4(short4(before[index].turn)), -32767.0), max(float4(short4(after[index].turn)), -32767.0), swarm.time));
     float3 d = q.xyz * q.xyz, m = q.xyz * q.yzx, r = q.xyz * q.w, at = mix(float3(before[index].at), float3(after[index].at), swarm.time);
@@ -221,7 +268,23 @@ vertex Varying crowd_vertex(uint corner [[vertex_id]], uint index [[instance_id]
     float3x3 turn = float3x3(frame * float3(1 - 2 * (d.y + d.z), 2 * (m.x + r.z), 2 * (m.z - r.y)) * b.size[0],
         frame * float3(2 * (m.x - r.z), 1 - 2 * (d.x + d.z), 2 * (m.y + r.x)) * b.size[1],
         frame * float3(2 * (m.z + r.y), 2 * (m.y - r.x), 1 - 2 * (d.x + d.y)) * b.size[2]);
-    return put(float3(c.at), float3(c.across), turn, frame * at + float3(swarm.at), float4(b.ink) * float4(c.dye), float2(b.look.xy) / 255, extras & 1 ? spots[corner] : float2(0), air, lens, light, more);
+    return put(c.at, c.across, turn, frame * at + float3(swarm.at), float4(b.ink), c.dye, float2(b.look.xy) / 255, extras & 1 ? spots[corner] : float2(0), air, lens, light, more, extras);
+}
+#endif
+
+#ifdef LAMPS
+// Adds what a lamp gives to the light and the shine of the place `at`, which looks to `n`. The eye looks there along `look`, and `along` is how much of that is along `n`.
+static void shine_on(float4 lamp, float4 tint, float3 at, float3 n, float3 look, float along, float gloss, thread float3 &more, thread float3 &gleam) {
+    float3 to = lamp.xyz - at;
+    float far = dot(to, to), close = 1 - far * tint.w;
+    if (close <= 0) return;
+    close *= close;
+    to *= rsqrt(far);
+    float facing = dot(n, to);
+    half spot = half(max((facing - along) * rsqrt(max(2 - 2 * dot(to, look), 1e-6)), 0.0));
+    spot *= spot; spot *= spot; spot *= spot; spot *= spot; spot *= spot;
+    more += tint.rgb * (close * max(facing, 0.0));
+    gleam += tint.rgb * (close * float(spot) * gloss);
 }
 #endif
 
@@ -237,6 +300,9 @@ fragment float4 space_fragment(Varying v [[stage_in]], constant Air &air [[buffe
 #endif
 #ifdef LIT
                                constant More &fx [[buffer(3)]],
+#endif
+#ifdef LAMPS
+                               device const float4 *rows [[buffer(4)]], // the bones, and the grid of many lamps behind them
 #endif
                                constant Light &light [[buffer(2)]]) {
     float3 sun = float3(air.sun), n = FLAT ? v.side : normalize(v.across), ray = v.at;
@@ -259,59 +325,65 @@ fragment float4 space_fragment(Varying v [[stage_in]], constant Air &air [[buffe
     plane = dot(n, ray);
     if (fx.pass == 1) deep -= 2 * above * fx.all[4].z;
 #endif
-    float near = rsqrt(dot(ray, ray));
-    half facing = half(max(toward, 0.0)), open = 1;
-#ifdef SHADE
-    if (light.dark > 0 && facing > 0) {
-        constexpr sampler nearer(filter::linear, address::clamp_to_edge, compare_func::less_equal);
-        float3 q = light.see(v.at + n * light.step * sqrt(max(1 - toward * toward, 0.0)));
-        float d = light.pixel, z = min(q.z, 1.0), lit = 0;
-        for (int i = 0; i < 4; i++) lit += depths.sample_compare(nearer, q.xy + float2(i & 1 ? d : -d, i & 2 ? d : -d), z);
-        open = half(1 - light.dark * (1 - lit * 0.25));
-    }
-#endif
-    // How much the surface looks halfway between the sun and the eye, to the 32nd.
-    half shine = half(max((toward - plane * near) * rsqrt(max(2 - 2 * dot(sun, ray) * near, 1e-6)), 0.0));
-    shine *= shine; shine *= shine; shine *= shine; shine *= shine; shine *= shine;
-    half3 ink = half3(v.ink.rgb);
+    const float4 own_ink = SEEN == 3 ? v.flow : v.ink;
+    // At an edge the middle of the pixel can lie far beyond the corners between whose colours this is.
+    half3 ink = half3(clamp(own_ink.rgb, 0.0, 1.0));
 #ifdef SURFACES
     constexpr sampler again(filter::linear, mip_filter::linear, address::repeat);
     half3 on = half3(cover.a > 0 ? picture.sample(again, v.spot).rgb : cover.rgb);
     ink *= on * on;
 #endif
-    float k = v.look.x + v.look.y * float(facing * open);
-    shine *= half(v.look.z) * open;
-    float there = v.ink.a * (air.mist > 0 ? clamp(1 + deep / air.mist, 0.0, 1.0) : 1.0);
+    float there = own_ink.a * (air.mist > 0 ? clamp(1 + deep / air.mist, 0.0, 1.0) : 1.0);
 #ifdef BLOOM
+    // What glows needs no light.
     if (fx.pass == 2) return float4(sqrt(min(float3(ink) * v.look.w, 1.0)) * there, there);
 #endif
+    float near = rsqrt(dot(ray, ray));
+    half facing = half(max(toward, 0.0)), open = 1;
+#ifdef SHADE
+    const float shade = light.dark * clamp(5 + v.at.z * light.fade, 0.0, 1.0);
+    if (shade > 0 && facing > 0) {
+        constexpr sampler nearer(filter::linear, address::clamp_to_edge, compare_func::less_equal);
+        float3 q = light.see(v.at + n * light.step * sqrt(max(1 - toward * toward, 0.0)));
+        float z = min(q.z, 1.0), lit = depths.sample_compare(nearer, q.xy, z, int2(-1, -1)) + depths.sample_compare(nearer, q.xy, z, int2(1, -1)) + depths.sample_compare(nearer, q.xy, z, int2(-1, 1)) + depths.sample_compare(nearer, q.xy, z, int2(1, 1));
+        open = half(1 - shade * (1 - lit * 0.25));
+    }
+#endif
+    // How much the surface looks halfway between the sun and the eye, to the 32nd.
+    half shine = half(max((toward - plane * near) * rsqrt(max(2 - 2 * dot(sun, ray) * near, 1e-6)), 0.0));
+    shine *= shine; shine *= shine; shine *= shine; shine *= shine; shine *= shine;
+    float k = v.look.x + v.look.y * float(facing * open);
+    shine *= half(v.look.z) * open;
 #ifdef LIT
     // More light and more shine than the sun gives, what is mirrored here and how much there is of it, and how much this place mirrors.
     float3 look = ray * near, more = 0, gleam = 0;
     float4 seen = 0;
-    float gloss = v.look.z * 2, share = 0, slant = pow(1 - max(-dot(n, look), 0.0), 5.0);
+    float gloss = v.look.z * 2, share = 0, along = plane * near, flat_on = 1 - max(-along, 0.0), slant = flat_on * flat_on;
+    slant *= slant * flat_on;
 #endif
 #ifdef SKY
     if (fx.all[0].w > 0) {
         float3 up = fx.all[0].xyz, less = fx.all[12].rgb * fx.all[12].rgb - 1;
-        more = air.sky * (mix(fx.all[3].rgb, fx.all[1].rgb, dot(n, up) * 0.5 + 0.5) - 1) + less * ((1 - air.sky) * float(facing * open));
+        float rise = dot(n, up);
+        more = air.sky * (mix(fx.all[3].rgb, fx.all[1].rgb, rise * 0.5 + 0.5) - 1) + less * ((1 - air.sky) * float(facing * open));
         gleam = less * float(shine);
-        float y = dot(reflect(look, n), up);
+        float y = dot(look, up) - 2 * along * rise; // how much the way it mirrors goes up
         float3 c = y > 0 ? mix(fx.all[2].rgb, fx.all[1].rgb, y * (2 - y)) : mix(fx.all[2].rgb, fx.all[3].rgb, min(y * -4, 1.0));
         seen = float4(c * c, 1);
         share = min(gloss, 1.0) * (0.04 + 0.96 * slant);
     }
 #endif
 #ifdef LAMPS
-    for (int i = 0; i < int(fx.all[2].w); i++) {
-        float4 lamp = fx.all[14 + i * 2];
-        float3 to = lamp.xyz - v.at;
-        float close = 1 - dot(to, to) / (lamp.w * lamp.w);
-        if (close <= 0) continue;
-        close *= close;
-        to = normalize(to);
-        more += fx.all[15 + i * 2].rgb * (close * max(dot(n, to), 0.0));
-        gleam += fx.all[15 + i * 2].rgb * (close * pow(max(dot(n, normalize(to - look)), 0.0), 32.0) * v.look.z);
+    // The same two loops as in space.frag.
+    int next = 14;
+    for (uint left = v.lamps; left != 0; left >>= 1, next += 2) if (left & 1) shine_on(fx.all[next], fx.all[next + 1], v.at, n, look, along, v.look.z, more, gleam);
+    if (fx.all[2].w < 0) {
+        float3 cell = floor(float3(dot(v.at, fx.all[14].xyz), dot(v.at, fx.all[15].xyz), dot(v.at, fx.all[16].xyz)) + float3(fx.all[14].w, fx.all[15].w, fx.all[16].w)), size = fx.all[17].xyz;
+        int at = int((cell.z * size.y + cell.y) * size.x + cell.x), found = all(cell >= 0) && all(cell < size) ? int(rows[int(fx.all[17].w) + at / 4][at % 4]) : 0;
+        for (int i = found / 64, end = i + found % 64; i < end; i++) {
+            int k = int(fx.all[18].y) + int(rows[int(fx.all[18].x) + i / 4][i % 4]) * 2;
+            shine_on(rows[k], rows[k + 1], v.at, n, look, along, v.look.z, more, gleam);
+        }
     }
 #endif
 #ifdef MIRRORS

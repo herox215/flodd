@@ -2,7 +2,7 @@
 namespace flodd
 
 @derive(Copy, Eq)
-priv enum Gaming { Ask, Held, Stop }
+priv enum Gaming { Ask, Held, Stop, Shake }
 priv struct Playing { held: Controls = Controls { } }
 
 priv fn playing(mut s: Playing, move m: Gaming, mut w: Work<Gaming>) {
@@ -10,6 +10,7 @@ priv fn playing(mut s: Playing, move m: Gaming, mut w: Work<Gaming>) {
         .Ask => s.held = w.hold(.Held)
         .Held => s.held.hear(mut w, .Held)
         .Stop => w.cancel(s.held.id)
+        .Shake => w.rumble(1, 1.5, 0.25, 9000)
     }
 }
 
@@ -55,7 +56,7 @@ test "gamepads with sticks that do not rest quite in the middle" {
         assert held.has("Pad A") && held.has("Pad B") && held.has("A") && held.pads[0].has("A") && !held.pads[1].has("A")
         assert is_at(held.look(), -1.0, 0.0) && held.way().y > 0.4 && held.way().x < -0.4
         // Halfway beyond the slack is half.
-        assert app.answer(o.id, says("\n0 0 -58 0 0 0 0"), playing)
+        assert app.answer(o.id, says("\n0 0 -55 0 0 0 0"), playing)
         assert off_by(app.state.held.way().y, -0.5, 0.01) && !app.state.held.has("Pad A")
         // A page that hot reload replaced.
         assert app.answer(o.id, .Err(.Offline), playing)
@@ -64,6 +65,27 @@ test "gamepads with sticks that do not rest quite in the middle" {
         assert app.answer(o.id, .Err(.Refused), playing)
         assert app.state.held.id == 0 && app.state.held.pads.is_empty()
         assert !app.answer(o.id, says("W"), playing)
+    }
+}
+
+test "two who play together each press for themselves, and a gamepad trembles" {
+    provide { std.sys.Host } {
+        let app = App.new<Playing, Gaming>(Playing { }, test_fonts()?, 100.0, 100.0)
+        app.send(.Ask, playing)
+        let .Some(o) = app.next_order() else { assert false; return }
+        assert app.answer(o.id, says("\n0 0 0 0 0 0 0 A\n1 0 0 0 0 0 0"), playing)
+        assert app.state.held.hit("Pad A") && app.state.held.pads[0].hit("A") && !app.state.held.pads[1].hit("A")
+        // The second presses while the first still holds.
+        assert app.answer(o.id, says("\n0 0 0 0 0 0 0 A\n1 0 0 0 0 0 0 A"), playing)
+        assert app.state.held.hit("Pad A") && !app.state.held.pads[0].hit("A") && app.state.held.pads[1].hit("A")
+        // The first leaves. The other one keeps its number and what it holds.
+        assert app.answer(o.id, says("\n1 96 0 0 0 0 0 A"), playing)
+        assert !app.state.held.hit("Pad A") && app.state.held.pads[0].id == 1 && app.state.held.pads[0].has("A")
+        // A stick that only gets to 96 percent is at its end.
+        assert is_at(app.state.held.way(), 1.0, 0.0)
+        app.send(.Shake, playing)
+        let .Some(r) = app.next_order() else { assert false; return }
+        assert r.job == .Rumble && r.ms == 1 << 27 | 100 << 20 | 25 << 13 | 5000
     }
 }
 
@@ -77,8 +99,8 @@ test "ahead is where the figure looks" {
 }
 
 @derive(Copy, Eq)
-priv enum Hands { Left(u64, Finger), Stick(Lean), Shoot, Beat(f32) }
-priv struct Handed { left: Vec<(u64, Finger)> = [], stick: Lean = Lean { }, shots: u64 = 0, beats: Vec<f32> = [], runs: bool = false, covered: bool = false }
+priv enum Hands { Left(u64, Finger), Stick(Lean), Shoot, Beat(f32), Rest(bool) }
+priv struct Handed { left: Vec<(u64, Finger)> = [], stick: Lean = Lean { }, shots: u64 = 0, beats: Vec<f32> = [], runs: bool = false, covered: bool = false, rests: bool = false }
 
 priv fn handed(mut s: Handed, move m: Hands, mut _w: Work<Hands>) {
     match m {
@@ -86,6 +108,7 @@ priv fn handed(mut s: Handed, move m: Hands, mut _w: Work<Hands>) {
         .Stick(a) => s.stick = a
         .Shoot => s.shots += 1
         .Beat(t) => s.beats.push(t)
+        .Rest(on) => s.rests = on
     }
 }
 
@@ -96,7 +119,7 @@ priv fn hands_view(s: Handed, mut ui: Ui<Hands>) {
         ui.row(Style { w: .Fill, h: .Fill }) { mut ui =>
             ui.touches(Style { w: .Px(200.0), h: .Fill }, { i, f => .Left(i, f) }) { mut ui => ui.tappable(Style { w: .Px(40.0), h: .Px(40.0) }, .Shoot) { mut _ui => } }
             ui.column(Style { }) { mut ui =>
-                ui.stick(s.stick, 100.0, Theme.light()) { a => .Stick(a) }
+                if !s.rests { ui.stick(s.stick, 100.0, Theme.light()) { a => .Stick(a) } }
                 ui.tappable(Style { w: .Px(100.0), h: .Px(100.0) }, .Shoot) { mut _ui => }
             }
         }
@@ -166,32 +189,59 @@ test "several fingers are followed at once, and a button works beside them" {
     }
 }
 
-test "a beat for each picture, and none for a pause" {
+test "a beat for each picture, with a single build, and none for a pause" {
     provide { std.sys.Host } {
         let d = two_hands()?
+        d.next()
         d.next()
         assert d.host.app.state.beats.is_empty()
         d.host.app.state.runs = true
         d.host.app.refresh()
-        for _ in 0..4u64 { d.next() }
+        for _ in 0..5u64 { d.next() }
         assert d.host.app.state.beats.len() == 3 && off_by(d.host.app.state.beats[0], 0.016, 0.0001)
-        // An event between two pictures is none.
+        assert d.host.app.ui.tree.stats.builds == 1
+        // An event between two pictures is none, and neither is the same picture once more.
         let _ = d.send(1, 9, 250.0, 150.0)
         let _ = d.send(3, 9, 250.0, 150.0)
+        d.now -= 16.0
+        d.next()
         assert d.host.app.state.beats.len() == 3
         // After a long time in the background it goes on slowly.
         d.now += 60000.0
         d.next()
-        assert d.host.app.state.beats.len() == 4 && off_by(d.host.app.state.beats[3], 0.1, 0.0001)
+        d.next()
+        assert d.host.app.state.beats.len() == 5 && off_by(d.host.app.state.beats[4], 0.1, 0.0001)
         d.host.app.state.runs = false
         d.host.app.refresh()
         d.next()
         assert !d.host.app.ui.animating
+        let count = d.host.app.state.beats.len()
         d.now += 500.0
         d.host.app.state.runs = true
         d.host.app.refresh()
         d.next()
         d.next()
-        assert d.host.app.state.beats.len() == 5 && off_by(d.host.app.state.beats[4], 0.016, 0.0001)
+        d.next()
+        assert d.host.app.state.beats.len() == count + 1 && off_by(d.host.app.state.beats[count], 0.016, 0.0001)
+    }
+}
+
+test "a stick that went away while a thumb held it is in the middle when it comes back" {
+    provide { std.sys.Host } {
+        let d = two_hands()?
+        let _ = d.send(1, 72, 250.0, 15.0)
+        d.next()
+        assert is_at(d.host.app.state.stick, 0.0, 1.0)
+        // Such as for a pause. The thumb goes up where no stick is.
+        d.host.app.send(.Rest(true), handed)
+        d.next()
+        let _ = d.send(3, 72, 250.0, 15.0)
+        d.host.app.send(.Rest(false), handed)
+        d.next()
+        d.next()
+        assert d.host.app.state.stick == Lean { }
+        let _ = d.send(1, 73, 250.0, 85.0)
+        d.next()
+        assert is_at(d.host.app.state.stick, 0.0, -1.0)
     }
 }

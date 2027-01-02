@@ -1,6 +1,6 @@
 /// `flodd model FILE.glb` writes a shape as Blood code, so that an app has it from the first picture on and needs no code to read such
 /// files. It is as small as it can be there: numbers of twelve bits, and each corner once. `Digits.mesh` of packages/flodd reads it. The pictures of
-/// the shape become files in `assets`, and what moves in it is in `model_moves.blood`.
+/// the shape become files in `assets`, and what moves in it is in `model_moves.blood`. With `--to assets` the same text is a file there, too.
 namespace command
 
 /// The part of a glTF 2.0 file that says what is where. https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html
@@ -24,6 +24,7 @@ struct Gltf {
 
 @derive(std.Json)
 struct Placed {
+    name: str = ""
     mesh: Option<u64>
     skin: Option<u64>
     children: Vec<u64> = []
@@ -57,10 +58,10 @@ struct Accessor { buffer_view: Option<u64>, byte_offset: u64 = 0, component_type
 @derive(std.Json, Copy) @std.Json(rename_all: "camelCase")
 struct Part { byte_offset: u64 = 0, byte_length: u64, byte_stride: u64 = 0 }
 
-@derive(std.Json) @std.Json(rename_all: "camelCase") struct Material { pbr_metallic_roughness: Option<Look>, alpha_mode: str = "OPAQUE" }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Material { pbr_metallic_roughness: Option<Look>, emissive_factor: Vec<f32> = [], emissive_texture: Option<Picture>, alpha_mode: str = "OPAQUE" }
 
 @derive(std.Json) @std.Json(rename_all: "camelCase")
-struct Look { base_color_factor: Vec<f32> = [1.0, 1.0, 1.0, 1.0], base_color_texture: Option<Picture> }
+struct Look { base_color_factor: Vec<f32> = [1.0, 1.0, 1.0, 1.0], base_color_texture: Option<Picture>, metallic_factor: f32 = 1.0, roughness_factor: f32 = 1.0 }
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Picture { index: u64, tex_coord: u32 = 0, extensions: Option<Extras> }
 
@@ -91,7 +92,7 @@ fn Frame.way(f: Frame, v: Dot) -> Dot {
 fn Frame.point(f: Frame, v: Dot) -> Dot { let w = f.way(v); Dot { x: w.x + f.at.x, y: w.y + f.at.y, z: w.z + f.at.z } }
 fn Frame.with(f: Frame, g: Frame) -> Frame { Frame { a: f.way(g.a), b: f.way(g.b), c: f.way(g.c), at: f.point(g.at) } }
 
-/// A corner of a face where it lies in the end, with its colour, red in the lowest byte, and its place in the picture. A corner of a figure lies
+/// A corner of a face where it lies in the end, with its colour, red in the lowest byte and in the highest one how it gleams and glows, and its place in the picture. A corner of a figure lies
 /// where its bones expect it, and `rest` is where the figure has it when it does not move.
 @derive(Copy) struct Tip { at: Dot, rest: Dot, across: Dot, ink: u32, x: f32 = 0.0, y: f32 = 0.0, grip: Grip = Grip { } }
 
@@ -102,10 +103,12 @@ struct Cover { image: Option<u64>, file: Vec<u8> = [], ending: str = "", tint: u
 struct Shape3 { covers: Vec<Cover> = [], left: Vec<str> = [], rig: Option<Rig> = .None }
 
 /// The file as text for a constant, and what a person wants to know of it.
-struct Packed { kind: str, data: str, corners: u64, faces: u64, wide: f32, high: f32, deep: f32, pictures: Vec<str>, clips: Vec<(str, f32)> }
+struct Packed { kind: str, data: str, corners: u64, faces: u64, wide: f32, high: f32, deep: f32, pictures: Vec<str>, clips: Vec<(str, f32)>, bones: Vec<(str, u64, Dot)> }
 
 fn model(o: Options) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sys.IoError } {
     if o.words.len() != 1 { fail Refused { why: "write `flodd model FILE.glb`", usage: true } }
+    let apart = o.given.contains("to")
+    if apart && o.given.get_cloned("to") != .Some("assets") { fail Refused { why: "a shape goes into the code, or with `--to assets` into that folder", usage: true } }
     let file = o.words[0].clone()
     let stem = plain_name((try std.path.file_name(file)).unwrap_or(file.clone()).replace(".glb", ""))
     let (p, dir) = code_home(stem, file, "model")?
@@ -114,40 +117,52 @@ fn model(o: Options) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sy
     let to = "$stem.blood"
     // A picture that is there before the shape is one of somebody else.
     let again = std.sys.Fs.exists(std.path.join(dir, to))?
-    for one in packed.pictures {
+    let files = packed.pictures.clone()
+    if apart { files.push("$stem.model") }
+    for one in files {
         if !again && std.sys.Fs.exists(std.path.join(dir, "assets/$one"))? { fail Refused { why: "assets/$one is there already and is something else. Give $file another name." } }
     }
-    put(std.path.join(dir, to), std.bytes.of_str(packed.code(p.name, stem)))?
+    put(std.path.join(dir, to), std.bytes.of_str(packed.code(p.name, stem, apart)))?
+    if !files.is_empty() { let _ = try std.sys.Fs.create_dir(std.path.join(dir, "assets")) }
+    if apart { put(std.path.join(dir, "assets/$stem.model"), std.bytes.of_str(packed.data))? }
     let bytes: u64 = 0
     for i in 0..packed.pictures.len() {
-        let _ = try std.sys.Fs.create_dir(std.path.join(dir, "assets"))
         let covers = shape.pictures()
         put(std.path.join(dir, "assets/${packed.pictures[i]}"), shape.covers[covers[i]].file)?
         bytes += shape.covers[covers[i]].file.len()
     }
     let name = stem.upper()
     let say = "$to: ${packed.faces} faces, ${packed.data.len() / 1000 + 1} KB."
+    if apart {
+        say.push(" They are in assets/$stem.model, which `w.asset(\"$stem.model\", ..)` reads. Keep `${stem}_from(r.text())` of its reply in the state.")
+        name = "s.$stem"
+    }
     if packed.clips.is_empty() { say.push(" Show it in a space with `g.model($name, flodd.Solid { })`") } else {
-        say.push(" Show it in a space with `g.figure($name, [${name}_${packed.clips[0].0}.at(t)], flodd.Solid { })`, where `t` is `ui.seconds(true)`")
+        say.push(" Show it in a space with `g.figure($name, [${stem.upper()}_${packed.clips[0].0}.at(t)], flodd.Solid { })`, where `t` is `ui.seconds(true)`")
     }
     say.push("; its longest side is 1 then.")
     if packed.pictures.len() == 1 { say.push("\nIts picture is assets/${packed.pictures[0]}, ${bytes / 1000 + 1} KB.") }
     if packed.pictures.len() > 1 { say.push("\nIts pictures are assets/${std.text.join(packed.pictures, ", assets/")}, ${bytes / 1000 + 1} KB together.") }
-    if !packed.clips.is_empty() { say.push("\nIts movements are ${std.text.join(packed.clips.map { c => "${name}_${c.0}" }, ", ")}.") }
+    if !packed.clips.is_empty() { say.push("\nIts movements are ${std.text.join(packed.clips.map { c => "${stem.upper()}_${c.0}" }, ", ")}.") }
+    if !packed.bones.is_empty() { say.push("\n`g.on_bone` puts something on one of its bones: ${std.text.join(packed.bones.map { b => "${stem.upper()}_${b.0}" }, ", ")}.") }
     if !shape.left.is_empty() { say.push("\nLeft out: ${std.text.join(shape.left, "; ")}.") }
-    if packed.data.len() > 200000 { say.push("\nThat is a lot for a page to load. A modelling program can make it of fewer faces.") }
+    if packed.data.len() > 200000 && !apart { say.push("\nThat is a lot for a page to load. With `--to assets` it comes when the app needs it, and a modelling program can make it of fewer faces.") }
     std.sys.Stdio.write_out("$say\n")?
 }
 
-fn Packed.code(p: Packed, app: str, stem: str) -> str {
+/// The code for the app. Of a shape that is `apart` it has all but the shape itself.
+fn Packed.code(p: Packed, app: str, stem: str, apart: bool) -> str {
     // The same shape has the same number, and none of those of a block and a ball.
     let id: u64 = 0xcbf29ce484222325
     for b in std.bytes.of_str(p.data) { id = (id ^ b.to_u64()).wrapping_mul(0x100000001b3) }
     let name = stem.upper()
     // The build packs the pictures that the source names.
     let on = if p.pictures.is_empty() { "" } else { " The pictures on it are \"${std.text.join(p.pictures, "\", \"")}\"." }
-    let out = "/// Made by `flodd model $stem.glb`: ${p.faces} faces and ${p.corners} corners, in the file ${p.wide} wide, ${p.high} high and ${p.deep} deep.$on\nnamespace $app\n\nconst $name: flodd.${p.kind} = flodd.${p.kind} { id: ${id | 1 << 63}, data: \"${p.data}\" }\n"
+    let out = "/// Made by `flodd model $stem.glb`: ${p.faces} faces and ${p.corners} corners, in the file ${p.wide} wide, ${p.high} high and ${p.deep} deep.$on\nnamespace $app\n\n"
+    let (kind, number) = ("flodd.${p.kind}", id | 1 << 63)
+    out.push(if apart { "/// The shape from the text of \"$stem.model\".\nfn ${stem}_from(text: str) -> $kind { $kind { id: $number, data: text.clone() } }\n" } else { "const $name: $kind = $kind { id: $number, data: \"${p.data}\" }\n" })
     for i in 0..p.clips.len() { out.push("const ${name}_${p.clips[i].0}: flodd.Clip = flodd.Clip { index: $i, seconds: ${p.clips[i].1} }\n") }
+    for (bone, i, at) in p.bones { out.push("const ${name}_$bone: flodd.Bone = flodd.Bone { index: $i, at: flodd.V3 { x: ${three_digits(at.x)}, y: ${three_digits(at.y)}, z: ${three_digits(at.z)} } }\n") }
     out
 }
 
@@ -280,9 +295,12 @@ priv fn Gltf.add_piece(g: Gltf, bin: Vec<u8>, p: Piece, from: Source, moves: boo
     let base: Vec<f32> = [1.0, 1.0, 1.0]
     let spots: Vec<f32> = []
     let to = out.cover_of(.None)
+    let own: u32 = 0
     if p.material is .Some(m) && m < g.materials.len() {
         if g.materials[m].pbr_metallic_roughness is .Some(look) {
             if look.base_color_factor.len() >= 3 { base = look.base_color_factor.clone() }
+            // Of what is no metal, `Solid.gloss` says how it gleams.
+            if look.metallic_factor >= 0.5 { own = part_of(1.0 - look.roughness_factor) }
             if look.base_color_texture is .Some(on) {
                 let at = if on.tex_coord == 0 { p.attributes.spots } else { p.attributes.other_spots }
                 if at is .Some(at) && on.index < g.textures.len() && g.textures[on.index].source is .Some(image) {
@@ -291,6 +309,12 @@ priv fn Gltf.add_piece(g: Gltf, bin: Vec<u8>, p: Piece, from: Source, moves: boo
                     to = g.cover(bin, image, mut out)
                 }
             }
+        }
+        let light = g.materials[m].emissive_factor
+        // With a picture that says where it glows, this is not for all of it.
+        if light.len() >= 3 && g.materials[m].emissive_texture is .None {
+            own |= part_of(std.f32.max(light[0], std.f32.max(light[1], light[2]))) << 4
+            for c in 0..3u64 { base[c] = std.f32.max(base[c], light[c]) }
         }
         if g.materials[m].alpha_mode != "OPAQUE" { out.leave("holes and glass in its pictures") }
     }
@@ -327,7 +351,7 @@ priv fn Gltf.add_piece(g: Gltf, bin: Vec<u8>, p: Piece, from: Source, moves: boo
                 let n = ways[at].way(Dot { x: normals[i * 3], y: normals[i * 3 + 1], z: normals[i * 3 + 2] })
                 if turned { Dot { x: -n.x, y: -n.y, z: -n.z } } else { n }
             } else { flat }
-            let ink: u32 = 0
+            let ink = own << 24
             for c in 0..3u64 { ink |= byte_of(base[c] * (if dyes.len() >= (i + 1) * by { dyes[i * by + c] } else { 1.0 })) << (c.to_u32() * 8) }
             let grip = if !moves { Grip { } } else if by_bones { grip_of(from.first, joints[i * 4..i * 4 + 4], weights[i * 4..i * 4 + 4]) } else { Grip { bones: from.first.to_u32(), shares: 255 } }
             let (x, y) = if spots.len() >= (i + 1) * 2 { (spots[i * 2], spots[i * 2 + 1]) } else { (0.0f32, 0.0f32) }
@@ -391,6 +415,9 @@ priv fn Gltf.picture(g: Gltf, bin: Vec<u8>, at: u64) -> Cover fails { image.Erro
     if plain.len() <= photo.len() { Cover { image: .Some(at), file: move plain, ending: ".png", tint } } else { Cover { image: .Some(at), file: move photo, ending: ".jpg", tint } }
 }
 
+/// A share as one of sixteen steps.
+priv fn part_of(v: f32) -> u32 { (std.num.clamp(v, 0.0, 1.0) * 15.0 + 0.5).to_u32() }
+
 /// Linear light as a byte of a colour, which is about its root.
 priv fn byte_of(v: f32) -> u32 { (std.num.clamp(v, 0.0, 1.0).sqrt() * 255.0 + 0.5).to_u32() }
 
@@ -448,7 +475,7 @@ fn Shape3.pack(s: Shape3, stem: str) -> Packed fails { Refused } {
     // All parts have the same steps, or there would be gaps between them.
     let all = Reach { }
     for c in s.covers { for t in c.tips { all.take(none.plus(t.at.minus(middle), 1.0 / longest)) } }
-    let out = Packed { kind: "Model", data: "", corners: 0, faces: 0, wide: size.x, high: size.y, deep: size.z, pictures: [], clips: [] }
+    let out = Packed { kind: "Model", data: "", corners: 0, faces: 0, wide: size.x, high: size.y, deep: size.z, pictures: [], clips: [], bones: [] }
     let parts = ""
     let count: u32 = 0
     for c in s.covers {
@@ -495,6 +522,11 @@ priv fn Cover.pack(s: Cover, middle: Dot, longest: f32, all: Reach, held: bool, 
     let faces = ""
     let count: u64 = 0
     let whole: u64 = 0
+    // Where every face is flat, its last corner says how it lies, and the other two are only places. So few corners are needed twice.
+    let flat = s.file.is_empty() && s.is_flat()
+    let at_place: Map<str, Vec<u64>> = Map.new()
+    let sides: Vec<str> = []
+    let pins: Vec<str> = []
     for i in 0..s.tips.len() / 3 {
         let names: Vec<str> = []
         for t in s.tips[i * 3..i * 3 + 3] {
@@ -514,6 +546,29 @@ priv fn Cover.pack(s: Cover, middle: Dot, longest: f32, all: Reach, held: bool, 
         // Too thin to see.
         if names[0][0..6] == names[1][0..6] || names[1][0..6] == names[2][0..6] || names[0][0..6] == names[2][0..6] { continue }
         whole += 1
+        if flat {
+            // The corner that has this side already, or one that has none yet, or a new one.
+            let side: str = names[0][6..12].clone()
+            let places: Vec<str> = names.map { n => "${n[0..6]}${n[12..n.len()]}" }
+            let (own, last) = (Option<u64>.None, 2u64)
+            for want in [side.clone(), ""] { for k in [2u64, 0, 1] { for c in at_place.get(places[k]) ?? [] { if own is .None && sides[c] == want { own = .Some(c); last = k } } } }
+            for k in [(last + 1) % 3, (last + 2) % 3, last] {
+                let known = if k == last { own } else { first_at(at_place, places[k]) }
+                let at = known ?? count
+                let back = count - at
+                if back < 4095 { digits(mut faces, back.to_u32()) } else { digits(mut faces, 4095); digits(mut faces, (at >> 12).to_u32()); digits(mut faces, (at & 4095).to_u32()) }
+                if known is .None {
+                    let all = at_place.get(places[k]) ?? []
+                    all.push(count)
+                    at_place.insert(places[k].clone(), move all)
+                    pins.push(names[k].clone())
+                    sides.push("")
+                    count += 1
+                }
+                if k == last { sides[at] = side.clone(); pins[at] = names[k].clone() }
+            }
+            continue
+        }
         for name in names {
             let at = known.get(name) ?? count
             let back = count - at
@@ -524,19 +579,36 @@ priv fn Cover.pack(s: Cover, middle: Dot, longest: f32, all: Reach, held: bool, 
             count += 1
         }
     }
-    if count >= 1 << 24 { fail Refused { why: "it has too many corners" } }
+    for p in pins { corners.push(p) }
+    if count >= 1 << 22 { fail Refused { why: "it has too many corners" } }
     let out = ""
     if count == 0 { return out }
     to.corners += count
     to.faces += whole
     digits(mut out, inks.len().to_u32())
-    for v in [count, whole] { digits(mut out, (v >> 12).to_u32()); digits(mut out, (v & 4095).to_u32()) }
+    // Where a colour glows or gleams on its own, each has a number more, which a bit in the number of corners says. Another one says whether all sides are flat.
+    let lit = inks.any { ink => ink >> 24 > 0 }
+    for v in [count | (if lit { 1 << 23 } else { 0 }) | (if flat { 1 << 22 } else { 0 }), whole] { digits(mut out, (v >> 12).to_u32()); digits(mut out, (v & 4095).to_u32()) }
     for v in [step, low.x, low.y, low.z] { number(mut out, v) }
     if !s.file.is_empty() { for v in [across, left, top] { number(mut out, v) } }
-    for ink in inks { digits(mut out, ink >> 12); digits(mut out, ink & 4095) }
+    for ink in inks { digits(mut out, ink >> 12 & 4095); digits(mut out, ink & 4095); if lit { digits(mut out, ink >> 24) } }
     out.push(corners)
     out.push(faces)
     out
+}
+
+priv fn first_at(all: Map<str, Vec<u64>>, place: str) -> Option<u64> {
+    for c in all.get(place) ?? [] { return .Some(c) }
+    .None
+}
+
+/// Whether each face has one direction and one colour all over.
+priv fn Cover.is_flat(s: Cover) -> bool {
+    for i in 0..s.tips.len() / 3 {
+        let t = s.tips[i * 3]
+        for o in s.tips[i * 3 + 1..i * 3 + 3] { if o.ink != t.ink || unfold(o.across) != unfold(t.across) { return false } }
+    }
+    true
 }
 
 /// The bits of a number in three times twelve.

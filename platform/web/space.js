@@ -4,14 +4,17 @@ import { DEVICE } from "./jobs.js"
 
 DEVICE.space = (gl, core, link, done, redraw) => {
   // Solids, those that move on their own, those of them that do all of it at once, those with bones, crowds, and solids that the chip turns, see `Shape.loose` in
-  // packages/flodd/extras/space/space.blood. The same six draw the picture of the light, and all of them come once for corners that lie where they are, once for blocks with three sides and once for caps, see `Mesh.seen` in packages/flodd/extras/space/space_mesh.blood.
+  // packages/flodd/extras/space/space.blood. The same six draw the picture of the light, and all of them come once for corners that lie where they are, once for blocks with three sides, once for caps, once for shapes that the app built and once for those with flat sides, see `Mesh.seen` in packages/flodd/extras/space/space_mesh.blood.
   const SWARMS = 1, FULL = 2, HELD = 3, CROWDS = 4, TURNED = 5, CASTS = 6, SEEN = 12, HEAD = 16
   const all = new Map(), shared = `/*SOLID_VERT*/`, vert = `/*SPACE_VERT*/`, frag = `/*SPACE_FRAG*/`, programs = [], at = []
+  // Whether a space can go right into the canvas. Only then the programs know of the page.
+  let samples
+  const sampled = () => samples ??= gl.getParameter(gl.SAMPLES)
   // A program is built when the first solid needs it.
   const build = which => {
     if (!programs[which]) {
       const cast = which % SEEN >= CASTS, part = which % CASTS, seen = Math.floor(which / SEEN)
-      const constants = `\nconst bool CAST = ${cast}, HELD = ${part === HELD}, FULL = ${part === FULL}, TURNED = ${part === TURNED};\nconst int SEEN = ${seen};\n#define ACROSS ${seen === 1 ? "flat" : ""}\n`
+      const constants = `\nconst bool CAST = ${cast}, HELD = ${part === HELD}, FULL = ${part === FULL}, TURNED = ${part === TURNED}, PAGED = ${sampled() > 0};\nconst int SEEN = ${seen};\n#define ACROSS ${seen === 1 || seen === 4 ? "flat" : ""}\n#define INKED ${seen === 3 ? "" : "flat"}\n`
       let source = part === SWARMS || part === FULL ? `/*SWARM_VERT*/` : vert
 //#ifdef CROWDS
       if (part === CROWDS) source = `/*CROWD_VERT*/`
@@ -28,7 +31,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error("the shaders of spaces do not link")
       gl.useProgram(program)
       for (const [unit, name] of [[3, "depths"], [4, "bones"], [5, "mirror"], [6, "picture"]]) gl.uniform1i(gl.getUniformLocation(program, "u_" + name), unit)
-      at[which] = Object.fromEntries(["lens", "sun", "air", "frame", "time", "cover", "to", "shade", "more", "pass", "eye", "page"].map(name => [name, gl.getUniformLocation(program, "u_" + name)]))
+      at[which] = Object.fromEntries(["lens", "sun", "air", "frame", "time", "cover", "to", "shade", "more", "pass", "eye", "page", "edge"].map(name => [name, gl.getUniformLocation(program, "u_" + name)]))
     }
     gl.useProgram(program)
     const to = at[which]
@@ -55,7 +58,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   const away = new Set() // the places of spaces whose programs the driver still builds
   // The space of the last picture without a texture of full size, as it went right into the page, see goes_direct in platform/gpu/space.h, or was drawn
   // coarser. For a chip that is too slow, spaces are that while they move, by the rule of platform/gpu/share.h.
-  let held, share = 1, step = 0, slow = 0, rest = 0, waits = 0, query, drew, samples
+  let held, share = 1, step = 0, slow = 0, rest = 0, waits = 0, query, drew, straight = 0
   const timer = gl.getExtension("EXT_disjoint_timer_query_webgl2")
   const tell = busy => {
     slow = busy > 1e9 / 60 ? slow + 1 : Math.max(slow - 1, 0)
@@ -69,69 +72,98 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       rest = waits
     }
   }
-  const CLEAR = [0, 0, 0, 0], AT_ONCE = 0, LATER = 1, AGAIN = 2
+  const CLEAR = Array(12).fill(0), AT_ONCE = 0, LATER = 1, AGAIN = 2
   // A pair of buffers with four samples a pixel for the spaces, for what their mirrors show and for what glows in them.
   const rooms = [], WHOLE = 0, MIRRORED = 1, GLOW = 2
   const prepare = () => {
     bodies = gl.createBuffer()
   }
-  const field = (at, size, type, normal, step, offset, each) => {
+  const field = (at, size, type, normal, step, offset) => {
     gl.enableVertexAttribArray(at)
     gl.vertexAttribPointer(at, size, type, normal, step, offset)
-    gl.vertexAttribDivisor(at, each)
   }
-  const numbers = (at, size, step, offset) => {
+  // What a corner of the mesh `m` gets from its solid. That it does so stays with the mesh, and only where the numbers lie is another place for each run.
+  const once = (m, at) => {
+    if (m.on >> at & 1) return
+    m.on |= 1 << at
     gl.enableVertexAttribArray(at)
-    gl.vertexAttribIPointer(at, size, gl.UNSIGNED_INT, step, offset)
     gl.vertexAttribDivisor(at, 1)
   }
+  const each = (m, at, size, type, normal, step, offset) => {
+    once(m, at)
+    gl.vertexAttribPointer(at, size, type, normal, step, offset)
+  }
+  const numbers = (m, at, size, step, offset) => {
+    once(m, at)
+    gl.vertexAttribIPointer(at, size, gl.UNSIGNED_INT, step, offset)
+  }
   const mesh = words => {
-    const [, corners, count, extras] = words, end = 4 + corners * 7 + count, layout = gl.createVertexArray(), parts = [gl.createBuffer(), gl.createBuffer()]
+    const [, corners, count, extras] = words, layout = gl.createVertexArray(), parts = [gl.createBuffer(), gl.createBuffer()]
+    let end = 4 + corners * 7 + count, wide = gl.UNSIGNED_INT
     gl.bindVertexArray(layout)
     gl.bindBuffer(gl.ARRAY_BUFFER, parts[0])
-    gl.bufferData(gl.ARRAY_BUFFER, words.subarray(4, 4 + corners * 7), gl.STATIC_DRAW)
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, parts[1])
-    const faces = words.slice(4 + corners * 7, end)
-    // The last corner of a face has what the whole face takes. Most chips beneath a browser want that first, and turning it round costs time in each picture.
-    if (early === undefined) {
-      early = gl.getExtension("WEBGL_provoking_vertex")
-      early?.provokingVertexWEBGL(early.FIRST_VERTEX_CONVENTION_WEBGL)
+//#ifdef BUILT
+    // See `Mesh.build` in packages/flodd/extras/space/built.blood.
+    if ((extras >> 2 & 7) === 3) {
+      const from = 4 + corners * 4
+      end = from + count
+      if (corners <= 65536) {
+        wide = gl.UNSIGNED_SHORT
+        end = from + (count + 1 >> 1)
+      }
+      gl.bufferData(gl.ARRAY_BUFFER, words.subarray(4, from), gl.STATIC_DRAW)
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, words.subarray(from, end), gl.STATIC_DRAW)
+      field(0, 3, gl.SHORT, true, 16, 0)
+      field(1, 4, gl.INT_2_10_10_10_REV, true, 16, 8)
+      field(2, 4, gl.UNSIGNED_BYTE, true, 16, 12)
+    } else
+//#endif
+    {
+      const faces = words.slice(4 + corners * 7, end)
+      // The last corner of a face has what the whole face takes. Most chips beneath a browser want that first, and turning it round costs time in each picture.
+      if (early === undefined) {
+        early = gl.getExtension("WEBGL_provoking_vertex")
+        early?.provokingVertexWEBGL(early.FIRST_VERTEX_CONVENTION_WEBGL)
+      }
+      if (early) for (let i = 0; i < count; i += 3) faces.set([faces[i + 2], faces[i], faces[i + 1]], i)
+      gl.bufferData(gl.ARRAY_BUFFER, words.subarray(4, 4 + corners * 7), gl.STATIC_DRAW)
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, faces, gl.STATIC_DRAW)
+      field(0, 3, gl.FLOAT, false, 28, 0)
+      field(1, 3, gl.FLOAT, false, 28, 12)
+      field(2, 4, gl.UNSIGNED_BYTE, true, 28, 24)
     }
-    if (early) for (let i = 0; i < count; i += 3) faces.set([faces[i + 2], faces[i], faces[i + 1]], i)
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, faces, gl.STATIC_DRAW)
-    field(0, 3, gl.FLOAT, false, 28, 0, 0)
-    field(1, 3, gl.FLOAT, false, 28, 12, 0)
-    field(2, 4, gl.UNSIGNED_BYTE, true, 28, 24, 0)
     if (extras & 3) {
       parts.push(gl.createBuffer())
       gl.bindBuffer(gl.ARRAY_BUFFER, parts[2])
       gl.bufferData(gl.ARRAY_BUFFER, words.subarray(end), gl.STATIC_DRAW)
-      if (extras & 1) field(12, 2, gl.FLOAT, false, 8, 0, 0)
+      if (extras & 1) field(12, 2, gl.FLOAT, false, 8, 0)
       if (extras & 2) {
         const from = extras & 1 ? corners * 8 : 0
         gl.enableVertexAttribArray(13)
         gl.vertexAttribIPointer(13, 4, gl.UNSIGNED_BYTE, 8, from)
-        field(14, 4, gl.UNSIGNED_BYTE, true, 8, from + 4, 0)
+        field(14, 4, gl.UNSIGNED_BYTE, true, 8, from + 4)
       }
     }
-    return { layout, count, parts, extras }
+    return { layout, count, parts, extras, wide }
   }
-  // The solids that move on their own stay with the chip.
-  const swarm = words => {
-    const parts = [gl.createBuffer()]
-    gl.bindBuffer(gl.ARRAY_BUFFER, parts[0])
+  // The solids that move on their own stay with the chip. Those that come anew in each picture keep their buffer.
+  const swarm = (words, old) => {
+    if (!old?.parts || old.layout) { drop(old); old = { parts: [gl.createBuffer()] } }
+    gl.bindBuffer(gl.ARRAY_BUFFER, old.parts[0])
     gl.bufferData(gl.ARRAY_BUFFER, words.subarray(HEAD), gl.STATIC_DRAW)
-    return { parts }
+    return old
   }
-  const room = (which, w, h) => {
+  // With a `texture` the solids are drawn right into that, with one sample a pixel.
+  const room = (which, w, h, texture) => {
     const r = rooms[which] ??= { frame: gl.createFramebuffer(), parts: [gl.createRenderbuffer(), gl.createRenderbuffer()] }
     gl.bindFramebuffer(gl.FRAMEBUFFER, r.frame)
-    if (r.w === w && r.h === h) return
-    r.w = w
-    r.h = h
+    if (r.w === w && r.h === h && r.texture === texture) return
+    Object.assign(r, { w, h, texture })
     for (const [i, format, part] of [[0, gl.RGBA8, gl.COLOR_ATTACHMENT0], [1, gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT]]) {
+      if (texture && !i) { gl.framebufferTexture2D(gl.FRAMEBUFFER, part, gl.TEXTURE_2D, texture, 0); continue }
       gl.bindRenderbuffer(gl.RENDERBUFFER, r.parts[i])
-      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, format, w, h)
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, texture ? 0 : 4, format, w, h)
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, part, gl.RENDERBUFFER, r.parts[i])
     }
   }
@@ -149,27 +181,35 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     return { texture, target, w, h }
   }
 //#ifdef SURFACES
-  // Puts a picture on the solids that come next. One that lies on a surface for the first time gets its halves, which its last level of detail tells.
+  // Puts a picture on the solids that come next. One that lies on a surface for the first time gets its halves. Asking the texture for them would
+  // stop the page in Safari until the chip has all before it.
   let repeat
-  const coverWith = (place, color, cover) => {
-    gl.uniform4f(cover, (color & 255) / 255, (color >> 8 & 255) / 255, (color >> 16 & 255) / 255, place ? 1 : 0)
-    if (!place) return
+  const halved = new WeakSet()
+  // The picture that lies on the runs already: a world has hundreds of runs under one, and a browser checks each call.
+  let lies
+  const coverWith = (place, color, to) => {
+    if (to.ink !== (place ? -1 : color)) {
+      to.ink = place ? -1 : color
+      gl.uniform4f(to.cover, (color & 255) / 255, (color >> 8 & 255) / 255, (color >> 16 & 255) / 255, place ? 1 : 0)
+    }
+    if (!place || lies === pages[place - 1]) return
     if (!repeat) {
       repeat = gl.createSampler()
       gl.samplerParameteri(repeat, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
       gl.samplerParameteri(repeat, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
       gl.bindSampler(6, repeat) // the unit 2 belongs to behind.js, whose copies have no halves for it
     }
+    const picture = lies = pages[place - 1]
     gl.activeTexture(gl.TEXTURE6)
-    gl.bindTexture(gl.TEXTURE_2D, pages[place - 1])
-    if (gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_MAX_LOD) === 999) return
+    gl.bindTexture(gl.TEXTURE_2D, picture)
+    if (!picture || halved.has(picture)) return
     gl.generateMipmap(gl.TEXTURE_2D)
-    gl.texParameterf(gl.TEXTURE_2D, gl.TEXTURE_MAX_LOD, 999)
+    halved.add(picture)
   }
 //#endif
   // Where the numbers of a run's swarm are, if it has one, and the program that draws the run.
   const swarmAt = (words, last) => HEAD + words[3] * 4 + (last & 0x7fff) * 16 - 16
-  const kind = (mesh, last, home, old) => (last & 0x7fff ? home === 0xffffffff ? TURNED : old ? CROWDS : SWARMS + (last >> 15 & 1) : mesh.extras & 2 && HELD) + (mesh.extras >> 2 & 3) * SEEN
+  const kind = (mesh, last, home, old) => (last & 0x7fff ? home === 0xffffffff ? TURNED : old ? CROWDS : SWARMS + (last >> 15 & 1) : mesh.extras & 2 && HELD) + (mesh.extras >> 2 & 7) * SEEN
   // Whether the driver has all programs for a space. It gets those that it lacks, and builds them beside the page.
   const built = words => {
     let ready = true
@@ -179,12 +219,19 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     }
     return ready
   }
+//#ifdef LAMPS
+  const EDGES = [1e9, 0.25, 0.354, 0.5, 0.7072, 1, 1.4143, 2] // see `Mesh.longest_edge`
+//#endif
   // Draws all solids, or with `cast` the opaque ones as the light sees them.
   const drawRuns = (words, cast) => {
-    gl.bindBuffer(gl.ARRAY_BUFFER, bodies)
     let now, group = 0
-    for (let i = 0; i < (cast ? words[10] : words[3]); i++) {
-      const [slot, first, count, last] = words.subarray(HEAD + i * 4), m = all.get(slot), next = last & 0x7fff, long = last >> 15 & 1, from = swarmAt(words, last), [home, old, late] = words.subarray(from + 13), loose = next && home === 0xffffffff, which = cast + kind(m, last, home, old)
+//#ifdef SURFACES
+    lies = 0
+//#endif
+    for (let i = 0, run = HEAD; i < (cast ? words[10] : words[3]); i++, run += 4) {
+      const first = words[run + 1], count = words[run + 2], last = words[run + 3]
+      if (count >>> (cast ? 30 : 31) & 1) continue // see NOT_SEEN in packages/flodd/extras/space/swarm.blood
+      const m = all.get(words[run]), next = last & 0x7fff, long = last >> 15 & 1, from = swarmAt(words, last), home = words[from + 13], old = words[from + 14], loose = next && home === 0xffffffff, which = cast + kind(m, last, home, old)
       if (i === words[10]) {
         gl.enable(gl.BLEND) // which does what `page` is for
         scene = { ...scene, page: CLEAR }
@@ -192,46 +239,57 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       }
       gl.bindVertexArray(m.layout)
       if (which !== now) use(which)
-      if (which !== now || next !== group) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, bodies)
-        if (next) {
-          const frame = new Float32Array(words.buffer, words.byteOffset + from * 4, 13)
-          gl.uniformMatrix4x3fv(at[which].frame, false, frame.subarray(0, 12))
-          gl.uniform1f(at[which].time, frame[12])
-          if (!loose) gl.bindBuffer(gl.ARRAY_BUFFER, all.get(home).parts[0])
-        }
+      if (next && (which !== now || next !== group)) {
+        const frame = new Float32Array(words.buffer, words.byteOffset + from * 4, 13)
+        gl.uniformMatrix4x3fv(at[which].frame, false, frame.subarray(0, 12))
+        gl.uniform1f(at[which].time, frame[12])
       }
       now = which
       group = next
+//#ifdef LAMPS
+      const rim = m.extras >> 5 & 7
+      if (!cast && at[which].rim !== rim) gl.uniform1f(at[which].edge, EDGES[at[which].rim = rim])
+//#endif
 //#ifdef SURFACES
-      if (!cast) coverWith(last >>> 16, m.extras >>> 8, at[which].cover)
+      if (!cast) coverWith(last >>> 16, m.extras >>> 8, at[which])
 //#endif
 //#ifdef CROWDS
       if (next && old) {
+        m.source = undefined
         gl.bindBuffer(gl.ARRAY_BUFFER, all.get(home).parts[0])
-        field(3, 3, gl.FLOAT, false, 20, first * 20, 1)
-        field(7, 4, gl.UNSIGNED_BYTE, true, 20, first * 20 + 12, 1)
-        field(8, 2, gl.UNSIGNED_BYTE, true, 20, first * 20 + 16, 1)
-        for (const [step, place, turn] of [[old, 4, 5], [late, 6, 9]]) {
+        each(m, 3, 3, gl.FLOAT, false, 20, first * 20)
+        each(m, 7, 4, gl.UNSIGNED_BYTE, true, 20, first * 20 + 12)
+        each(m, 8, 2, gl.UNSIGNED_BYTE, true, 20, first * 20 + 16)
+        for (const [step, place, turn] of [[old, 4, 5], [words[from + 15], 6, 9]]) {
           gl.bindBuffer(gl.ARRAY_BUFFER, all.get(step - 1).parts[0])
-          field(place, 3, gl.FLOAT, false, 20, first * 20, 1)
-          field(turn, 4, gl.SHORT, true, 20, first * 20 + 12, 1)
+          each(m, place, 3, gl.FLOAT, false, 20, first * 20)
+          each(m, turn, 4, gl.SHORT, true, 20, first * 20 + 12)
         }
       } else
 //#endif
-      if (next && !loose) {
-        const size = long ? 92 : 72, from = first * 4
-        for (let k = 0; k < 4; k++) numbers(3 + k, 4, size, from + k * 16)
-        numbers(7, long ? 4 : 2, size, from + 64)
-        if (long) numbers(8, 3, size, from + 80)
-      } else {
-        for (let k = 0; k < 3; k++) field(3 + k, 4, gl.FLOAT, false, 64, first * 64 + k * 16, 1)
-        numbers(6, 4, 64, first * 64 + 48)
+      {
+        const source = next && !loose ? all.get(home).parts[0] : bodies
+        // Most runs lie where they did in the picture before, and always where the light saw them.
+        if (m.source !== source || m.first !== first || m.long !== long) {
+          m.source = source
+          m.first = first
+          m.long = long
+          gl.bindBuffer(gl.ARRAY_BUFFER, source)
+          if (source !== bodies) {
+            const size = long ? 92 : 72, from = first * 4
+            for (let k = 0; k < 4; k++) numbers(m, 3 + k, 4, size, from + k * 16)
+            numbers(m, 7, long ? 4 : 2, size, from + 64)
+            if (long) numbers(m, 8, 3, size, from + 80)
+          } else {
+            for (let k = 0; k < 3; k++) each(m, 3 + k, 4, gl.FLOAT, false, 64, first * 64 + k * 16)
+            numbers(m, 6, 4, 64, first * 64 + 48)
+          }
+        }
       }
-      gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0, count)
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.wide, 0, count & 0x3fffffff)
     }
   }
-//#ifdef FIGURES
+//#ifdef FIGURES LAMPS
   let bones
   const loadBones = rows => {
     gl.activeTexture(gl.TEXTURE4)
@@ -269,7 +327,9 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   // Draws the solids into a canvas. `more` are the numbers of the effects.
   const drawPass = (to, words, pass, more) => {
     scene = { ...scene, pass, eye: pass === MIRRORED ? more.subarray(52, 55) : [0, 0, 0] }
-    room(pass, to.w, to.h)
+    // Waves break what a mirror shows, so nobody sees steps at its edges. Without samples, what glows would jump as its edge moves from pixel to pixel.
+    const rough = pass === MIRRORED && more[21]
+    room(pass, to.w, to.h, rough ? to.texture : undefined)
     gl.frontFace(pass === MIRRORED ? gl.CCW : gl.CW) // the picture stands on its head, and what a mirror shows goes round the other way
     gl.enable(gl.DEPTH_TEST)
     gl.enable(gl.CULL_FACE)
@@ -284,15 +344,17 @@ DEVICE.space = (gl, core, link, done, redraw) => {
 //#endif
     gl.disable(gl.DEPTH_TEST)
     gl.disable(gl.CULL_FACE)
+    if (rough) return gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT])
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to.target)
+    gl.blitFramebuffer(0, 0, to.w, to.h, 0, 0, to.w, to.h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
 //#ifdef BLOOM
+    // Laid on here it costs each pixel once, and before the samples were put together each of them.
     if (pass === WHOLE && words[15]) {
       gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_COLOR, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       drawBlur(glow, 0, 0, Math.sqrt(more[51]))
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     }
 //#endif
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to.target)
-    gl.blitFramebuffer(0, 0, to.w, to.h, 0, 0, to.w, to.h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
     gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT])
   }
 //#ifdef SPRAYS
@@ -363,7 +425,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     }
     // From here on with numbers of its own, as `lay` needs them when those of the core are gone.
     if (when === LATER || fine < 1) held = words = words.slice(0, start)
-    const now = when === LATER ? {} : canvas(old, w, h), more = words[14] ? floats(effects, effects + 120) : new Float32Array(120)
+    const now = when === LATER ? old ?? {} : canvas(old, w, h), more = words[14] ? floats(effects, effects + 120) : new Float32Array(120)
     more[22] = 1 / w // of the picture that is drawn
     more[23] = 1 / h
 //#ifdef SPRAYS
@@ -374,7 +436,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     gl.disable(gl.BLEND)
     const shade = words[13] ? floats(after, rows) : new Float32Array(16)
     scene = { lens: [focus * h / w, focus, near], sun: [x, y, z], air: [sky, mist], shade, more, eye: [0, 0, 0], pass: WHOLE, page: CLEAR }
-//#ifdef FIGURES
+//#ifdef FIGURES LAMPS
     if (words[12]) loadBones(floats(rows, effects))
 //#endif
 //#ifdef SHADE
@@ -413,20 +475,41 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     gl.deleteVertexArray(one.layout ?? null)
     for (const part of one.parts ?? []) gl.deleteBuffer(part)
   }
-  // Whether a space needs no texture. `boxAt` answers the numbers of a box. An app with a mirror, glow or sprays has a canvas without samples, see screen.js.
+  // Whether a space needs no texture. `boxAt` answers the numbers of a box. An app with a mirror or a glow has a canvas without samples, see screen.js.
+  // Answers what the shaders need to know of the page: nothing, or its colour above and below and how far a pixel is between them, as `ui.shaded` draws
+  // strips from one to the other.
   const goesDirect = (steps, slot, words, boxAt) => {
-    let first
+    let first, leaf, cut
     for (let i = 0; i < steps.length; i += 4) {
-      if (steps[i] > 4 || steps[i] === 2 && steps[i + 1] === slot && first !== undefined) return
-      if (steps[i] === 2 && steps[i + 1] === slot) first = steps[i + 2]
+      const [op, place, from, size] = steps.subarray(i, i + 4), here = op === 2 && place === slot
+      // Glass copies the canvas. A leaf, which comes before the page, and a part of the page are no reason, as long as the space is not in them.
+      if (op === 5 || here && (first !== undefined || leaf || cut)) return
+      if (here) first = from
+      if (op === 6) leaf = place !== 0xffffffff
+      if (op === 8) cut = size
     }
-    if (first === undefined || !(samples ??= gl.getParameter(gl.SAMPLES))) return
+    if (first === undefined || !sampled()) return
     const box = boxAt(first), low = v => v & 65535, high = v => v >>> 16, number = at => new Float32Array(words.buffer, words.byteOffset + at * 4, 1)[0]
     if (box[0] !== box[2] || box[1] !== box[3] || box[4] >>> 24 !== 255 || box[6] || box[7] !== 3 << 16 || words[1] !== (low(box[1]) - low(box[0]) << 16 | high(box[1]) - high(box[0])) >>> 0) return
-    // What fades in the mist shows the page, so that has to be there in one colour.
-    if (!number(9)) return true
-    const page = boxAt(0)
-    return first === 1 && low(page[0]) <= low(box[0]) && high(page[0]) <= high(box[0]) && low(page[1]) >= low(box[1]) && high(page[1]) >= high(box[1]) && page[4] >>> 24 === 255 && !page[6] && !page[7]
+    let light
+//#ifdef SPRAYS
+    const over = HEAD + words[3] * 4 + words[11] * 16 + (words[13] ? 16 : 0) + words[12] * 12 + words[14]
+    for (let i = over - words[14] + 120; i < over; i += 40) light ||= words[i + 33]
+//#endif
+    // What fades in the mist shows the page, so the shaders have to know that.
+    if (!number(9) && !light) return CLEAR
+    const all = boxAt(0, first), middle = i => (high(all[i * 8]) + high(all[i * 8 + 1])) / 2, part = (i, by) => all[i * 8 + 4] >>> by & 255, last = first - 1
+    let i = first, end = high(box[1])
+    do {
+      const at = --i * 8
+      if (i < 0 || low(all[at]) > low(box[0]) || low(all[at + 1]) < low(box[1]) || high(all[at + 1]) < end || part(i, 24) !== 255 || all[at + 6] || all[at + 7]) return
+      end = high(all[at])
+    } while (end > high(box[0]))
+    const long = middle(last) - middle(i) || 1, half = i + last >> 1, t = (middle(half) - middle(i)) / long
+    // Light adds to each colour of the page here, and to what is in a texture as a whole. Nobody sees that on a page that is almost black.
+    if (light && (all[i * 8 + 4] | all[last * 8 + 4]) & 0xe0e0e0) return
+    if ([0, 8, 16].some(by => Math.abs(part(i, by) * (1 - t) + part(last, by) * t - part(half, by)) > 2)) return
+    return [...[i, last].flatMap(n => [0, 8, 16, 24].map(by => part(n, by) / 255)), (gl.into.height - middle(i)) / long, -1 / long, 0, 0]
   }
   // Reads what comes before the solids, which tells the programs, and leaves the last word of that, so that the core keeps all.
   const ask = (slot, at) => {
@@ -465,7 +548,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       for (let i = 0; i < steps.length && steps[i] !== 2; i += 4) gone ||= steps[i + 1] === held.slot
       if (!gone) {
         keep()
-        const now = draw(held, held.direct ? undefined : all.get(held.slot), AGAIN)
+        const now = draw(held, all.get(held.slot), AGAIN)
         all.set(held.slot, now)
         pictures[held.slot] = now.texture
       }
@@ -488,7 +571,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       if (new Uint32Array(e.memory.buffer, at, 1)[0] === 1) { spaces.push([slot, at, count, old]); continue }
       e.fl_load(app, slot, at, count)
       const words = new Uint32Array(e.memory.buffer, at, count)
-      if (words[0]) { drop(old); all.set(slot, swarm(words)) }
+      if (words[0]) all.set(slot, swarm(words, old))
       else { drop(old); all.set(slot, mesh(words)) }
       e.blood_free(at, count * 4)
     }
@@ -507,8 +590,10 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       e.fl_load(app, slot, from, count)
       const words = new Uint32Array(e.memory.buffer, from, count), direct = spaces.length === 1 && (share === 1 || !(words[2] >>> 31)) && goesDirect(steps, slot, words, boxAt)
       drew ||= words[2] >>> 31 // only for one with `coarse_if_slow`, as the question for it costs time
-      if (direct) drop(old) // its texture is of no use now
-      const now = draw(words, old, direct ? LATER : AT_ONCE)
+      // Its texture is of no use then, but large, so one that goes back and forth between both ways keeps it.
+      straight = direct ? straight + 1 : 0
+      if (straight >= 60) drop(old)
+      const now = draw(words, straight < 60 ? old : undefined, direct ? LATER : AT_ONCE)
       if (held) Object.assign(held, { slot, direct })
       all.set(slot, now)
       pictures[slot] = now.texture
@@ -521,12 +606,11 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     gl.activeTexture(gl.TEXTURE0)
   }
   // Draws a box with `draw` if it is nothing but a whole space, see show_space in platform/gpu/gl.c, and answers whether it was.
-  // `under` is the colour of the page.
-  space.lay = (slot, box, under, program, draw) => {
+  space.lay = (slot, box, program, draw) => {
     if (away.has(slot)) return true
     if (held?.direct && held.slot === slot) {
-      const { width: wide, height: high } = gl.into, page = [0, 8, 16].map(by => (under >> by & 255) / 255)
-      scene = { ...scene, lens: [scene.lens[0], -scene.lens[1], scene.lens[2]], page: [...page, 1] } // the page stands on its feet
+      const { width: wide, height: high } = gl.into
+      scene = { ...scene, lens: [scene.lens[0], -scene.lens[1], scene.lens[2]], page: held.direct } // the page stands on its feet
       gl.activeTexture(gl.TEXTURE6)
       gl.enable(gl.DEPTH_TEST)
       gl.enable(gl.CULL_FACE)
@@ -536,6 +620,9 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       const buffer = gl.getParameter(gl.ARRAY_BUFFER_BINDING)
       drawRuns(held, 0)
       gl.enable(gl.BLEND)
+//#ifdef SPRAYS
+      if (sprays.length) drawSprays(WHOLE, scene.more)
+//#endif
       gl.disable(gl.DEPTH_TEST)
       gl.disable(gl.CULL_FACE)
       gl.viewport(0, 0, wide, high)

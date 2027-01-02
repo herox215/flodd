@@ -1,0 +1,24 @@
+# The player waits for the start, drives with two thumbs, with keys and with a gamepad, and looks from inside.
+wait 700
+tap Race
+expect Lap 1 of 2
+wait 3200
+finger 1 Gas @1
+wait 1000
+expect state.gas is true
+expect state.cars[0].stuck is 0
+lift 1
+expect state.gas is false
+finger 2 Steer
+finger 2 Steer 60,0
+expect state.stick.x is 1
+lift 2
+press W
+wait 300
+release W
+key C
+expect state.inside is true
+key Pad Y
+expect state.inside is false
+key Escape
+expect Switchback

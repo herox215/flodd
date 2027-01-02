@@ -13,8 +13,8 @@ enum { SPACE_HEAD = 16 };
 // The programs for solids, for those that move on their own, for those of them that do all of it at once, for those with bones, for crowds, and for solids that the
 // chip turns, see `Shape.loose` in packages/flodd/extras/space/space.blood. The same six draw the picture of the light.
 enum { SOLIDS, SWARMS, FULL, HELD, CROWDED, TURNED, CASTS };
-// And all of them for corners that lie where they are, for blocks with three sides and for caps, see `Mesh.seen`.
-enum { SEEN = 3 };
+// And all of them for corners that lie where they are, for blocks with three sides, for caps, for shapes that the app built and for those with flat sides, see `Mesh.seen`.
+enum { SEEN = 5, BUILT_SHAPE = 3, FLAT_SIDES = 4 };
 enum { DEPTHS_UNIT = 3, BONES_UNIT, SEEN_UNIT, PICTURE_UNIT }; // the page has the first two, and behind.h the third, which must not get the sampler of the pictures
 
 // What a picture of the solids is for: the space itself, what its mirror shows, and only what glows.
@@ -23,14 +23,18 @@ enum { WHOLE, MIRRORED, GLOW, PASSES };
 typedef struct {
     GLuint layout, corners, faces, more; // of a mesh
     GLsizei count;
+    GLenum wide; // the kind of its indices
     uint32_t extras; // what else it has, and its colour without a picture
+    uint32_t on; // what its corners get from a solid, a bit for each, and where in the buffer `source` that lies
+    GLuint source;
+    uintptr_t from;
     GLuint target, texture; // of a space
     uint32_t w, h;
     struct FloddGrains *grains; // or NULL, see grains.h
 } FloddSolid;
 
 // A program that draws solids, where its numbers are, and which numbers it has.
-typedef struct { GLuint id; bool ready; GLint lens, sun, air, frame, time, cover, to, shade, more, eye, pass, page; uint32_t told; } FloddProgram;
+typedef struct { GLuint id; bool ready; GLint lens, sun, air, frame, time, cover, to, shade, more, eye, pass, page, edge; uint32_t told, ink, rim; } FloddProgram;
 
 // Two buffers, which serve all spaces.
 typedef struct {
@@ -49,20 +53,20 @@ struct FloddSpaces {
     // Each is built when the first solid needs it, and gets the numbers of a space once for each pass.
     FloddProgram programs[2 * CASTS * SEEN];
     uint32_t told;
-    struct { float lens[3], sun[3], air[2], shade[16], more[120], eye[3], page[4]; uint32_t high; int pass; } now; // `high` is the height of the picture
+    struct { float lens[3], sun[3], air[2], shade[16], more[120], eye[3], page[12]; uint32_t high; int pass; } now; // `high` is the height of the picture
     // The space of the last picture that has no texture of full size yet: its number, its words, where its solids are and its box, if it goes right into
     // the window, see `goes_direct`. Without a box it was drawn coarser than it is, see share.h.
-    struct { uint32_t place, *words, box; uintptr_t bodies; } held;
+    struct { uint32_t place, *words, box; uintptr_t bodies; float page[12]; } held;
     float share; // how much of its size a space is drawn in while it moves
     GLuint *const *pictures; // where the page has its own, for the surfaces; that list moves when it grows
 #ifdef SURFACES
-    GLuint repeat; // how a surface reads its picture
+    GLuint repeat, lies; // how a surface reads its picture, and the one that lies on the runs already
 #endif
 #ifdef SHADE
     GLuint depths, light; // the picture of the light, and what draws into it
     uint32_t side;
 #endif
-#ifdef FIGURES
+#if defined(FIGURES) || defined(LAMPS)
     GLuint bones;
 #endif
 #ifdef BLOOM
@@ -81,16 +85,27 @@ struct FloddSpaces {
     PFNGLRENDERBUFFERSTORAGEMULTISAMPLEEXTPROC store;
 };
 
-static void solid_field(GLuint at, GLint size, GLenum type, GLboolean normal, GLsizei step, uintptr_t offset, GLuint each) {
+static void mesh_field(GLuint at, GLint size, GLenum type, GLboolean normal, GLsizei step, uintptr_t offset) {
     glEnableVertexAttribArray(at);
     glVertexAttribPointer(at, size, type, normal, step, (const void *)offset);
-    glVertexAttribDivisor(at, each);
 }
 
-static void solid_words(GLuint at, GLint size, GLsizei step, uintptr_t offset) {
+// What a corner of a mesh gets from its solid. That it does so stays with the mesh, and only where the numbers lie is another place for each run.
+static void once(FloddSolid *m, GLuint at) {
+    if (m->on >> at & 1) return;
+    m->on |= 1u << at;
     glEnableVertexAttribArray(at);
-    glVertexAttribIPointer(at, size, GL_UNSIGNED_INT, step, (const void *)offset);
     glVertexAttribDivisor(at, 1);
+}
+
+static void solid_field(FloddSolid *m, GLuint at, GLint size, GLenum type, GLboolean normal, GLsizei step, uintptr_t offset) {
+    once(m, at);
+    glVertexAttribPointer(at, size, type, normal, step, (const void *)offset);
+}
+
+static void solid_words(FloddSolid *m, GLuint at, GLint size, GLsizei step, uintptr_t offset) {
+    once(m, at);
+    glVertexAttribIPointer(at, size, GL_UNSIGNED_INT, step, (const void *)offset);
 }
 
 // A shader starts with its version, and the constants come after it.
@@ -103,10 +118,10 @@ static GLuint compile_solid(GLenum kind, const char *source, const char *constan
 }
 
 // `which` is SOLIDS to TURNED, or that and CASTS.
-enum { SOLID_CONSTANTS = 180 };
+enum { SOLID_CONSTANTS = 220 };
 static void write_constants(char to[SOLID_CONSTANTS], int which, int seen) {
     const int part = which % CASTS;
-    snprintf(to, SOLID_CONSTANTS, "const bool CAST = %s, HELD = %s, FULL = %s, TURNED = %s;\nconst int SEEN = %d;\n#define ACROSS %s\n", which >= CASTS ? "true" : "false", part == HELD ? "true" : "false", part == FULL ? "true" : "false", part == TURNED ? "true" : "false", seen, seen == 1 ? "flat" : "");
+    snprintf(to, SOLID_CONSTANTS, "const bool CAST = %s, HELD = %s, FULL = %s, TURNED = %s, PAGED = true;\nconst int SEEN = %d;\n#define ACROSS %s\n#define INKED %s\n", which >= CASTS ? "true" : "false", part == HELD ? "true" : "false", part == FULL ? "true" : "false", part == TURNED ? "true" : "false", seen, seen == 1 || seen == FLAT_SIDES ? "flat" : "", seen == BUILT_SHAPE ? "" : "flat");
 }
 
 static void start_program(struct FloddSpaces *s, int which) {
@@ -128,9 +143,9 @@ static bool open_program(FloddProgram *p) {
     glUniform1i(glGetUniformLocation(p->id, "u_depths"), DEPTHS_UNIT);
     glUniform1i(glGetUniformLocation(p->id, "u_bones"), BONES_UNIT);
     glUniform1i(glGetUniformLocation(p->id, "u_mirror"), SEEN_UNIT);
-    GLint at[12];
-    static const char *const names[] = {"u_lens", "u_sun", "u_air", "u_frame", "u_time", "u_cover", "u_to", "u_shade", "u_more", "u_eye", "u_pass", "u_page"};
-    for (int i = 0; i < 12; i++) at[i] = glGetUniformLocation(p->id, names[i]);
+    GLint at[13];
+    static const char *const names[] = {"u_lens", "u_sun", "u_air", "u_frame", "u_time", "u_cover", "u_to", "u_shade", "u_more", "u_eye", "u_pass", "u_page", "u_edge"};
+    for (int i = 0; i < 13; i++) at[i] = glGetUniformLocation(p->id, names[i]);
     p->ready = true;
     memcpy(&p->lens, at, sizeof at);
     return true;
@@ -156,7 +171,7 @@ static bool use_program(const struct FloddSpaces *s, FloddProgram *p) {
     glUniform2fv(p->air, 1, s->now.air);
     glUniformMatrix4x3fv(p->to, 1, GL_FALSE, s->now.shade);
     glUniform4fv(p->shade, 1, s->now.shade + 12);
-    glUniform4fv(p->page, 1, s->now.page);
+    glUniform4fv(p->page, 3, s->now.page);
 #ifdef LIT
     glUniform4fv(p->more, 30, s->now.more);
     glUniform3fv(p->eye, 1, s->now.eye);
@@ -190,7 +205,7 @@ static struct FloddSpaces *spaces_open(void) {
     glSamplerParameteri(s->repeat, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glSamplerParameteri(s->repeat, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 #endif
-#ifdef FIGURES
+#if defined(FIGURES) || defined(LAMPS)
     glGenTextures(1, &s->bones);
 #endif
     glGenBuffers(3, s->bodies);
@@ -316,27 +331,44 @@ static void load_mesh(FloddSolid *m, const uint32_t *words) {
     glGenBuffers(1, &m->corners);
     glGenBuffers(1, &m->faces);
     m->count = (GLsizei)words[2];
+    m->wide = GL_UNSIGNED_INT;
     glBindVertexArray(m->layout);
     glBindBuffer(GL_ARRAY_BUFFER, m->corners);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)words[1] * 28, words + 4, GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->faces);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)words[2] * 4, words + 4 + (size_t)words[1] * 7, GL_STATIC_DRAW);
-    solid_field(0, 3, GL_FLOAT, GL_FALSE, 28, 0, 0);
-    solid_field(1, 3, GL_FLOAT, GL_FALSE, 28, 12, 0);
-    solid_field(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 28, 24, 0);
     m->extras = words[3];
+#ifdef BUILT
+    // See `Mesh.build` in packages/flodd/extras/space/built.blood.
+    if ((words[3] >> 2 & 7) == BUILT_SHAPE) {
+        const bool small = words[1] <= 65536;
+        if (small) m->wide = GL_UNSIGNED_SHORT;
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)words[1] * 16, words + 4, GL_STATIC_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->faces);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)words[2] * (small ? 2 : 4), words + 4 + (size_t)words[1] * 4, GL_STATIC_DRAW);
+        mesh_field(0, 3, GL_SHORT, GL_TRUE, 16, 0);
+        mesh_field(1, 4, GL_INT_2_10_10_10_REV, GL_TRUE, 16, 8);
+        mesh_field(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 16, 12);
+    } else
+#endif
+    {
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)words[1] * 28, words + 4, GL_STATIC_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->faces);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)words[2] * 4, words + 4 + (size_t)words[1] * 7, GL_STATIC_DRAW);
+        mesh_field(0, 3, GL_FLOAT, GL_FALSE, 28, 0);
+        mesh_field(1, 3, GL_FLOAT, GL_FALSE, 28, 12);
+        mesh_field(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 28, 24);
+    }
 #if defined(SURFACES) || defined(FIGURES)
     const uint32_t each = (words[3] & 1) + (words[3] >> 1 & 1);
     if (!each) return;
+    const size_t corners = (size_t)words[1] * ((words[3] >> 2 & 7) == BUILT_SHAPE ? 4 : 7), faces = m->wide == GL_UNSIGNED_SHORT ? (words[2] + 1) / 2 : words[2];
     glGenBuffers(1, &m->more);
     glBindBuffer(GL_ARRAY_BUFFER, m->more);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)words[1] * 8 * each, words + 4 + (size_t)words[1] * 7 + words[2], GL_STATIC_DRAW);
-    if (words[3] & 1) solid_field(12, 2, GL_FLOAT, GL_FALSE, 8, 0, 0);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)words[1] * 8 * each, words + 4 + corners + faces, GL_STATIC_DRAW);
+    if (words[3] & 1) mesh_field(12, 2, GL_FLOAT, GL_FALSE, 8, 0);
     if (words[3] & 2) {
         const uintptr_t from = words[3] & 1 ? (uintptr_t)words[1] * 8 : 0;
         glEnableVertexAttribArray(13);
         glVertexAttribIPointer(13, 4, GL_UNSIGNED_BYTE, 8, (const void *)from);
-        solid_field(14, 4, GL_UNSIGNED_BYTE, GL_TRUE, 8, from + 4, 0);
+        mesh_field(14, 4, GL_UNSIGNED_BYTE, GL_TRUE, 8, from + 4);
     }
 #endif
 }
@@ -359,10 +391,15 @@ static uintptr_t load_bodies(struct FloddSpaces *s, uint64_t app, const FloddSte
 
 #ifdef SURFACES
 // Puts a picture on the solids that come next. One that lies on a surface for the first time gets its halves, which its last level of detail tells.
-static void cover_with(const struct FloddSpaces *s, uint32_t place, uint32_t color, GLint cover) {
-    glUniform4f(cover, (float)(color & 255) / 255, (float)(color >> 8 & 255) / 255, (float)(color >> 16 & 255) / 255, place ? 1 : 0);
-    if (!place) return;
-    glBindTexture(GL_TEXTURE_2D, (*s->pictures)[place - 1]);
+static void cover_with(struct FloddSpaces *s, uint32_t place, uint32_t color, FloddProgram *program) {
+    const uint32_t ink = place ? 1 : color + 2; // 0 as long as the program knows none
+    if (program->ink != ink) {
+        program->ink = ink;
+        glUniform4f(program->cover, (float)(color & 255) / 255, (float)(color >> 8 & 255) / 255, (float)(color >> 16 & 255) / 255, place ? 1 : 0);
+    }
+    if (!place || s->lies == (*s->pictures)[place - 1]) return;
+    s->lies = (*s->pictures)[place - 1];
+    glBindTexture(GL_TEXTURE_2D, s->lies);
     GLfloat last = 0;
     glGetTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_MAX_LOD, &last);
     if (last == 999) return;
@@ -377,12 +414,16 @@ __attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uin
     glBindBuffer(GL_ARRAY_BUFFER, s->bodies[s->turn]);
     int now = -1;
     uint32_t group = 0;
+#ifdef SURFACES
+    s->lies = 0;
+#endif
     for (uint32_t i = 0; i < runs; i++, run += 4) {
-        const FloddSolid *mesh = &s->all[run[0]];
+        if (run[2] >> (cast ? 30 : 31) & 1) continue; // see NOT_SEEN in packages/flodd/extras/space/swarm.blood
+        FloddSolid *mesh = &s->all[run[0]];
         const uint32_t next = run[3] & 0x7fff, long_ones = run[3] >> 15 & 1;
         const uint32_t *swarm = swarms + (size_t)(next ? next - 1 : 0) * 16;
         const bool crowd = next && swarm[14], loose = next && swarm[13] == 0xffffffff;
-        const int which = cast + (loose ? TURNED : crowd ? CROWDED : next ? SWARMS + (int)long_ones : mesh->extras & 2 ? HELD : SOLIDS) + (int)(mesh->extras >> 2 & 3) * 2 * CASTS;
+        const int which = cast + (loose ? TURNED : crowd ? CROWDED : next ? SWARMS + (int)long_ones : mesh->extras & 2 ? HELD : SOLIDS) + (int)(mesh->extras >> 2 & 7) * 2 * CASTS;
         if (i == words[10]) {
             glEnable(GL_BLEND); // which does what `page` is for
             memset(s->now.page, 0, sizeof s->now.page);
@@ -416,35 +457,44 @@ __attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uin
         }
         now = which;
         group = next;
+#ifdef LAMPS
+        static const float edges[] = {1e9f, 0.25f, 0.354f, 0.5f, 0.7072f, 1, 1.4143f, 2}; // see `Mesh.longest_edge`
+        const uint32_t rim = (mesh->extras >> 5 & 7) + 1; // 0 as long as the program knows none
+        if (!cast && program->rim != rim) glUniform1f(program->edge, edges[(program->rim = rim) - 1]);
+#endif
 #ifdef SURFACES
-        if (!cast) cover_with(s, run[3] >> 16, mesh->extras >> 8, program->cover);
+        if (!cast) cover_with(s, run[3] >> 16, mesh->extras >> 8, program);
 #endif
 #ifdef CROWDS
         if (crowd) {
             const uintptr_t from = SPACE_HEAD * 4 + (uintptr_t)run[1] * 20;
             glBindBuffer(GL_ARRAY_BUFFER, s->all[swarm[13]].corners);
-            solid_field(3, 3, GL_FLOAT, GL_FALSE, 20, from, 1);
-            solid_field(7, 4, GL_UNSIGNED_BYTE, GL_TRUE, 20, from + 12, 1);
-            solid_field(8, 2, GL_UNSIGNED_BYTE, GL_TRUE, 20, from + 16, 1);
+            mesh->source = 0;
+            solid_field(mesh, 3, 3, GL_FLOAT, GL_FALSE, 20, from);
+            solid_field(mesh, 7, 4, GL_UNSIGNED_BYTE, GL_TRUE, 20, from + 12);
+            solid_field(mesh, 8, 2, GL_UNSIGNED_BYTE, GL_TRUE, 20, from + 16);
             for (GLuint k = 0; k < 2; k++) {
                 glBindBuffer(GL_ARRAY_BUFFER, s->all[swarm[14 + k] - 1].corners);
-                solid_field(4 + 2 * k, 3, GL_FLOAT, GL_FALSE, 20, from, 1);
-                solid_field(5 + 4 * k, 4, GL_SHORT, GL_TRUE, 20, from + 12, 1);
+                solid_field(mesh, 4 + 2 * k, 3, GL_FLOAT, GL_FALSE, 20, from);
+                solid_field(mesh, 5 + 4 * k, 4, GL_SHORT, GL_TRUE, 20, from + 12);
             }
         } else
 #endif
         if (next && !loose) {
             const uintptr_t from = (SPACE_HEAD + (uintptr_t)run[1]) * 4;
             const GLsizei size = long_ones ? 92 : 72;
-            for (GLuint k = 0; k < 4; k++) solid_words(3 + k, 4, size, from + k * 16);
-            solid_words(7, long_ones ? 4 : 2, size, from + 64);
-            if (long_ones) solid_words(8, 3, size, from + 80);
-        } else {
+            mesh->source = 0;
+            for (GLuint k = 0; k < 4; k++) solid_words(mesh, 3 + k, 4, size, from + k * 16);
+            solid_words(mesh, 7, long_ones ? 4 : 2, size, from + 64);
+            if (long_ones) solid_words(mesh, 8, 3, size, from + 80);
+        } else if (mesh->source != s->bodies[s->turn] || mesh->from != bodies + (uintptr_t)run[1] * 64) { // most lie where the light saw them
             const uintptr_t first = bodies + (uintptr_t)run[1] * 64;
-            for (GLuint k = 0; k < 3; k++) solid_field(3 + k, 4, GL_FLOAT, GL_FALSE, 64, first + k * 16, 1);
-            solid_words(6, 4, 64, first + 48);
+            mesh->source = s->bodies[s->turn];
+            mesh->from = first;
+            for (GLuint k = 0; k < 3; k++) solid_field(mesh, 3 + k, 4, GL_FLOAT, GL_FALSE, 64, first + k * 16);
+            solid_words(mesh, 6, 4, 64, first + 48);
         }
-        glDrawElementsInstanced(GL_TRIANGLES, mesh->count, GL_UNSIGNED_INT, NULL, (GLsizei)run[2]);
+        glDrawElementsInstanced(GL_TRIANGLES, mesh->count, mesh->wide, NULL, (GLsizei)(run[2] & 0x3fffffff));
     }
     return true;
 }
@@ -546,7 +596,12 @@ static bool draw_pass(struct FloddSpaces *s, FloddSolid *to, const uint32_t *wor
 #ifdef SPRAYS
     draw_sprays(s);
 #endif
+    if (!direct) {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to->target);
+        glBlitFramebuffer(0, 0, (GLint)to->w, (GLint)to->h, 0, 0, (GLint)to->w, (GLint)to->h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    }
 #ifdef BLOOM
+    // Laid on here it costs each pixel once, and before the samples were put together each of them.
     if (pass == WHOLE && words[15]) {
         glActiveTexture(GL_TEXTURE0 + SEEN_UNIT);
         glEnable(GL_BLEND);
@@ -558,41 +613,73 @@ static bool draw_pass(struct FloddSpaces *s, FloddSolid *to, const uint32_t *wor
     }
 #endif
     if (direct) { glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, (const GLenum[]){GL_DEPTH_ATTACHMENT}); return ok; }
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to->target);
-    glBlitFramebuffer(0, 0, (GLint)to->w, (GLint)to->h, 0, 0, (GLint)to->w, (GLint)to->h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     // The chip need not write these to memory.
     glInvalidateFramebuffer(GL_READ_FRAMEBUFFER, 2, (const GLenum[]){GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT});
     return ok;
 }
 
+// What is under the box `first`, if it is one colour, or strips from one to another from the top down, as `ui.shaded` draws them. `page` gets the
+// colour above and the one below, and how far the upper edge of the window is between them and each row of pixels further up.
+static bool page_under(const FloddBatch *b, uint32_t first, float page[12]) {
+    const uint32_t *box = b->boxes + (size_t)first * (FLODD_BOX / 4), *last = box - FLODD_BOX / 4, *at = box;
+    uint32_t end = box[1] >> 16;
+    do {
+        if (at == b->boxes) return false;
+        at -= FLODD_BOX / 4;
+        if ((at[0] & 65535) > (box[0] & 65535) || (at[1] & 65535) < (box[1] & 65535) || at[1] >> 16 < end || at[4] >> 24 != 255 || at[6] || at[7]) return false;
+        end = at[0] >> 16;
+    } while (end > box[0] >> 16);
+    const uint32_t *half = at + (size_t)(last - at) / (FLODD_BOX / 2) * (FLODD_BOX / 4);
+#define MIDDLE(one) ((float)(((one)[0] >> 16) + ((one)[1] >> 16)) / 2)
+    const float from = MIDDLE(at), size = at == last ? 1 : MIDDLE(last) - from, t = (MIDDLE(half) - from) / size;
+#undef MIDDLE
+    for (int i = 0; i < 4; i++) {
+        const float above = (float)(at[4] >> i * 8 & 255), below = (float)(last[4] >> i * 8 & 255);
+        if (fabsf(above + (below - above) * t - (float)(half[4] >> i * 8 & 255)) > 2) return false;
+        page[i] = above / 255;
+        page[4 + i] = below / 255;
+    }
+    page[8] = -from / size;
+    page[9] = -1 / size;
+    return true;
+}
+
 // Whether a space can do without a texture: the window has four samples a pixel and a depth buffer, and the space is not cut off. What fades in the
-// mist shows the page, so then that has to be there in one colour. This saves the chip a copy of the space in each picture. With a mirror, glow or
+// mist shows the page, so then the shaders have to know that. This saves the chip a copy of the space in each picture. With a mirror, glow or
 // sprays it was measured to cost 4 % more on a phone, as those then work on each sample of the window.
-static bool goes_direct(const FloddBatch *b, uint32_t place, const uint32_t *words, uint32_t *first) {
+static bool goes_direct(const FloddBatch *b, uint32_t place, const uint32_t *words, uint32_t *first, float page[12]) {
     uint32_t found = 0;
+    bool leaf = false, part = false;
     for (uint32_t i = 0; i < b->step_count; i++) {
         const FloddStep *step = &b->steps[i];
-        if (step->op == FLODD_BIND && step->texture == place) { found++; *first = step->a; }
-        if (step->op > FLODD_LOOK) return false;
+        // Glass copies the window. A leaf, which comes before the page, and a part of the page are no reason, as long as the space is not in them.
+        if (step->op == FLODD_BEHIND) return false;
+        if (step->op == FLODD_INTO) leaf = step->texture != FLODD_NO_TEXTURE;
+        if (step->op == FLODD_CLIP) part = step->b;
+        if (step->op != FLODD_BIND || step->texture != place) continue;
+        if (leaf || part) return false;
+        found++;
+        *first = step->a;
     }
     if (found != 1 || !*first || *first >= b->count || words[15] || words[14] > 120) return false;
     float mirror = 0, mist;
     memcpy(&mist, words + 9, sizeof mist);
     if (words[14]) memcpy(&mirror, words + SPACE_HEAD + (size_t)words[3] * 4 + (size_t)words[11] * 16 + (words[13] ? 16 : 0) + (size_t)words[12] * 12 + 20, sizeof mirror);
-    const uint32_t *page = b->boxes, *box = page + (size_t)*first * (FLODD_BOX / 4);
-    if (mist > 0 && (*first != 1 || (page[0] & 65535) > (box[0] & 65535) || page[0] >> 16 > box[0] >> 16 || (page[1] & 65535) < (box[1] & 65535) || page[1] >> 16 < box[1] >> 16 || page[4] >> 24 != 255 || page[6] || page[7])) return false;
+    const uint32_t *box = b->boxes + (size_t)*first * (FLODD_BOX / 4);
+    if (mist > 0 && !page_under(b, *first, page)) return false;
     const int32_t w = (int32_t)(box[1] & 65535) - (int32_t)(box[0] & 65535), h = (int32_t)(box[1] >> 16) - (int32_t)(box[0] >> 16);
     return !(mirror > 0) && box[0] == box[2] && box[1] == box[3] && box[4] >> 24 == 255 && !box[6] && box[7] == FLODD_STRETCHED << 16 && words[1] == ((uint32_t)w << 16 | (uint32_t)h);
 }
 
-// Draws the solids right into the window, whose depth is clear, over the page, which is the box before.
+// Draws the solids right into the window, whose depth is clear, over the page.
 static bool draw_direct(struct FloddSpaces *s, const FloddBatch *b, int32_t height) {
-    const uint32_t *box = b->boxes + (size_t)s->held.box * (FLODD_BOX / 4), *words = s->held.words, page = b->boxes[4];
+    const uint32_t *box = b->boxes + (size_t)s->held.box * (FLODD_BOX / 4), *words = s->held.words;
     s->told++;
     s->now.pass = WHOLE;
     s->now.high = words[1] & 65535;
     s->now.lens[1] = -s->now.lens[1]; // the window stands on its feet
-    memcpy(s->now.page, (float[]){(float)(page & 255) / 255, (float)(page >> 8 & 255) / 255, (float)(page >> 16 & 255) / 255, 1}, sizeof s->now.page);
+    memcpy(s->now.page, s->held.page, sizeof s->now.page);
+    s->now.page[8] -= (float)height * s->now.page[9];
     glActiveTexture(GL_TEXTURE0 + PICTURE_UNIT);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
@@ -631,7 +718,7 @@ __attribute__((noinline)) static bool draw_space(struct FloddSpaces *s, FloddSol
     s->sprays = (const float *)(more + (size_t)words[12] * 12 + 120);
 #endif
     s->told++;
-#ifdef FIGURES
+#if defined(FIGURES) || defined(LAMPS)
     if (words[12]) {
         glActiveTexture(GL_TEXTURE0 + BONES_UNIT);
         glBindTexture(GL_TEXTURE_2D, s->bones);
@@ -738,7 +825,7 @@ static bool do_spaces(struct FloddSpaces **spaces, GLuint *const *pictures, uint
             if (s->told) start_ahead(s, head[13]); // after the first picture
             uint32_t box = 0;
             const float share = moved == 1 && words[2] >> 31 ? s->share : 1;
-            const bool direct = ok && share == 1 && moved == 1 && samples == 4 && depth >= 16 && goes_direct(b, step->texture, words, &box);
+            const bool direct = ok && share == 1 && moved == 1 && samples == 4 && depth >= 16 && goes_direct(b, step->texture, words, &box, s->held.page);
             if (direct) drop_solid(s, one); // its texture is of no use now
             ok = ok && draw_space(s, one, words, bodies, share, !direct);
             if (ok && (direct || share < 1)) {
@@ -774,7 +861,7 @@ static void spaces_close(struct FloddSpaces *s) {
     glDeleteTextures(1, &s->depths);
     glDeleteFramebuffers(1, &s->light);
 #endif
-#ifdef FIGURES
+#if defined(FIGURES) || defined(LAMPS)
     glDeleteTextures(1, &s->bones);
 #endif
     glDeleteBuffers(3, s->bodies);

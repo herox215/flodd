@@ -1,6 +1,11 @@
 package dev.flodd;
 
 import android.hardware.input.InputManager;
+import android.os.Build;
+import android.os.CombinedVibration;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -126,6 +131,31 @@ final class Held implements InputManager.InputDeviceListener, ViewTreeObserver.O
         ways[at] = rests ? 0 : Math.round(x * 100);
         ways[at + 1] = rests ? 0 : Math.round(-y * 100);
     }
+
+    /** Both from 0 to 1. Where a gamepad has one motor, or Android is too old to tell them apart, the stronger one counts. */
+    @SuppressWarnings({"deprecation", "MissingPermission"}) // the motors of a gamepad need none
+    void rumble(int pad, float strong, float light, int ms) {
+        InputDevice device = pad < known.size() ? devices.getInputDevice(known.get(pad)) : null;
+        if (device == null) return;
+        if (Build.VERSION.SDK_INT >= 31) {
+            VibratorManager motors = device.getVibratorManager();
+            int[] ids = motors.getVibratorIds();
+            if (ids.length > 1) {
+                motors.cancel();
+                if (ms == 0 || strong + light == 0) return;
+                CombinedVibration.ParallelCombination both = CombinedVibration.startParallel();
+                if (strong > 0) both.addVibrator(ids[0], effect(strong, ms));
+                if (light > 0) both.addVibrator(ids[1], effect(light, ms));
+                motors.vibrate(both.combine());
+                return;
+            }
+        }
+        Vibrator motor = device.getVibrator();
+        float most = Math.max(strong, light);
+        if (ms > 0 && most > 0) motor.vibrate(effect(most, ms)); else motor.cancel();
+    }
+
+    private static VibrationEffect effect(float strength, int ms) { return VibrationEffect.createOneShot(ms, Math.max(1, Math.round(strength * 255))); }
 
     private void tell() {
         StringBuilder all = new StringBuilder(String.join(" ", new TreeSet<>(keys.values())));

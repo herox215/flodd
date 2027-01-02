@@ -4,7 +4,7 @@
 #include <fcntl.h>
 #include <gio/gio.h>
 #include <glib-unix.h>
-#include <linux/input-event-codes.h>
+#include <linux/input.h>
 #include <linux/joystick.h>
 #include <math.h>
 #include <stdio.h>
@@ -26,6 +26,10 @@ enum { PADS = 8, AXES = 256 }; // an axis has a number of 8 bits
 typedef struct {
     int file; // 0 without a gamepad
     guint source;
+#ifdef RUMBLES
+    int motors; // 0 without, and one more than its file, because that can be 0
+    struct ff_effect shake;
+#endif
     bool xbox;
     uint8_t axes[ABS_CNT];
     uint16_t buttons[KEY_MAX - BTN_MISC + 1];
@@ -68,6 +72,9 @@ static void tell(void) {
 
 static void unplug(Pad *p) {
     close(p->file);
+#ifdef RUMBLES
+    if (p->motors) close(p->motors - 1);
+#endif
     memset(p, 0, sizeof *p);
 }
 
@@ -88,6 +95,40 @@ static gboolean moved(int file, GIOCondition what, gpointer pad) {
     tell();
     return !gone;
 }
+
+#ifdef RUMBLES
+// The motors of a gamepad are at its other file, such as /dev/input/event7 for js0. Opened when it trembles for the first time.
+static bool find_motors(Pad *p, int number) {
+    if (p->motors) return true;
+    char path[300], name[64];
+    snprintf(path, sizeof path, "/sys/class/input/js%d/device", number);
+    GDir *folder = g_dir_open(path, 0, NULL);
+    if (!folder) return false;
+    const char *one;
+    while ((one = g_dir_read_name(folder)) && strncmp(one, "event", 5)) { }
+    snprintf(name, sizeof name, "%s", one ? one : "");
+    g_dir_close(folder);
+    if (!*name) return false;
+    snprintf(path, sizeof path, "/dev/input/%s", name);
+    int file = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    if (file < 0) return false;
+    p->motors = file + 1;
+    p->shake = (struct ff_effect){.type = FF_RUMBLE, .id = -1};
+    return true;
+}
+
+void face_rumble(uint32_t pad, float strong, float light, uint32_t ms) {
+    Pad *p = &pads[pad % PADS];
+    if (!p->file || behind || !find_motors(p, (int)(pad % PADS))) return;
+    p->shake.replay.length = (uint16_t)ms;
+    p->shake.u.rumble.strong_magnitude = (uint16_t)(strong * 65535);
+    p->shake.u.rumble.weak_magnitude = (uint16_t)(light * 65535);
+    // The first time this gives it a number, and later ones change it while it plays.
+    if (ioctl(p->motors - 1, EVIOCSFF, &p->shake) < 0) return;
+    const struct input_event play = {.type = EV_FF, .code = (uint16_t)p->shake.id, .value = 1};
+    if (write(p->motors - 1, &play, sizeof play) < 0) fprintf(stderr, "a gamepad does not tremble: %s\n", strerror(errno));
+}
+#endif
 
 static void find(void) {
     for (int i = 0; i < PADS; i++) {
@@ -126,6 +167,9 @@ void face_controls(bool on) {
 
 // Gamepads speak to every program, so one behind another window does not listen.
 void held_front(bool front) {
+#ifdef RUMBLES
+    if (!front) for (int i = 0; i < PADS; i++) if (pads[i].motors) face_rumble((uint32_t)i, 0, 0, 0);
+#endif
     behind = !front;
     if (behind) desk_drop();
     tell();

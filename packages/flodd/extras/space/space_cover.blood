@@ -9,7 +9,7 @@ priv struct Spot2 { x: f32, y: f32 }
 
 /// A model with pictures on it, which `flodd model FILE.glb` writes into the app as a constant. `ui` needs no word about the pictures: the
 /// comment above the constant names their files, and the build packs what the source names.
-@derive(Eq)
+@derive(Eq, Keep)
 pub struct PaintedModel { id: u64, data: str }
 
 impl Shaped for PaintedModel {
@@ -49,7 +49,8 @@ priv fn painted_meshes(mut r: Digits, id: u64, held: bool) -> Vec<Mesh> {
 }
 
 /// Covers all that `body` adds with the picture `name` from `assets/`, which `Solid.color` dyes. It lies on each side of a block, around a ball from
-/// its back on, and on a model as its file says. `times` is how often it repeats along a side, for a floor or a wall; keep that number the same.
+/// its back on, and on a model as its file says. `times` is how often it repeats along a side, for a floor or a wall, and for a [[Space.mesh]] how often in each unit; keep that
+/// number the same.
 ///
 /// `g.picture("bricks.jpg", 4.0) { mut g => g.block(flodd.Solid { size: flodd.V3.of(8.0, 4.0, 0.2) }) }`
 @inline
@@ -90,6 +91,14 @@ priv fn Swarm.cover(mut w: Swarm, move before: Vec<Flock>, key: u64, times: f32)
 /// The place of the same mesh with another picture on it.
 priv fn covered(mut meshes: Vec<Mesh>, mesh: u32, key: u64, times: f32) -> u32 {
     let old = mesh.to_u64()
+    if meshes[old].seen == BUILT {
+        if meshes[old].picture != key || meshes[old].times != times {
+            needs_surfaces(mut meshes[old], key)
+            meshes[old].times = times
+            meshes[old].version += 1
+        }
+        return mesh
+    }
     // Another number for a model could be that of its next mesh, so all bits change.
     let id = (meshes[old].id ^ key).wrapping_mul(0x9e3779b97f4a7c15) ^ times.to_bits().to_u64()
     for i in 0..meshes.len() { if meshes[i].id == id { return i.to_u32() } }

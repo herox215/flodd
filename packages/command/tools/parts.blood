@@ -12,7 +12,7 @@
 namespace command.tools
 
 const WEB: str = "wasm32-unknown-unknown"
-priv const OF_HOSTS: [str; 6] = ["texts", "pictures", "svg", "turn", "looks", "behind"]
+priv const OF_HOSTS: [str; 7] = ["texts", "pictures", "svg", "turn", "looks", "behind", "sprites"]
 /// What nearly every app shows, to begin with.
 priv const USUAL: [str; 4] = ["icons", "scrollbars", "texts", "translate"]
 priv const LINE: str = "const PARTS: flodd.Parts = flodd.Parts {"
@@ -122,7 +122,7 @@ fn shown(app: str, target: str, root: str, program: bool) -> Found needs { std.s
     words_after(code, "flodd.needs_", mut sets[0])
     words_after(code, "flodd.device_", mut sets[1])
     // They lie on solids or in effects and come the same way as those on the page.
-    if sets[0].contains("surfaces") || sets[0].contains("samples") { let _ = sets[0].insert("pictures") }
+    if sets[0].contains("surfaces") || sets[0].contains("samples") || sets[0].contains("sprites") { let _ = sets[0].insert("pictures") }
     if sets[0].contains("pictures") && names_svg(app, root)? { let _ = sets[0].insert("svg") }
     let f = Found { sources, target: target.clone(), needs: sorted(sets[0]), device: sorted(sets[1]) }
     command.put(seen, std.bytes.of_str(std.json.encode(f)))?

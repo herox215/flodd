@@ -77,20 +77,21 @@ function pixelScreen(e, app, canvas) {
 }
 
 const BOX = 32 // bytes per box, see packages/flodd/core/paint/gpu.blood
-const DROP = 0, LOAD = 1, BIND = 2, LAYERS = 4, BEHIND = 5, INTO = 6, CUT = 7, STEP = 16 // bytes per step for the textures of pictures
+const DROP = 0, LOAD = 1, BIND = 2, LAYERS = 4, BEHIND = 5, INTO = 6, CUT = 7, CLIP = 8, STEP = 16 // bytes per step for the textures of pictures
 const LEAVES = 1, LATE = 4, EARLY = 8, WINDOW = 0xffffffff // what this host can do and what it lacked, see packages/flodd/core/paint/leaf_gpu.blood, and the place that is none
 
 // Hands the shaders to the graphics driver, which compiles them beside the page. Answers null without a graphics chip: then
 // the browser has no WebGL 2, or plays one on the processor, which takes several times as long as the pixels of the core.
 function openGpu(canvas, { vert, frag }, core, redraw) {
-  // A space can go right into a canvas with samples and a depth. Glass copies the canvas, which takes longer with samples. A space with a mirror, a glow
-  // or sprays has a texture of its own, and then the samples of the canvas would cost four times the pixels for nothing.
+  // A space can go right into a canvas with samples and a depth. Glass copies the canvas, which takes longer with samples. A space with a mirror or a glow
+  // has a texture of its own, and then the samples of the canvas would cost four times the pixels for nothing.
   let fine = !!DEVICE.space && !DEVICE.behind
-//#ifdef MIRRORS BLOOM SPRAYS
+//#ifdef MIRRORS BLOOM
   fine = false
 //#endif
   const gl = canvas.getContext("webgl2", { alpha: false, antialias: fine, depth: fine })
-  if (!gl) return null
+  // A browser that has none left may hand out one that is lost already, as Safari does.
+  if (!gl || gl.isContextLost()) return null
   gl.into = canvas // what is drawn into, for the parts that need its size
   const real = gl.getExtension("WEBGL_debug_renderer_info")
   if (/swiftshader|llvmpipe|softpipe|basic render/i.test(gl.getParameter(real ? real.UNMASKED_RENDERER_WEBGL : gl.RENDERER))) {
@@ -128,7 +129,7 @@ function openGpu(canvas, { vert, frag }, core, redraw) {
     gpu.behind = DEVICE.behind?.(gl, link)
   }
   gpu.start()
-  gpu.ready = () => all.every(done)
+  gpu.ready = () => !gl.isContextLost() && all.every(done)
   // Whether something in sight still waits for its shaders.
   gpu.late = () => gpu.effect?.late.size || gpu.space?.away.size
   return gpu
@@ -166,6 +167,7 @@ function quickScreen(core, canvas, shaders, redraw, gpu) {
   over.ariaHidden = true
   let screen = pixelScreen(e, app, over), size, shown = 0, ready, last, rests = false
   const wait = () => {
+    if (gpu.gl.isContextLost()) return // it stays with the pixels
     if (!gpu.ready()) return setTimeout(wait, 20)
     screen.close()
     screen = gpuScreen(e, app, canvas, gpu, redraw)
@@ -374,7 +376,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, from, side, to - from, gl.RED, gl.UNSIGNED_BYTE, rows)
     }
     const todo = fetchSteps()
-    const boxAt = i => new Uint32Array(e.memory.buffer, boxes + i * BOX, 8)
+    const boxAt = (i, many = 1) => new Uint32Array(e.memory.buffer, boxes + i * BOX, 8 * many)
     gpu.space?.(todo, pictures, loadPicture, boxAt)
 //#ifdef EFFECT
     gpu.effect(todo, pictures, loadPicture)
@@ -392,7 +394,7 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
         gl.bindTexture(gl.TEXTURE_2D, pictures[slot])
         drawn = a
 //#ifdef SPACE
-        if (a < count && gpu.space.lay(slot, boxAt(a), boxAt(0)[4], gpu.program, () => drawBoxes(a, a + 1))) drawn++
+        if (a < count && gpu.space.lay(slot, boxAt(a), gpu.program, () => drawBoxes(a, a + 1))) drawn++
 //#endif
       }
       if (op === BEHIND) {
@@ -411,6 +413,16 @@ function gpuScreen(e, app, canvas, gpu, redraw) {
         gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA)
         drawBoxes(a, drawn)
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      }
+//#endif
+//#ifdef SPRITES
+      if (op === CLIP) {
+        drawBoxes(drawn, drawn = a)
+        if (b) {
+          const x = slot & 65535, y = slot >>> 16
+          gl.enable(gl.SCISSOR_TEST)
+          gl.scissor(x, gl.into.height - (b >>> 16), (b & 65535) - x, (b >>> 16) - y)
+        } else gl.disable(gl.SCISSOR_TEST)
       }
 //#endif
       if (op === LAYERS) {

@@ -38,11 +38,16 @@ priv struct SwarmView {
     kinds: Vec<Flock> = []
     /// Another number for other solids, 0 before the first.
     version: u64 = 0
-    /// For what size on the page and which place of the eye the balls are round enough, see [[Swarm.eye]].
+    /// It has balls, and for what size on the page and which place of the eye they are round enough, see [[Swarm.eye]].
+    round: bool = false
     near: f32 = 0.0
     eye: V3 = V3 { }
-    /// How far from its middle any of them can be.
+    /// How far from its middle any of them can be. Those of a swarm that does not turn lie closer together: in a box that reaches `half` from `middle`.
     reach: f32 = 0.0
+    middle: V3 = V3 { }
+    half: V3 = V3 { }
+    /// Whether the eye sees any, and whether one could throw a shadow: 0 or [[NOT_SEEN]] and [[NOT_LIT]].
+    hidden: u32 = 0
     frame: Pose3 = STRAIGHT
     time: f32 = 0.0
     /// Only for a [[Crowd]]: how its solids look, and where they were after two steps; the numbers of these steps, and the widest ball. `time` is
@@ -64,6 +69,12 @@ pub struct Swarm {
     /// Where the eye is in the swarm: `x` from its upright axis, `y` as high.
     priv eye: V3 = V3 { }
     priv reach: f32 = 0.0
+    priv box: Bounds = Bounds { }
+    priv orbits: bool = false
+    /// See [[Space.mesh]]. Its shapes lie elsewhere than those of the space, so the same key is another one here.
+    priv slots: Index = Index { }
+    priv turn: u32 = 0
+    priv salt: u64 = 0
 }
 
 /// Solids that move on their own, each as its [[Drift]] says, `t` seconds after the start. `fill` runs once, and again only when `stamp` is another
@@ -75,7 +86,7 @@ pub struct Swarm {
 @inline
 pub fn Space.swarm<Msg>(mut g: Space<Msg>, stamp: u64, t: f32, fill: (mut Swarm) -> ()) {
     if g.empty_swarm(stamp, t) {
-        let w = Swarm { meshes: std.mem.take(mut g.meshes), near: g.pile.near, eye: g.pile.inside.eye() }
+        let w = Swarm { meshes: std.mem.take(mut g.meshes), near: g.pile.near, eye: g.pile.inside.eye(), slots: std.mem.take(mut g.slots), turn: g.turn, salt: g.salt ^ std.u64.MAX }
         fill(mut w)
         g.fill_swarm(move w)
     }
@@ -99,7 +110,7 @@ priv fn Space.empty_swarm<Msg>(mut g: Space<Msg>, stamp: u64, t: f32) -> bool {
     let i = g.swarm_count
     if i == g.swarms.len() { g.swarms.push(SwarmView { stamp }) }
     let eye = g.pile.inside.eye()
-    let old = g.swarms[i].version != 0 && g.swarms[i].crowd.is_empty() && g.swarms[i].stamp == stamp && g.swarms[i].near == g.pile.near && eye.plus(g.swarms[i].eye, -1.0).length() <= g.swarms[i].eye.length() * MOVED
+    let old = g.swarms[i].version != 0 && g.swarms[i].crowd.is_empty() && g.swarms[i].stamp == stamp && (!g.swarms[i].round || g.swarms[i].near == g.pile.near && eye.plus(g.swarms[i].eye, -1.0).length() <= g.swarms[i].eye.length() * MOVED)
     if !old { g.swarms[i].stamp = stamp; g.swarms[i].near = g.pile.near; g.swarms[i].eye = eye }
     if !old || g.swarms[i].time != t || g.swarms[i].frame != g.pile.inside { g.swarmed = true }
     g.swarms[i].time = t
@@ -111,8 +122,13 @@ priv fn Space.empty_swarm<Msg>(mut g: Space<Msg>, stamp: u64, t: f32) -> bool {
 priv fn Space.fill_swarm<Msg>(mut g: Space<Msg>, move w: Swarm) {
     let i = g.swarm_count
     g.meshes = std.mem.take(mut w.meshes)
+    g.slots = std.mem.take(mut w.slots)
+    let still = !w.orbits && w.reach > 0.0
+    g.swarms[i].middle = if still { V3 { }.plus(w.box.low, 0.5).plus(w.box.top, 0.5) } else { V3 { } }
+    g.swarms[i].half = if still { V3 { }.plus(w.box.top, 0.5).plus(w.box.low, -0.5) } else { V3.all(w.reach) }
     g.swarms[i].kinds = std.mem.take(mut w.kinds)
     g.swarms[i].reach = w.reach
+    g.swarms[i].round = g.swarms[i].kinds.any { k => k.mesh != BLOCK && k.mesh <= GREAT_BALL }
     g.swarms[i].version += 1
     g.swarms[i].crowd.clear()
     g.swarms[i].steps = [0, 0]
@@ -137,7 +153,7 @@ pub fn Swarm.model<M: Shaped>(mut w: Swarm, m: M, s: Solid, d: Drift = Drift { }
 }
 
 @inline(never)
-priv fn Swarm.add(mut w: Swarm, mesh: u32, s: Solid, d: Drift) {
+fn Swarm.add(mut w: Swarm, mesh: u32, s: Solid, d: Drift, wide: f32 = 0.5) {
     let v = d.waves
     let none = V3 { }
     let one = !d.grows && v[1].way == none && v[2].way == none
@@ -145,7 +161,11 @@ priv fn Swarm.add(mut w: Swarm, mesh: u32, s: Solid, d: Drift) {
     let k: u64 = 0
     while k < w.kinds.len() && (w.kinds[k].mesh != mesh || w.kinds[k].full != full) { k += 1 }
     if k == w.kinds.len() { w.kinds.push(Flock { mesh, full }) }
-    w.reach = std.f32.max(w.reach, s.at.length() + s.size.length() * 0.5 + v[0].way.length() + v[1].way.length() + v[2].way.length())
+    let far = s.size.length() * wide + v[0].way.length() + v[1].way.length() + v[2].way.length()
+    w.reach = std.f32.max(w.reach, s.at.length() + far)
+    w.box.low = V3 { x: std.f32.min(w.box.low.x, s.at.x - far), y: std.f32.min(w.box.low.y, s.at.y - far), z: std.f32.min(w.box.low.z, s.at.z - far) }
+    w.box.top = V3 { x: std.f32.max(w.box.top.x, s.at.x + far), y: std.f32.max(w.box.top.y, s.at.y + far), z: std.f32.max(w.box.top.z, s.at.z + far) }
+    if d.orbit != 0.0 { w.orbits = true }
     w.kinds[k].count += 1
     w.kinds[k].bodies.push(Body {
         at: s.at, orbit: d.orbit, size: s.size, gloss: s.gloss, turn: s.turn, glow: s.glow, spin: d.spin, color: Color { a: 255, ..s.color }.packed()
@@ -167,7 +187,7 @@ priv fn Body.shape(b: Body, f: Pose3, t: f32, mesh: u32) -> Shape {
 
 /// The space with the solids of its swarms among the others, for the CPU.
 fn SpaceView.whole(s: SpaceView) -> SpaceView {
-    let out = SpaceView { id: s.id, shapes: s.shapes.clone(), clear: s.clear.clone(), meshes: s.meshes.clone(), eye: s.eye, figures: s.figures.clone(), bones: s.bones.clone(), cast: s.cast, fx: s.fx.clone() }
+    let out = SpaceView { id: s.id, shapes: s.shapes.clone(), clear: s.clear.clone(), meshes: s.meshes.clone(), eye: s.eye, figures: s.figures.clone(), bones: s.bones.clone(), cast: s.cast, fx: s.fx.clone(), lamps: s.lamps.clone() }
     for w in s.swarms { w.add_crowd(mut out.shapes); for k in w.kinds { for b in k.bodies { out.shapes.push(b.shape(w.frame, w.time, k.mesh)) } } }
     out
 }
@@ -181,6 +201,7 @@ priv fn copy_swarms(from: Vec<SwarmView>, mut to: Vec<SwarmView>, chip: bool) {
         to[i].frame = w.frame
         to[i].time = w.time
         to[i].reach = w.reach
+        to[i].hidden = w.hidden
         // A crowd does not hold its solids in its kinds, and its balls can get another mesh at any time. The same goes for grains.
         to[i].sand.words = w.sand.words.clone()
         if !w.sand.words.is_empty() || !w.crowd.is_empty() || !to[i].crowd.is_empty() || w.steps != to[i].steps {
@@ -197,11 +218,29 @@ priv fn copy_swarms(from: Vec<SwarmView>, mut to: Vec<SwarmView>, chip: bool) {
     }
 }
 
+/// What a run says with the number of its solids: the picture itself can do without them, or the one of the light.
+priv const NOT_SEEN: u32 = 0x80000000
+priv const NOT_LIT: u32 = 0x40000000
+
+/// What [[SwarmView.nearest]] answers for one that nobody sees.
+priv const OUT_OF_SIGHT: f32 = 1.0e9
+
 /// How far away its nearest solid can be at least.
-fn SwarmView.first(w: SwarmView) -> f32 {
-    let f = w.frame
-    -f.at.z - w.reach * (f.a.z * f.a.z + f.b.z * f.b.z + f.c.z * f.c.z).sqrt()
+fn SwarmView.nearest(w: SwarmView, s: Frustum) -> f32 {
+    let (mid, half) = w.extent()
+    let (f, none) = (w.frame, V3 { })
+    let at = f.point(mid)
+    let (a, b, c) = (none.plus(f.a, half.x), none.plus(f.b, half.y), none.plus(f.c, half.z))
+    if s.misses_box(at, a, b, c) && w.sand.words.is_empty() { return OUT_OF_SIGHT }
+    let far = a.z.abs() + b.z.abs() + c.z.abs()
+    // One that turns is a ball and no box.
+    -at.z - (if half.x == w.reach && half.y == w.reach { std.f32.min(far, w.reach * (f.a.z * f.a.z + f.b.z * f.b.z + f.c.z * f.c.z).sqrt()) } else { far })
 }
+
+fn SwarmView.is_hidden(w: SwarmView) -> bool { w.hidden == NOT_SEEN | NOT_LIT }
+
+/// The box around all of them. That of a crowd is only known by how far it reaches.
+fn SwarmView.extent(w: SwarmView) -> (V3, V3) { if w.crowd.is_empty() && w.sand.words.is_empty() { (w.middle, w.half) } else { (V3 { }, V3.all(w.reach)) } }
 
 /// How many words come before the solids of a swarm.
 priv const SWARM_HEAD: u64 = SPACE_HEAD

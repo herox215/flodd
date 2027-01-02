@@ -20,17 +20,23 @@ DEVICE[ORDER.controls] = (_, done) => {
   }
   const tell = () => {
     const lines = [[...new Set(down.values())].join(" ")]
-    const found = document.hidden ? [] : pads()
-    for (const { index, axes, buttons } of found) {
+    const found = pads()
+    // A page behind another window hears no more of them, and what was held then would stay.
+    for (const { index, axes, buttons, mapping } of document.hasFocus() ? found : []) {
       const pulled = i => Math.round((buttons[i]?.value ?? 0) * 100)
-      lines.push([index, stick(axes[0], axes[1]), stick(axes[2], axes[3]), pulled(6), pulled(7), ...PAD_BUTTONS.filter((_, i) => buttons[i]?.pressed)].join(" "))
+      // One that the browser does not know may have a button at the back there, which rests at -1, and the eye would turn for ever.
+      const look = mapping === "standard" ? stick(axes[2], axes[3]) : stick()
+      lines.push([index, stick(axes[0], axes[1]), look, pulled(6), pulled(7), ...PAD_BUTTONS.filter((_, i) => buttons[i]?.pressed)].join(" "))
     }
     const all = lines.join("\n")
     if (all !== said) done(RESULT.piece, new TextEncoder().encode(said = all), "", stop)
     return found.length
   }
   // Nobody says when a button is pressed, so it is looked up for each picture, and only while there is a gamepad.
-  const look = () => { asked = tell() ? requestAnimationFrame(look) : 0 }
+  const look = now => {
+    asked = tell() ? requestAnimationFrame(look) : 0
+    DEVICE.after(now)
+  }
   const plugged = () => { asked ||= requestAnimationFrame(look) }
   const drop = () => { down.clear(); tell() }
   const hidden = () => { if (document.hidden) drop() }
@@ -54,3 +60,10 @@ DEVICE[ORDER.controls] = (_, done) => {
   look()
   return stop
 }
+//#ifdef RUMBLE
+
+DEVICE[ORDER.rumble] = ({ ms: how }) => {
+  const part = at => (how >>> at & 127) / 100
+  navigator.getGamepads?.()[how >>> 27]?.vibrationActuator?.playEffect?.("dual-rumble", { duration: how & 8191, strongMagnitude: part(20), weakMagnitude: part(13) }).catch(() => {})
+}
+//#endif

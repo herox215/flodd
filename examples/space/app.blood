@@ -21,7 +21,7 @@ fn on(mut s: State, move m: Msg, mut _w: flodd.Work<Msg>) {
 
 fn view(s: State, mut ui: flodd.Ui<Msg>) {
     let th = ui.theme()
-    ui.stack(flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
+    ui.shaded(flodd.Shade { to: th.page.lerp(th.accent, 0.35) }, flodd.Style { w: .Fill, h: .Fill, bg: th.page }) { mut ui =>
         sky(s, mut ui)
         let edge = ui.insets
         ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: ui.safe(flodd.Insets { l: 24.0, t: edge.t + 40.0, r: 24.0, b: 24.0 }) }) { mut ui =>

@@ -1,0 +1,36 @@
+/// Crates on a plane, see `flodd.FlatBodies`: a wall of them that stands, and then all of them fly up and come down.
+namespace bench
+
+fn crates_of(wide: u64, high: u64) -> flodd.FlatBodies {
+    let b = flodd.FlatBodies.new()
+    let _ = b.wall(0.0, 520.0, 90000.0, 40.0)
+    for row in 0..high { for k in 0..wide { let _ = b.block(600.0 + k.to_f32() * 42.0, 480.0 - row.to_f32() * 40.0, 40.0, 40.0) } }
+    b
+}
+
+/// So many steps in which they move. Answers a sum of where they are, and the nanoseconds of all steps and of the slowest.
+fn throw_crates(mut b: flodd.FlatBodies, count: u64, steps: u64) -> (u64, u64, u64) {
+    b.step(0.016666668)
+    for i in 1..count + 1 { b.throw(i, (i * 7919 % 400).to_f32() - 200.0, 0.0 - (i * 104729 % 900).to_f32()) }
+    let (all, most) = (0u64, 0u64)
+    for _ in 0..steps {
+        let t = std.perf.now_ns()
+        b.step(0.016666668)
+        let t = std.perf.now_ns() - t
+        all += t
+        most = std.num.max(most, t)
+    }
+    let sum: u64 = 0
+    for i in 1..count + 1 { let (x, y, _) = b.place(i); sum += (std.f32.max(x, -80000.0) + 90000.0).to_u64() + (y + 90000.0).to_u64() }
+    (sum, all, most)
+}
+
+fn crates_report() -> str {
+    let out = ""
+    for (wide, high) in [(20u64, 10u64), (50, 20), (100, 50)] {
+        let b = crates_of(wide, high)
+        let (sum, all, most) = throw_crates(mut b, wide * high, 300)
+        out.push("${wide * high} crates\tstep ${all / 300000}\tslowest ${most / 1000}\tsum $sum\n")
+    }
+    out
+}

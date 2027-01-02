@@ -1,0 +1,275 @@
+/// Physics that a game in a space reads and changes: crates to push and to stand on, barrels that roll, towers that fall when somebody takes a stone out.
+namespace flodd
+
+/// Blocks and balls that fall, hit each other, pile up and come to rest, and that belong to the app: it asks where each one is, throws it, leads it or takes it away. It is the
+/// simulation of [[Space.matter]], which shows many thousands that nobody has to know one by one.
+///
+/// ```blood
+/// let _ = s.crates.wall(GROUND)                                       // what never moves: the ground, walls, ramps
+/// for c in CRATES { let _ = s.crates.block(c, 0.3) }                  // answers its number
+/// .Tick(seconds) => {
+///     s.crates.step(seconds)
+///     s.crates.stand_in(mut s.walls)                                  // figures stand on them and are stopped by them, and shots hit them
+///     s.walls.walk(mut s.hero, way, seconds)
+///     s.crates.push(s.hero, way, 400.0, seconds)                      // and who walks against one pushes it with up to 400 newtons
+/// }
+/// g.bodies(s.crates)                                                  // or g.block(s.crates.place(3)) for one of them
+/// ```
+pub struct Bodies {
+    /// How much faster everything falls with each second.
+    pub gravity: f32 = 9.81
+    /// 0 for ice, 1 for rubber.
+    pub friction: f32 = 0.6
+    /// Whom something hit in the last [[Bodies.step]], and how hard: by how much that changed its speed, in units a second. For a sound, or for what breaks.
+    /// What only lies on something is not in it.
+    pub hits: Vec<(u64, f32)> = []
+    priv world: matter.World = matter.World { ground: -1.0 }
+    priv lumps: Vec<Crate> = []
+    /// How far the game is beyond the last step, in seconds. It is 0 or less: the last step is the one that is going on.
+    priv late: f32 = 0.0
+    /// For how many that move the lengths of the simulation were chosen.
+    priv fitted: u64 = 0
+    priv moving: u64 = 0
+    /// Those that the app leads.
+    priv led: Vec<u32> = []
+}
+
+/// What the app gave, where it was before the last step and is after it, and how fast it is. `wall` is its number in the [[Walls]], and one more.
+@derive(Copy)
+priv struct Crate { solid: Solid, ball: bool, density: f32, at: V3, turn: simd<f32, 4>, old_at: V3, old_turn: simd<f32, 4>, speed: V3 = V3 { }, wall: u32 = 0, still: bool = false, led: bool = false, gone: bool = false }
+
+/// What a saved game has of one.
+@derive(Copy, Keep)
+priv struct KeptBody { solid: Solid = Solid { }, ball: bool = false, density: f32 = 0.0, speed: V3 = V3 { }, wall: u32 = 0, led: bool = false, gone: bool = false }
+@derive(Keep)
+priv struct KeptBodies { gravity: f32 = 9.81, friction: f32 = 0.6, all: Vec<KeptBody> = [] }
+
+impl Keep for Bodies {
+    fn keep(x: Self, mut out: Vec<u8>) {
+        let all: Vec<KeptBody> = []
+        for i in 0..x.lumps.len() { let n = x.lumps[i]; all.push(KeptBody { solid: Solid { at: n.at, turn: turn_of(n.turn), ..n.solid }, ball: n.ball, density: n.density, speed: n.speed, wall: n.wall, led: n.led, gone: n.gone }) }
+        Keep.keep(KeptBodies { gravity: x.gravity, friction: x.friction, all }, mut out)
+    }
+    fn back(from: [u8], mut lost: Vec<str>) -> Option<Self> {
+        let .Some(kept) = Keep.back<KeptBodies>(from, mut lost) else { return .None }
+        let b = Bodies { gravity: kept.gravity, friction: kept.friction }
+        for k in kept.all {
+            let i = b.add(k.solid, k.ball, k.density)
+            b.lumps[i].wall = k.wall
+            if k.led { b.lead(i, k.solid) }
+            if k.gone { b.remove(i) } else if k.speed.length() > 0.0 { b.throw(i, k.speed) }
+        }
+        .Some(b)
+    }
+}
+
+/// How heavy one is that the app leads, for its size: nothing in its way slows it down.
+priv const LED: f32 = 1000000.0
+/// Whoever is so close to one that the app leads wakes before the two touch.
+priv const BEFORE: f32 = 0.05
+/// What changes a speed by less than four times this is no hit, also where nothing falls.
+priv const SOFT: f32 = 0.16
+/// How far from a figure a body still counts as touched, because the two are kept apart.
+priv const IN_REACH: f32 = 0.03
+
+pub fn Bodies.new() -> Bodies { Bodies { } }
+
+/// Adds a block and answers its number. They count from 0. It falls until something holds it. `density` is how heavy it is for its size, in thousands of kilos for a cubic metre:
+/// 1 for water, 0.3 for a crate.
+pub fn Bodies.block(mut b: Bodies, s: Solid, density: f32 = 1.0) -> u64 { b.add(s, false, density) }
+
+/// Adds a ball, as wide as `Solid.size.x`. One with a `density` of 0 never moves.
+pub fn Bodies.ball(mut b: Bodies, s: Solid, density: f32 = 1.0) -> u64 { b.add(s, true, density) }
+
+/// Adds a block that never moves: the ground, a wall, a ramp.
+pub fn Bodies.wall(mut b: Bodies, s: Solid) -> u64 { b.add(s, false, 0.0) }
+
+@inline(never)
+priv fn Bodies.add(mut b: Bodies, s: Solid, ball: bool, density: f32) -> u64 {
+    let turn = quat_of(s.turn)
+    let half = V3 { x: std.f32.max(s.size.x.abs(), 0.001) * 0.5, y: std.f32.max(s.size.y.abs(), 0.001) * 0.5, z: std.f32.max(s.size.z.abs(), 0.001) * 0.5 }
+    let _ = b.world.add(s.at, turn, if ball { V3.all(half.x) } else { half }, if ball { half.x } else { 0.0 }, density * 1000.0, true)
+    if density > 0.0 { b.moving += 1 }
+    b.lumps.push(Crate { solid: s, ball, density, at: s.at, turn, old_at: s.at, old_turn: turn })
+    b.lumps.len() - 1
+}
+
+/// How many there have been, also those that are gone.
+pub fn Bodies.len(b: Bodies) -> u64 { b.lumps.len() }
+
+/// Moves everything on. It does so in steps of a 60th of a second, and [[Bodies.place]] says what lies between two of them, so a game runs alike on every screen.
+/// What is stacked up before the first one stands until something hits it, and a fast one goes through no wall.
+pub fn Bodies.step(mut b: Bodies, seconds: f32) {
+    b.hits.clear()
+    if b.moving == 0 { return }
+    if seconds > 0.0 { b.late += std.f32.min(seconds, STOOD_STILL) }
+    b.world.gravity = b.gravity
+    b.world.friction = b.friction
+    if b.fitted == 0 { b.world.settle() } else if b.moving > b.fitted * 2 { b.world.fit() }
+    if b.fitted == 0 || b.moving > b.fitted * 2 { b.fitted = b.moving }
+    let left = (b.late / matter.STEP).ceil()
+    while b.late > 0.0 {
+        b.late -= matter.STEP
+        b.once(1.0 / std.f32.max(left, 1.0))
+        left -= 1.0
+    }
+}
+
+/// `share` is how much of its way one goes in this step that the app leads.
+priv fn Bodies.once(mut b: Bodies, share: f32) {
+    for k in 0..b.world.rested.len() { b.note(b.world.rested[k].to_u64() - 1) }
+    b.world.rested.clear()
+    for n in b.led {
+        let i = n.to_u64()
+        let way = b.lumps[i].solid.at.plus(b.lumps[i].at, -1.0)
+        if way.length() == 0.0 && !b.world.has(n + 1, matter.AWAKE) { continue }
+        b.world.wake_around(n + 1, way.length() * share + BEFORE)
+        // What it falls in a step comes on top, so that the step ends where the app wants it.
+        b.world.throw(n + 1, V3 { y: matter.FALLS * b.gravity * matter.STEP }.plus(way, share / matter.STEP))
+    }
+    b.world.step(matter.alone)
+    b.world.catch_fast()
+    for n in b.led {
+        // Where the app wants it, whatever was in its way.
+        let i = n.to_u64()
+        let l = b.lumps[i]
+        if !b.world.has(n + 1, matter.AWAKE) && l.at == l.solid.at { continue }
+        b.world.bring(i + 1, l.at.plus(l.solid.at.plus(l.at, -1.0), share), quat_of(l.solid.turn))
+    }
+    for k in 0..b.world.awake.len() { b.note(b.world.awake[k].to_u64() - 1) }
+    for k in 0..b.world.rested.len() { b.note(b.world.rested[k].to_u64() - 1) }
+}
+
+/// Notes where one is.
+priv fn Bodies.note(mut b: Bodies, i: u64) {
+    let (at, speed, l) = (b.world.place(i + 1), b.world.pace(i + 1), b.lumps[i])
+    if l.density <= 0.0 || l.gone { return }
+    let fall = b.gravity * matter.STEP
+    let hit = speed.plus(l.speed, -1.0).plus(V3 { y: fall }).length()
+    if hit > std.f32.max(fall.abs(), SOFT) * 4.0 && !l.led { b.hits.push((i, hit)) }
+    b.lumps[i] = Crate { at, turn: b.world.turns[i + 1], old_at: l.at, old_turn: l.turn, speed, still: false, ..l }
+}
+
+/// How one lies now, as `g.block` and `g.ball` show it: with the size and the colours that it was given.
+pub fn Bodies.place(b: Bodies, i: u64) -> Solid {
+    let n = b.lumps[i]
+    if n.old_at == n.at && std.simd.f32x4.to_array(n.old_turn) == std.simd.f32x4.to_array(n.turn) { return if n.density <= 0.0 { n.solid } else { Solid { at: n.at, turn: turn_of(n.turn), ..n.solid } } }
+    let k = 1.0 + b.late / matter.STEP
+    // The short way round.
+    let side = if std.simd.f32x4.reduce_add(n.old_turn * n.turn) < 0.0 { -1.0f32 } else { 1.0 }
+    Solid { at: n.old_at.plus(n.at.plus(n.old_at, -1.0), k), turn: turn_of(n.old_turn * std.simd.f32x4.splat(side * (1.0 - k)) + n.turn * std.simd.f32x4.splat(k)), ..n.solid }
+}
+
+/// Degrees about x, then y, then z, from what [[quat_of]] makes of them, of any length.
+priv fn turn_of(q: simd<f32, 4>) -> V3 {
+    let q = std.simd.f32x4.to_array(q * std.simd.f32x4.splat(1.0 / std.f32.max(std.simd.f32x4.reduce_add(q * q), 1.0e-12).sqrt()))
+    let (x, y, z, w) = (q[0], q[1], q[2], q[3])
+    let up = 2.0 * (w * y - z * x)
+    let deg: f32 = 57.29578
+    // Straight up or down, where x and z turn about the same line.
+    if up.abs() > 0.99999 { return V3 { x: 0.0, y: if up > 0.0 { 90.0 } else { -90.0 }, z: std.f32.atan2(2.0 * (w * z - x * y), 1.0 - 2.0 * (x * x + z * z)) * deg } }
+    V3 { x: std.f32.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y)) * deg, y: std.f32.atan2(up, std.f32.max(1.0 - up * up, 0.0).sqrt()) * deg, z: std.f32.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z)) * deg }
+}
+
+/// How fast it is, in units a second.
+pub fn Bodies.speed(b: Bodies, i: u64) -> V3 { b.lumps[i].speed }
+
+/// Lets it fly with this speed from now on.
+pub fn Bodies.throw(mut b: Bodies, i: u64, speed: V3) {
+    if b.lumps[i].density <= 0.0 || b.lumps[i].gone { return }
+    b.world.wake((i + 1).to_u32())
+    b.world.throw((i + 1).to_u32(), speed)
+    b.lumps[i].speed = speed
+}
+
+/// Pushes one at a place, as a shot or a kick does, so that it may also turn. `push` has a direction and a strength in newton seconds: 20 of them make a crate of 10 kilos 2
+/// metres a second faster.
+pub fn Bodies.knock(mut b: Bodies, i: u64, at: V3, push: V3) {
+    let strong = push.length()
+    if b.lumps[i].density <= 0.0 || b.lumps[i].gone || !(strong > 0.0) { return }
+    b.world.shove((i + 1).to_u32(), at.plus(b.place(i).at, -1.0), V3 { }.plus(push, 1.0 / strong), 1.0e9, strong)
+}
+
+/// Throws all whose middle is within `reach` of a place away from there. `speed` is what one right beside it gets.
+pub fn Bodies.blast(mut b: Bodies, at: V3, reach: f32, speed: f32) { b.world.blast(at, reach, speed) }
+
+/// Brings one that [[Bodies.block]] added to where `to` is until the next step, for a lift or a door. Nothing stops it, and it takes along what lies on it and pushes away what
+/// is in its way. It falls no more.
+pub fn Bodies.lead(mut b: Bodies, i: u64, to: Solid) {
+    if b.lumps[i].density <= 0.0 || b.lumps[i].gone { return }
+    if !b.lumps[i].led {
+        b.lumps[i].led = true
+        b.led.push(i.to_u32())
+        b.world.light[i + 1] = (1.0 / LED, 0.0)
+    }
+    b.lumps[i].solid = Solid { size: b.lumps[i].solid.size, ..to }
+}
+
+/// Takes one away for good, and what lay on it falls. Nobody else gets its number.
+pub fn Bodies.remove(mut b: Bodies, i: u64) {
+    if b.lumps[i].gone { return }
+    let n = (i + 1).to_u32()
+    if b.lumps[i].density > 0.0 { b.moving -= 1 }
+    b.led.retain { k => k != i.to_u32() }
+    b.world.remove(n)
+    b.world.put_away()
+    b.lumps[i].gone = true
+    b.lumps[i].still = false
+}
+
+/// Puts each of them into the walls where it is now, or moves it there: then figures stand on them and are stopped by them, and shots hit them. Call it after each
+/// [[Bodies.step]], always with the same walls.
+pub fn Bodies.stand_in(mut b: Bodies, mut walls: Walls) {
+    for i in 0..b.lumps.len() {
+        let n = b.lumps[i]
+        if n.still { continue }
+        // No figure rides on a ball, so whoever stood on one that is gone stays where they are, and falls.
+        let wall = if n.gone { round_of(Solid { at: V3 { y: -1.0e6 } }) } else if n.ball { round_of(b.place(i)) } else { wall_of(b.place(i)) }
+        // A game that was saved without its walls has new ones, which do not know it yet.
+        if n.wall == 0 || n.wall.to_u64() > walls.len() {
+            b.lumps[i].wall = walls.len().to_u32() + 1
+            walls.take(wall)
+        } else { walls.put_one(n.wall.to_u64() - 1, wall) }
+        // Between two steps it still moves.
+        b.lumps[i].still = n.gone || n.old_at == n.at && std.simd.f32x4.to_array(n.old_turn) == std.simd.f32x4.to_array(n.turn)
+    }
+    walls.set_right()
+}
+
+/// Which one a [[Walls.ray]] hit.
+pub fn Bodies.find(b: Bodies, hit: Hit) -> Option<u64> {
+    for i in 0..b.lumps.len() { if b.lumps[i].wall.to_u64() == hit.solid + 1 { return .Some(i) } }
+    .None
+}
+
+/// A figure that wants to go along `way`, as in [[Walls.walk]], pushes whatever it walks against with up to `force` newtons. 400 are a strong person, who moves a crate of 60
+/// kilos. High up it tips things over.
+pub fn Bodies.push(mut b: Bodies, who: Walker, way: V3, force: f32, seconds: f32) {
+    let (low, long) = pillar(who)
+    let r = who.wide * 0.5
+    let fastest = way.length()
+    if !(fastest > 0.0) { return }
+    for i in 0..b.lumps.len() {
+        let n = b.lumps[i]
+        let far = r + IN_REACH + std.f32.max(std.f32.max(n.solid.size.x.abs(), n.solid.size.y.abs()), n.solid.size.z.abs()) * 0.87
+        if n.density <= 0.0 || n.led || n.gone || (n.at.x - low.x).abs() > far || (n.at.z - low.z).abs() > far { continue }
+        let (deep, out) = touch_of(if n.ball { round_of(b.place(i)) } else { wall_of(b.place(i)) }, low, long, r + IN_REACH)
+        let flat = V3 { x: -out.x, z: -out.z }
+        // What it stands on is not in its way.
+        if deep <= 0.0 || flat.length() < 0.5 { continue }
+        let to = flat.unit()
+        let toward = way.dot(to)
+        if toward <= 0.0 { continue }
+        // Where they touch, seen from the middle of the thing.
+        let touch = V3 { x: low.x, y: std.f32.clamp(n.at.y, low.y, low.y + long), z: low.z }.plus(out, -r).plus(n.at, -1.0)
+        b.world.shove((i + 1).to_u32(), touch, to, toward, force * seconds)
+        // It is no hit.
+        b.lumps[i].speed = b.world.pace(i + 1)
+    }
+}
+
+/// Shows all of them in the space.
+@inline
+pub fn Space.bodies<Msg>(mut g: Space<Msg>, b: Bodies) {
+    for i in 0..b.len() { if !b.lumps[i].gone { if b.lumps[i].ball { g.ball(b.place(i)) } else { g.block(b.place(i)) } } }
+}

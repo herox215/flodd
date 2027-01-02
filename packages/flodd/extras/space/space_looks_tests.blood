@@ -2,6 +2,8 @@ namespace flodd
 
 /// A square, half red and half blue, whose upper edge hangs on a bone that turns to the left in a second. `flodd model` wrote it.
 const TWIG: PaintedFigure = PaintedFigure { id: 9, data: "0106B78QA?:h`MOa1p01000400020jP0P12p00002p00000000000dP001000000000000pppp000000OpOp000000pppo0100pp0000OpOp00pppopppo0100pppp00OpOp00pppo0000010100pp00OpOp0000000000010100000003010003002p00002p0000200000Kphp`p0pP0000pP0000pP00001000000000000000000Kphp`p0pP0000pP0000pP000020000000p0000000000Kphp`p0pP0000pP0000pP00002010pP0000000000000000000000pP0000000000000000000000pP0000p00000p0000000000020pP0000000000000000000000pP0000000000000000000000pP0000p0000000000000000010pP0000102010200ppKphp`pCphppo" }
+/// Two sides of a block, orange in the file and glowing, whose six corners serve four faces. `flodd model` wrote it.
+const EMBER: Model = Model { id: 11, data: "01a00600040jP0P12p00002p00002p0000083p3mpp00ppOpOp0000ppppOpOp000000ppOpOp00ppppppOpOp0000pp0000Op0000000000Op00000000030003020000040502" }
 const BEND: Clip = Clip { index: 0, seconds: 1.0 }
 const FLAT: Solid = Solid { gloss: 0.0, glow: 1.0 }
 
@@ -12,8 +14,9 @@ priv fn Looks.at(e: Looks, x: u64, y: u64) -> u32 { e.px[y * 100 + x] }
 /// `rev` says what there is, and `level` moves it.
 priv fn looks_page(s: Demo, mut ui: Ui<Say>) {
     let front = Camera { sun: V3.of(0.0, 0.0, 1.0), sky: 0.5 }
+    let behind = Camera { sun: V3.of(0.0, 0.0, -1.0), sky: 0.1 }
     let above = Camera { at: V3.of(0.0, 8.0, 0.01), sun: V3.of(1.0, 1.0, 0.0), sky: 0.4 }
-    ui.space(if s.rev == 3 { above } else { front }, Style { w: .Fill, h: .Fill, bg: Color.hex(0xffffff) }) { mut g =>
+    ui.space(if s.rev == 3 || s.rev == 7 { above } else if s.rev == 8 || s.rev == 9 { behind } else { front }, Style { w: .Fill, h: .Fill, bg: Color.hex(0xffffff) }) { mut g =>
         match s.rev {
             0 => g.picture("p", 1.0) { mut g => g.block(Solid { size: V3.all(2.0), ..FLAT }) }
             1 => g.picture("p", 1.0) { mut g => g.ball(Solid { size: V3.all(3.0), ..FLAT }) }
@@ -24,8 +27,46 @@ priv fn looks_page(s: Demo, mut ui: Ui<Say>) {
                 g.block(Solid { at: V3.of(0.0, 1.0, 0.0), color: Color.hex(0xff0000), gloss: 0.0 })
             }
             4 => g.figure(TWIG, [BEND.at(s.level, 1.0, true)], Solid { size: V3.all(2.0), ..FLAT })
+            6 => for i in 0..300u64 {
+                let (bend, solid) = (BEND.at(s.level + (i / 2).to_f32() * 0.137, if i % 2 == 0 { 1.0 } else { 0.4 }), Solid { at: V3.of(i.to_f32() * 0.01 - 1.5, 0.0, 0.0), ..FLAT })
+                if i % 2 == 0 { g.figure(TWIG, [bend], solid) } else { g.figure(TWIG, [BEND.at(0.3, 0.0), bend], solid) }
+            }
+            7 => {
+                // A large world with two blocks, of which the eye sees only the first one. The shadow of the second falls into the picture.
+                g.shadows(s.level, 20.0)
+                g.block(Solid { size: V3.of(4000.0, 0.1, 4000.0), gloss: 0.0 })
+                g.block(Solid { at: V3.of(0.0, 1.0, 0.0), color: Color.hex(0xff0000), gloss: 0.0 })
+                g.block(Solid { at: V3.of(11.0, 9.0, 0.0), color: Color.hex(0xff0000), gloss: 0.0 })
+            }
+            10 => {
+                let (acts, solid) = ([BEND.at(s.level, 1.0, true)], Solid { size: V3.all(2.0), ..FLAT })
+                g.on_bone(TWIG, acts, solid, Bone { index: 1, at: V3 { x: -0.5 } }) { mut g => g.block(Solid { at: V3 { y: 0.25 }, size: V3.all(0.1), color: Color.hex(0x00ff00), ..FLAT }) }
+                // It has two bones only.
+                g.on_bone(TWIG, acts, solid, Bone { index: 2, at: V3 { } }) { mut g => g.block(Solid { size: V3.all(9.0), ..FLAT }) }
+            }
+            8 => g.model(EMBER, Solid { size: V3.all(2.0), gloss: 0.0 })
+            9 => g.block(Solid { size: V3.all(2.0), gloss: 0.0, color: Color.hex(0xff8000) })
+            // The same block three times: of its own, built by the app, and built and then in a swarm.
+            11 => g.picture("p", 2.0) { mut g => g.block(Solid { size: V3.all(2.0), turn: V3.of(s.level, s.level, 0.0), ..FLAT }) }
+            12 => g.picture("p", 2.0) { mut g => g.mesh(4, 1, Solid { size: V3.all(2.0), turn: V3.of(s.level, s.level, 0.0), ..FLAT }) { mut m => build_block(mut m) } }
+            13 => g.swarm(1, 0.0) { mut w => w.picture("p", 2.0) { mut w => w.mesh(4, 1, Solid { size: V3.all(2.0), turn: V3.of(s.level, s.level, 0.0), ..FLAT }, Drift { }) { mut m => build_block(mut m) } } }
+            // A square whose lower half has the right half of the picture on it. The upper one has its left half to the right of the middle, where its corners are at 0 to 0.5.
+            14 => g.picture("p", 1.0) { mut g => g.mesh(4, 1, Solid { size: V3.all(2.0), ..FLAT }) { mut m =>
+                m.quad(V3.of(-0.5, 0.0, 0.0), V3.of(0.5, 0.0, 0.0), V3.of(0.5, 0.5, 0.0), V3.of(-0.5, 0.5, 0.0))
+                m.quad(V3.of(-0.5, -0.5, 0.0), V3.of(0.5, -0.5, 0.0), V3.of(0.5, 0.0, 0.0), V3.of(-0.5, 0.0, 0.0))
+                m.spots([(0.5, 0.0), (1.0, 0.0), (1.0, 0.0), (0.5, 0.0)])
+            } }
             _ => g.figure(TWIG, [BEND.at(0.0), BEND.at(1.0, 1.0, true)], Solid { size: V3.all(2.0), ..FLAT })
         }
+    }
+}
+
+/// A block of six flat sides.
+priv fn build_block(mut m: MeshBuilder) {
+    for k in [0.5f32, -0.5] {
+        m.quad(V3.of(-k, -0.5, k), V3.of(k, -0.5, k), V3.of(k, 0.5, k), V3.of(-k, 0.5, k))
+        m.quad(V3.of(k, -0.5, k), V3.of(k, -0.5, -k), V3.of(k, 0.5, -k), V3.of(k, 0.5, k))
+        m.quad(V3.of(-0.5, k, k), V3.of(0.5, k, k), V3.of(0.5, k, -k), V3.of(-0.5, k, -k))
     }
 }
 
@@ -67,6 +108,23 @@ test "a picture lies on a block, a ball and a block of a swarm once it has arriv
     }
 }
 
+test "a picture lies on a shape that the app built as it does on a block, or as its corners say" {
+    provide { std.sys.Host } {
+        for turn in [30.0f32, 200.0] {
+            let (block, mesh, swarm) = (looks(11, turn)?, looks(12, turn)?, looks(13, turn)?)
+            assert block.arrive() && mesh.arrive() && swarm.arrive()
+            let (reds, others): (u64, u64) = (0, 0)
+            for i in 0..10000u64 {
+                if red(block.px[i]) && red(mesh.px[i]) { reds += 1 }
+                if block.px[i] != mesh.px[i] || mesh.px[i] != swarm.px[i] { others += 1 }
+            }
+            assert reds > 500 && others < 20
+        }
+        let half = looks(14, 0.0)?
+        assert half.arrive() && blue(half.at(42, 56)) && blue(half.at(58, 56)) && blue(half.at(42, 44)) && red(half.at(58, 44))
+    }
+}
+
 test "a shadow falls away from the sun, as dark as it should be" {
     provide { std.sys.Host } {
         let (bare, half, full) = (looks(3, 0.0)?, looks(3, 0.5)?, looks(3, 1.0)?)
@@ -74,6 +132,25 @@ test "a shadow falls away from the sun, as dark as it should be" {
         let (a, b, c) = (bare.at(34, 50) & 255, half.at(34, 50) & 255, full.at(34, 50) & 255)
         assert a > b + 10 && b > c + 10
         assert bare.at(70, 50) == full.at(70, 50) && bare.at(50, 50) == full.at(50, 50) && bare.at(10, 50) == full.at(10, 50)
+    }
+}
+
+test "shadows with a reach are sharp in a large world, and what the eye does not see throws them as well" {
+    provide { std.sys.Host } {
+        let e = looks(7, 1.0)?
+        e.look(32.0)
+        // The sun is to the right, so the shadow of the near block lies on its left, and that of the other one comes from beyond the edge.
+        assert e.at(30, 50) & 255 < 180 && e.at(50, 50) & 255 > 220 && e.at(90, 50) & 255 < 180
+    }
+}
+
+test "what glows in a file glows without a word, and its flat sides share their corners" {
+    provide { std.sys.Host } {
+        let (own, dark) = (looks(8, 0.0)?, looks(9, 0.0)?)
+        // The sun is behind both.
+        assert own.at(50, 50) & 255 > 240 && own.at(50, 50) >> 16 & 255 < 20 && dark.at(50, 50) & 255 < 120
+        let m = unpack_model(EMBER)
+        assert m.seen == FLAT_SIDES && m.corners.len() == 6 && m.faces.len() == 12
     }
 }
 
@@ -93,6 +170,38 @@ test "a figure moves with its bones, and two movements at once meet half way" {
     }
 }
 
+test "what lies on a bone goes along with it" {
+    provide { std.sys.Host } {
+        // The bone begins at the left edge, half way up, and turns to the left by a right angle.
+        for (bent, x, y) in [(0.0f32, -1.0f32, 0.5f32), (1.0, -1.5, 0.0)] {
+            let e = looks(10, bent)?
+            let .Some(p) = Camera { }.spot(V3 { x, y, z: 0.1 }, 100.0, 100.0) else { assert false; return }
+            assert e.at(p.x.to_u64(), p.y.to_u64()) == 0xff00ff00 && e.at(50, 50) == 0xffffffff
+            assert e.app.ui.tree.extras.spaces[0].shapes.len() == 1
+        }
+    }
+}
+
+test "figures that stand alike share their bones, and of hundreds all that are close to each other in a movement" {
+    provide { std.sys.Host } {
+        let e = looks(6, 0.0)?
+        for step in 0..40u64 {
+            e.app.state.level = step.to_f32() * 0.016
+            e.app.refresh()
+            let _ = e.look(32.0 + step.to_f64() * 16.0)
+            let s = e.app.ui.tree.extras.spaces[0]
+            // One that names another movement without any weight stands alike too. The first 64 are as exact as ever, and the movement takes a second, which is 60 more.
+            assert s.figures.len() > 64 && s.figures.len() <= 64 + 61 && s.bones.len() == s.figures.len() * 2
+            for i in 0..300u64 {
+                let at = (e.app.state.level + (i / 2).to_f32() * 0.137)
+                let at = at - std.f32.floor(at)
+                let away = std.f32.abs(s.figures[s.shapes[i].figure() - 1].t - at)
+                assert std.f32.min(away, 1.0 - away) < (if i < 127 { 0.0001 } else { 0.0085 })
+            }
+        }
+    }
+}
+
 test "a figure that is cut short or points beside its bones is empty, and draws nothing wild" {
     provide { std.sys.Host } {
         for len in 0..TWIG.data.len() / 2 {
@@ -107,7 +216,7 @@ test "a figure that is cut short or points beside its bones is empty, and draws 
 
 test "the chip gets the places of a picture, the bones and what the light sees" {
     provide { std.sys.Host } {
-        for rev in [0u64, 3, 4] {
+        for rev in [0u64, 3, 4, 12] {
             let e = looks(rev, 1.0)?
             let b = flodd.gpu.Batch.new()
             let boxes: Vec<u32> = Vec.filled(800, 0)
@@ -125,8 +234,8 @@ test "the chip gets the places of a picture, the bones and what the light sees" 
                 assert b.load(steps[k * 4 + 1].to_u64(), mut words)
                 if words[0] == 0 {
                     let (corners, faces, extras) = (words[1].to_u64(), words[2].to_u64(), words[3] & 3)
-                    assert extras == (if rev == 3 { 0 } else if rev == 0 { 1 } else { 3 })
-                    assert words.len() == 4 + corners * 7 + faces + (if extras & 1 != 0 { corners * 2 } else { 0 }) + (if extras & 2 != 0 { corners * 2 } else { 0 })
+                    assert extras == (if rev == 3 { 0 } else if rev == 0 || rev == 12 { 1 } else { 3 })
+                    assert words.len() == 4 + (if rev == 12 { corners * 4 + faces / 2 } else { corners * 7 + faces }) + (if extras & 1 != 0 { corners * 2 } else { 0 }) + (if extras & 2 != 0 { corners * 2 } else { 0 })
                     continue
                 }
                 spaces += 1

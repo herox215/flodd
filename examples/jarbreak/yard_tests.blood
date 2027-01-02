@@ -1,0 +1,41 @@
+namespace jarbreak
+
+/// Plays on for some seconds.
+priv fn Yard.wait(mut y: Yard, seconds: f32) { for _ in 0..(seconds * 60.0).to_u64() { y.step(0.0166667) } }
+
+test "every yard can be won, and a turnip may miss" {
+    for level in 0..LEVELS.len() {
+        let y = Yard.of(level)
+        while y.jars > 0 && y.turnips > 1 {
+            // Of some throws the one that breaks most.
+            let (best, pull) = (100u64, y.pull)
+            for n in 0..90u64 {
+                let a = (n / 3).to_f32() * 0.05 - 0.1
+                let far = DRAWN * (1.0 - (n % 3).to_f32() * 0.15)
+                let other = y.clone()
+                other.draw(a.cos() * -far, a.sin() * far)
+                let now = other.pull
+                assert other.shoot()
+                other.wait(4.0)
+                if other.jars < best { best = other.jars; pull = now }
+            }
+            y.draw(pull.x, pull.y)
+            assert y.shoot()
+            y.wait(4.0)
+        }
+        assert y.won()
+    }
+}
+
+test "nothing falls before the first throw, and a throw breaks what it hits" {
+    let y = Yard.of(2)
+    y.wait(5.0)
+    assert y.jars == 6 && y.bits.is_empty() && !y.lost()
+    y.draw(-300.0, 0.0)
+    assert y.pull == flodd.Lean { x: -DRAWN, y: 0.0 } && y.shoot() && !y.shoot()
+    y.wait(1.0)
+    assert y.can_throw() && y.turnips == 7
+    // A turnip does not lie there for ever.
+    y.wait(7.0)
+    assert y.things[y.things.len() - 1].kind is .Gone
+}

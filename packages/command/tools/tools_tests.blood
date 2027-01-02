@@ -105,11 +105,15 @@ test "a picture that no build finds is named with its line" {
         for file in ["w/assets/Pear.JPG", "w/assets/icons/plum.png"] { std.sys.Fs.write(file, [])? }
         let text = "ui.image(\"Pear.JPG\", a) ui.image(\"pear.jpg\", a)\nui.image(\"https://a.example/b.png\", a)\nui.image(\"n$$i.png\", a)\nui.image(\"icons/plum.png\", a); ui.image(\"logo.pdf\", a)"
         std.sys.Fs.write("w/examples/shop/app.blood", std.bytes.of_str(text))?
-        let lost = lost_pictures("w", "shop")?
+        let lost = lost_files("w", "shop")?
         assert lost.len() == 3 && lost[0].starts_with("examples/shop/app.blood:1: assets/ has no picture \"pear.jpg\" | fix: put it there")
         assert lost[1].contains(":4: ") && lost[1].contains("icons/plum.png") && lost[2].contains("logo.pdf") && lost[2].ends_with("PNG, JPEG, WebP, GIF or SVG")
         std.sys.Fs.write("w/examples/own/app.blood", std.bytes.of_str("$text\nw.add_picture(\"pear.jpg\", b)"))?
-        assert lost_pictures("w", "own")?.is_empty()
+        assert lost_files("w", "own")?.is_empty()
+        std.sys.Fs.write("w/assets/jump.mp3", [])?
+        std.sys.Fs.write("w/examples/own/app.blood", std.bytes.of_str("w.add_picture(\"a.jpg\", b)\nw.asset(\"jump.mp3\", a); w.asset(\"cave.txt\", b)"))?
+        let left = lost_files("w", "own")?
+        assert left.len() == 1 && left[0].starts_with("examples/own/app.blood:2: assets/ has no file \"cave.txt\"")
     }
 }
 

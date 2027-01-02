@@ -1,0 +1,31 @@
+# Keys walk, sparks find their way alone, and the lantern grows when there are motes enough.
+expect state.page is Title
+key Enter
+expect 5:00 until dawn
+press D
+wait 2000
+release D
+expect state.world.left is false
+press A
+wait 500
+expect state.world.left is true
+key Space
+wait 50
+release A
+# A short rest holds everything.
+key P
+expect A short rest
+wait 500
+tap Go on
+finger 1 Walk
+finger 1 Walk 0,60
+wait 300
+lift 1
+stick right 1 0
+wait 300
+stick right 0 0
+key Escape
+tap Give up
+tap Benchmark
+wait 1000
+expect 4000 moths

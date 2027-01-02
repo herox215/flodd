@@ -51,6 +51,10 @@ test "of two that show one app, the first to end leaves the other one in reach" 
 
 priv fn asked(text: str) -> Option<Request> { Line { id: 7, fd: -1, got: std.bytes.Bytes.from_vec(std.bytes.of_str(text)), send: std.bytes.Bytes.new() }.request() }
 
+test "a page says how long its pictures take, whether it has a head or not" {
+    assert with_pace("<html><head><title>x") == "<html><head><script src=\"/pace.js\"></script><title>x" && with_pace("<p>x") == "<p>x<script src=\"/pace.js\"></script>"
+}
+
 test "a request is there once all of it came, and none is too much for the server" {
     assert asked("GET /a%20b?hidden HTTP/1.1\r\nHost: x\r\n") is .None && asked("POST / HTTP/1.1\r\nContent-Length: 3\r\n\r\nab") is .None
     assert asked("GET /a%20b?hidden HTTP/1.1\r\nX-Key: k\r\n\r\n") is .Some(r) && r.path == "/a%20b" && r.query == "hidden" && r.key == "k"

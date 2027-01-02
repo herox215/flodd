@@ -1,0 +1,108 @@
+/// Figures that walk through a large town, and shots that hit its houses: what `flodd.Walls` takes of a game.
+namespace bench
+
+/// Ground, 60 x 60 houses with a chimney and a fence, and lamps on the streets: `houses` * `houses` * 4 + 1 things.
+fn town(houses: u64) -> flodd.Walls {
+    let walls = flodd.Walls.new()
+    let wide = houses.to_f32() * 12.0
+    walls.block(flodd.Solid { at: flodd.V3.of(0.0, -0.5, 0.0), size: flodd.V3.of(wide + 40.0, 1.0, wide + 40.0) })
+    for i in 0..houses * houses {
+        let (x, z) = ((i % houses).to_f32() * 12.0 - wide * 0.5, (i / houses).to_f32() * 12.0 - wide * 0.5)
+        let high = 3.0 + (i * 7 % 5).to_f32()
+        walls.block(flodd.Solid { at: flodd.V3.of(x, high * 0.5, z), size: flodd.V3.of(7.0, high, 6.0), turn: flodd.V3 { y: (i % 4).to_f32() * 10.0 } })
+        walls.block(flodd.Solid { at: flodd.V3.of(x + 1.0, high + 0.5, z), size: flodd.V3.of(0.6, 1.0, 0.6) })
+        walls.block(flodd.Solid { at: flodd.V3.of(x, 0.15, z + 4.5), size: flodd.V3.of(5.0, 0.3, 0.2) })
+        walls.ball(flodd.Solid { at: flodd.V3.of(x + 6.0, 2.5, z + 6.0), size: flodd.V3.all(0.5) })
+    }
+    walls
+}
+
+/// So many pictures of a game in which 200 figures walk and 1,000 shots fly. Answers a sum of what came out, in hundredths.
+fn walk_town(walls: flodd.Walls, rounds: u64) -> (u64, u64, u64) {
+    let all: Vec<flodd.Walker> = []
+    for i in 0..200u64 { all.push(flodd.Walker { at: flodd.V3.of((i % 20).to_f32() * 12.0 - 114.0, 0.1, (i / 20).to_f32() * 12.0 - 54.0) }) }
+    let (sum, walked, shot) = (0.0f32, 0u64, 0u64)
+    for r in 0..rounds {
+        let t0 = std.perf.now_ns()
+        for i in 0..all.len() {
+            let turn = (i * 37 + r / 40 * 90).to_f32() * 0.0174533
+            let who = all[i]
+            walls.walk(mut who, flodd.V3 { x: turn.cos() * 5.0, z: turn.sin() * 5.0 }, 0.0166667)
+            all[i] = who
+        }
+        let t1 = std.perf.now_ns()
+        for i in 0..1000u64 {
+            let turn = (i * 7 + r).to_f32() * 0.1
+            let from = all[i % all.len()].at.plus(flodd.V3 { y: 1.6 })
+            if walls.ray(from, flodd.V3 { x: turn.cos(), y: 0.05, z: turn.sin() }, 200.0) is .Some(hit) { sum += hit.far + hit.solid.to_f32() * 0.001 }
+        }
+        walked += t1 - t0
+        shot += std.perf.now_ns() - t1
+    }
+    for who in all { sum += who.at.x.abs() + who.at.z.abs() }
+    ((sum * 100.0).to_u64(), walked, shot)
+}
+
+/// Hills of 20,000 faces, which reach as far as the town of 30 by 30 houses.
+fn hills() -> flodd.Walls {
+    let walls = flodd.Walls.new()
+    walls.mesh(flodd.Solid { }) { mut m =>
+        for i in 0..101u64 * 101 {
+            let (x, z) = ((i % 101).to_f32() * 4.0 - 200.0, (i / 101).to_f32() * 4.0 - 200.0)
+            let _ = m.corner(flodd.V3.of(x, (x * 0.05).sin() * (z * 0.04).cos() * 6.0 - 7.0, z), flodd.V3 { y: 1.0 })
+        }
+        for z in 0..100u32 { for x in 0..100u32 { let a = z * 101 + x; m.face(a, a + 101, a + 102); m.face(a, a + 102, a + 1) } }
+    }
+    walls
+}
+
+/// The time of both for towns of three sizes, and for hills.
+fn walls_report() -> str {
+    let out = ""
+    for houses in [8u64, 30, 60, 0] {
+        let walls = if houses == 0 { hills() } else { town(houses) }
+        let t0 = std.perf.now_ns()
+        let again = if houses == 0 { hills() } else { town(houses) }
+        let built = std.perf.now_ns() - t0
+        let rounds: u64 = if houses > 50 { 20 } else { 60 }
+        let (sum, walked, shot) = walk_town(walls, rounds)
+        out.push("${if houses == 0 { "hills" } else { "town" }} of ${again.len()}\tbuilt in ${built / 1000}\t200 figures ${walked / rounds / 1000}\t1000 shots ${shot / rounds / 1000}\tsum $sum\n")
+    }
+    out
+}
+
+/// A hall in which crates and balls fall on a heap, a figure walks through them, and all of them come to rest: what `flodd.Bodies` takes of a game. Answers a sum of where
+/// they are in millimetres, and how long the longest picture and all of them took.
+fn heap(count: u64, pictures: u64) -> (u64, u64, u64) {
+    let (b, walls, who) = (flodd.Bodies.new(), flodd.Walls.new(), flodd.Walker { at: flodd.V3 { x: -9.0 } })
+    let _ = b.wall(flodd.Solid { at: flodd.V3 { y: -0.5 }, size: flodd.V3.of(200.0, 1.0, 200.0) })
+    for i in 0..count {
+        let at = flodd.V3.of((i % 10).to_f32() * 1.1 - 5.0, 1.0 + (i / 100).to_f32() * 1.2, (i / 10 % 10).to_f32() * 1.1 - 5.0 + (i / 100 % 3).to_f32() * 0.2)
+        let solid = flodd.Solid { at, size: flodd.V3.all(0.8), turn: flodd.V3 { y: (i * 13).to_f32() } }
+        let _ = if i % 4 == 0 { b.ball(solid, 0.3) } else { b.block(solid, 0.3) }
+    }
+    let (longest, whole) = (0u64, 0u64)
+    for _ in 0..pictures {
+        let t0 = std.perf.now_ns()
+        b.step(0.016666668)
+        b.stand_in(mut walls)
+        let way = flodd.V3 { x: 3.0 }
+        walls.walk(mut who, way, 0.016666668)
+        b.push(who, way, 3000.0, 0.016666668)
+        let t = std.perf.now_ns() - t0
+        longest = std.num.max(longest, t)
+        whole += t
+    }
+    let sum = 0.0f32
+    for i in 1..b.len() { let at = b.place(i).at; sum += at.x.abs() + at.y + at.z.abs() }
+    ((sum * 1000.0).to_u64(), longest, whole)
+}
+
+fn heap_report() -> str {
+    let out = ""
+    for count in [100u64, 500, 1000, 3000] {
+        let (_, longest, whole) = heap(count, 300)
+        out.push("${count} bodies\ton average ${whole / 300_000} us\tlongest ${longest / 1000} us\n")
+    }
+    out
+}

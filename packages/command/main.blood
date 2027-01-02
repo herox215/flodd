@@ -18,14 +18,16 @@ flodd creates and builds apps.
       Builds the app of the current folder for its platforms, into build/.
       release    as small as possible
       debug      finds mistakes: marks what does not fit its box, and says where a crash happened
-  flodd serve FOLDER [PORT]
+  flodd serve FOLDER [PORT] [--pace]
       Opens a built website such as build/release/web on this computer, and on an Android phone at its USB cable.
+      --pace     says every 5 seconds how long the pictures of a page take that shows it: script, chip, late ones
   flodd run [STEP...]     plays steps such as 'tap Add one' in the app and prints its screen; `flodd run -h` lists them
   flodd use [STEP...]     plays them in the app that `flodd dev` shows right now, on any platform; `flodd use -h` tells more
   flodd test [NAME...]    plays the tests that `flodd run --save` made, --on PLATFORM in the running app; `flodd test -h` tells more
   flodd check             compiles, tests and tries out the app, and prints what to fix
   flodd api [WORD...]     looks up what an app can be made of
-  flodd model FILE.glb    writes a shape or a figure that moves as code for `Ui.space`, into the current folder, and its pictures into assets/
+  flodd model FILE.glb    writes a shape or a figure that moves as code for `Ui.space`, into the current folder, and its pictures into assets/;
+                          with `--to assets` the shape lies there as well, and the app reads it when it needs it
   flodd lottie FILE.json  writes an animation as code for `Ui.lottie`, into the current folder
   flodd effect FILE.frag  writes a shader as code for `Ui.effect`, into the current folder
   flodd mcp [FOLDER]      does all of this for an agent that has no shell, as an MCP server; `flodd mcp -h` tells more
@@ -70,10 +72,13 @@ priv fn run(args: Vec<str>) -> u8 needs { command.agent.Agent, std.sys.Tty, std.
         "run" | "use" | "test" | "check" | "api" => return look(verb, args.slice(1, args.len()))?
         "agent" => return command.agent.start(args.slice(1, args.len()))?
         "tool" => return tool(args.slice(1, args.len()))?
-        "serve" if args.len() < 2 => fail Refused { why: "say which website, as in `flodd serve build/release/web`", usage: true }
-        "serve" => return command.live.serve(args[1], command.live.port_of(args.get_cloned(2) ?? "0")?)?
+        "serve" if args.len() < 2 || args[1].starts_with("--") => fail Refused { why: "say which website, as in `flodd serve build/release/web`", usage: true }
+        "serve" => {
+            let rest = args.slice(2, args.len()).filter { one => one != "--pace" }
+            return command.live.serve(args[1], command.live.port_of(rest.get_cloned(0) ?? "0")?, args.contains("--pace"))?
+        }
         "mcp" => return serve(args.slice(1, args.len()))?
-        "model" => model(Options.read(args, [])?)?
+        "model" => model(Options.read(args, ["to"])?)?
         "lottie" => lottie(Options.read(args, [])?)?
         "effect" => command.effect.write(Options.read(args, [])?)?
         "help" | "--help" | "-h" => std.sys.Stdio.write_out(help_text())?

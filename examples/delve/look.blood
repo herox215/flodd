@@ -1,0 +1,153 @@
+/// What one sees: the world, and what lies over it.
+namespace delve
+
+fn view(s: State, mut ui: flodd.Ui<Msg>) {
+    let th = flodd.Theme.from(flodd.Color.hex(0x8fd468), true)
+    let mouse = ui.has_mouse()
+    let sky = sky_at(s.noon())
+    ui.shaded(flodd.Shade { to: sky.around }, flodd.Style { w: .Fill, h: .Fill, bg: sky.above }) { mut ui =>
+        ui.every_frame(true) { t => .Tick(t) }
+        ui.label("A world of blocks. Drag to look around, tap to dig.")
+        ui.touches(flodd.Style { w: .Fill, h: .Fill }, { finger, f => .Look(finger, f, mouse) }) { mut ui =>
+            ui.stack(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center }) { mut ui =>
+                scene(s, sky, mut ui)
+                if s.page is .Play { ui.box(flodd.Style { w: .Px(6.0), h: .Px(6.0), radius: 3.0, bg: flodd.Color.hex(0xffffff), border: 1.0, border_color: PANEL }) }
+            }
+        }
+        match s.page {
+            .Title => title(mouse, th, mut ui)
+            .Play => playing(s, mouse, th, mut ui)
+            .Bench => { }
+        }
+    }
+}
+
+const PANEL: flodd.Color = flodd.Color { r: 16, g: 20, b: 30, a: 215 }
+
+priv fn title(mouse: bool, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center }) { mut ui =>
+        ui.column(flodd.Style { cross: .Center, gap: 12.0, pad: flodd.Insets.all(28.0), radius: 24.0, bg: PANEL }) { mut ui =>
+            ui.heading("Delve", th.title())
+            ui.text("Dig, build, and find $GOAL crystals", th.body())
+            ui.button("Play", th, .Play)
+            ui.wrap(flodd.Style { gap: 8.0, main: .Center }) { mut ui =>
+                ui.text_button("Benchmark", th, .Bench(10))
+                ui.text_button("Heavy benchmark", th, .Bench(20))
+            }
+            if mouse { ui.text("W A S D, Space, F to fly, mouse to dig and build, 1 to 6", th.note()) }
+        }
+    }
+}
+
+priv fn playing(s: State, mouse: bool, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
+    let edge = ui.insets
+    ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Between, cross: .Center, pad: flodd.Insets { l: edge.l + 16.0, t: edge.t + 12.0, r: edge.r + 16.0, b: edge.b + 16.0 } }) { mut ui =>
+        ui.column(flodd.Style { cross: .Center, gap: 2.0, pad: flodd.Insets.xy(16.0, 8.0), radius: 16.0, bg: PANEL }) { mut ui =>
+            ui.heading(if s.crystals >= GOAL { "All crystals found" } else { "${s.crystals} of $GOAL crystals" }, th.heading())
+            if mouse && !s.mouse.is_caught() { ui.text("Click to look around, Escape frees the mouse", th.note()) }
+        }
+        ui.column(flodd.Style { w: .Fill, cross: .Center, gap: 12.0 }) { mut ui =>
+            if !mouse || s.mouse.refused {
+                ui.row(flodd.Style { w: .Fill, main: .Between, cross: .End, gap: 12.0 }) { mut ui =>
+                    ui.label("Walk")
+                    ui.stick(s.stick, 120.0, th) { a => .Stick(a) }
+                    ui.wrap(flodd.Style { grow: 1.0, gap: 8.0, main: .End }) { mut ui =>
+                        round(mut ui, "Jump", th, .Jump)
+                        round(mut ui, "Build", th, .Place)
+                        round(mut ui, "Dig", th, .Dig)
+                    }
+                }
+            }
+            ui.wrap(flodd.Style { gap: 6.0, main: .Center, pad: flodd.Insets.all(6.0), radius: 16.0, bg: PANEL }) { mut ui =>
+                for i in 0..6u64 {
+                    ui.key(i)
+                    ui.label("${NAMES[i]}, ${s.bag[i]}")
+                    ui.tappable(flodd.Style { pad: flodd.Insets.all(5.0), radius: 12.0, border: 2.0, border_color: if s.hand == i { th.text } else { flodd.CLEAR } }, .Choose(i)) { mut ui =>
+                        ui.column(flodd.Style { w: .Least(38.0), cross: .Center }) { mut ui =>
+                            ui.box(flodd.Style { w: .Px(30.0), h: .Px(24.0), radius: 6.0, bg: COLORS[KINDS[i].to_u64()] })
+                            ui.text("${s.bag[i]}", th.body())
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn round(mut ui: flodd.Ui<Msg>, name: str, th: flodd.Theme, msg: Msg) {
+    ui.trigger(flodd.Style { w: .Least(66.0), h: .Least(66.0), pad: flodd.Insets.all(8.0), radius: 33.0, bg: PANEL, main: .Center, cross: .Center }, msg) { mut ui => ui.text(name, th.body()) }
+}
+
+/// Where the sun is on its way, from 0 to 1.
+fn State.noon(s: State) -> f32 { let k = s.day / DAY; k - k.floor() }
+
+/// The colours of the sky: blue, orange in the evening and in the morning, and dark at night.
+fn sky_at(day: f32) -> flodd.Sky {
+    let noon = flodd.Sky { above: flodd.Color.hex(0x5c9ee0), around: flodd.Color.hex(0xcfe4f2), below: flodd.Color.hex(0x7d7c70), sun: flodd.Color.hex(0xfff4e0) }
+    let evening = flodd.Sky { above: flodd.Color.hex(0x35507f), around: flodd.Color.hex(0xf2a65e), below: flodd.Color.hex(0x4c4a50), sun: flodd.Color.hex(0xffb877) }
+    let night = flodd.Sky { above: flodd.Color.hex(0x0a1024), around: flodd.Color.hex(0x1c2a48), below: flodd.Color.hex(0x10131c), sun: flodd.Color.hex(0x2c3650) }
+    let up = high(day)
+    if up > 0.3 { noon } else if up > 0.05 { between(evening, noon, (up - 0.05) * 4.0) } else if up > -0.15 { between(night, evening, (up + 0.15) * 5.0) } else { night }
+}
+
+/// How high the sun is, 1 at noon and below 0 at night.
+priv fn high(day: f32) -> f32 { ((day + 0.12) * 6.2831855).sin() }
+
+priv fn between(a: flodd.Sky, b: flodd.Sky, t: f32) -> flodd.Sky {
+    flodd.Sky { above: a.above.lerp(b.above, t), around: a.around.lerp(b.around, t), below: a.below.lerp(b.below, t), sun: a.sun.lerp(b.sun, t) }
+}
+
+priv fn scene(s: State, sky: flodd.Sky, mut ui: flodd.Ui<Msg>) {
+    let eye = s.eye()
+    let window = ui.window()
+    let up = high(s.noon())
+    let way = ((s.noon() + 0.12) * 6.2831855).cos()
+    // At night the moon shines from the other side.
+    let sun = if up > 0.0 { flodd.V3 { x: way, y: up + 0.25, z: 0.45 } } else { flodd.V3 { x: -way, y: 0.25 - up, z: 0.45 } }
+    let camera = flodd.Camera { at: eye, to: eye.plus(s.ahead()), lens: if window.h > window.w { 80.0 } else { 62.0 }, sun, sky: 0.5, mist: s.range.to_f32() * 16.0 - 8.0, coarse_if_slow: true }
+    ui.space(camera, flodd.Style { w: .Fill, h: .Fill }) { mut g =>
+        g.sky(sky)
+        g.shadows(0.65, 60.0)
+        let (i, k) = plot_of(eye)
+        for dz in -s.range..s.range + 1 {
+            for dx in -s.range..s.range + 1 {
+                if dx * dx + dz * dz > s.range * s.range { continue }
+                let .Some(p) = place_of(i + dx, k + dz) else { continue }
+                if s.world.plots[p].shown { plot(s.world, p, mut g) }
+            }
+        }
+        lamps(s, i, k, mut g)
+        if s.aim is .Some(a) {
+            g.block(flodd.Solid { at: flodd.V3 { x: a.x.to_f32() + 0.5, y: a.y.to_f32() + 0.5, z: a.z.to_f32() + 0.5 }, size: flodd.V3.all(1.02), color: flodd.Color { r: 255, g: 255, b: 255, a: 60 }, gloss: 0.0 })
+        }
+        if s.dust < 0.7 {
+            g.spray(flodd.Spray { at: s.dust_at, from: flodd.V3.all(0.7), t: s.dust, once: true, count: 40, lasts: 0.7, way: flodd.V3 { y: 1.5 }, spread: 1.6, fall: 9.8, size: 0.12, color: COLORS[s.dust_of.to_u64()] })
+        }
+    }
+}
+
+priv fn plot(w: World, p: u64, mut g: flodd.Space<Msg>) {
+    let at = flodd.V3 { x: (p % WIDE).to_f32() * 16.0, y: 0.0, z: (p / WIDE).to_f32() * 16.0 }
+    let (key, changes) = (p * 4, w.plots[p].changes + 1)
+    g.mesh(key, changes, flodd.Solid { at, gloss: 0.0 }) { mut m => w.build(p, 0, mut m) }
+    if w.plots[p].wet { g.mesh(key + 1, changes, flodd.Solid { at, color: COLORS[WATER.to_u64()], gloss: 0.9 }) { mut m => w.build(p, 2, mut m) } }
+    if !w.plots[p].lights.is_empty() { g.mesh(key + 2, changes, flodd.Solid { at, gloss: 0.0, glow: 0.85 }) { mut m => w.build(p, 1, mut m) } }
+}
+
+/// The nearest lanterns and crystals shine on what is around them.
+priv fn lamps(s: State, i: i32, k: i32, mut g: flodd.Space<Msg>) {
+    let eye = s.eye()
+    let near: Vec<(f32, flodd.Lamp)> = []
+    for dz in -1..2i32 {
+        for dx in -1..2i32 {
+            let .Some(p) = place_of(i + dx, k + dz) else { continue }
+            for c in s.world.plots[p].lights {
+                let at = flodd.V3 { x: ((i + dx) * 16).to_f32() + (c & 15).to_f32() + 0.5, y: (c >> 8).to_f32() + 0.8, z: ((k + dz) * 16).to_f32() + (c >> 4 & 15).to_f32() + 0.5 }
+                let crystal = s.world.plots[p].cells[c] == CRYSTAL
+                near.push((at.plus(eye, -1.0).length(), flodd.Lamp { at, reach: if crystal { 5.0 } else { 9.0 }, bright: 1.2, color: COLORS[if crystal { CRYSTAL } else { LANTERN }.to_u64()] }))
+            }
+        }
+    }
+    near.sort_by_key { one => one.0 }
+    for n in 0..near.len() { if n < flodd.MOST_LAMPS { g.lamp(near[n].1) } }
+}

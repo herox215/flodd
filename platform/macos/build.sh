@@ -39,7 +39,7 @@ fi
 # As on iPhone, for a faster first start on each Mac.
 if [ -z "${DEV:-}${RELOAD:-}" ]; then
   sh $gpu/library.sh macosx "${target/arm64/air64}" "$made" "${c[@]}"
-  if [ -f "$made/shaders.metallib" ]; then c+=(-DBUILT); cp "$made/shaders.metallib" "$inside/Resources/"; fi
+  if [ -f "$made/shaders.metallib" ]; then c+=(-DLIBRARY); cp "$made/shaders.metallib" "$inside/Resources/"; fi
 fi
 common=(-target "$target" -Wall -Wextra -Werror "${c[@]}" -include "$made/app.h" -I"$made" -I"$here" -I"$desk" -I"$gpu")
 # The system's SQLite, only for an app with a database.

@@ -178,8 +178,8 @@ priv fn Host.edited<S, Msg>(mut host: Host<S, Msg>) -> bool {
 pub fn Host.picture<S, Msg>(mut host: Host<S, Msg>, name: str, bytes: [u8], parts: flodd.Parts = flodd.Parts { }) -> bool {
     if parts.pictures && bytes.is_empty() { return host.app.ui.tree.shows(flodd.key_of(name), parts) }
     let known = parts.pictures && (try host.app.add_picture(name, bytes.to_vec(), parts.svg)).is_ok()
-    // An effect or a solid may read it, too, on a screen on which nothing else moves.
-    if known && (parts.samples || parts.surfaces) { host.app.repaint_picture(flodd.key_of(name), parts) }
+    // An effect, a solid or sprites may read it, too, on a screen on which nothing else moves.
+    if known && (parts.samples || parts.surfaces || parts.sprites) { host.app.repaint_picture(flodd.key_of(name), parts) }
     known
 }
 
@@ -218,7 +218,7 @@ pub fn Host.draw_leaves<S, Msg>(mut host: Host<S, Msg>, parts: flodd.Parts = flo
 
 @inline
 priv fn Host.give_shapes<S, Msg>(mut host: Host<S, Msg>, parts: flodd.Parts) {
-    if parts.space && host.app.list.chip { flodd.give_shapes(host.app.ui.tree, mut host.app.list) }
+    if parts.space && host.app.list.chip { flodd.give_shapes(host.app.ui.tree, mut host.app.list, parts) }
 }
 
 /// Draws the rows from `top` on of what the last frame changed, see [[flodd.raster.Canvas.rows]].

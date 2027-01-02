@@ -158,6 +158,14 @@ final class Jobs {
                 running.put(id, () -> main.removeCallbacks(ring));
                 main.postDelayed(ring, ms);
                 break;
+            case Order.ASSET:
+                if (Has.ASSET) storage.execute(() -> {
+                    Reply read;
+                    try { read = new Reply(Result.DONE, "", FloddView.asset(context.getAssets(), "files/" + name)); } catch (IOException e) { read = new Reply(Result.MISSING); }
+                    Reply result = read;
+                    main.post(() -> answer(id, result));
+                });
+                break;
             case Order.LOAD: case Order.SAVE: case Order.REMOVE:
                 if (Has.KEEP) storage.execute(() -> {
                     Reply result = store(kind, name, body);
@@ -204,13 +212,13 @@ final class Jobs {
             case Order.AWAKE: if (Has.AWAKE) Gear.awake(context, ms != 0); break;
             case Order.FULL: if (Has.FULL) Gear.full(context, (ms & 1) != 0, (ms & 2) != 0); break;
             case Order.SOUND:
-                if (Has.SOUND) device(id, () -> {
-                    Runnable quiet = Gear.play(context, name, head, body, played -> {
+                if (Has.SOUND && ms != 0) { if (running.get((int) ms) instanceof Gear.Sound) ((Gear.Sound) running.get((int) ms)).tune(head); }
+                else if (Has.SOUND) device(id, () -> {
+                    running.put(id, Gear.play(context, name, head, body, played -> {
                         Runnable stop = running.get(id);
                         if (stop != null) stop.run();
                         finish(id, new Reply(played ? Result.DONE : Result.REFUSED));
-                    });
-                    running.put(id, quiet);
+                    }));
                     return null;
                 });
                 break;
@@ -239,6 +247,9 @@ final class Jobs {
                     }));
                     running.put(id, () -> { now.stop(); if (held == now) held = null; });
                 }
+                break;
+            case Order.RUMBLE:
+                if (Has.RUMBLE && held != null) held.rumble((int) ms >>> 27, ((int) ms >> 20 & 127) / 100f, ((int) ms >> 13 & 127) / 100f, (int) ms & 8191);
                 break;
             case Order.VIEWS:
                 if (Has.VIEW) {

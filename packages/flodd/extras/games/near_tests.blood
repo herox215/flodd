@@ -1,0 +1,149 @@
+namespace flodd
+
+test "it finds the same ones as a look at all, in a narrow and in a wide world" (seed: u64) {
+    let dice = Luck { next: seed.to_u32() & 0xffffff | 1 }
+    let count = (dice.roll() * 300.0).to_u64()
+    let wide = if dice.roll() < 0.3 { 1.0e5f32 } else { 400.0 }
+    let all: Vec<(f32, f32)> = []
+    for _ in 0..count { all.push(((dice.roll() - 0.5) * wide, (dice.roll() - 0.3) * 300.0)) }
+    let n = Near.new()
+    // A second time with fewer, as in a game.
+    for count in [count, count / 3] {
+        let cell = 5.0 + dice.roll() * 60.0
+        n.fill(count, cell) { i => all[i] }
+        for _ in 0..40u64 {
+            let (x, y, reach) = ((dice.roll() - 0.5) * wide * 1.2, (dice.roll() - 0.3) * 360.0, dice.roll() * 80.0)
+            let found: Vec<u64> = []
+            n.each(x, y, reach) { i, dx, dy => found.push(i); assert (dx, dy) == (all[i].0 - x, all[i].1 - y) }
+            found.sort()
+            let (right, far, nearest) = (Vec.new<u64>(), 1.0e30f32, Option<u64>.None)
+            for i in 0..count {
+                let (dx, dy) = (all[i].0 - x, all[i].1 - y)
+                let d = dx * dx + dy * dy
+                if d > reach * reach { continue }
+                right.push(i)
+                if i % 2 == 0 && d < far { far = d; nearest = .Some(i) }
+            }
+            assert found == right
+            assert n.nearest(x, y, reach, { i => i % 2 == 0 }) == nearest
+        }
+        let (found, right) = (Vec.new<(u64, u64)>(), Vec.new<(u64, u64)>())
+        let reach = cell * dice.roll()
+        n.pairs(reach) { i, k, dx, dy =>
+            assert (dx, dy) == (all[k].0 - all[i].0, all[k].1 - all[i].1)
+            found.push((std.num.min(i, k), std.num.max(i, k)))
+        }
+        for i in 0..count { for k in i + 1..count {
+            let (dx, dy) = (all[i].0 - all[k].0, all[i].1 - all[k].1)
+            if dx * dx + dy * dy <= reach * reach { right.push((i, k)) }
+        } }
+        found.sort()
+        assert found == right
+    }
+}
+
+test "a swarm goes apart as the sum over every two says" (seed: u64) {
+    let dice = Luck { next: seed.to_u32() & 0xffffff | 1 }
+    let count = (dice.roll() * 200.0).to_u64()
+    let all: Vec<(f32, f32)> = []
+    for _ in 0..count { all.push((dice.roll() * 150.0, dice.roll() * 90.0)) }
+    let n = Near.new()
+    let (xs, ys) = (Vec.new<f32>(), Vec.new<f32>())
+    // A second time with fewer, and what was in the lists does not stay.
+    for count in [count, count / 3] {
+        let gap = 4.0 + dice.roll() * 30.0
+        n.fill(count, gap + dice.roll() * 5.0) { i => all[i] }
+        n.apart(gap, mut xs, mut ys)
+        assert xs.len() == count && ys.len() == count
+        for i in 0..count {
+            let (x, y) = (0.0f32, 0.0f32)
+            for k in 0..count {
+                let (dx, dy) = (all[i].0 - all[k].0, all[i].1 - all[k].1)
+                let d = std.f32.sqrt(dx * dx + dy * dy)
+                if k != i && d > 0.0 && d <= gap { x += dx * (gap - d) * 0.5 / d; y += dy * (gap - d) * 0.5 / d }
+            }
+            assert (xs[i] - x).abs() < 0.02 && (ys[i] - y).abs() < 0.02
+        }
+    }
+}
+
+test "two that are too close stand as far apart as they should after one step" {
+    let n = Near.new()
+    let at = [(3.0f32, 4.0f32), (6.0, 8.0), (300.0, 8.0)]
+    let (xs, ys) = (Vec.new<f32>(), Vec.new<f32>())
+    n.fill(3, 20.0) { i => at[i] }
+    n.apart(20.0, mut xs, mut ys)
+    assert (xs[2], ys[2]) == (0.0, 0.0)
+    let (dx, dy) = (at[1].0 + xs[1] - at[0].0 - xs[0], at[1].1 + ys[1] - at[0].1 - ys[0])
+    assert (std.f32.sqrt(dx * dx + dy * dy) - 20.0).abs() < 0.001
+    n.fill(3, 20.0) { _ => (7.0, 7.0) }
+    n.apart(20.0, mut xs, mut ys)
+    assert ys == [0.0, 0.0, 0.0]
+    for i in 0..3u64 { assert (xs[i] - (i.to_f32() - 1.0) * 20.0).abs() < 0.001 }
+}
+
+test "nobody is near in an empty world" {
+    let n = Near.new()
+    n.each(0.0, 0.0, 1.0e9) { _, _, _ => assert false }
+    n.fill(0, 10.0) { _ => (0.0, 0.0) }
+    assert n.nearest(0.0, 0.0, 1.0e9, { _ => true }) is .None
+    let xs: Vec<f32> = [1.0]
+    let ys: Vec<f32> = [1.0]
+    n.apart(10.0, mut xs, mut ys)
+    assert xs.is_empty() && ys.is_empty()
+    n.fill(3, 10.0) { _ => (7.0, 7.0) }
+    let count = 0u64
+    n.each(7.0, 7.0, 0.0) { _, _, _ => count += 1 }
+    assert count == 3
+}
+
+test "a reach below nothing has nobody in it, and a place that is no number is nowhere" {
+    let n = Near.new()
+    n.fill(4, 4.0) { i => (i.to_f32(), 0.0) }
+    for reach in [-1.5f32, 0.0 / 0.0] {
+        n.each(1.0, 0.0, reach) { _, _, _ => assert false }
+        n.pairs(reach) { _, _, _, _ => assert false }
+        assert n.nearest(1.0, 0.0, reach) { _ => true } is .None
+    }
+    let seen: Vec<u64> = []
+    n.each(1.0, 0.0, 0.0) { i, _, _ => seen.push(i) }
+    assert seen == [1]
+    seen.clear()
+    n.fill(4, 0.0) { i => (if i == 2 { 0.0 / 0.0 } else { i.to_f32() }, 0.0) }
+    n.each(1.0, 0.0, 9.0) { i, _, _ => seen.push(i) }
+    seen.sort()
+    assert seen == [0, 1, 3]
+}
+
+test "a swarm with no gap, one that is lost or nobody else stays where it is" {
+    let n = Near.new()
+    let (xs, ys): (Vec<f32>, Vec<f32>) = ([7.0, 7.0], [])
+    n.apart(4.0, mut xs, mut ys)
+    assert xs.is_empty()
+    n.fill(6, 4.0) { i => (i.to_f32(), if i == 3 { 0.0 / 0.0 } else { 0.0 }) }
+    for gap in [-3.0f32, 0.0, 0.0 / 0.0] {
+        n.apart(gap, mut xs, mut ys)
+        for i in 0..6u64 { assert xs[i] == 0.0 && ys[i] == 0.0 }
+    }
+    // The fourth is nowhere, so it pushes nobody and is not pushed. A gap above the cell is as large as the cell.
+    for gap in [4.0f32, 1.0e30] {
+        n.apart(gap, mut xs, mut ys)
+        assert xs[3] == 0.0 && ys[3] == 0.0 && xs[0] < -1.0 && xs[5] > 1.0 && xs[0] > -9.0
+    }
+    n.fill(1, 4.0) { _ => (5.0, 5.0) }
+    n.apart(4.0, mut xs, mut ys)
+    assert xs == [0.0] && ys == [0.0]
+}
+
+test "a place that is no number, or far out, holds nobody up" {
+    let n = Near.new()
+    let (none, far) = (0.0f32 / 0.0, 1.0f32 / 0.0)
+    let (xs, ys) = (Vec.new<f32>(), Vec.new<f32>())
+    n.fill(2, 5.0) { _ => (none, none) }
+    n.apart(5.0, mut xs, mut ys)
+    for odd in [none, far, -far] {
+        n.fill(3, 5.0) { i => if i == 1 { (odd, 3.0) } else { (3.0, 3.0) } }
+        n.apart(5.0, mut xs, mut ys)
+        assert (xs[2] - xs[0] - 5.0).abs() < 0.001 && xs[1] == 0.0
+    }
+}

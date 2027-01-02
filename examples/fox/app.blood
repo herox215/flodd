@@ -48,14 +48,21 @@ priv fn meadow(s: State, mut ui: flodd.Ui<Msg>) {
     let turn = (s.day - 0.5) * 2.4
     let camera = flodd.Camera { at: flodd.V3.of(0.0, 5.0 * far, 9.0 * far), to: flodd.V3.of(0.0, 0.3, 0.0), lens: 40.0, sun: flodd.V3.of(-turn.sin(), 0.35 + turn.cos() * 0.6, 0.45), sky: 0.45 }
     ui.space(camera, flodd.Style { w: .Fill, h: .Fill }) { mut g =>
-        g.shadows(0.8)
+        g.shadows(0.8, 16.0)
         g.picture("meadow.jpg", 4.0) { mut g => g.block(flodd.Solid { at: flodd.V3.of(0.0, -0.25, 0.0), size: flodd.V3.of(9.0, 0.5, 9.0), gloss: 0.0 }) }
-        g.tappable("Fox in the middle", .Call) { mut g => g.figure(FOX, [FOX_SURVEY.at(t, 1.0 - up), FOX_WALK.at(t * 1.5, up)], standing(0.0, 0.0, -20.0 + up * 60.0)) }
+        g.tappable("Fox in the middle", .Call) { mut g =>
+            let (acts, place) = ([FOX_SURVEY.at(t, 1.0 - up), FOX_WALK.at(t * 1.5, up)], standing(0.0, 0.0, -20.0 + up * 60.0))
+            g.figure(FOX, acts, place)
+            // A hat that goes along with its head.
+            g.on_bone(FOX, acts, place, FOX_B_HEAD_05) { mut g => hat(mut g) }
+        }
         around(2.0, t * 0.45) { x, z, way => g.figure(FOX, [FOX_WALK.at(t)], standing(x, z, way)) }
         around(3.5, t * 0.9 + 2.0) { x, z, way => g.figure(FOX, [FOX_RUN.at(t)], standing(x, z, way)) }
         // The pond is clear, and what flies over it casts shadows on the bottom and on the water.
         g.block(flodd.Solid { at: flodd.V3.of(-2.6, 0.04, 2.7), size: flodd.V3.of(1.7, 0.08, 1.3), turn: flodd.V3.of(0.0, 20.0, 0.0), color: flodd.Color.hex(0x3f8fd0).alpha(170), gloss: 1.0 })
         g.swarm(0, t) { mut w => flies(mut w) }
+        g.swarm(1, t) { mut w => grass(mut w) }
+        g.mesh(1, 1, flodd.Solid { at: flodd.V3.of(2.6, 0.0, 2.7), color: flodd.Color.hex(0x86a85c), gloss: 0.0 }) { mut m => hill(mut m) }
         for i in 0..9u64 {
             let k = i.to_f32()
             let (x, z, high) = ((k * 2.4).sin() * 4.1, (k * 2.4).cos() * 4.1, 0.9 + (k * 1.7).sin() * 0.3)
@@ -65,6 +72,13 @@ priv fn meadow(s: State, mut ui: flodd.Ui<Msg>) {
     }
 }
 
+/// The head begins at 0, and the figure is 1 long.
+priv fn hat(mut g: flodd.Space<Msg>) {
+    let red = flodd.Color.hex(0xa83232)
+    g.block(flodd.Solid { at: flodd.V3.of(0.0, 0.07, 0.02), size: flodd.V3.of(0.15, 0.012, 0.15), turn: flodd.V3.of(-8.0, 0.0, 0.0), color: red, gloss: 0.1 })
+    g.block(flodd.Solid { at: flodd.V3.of(0.0, 0.11, 0.015), size: flodd.V3.of(0.085, 0.075, 0.085), turn: flodd.V3.of(-8.0, 0.0, 0.0), color: red, gloss: 0.1 })
+}
+
 /// Bees that the graphics chip moves.
 priv fn flies(mut w: flodd.Swarm) {
     for i in 0..24u64 {
@@ -72,6 +86,41 @@ priv fn flies(mut w: flodd.Swarm) {
         let sway = flodd.Wave { way: flodd.V3.of(0.2, 0.1, 0.3), speed: 160.0 + k * 9.0, phase: k * 50.0 }
         let bee = flodd.Solid { at: flodd.V3.of((k * 1.7).sin() * 3.0, 0.7 + (k * 2.9).sin() * 0.3, (k * 1.7).cos() * 3.0), size: flodd.V3.of(0.1, 0.08, 0.08), color: flodd.Color.hex(0xf2b32f) }
         w.ball(bee, flodd.Drift { orbit: 6.0 + k * 0.7, waves: [sway, flodd.Wave { }, flodd.Wave { }] })
+    }
+}
+
+/// A round hill that no file has. Its faces share their corners, so it looks smooth.
+priv fn hill(mut m: flodd.MeshBuilder) {
+    for ring in 0..9u64 {
+        for i in 0..24u64 {
+            let (r, k) = (ring.to_f32() / 8.0, i.to_f32() * 0.2617994)
+            let (x, z) = (k.sin() * r, k.cos() * r)
+            let _ = m.corner(flodd.V3.of(x, (1.0 - r * r) * 0.45, z), flodd.V3.of(x * 0.9, 1.0, z * 0.9))
+        }
+    }
+    for ring in 0..8u32 {
+        for i in 0..24u32 {
+            let (a, b) = (ring * 24 + i, ring * 24 + (i + 1) % 24)
+            m.face(a, a + 24, b + 24)
+            m.face(a, b + 24, b)
+        }
+    }
+}
+
+/// Grass on the hill, which the graphics chip moves. Each blade has two sides.
+priv fn grass(mut w: flodd.Swarm) {
+    for i in 0..60u64 {
+        let k = i.to_f32()
+        let r = (k / 60.0).sqrt() * 0.8
+        let blade = flodd.Solid { at: flodd.V3.of(2.6 + (k * 2.4).sin() * r, (1.0 - r * r) * 0.45 + 0.1, 2.7 + (k * 2.4).cos() * r), size: flodd.V3.of(1.0, 1.0 + (k * 1.3).sin() * 0.3, 1.0), turn: flodd.V3.of(0.0, k * 47.0, 0.0), color: flodd.Color.hex(0x5f9440), gloss: 0.0 }
+        w.mesh(1, 1, blade, flodd.Drift { waves: [flodd.Wave { way: flodd.V3.of(0.02, 0.0, 0.01), speed: 90.0, phase: k * 20.0 }, flodd.Wave { }, flodd.Wave { }] }) { mut m =>
+            let (a, b, top) = (flodd.V3.of(-0.03, -0.1, 0.0), flodd.V3.of(0.03, -0.1, 0.0), flodd.V3.of(0.02, 0.12, 0.0))
+            for z in [1.0f32, -1.0] {
+                let n = flodd.V3.of(0.0, 0.5, z)
+                let (i, j, k) = (m.corner(a, n), m.corner(b, n), m.corner(top, n))
+                if z > 0.0 { m.face(i, j, k) } else { m.face(j, i, k) }
+            }
+        }
     }
 }
 

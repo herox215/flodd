@@ -100,6 +100,10 @@ pub enum Job {
     Compute
     /// Give the mouse to the app alone, see `caught.blood`.
     Catch
+    /// Let a gamepad tremble, see `held.blood`: from the highest bits on 5 for its number, 7 for each motor in percent, and 13 for the milliseconds.
+    Rumble
+    /// Read the file `name` of the app itself, see `gear.blood`.
+    Asset
 }
 
 /// One piece of work for the host. What `name`, `head` and `ms` mean depends on the job.
@@ -166,6 +170,10 @@ fn Work.ask<Msg>(mut w: Work<Msg>, move o: Order, move then: Msg) -> u32 {
     w.waiting.push(Waiting { id, msg: move then, job })
     id
 }
+
+/// Whether the answer of this order is still to come.
+@inline
+fn Work.waits_for<Msg>(w: Work<Msg>, id: u32) -> bool { w.waiting.any({ one => one.id == id }) }
 
 priv fn Work.take<Msg>(mut w: Work<Msg>, id: u32) -> Option<Waiting<Msg>> {
     for i in 0..w.waiting.len() { if w.waiting[i].id == id { return w.waiting.try_remove(i) } }

@@ -32,12 +32,17 @@ pub fn Ui.stick<Msg: std.Storable>(mut ui: Ui<Msg>, at: Lean, wide: f32, th: The
     let place = open(mut ui, .Stack, Style { w: .Px(wide), h: .Px(wide), radius: wide * 0.5, bg: th.text.alpha(30) })
     let i = place.node.to_u64()
     needs_fingers(mut ui.tree, place.node)
-    // `rev` is the finger that holds it. Others are not heard.
+    // One that went away while it was held, such as for a pause, never said that it was let go.
+    if ui.tree.nodes[i].rev is .None {
+        ui.tree.nodes[i].rev = .Some(FINGERS)
+        if at.length() > 0.0 { ui.out.push(send(Lean { })) }
+    }
+    // `rev` is the finger that holds it, or FINGERS. Others are not heard.
     while ui.tree.next_step(place.node) is .Some((finger, f)) {
-        if ui.tree.nodes[i].rev is .None && f.phase is .Down { ui.tree.nodes[i].rev = .Some(finger) }
+        if ui.tree.nodes[i].rev == .Some(FINGERS) && f.phase is .Down { ui.tree.nodes[i].rev = .Some(finger) }
         if ui.tree.nodes[i].rev != .Some(finger) { continue }
         if f.phase is .Up | .Gone {
-            ui.tree.nodes[i].rev = .None
+            ui.tree.nodes[i].rev = .Some(FINGERS)
             ui.out.push(send(Lean { }))
         } else {
             let reach = wide * 0.35

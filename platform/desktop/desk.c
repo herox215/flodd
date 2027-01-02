@@ -460,8 +460,19 @@ static bool take_order(void) {
 #ifdef HOLDS
     case ORDER_CONTROLS: desk_controls(id); break;
 #endif
+#ifdef RUMBLES
+    case ORDER_RUMBLE: face_rumble(ms >> 27, (float)(ms >> 20 & 127) / 100, (float)(ms >> 13 & 127) / 100, ms & 8191); break;
+#endif
 #ifdef CATCHES
     case ORDER_CATCH: desk_catch(id); break;
+#endif
+#ifdef ASSETS
+    case ORDER_ASSET: {
+        const DeskFile *f = desk_assets;
+        while (f->name && strcmp(f->name, name)) f++;
+        fl_answer(desk_app, id, f->name ? RESULT_DONE : RESULT_MISSING, NULL, 0, f->from, (size_t)(f->to - f->from));
+        break;
+    }
 #endif
 #ifdef COMPUTES
     case ORDER_COMPUTE: compute_order(id, (uint8_t *)body, size[2]); break;

@@ -1,0 +1,189 @@
+/// How the valley, the road and the cars become shapes.
+namespace switchback
+
+/// A piece of the land is 64 metres wide.
+const TILE: f32 = 64.0
+const TILES: i32 = 32
+
+const GRASS: flodd.Color = flodd.Color { r: 122, g: 158, b: 74 }
+const DRY: flodd.Color = flodd.Color { r: 176, g: 168, b: 96 }
+const ROCK: flodd.Color = flodd.Color { r: 136, g: 128, b: 120 }
+const SHORE: flodd.Color = flodd.Color { r: 206, g: 190, b: 146 }
+const SNOW: flodd.Color = flodd.Color { r: 240, g: 244, b: 250 }
+
+/// What the land is made of, by its height and how steep it is.
+priv fn ground(l: Land, x: i32, z: i32, y: f32, up: f32) -> flodd.Color {
+    let luck = (chance(31, x, z) & 31).to_f32() * 0.004
+    let (fx, fz) = (x.to_f32() * STEP, z.to_f32() * STEP)
+    let c = GRASS.lerp(DRY, std.f32.clamp(hills(32, fx, fz, 71.0) * 1.6 - 0.4 + luck, 0.0, 1.0))
+    let c = if y < 3.0 { SHORE.lerp(c, std.f32.clamp(y - 1.6, 0.0, 1.0)) } else { c }
+    let c = c.lerp(SNOW, eased((y - 88.0) / 22.0))
+    let c = c.lerp(ROCK, eased((0.86 - up) * 7.0))
+    c.dim(0.94 + luck)
+}
+
+/// The piece at `i` and `k`, with a known height every `step` of the grid. A skirt hides the gap to a neighbour that is rougher.
+fn Land.tile(l: Land, i: i32, k: i32, step: i32, mut m: flodd.MeshBuilder) {
+    let n = 32 / step
+    let (x0, z0) = (i * 32, k * 32)
+    for z in 0..n + 1 {
+        for x in 0..n + 1 {
+            let (px, pz) = (x0 + x * step, z0 + z * step)
+            let y = l.point(px, pz)
+            let normal = flodd.V3 { x: l.point(px - step, pz) - l.point(px + step, pz), y: 2.0 * STEP * step.to_f32(), z: l.point(px, pz - step) - l.point(px, pz + step) }.unit()
+            let _ = m.corner(flodd.V3 { x: (x * step).to_f32() * STEP, y, z: (z * step).to_f32() * STEP }, normal, ground(l, px, pz, y, normal.y))
+        }
+    }
+    let row = (n + 1).to_u32()
+    for z in 0..n.to_u32() {
+        for x in 0..n.to_u32() {
+            let a = z * row + x
+            m.face(a, a + row, a + row + 1)
+            m.face(a, a + row + 1, a + 1)
+        }
+    }
+    let deep = step.to_f32() * 1.5
+    for side in 0..4i32 {
+        let last: u32 = 0
+        for e in 0..n + 1 {
+            let (x, z): (i32, i32) = match side { 0 => (e, 0), 1 => (n, e), 2 => (n - e, n), _ => (0, n - e) }
+            let (px, pz) = (x0 + x * step, z0 + z * step)
+            let (y, top) = (l.point(px, pz), (z * (n + 1) + x).to_u32())
+            let low = m.corner(flodd.V3 { x: (x * step).to_f32() * STEP, y: y - deep, z: (z * step).to_f32() * STEP }, flodd.V3 { y: 1.0 }, ground(l, px, pz, y, 1.0))
+            if e > 0 {
+                let (px, pz) = match side { 0 => (x - 1, z), 1 => (x, z - 1), 2 => (x + 1, z), _ => (x, z + 1) }
+                let before = (pz * (n + 1) + px).to_u32()
+                m.face(before, top, low)
+                m.face(before, low, last)
+            }
+            last = low
+        }
+    }
+    l.woods(i, k, step, mut m)
+}
+
+/// The trees of a piece. From afar a tree is a single cone.
+priv fn Land.woods(l: Land, i: i32, k: i32, step: i32, mut m: flodd.MeshBuilder) {
+    let corner = flodd.V3 { x: i.to_f32() * TILE, z: k.to_f32() * TILE }
+    for tz in k * 8..k * 8 + 8 {
+        for tx in i * 8..i * 8 + 8 {
+            let .Some((at, high)) = l.tree(tx, tz) else { continue }
+            let at = at.plus(corner, -1.0)
+            let luck = (chance(33, tx, tz) & 63).to_f32() / 63.0
+            let green = flodd.Color { r: 44, g: 92, b: 52 }.lerp(flodd.Color { r: 92, g: 122, b: 46 }, luck)
+            if step > 2 { cone(mut m, at.plus(flodd.V3 { y: 0.4 }), high * 0.26, high, if step > 4 { 4 } else { 5 }, green); continue }
+            cone(mut m, at.plus(flodd.V3 { y: -0.4 }), 0.3, high * 0.5, 5, flodd.Color { r: 96, g: 70, b: 50 })
+            for ring in 0..3u64 {
+                let r = ring.to_f32()
+                cone(mut m, at.plus(flodd.V3 { y: high * (0.18 + r * 0.22) }), high * (0.27 - r * 0.06), high * (0.42 - r * 0.02), if step == 1 { 8 } else { 6 }, green.dim(0.86 + r * 0.09))
+            }
+        }
+    }
+}
+
+/// A cone that stands at `at`, darker at its lower edge.
+priv fn cone(mut m: flodd.MeshBuilder, at: flodd.V3, wide: f32, high: f32, sides: u64, color: flodd.Color) {
+    let top = m.corner(at.plus(flodd.V3 { y: high }), flodd.V3 { y: 1.0 }, color)
+    let first = top + 1
+    for i in 0..sides {
+        let a = i.to_f32() * 6.2831855 / sides.to_f32()
+        let (x, z) = (a.sin(), a.cos())
+        let _ = m.corner(at.plus(flodd.V3 { x: x * wide, z: z * wide }), flodd.V3 { x, y: 0.45, z }, color.dim(0.72))
+    }
+    for i in 0..sides { m.face(top, first + i.to_u32(), first + ((i + 1) % sides).to_u32()) }
+}
+
+/// How many places of the road are one shape.
+const STRETCH: u64 = 16
+
+fn Land.beside(l: Land, i: u64, far: f32, up: f32) -> flodd.V3 {
+    let way = l.place(i + 1).plus(l.place(i + PLACES - 1), -1.0)
+    let way = flodd.V3 { x: way.x, z: way.z }.unit()
+    l.place(i).plus(flodd.V3 { x: -way.z * far, y: up, z: way.x * far })
+}
+
+/// A stretch of the road with its edges, and posts beside it. Its shape lies around its first place. `road.webp` is the whole width, and as long as three places.
+fn Land.stretch(l: Land, s: u64, mut m: flodd.MeshBuilder) {
+    let home = l.place(s * STRETCH)
+    let up = flodd.V3 { y: 1.0 }
+    let wide = HALF_ROAD + 0.5
+    for i in 0..STRETCH {
+        let p = s * STRETCH + i
+        for (from, to) in [(-wide, -HALF_ROAD), (-HALF_ROAD, HALF_ROAD), (HALF_ROAD, wide)] {
+            let edge = from > 0.0 || to < 0.0
+            let color = if edge && p / 2 % 2 == 0 && l.sharp(p) { flodd.Color { r: 226, g: 66, b: 56 } } else { flodd.Color { r: 255, g: 255, b: 255 } }
+            let first: u32 = 0
+            for (q, far) in [(p, from), (p, to), (p + 1, to), (p + 1, from)] {
+                first = m.corner(l.beside(q, far, 0.02).plus(home, -1.0), up, color)
+                m.spots([(far / (2.0 * wide) + 0.5, q.to_f32() / 3.0)])
+            }
+            m.face(first - 3, first - 2, first - 1)
+            m.face(first - 3, first - 1, first)
+        }
+        if p % 6 == 0 {
+            for side in [-7.2f32, 7.2] {
+                let at = l.beside(p, side, 0.0).plus(home, -1.0)
+                brick(mut m, at.plus(flodd.V3 { x: -0.08, y: -0.6, z: -0.08 }), at.plus(flodd.V3 { x: 0.08, y: 0.75, z: 0.08 }), flodd.Color { r: 240, g: 238, b: 232 })
+                brick(mut m, at.plus(flodd.V3 { x: -0.09, y: 0.75, z: -0.09 }), at.plus(flodd.V3 { x: 0.09, y: 0.95, z: 0.09 }), flodd.Color { r: 206, g: 62, b: 52 })
+                // Where the picture is white.
+                m.spots([(0.01, 0.0); 48])
+            }
+        }
+    }
+}
+
+/// Whether the road bends here, which its edges show.
+fn Land.sharp(l: Land, i: u64) -> bool {
+    let (a, b, c) = (l.place(i + PLACES - 4), l.place(i), l.place(i + 4))
+    turned(std.f32.atan2(b.x - a.x, b.z - a.z) - std.f32.atan2(c.x - b.x, c.z - b.z)).abs() > 0.16
+}
+
+/// A block from `a` to `b`.
+fn brick(mut m: flodd.MeshBuilder, a: flodd.V3, b: flodd.V3, color: flodd.Color) { wedge(mut m, a, b, 0.0, 0.0, 0.0, color) }
+
+/// A block whose top is smaller: by `front` at its front, by `back` at its back and by `side` on both sides. The front is where z is lowest.
+fn wedge(mut m: flodd.MeshBuilder, a: flodd.V3, b: flodd.V3, front: f32, back: f32, side: f32, color: flodd.Color) {
+    let low: [flodd.V3; 4] = [flodd.V3 { x: a.x, y: a.y, z: b.z }, flodd.V3 { x: b.x, y: a.y, z: b.z }, flodd.V3 { x: b.x, y: a.y, z: a.z }, a]
+    let top: [flodd.V3; 4] = [flodd.V3 { x: a.x + side, y: b.y, z: b.z - back }, flodd.V3 { x: b.x - side, y: b.y, z: b.z - back }, flodd.V3 { x: b.x - side, y: b.y, z: a.z + front }, flodd.V3 { x: a.x + side, y: b.y, z: a.z + front }]
+    for i in 0..4u64 { let k = (i + 1) % 4; m.quad(low[i], low[k], top[k], top[i], color) }
+    m.quad(top[0], top[1], top[2], top[3], color)
+    m.quad(low[3], low[2], low[1], low[0], color)
+}
+
+/// A car that looks along -z and stands on the ground. Its white parts take the colour that the solid has.
+fn car(mut m: flodd.MeshBuilder) {
+    let (white, dark, glass) = (flodd.Color { r: 255, g: 255, b: 255 }, flodd.Color { r: 46, g: 46, b: 52 }, flodd.Color { r: 74, g: 96, b: 120 })
+    wedge(mut m, flodd.V3.of(-0.92, 0.32, -2.05), flodd.V3.of(0.92, 0.82, 2.0), 0.28, 0.1, 0.07, white)
+    wedge(mut m, flodd.V3.of(-0.95, 0.22, -2.12), flodd.V3.of(0.95, 0.36, 2.06), 0.05, 0.05, 0.0, dark)
+    // The bonnet falls to the front, and glass is all around the roof.
+    wedge(mut m, flodd.V3.of(-0.78, 0.8, -0.75), flodd.V3.of(0.78, 1.3, 1.45), 0.72, 0.42, 0.16, glass)
+    wedge(mut m, flodd.V3.of(-0.64, 1.29, -0.06), flodd.V3.of(0.64, 1.37, 1.06), 0.04, 0.06, 0.04, white)
+    wedge(mut m, flodd.V3.of(-0.3, 0.82, -1.5), flodd.V3.of(0.3, 0.93, -0.8), 0.2, 0.0, 0.05, dark)
+    // A wing at the back, and the lights.
+    brick(mut m, flodd.V3.of(-0.86, 1.2, 1.72), flodd.V3.of(0.86, 1.26, 2.1), white)
+    for x in [-0.6f32, 0.6] { brick(mut m, flodd.V3.of(x - 0.04, 0.8, 1.8), flodd.V3.of(x + 0.04, 1.2, 1.95), dark) }
+    for x in [-0.66f32, 0.66] {
+        brick(mut m, flodd.V3.of(x - 0.17, 0.5, -2.07), flodd.V3.of(x + 0.17, 0.66, -1.9), flodd.Color { r: 255, g: 244, b: 200 })
+        brick(mut m, flodd.V3.of(x - 0.17, 0.56, 1.9), flodd.V3.of(x + 0.17, 0.7, 2.03), flodd.Color { r: 226, g: 40, b: 36 })
+    }
+}
+
+/// A wheel around x, with a rim that shows how it turns.
+fn wheel(mut m: flodd.MeshBuilder) {
+    let (tyre, rim) = (flodd.Color { r: 34, g: 34, b: 38 }, flodd.Color { r: 196, g: 198, b: 204 })
+    for i in 0..12u64 {
+        let (a, b) = (i.to_f32() * 0.5235988, (i + 1).to_f32() * 0.5235988)
+        let (p, q) = (flodd.V3 { y: a.cos() * 0.36, z: a.sin() * 0.36 }, flodd.V3 { y: b.cos() * 0.36, z: b.sin() * 0.36 })
+        let wide = flodd.V3 { x: 0.14 }
+        m.quad(p.plus(wide, -1.0), q.plus(wide, -1.0), q.plus(wide), p.plus(wide), tyre)
+        for x in [-0.141f32, 0.141] {
+            let side = flodd.V3 { x }
+            let none = flodd.V3 { }
+            let (n, c) = (flodd.V3 { x }, if i % 3 == 0 { tyre } else { rim })
+            let (at, e, f) = (m.corner(side, n, rim), m.corner(side.plus(none.plus(p, 0.68)), n, c), m.corner(side.plus(none.plus(q, 0.68)), n, c))
+            if x > 0.0 { m.face(at, e, f) } else { m.face(at, f, e) }
+            let (r, s, t, u) = (m.corner(side.plus(none.plus(p, 0.68)), n, tyre), m.corner(side.plus(p), n, tyre), m.corner(side.plus(q), n, tyre), m.corner(side.plus(none.plus(q, 0.68)), n, tyre))
+            if x > 0.0 { m.face(r, s, t); m.face(r, t, u) } else { m.face(r, t, s); m.face(r, u, t) }
+        }
+    }
+}

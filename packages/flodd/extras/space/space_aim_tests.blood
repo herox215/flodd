@@ -1,0 +1,35 @@
+namespace flodd
+
+priv const LOOKS: Camera = Camera { at: V3 { x: 3.0, y: 4.0, z: 10.0 }, to: V3 { x: 1.0, y: 1.0 }, lens: 50.0 }
+
+test "what the camera looks at lies in the middle, and the way through each point leads back to what lies there" {
+    let .Some(middle) = LOOKS.spot(LOOKS.to, 400.0, 300.0) else { assert false; return }
+    assert (middle.x - 200.0).abs() < 0.01 && (middle.y - 150.0).abs() < 0.01 && (middle.z - LOOKS.at.plus(LOOKS.to, -1.0).length()).abs() < 0.001
+    for at in [V3 { }, V3 { x: -2.0, y: 3.0, z: 1.0 }, V3 { x: 4.0, y: -1.0, z: -20.0 }] {
+        let .Some(p) = LOOKS.spot(at, 400.0, 300.0) else { assert false; continue }
+        let way = LOOKS.ray(p.x, p.y, 400.0, 300.0)
+        let far = at.plus(LOOKS.at, -1.0)
+        assert (way.length() - 1.0).abs() < 0.001 && way.plus(far.unit(), -1.0).length() < 0.001
+    }
+    assert LOOKS.spot(V3 { x: 3.0, y: 4.0, z: 11.0 }, 400.0, 300.0) is .None
+}
+
+priv struct NameTags { camera: Camera = LOOKS, at: [V3; 3] = [V3 { }, V3 { z: -40.0 }, V3 { z: 30.0 }] }
+
+priv fn name_tags(s: NameTags, mut ui: Ui<u64>) {
+    ui.stack(Style { w: .Fill, h: .Fill }) { mut ui =>
+        ui.space(s.camera, Style { w: .Fill, h: .Fill }) { mut g => for at in s.at { g.ball(Solid { at }) } }
+        for i in 0..3u64 { ui.key(i); ui.over(s.camera, s.at[i], 30.0) { mut ui => ui.box(Style { w: .Px(20.0), h: .Px(10.0), bg: Color { r: 255 } }) } }
+    }
+}
+
+test "a sign hangs over its place once the box is known, and not over what is behind the eye or too far" {
+    provide { std.sys.Host } {
+        let app = App.new<NameTags, u64>(NameTags { }, test_fonts()?, 400.0, 300.0)
+        for t in 0..3u64 { let _ = app.frame(t.to_f64() * 16.0, name_tags, { mut _s, move _m, mut _w => }) }
+        let boxes = app.list.cmds.filter({ c => c is .Fill { rect, .. } && rect.w == 20.0 })
+        let .Some(p) = LOOKS.spot(V3 { }, 400.0, 300.0) else { assert false; return }
+        assert boxes.len() == 1
+        assert boxes[0] is .Fill { rect, .. } && (rect.x + 10.0 - p.x).abs() <= 0.51 && (rect.y + 10.0 - p.y).abs() <= 0.51
+    }
+}

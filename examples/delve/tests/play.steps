@@ -1,0 +1,33 @@
+# The title shows the world from above. In the game one walks, jumps, digs and builds, with keys, two thumbs and a gamepad.
+tap Play
+expect 0 of 12 crystals
+wait 1200
+expect state.stands is true
+press W
+wait 300
+release W
+finger 1 Walk
+finger 1 Walk 0,-60
+expect state.stick.y is 1
+lift 1
+tap Jump
+wait 100
+expect state.stands is false
+wait 900
+expect state.stands is true
+key F
+expect state.flies is true
+key Pad Y
+expect state.flies is false
+tap Brick, 20
+expect state.hand is 4
+key Pad R
+expect state.hand is 5
+# A finger that goes down turns the view to the ground, and a tap on the middle of the picture digs there.
+finger 1 A world of blocks. Drag to look around, tap to dig.
+finger 1 A world of blocks. Drag to look around, tap to dig. 0,300
+lift 1
+wait 300
+finger 1 A world of blocks. Drag to look around, tap to dig.
+lift 1
+expect state.dust is 0

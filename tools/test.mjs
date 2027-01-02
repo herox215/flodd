@@ -50,7 +50,7 @@ const TESTS = [
   { name: "check", run: "blood check", builds: true, quick: true },
   { name: "lint", run: "blood lint", builds: true, quick: true },
   { name: "blood", run: "blood test", builds: true, quick: true },
-  { name: "borders", run: "node tools/borders.mjs", quick: true },
+  { name: "borders", run: "node tools/borders.mjs", builds: true, quick: true },
   ...["written", "guide"].map(job => ({ name: job, run: `./flodd agent job ${job} | tee /dev/stderr | grep -q '"lines":\\[\\]'`, quick: true })),
   { name: "limits/web", run: "node tools/limits.mjs web/hello web/tasks", web: ["hello", "tasks"], builds: true, quick: true },
   { name: "limits/bare", run: "node tools/limits.mjs bare/hello", first: "BARE=1 platform/linux/build.sh hello", needs: ["linux"], builds: true },
@@ -58,9 +58,9 @@ const TESTS = [
   { name: "limits/speed", run: "node tools/limits.mjs speed", first: "blood build bench.main --opt z --lto full --strip-blame -o out/bench", needs: ["valgrind"], builds: true, quick: true },
 
   web("call", "code", "remote", "nearby", "tilt"), web("catch", "yard"), web("chat", "chat"), web("compute", "primes"), web("database", "notes"), web("decoder"), web("device", "device"),
-  web("effect", "effects"), web("found", "walks"), web("fox", "fox"), web("gear", "gear"), web("halves", "tasks", "hello"), web("install", "tasks", "walks"), web("lake", "lake"), web("marks", "walks"),
+  web("effect", "effects"), web("found", "walks"), web("fox", "fox"), web("gear", "gear"), web("halves", "tasks", "hello"), web("held"), web("install", "tasks", "walks"), web("lake", "lake"), web("lanterns", "lanterns"), web("marks", "walks"),
   web("letters", "notes"), web("look", "design"), web("matter", "tumble"), web("pictures", "tasks"), web("reader", "tasks", "gallery", "effects", "looks"), web("resize", "tasks"),
-  web("site", "tasks", "gallery", "blog"), web("space", "space"), web("system", "native"), web("vault", "vault"), web("views", "cinema"), web("words", "scripts"),
+  web("site", "tasks", "gallery", "blog"), web("space", "space"), web("sprites", "moths"), web("pads", "rivet"), web("pace", "fox"), web("system", "native"), web("vault", "vault"), web("views", "cinema"), web("words", "scripts"),
   { ...web("glass"), first: "platform/gpu/tests/glass.sh && out/glass/platform/web/build.sh fox", builds: true },
   { name: "web/picture", run: "node platform/first/picture_test.mjs" },
 

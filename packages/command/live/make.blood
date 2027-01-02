@@ -91,6 +91,7 @@ priv fn page(files: Files, out: str) needs { command.tools.System } fails { comm
     for path in command.tools.listed("examples/$app", ".blood")? {
         for part in command.read_text(path)?.split("\"") { if command.tools.is_picture(part) && !pictures.contains(part) { pictures.push(part.clone()) } }
     }
+    for path in command.tools.assets_of(app)? { pictures.push(path.clone()) }
     pictures.sort()
     let made = "${files.stamps(PAGE.to_vec().filter { k => k != ".blood" })?} ${std.text.join(pictures, " ")}"
     if std.sys.Fs.exists(mark)? && command.read_text(mark)? == made {

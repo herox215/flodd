@@ -1,0 +1,187 @@
+/// Physics for a game that is seen from the side: blocks and balls on a plane that fall, hit each other, pile up and come to rest.
+namespace flodd
+
+/// What [[Space.matter]] does in a space, on a page: it is the same simulation, with everything in one plane. Places are in pixels, counted to the right and down, and a
+/// turn is in degrees, clockwise, all as [[Sprite]] has them.
+///
+/// ```blood
+/// let _ = s.bodies.wall(400.0, 580.0, 800.0, 40.0)                                            // the ground
+/// for i in 0..8u64 { s.crates.push(s.bodies.block(600.0, 540.0 - i.to_f32() * 40.0, 40.0, 40.0)) }
+/// .Tick(seconds) => s.bodies.step(seconds)
+/// .Shoot => s.bodies.throw(s.bodies.ball(40.0, 300.0, 12.0, 4.0), 900.0, -200.0)
+/// let (x, y, turn) = s.bodies.place(crate)                                                    // for its sprite
+/// ```
+pub struct FlatBodies {
+    /// How much faster everything falls with each second, in pixels a second.
+    pub gravity: f32 = 900.0
+    pub friction: f32 = 0.6
+    /// Whom something hit in the last [[FlatBodies.step]], and how hard: by how much that changed its speed, in pixels a second. For a sound, or for what breaks.
+    /// What only lies on something is not in it.
+    pub hits: Vec<(u64, f32)> = []
+    priv world: matter.World = matter.World { ground: -1.0, flat: true }
+    priv plane: matter.Plane = matter.Plane.new()
+    priv lumps: Vec<Lump> = []
+    /// How far the game is beyond the last step, in seconds. It is 0 or less: the last step is the one that is going on.
+    priv late: f32 = 0.0
+    /// For how many that move the lengths of the simulation were chosen.
+    priv fitted: u64 = 0
+    priv moving: u64 = 0
+}
+
+/// Where one is after the last step, where it was before, and how fast it is.
+@derive(Copy)
+priv struct Lump { x: f32, y: f32, turn: f32, old_x: f32, old_y: f32, old_turn: f32, vx: f32 = 0.0, vy: f32 = 0.0, density: f32 }
+
+/// What a saved game has of them. `gone` is for one that was taken away, whose number stays its own.
+@derive(Copy, Keep)
+priv struct Kept { x: f32 = 0.0, y: f32 = 0.0, turn: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0, radius: f32 = 0.0, density: f32 = 0.0, vx: f32 = 0.0, vy: f32 = 0.0, gone: bool = false }
+@derive(Keep)
+priv struct KeptFlat { gravity: f32 = 900.0, friction: f32 = 0.6, all: Vec<Kept> = [] }
+
+impl Keep for FlatBodies {
+    fn keep(x: Self, mut out: Vec<u8>) {
+        let all: Vec<Kept> = []
+        for i in 0..x.lumps.len() {
+            let (n, b) = (x.lumps[i], x.world.bodies[i + 1])
+            let (w, h, radius) = (std.simd.f32x4.lane(b.u, 3) * 2.0 * METRE, std.simd.f32x4.lane(b.v, 3) * 2.0 * METRE, std.simd.f32x4.lane(b.at, 3) * METRE)
+            all.push(Kept { x: n.x, y: n.y, turn: n.turn, w, h, radius, density: n.density, vx: n.vx, vy: n.vy, gone: std.simd.f32x4.lane(b.at, 1) < GONE_BELOW })
+        }
+        Keep.keep(KeptFlat { gravity: x.gravity, friction: x.friction, all }, mut out)
+    }
+    fn back(from: [u8], mut lost: Vec<str>) -> Option<Self> {
+        let .Some(kept) = Keep.back<KeptFlat>(from, mut lost) else { return .None }
+        let b = FlatBodies { gravity: kept.gravity, friction: kept.friction }
+        for k in kept.all {
+            let i = if k.radius > 0.0 { b.ball(k.x, k.y, k.radius, k.density) } else { b.block(k.x, k.y, k.w, k.h, k.density, k.turn) }
+            if k.gone { b.remove(i) } else if k.vx != 0.0 || k.vy != 0.0 { b.throw(i, k.vx, k.vy) }
+        }
+        .Some(b)
+    }
+}
+
+/// Pixels of a metre: the simulation is best at things that are about as large as one.
+priv const METRE: f32 = 32.0
+/// The simulation puts what was taken away below this.
+priv const GONE_BELOW: f32 = -900000.0
+/// More than this at once is a page that stood still, or a device that cannot keep up: that one shows it slower and not with fewer and fewer pictures.
+priv const STOOD_STILL: f32 = 0.05
+
+pub fn FlatBodies.new() -> FlatBodies { FlatBodies { } }
+
+/// Adds a block with its middle at `x`, `y`, and answers its number. It falls until something holds it. Twice the `density` is twice as heavy.
+pub fn FlatBodies.block(mut b: FlatBodies, x: f32, y: f32, w: f32, h: f32, density: f32 = 1.0, turn: f32 = 0.0) -> u64 {
+    let (hx, hy) = (std.f32.max(w, 0.1) * 0.5 / METRE, std.f32.max(h, 0.1) * 0.5 / METRE)
+    // As deep as it has to be to turn as a flat one does.
+    let hz = ((hx * hx + hy * hy) * 0.5).sqrt()
+    b.add(x, y, turn, V3 { x: hx, y: hy, z: hz }, 0.0, 0.5 / hz, density)
+}
+
+/// Adds a block that never moves: the ground, a wall, a slope.
+pub fn FlatBodies.wall(mut b: FlatBodies, x: f32, y: f32, w: f32, h: f32, turn: f32 = 0.0) -> u64 { b.block(x, y, w, h, 0.0, turn) }
+
+/// Adds a ball. One with a `density` of 0 never moves, such as the pin of a pinball table.
+pub fn FlatBodies.ball(mut b: FlatBodies, x: f32, y: f32, radius: f32, density: f32 = 1.0) -> u64 {
+    let r = std.f32.max(radius, 0.1) / METRE
+    b.add(x, y, 0.0, V3.all(r), r, 0.75 / r, density)
+}
+
+priv fn FlatBodies.add(mut b: FlatBodies, x: f32, y: f32, turn: f32, half: V3, radius: f32, share: f32, density: f32) -> u64 {
+    let a = turn * -0.5 * 0.017453292
+    let i = b.world.add(V3 { x: x / METRE, y: -y / METRE }, std.simd.f32x4.from_array([0.0, 0.0, a.sin(), a.cos()]), half, radius, share * density, true)
+    if density > 0.0 { b.moving += 1 }
+    b.lumps.push(Lump { x, y, turn, old_x: x, old_y: y, old_turn: turn, density })
+    i.to_u64() - 1
+}
+
+/// How many there have been, also those that are gone. They count from 0.
+pub fn FlatBodies.len(b: FlatBodies) -> u64 { b.lumps.len() }
+
+/// Moves everything on. It does so in steps of a 60th of a second, and [[FlatBodies.place]] says what lies between two of them, so a game runs alike on every screen.
+/// What is stacked up before the first one stands until something hits it.
+pub fn FlatBodies.step(mut b: FlatBodies, seconds: f32) {
+    b.hits.clear()
+    if b.moving == 0 { return }
+    if seconds > 0.0 { b.late += std.f32.min(seconds, STOOD_STILL) }
+    b.world.gravity = b.gravity / METRE
+    b.world.friction = b.friction
+    if b.fitted == 0 { b.world.settle_in_plane() } else if b.moving > b.fitted * 2 { b.world.fit() }
+    if b.fitted == 0 || b.moving > b.fitted * 2 { b.fitted = b.moving }
+    while b.late > 0.0 {
+        b.late -= matter.STEP
+        b.once()
+    }
+}
+
+priv fn FlatBodies.once(mut b: FlatBodies) {
+    for k in 0..b.world.rested.len() { b.note(b.world.rested[k].to_u64()) }
+    b.world.rested.clear()
+    b.world.step_in_plane(mut b.plane)
+    b.world.catch_fast()
+    for k in 0..b.world.awake.len() { b.note(b.world.awake[k].to_u64()) }
+    for k in 0..b.world.rested.len() { b.note(b.world.rested[k].to_u64()) }
+}
+
+/// Notes where one is, and whether something hit it.
+priv fn FlatBodies.note(mut b: FlatBodies, i: u64) {
+    if b.world.light[i].0 == 0.0 { return }
+    let (at, q, s) = (b.world.place(i), std.simd.f32x4.to_array(b.world.turns[i]), b.world.speeds[i])
+    let n = b.lumps[i - 1]
+    let (vx, vy) = (std.simd.f32x4.lane(s.a, 0) * METRE, -std.simd.f32x4.lane(s.a, 1) * METRE)
+    let (dx, dy, fall) = (vx - n.vx, vy - n.vy - b.gravity * matter.STEP, b.gravity * matter.STEP)
+    let hit = (dx * dx + dy * dy).sqrt()
+    if hit > std.f32.max(fall.abs(), SOFT * METRE) * 4.0 { b.hits.push((i - 1, hit)) }
+    b.lumps[i - 1] = Lump { x: at.x * METRE, y: -at.y * METRE, turn: std.f32.atan2(q[2], q[3]) * -114.59156, old_x: n.x, old_y: n.y, old_turn: n.turn, vx, vy, density: n.density }
+}
+
+/// Where the middle of one is, and how far it is turned.
+pub fn FlatBodies.place(b: FlatBodies, i: u64) -> (f32, f32, f32) {
+    let n = b.lumps[i]
+    let k = 1.0 + b.late / matter.STEP
+    // The short way round.
+    let turn = n.turn - n.old_turn
+    let turn = turn - std.f32.round(turn / 360.0) * 360.0
+    (n.old_x + (n.x - n.old_x) * k, n.old_y + (n.y - n.old_y) * k, n.old_turn + turn * k)
+}
+
+/// How fast it is, in pixels a second to the right and down.
+pub fn FlatBodies.speed(b: FlatBodies, i: u64) -> (f32, f32) { (b.lumps[i].vx, b.lumps[i].vy) }
+
+/// Lets it fly with this speed from now on. A wall stays where it is, and one that is gone stays gone.
+pub fn FlatBodies.throw(mut b: FlatBodies, i: u64, vx: f32, vy: f32) {
+    if b.world.light[i + 1].0 == 0.0 { return }
+    b.world.wake((i + 1).to_u32())
+    b.world.throw((i + 1).to_u32(), V3 { x: vx / METRE, y: -vy / METRE })
+    b.lumps[i].vx = vx
+    b.lumps[i].vy = vy
+}
+
+/// Throws all whose middle is within `reach` of a place away from there. `speed` is what one right beside it gets.
+pub fn FlatBodies.blast(mut b: FlatBodies, x: f32, y: f32, reach: f32, speed: f32) {
+    for i in 0..b.lumps.len() {
+        let (dx, dy) = (b.lumps[i].x - x, b.lumps[i].y - y)
+        let d = (dx * dx + dy * dy).sqrt()
+        if d >= reach { continue }
+        let k = speed * (1.0 - d / reach) / std.f32.max(d, 1.0)
+        b.throw(i, b.lumps[i].vx + dx * k, b.lumps[i].vy + dy * k)
+    }
+}
+
+/// Takes one away for good, and what lay on it falls. Nobody else gets its number.
+pub fn FlatBodies.remove(mut b: FlatBodies, i: u64) {
+    let n = (i + 1).to_u32()
+    if b.world.light[i + 1].0 > 0.0 { b.moving -= 1 }
+    b.world.remove(n)
+    b.world.put_away()
+}
+
+/// The one at a place, such as under a finger.
+pub fn FlatBodies.find(b: FlatBodies, x: f32, y: f32) -> Option<u64> {
+    for i in 1..b.world.bodies.len() {
+        let one = b.world.bodies[i]
+        let (at, u, v) = (std.simd.f32x4.to_array(one.at), std.simd.f32x4.to_array(one.u), std.simd.f32x4.to_array(one.v))
+        let (dx, dy) = (x / METRE - at[0], -y / METRE - at[1])
+        let inside = if at[3] > 0.0 { dx * dx + dy * dy <= at[3] * at[3] } else { (dx * u[0] + dy * u[1]).abs() <= u[3] && (dx * v[0] + dy * v[1]).abs() <= v[3] }
+        if inside { return .Some(i - 1) }
+    }
+    .None
+}

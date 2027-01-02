@@ -154,17 +154,26 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
   "The looks of Material and of iPhones", and `examples/looks`. Only when the person wants it; other blocks take `look.th`.
 - A design from Figma: gradients, corners that differ, coloured shadows, dashed or uneven borders and glass are `ui.look` right after the block, other shapes `ui.clip`, modes to mix `ui.blend`, and its fonts go into `"fonts"` of `flodd.json`: the guide, "Looks from a design tool", and `examples/design`.
 - A map is `ui.map` with `ui.pin`, one that turns and tilts `ui.map3d` with `ui.pin3d`, a map for offline `w.keep_pictures(tiles.around(..), .Kept)`, a soft shadow `ui.raised`: the guide, "Shadows and maps", and `examples/tour`.
-- Things in three dimensions, moving or to tap, are `ui.space` with `g.block`, `g.ball` and `g.model`, and `flodd model FILE.glb` brings a shape. Shadows are `g.shadows(0.8)`,
-  a picture on solids `g.picture("grass.jpg", 4.0) { mut g => .. }`, a figure that walks `g.figure(FOX, [FOX_WALK.at(t)], solid)`, water and floors that mirror `g.mirror`, metal `gloss: flodd.METAL` with
+- Things in three dimensions, moving or to tap, are `ui.space` with `g.block`, `g.ball` and `g.model`, and `flodd model FILE.glb` brings a shape, a large one with `--to assets` as a file. Shadows are `g.shadows(0.8)`, in a large world with a reach as in `g.shadows(0.8, 60.0)`,
+  a picture on solids `g.picture("grass.jpg", 4.0) { mut g => .. }`, a figure that walks `g.figure(FOX, [FOX_WALK.at(t)], solid)`, what it holds or wears `g.on_bone`, water and floors that mirror `g.mirror`, metal `gloss: flodd.METAL` with
   `g.sky`, lamps `g.lamp`, light around what glows `g.bloom`, and dust, smoke or sparks `g.spray`. Thousands that move are a `g.swarm`, or a `g.crowd` when a simulation moves them.
+  Shapes that the app builds while it runs, such as pieces of a world, are `g.mesh(id, changes, solid) { mut m => m.quad(a, b, c, d, color) }`, also in a `g.picture`: `examples/delve`, `examples/switchback`.
   Stones that fall, hit each other and pile up are `g.matter(s.round, s.throws) { mut m => m.block(solid) }`, and a push to `s.throws` throws a ball: `examples/tumble`.
+  Crates that a figure pushes, stands on and shoots at are `flodd.Bodies` in the state of the game: `examples/yard`.
   Up to a million small balls that bounce off each other, moved by the graphics chip alone after rules in GLSL, are `g.grains(RULES, flodd.Grains { count: 1000000 })`: `examples/dust`. All of it:
   the guide, "Things in three dimensions", `examples/space`, `examples/fox`, `examples/lake` and `examples/storm`. `Camera { coarse_if_slow: true }` lets weak
   chips draw a moving space coarser; without it the look never changes.
 - A game: keys that are held and gamepads are `w.hold(.Held)` with `s.held.has("W")`, a mouse that looks around
   `w.catch_mouse(.Mouse)` with `s.mouse.x` and `s.mouse.hit(.Left)`, several fingers `ui.touches`, `ui.stick` and `ui.trigger`, a beat for each picture
-  `ui.every_frame`, a figure that walls stop `s.walls.walk(mut s.hero, way, seconds)`, and what a shot hits `s.walls.ray(from, way)`: the guide, "Games", and `examples/yard`.
+  `ui.every_frame`, a figure that walls, hills (`walls.mesh`) and houses (`walls.model`) stop `s.walls.walk(mut s.hero, way, seconds)`, and what a shot hits `s.walls.ray(from, way)`: the guide, "Games", and `examples/yard`.
+  Names and bars of health over figures are `ui.over(camera, at) { .. }` after the space.
+  A gamepad trembles with `w.rumble(p.id, 1.0, 0.4, 200)`, and `p.hit("A")` of one in `s.held.pads` is for two who play together.
   Its steps for `flodd run` are `'press W'`, `'release W'`, `'stick left 0 1'`, `'finger 1 Walk'` and `'lift 1'`, and after `'system mouse'` and a tap `'mouse by 40,-10'` and `'press Mouse Left'`.
+- How long its pictures take, on any browser or phone: `flodd build release --platforms web`, then `flodd serve build/release/web --pace`, which prints a line every five seconds.
+- A game on a plane draws thousands of figures and shots with `ui.sprites` from one sheet of pictures, and `flodd.Near` says who is near whom: the guide, "Sprites", and `examples/moths`.
+- A game that runs and jumps takes `flodd.TileMap`, whose levels are text, and `flodd.Runner`: the guide, "Worlds of tiles", and `examples/rivet`.
+- A crowd that goes to the same goal asks one `flodd.FlowField` for its way: the guide, "Ways for a crowd", and `examples/hedgerow`.
+- Crates and balls that fall, pile up and are knocked over are `flodd.FlatBodies`: the guide, "Crates that fall", and `examples/jarbreak`.
 - Confetti, snow, sparks and other small things that fly over a page are `ui.particles`. They cost no build of the view.
 - An animation from a designer is `ui.lottie` after `flodd lottie FILE.json`, a shader `ui.effect` after `flodd effect FILE.frag`, or `ui.picture_effect` when it reads photos. `ui.space_effect` shows a space through one, such as a drawing with a pen: the guide, "Animations and effects from files", and `examples/effects`.
 - A video is `ui.video`, a web page inside the app `ui.web_page`, a GIF `ui.moving_image`: the guide, "Videos, moving pictures and web pages". An answer in Markdown is `ui.markdown`, numbers are `ui.chart`.
@@ -174,6 +183,7 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - A website that people should find has `"site": "https://example.com/"` in `flodd.json` and a file `web/paths`, `ui.label("What it shows")` before each picture that matters, and titles from `w.address`.
   The build makes the pages, the pictures of shared links and `sitemap.xml`. Several `"languages"`, `"unlisted"` pages and the address `404` are there too: the guide, "Found by search engines", and `examples/walks`.
 - People can install every website as an app. `"offline": true` in `flodd.json` lets it start without a network, and `web/icon.png` with 512 by 512 pixels, or a plain `web/icon.svg`, is its icon: the guide, "Install as an app".
+- A sound, a level or a table of the app itself lies in `assets/` and comes with `w.asset("jump.mp3", .Jump)`, its bytes in `w.reply()`.
 - Files, the clipboard, sounds, shortcuts of a keyboard, a web socket: the guide, "Files, sounds, shortcuts and lines to a server".
 - A token or password never goes into `w.save`: `w.keep_secret` and `w.secret`. Signing in with OAuth is `w.sign_in`, Touch ID or a fingerprint `w.confirm_person`, the microphone `w.record`: the guide, "Secrets, signing in and the microphone".
 - Messages from a server while the app is closed are `w.push_on`, purchases `w.buy`, a device with Bluetooth `w.find_bluetooth`. What Flodd has no block for is Java in `android/`, JavaScript in `web/` and Objective-C in `ios/` behind `w.call`, and `ui.native_view` for a view such as a live camera on Android and the web,

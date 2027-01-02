@@ -8,7 +8,7 @@ import { extname } from "node:path"
 import { createRequire } from "node:module"
 const { chromium } = createRequire(import.meta.url)("playwright")
 
-const KINDS = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".fonts": "application/octet-stream" }
+const KINDS = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".fonts": "application/octet-stream", ".txt": "text/plain" }
 const root = new URL("../../../", import.meta.url)
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://x").pathname.replace(/\/$/, "/index.html")
@@ -61,6 +61,14 @@ const tests = {
     await (await picker).setFiles({ name: "list.csv", mimeType: "text/csv", buffer: Buffer.from("a;b\n1;2") })
     await says("list.csv: 7 bytes, text/csv")
   },
+  async "a file of the app is loaded when it asks for it"() {
+    const { page, tap, says } = await open()
+    const loaded = () => page.evaluate(() => performance.getEntriesByType("resource").filter(e => /fox\.[0-9a-f]+\.txt$/.test(e.name)).length)
+    assert.equal(await loaded(), 0)
+    await tap("Read a file")
+    await says("8 lines in fox.txt")
+    assert.equal(await loaded(), 1)
+  },
   async "a text gets to the clipboard"() {
     const { page, tap, says } = await open()
     await tap("Copy")
@@ -106,6 +114,27 @@ const tests = {
     await tap("Play a tone")
     await says("Playing")
     await says("Played")
+  },
+  async "a sound comes from one side, is higher, and changes while it plays"() {
+    const { page, tap, says } = await open("", () => {
+      window.made = []
+      for (const kind of ["createGain", "createStereoPanner", "createBufferSource"]) {
+        const make = AudioContext.prototype[kind]
+        AudioContext.prototype[kind] = function () { const node = make.call(this); (made[kind] ??= []).push(node); return node }
+      }
+    })
+    // The first may come before the browser lets the speaker start.
+    await tap("Play a tone")
+    await says("Played")
+    await tap("Fly past")
+    await says("Flies past")
+    const now = () => page.evaluate(() => [made.createGain.at(-1).gain.value, made.createStereoPanner.at(-1).pan.value, made.createBufferSource.at(-1).playbackRate.value])
+    await page.waitForFunction(() => made.createStereoPanner?.length)
+    const [, left, high] = await now()
+    assert(left < -.5 && high > 1.1, `${left} ${high}`)
+    await says("Flew past")
+    const [, right, low] = await now()
+    assert(right > .8 && low < 1, `${right} ${low}`)
   },
   async "shortcuts reach the app, and other keys do not"() {
     const { page, says } = await open()

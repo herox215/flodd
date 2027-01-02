@@ -17,11 +17,11 @@ const FROM: str = "platform/web"
 priv const NO_ICON: str = "<link rel=\"icon\" href=\"data:,\">"
 priv const SCRIPTS: [str; 10] = ["screen.js", "typing.js", "history.js", "jobs.js", "decoder.js", "words.js", "reader.js", "translation.js", "print.js", "host.js"]
 /// Without a word from build.sh in DEVICE, see parts.blood, a page can do everything.
-priv const EVERYTHING: str = "share file photo note reminder place exact scan now database pick clip buzz awake keys held catch back online sound socket view own secret prove enter record stream talk full call push bluetooth fetch keep space surfaces shade figures crowds sky mirrors lamps bloom sprays effect samples turn looks behind matter compute sets tables states contrast"
+priv const EVERYTHING: str = "share file photo note reminder place exact scan now database pick clip buzz awake keys held rumble asset catch back online sound socket view own secret prove enter record stream talk full call push bluetooth fetch keep space surfaces shade figures crowds built sky mirrors lamps bloom sprays effect samples sprites turn looks behind matter compute sets tables states contrast"
 /// The script for each of them.
-priv const FOR_DEVICE: [(str, str); 31] = [
+priv const FOR_DEVICE: [(str, str); 32] = [
     ("fetch.js", "fetch"), ("keep.js", "keep secret"), ("share.js", "share file"), ("photo.js", "photo"), ("note.js", "note push"), ("place.js", "place exact"), ("scan.js", "scan"),
-    ("now.js", "now"), ("database.js", "database"), ("gear.js", "pick clip buzz awake full keys back online"), ("held.js", "held"), ("catch.js", "catch"), ("sound.js", "sound"), ("socket.js", "socket"), ("views.js", "view"),
+    ("now.js", "now"), ("database.js", "database"), ("gear.js", "pick clip buzz awake full keys back online"), ("held.js", "held rumble"), ("catch.js", "catch"), ("asset.js", "asset"), ("sound.js", "sound"), ("socket.js", "socket"), ("views.js", "view"),
     ("secret.js", "secret"), ("prove.js", "prove"), ("enter.js", "enter"), ("record.js", "record"), ("stream.js", "stream"), ("talk.js", "talk"), ("space.js", "space"), ("effect.js", "effect"), ("look.js", "looks"), ("behind.js", "behind"), ("matter.js", "matter"), ("compute.js", "compute"),
     ("call.js", "call push purchases bluetooth own"), ("own.js", "own"), ("push.js", "push"), ("bluetooth.js", "bluetooth"),
 ]
@@ -204,7 +204,9 @@ priv fn inline(id: str, text: str) -> str { "<script type=\"text/plain\" id=\"$i
 fn page(app: str, module: str, release: bool = false) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { command.Refused, std.sys.IoError } {
     let uses = device()
     let data = uses.contains("database")
-    let text = smaller(template(app, "page.html", if data { INLINE } else { "" }, uses)?)?.replace("/*WASM*/", b64(std.sys.Fs.read(module)?))
+    let inside: Vec<str> = []
+    for path in assets_of(app)? { inside.push("${quoted(name_of(path))}: Uint8Array.from(atob(\"${b64(std.sys.Fs.read(path)?)}\"), c => c.charCodeAt(0))") }
+    let text = smaller(template(app, "page.html", "${if data { INLINE } else { "" }}${asset_list(inside)}", uses)?)?.replace("/*WASM*/", b64(std.sys.Fs.read(module)?))
     if data {
         let worker = smaller_script(command.read_text("$FROM/database_worker.js")?)?
         text = text.replace("</body>", "${inline("worker", worker)}${inline("sqlite", b64(std.sys.Fs.read(SQLITE)?))}</body>")
@@ -219,6 +221,9 @@ fn page(app: str, module: str, release: bool = false) -> str needs { std.sys.Env
     }
     text.replace("/*PICTURES*/", std.text.join(pictures, "\n"))
 }
+
+/// Where asset.js finds the files of the app: their addresses, or their bytes in a page of one file.
+priv fn asset_list(files: Vec<str>) -> str { if files.is_empty() { "" } else { "\nDEVICE.assets = { ${std.text.join(files, ", ")} }" } }
 
 /// Puts a file in the folder of the website under a name with the hash of its content, and answers that name. It stands in addresses as it is.
 fn put_named(folder: str, bytes: Vec<u8>, stem: str, ending: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -265,7 +270,14 @@ fn site(app: str, module: str, to: str, pages_file: str, release: bool = false) 
     if pages.any({ p => p.address == NOWHERE && p.text != pages[0].text }) { uses.push("missing") }
     let halves = command.small.halves_in(std.sys.Fs.read(module)?)
     if halves is .Some(_) { uses.push("halves") }
-    let text = template(app, "site.html", if data.is_empty() { "" } else { FILED.replace("SCRIPT", data[0]).replace("SQLITE", data[1]) }, uses)?
+    let assets: Vec<str> = []
+    let addresses_of: Vec<str> = []
+    for path in assets_of(app)? {
+        let file = put_file(folder, path, stem_of(path))?
+        addresses_of.push("${quoted(name_of(path))}: ${quoted(file)}")
+        assets.push(file)
+    }
+    let text = template(app, "site.html", "${if data.is_empty() { "" } else { FILED.replace("SCRIPT", data[0]).replace("SQLITE", data[1]) }}${asset_list(addresses_of)}", uses)?
     if !listing.site.is_empty() {
         if own_preview(app)? is .Some(file) { listing.preview = put_file(folder, file, "preview")? }
         for i in 0..pages.len() {
@@ -340,6 +352,7 @@ fn site(app: str, module: str, to: str, pages_file: str, release: bool = false) 
     for p in pages { put_page(folder, text, p, packed.0, listing)? }
     if worker.is_empty() { return }
     files.append_move(data)
+    files.append_move(assets)
     let scripts: Vec<str> = []
     for part in worker { scripts.push(command.read_text("$FROM/$part")?) }
     let script = std.text.join(scripts, "\n")
