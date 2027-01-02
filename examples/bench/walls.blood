@@ -1,0 +1,59 @@
+/// Figures that walk through a large town, and shots that hit its houses: what `flodd.Walls` takes of a game.
+namespace bench
+
+/// Ground, 60 x 60 houses with a chimney and a fence, and lamps on the streets: `houses` * `houses` * 4 + 1 things.
+fn town(houses: u64) -> flodd.Walls {
+    let walls = flodd.Walls.new()
+    let wide = houses.to_f32() * 12.0
+    walls.block(flodd.Solid { at: flodd.V3.of(0.0, -0.5, 0.0), size: flodd.V3.of(wide + 40.0, 1.0, wide + 40.0) })
+    for i in 0..houses * houses {
+        let (x, z) = ((i % houses).to_f32() * 12.0 - wide * 0.5, (i / houses).to_f32() * 12.0 - wide * 0.5)
+        let high = 3.0 + (i * 7 % 5).to_f32()
+        walls.block(flodd.Solid { at: flodd.V3.of(x, high * 0.5, z), size: flodd.V3.of(7.0, high, 6.0), turn: flodd.V3 { y: (i % 4).to_f32() * 10.0 } })
+        walls.block(flodd.Solid { at: flodd.V3.of(x + 1.0, high + 0.5, z), size: flodd.V3.of(0.6, 1.0, 0.6) })
+        walls.block(flodd.Solid { at: flodd.V3.of(x, 0.15, z + 4.5), size: flodd.V3.of(5.0, 0.3, 0.2) })
+        walls.ball(flodd.Solid { at: flodd.V3.of(x + 6.0, 2.5, z + 6.0), size: flodd.V3.all(0.5) })
+    }
+    walls
+}
+
+/// So many pictures of a game in which 200 figures walk and 1,000 shots fly. Answers a sum of what came out, in hundredths.
+fn walk_town(walls: flodd.Walls, rounds: u64) -> (u64, u64, u64) {
+    let all: Vec<flodd.Walker> = []
+    for i in 0..200u64 { all.push(flodd.Walker { at: flodd.V3.of((i % 20).to_f32() * 12.0 - 114.0, 0.1, (i / 20).to_f32() * 12.0 - 54.0) }) }
+    let (sum, walked, shot) = (0.0f32, 0u64, 0u64)
+    for r in 0..rounds {
+        let t0 = std.perf.now_ns()
+        for i in 0..all.len() {
+            let turn = (i * 37 + r / 40 * 90).to_f32() * 0.0174533
+            let who = all[i]
+            walls.walk(mut who, flodd.V3 { x: turn.cos() * 5.0, z: turn.sin() * 5.0 }, 0.0166667)
+            all[i] = who
+        }
+        let t1 = std.perf.now_ns()
+        for i in 0..1000u64 {
+            let turn = (i * 7 + r).to_f32() * 0.1
+            let from = all[i % all.len()].at.plus(flodd.V3 { y: 1.6 })
+            if walls.ray(from, flodd.V3 { x: turn.cos(), y: 0.05, z: turn.sin() }, 200.0) is .Some(hit) { sum += hit.far + hit.solid.to_f32() * 0.001 }
+        }
+        walked += t1 - t0
+        shot += std.perf.now_ns() - t1
+    }
+    for who in all { sum += who.at.x.abs() + who.at.z.abs() }
+    ((sum * 100.0).to_u64(), walked, shot)
+}
+
+/// The time of both for towns of three sizes.
+fn walls_report() -> str {
+    let out = ""
+    for houses in [8u64, 30, 60] {
+        let walls = town(houses)
+        let t0 = std.perf.now_ns()
+        let again = town(houses)
+        let built = std.perf.now_ns() - t0
+        let rounds: u64 = if houses > 50 { 20 } else { 60 }
+        let (sum, walked, shot) = walk_town(walls, rounds)
+        out.push("town of ${again.len()}\tbuilt in ${built / 1000}\t200 figures ${walked / rounds / 1000}\t1000 shots ${shot / rounds / 1000}\tsum $sum\n")
+    }
+    out
+}

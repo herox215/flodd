@@ -244,3 +244,58 @@ test "wherever it walks and jumps in a heap of blocks, it is never in one" {
         }
     }
 }
+
+/// A heap of turned blocks and balls, some of them very large or thin.
+priv fn heap(count: u64, mut seed: u64) -> Walls {
+    let w = Walls.new()
+    for i in 0..count { let s = lump(mut seed); if i % 5 == 4 { w.ball(s) } else { w.block(s) } }
+    w
+}
+
+priv fn lump(mut seed: u64) -> Solid {
+    let wide = if chance(mut seed) < 0.1 { 30.0f32 } else { 2.0 }
+    Solid {
+        at: V3.of(chance(mut seed) * 40.0 - 20.0, chance(mut seed) * 6.0, chance(mut seed) * 40.0 - 20.0)
+        turn: if chance(mut seed) < 0.5 { V3 { } } else { V3.of(chance(mut seed) * 360.0, chance(mut seed) * 360.0, chance(mut seed) * 360.0) }
+        size: V3.of(0.1 + chance(mut seed) * wide, 0.1 + chance(mut seed) * 2.0, 0.1 + chance(mut seed) * wide)
+    }
+}
+
+/// All walls by their number, for a look at each.
+priv fn Walls.each_one(w: Walls) -> Vec<Wall> { let all: Vec<Wall> = []; for i in 0..w.all.len() { all.push(w.all[w.slots[i].to_u64()]) }; all }
+
+test "the boxes around walls leave out none that a ray or a figure meets, also after some moved" {
+    let seed = 4711u64
+    for count in [0u64, 1, 7, 8, 9, 16, 23, 24, 100, 255, 256, 600] {
+        let w = heap(count, mut seed)
+        for _ in 0..count / 3 { w.move_block((chance(mut seed) * count.to_f32()).to_u64(), lump(mut seed)) }
+        let all = w.each_one()
+        for i in 0..all.len() { assert all[i].number.to_u64() == i }
+        for _ in 0..200u64 {
+            let from = V3.of(chance(mut seed) * 60.0 - 30.0, chance(mut seed) * 8.0, chance(mut seed) * 60.0 - 30.0)
+            let way = V3.of(chance(mut seed) - 0.5, if chance(mut seed) < 0.3 { 0.0 } else { chance(mut seed) - 0.5 }, if chance(mut seed) < 0.3 { 0.0 } else { chance(mut seed) - 0.5 })
+            if way == (V3 { }) { continue }
+            let most = if chance(mut seed) < 0.5 { 1.0e9f32 } else { chance(mut seed) * 20.0 }
+            let found = w.ray(from, way, most)
+            let way = V3 { }.plus(way, 1.0 / way.length())
+            let best: Option<Hit> = .None
+            for k in 0..all.len() {
+                let d = all[k].at.plus(from, -1.0)
+                let (far, normal) = if all[k].round > 0.0 { ball_met(d, d.dot(way), all[k].round, way) } else { block_met(all[k], d, way) }
+                if far >= 0.0 && far <= (if best is .Some(b) { b.far } else { most }) { best = .Some(Hit { solid: k, at: from.plus(way, far), normal, far }) }
+            }
+            assert found == best
+        }
+        for _ in 0..20u64 {
+            let who = Walker { at: V3.of(chance(mut seed) * 30.0 - 15.0, 8.0, chance(mut seed) * 30.0 - 15.0) }
+            let same = who
+            for i in 0..60u64 {
+                let way = V3.of(chance(mut seed) * 12.0 - 6.0, 0.0, chance(mut seed) * 12.0 - 6.0)
+                if i % 20 == 10 { who.jump(1.0); same.jump(1.0) }
+                w.walk(mut who, way, 0.0166667)
+                same.walk_on(way, 0.0166667) { _, _ => all.clone() }
+                assert who == same
+            }
+        }
+    }
+}
