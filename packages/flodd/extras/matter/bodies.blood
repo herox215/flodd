@@ -123,7 +123,7 @@ priv fn Bodies.once(mut b: Bodies, share: f32) {
         if way.length() == 0.0 && !b.world.has(n + 1, matter.AWAKE) { continue }
         b.world.wake_around(n + 1, way.length() * share + BEFORE)
         // What it falls in a step comes on top, so that the step ends where the app wants it.
-        b.world.throw(n + 1, V3 { y: 0.6 * b.gravity * matter.STEP }.plus(way, share / matter.STEP))
+        b.world.throw(n + 1, V3 { y: matter.FALLS * b.gravity * matter.STEP }.plus(way, share / matter.STEP))
     }
     b.world.step(matter.alone)
     b.world.catch_fast()

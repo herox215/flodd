@@ -34,7 +34,7 @@ test "nothing falls before the first throw, and a throw breaks what it hits" {
     y.draw(-300.0, 0.0)
     assert y.pull == flodd.Lean { x: -DRAWN, y: 0.0 } && y.shoot() && !y.shoot()
     y.wait(1.0)
-    assert y.can_throw() && y.turnips == 6
+    assert y.can_throw() && y.turnips == 7
     // A turnip does not lie there for ever.
     y.wait(7.0)
     assert y.things[y.things.len() - 1].kind is .Gone

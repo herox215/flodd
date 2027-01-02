@@ -16,8 +16,10 @@ namespace flodd.matter
 
 /// A step in seconds.
 pub const STEP: f32 = 0.016666668
-/// Parts of a step. With fewer of them a high tower cannot carry itself.
-priv const PARTS: u64 = 5
+/// Parts of a step. With fewer of them what is heavy sinks into what carries it.
+priv const PARTS: u64 = 3
+/// How far something that starts to fall gets in a step, for the speed that it has in the end.
+pub const FALLS: f32 = 0.6666667
 
 @inline(always)
 priv fn all(v: f32) -> simd<f32, 4> { std.simd.f32x4.splat(v) }

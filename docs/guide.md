@@ -1214,6 +1214,7 @@ ui.trigger(style, .Shoot) { mut ui => ui.text("Shoot", th.body()) }          // 
 
   `throw`, `blast` and `remove` are there too, `hits` says what hit something in the last step and how hard, and a saved game has all of them where they were. They are blocks and balls: a hill or
   a model is no wall for them, and nothing holds two of them together. 1,000 that fall on a heap and lie on each other take about 1 ms for each picture on one core, and what came to rest next to nothing.
+  A heap stays a heap, also when each crate lies half beside the one below.
   It is 40 KB of a compressed web app, of which `g.matter` in the same app uses most.
 - Hills, roads and houses of any shape: `walls.mesh(solid) { mut m => hill(mut m) }` with the same body as `g.mesh`, or `walls.model(HOUSE, solid)` with a shape from a file. Each face is a wall then, which
   holds on the side from which it is seen. Hills of 20,000 faces take 20 ms to build, 0.5 µs for each picture of a figure, and 0.3 µs for a shot. Solids are quicker where they do, and hold from all sides.

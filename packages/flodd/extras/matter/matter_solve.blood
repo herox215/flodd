@@ -38,6 +38,8 @@ priv struct Share {
     marks: Vec<u32> = []
     /// Pairs that touch, with the places of both in this share, and the same in fours.
     links: Vec<(u32, u32, u32)> = []
+    /// The links before they are sorted, and how deep down each of them is.
+    deep: Vec<(f32, (u32, u32, u32))> = []
     fours: Vec<Fours> = []
     bundles: Vec<Bundle> = []
     /// The jobs of [[World.look]] that belong to this share, and contacts with other shares.
@@ -53,11 +55,30 @@ priv struct Share {
 
 priv fn Share.empty(mut s: Share) { s.who.clear(); s.who.push(0) }
 
-/// Puts the contacts into fours. A solid has a bit for each open bundle that it is in.
+/// Puts the contacts into fours, the highest first. So all that weighs on a solid is known before the solid hands it on, and a heap stands that
+/// falls apart in any other order. A solid has a bit for each open bundle that it is in.
 @inline(never)
-fn Share.bundle(mut w: Share) {
-    w.marks.clear()
-    for _ in w.who { w.marks.push(0) }
+fn Share.bundle(mut w: Share, pairs: [Pair], touches: [Touch], bodies: [Body]) {
+    let (top, end) = (std.f32.INFINITY, -std.f32.INFINITY)
+    while w.deep.len() < w.links.len() { w.deep.push((0.0, (0, 0, 0))) }
+    for i in 0..w.links.len() {
+        let l = w.links[i]
+        let y = 0.0 - bodies[pairs[l.0.to_u64()].a.to_u64()].at.lane(1) - touches[l.0.to_u64()].p0.lane(1)
+        top = std.f32.min(top, y)
+        end = std.f32.max(end, y)
+        w.deep[i] = (y, l)
+    }
+    let k = 255.0 / std.f32.max(end - top, 1.0e-9)
+    let place: [u32; 257] = [0; 257]
+    for (y, _) in w.deep[0..w.links.len()] { place[bin(y, top, k) + 1] += 1 }
+    for i in 0..256u64 { place[i + 1] += place[i] }
+    for (y, l) in w.deep[0..w.links.len()] {
+        let b = bin(y, top, k)
+        w.links[place[b].to_u64()] = l
+        place[b] += 1
+    }
+    while w.marks.len() < w.who.len() { w.marks.push(0) }
+    for i in 0..w.who.len() { w.marks[i] = 0 }
     w.fours.clear()
     let slot: [u64; 32] = [0; 32]
     let count: [u64; 32] = [0; 32]
@@ -210,17 +231,18 @@ priv struct Spin { au: simd<f32, 4>, av: simd<f32, 4>, aw: simd<f32, 4>, bu: sim
 @derive(Copy)
 priv struct Soft { rate: simd<f32, 4>, mass: simd<f32, 4>, keep: simd<f32, 4>, by_time: simd<f32, 4>, most: simd<f32, 4>, sink: simd<f32, 4> }
 
-/// One point: with `soft`, solids that are in each other go apart slowly, and those with a gap may close it.
+/// One point: those with a gap may close it, and with `soft`, solids that are in each other go apart slowly.
 @inline(always)
 priv fn press(mut k: Point, s: Spin, m: simd<f32, 4>, ia: simd<f32, 4>, ib: simd<f32, 4>, soft: bool, h: Soft, moved: simd<f32, 4>, du: simd<f32, 4>, dv: simd<f32, 4>, dw: simd<f32, 4>, eu: simd<f32, 4>, ev: simd<f32, 4>, ew: simd<f32, 4>) -> Spin {
     let none = all(0.0)
     let v = s.near + sum3(k.bx, k.by, k.bz, s.bu, s.bv, s.bw) - sum3(k.ax, k.ay, k.az, s.au, s.av, s.aw)
+    let gap = k.gap + moved + sum3(k.bx, k.by, k.bz, eu, ev, ew) - sum3(k.ax, k.ay, k.az, du, dv, dw)
+    let apart = gap > none
+    let close = pick(apart, gap * h.by_time, none)
     let l = if soft {
-        let gap = k.gap + moved + sum3(k.bx, k.by, k.bz, eu, ev, ew) - sum3(k.ax, k.ay, k.az, du, dv, dw)
-        let apart = gap > none
-        let bias = pick(apart, gap * h.by_time, vmin(none, vmax(h.rate * (gap + h.sink), h.most)))
+        let bias = close + vmin(none, vmax(h.rate * (gap + h.sink), h.most))
         k.push - k.mass * pick(apart, all(1.0), h.mass) * (v + bias) - pick(apart, none, h.keep) * k.push
-    } else { k.push - k.mass * v }
+    } else { k.push - k.mass * (v + close) }
     let l = vmax(l, none)
     let d = l - k.push
     k.push = l
@@ -237,14 +259,9 @@ priv fn pass(mut bundles: [Bundle], mut speeds: [Twin], moved: [Twin], soft: boo
     for k in mut bundles {
         let (ax, ay, az, ma, au, av, aw, ia) = load(speeds, k.who.a)
         let (bx, by, bz, mb, bu, bv, bw, ib) = load(speeds, k.who.b)
-        let far = none
-        let (du, dv, dw, eu, ev, ew) = (none, none, none, none, none, none)
-        if soft {
-            let (x, y, z, _, u, v, w, _) = load(moved, k.who.a)
-            let (p, q, r, _, s, t, o, _) = load(moved, k.who.b)
-            far = sum3(k.nx, k.ny, k.nz, p - x, q - y, r - z)
-            du = u; dv = v; dw = w; eu = s; ev = t; ew = o
-        }
+        let (x, y, z, _, du, dv, dw, _) = load(moved, k.who.a)
+        let (p, q, r, _, eu, ev, ew, _) = load(moved, k.who.b)
+        let far = sum3(k.nx, k.ny, k.nz, p - x, q - y, r - z)
         let m = ma + mb
         // Friction first: it can hold as much as the contact carried last.
         let most = mu * (k.p0.push + k.p1.push + k.p2.push + k.p3.push)
@@ -313,19 +330,23 @@ priv fn Share.open(mut s: Share, pairs: [Pair], touches: [Touch], bodies: [Body]
         s.kept.push(REST)
         s.moved.push(REST)
     }
-    s.bundle()
+    s.bundle(pairs, touches, bodies)
     prepare(s.fours, mut s.bundles, pairs, touches, bodies, s.speeds, mut s.kept)
 }
 
-/// The part of the step up to the contacts with other shares: from the end of the part before, if there was one, over all contacts once.
+/// The part of the step up to the contacts with other shares: from the end of the part before, if there was one, over all contacts of this one.
 @inline(never)
 priv fn Share.push_on(mut s: Share, part: u64, gravity: f32, soft: Soft, friction: f32) {
     let h = STEP / PARTS.to_f32()
     let down = four(0.0, -gravity * h, 0.0, 0.0)
     let time = four(h, h, h, 0.0)
-    if part > 0 { s.drift(time) }
-    if part == PARTS { pass(mut s.bundles, mut s.speeds, s.moved, false, soft, friction); return }
-    if part > 0 { s.note() }
+    if part > 0 {
+        s.drift(time)
+        // Without what pushes solids apart, so that nothing keeps that speed. Contacts with other shares have this only at the end.
+        pass(mut s.bundles, mut s.speeds, s.moved, false, soft, friction)
+        if part == PARTS { return }
+        s.note()
+    }
     for i in 1..s.speeds.len() {
         // What the contacts did in the last part of the step happens again before the next one looks at them. `kept` is then what the speed was
         // without that, so that [[Share.note]] can tell what they do now.
@@ -350,12 +371,12 @@ priv fn Share.note(mut s: Share) {
 priv const PLACE: u32 = 0x03ff_ffff
 
 /// Contacts between two shares have their solids in a share of their own, which takes them over for a moment.
-priv fn borrow(mut c: Share, home: [u32], shares: [Share], far: bool) {
+priv fn borrow(mut c: Share, home: [u32], shares: [Share]) {
     for i in 1..c.who.len() {
         let h = home[c.who[i].to_u64()]
         let (k, j) = ((h >> 26).to_u64(), (h & PLACE).to_u64())
         c.speeds[i] = shares[k].speeds[j]
-        if far { c.moved[i] = shares[k].moved[j] }
+        c.moved[i] = shares[k].moved[j]
     }
 }
 
@@ -515,12 +536,12 @@ fn World.solve(mut w: World, crew: |mut World, u64| -> ()) {
             w.shares[s].kept[j] = Twin { a: k.a + w.between.kept[i].a, b: k.b + w.between.kept[i].b }
         }
     }
-    // One more time than there are parts, without what pushes solids apart, so that nothing keeps that speed.
+    // One more time than there are parts, for what is left to do at the end of the last one.
     for part in 0..=PARTS {
         w.now = .Push(part, soft)
         crew(mut w, count)
         if !any { continue }
-        borrow(mut w.between, w.home, w.shares, part < PARTS)
+        borrow(mut w.between, w.home, w.shares)
         pass(mut w.between.bundles, mut w.between.speeds, w.between.moved, part < PARTS, soft, w.friction)
         hand_back(w.between, w.home, mut w.shares)
     }

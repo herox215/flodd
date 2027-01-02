@@ -37,7 +37,7 @@ pub fn World.step_in_plane(mut w: World, mut p: Plane) {
     w.steps += 1
     if w.awake.is_empty() { return }
     w.shares[0].link(w.found, w.pairs, w.touches, w.bodies, w.speeds, w.light, w.home, mut w.flags, 0.6 * w.scale.unit)
-    w.shares[0].bundle()
+    w.shares[0].bundle(w.pairs, w.touches, w.bodies)
     let soft = w.softness()
     p.open(w)
     for part in 0..=PARTS { p.push(part, w.gravity, soft, w.friction) }
@@ -241,30 +241,34 @@ priv fn spot_of(x: simd<f32, 4>, y: simd<f32, 4>, gap: simd<f32, 4>, push: simd<
     Spot { a, b, gap, mass: pick(on, all(1.0) / vmax(mass + ia * a * a + ib * b * b, all(1.0e-9)), all(0.0)), push }
 }
 
-/// One part of the step, as in [[Share.push_on]]. The last one is without what pushes solids apart, so that nothing keeps that speed.
-@inline(never)
+/// One part of the step, as in [[Share.push_on]].
 priv fn Plane.push(mut p: Plane, part: u64, gravity: f32, h: Soft, friction: f32) {
     let time = all(STEP / PARTS.to_f32())
     let down = four(0.0, -gravity, 0.0, 0.0) * time
-    if part > 0 { for i in 1..p.speeds.len() { p.moved[i] = mad(p.speeds[i], time, p.moved[i]) } }
-    if part < PARTS {
-        for i in 1..p.speeds.len() {
-            let k = if part > 0 { p.kept[i] + p.speeds[i] } else { p.kept[i] }
-            let v = p.speeds[i] + down + k
-            p.speeds[i] = v
-            p.kept[i] = k - v
-        }
+    if part > 0 {
+        for i in 1..p.speeds.len() { p.moved[i] = mad(p.speeds[i], time, p.moved[i]) }
+        p.pass(false, h, friction)
+        if part == PARTS { return }
     }
-    let (soft, mu) = (part < PARTS, all(friction))
+    for i in 1..p.speeds.len() {
+        let k = if part > 0 { p.kept[i] + p.speeds[i] } else { p.kept[i] }
+        let v = p.speeds[i] + down + k
+        p.speeds[i] = v
+        p.kept[i] = k - v
+    }
+    p.pass(true, h, friction)
+}
+
+/// Goes over all contacts once, as [[pass]] does.
+@inline(never)
+priv fn Plane.pass(mut p: Plane, soft: bool, h: Soft, friction: f32) {
+    let mu = all(friction)
     for k in mut p.bundles {
         let (ax, ay, aw, _) = gather(p.speeds, k.who.a)
         let (bx, by, bw, _) = gather(p.speeds, k.who.b)
-        let (far, da, db) = (all(0.0), all(0.0), all(0.0))
-        if soft {
-            let (x, y, u, _) = gather(p.moved, k.who.a)
-            let (q, r, v, _) = gather(p.moved, k.who.b)
-            far = mad(k.ny, r - y, k.nx * (q - x)); da = u; db = v
-        }
+        let (x, y, da, _) = gather(p.moved, k.who.a)
+        let (q, r, db, _) = gather(p.moved, k.who.b)
+        let far = mad(k.ny, r - y, k.nx * (q - x))
         // Friction first: it can hold as much as the contact carried last.
         let most = mu * (k.p0.push + k.p1.push)
         let v = k.nx * (by - ay) - k.ny * (bx - ax) + k.rb * bw - k.ra * aw
@@ -291,12 +295,13 @@ priv fn Plane.push(mut p: Plane, part: u64, gravity: f32, h: Soft, friction: f32
 priv fn push_apart(mut k: Spot, near: simd<f32, 4>, aw: simd<f32, 4>, bw: simd<f32, 4>, soft: bool, h: Soft, far: simd<f32, 4>, da: simd<f32, 4>, db: simd<f32, 4>) -> simd<f32, 4> {
     let none = all(0.0)
     let v = near + k.b * bw - k.a * aw
+    let gap = k.gap + far + k.b * db - k.a * da
+    let apart = gap > none
+    let close = pick(apart, gap * h.by_time, none)
     let l = if soft {
-        let gap = k.gap + far + k.b * db - k.a * da
-        let apart = gap > none
-        let bias = pick(apart, gap * h.by_time, vmin(none, vmax(h.rate * (gap + h.sink), h.most)))
+        let bias = close + vmin(none, vmax(h.rate * (gap + h.sink), h.most))
         k.push - k.mass * pick(apart, all(1.0), h.mass) * (v + bias) - pick(apart, none, h.keep) * k.push
-    } else { k.push - k.mass * v }
+    } else { k.push - k.mass * (v + close) }
     let l = vmax(l, none)
     let d = l - k.push
     k.push = l
@@ -316,11 +321,10 @@ priv fn Plane.close(mut p: Plane, mut w: World) {
             w.touches[c].slide = four(rub[l], 0.0, 0.0, 0.0)
         }
     }
-    w.shares[0].speeds.clear()
-    w.shares[0].moved.clear()
-    for i in 0..p.speeds.len() {
+    while w.shares[0].speeds.len() < p.speeds.len() { w.shares[0].speeds.push(REST); w.shares[0].moved.push(REST) }
+    for i in 1..p.speeds.len() {
         let (v, m) = (std.simd.f32x4.to_array(p.speeds[i]), std.simd.f32x4.to_array(p.moved[i]))
-        w.shares[0].speeds.push(Twin { a: four(v[0], v[1], 0.0, 0.0), b: four(0.0, 0.0, v[2], 0.0) })
-        w.shares[0].moved.push(Twin { a: four(m[0], m[1], 0.0, 0.0), b: four(0.0, 0.0, m[2], 0.0) })
+        w.shares[0].speeds[i] = Twin { a: four(v[0], v[1], 0.0, 0.0), b: four(0.0, 0.0, v[2], 0.0) }
+        w.shares[0].moved[i] = Twin { a: four(m[0], m[1], 0.0, 0.0), b: four(0.0, 0.0, m[2], 0.0) }
     }
 }
