@@ -82,8 +82,8 @@ struct FloddGpu {
 
 - (void)waitFor:(int)kind { dispatch_group_wait(compiled[kind], DISPATCH_TIME_FOREVER); }
 
-// The functions of a file. With BUILT the app brings all of them along, compiled for this system by library.sh.
-#ifdef BUILT
+// The functions of a file. With LIBRARY the app brings all of them along, compiled for this system by library.sh.
+#ifdef LIBRARY
 #define SHADERS(source) [self.device newLibraryWithURL:[NSBundle.mainBundle URLForResource:@"shaders" withExtension:@"metallib"] error:&error]
 #else
 #define SHADERS(source) [self.device newLibraryWithSource:@(source) options:nil error:&error]

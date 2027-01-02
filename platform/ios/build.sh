@@ -57,7 +57,7 @@ code=$PWD/$made/app.a
 (cd "$from" && blood build "$name" "${blood[@]}" --emit staticlib --target $blood_target -o "$code")
 if [ $where != mac ]; then
   sh $gpu/library.sh $sdk "${target/arm64/air64}" "$made" "${c[@]}"
-  if [ -f "$made/shaders.metallib" ]; then c+=(-DBUILT); cp "$made/shaders.metallib" "$files_to/"; fi
+  if [ -f "$made/shaders.metallib" ]; then c+=(-DLIBRARY); cp "$made/shaders.metallib" "$files_to/"; fi
 fi
 if [ -n "$calls" ]; then c+=("-DCALLS=$calls"); more+=("$here/call.m"); fi # not for the shaders above
 common=(-target "$target" -isysroot "$root" -Wall -Wextra -Werror "${c[@]}" -include "$made/app.h" -I"$made" -I"$here" -I"$desk" -I"$gpu")
