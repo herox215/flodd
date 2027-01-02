@@ -153,3 +153,23 @@ test "nothing is so fast that it gets through a wall" {
         }
     }
 }
+
+test "in a game that is seen from above only a hit is a hit, and one that is taken away while it moves holds nothing" {
+    let b = FlatBodies.new()
+    b.gravity = 0.0
+    let (one, two) = (b.ball(0.0, 0.0, 16.0), b.ball(100.0, 0.0, 16.0))
+    b.throw(one, 200.0, 0.0)
+    b.step(0.0 / 0.0)
+    let heard: Vec<u64> = []
+    for _ in 0..60u64 { b.step(0.016666668); for h in b.hits { heard.push(h.0) } }
+    assert heard.len() == 2 && heard.contains(one) && heard.contains(two)
+    let b = FlatBodies.new()
+    let _ = b.wall(0.0, 100.0, 1000.0, 20.0)
+    let (low, high) = (b.block(0.0, 74.0, 32.0, 32.0), b.block(0.0, 42.0, 32.0, 32.0))
+    for _ in 0..120u64 { b.step(0.016666668) }
+    b.throw(low, 0.5, 0.0)
+    b.step(0.016666668)
+    b.remove(low)
+    for _ in 0..120u64 { b.step(0.016666668) }
+    assert (b.place(high).1 - 74.0).abs() < 2.0
+}

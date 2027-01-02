@@ -322,7 +322,7 @@ fn World.settle_with(mut w: World, crew: |mut World, u64| -> ()) {
         if y.abs() < 0.5 { continue }
         let (up, down) = if y > 0.0 { (p.b.to_u64(), p.a.to_u64()) } else { (p.a.to_u64(), p.b.to_u64()) }
         let b = box[up]
-        if firm[down] && y.abs() > level && b.lane(0) < slop && b.lane(1) < slop && b.lane(2) > -slop && b.lane(3) > -slop { firm[up] = true }
+        if firm[down] && w.is_calm(up) && y.abs() > level && b.lane(0) < slop && b.lane(1) < slop && b.lane(2) > -slop && b.lane(3) > -slop { firm[up] = true }
     }
     let load: Vec<f32> = Vec.filled(count, 0.0)
     for i in 1..count { if firm[i] && w.light[i].0 > 0.0 { load[i] = w.gravity * STEP / PARTS.to_f32() / w.light[i].0 } }
@@ -343,6 +343,12 @@ fn World.settle_with(mut w: World, crew: |mut World, u64| -> ()) {
     for n in w.awake { if firm[n.to_u64()] { w.flags[n.to_u64()] &= ~AWAKE; w.calm.push(n) } }
     w.put_away()
     w.woke = false
+}
+
+/// It is so slow that it may come to rest. Nobody threw it before the first step.
+priv fn World.is_calm(w: World, i: u64) -> bool {
+    let (s, unit) = (w.speeds[i], w.scale.unit)
+    dot(xyz(s.a), xyz(s.a)) + dot(xyz(s.b), xyz(s.b)) * 0.1 * unit * unit < 0.02 * unit * unit
 }
 
 /// Moves pairs to the still ones where both lie still, and forgets who rests now. Whoever moves has its pairs, so those of the ones in `calm` are all there is to look at.
@@ -543,7 +549,7 @@ pub fn World.blast(mut w: World, at: flodd.V3, reach: f32, speed: f32) {
         if w.light[i].0 == 0.0 { continue }
         let d = minus(xyz(w.bodies[i].at), at)
         let l = length(d)
-        if l > reach { continue }
+        if !(l < reach) { continue }
         w.wake(i.to_u32())
         let k = speed * (1.0 - l / reach) / std.f32.max(l, 0.05 * reach)
         let s = w.speeds[i]
@@ -588,9 +594,22 @@ fn World.wake_around(mut w: World, n: u32, near: f32) {
 /// How fast it is.
 fn World.pace(w: World, i: u64) -> flodd.V3 { xyz(w.speeds[i].a) }
 
-/// Takes a solid out for good. [[World.put_away]] must follow.
+/// Takes a solid out for good, and wakes all that it touched. [[World.put_away]] must follow.
 fn World.remove(mut w: World, n: u32) {
     let i = n.to_u64()
+    let k: u64 = 0
+    while k < w.still_pairs.len() {
+        let p = w.still_pairs[k]
+        if p.a != n && p.b != n { k += 1; continue }
+        w.wake(p.a ^ p.b ^ n)
+        let last = w.still_pairs.len() - 1
+        w.still_pairs[k] = w.still_pairs[last]
+        w.still_touches[k] = w.still_touches[last]
+        w.still_pairs.truncate(last)
+        w.still_touches.truncate(last)
+    }
+    // One that moves has its pairs among those of the last step, and what lies on it may rest.
+    for k in 0..w.pairs.len() { let p = w.pairs[k]; if p.a == n || p.b == n { w.pairs[k].n = 0; if p.n > 0 { w.wake(p.a ^ p.b ^ n) } } }
     w.flags[i] &= ~(AWAKE | LARGE)
     w.large.retain { k => k != n }
     w.light[i] = (0.0, 0.0)

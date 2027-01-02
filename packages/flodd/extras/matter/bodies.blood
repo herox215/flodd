@@ -67,6 +67,8 @@ impl Keep for Bodies {
 priv const LED: f32 = 1000000.0
 /// Whoever is so close to one that the app leads wakes before the two touch.
 priv const BEFORE: f32 = 0.05
+/// What changes a speed by less than four times this is no hit, also where nothing falls.
+priv const SOFT: f32 = 0.16
 /// How far from a figure a body still counts as touched, because the two are kept apart.
 priv const IN_REACH: f32 = 0.03
 
@@ -100,7 +102,7 @@ pub fn Bodies.len(b: Bodies) -> u64 { b.lumps.len() }
 pub fn Bodies.step(mut b: Bodies, seconds: f32) {
     b.hits.clear()
     if b.moving == 0 { return }
-    b.late += std.f32.clamp(seconds, 0.0, STOOD_STILL)
+    if seconds > 0.0 { b.late += std.f32.min(seconds, STOOD_STILL) }
     b.world.gravity = b.gravity
     b.world.friction = b.friction
     if b.fitted == 0 { b.world.settle() } else if b.moving > b.fitted * 2 { b.world.fit() }
@@ -144,7 +146,7 @@ priv fn Bodies.note(mut b: Bodies, i: u64) {
     if l.density <= 0.0 || l.gone { return }
     let fall = b.gravity * matter.STEP
     let hit = speed.plus(l.speed, -1.0).plus(V3 { y: fall }).length()
-    if hit > fall * 4.0 && !l.led { b.hits.push((i, hit)) }
+    if hit > std.f32.max(fall.abs(), SOFT) * 4.0 && !l.led { b.hits.push((i, hit)) }
     b.lumps[i] = Crate { at, turn: b.world.turns[i + 1], old_at: l.at, old_turn: l.turn, speed, still: false, ..l }
 }
 
@@ -207,10 +209,6 @@ pub fn Bodies.lead(mut b: Bodies, i: u64, to: Solid) {
 pub fn Bodies.remove(mut b: Bodies, i: u64) {
     if b.lumps[i].gone { return }
     let n = (i + 1).to_u32()
-    for k in 0..b.world.still_pairs.len() {
-        let p = b.world.still_pairs[k]
-        if p.a == n || p.b == n { b.world.wake(p.a ^ p.b ^ n) }
-    }
     if b.lumps[i].density > 0.0 { b.moving -= 1 }
     b.led.retain { k => k != i.to_u32() }
     b.world.remove(n)
@@ -225,11 +223,13 @@ pub fn Bodies.stand_in(mut b: Bodies, mut walls: Walls) {
     for i in 0..b.lumps.len() {
         let n = b.lumps[i]
         if n.still { continue }
-        let s = if n.gone { Solid { at: V3 { y: -1.0e6 } } } else { b.place(i) }
-        if n.wall == 0 {
+        // No figure rides on a ball, so whoever stood on one that is gone stays where they are, and falls.
+        let wall = if n.gone { round_of(Solid { at: V3 { y: -1.0e6 } }) } else if n.ball { round_of(b.place(i)) } else { wall_of(b.place(i)) }
+        // A game that was saved without its walls has new ones, which do not know it yet.
+        if n.wall == 0 || n.wall.to_u64() > walls.len() {
             b.lumps[i].wall = walls.len().to_u32() + 1
-            if n.ball { walls.ball(s) } else { walls.block(s) }
-        } else { walls.put_one(n.wall.to_u64() - 1, if n.ball { round_of(s) } else { wall_of(s) }) }
+            walls.take(wall)
+        } else { walls.put_one(n.wall.to_u64() - 1, wall) }
         // Between two steps it still moves.
         b.lumps[i].still = n.gone || n.old_at == n.at && std.simd.f32x4.to_array(n.old_turn) == std.simd.f32x4.to_array(n.turn)
     }

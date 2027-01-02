@@ -300,6 +300,36 @@ test "the boxes around walls leave out none that a ray or a figure meets, also a
     }
 }
 
+test "walls that come, move many at once and become balls are met where they are" {
+    let seed = 99u64
+    let (w, all): (Walls, Vec<Wall>) = (Walls.new(), [])
+    for _ in 0..60u64 {
+        for _ in 0..(chance(mut seed) * 30.0).to_u64() + 1 {
+            let wall = if chance(mut seed) < 0.3 { round_of(lump(mut seed)) } else { wall_of(lump(mut seed)) }
+            let n = (chance(mut seed) * all.len().to_f32()).to_u64()
+            if n == 0 || chance(mut seed) < 0.3 { w.take(wall); all.push(Wall { number: all.len().to_u32(), ..wall }) } else { w.put_one(n, wall); all[n] = Wall { number: n.to_u32(), ..wall } }
+        }
+        w.set_right()
+        let (n, s) = ((chance(mut seed) * all.len().to_f32()).to_u64(), lump(mut seed))
+        w.move_ball(n, s)
+        all[n] = Wall { number: n.to_u32(), ..round_of(s) }
+        assert w.each_one() == all
+        for _ in 0..40u64 {
+            let from = V3.of(chance(mut seed) * 60.0 - 30.0, chance(mut seed) * 8.0, chance(mut seed) * 60.0 - 30.0)
+            let way = V3.of(chance(mut seed) - 0.5, chance(mut seed) - 0.5, chance(mut seed) - 0.5)
+            let most = (chance(mut seed) + 0.1) * 40.0
+            let found = w.ray(from, way, most)
+            let (way, best) = (V3 { }.plus(way, 1.0 / way.length()), 0u64)
+            for wall in all {
+                let d = wall.at.plus(from, -1.0)
+                let far = wall_met(wall, d, d.dot(way), way).0
+                if far >= 0.0 && far <= most { most = far; best = wall.number.to_u64() + 1 }
+            }
+            assert (if found is .Some(h) { h.solid + 1 } else { 0 }) == best
+        }
+    }
+}
+
 /// A hill as a game would build it: 2 high, and each square has two faces.
 priv fn rise(x: f32, z: f32) -> f32 { 2.0 * std.f32.exp(-(x * x + z * z) * 0.06) }
 priv fn land(mut m: MeshBuilder) {

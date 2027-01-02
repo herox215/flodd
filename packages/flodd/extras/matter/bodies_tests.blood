@@ -148,3 +148,127 @@ test "a ball as fast as a shot stays in front of a thin wall" {
     b.run(1.0)
     for i in balls { assert b.place(i).at.x < 9.9 && b.place(i).at.y > 0.1 }
 }
+
+test "one that is taken away while it moves lets go of what rests on it" {
+    for steps in [0u64, 1, 2, 5] {
+        let b = tower(2)
+        b.run(2.0)
+        b.throw(1, V3 { x: 0.02 })
+        for _ in 0..steps { b.step(0.016666668) }
+        b.remove(1)
+        b.run(3.0)
+        assert b.place(2).at.near(V3 { y: 0.5 }, 0.1) && b.world.still_pairs.len() == 1
+    }
+}
+
+test "what is thrown before the first step flies, and a saved game goes on sliding" {
+    let b = tower(1)
+    b.throw(1, V3 { x: 8.0 })
+    b.run(0.2)
+    assert b.place(1).at.x > 1.0
+    let out: Vec<u8> = []
+    Keep.keep(b, mut out)
+    let lost: Vec<str> = []
+    let .Some(again) = Keep.back<Bodies>(out, mut lost) else { assert false }
+    b.run(1.0)
+    again.run(1.0)
+    assert b.place(1).at.x > 3.0 && again.place(1).at.near(b.place(1).at, 0.3)
+}
+
+test "a saved game whose walls were not saved with it puts its bodies into the new ones" {
+    let (b, walls) = (tower(2), Walls.new())
+    b.step(0.016666668)
+    b.stand_in(mut walls)
+    let (out, lost): (Vec<u8>, Vec<str>) = ([], [])
+    Keep.keep(b, mut out)
+    let .Some(again) = Keep.back<Bodies>(out, mut lost) else { assert false }
+    let fresh = Walls.new()
+    for _ in 0..2u64 { again.step(0.016666668); again.stand_in(mut fresh) }
+    assert fresh.len() == 3 && fresh.ray(V3 { y: 9.0 }, V3 { y: -1.0 }).map { move h => h.solid } == .Some(2)
+}
+
+test "a time that is no number, less than nothing or very long stops nothing" {
+    let b = tower(0)
+    let ball = b.ball(Solid { at: V3 { y: 5.0 } })
+    for seconds in [0.0f32 / 0.0, -5.0, 10.0, 0.0] { b.step(seconds) }
+    assert b.place(ball).at.y > 4.8
+    b.run(2.0)
+    assert b.place(ball).at.near(V3 { y: 0.5 }, 0.02)
+}
+
+test "where nothing falls only a hit is a hit" {
+    let b = Bodies.new()
+    b.gravity = 0.0
+    let (one, two) = (b.ball(Solid { }), b.ball(Solid { at: V3 { x: 3.0 } }))
+    b.throw(one, V3 { x: 6.0 })
+    let heard: Vec<u64> = []
+    for _ in 0..60u64 { b.step(0.016666668); for h in b.hits { heard.push(h.0) } }
+    assert heard.len() == 2 && heard.contains(one) && heard.contains(two)
+}
+
+test "who stands on one that is taken away falls to the floor, and one that comes down on a figure pushes it through none" {
+    let (b, walls) = (Bodies.new(), Walls.new())
+    let _ = b.wall(Solid { at: V3 { y: -0.05 }, size: V3 { x: 100.0, y: 0.1, z: 100.0 } })
+    let under = b.block(Solid { at: V3 { y: 0.5 } }, 1.0)
+    let who = Walker { at: V3 { y: 1.0 }, stands: true }
+    for k in 0..240u64 {
+        b.step(0.016666668)
+        b.stand_in(mut walls)
+        walls.walk(mut who, V3 { }, 0.016666668)
+        if k == 30 { assert who.stands && (who.at.y - 1.0).abs() < 0.01; b.remove(under) }
+        if k == 90 { assert who.stands && who.at.y.abs() < 0.01; let _ = b.block(Solid { at: V3 { y: 4.0 } }, 1.0) }
+        assert who.at.y > -0.01
+    }
+}
+
+priv fn luck(mut s: u64) -> f32 { s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (s >> 40).to_f32() / 16777216.0 }
+
+test "in any order of what a game does nothing gets lost, falls through the floor or hangs in the air" {
+    for seed in 1..7u64 {
+        let (s, b, walls, who) = (seed * 991, tower(0), Walls.new(), Walker { at: V3 { x: 1.0, y: 6.0 } })
+        let (live, lift): (u64, Option<(u64, V3)>) = (0, .None)
+        for round in 0..200u64 {
+            for _ in 0..(luck(mut s) * 4.0).to_u64() {
+                let (what, i) = ((luck(mut s) * 11.0).to_u64(), (luck(mut s) * b.len().to_f32()).to_u64())
+                let moves = !b.lumps[i].gone && i > 0
+                let at = V3.of(luck(mut s) * 12.0 - 6.0, 0.7 + luck(mut s) * 8.0, luck(mut s) * 12.0 - 6.0)
+                let size = V3.of(0.4 + luck(mut s), 0.4 + luck(mut s), 0.4 + luck(mut s))
+                match what {
+                    n if n < 4 => { let _ = b.block(Solid { at, size, turn: V3 { y: luck(mut s) * 90.0 } }, 0.2 + luck(mut s)); live += 1 }
+                    4 => { let _ = b.ball(Solid { at, size }, 0.2 + luck(mut s)); live += 1 }
+                    5 if moves => { b.remove(i); live -= 1; if lift is .Some(l) { if l.0 == i { lift = .None } } }
+                    6 => b.throw(i, at.plus(V3 { y: 4.0 }, -1.0))
+                    7 => b.knock(i, b.place(i).at.plus(size, 0.3), at)
+                    8 => b.blast(at, 3.0, 6.0)
+                    9 if moves && lift is .None => { lift = .Some((i, b.place(i).at)) }
+                    10 => {
+                        let (out, lost): (Vec<u8>, Vec<str>) = ([], [])
+                        Keep.keep(b, mut out)
+                        let .Some(again) = Keep.back<Bodies>(out, mut lost) else { assert false }
+                        b = move again
+                    }
+                    _ => {}
+                }
+            }
+            if lift is .Some((i, home)) { b.lead(i, Solid { at: home.plus(V3 { y: 1.0 + (round.to_f32() * 0.05).sin() }) }) }
+            b.step(luck(mut s) * 0.04)
+            b.stand_in(mut walls)
+            walls.walk(mut who, V3 { x: luck(mut s) * 4.0 - 2.0, z: luck(mut s) * 4.0 - 2.0 }, 0.016666668)
+            b.push(who, V3 { x: 2.0 }, 400.0, 0.016666668)
+            assert b.moving == live && who.at.y > -0.01
+            for i in 1..b.len() { assert b.place(i).at.y > 0.0 && b.place(i).at.length() < 70.0 && b.speed(i).length() < 100.0 }
+        }
+        b.run(12.0)
+        for i in 1..b.len() {
+            let span = b.world.spans[i + 1]
+            if b.lumps[i].gone || b.lumps[i].led || b.world.has((i + 1).to_u32(), matter.AWAKE) { continue }
+            // What it lies on may be the floor, which is one of them.
+            let held = false
+            for o in 0..b.len() {
+                let d = std.simd.f32x4.to_array(std.simd.f32x4.abs(b.world.bodies[o + 1].at - b.world.bodies[i + 1].at) - span - b.world.spans[o + 1])
+                held = held || o != i && !b.lumps[o].gone && d[0] < 0.06 && d[1] < 0.06 && d[2] < 0.06
+            }
+            assert held
+        }
+    }
+}

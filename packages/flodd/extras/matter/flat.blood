@@ -101,7 +101,7 @@ pub fn FlatBodies.len(b: FlatBodies) -> u64 { b.lumps.len() }
 pub fn FlatBodies.step(mut b: FlatBodies, seconds: f32) {
     b.hits.clear()
     if b.moving == 0 { return }
-    b.late += std.f32.clamp(seconds, 0.0, STOOD_STILL)
+    if seconds > 0.0 { b.late += std.f32.min(seconds, STOOD_STILL) }
     b.world.gravity = b.gravity / METRE
     b.world.friction = b.friction
     if b.fitted == 0 { b.world.settle_in_plane() } else if b.moving > b.fitted * 2 { b.world.fit() }
@@ -129,7 +129,7 @@ priv fn FlatBodies.note(mut b: FlatBodies, i: u64) {
     let (vx, vy) = (std.simd.f32x4.lane(s.a, 0) * METRE, -std.simd.f32x4.lane(s.a, 1) * METRE)
     let (dx, dy, fall) = (vx - n.vx, vy - n.vy - b.gravity * matter.STEP, b.gravity * matter.STEP)
     let hit = (dx * dx + dy * dy).sqrt()
-    if hit > fall * 4.0 { b.hits.push((i - 1, hit)) }
+    if hit > std.f32.max(fall.abs(), SOFT * METRE) * 4.0 { b.hits.push((i - 1, hit)) }
     b.lumps[i - 1] = Lump { x: at.x * METRE, y: -at.y * METRE, turn: std.f32.atan2(q[2], q[3]) * -114.59156, old_x: n.x, old_y: n.y, old_turn: n.turn, vx, vy, density: n.density }
 }
 
@@ -168,10 +168,6 @@ pub fn FlatBodies.blast(mut b: FlatBodies, x: f32, y: f32, reach: f32, speed: f3
 /// Takes one away for good, and what lay on it falls. Nobody else gets its number.
 pub fn FlatBodies.remove(mut b: FlatBodies, i: u64) {
     let n = (i + 1).to_u32()
-    for k in 0..b.world.still_pairs.len() {
-        let p = b.world.still_pairs[k]
-        if p.a == n || p.b == n { b.world.wake(p.a ^ p.b ^ n) }
-    }
     if b.world.light[i + 1].0 > 0.0 { b.moving -= 1 }
     b.world.remove(n)
     b.world.put_away()

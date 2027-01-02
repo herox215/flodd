@@ -244,8 +244,8 @@ pub fn Walls.walk(w: Walls, mut who: Walker, way: V3, seconds: f32) {
     if who.stands && who.ride.on > 0 && who.ride.on.to_u64() <= w.slots.len() && who.at == who.ride.left {
         let to = w.block_at(who.ride.on)
         let at = to.at.plus(to.a, who.ride.spot.x).plus(to.b, who.ride.spot.y).plus(to.c, who.ride.spot.z)
-        // Places are rounded, and who stands on what stands still must not creep.
-        if at.plus(who.at, -1.0).length() > 0.0001 { who.at = at }
+        // Places are rounded, and who stands on what stands still must not creep. A block that became a ball is gone, see [[Bodies.stand_in]].
+        if to.round == 0.0 && at.plus(who.at, -1.0).length() > 0.0001 { who.at = at }
     }
     who.walk_on(way, seconds) { middle, reach =>
         let near: Vec<Wall> = []
@@ -355,7 +355,8 @@ priv fn Walker.push_by(mut who: Walker, deep: f32, n: V3, r: f32) {
     let flat = (n.x * n.x + n.z * n.z).sqrt()
     if flat > 0.2 {
         who.at = who.at.plus(V3 { x: n.x, z: n.z }, std.f32.min(deep / flat, r) / flat)
-    } else {
+    } else if n.y > 0.0 || !who.stands {
+        // What comes down on a figure does not push it through the floor. Once it is deep enough in there, the way out is aside.
         who.at.y += deep / n.y
         if n.y < 0.0 { who.lift = std.f32.min(who.lift, 0.0) }
     }
