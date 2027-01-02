@@ -148,7 +148,8 @@ static Varying put(float3 at, float3 across, float3x3 turn, float3 mid, float4 i
             float4 lamp = more.all[14 + i * 2];
             float3 to = lamp.xyz - v.at;
             float reach = lamp.w + edge;
-            if (dot(to, to) < reach * reach) v.lamps |= 1u << i;
+            // What is behind a flat side gives it no light.
+            if (dot(to, to) < reach * reach && (!FLAT || dot(to, across) > 0)) v.lamps |= 1u << i;
         }
     }
 #endif

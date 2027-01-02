@@ -89,7 +89,8 @@ void put(vec3 at, vec3 across, mat3 turn, vec3 mid, vec4 ink, vec2 look) {
             vec4 lamp = u_more[14 + i * 2];
             vec3 to = lamp.xyz - v_at;
             float reach = lamp.w + edge;
-            if (dot(to, to) < reach * reach) v_lamps |= 1u << i;
+            // What is behind a flat side gives it no light.
+            if (dot(to, to) < reach * reach && (SEEN != 1 && SEEN != 4 || dot(to, v_across) > 0.0)) v_lamps |= 1u << i;
         }
     }
 #endif
