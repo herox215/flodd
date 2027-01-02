@@ -227,8 +227,10 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
                 ui.row(flodd.Style { w: .Fill, main: .Between, cross: .End }) { mut ui =>
                     ui.label("Walk")
                     ui.stick(s.stick, 132.0, th) { a => .Stick(a) }
-                    ui.button(if s.paused { "Go on" } else { "Pause" }, th, .Pause)
-                    ui.button("Measure", th, .Measure)
+                    ui.column(flodd.Style { cross: .End, gap: 8.0 }) { mut ui =>
+                        ui.button(if s.paused { "Go on" } else { "Pause" }, th, .Pause)
+                        ui.button("Measure", th, .Measure)
+                    }
                 }
             }
         }

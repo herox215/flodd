@@ -188,14 +188,14 @@ fn view(s: State, mut ui: flodd.Ui<Msg>) {
         }
         if s.page is .Play | .Trial { return }
         ui.column(flodd.Style { w: .Fill, h: .Fill, main: .Center, cross: .Center, pad: flodd.Insets.all(16.0) }) { mut ui =>
-            let card = flodd.Style { w: .Px(std.f32.min(window.w - 32.0, 520.0)), cross: .Center, gap: 14.0, pad: flodd.Insets.all(24.0), radius: 24.0, bg: th.surface.alpha(238) }
+            let card = flodd.Style { w: .Px(std.f32.min(window.w - 32.0, 520.0)), cross: .Center, gap: 14.0, pad: flodd.Insets.all(24.0), radius: 24.0, bg: th.surface.alpha(252) }
             ui.scroll(card) { mut ui => page(s, th, mut ui) }
         }
     }
 }
 
 priv fn plate(th: flodd.Theme, mut ui: flodd.Ui<Msg>, body: (mut flodd.Ui<Msg>) -> ()) {
-    ui.row(flodd.Style { pad: flodd.Insets { l: 14.0, t: 6.0, r: 14.0, b: 6.0 }, gap: 16.0, radius: 16.0, cross: .Center, bg: th.surface }, body)
+    ui.wrap(flodd.Style { pad: flodd.Insets { l: 14.0, t: 6.0, r: 14.0, b: 6.0 }, gap: 16.0, radius: 16.0, main: .Center, bg: th.surface }, body)
 }
 
 priv fn top(s: State, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
@@ -216,13 +216,13 @@ priv fn tools(s: State, window: flodd.Size, th: flodd.Theme, mut ui: flodd.Ui<Ms
         } else if g.hidden == 0 && g.ants.is_empty() && g.wave < WAVES {
             ui.button("Wave ${g.wave + 1} comes in ${std.f32.ceil(std.f32.max(g.calm, 0.0)).to_u64()} s", th, .Wave)
         } else if s.tool < SPADE { plate(th, mut ui) { mut ui => ui.text(PLANTS[s.tool].what, th.note()) } }
-        ui.row(flodd.Style { gap: 6.0 }) { mut ui =>
+        ui.wrap(flodd.Style { gap: 6.0, main: .Center }) { mut ui =>
             for k in 0..5u64 {
                 let (name, cost) = if k == SPADE { ("Spade", 0u64) } else { (PLANTS[k].name, PLANTS[k].cost) }
                 let bg = if s.tool == k { flodd.Color.hex(0xffe08a) } else { th.surface }
                 ui.key(k)
                 ui.label(if k == SPADE { name } else { "$name, $cost nectar" })
-                ui.tappable(flodd.Style { w: .Px(64.0), h: .Px(64.0), radius: 14.0, bg, main: .Center, cross: .Center }, .Tool(k)) { mut ui =>
+                ui.tappable(flodd.Style { w: .Least(64.0), h: .Least(64.0), radius: 14.0, bg, main: .Center, cross: .Center }, .Tool(k)) { mut ui =>
                     ui.column(flodd.Style { cross: .Center }) { mut ui =>
                         sample(k, sharpness(g, window), mut ui)
                         ui.text(if k == SPADE { "half" } else { "$cost" }, flodd.TextStyle { color: if cost > g.nectar { RED } else { th.text }, ..th.note() })
