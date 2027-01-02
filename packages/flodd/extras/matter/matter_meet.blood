@@ -210,7 +210,7 @@ fn World.look_some(w: World, mut found: Found) {
         }
         let (x0, x1) = (cell((p.x - e.x - wide) * k), cell((p.x + e.x + wide) * k))
         let (y0, y1) = (cell((p.y - e.y - wide) * k), cell((p.y + e.y + wide) * k))
-        let (z0, z1) = (cell((p.z - e.z - wide) * k), cell((p.z + e.z + wide) * k))
+        let (z0, z1) = if w.flat { (0i32, 0i32) } else { (cell((p.z - e.z - wide) * k), cell((p.z + e.z + wide) * k)) }
         let span = (x1 - x0 + 1).to_u32()
         let (x, y, z) = (all(p.x), all(p.y), all(p.z))
         let (ex, ey, ez) = (all(e.x + gap), all(e.y + gap), all(e.z + gap))

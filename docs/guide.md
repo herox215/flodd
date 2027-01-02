@@ -1320,10 +1320,10 @@ if s.bodies.find(f.x, f.y) is .Some(who) { s.bodies.remove(who) }               
 
 `examples/jarbreak` is such a game: a mole slings turnips at jars on stacked crates, and its benchmark throws them into 5,000 crates.
 
-- What is stacked before the first step stands until something hits it, and what rests costs nothing. 1,000 crates of which all move take 0.9 ms a step on a slow server, and 200 take 0.2 ms.
+- What is stacked before the first step stands until something hits it, and what rests costs nothing. 1,000 crates of which all move take 0.5 ms a step on a slow server, and 5,000 take 5 ms.
 - It always goes on in steps of a 60th of a second, and `place` says where things are in this very picture. So a game is no easier on a faster screen, and one with 120 pictures a second still shows a new one each time. Below 20 pictures a second it goes on slower.
 - Nothing gets through a wall, however fast it is. `blast(x, y, reach, speed)` throws all around a place away from it. `gravity` and `friction` can change at any time, and a `gravity` of 0 is a table seen from above.
-- A state with one in it can be saved like any other. An app with it takes 35 KB more, and one without it nothing.
+- A state with one in it can be saved like any other. An app with it takes 28 KB more, and one without it nothing.
 - What is missing: shapes other than blocks and balls, and anything that holds two of them together, such as a hinge or a rope. What `wall` makes cannot be moved. What is more than a thousand times as heavy as what it hits can throw it much too far. A `flodd.Runner` does not see the crates.
 
 ## Animations and effects from files

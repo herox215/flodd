@@ -1,0 +1,326 @@
+/// The steps of a world in which everything stays where z is 0 and only turns in that plane. It uses the same lists as in space. Two blocks touch in two points at most,
+/// and what one contact takes to solve is a third of what it is in space.
+namespace flodd.matter
+
+/// What [[World.step_in_plane]] works with. A speed is along x and y, and then how fast it turns.
+@derive(std.Default)
+pub struct Plane {
+    priv speeds: Vec<simd<f32, 4>> = []
+    priv kept: Vec<simd<f32, 4>> = []
+    priv moved: Vec<simd<f32, 4>> = []
+    priv bundles: Vec<Slim> = []
+}
+
+pub fn Plane.new() -> Plane { Plane { } }
+
+/// A point of four contacts: how a push turns each solid, the gap at the start of the step, what one unit of speed takes to stop, and the push so far.
+@derive(Copy)
+priv struct Spot { a: simd<f32, 4>, b: simd<f32, 4>, gap: simd<f32, 4>, mass: simd<f32, 4>, push: simd<f32, 4> }
+
+/// Four contacts as in [[Bundle]]. `ma` and `ia` are 1 by the mass and the inertia of the first solid. Friction works along `-ny`, `nx`.
+@derive(Copy)
+priv struct Slim {
+    who: Fours
+    nx: simd<f32, 4>, ny: simd<f32, 4>
+    ma: simd<f32, 4>, mb: simd<f32, 4>, ia: simd<f32, 4>, ib: simd<f32, 4>
+    p0: Spot, p1: Spot
+    ra: simd<f32, 4>, rb: simd<f32, 4>, rough: simd<f32, 4>, rub: simd<f32, 4>
+}
+
+/// [[World.settle]] for a plane.
+pub fn World.settle_in_plane(mut w: World) { w.settle_with(in_plane) }
+
+/// [[World.step]] for a plane.
+pub fn World.step_in_plane(mut w: World, mut p: Plane) {
+    w.begin(in_plane)
+    w.half = false
+    w.steps += 1
+    if w.awake.is_empty() { return }
+    w.shares[0].link(w.found, w.pairs, w.touches, w.bodies, w.speeds, w.light, w.home, mut w.flags, 0.6 * w.scale.unit)
+    w.shares[0].bundle()
+    let soft = w.softness()
+    p.open(w)
+    for part in 0..=PARTS { p.push(part, w.gravity, soft, w.friction) }
+    p.close(mut w)
+    let all_awake = w.awake.len() + 1 >= w.bodies.len()
+    move_on(mut w.shares[0], mut w.cells, w.grid, w.scale, mut w.bodies, mut w.spans, mut w.turns, mut w.seen, mut w.held, mut w.flags, mut w.speeds, mut w.moved, all_awake)
+    w.go()
+}
+
+/// The jobs of [[World.begin]].
+priv fn in_plane(mut w: World, count: u64) {
+    for i in 0..count {
+        match w.now {
+            .Look => {
+                let f = std.mem.take(mut w.found[i])
+                w.look_some(mut f)
+                w.found[i] = move f
+            }
+            .Meet => meet_in_plane(w.found[i], w.awake, mut w.from, mut w.to, mut w.pairs, mut w.touches, w.old_touches, w.bodies, w.moved, w.scale)
+            _ => w.fill(i)
+        }
+    }
+}
+
+/// [[meet_some]] for a plane.
+@inline(never)
+priv fn meet_in_plane(found: Found, awake: [u32], mut from: [u32], mut to: [u32], mut pairs: [Pair], mut touches: [Touch], old: [Touch], bodies: [Body], moved: [Twin], s: Scale) {
+    let end = found.start.to_u32()
+    for n in found.first..found.last {
+        let i = awake[n].to_u64()
+        from[i] = end
+        end = found.start.to_u32() + found.ends[n - found.first]
+        to[i] = end
+    }
+    for j in 0..found.pairs.len() {
+        let c = found.start + j
+        let p = found.pairs[j]
+        let t = if p.n > 0 { old[found.old[j].to_u64()] } else { NO_TOUCH }
+        let (a, b) = (p.a.to_u64(), p.b.to_u64())
+        if bodies[b].at.lane(3) > 0.0 { round(mut p, mut t, bodies[a], bodies[b], s.near) } else if p.slack <= 0.0 || !follow(mut p, mut t, bodies[a], bodies[b], moved[a], moved[b], s) { faces(mut p, mut t, bodies[a], bodies[b], s) }
+        pairs[c] = p
+        touches[c] = t
+    }
+}
+
+/// Moves the points of two blocks along with them. Answers whether that is enough.
+@inline
+priv fn follow(mut p: Pair, mut t: Touch, a: Body, b: Body, x: Twin, y: Twin, s: Scale) -> bool {
+    let (ta, tb) = (x.b.lane(2), y.b.lane(2))
+    let (fx, fy) = (b.at.lane(0) - a.at.lane(0), b.at.lane(1) - a.at.lane(1))
+    let (dx, dy) = (y.a.lane(0) - x.a.lane(0), y.a.lane(1) - x.a.lane(1))
+    if p.n == 0 {
+        p.slack -= far_in_plane(dx, dy) + (tb - ta).abs() * s.reach + ta.abs() * far_in_plane(fx, fy)
+        return p.slack > 0.0
+    }
+    // How a point goes away from the first one and how from the other one. `f` is where that was before.
+    let (gx, gy) = (fx - dx, fy - dy)
+    let (rx, ry) = (t.p0.lane(0), t.p0.lane(1))
+    p.slack -= far_in_plane(dx - tb * (ry - gy) + ta * ry, dy + tb * (rx - gx) - ta * rx) + (tb - ta).abs() * 1.5 * s.unit
+    if p.slack <= 0.0 { return false }
+    let (nx, ny) = (t.n.lane(0), t.n.lane(1))
+    for q in [0u64, 1] {
+        let r = std.simd.f32x4.to_array(if q == 0 { t.p0 } else { t.p1 })
+        let (ax, ay) = (-ta * r[1], ta * r[0])
+        let (bx, by) = (dx - tb * (r[1] - gy), dy + tb * (r[0] - gx))
+        let next = four(r[0] + (ax + bx) * 0.5, r[1] + (ay + by) * 0.5, 0.0, r[3] + nx * (bx - ax) + ny * (by - ay))
+        if q == 0 { t.p0 = next } else { t.p1 = next }
+    }
+    let (mx, my) = (nx - ta * ny, ny + ta * nx)
+    let k = 1.0 / far_in_plane(mx, my)
+    t.n = four(mx * k, my * k, 0.0, t.n.lane(3))
+    true
+}
+
+@inline(always)
+priv fn far_in_plane(x: f32, y: f32) -> f32 { (x * x + y * y).sqrt() }
+
+/// Where two blocks touch: one side of one of them, and the ends of the side of the other one that looks at it, as far as they lie over it.
+@inline(never)
+priv fn faces(mut p: Pair, mut t: Touch, a: Body, b: Body, s: Scale) {
+    let (au, av, bu, bv) = (std.simd.f32x4.to_array(a.u), std.simd.f32x4.to_array(a.v), std.simd.f32x4.to_array(b.u), std.simd.f32x4.to_array(b.v))
+    let (dx, dy) = (b.at.lane(0) - a.at.lane(0), b.at.lane(1) - a.at.lane(1))
+    let (r00, r01, r10, r11) = ((au[0] * bu[0] + au[1] * bu[1]).abs(), (au[0] * bv[0] + au[1] * bv[1]).abs(), (av[0] * bu[0] + av[1] * bu[1]).abs(), (av[0] * bv[0] + av[1] * bv[1]).abs())
+    let gaps = [
+        (au[0] * dx + au[1] * dy).abs() - au[3] - bu[3] * r00 - bv[3] * r01
+        (av[0] * dx + av[1] * dy).abs() - av[3] - bu[3] * r10 - bv[3] * r11
+        (bu[0] * dx + bu[1] * dy).abs() - bu[3] - au[3] * r00 - av[3] * r10
+        (bv[0] * dx + bv[1] * dy).abs() - bv[3] - au[3] * r01 - av[3] * r11
+    ]
+    let apart = std.f32.max(std.f32.max(gaps[0], gaps[1]), std.f32.max(gaps[2], gaps[3]))
+    if apart > s.near { p.n = 0; p.slack = apart - s.near; return }
+    // The sides of the first one are preferred, so that the choice does not go back and forth.
+    let best: u64 = if gaps[1] > gaps[0] { 1 } else { 0 }
+    for i in [2u64, 3] { if gaps[i] > gaps[best] + 0.004 * s.unit { best = i } }
+    let first = best < 2
+    let (n, side) = match best { 0 => (au, av), 1 => (av, au), 2 => (bu, bv), _ => (bv, bu) }
+    let (ou, ov) = if first { (bu, bv) } else { (au, av) }
+    let (dx, dy) = if first { (dx, dy) } else { (-dx, -dy) }
+    let sign: f32 = if n[0] * dx + n[1] * dy < 0.0 { -1.0 } else { 1.0 }
+    let (nx, ny) = (n[0] * sign, n[1] * sign)
+    let (qu, qv) = (ou[0] * nx + ou[1] * ny, ov[0] * nx + ov[1] * ny)
+    let (k, q, o, e) = if qu.abs() >= qv.abs() { (0u32, qu, ou, ov) } else { (1u32, qv, ov, ou) }
+    let h = if q > 0.0 { -o[3] } else { o[3] }
+    let (mx, my) = (dx + o[0] * h, dy + o[1] * h)
+    // Along the side of the one, and out of it.
+    let (at, out) = (mx * side[0] + my * side[1], mx * nx + my * ny - n[3])
+    let (along, rise) = ((e[0] * side[0] + e[1] * side[1]) * e[3], (e[0] * nx + e[1] * ny) * e[3])
+    let (was, count) = (p.n, 0u8)
+    let (ids, points, push) = (0u32, [all(0.0), all(0.0)], [0.0f32, 0.0])
+    for end in [-1.0f32, 1.0] {
+        let x = std.f32.clamp(at + along * end, -side[3], side[3])
+        let part = if x == at + along * end { end } else { (x - at) / along }
+        // The whole of it lies beside that side.
+        if part.abs() > 1.0 { continue }
+        let gap = out + rise * part
+        if gap >= s.near { continue }
+        let id = k + (if end > 0.0 { 2 } else { 0 }) + (if part != end { 4 } else { 0 }) + (if first { 8 } else { 0 })
+        let i = count.to_u64()
+        for j in 0..was.to_u32() { if t.n.lane(3).to_bits() >> (j * 8) & 255 == id { push[i] = t.push.lane(j.to_u64()) } }
+        ids |= id << (i.to_u32() * 8)
+        let (rx, ry) = (side[0] * x + nx * (n[3] + gap * 0.5), side[1] * x + ny * (n[3] + gap * 0.5))
+        points[i] = if first { four(rx, ry, 0.0, gap) } else { four(rx - dx, ry - dy, 0.0, gap) }
+        count += 1
+    }
+    let back: f32 = if first { 1.0 } else { -1.0 }
+    t = Touch { n: four(nx * back, ny * back, 0.0, std.f32.from_bits(ids)), slide: if was > 0 { t.slide } else { all(0.0) }, push: four(push[0], push[1], 0.0, 0.0), p0: points[0], p1: points[1], ..NO_TOUCH }
+    p.n = count
+    p.slack = if count == 0 { -1.0 } else { 0.03 * s.unit }
+}
+
+@inline(always)
+priv fn gather(from: [simd<f32, 4>], i: [u32; 4]) -> (simd<f32, 4>, simd<f32, 4>, simd<f32, 4>, simd<f32, 4>) { turn(from[i[0].to_u64()], from[i[1].to_u64()], from[i[2].to_u64()], from[i[3].to_u64()]) }
+
+@inline(always)
+priv fn scatter(mut to: [simd<f32, 4>], i: [u32; 4], x: simd<f32, 4>, y: simd<f32, 4>, z: simd<f32, 4>) {
+    let (a, b, c, d) = turn(x, y, z, all(0.0))
+    to[i[0].to_u64()] = a
+    to[i[1].to_u64()] = b
+    to[i[2].to_u64()] = c
+    to[i[3].to_u64()] = d
+}
+
+/// Works out all that stays the same during the step, and what the contacts did last to each solid.
+@inline(never)
+priv fn Plane.open(mut p: Plane, w: World) {
+    let (one, none, count) = (all(1.0), all(0.0), w.shares[0].who.len())
+    while p.speeds.len() < count { p.speeds.push(none); p.kept.push(none); p.moved.push(none) }
+    p.speeds.truncate(count)
+    for i in 1..count {
+        let v = w.speeds[w.shares[0].who[i].to_u64()]
+        p.speeds[i] = four(v.a.lane(0), v.a.lane(1), v.b.lane(2), 0.0)
+        p.kept[i] = none
+        p.moved[i] = none
+    }
+    p.bundles.clear()
+    for k in w.shares[0].fours {
+        let t: [Touch; 4] = [NO_TOUCH, NO_TOUCH, NO_TOUCH, NO_TOUCH]
+        let far: [simd<f32, 4>; 4] = [none, none, none, none]
+        // The count of its points, and 1 by mass and inertia of both.
+        let (n, m) = ([0.0f32, 0.0, 0.0, 0.0], [none, none, none, none])
+        for l in 0..4u64 {
+            if k.c[l] == 0 { continue }
+            let c = k.c[l].to_u64() - 1
+            let q = w.pairs[c]
+            let (a, b) = (w.light[q.a.to_u64()], w.light[q.b.to_u64()])
+            t[l] = w.touches[c]
+            n[l] = q.n.to_u32().to_f32()
+            far[l] = w.bodies[q.b.to_u64()].at - w.bodies[q.a.to_u64()].at
+            m[l] = four(if k.a[l] != 0 { a.0 } else { 0.0 }, if k.a[l] != 0 { a.1 } else { 0.0 }, if k.b[l] != 0 { b.0 } else { 0.0 }, if k.b[l] != 0 { b.1 } else { 0.0 })
+        }
+        let count = std.simd.f32x4.from_array(n)
+        let (ma, ia, mb, ib) = turn(m[0], m[1], m[2], m[3])
+        let (nx, ny, _, _) = turn(t[0].n, t[1].n, t[2].n, t[3].n)
+        let (rub, _, _, _) = turn(t[0].slide, t[1].slide, t[2].slide, t[3].slide)
+        let (dx, dy, _, _) = turn(far[0], far[1], far[2], far[3])
+        let (u0, u1, _, _) = turn(t[0].push, t[1].push, t[2].push, t[3].push)
+        let (on, on1) = (count > none, count > one)
+        let (x0, y0, _, g0) = turn(t[0].p0, t[1].p0, t[2].p0, t[3].p0)
+        let (x1, y1, _, g1) = turn(t[0].p1, t[1].p1, t[2].p1, t[3].p1)
+        let mass = ma + mb
+        let p0 = spot_of(x0, y0, g0, u0, on, nx, ny, dx, dy, mass, ia, ib)
+        let p1 = spot_of(x1, y1, g1, u1, on1, nx, ny, dx, dy, mass, ia, ib)
+        // Friction works in the middle of the points.
+        let half = pick(on1, all(0.5), one)
+        let (cx, cy) = ((x0 + x1) * half, (y0 + y1) * half)
+        let (ra, rb) = (cx * nx + cy * ny, (cx - dx) * nx + (cy - dy) * ny)
+        let rough = pick(on, one / vmax(mass + ia * ra * ra + ib * rb * rb, all(1.0e-9)), none)
+        let all_of = u0 + u1
+        let (fx, fy) = (nx * all_of - ny * rub, ny * all_of + nx * rub)
+        let (x, y, z, _) = gather(p.kept, k.a)
+        scatter(mut p.kept, k.a, x - fx * ma, y - fy * ma, z - (p0.a * u0 + p1.a * u1 + ra * rub) * ia)
+        let (x, y, z, _) = gather(p.kept, k.b)
+        scatter(mut p.kept, k.b, x + fx * mb, y + fy * mb, z + (p0.b * u0 + p1.b * u1 + rb * rub) * ib)
+        p.bundles.push(Slim { who: k, nx, ny, ma, mb, ia, ib, p0, p1, ra, rb, rough, rub })
+    }
+}
+
+@inline(always)
+priv fn spot_of(x: simd<f32, 4>, y: simd<f32, 4>, gap: simd<f32, 4>, push: simd<f32, 4>, on: simd<bool, 4>, nx: simd<f32, 4>, ny: simd<f32, 4>, dx: simd<f32, 4>, dy: simd<f32, 4>, mass: simd<f32, 4>, ia: simd<f32, 4>, ib: simd<f32, 4>) -> Spot {
+    let (a, b) = (x * ny - y * nx, (x - dx) * ny - (y - dy) * nx)
+    Spot { a, b, gap, mass: pick(on, all(1.0) / vmax(mass + ia * a * a + ib * b * b, all(1.0e-9)), all(0.0)), push }
+}
+
+/// One part of the step, as in [[Share.push_on]]. The last one is without what pushes solids apart, so that nothing keeps that speed.
+@inline(never)
+priv fn Plane.push(mut p: Plane, part: u64, gravity: f32, h: Soft, friction: f32) {
+    let time = all(STEP / PARTS.to_f32())
+    let down = four(0.0, -gravity, 0.0, 0.0) * time
+    if part > 0 { for i in 1..p.speeds.len() { p.moved[i] = mad(p.speeds[i], time, p.moved[i]) } }
+    if part < PARTS {
+        for i in 1..p.speeds.len() {
+            let k = if part > 0 { p.kept[i] + p.speeds[i] } else { p.kept[i] }
+            let v = p.speeds[i] + down + k
+            p.speeds[i] = v
+            p.kept[i] = k - v
+        }
+    }
+    let (soft, mu) = (part < PARTS, all(friction))
+    for k in mut p.bundles {
+        let (ax, ay, aw, _) = gather(p.speeds, k.who.a)
+        let (bx, by, bw, _) = gather(p.speeds, k.who.b)
+        let (far, da, db) = (all(0.0), all(0.0), all(0.0))
+        if soft {
+            let (x, y, u, _) = gather(p.moved, k.who.a)
+            let (q, r, v, _) = gather(p.moved, k.who.b)
+            far = mad(k.ny, r - y, k.nx * (q - x)); da = u; db = v
+        }
+        // Friction first: it can hold as much as the contact carried last.
+        let most = mu * (k.p0.push + k.p1.push)
+        let v = k.nx * (by - ay) - k.ny * (bx - ax) + k.rb * bw - k.ra * aw
+        let l = vmax(all(0.0) - most, vmin(most, k.rub - k.rough * v))
+        let d = l - k.rub
+        k.rub = l
+        let (fx, fy) = (all(0.0) - k.ny * d, k.nx * d)
+        ax = ax - fx * k.ma; ay = ay - fy * k.ma; aw = aw - k.ra * d * k.ia
+        bx = mad(fx, k.mb, bx); by = mad(fy, k.mb, by); bw = mad(k.rb * d, k.ib, bw)
+        let near = k.nx * (bx - ax) + k.ny * (by - ay)
+        let m = k.ma + k.mb
+        let d0 = push_apart(mut k.p0, near, aw, bw, soft, h, far, da, db)
+        aw = aw - k.p0.a * d0 * k.ia; bw = mad(k.p0.b * d0, k.ib, bw)
+        let d1 = push_apart(mut k.p1, mad(d0, m, near), aw, bw, soft, h, far, da, db)
+        aw = aw - k.p1.a * d1 * k.ia; bw = mad(k.p1.b * d1, k.ib, bw)
+        let (pa, pb) = ((d0 + d1) * k.ma, (d0 + d1) * k.mb)
+        scatter(mut p.speeds, k.who.a, ax - k.nx * pa, ay - k.ny * pa, aw)
+        scatter(mut p.speeds, k.who.b, mad(k.nx, pb, bx), mad(k.ny, pb, by), bw)
+    }
+}
+
+/// One point, as in [[press]]. Answers how much harder it pushes now.
+@inline(always)
+priv fn push_apart(mut k: Spot, near: simd<f32, 4>, aw: simd<f32, 4>, bw: simd<f32, 4>, soft: bool, h: Soft, far: simd<f32, 4>, da: simd<f32, 4>, db: simd<f32, 4>) -> simd<f32, 4> {
+    let none = all(0.0)
+    let v = near + k.b * bw - k.a * aw
+    let l = if soft {
+        let gap = k.gap + far + k.b * db - k.a * da
+        let apart = gap > none
+        let bias = pick(apart, gap * h.by_time, vmin(none, vmax(h.rate * (gap + h.sink), h.most)))
+        k.push - k.mass * pick(apart, all(1.0), h.mass) * (v + bias) - pick(apart, none, h.keep) * k.push
+    } else { k.push - k.mass * v }
+    let l = vmax(l, none)
+    let d = l - k.push
+    k.push = l
+    d
+}
+
+/// Remembers what each contact did, and hands the speeds to the world.
+@inline(never)
+priv fn Plane.close(mut p: Plane, mut w: World) {
+    for k in p.bundles {
+        let (u0, u1, u2, u3) = turn(k.p0.push, k.p1.push, all(0.0), all(0.0))
+        let (u, rub) = ([u0, u1, u2, u3], std.simd.f32x4.to_array(k.rub))
+        for l in 0..4u64 {
+            if k.who.c[l] == 0 { continue }
+            let c = k.who.c[l].to_u64() - 1
+            w.touches[c].push = u[l]
+            w.touches[c].slide = four(rub[l], 0.0, 0.0, 0.0)
+        }
+    }
+    w.shares[0].speeds.clear()
+    w.shares[0].moved.clear()
+    for i in 0..p.speeds.len() {
+        let (v, m) = (std.simd.f32x4.to_array(p.speeds[i]), std.simd.f32x4.to_array(p.moved[i]))
+        w.shares[0].speeds.push(Twin { a: four(v[0], v[1], 0.0, 0.0), b: four(0.0, 0.0, v[2], 0.0) })
+        w.shares[0].moved.push(Twin { a: four(m[0], m[1], 0.0, 0.0), b: four(0.0, 0.0, m[2], 0.0) })
+    }
+}

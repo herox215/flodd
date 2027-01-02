@@ -42,7 +42,7 @@ const SPRINGY: f32 = 10.5
 /// A level is columns of things: where each is, and what stands there from the ground up. C is a crate, D two beside each other, S a stone, T two posts, I the
 /// same with a jar between them, P a plank, J a jar and K two of them.
 const LEVELS: [str; 3] = ["560 CCJ 720 CJ 880 CCCJ", "540 TPJ 720 TPTPJ 930 SSJ", "500 CJ 640 IPJ 810 DPK 980 TPTPJ"]
-const GIVEN: [u64; 3] = [4, 5, 6]
+const GIVEN: [u64; 3] = [4, 5, 7]
 
 fn Yard.of(level: u64) -> Yard {
     let y = Yard { turnips: GIVEN[level] }
@@ -124,7 +124,7 @@ fn Yard.step(mut y: Yard, t: f32) {
     y.bodies.step(t)
     for k in 0..y.bodies.hits.len() {
         let (i, hard) = y.bodies.hits[k]
-        if y.things[i].kind is .Jar && hard > 260.0 { y.burst(i) }
+        if y.things[i].kind is .Jar && hard > 200.0 { y.burst(i) }
     }
     // A turnip lies for a while and is gone then, and so is what left the yard.
     for i in 1..y.things.len() {

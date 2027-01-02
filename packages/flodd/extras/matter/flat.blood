@@ -18,7 +18,8 @@ pub struct FlatBodies {
     /// Whom something hit in the last [[FlatBodies.step]], and how hard: by how much that changed its speed, in pixels a second. For a sound, or for what breaks.
     /// What only lies on something is not in it.
     pub hits: Vec<(u64, f32)> = []
-    priv world: matter.World = matter.World { ground: -1.0 }
+    priv world: matter.World = matter.World { ground: -1.0, flat: true }
+    priv plane: matter.Plane = matter.Plane.new()
     priv lumps: Vec<Lump> = []
     /// How far the game is beyond the last step, in seconds. It is 0 or less: the last step is the one that is going on.
     priv late: f32 = 0.0
@@ -103,7 +104,7 @@ pub fn FlatBodies.step(mut b: FlatBodies, seconds: f32) {
     b.late += std.f32.clamp(seconds, 0.0, STOOD_STILL)
     b.world.gravity = b.gravity / METRE
     b.world.friction = b.friction
-    if b.fitted == 0 { b.world.settle() } else if b.moving > b.fitted * 2 { b.world.fit() }
+    if b.fitted == 0 { b.world.settle_in_plane() } else if b.moving > b.fitted * 2 { b.world.fit() }
     if b.fitted == 0 || b.moving > b.fitted * 2 { b.fitted = b.moving }
     while b.late > 0.0 {
         b.late -= matter.STEP
@@ -114,21 +115,16 @@ pub fn FlatBodies.step(mut b: FlatBodies, seconds: f32) {
 priv fn FlatBodies.once(mut b: FlatBodies) {
     for k in 0..b.world.rested.len() { b.note(b.world.rested[k].to_u64()) }
     b.world.rested.clear()
-    b.world.step(matter.alone)
+    b.world.step_in_plane(mut b.plane)
     b.world.catch_fast()
     for k in 0..b.world.awake.len() { b.note(b.world.awake[k].to_u64()) }
     for k in 0..b.world.rested.len() { b.note(b.world.rested[k].to_u64()) }
 }
 
-/// Takes one back to the plane, from which the last bits of the numbers lead it away, and notes where it is.
+/// Notes where one is, and whether something hit it.
 priv fn FlatBodies.note(mut b: FlatBodies, i: u64) {
     if b.world.light[i].0 == 0.0 { return }
     let (at, q, s) = (b.world.place(i), std.simd.f32x4.to_array(b.world.turns[i]), b.world.speeds[i])
-    let l = std.f32.max((q[2] * q[2] + q[3] * q[3]).sqrt(), 1.0e-6)
-    let radius = std.simd.f32x4.lane(b.world.bodies[i].at, 3)
-    matter.put(mut b.world.bodies, mut b.world.spans, mut b.world.turns, i, V3 { x: at.x, y: at.y }, radius, std.simd.f32x4.from_array([0.0, 0.0, q[2] / l, q[3] / l]))
-    b.world.speeds[i].a = s.a * std.simd.f32x4.from_array([1.0, 1.0, 0.0, 1.0])
-    b.world.speeds[i].b = s.b * std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0])
     let n = b.lumps[i - 1]
     let (vx, vy) = (std.simd.f32x4.lane(s.a, 0) * METRE, -std.simd.f32x4.lane(s.a, 1) * METRE)
     let (dx, dy, fall) = (vx - n.vx, vy - n.vy - b.gravity * matter.STEP, b.gravity * matter.STEP)

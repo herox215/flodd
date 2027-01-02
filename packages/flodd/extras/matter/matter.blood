@@ -108,6 +108,8 @@ pub struct World {
     pub friction: f32 = 0.6
     /// How far the ground reaches along x and z.
     pub ground: f32 = 1.0e9
+    /// Everything stays where z is 0, see [[World.step_in_plane]].
+    pub flat: bool = false
     scale: Scale = Scale { }
     bodies: Vec<Body> = []
     turns: Vec<simd<f32, 4>> = []
@@ -269,14 +271,16 @@ pub fn World.fit(mut w: World) {
 }
 
 /// Lets everything rest that something holds, with the load that each solid carries, so that a high tower stands from the first step on.
-pub fn World.settle(mut w: World) {
+pub fn World.settle(mut w: World) { w.settle_with(alone) }
+
+fn World.settle_with(mut w: World, crew: |mut World, u64| -> ()) {
     w.fit()
     let count = w.bodies.len()
     w.awake.clear()
     for i in 1..count { w.flags[i] &= ~AWAKE; w.wake(i.to_u32()) }
     w.share_out()
-    w.look(alone)
-    w.meet(alone)
+    w.look(crew)
+    w.meet(crew)
     let active: Vec<u32> = []
     for c in 0..w.pairs.len() { if w.pairs[c].n > 0 { active.push(c.to_u32()) } }
     // What holds a solid lies below it, and on both sides of its middle.
@@ -460,7 +464,7 @@ priv fn move_on(mut o: Share, mut key: [u32], g: Grid, s: Scale, mut bodies: [Bo
 }
 
 /// Wakes what the solids hit or no longer hold, and lets rest what is calm.
-priv fn World.go(mut w: World) {
+fn World.go(mut w: World) {
     let count = w.awake.len()
     // Whatever pushes a solid at rest much harder than before wakes it. Deep in a pile all pushes are strong.
     for s in 0..w.shares.len() {
