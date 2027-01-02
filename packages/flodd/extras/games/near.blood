@@ -18,7 +18,7 @@ pub struct Near {
     priv down: u64 = 0
     /// Where the things of each cell begin in the lists below, row by row, and their end after the last one.
     priv first: Vec<u32> = []
-    /// The things cell by cell: their numbers and places.
+    /// The things cell by cell: their numbers and places, and behind those three more, because four are compared at once.
     priv who: Vec<u32> = []
     priv xs: Vec<f32> = []
     priv ys: Vec<f32> = []
@@ -78,8 +78,8 @@ priv fn Near.sort(mut n: Near, cell: f32) {
     let sum: u32 = 0
     for c in 0..cells + 1 { sum += n.first[c]; n.first[c] = sum }
     same_length(mut n.who, count)
-    same_length(mut n.xs, count)
-    same_length(mut n.ys, count)
+    same_length(mut n.xs, count + 3)
+    same_length(mut n.ys, count + 3)
     let i = count
     while i > 0 {
         i -= 1
@@ -101,11 +101,26 @@ pub fn Near.each(n: Near, x: f32, y: f32, reach: f32, hear: (u64, f32, f32) -> (
     for row in y0..y1 {
         let from = n.first[row * n.across + x0].to_u64()
         let to = n.first[row * n.across + x1].to_u64()
-        for k in from..to {
-            let (dx, dy) = (n.xs[k] - x, n.ys[k] - y)
-            if dx * dx + dy * dy <= reach * reach { hear(n.who[k].to_u64(), dx, dy) }
+        let k = from
+        while k < to {
+            let close = n.four(k, to, x, y, reach * reach)
+            while close != 0 {
+                let i = k + close.trailing_zeros().to_u64()
+                close &= close - 1
+                hear(n.who[i].to_u64(), n.xs[i] - x, n.ys[i] - y)
+            }
+            k += 4
         }
     }
+}
+
+/// Which of the four things from `k` on, but before `to`, are close enough, one bit for each. `far` is the square of how far they may be.
+@inline(always)
+priv fn Near.four(n: Near, k: u64, to: u64, x: f32, y: f32, far: f32) -> u32 {
+    let dx = std.simd.f32x4.load_slice(n.xs, k) - std.simd.f32x4.splat(x)
+    let dy = std.simd.f32x4.load_slice(n.ys, k) - std.simd.f32x4.splat(y)
+    let close = std.simd.boolx4.bitmask(dx * dx + dy * dy <= std.simd.f32x4.splat(far))
+    if to - k < 4 { close & ((1 << (to - k).to_u32()) - 1) } else { close }
 }
 
 /// Calls `hear` once for every two things that are no farther than `reach` from each other, with the numbers of both and how far the second one is from
@@ -127,9 +142,15 @@ pub fn Near.pairs(n: Near, reach: f32, hear: (u64, u64, f32, f32) -> ()) {
         for k in from..to {
             let (who, px, py) = (n.who[k].to_u64(), n.xs[k], n.ys[k])
             for (a, b) in [(k + 1, end), (low, low_end)] {
-                for j in a..b {
-                    let (dx, dy) = (n.xs[j] - px, n.ys[j] - py)
-                    if dx * dx + dy * dy <= far { hear(who, n.who[j].to_u64(), dx, dy) }
+                let j = a
+                while j < b {
+                    let close = n.four(j, b, px, py, far)
+                    while close != 0 {
+                        let i = j + close.trailing_zeros().to_u64()
+                        close &= close - 1
+                        hear(who, n.who[i].to_u64(), n.xs[i] - px, n.ys[i] - py)
+                    }
+                    j += 4
                 }
             }
         }
