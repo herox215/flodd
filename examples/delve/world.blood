@@ -144,7 +144,7 @@ fn World.make(mut w: World, i: i32, k: i32) -> bool {
     let (x0, z0) = (i * 16, k * 16)
     let cells = Vec.filled(SIDE * SIDE * TALL, AIR)
     let heights = Vec.filled(256, 0u64)
-    let lights: Vec<u64> = []
+    let lit = false
     let top = SEA
     for n in 0..256u64 {
         let (ax, az) = (x0 + (n & 15).to_i32(), z0 + (n >> 4).to_i32())
@@ -154,14 +154,13 @@ fn World.make(mut w: World, i: i32, k: i32) -> bool {
         if h < SEA { w.plots[p].wet = true }
         let luck = chance(w.seed + 9, ax, 0, az)
         lay(mut cells, n, h, 40 + (luck & 3).to_u64())
-        if h > 44 && luck % 211 == 0 { cells[h << 8 | n] = CRYSTAL; lights.push(h << 8 | n); top = std.num.max(top, h + 1) }
+        if h > 44 && luck % 211 == 0 { cells[h << 8 | n] = CRYSTAL; lit = true; top = std.num.max(top, h + 1) }
     }
-    w.caves(mut cells, heights, mut lights, top, x0, z0)
+    if w.caves(mut cells, heights, top, x0, z0) { lit = true }
     for z in -2..18i32 { for x in -2..18i32 { top = std.num.max(top, w.tree(mut cells, x0 + x, z0 + z, x, z)) } }
-    lights.sort()
     w.plots[p].cells = move cells
-    w.plots[p].lights = move lights
     w.plots[p].top = std.num.min(top, TALL)
+    if lit { w.plots[p].find_lights() }
     // Plots whose last neighbour this was can be shown now.
     for dz in -1..2i32 { for dx in -1..2i32 { if place_of(i + dx, k + dz) is .Some(q) { w.plots[q].whole = w.is_whole(i + dx, k + dz) } } }
     true
@@ -182,8 +181,10 @@ priv fn World.is_whole(w: World, i: i32, k: i32) -> bool {
     true
 }
 
-/// Tunnels where two fields of chance are both near their middle. The fields are known every 4 blocks, and in between they are mixed.
-priv fn World.caves(w: World, mut cells: [u8], heights: [u64], mut lights: Vec<u64>, top: u64, x0: i32, z0: i32) {
+/// Tunnels where two fields of chance are both near their middle. The fields are known every 4 blocks, and in between they are mixed. The answer says
+/// whether crystals grew there.
+priv fn World.caves(w: World, mut cells: [u8], heights: [u64], top: u64, x0: i32, z0: i32) -> bool {
+    let grew = false
     let fields: [[f32; 2]; 425] = [[0.0f32, 0.0]; 425]
     // Nothing is dug above the ground, so nobody has to know the fields there.
     let most = std.num.min(top, TALL - 4)
@@ -211,11 +212,12 @@ priv fn World.caves(w: World, mut cells: [u8], heights: [u64], mut lights: Vec<u
                 cells[at] = AIR
                 if cells[at - 256] == STONE && chance(w.seed + 5, x0 + (column & 15).to_i32(), y.to_i32(), z0 + (column >> 4).to_i32()) % 193 == 0 {
                     cells[at] = CRYSTAL
-                    lights.push(at)
+                    grew = true
                 }
             }
         }
     }
+    grew
 }
 
 /// Is a field on one side of its middle at all corners of a box, and not near it?
