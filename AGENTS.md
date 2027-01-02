@@ -157,7 +157,7 @@ priv fn detail(i: Item, th: flodd.Theme, mut ui: flodd.Ui<Msg>) {
 - Things in three dimensions, moving or to tap, are `ui.space` with `g.block`, `g.ball` and `g.model`, and `flodd model FILE.glb` brings a shape, a large one with `--to assets` as a file. Shadows are `g.shadows(0.8)`, in a large world with a reach as in `g.shadows(0.8, 60.0)`,
   a picture on solids `g.picture("grass.jpg", 4.0) { mut g => .. }`, a figure that walks `g.figure(FOX, [FOX_WALK.at(t)], solid)`, what it holds or wears `g.on_bone`, water and floors that mirror `g.mirror`, metal `gloss: flodd.METAL` with
   `g.sky`, lamps `g.lamp`, light around what glows `g.bloom`, and dust, smoke or sparks `g.spray`. Thousands that move are a `g.swarm`, or a `g.crowd` when a simulation moves them.
-  Shapes that the app builds while it runs, such as pieces of a world, are `g.mesh(id, changes, solid) { mut m => m.quad(a, b, c, d, color) }`: `examples/delve`.
+  Shapes that the app builds while it runs, such as pieces of a world, are `g.mesh(id, changes, solid) { mut m => m.quad(a, b, c, d, color) }`, also in a `g.picture`: `examples/delve`, `examples/switchback`.
   Stones that fall, hit each other and pile up are `g.matter(s.round, s.throws) { mut m => m.block(solid) }`, and a push to `s.throws` throws a ball: `examples/tumble`.
   Up to a million small balls that bounce off each other, moved by the graphics chip alone after rules in GLSL, are `g.grains(RULES, flodd.Grains { count: 1000000 })`: `examples/dust`. All of it:
   the guide, "Things in three dimensions", `examples/space`, `examples/fox`, `examples/lake` and `examples/storm`. `Camera { coarse_if_slow: true }` lets weak

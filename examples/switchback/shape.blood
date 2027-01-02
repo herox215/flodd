@@ -10,7 +10,6 @@ const DRY: flodd.Color = flodd.Color { r: 176, g: 168, b: 96 }
 const ROCK: flodd.Color = flodd.Color { r: 136, g: 128, b: 120 }
 const SHORE: flodd.Color = flodd.Color { r: 206, g: 190, b: 146 }
 const SNOW: flodd.Color = flodd.Color { r: 240, g: 244, b: 250 }
-const ROAD: flodd.Color = flodd.Color { r: 92, g: 92, b: 100 }
 
 /// What the land is made of, by its height and how steep it is.
 priv fn ground(l: Land, x: i32, z: i32, y: f32, up: f32) -> flodd.Color {
@@ -103,32 +102,31 @@ fn Land.beside(l: Land, i: u64, far: f32, up: f32) -> flodd.V3 {
     l.place(i).plus(flodd.V3 { x: -way.z * far, y: up, z: way.x * far })
 }
 
-/// A stretch of the road with its edges, a line in the middle, and posts beside it. Its shape lies around its first place.
+/// A stretch of the road with its edges, and posts beside it. Its shape lies around its first place. `road.webp` is the whole width, and as long as three places.
 fn Land.stretch(l: Land, s: u64, mut m: flodd.MeshBuilder) {
     let home = l.place(s * STRETCH)
     let up = flodd.V3 { y: 1.0 }
-    let bands: [(f32, f32, flodd.Color); 4] = [(-HALF_ROAD - 0.5, -HALF_ROAD, flodd.Color { r: 224, g: 222, b: 216 }), (-HALF_ROAD, 0.0, ROAD), (0.0, HALF_ROAD, ROAD), (HALF_ROAD, HALF_ROAD + 0.5, flodd.Color { r: 224, g: 222, b: 216 })]
+    let wide = HALF_ROAD + 0.5
     for i in 0..STRETCH {
         let p = s * STRETCH + i
-        for (from, to, color) in bands {
-            let edge = from.abs() > 4.0 && to.abs() > 4.0
-            let color = if edge && p / 2 % 2 == 0 && l.sharp(p) { flodd.Color { r: 206, g: 62, b: 52 } } else if edge { color } else { color.dim(0.95 + (p * 7 % 5).to_f32() * 0.02) }
-            let first = m.corner(l.beside(p, from, 0.02).plus(home, -1.0), up, color)
-            let _ = m.corner(l.beside(p, to, 0.02).plus(home, -1.0), up, color)
-            let _ = m.corner(l.beside(p + 1, to, 0.02).plus(home, -1.0), up, color)
-            let _ = m.corner(l.beside(p + 1, from, 0.02).plus(home, -1.0), up, color)
-            m.face(first, first + 1, first + 2)
-            m.face(first, first + 2, first + 3)
-        }
-        if p % 3 == 0 {
-            let (a, b, c, d) = (l.beside(p, -0.09, 0.05), l.beside(p, 0.09, 0.05), l.beside(p + 1, 0.09, 0.05), l.beside(p + 1, -0.09, 0.05))
-            m.quad(a.plus(home, -1.0), b.plus(home, -1.0), c.plus(home, -1.0), d.plus(home, -1.0), flodd.Color { r: 236, g: 232, b: 214 })
+        for (from, to) in [(-wide, -HALF_ROAD), (-HALF_ROAD, HALF_ROAD), (HALF_ROAD, wide)] {
+            let edge = from > 0.0 || to < 0.0
+            let color = if edge && p / 2 % 2 == 0 && l.sharp(p) { flodd.Color { r: 226, g: 66, b: 56 } } else { flodd.Color { r: 255, g: 255, b: 255 } }
+            let first: u32 = 0
+            for (q, far) in [(p, from), (p, to), (p + 1, to), (p + 1, from)] {
+                first = m.corner(l.beside(q, far, 0.02).plus(home, -1.0), up, color)
+                m.spots([(far / (2.0 * wide) + 0.5, q.to_f32() / 3.0)])
+            }
+            m.face(first - 3, first - 2, first - 1)
+            m.face(first - 3, first - 1, first)
         }
         if p % 6 == 0 {
             for side in [-7.2f32, 7.2] {
                 let at = l.beside(p, side, 0.0).plus(home, -1.0)
                 brick(mut m, at.plus(flodd.V3 { x: -0.08, y: -0.6, z: -0.08 }), at.plus(flodd.V3 { x: 0.08, y: 0.75, z: 0.08 }), flodd.Color { r: 240, g: 238, b: 232 })
                 brick(mut m, at.plus(flodd.V3 { x: -0.09, y: 0.75, z: -0.09 }), at.plus(flodd.V3 { x: 0.09, y: 0.95, z: 0.09 }), flodd.Color { r: 206, g: 62, b: 52 })
+                // Where the picture is white.
+                m.spots([(0.01, 0.0); 48])
             }
         }
     }

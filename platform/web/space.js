@@ -96,36 +96,40 @@ DEVICE.space = (gl, core, link, done, redraw) => {
   }
   const mesh = words => {
     const [, corners, count, extras] = words, layout = gl.createVertexArray(), parts = [gl.createBuffer(), gl.createBuffer()]
+    let end = 4 + corners * 7 + count, wide = gl.UNSIGNED_INT
     gl.bindVertexArray(layout)
+    gl.bindBuffer(gl.ARRAY_BUFFER, parts[0])
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, parts[1])
 //#ifdef BUILT
     // See `Mesh.build` in packages/flodd/extras/space/built.blood.
     if ((extras >> 2 & 7) === 3) {
-      const small = corners <= 65536, end = 4 + corners * 4
-      gl.bindBuffer(gl.ARRAY_BUFFER, parts[0])
-      gl.bufferData(gl.ARRAY_BUFFER, words.subarray(4, end), gl.STATIC_DRAW)
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, parts[1])
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, words.subarray(end), gl.STATIC_DRAW)
+      const from = 4 + corners * 4
+      end = from + count
+      if (corners <= 65536) {
+        wide = gl.UNSIGNED_SHORT
+        end = from + (count + 1 >> 1)
+      }
+      gl.bufferData(gl.ARRAY_BUFFER, words.subarray(4, from), gl.STATIC_DRAW)
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, words.subarray(from, end), gl.STATIC_DRAW)
       field(0, 3, gl.SHORT, true, 16, 0)
       field(1, 4, gl.INT_2_10_10_10_REV, true, 16, 8)
       field(2, 4, gl.UNSIGNED_BYTE, true, 16, 12)
-      return { layout, count, parts, extras, wide: small ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT }
-    }
+    } else
 //#endif
-    const end = 4 + corners * 7 + count
-    gl.bindBuffer(gl.ARRAY_BUFFER, parts[0])
-    gl.bufferData(gl.ARRAY_BUFFER, words.subarray(4, 4 + corners * 7), gl.STATIC_DRAW)
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, parts[1])
-    const faces = words.slice(4 + corners * 7, end)
-    // The last corner of a face has what the whole face takes. Most chips beneath a browser want that first, and turning it round costs time in each picture.
-    if (early === undefined) {
-      early = gl.getExtension("WEBGL_provoking_vertex")
-      early?.provokingVertexWEBGL(early.FIRST_VERTEX_CONVENTION_WEBGL)
+    {
+      const faces = words.slice(4 + corners * 7, end)
+      // The last corner of a face has what the whole face takes. Most chips beneath a browser want that first, and turning it round costs time in each picture.
+      if (early === undefined) {
+        early = gl.getExtension("WEBGL_provoking_vertex")
+        early?.provokingVertexWEBGL(early.FIRST_VERTEX_CONVENTION_WEBGL)
+      }
+      if (early) for (let i = 0; i < count; i += 3) faces.set([faces[i + 2], faces[i], faces[i + 1]], i)
+      gl.bufferData(gl.ARRAY_BUFFER, words.subarray(4, 4 + corners * 7), gl.STATIC_DRAW)
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, faces, gl.STATIC_DRAW)
+      field(0, 3, gl.FLOAT, false, 28, 0)
+      field(1, 3, gl.FLOAT, false, 28, 12)
+      field(2, 4, gl.UNSIGNED_BYTE, true, 28, 24)
     }
-    if (early) for (let i = 0; i < count; i += 3) faces.set([faces[i + 2], faces[i], faces[i + 1]], i)
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, faces, gl.STATIC_DRAW)
-    field(0, 3, gl.FLOAT, false, 28, 0)
-    field(1, 3, gl.FLOAT, false, 28, 12)
-    field(2, 4, gl.UNSIGNED_BYTE, true, 28, 24)
     if (extras & 3) {
       parts.push(gl.createBuffer())
       gl.bindBuffer(gl.ARRAY_BUFFER, parts[2])
@@ -138,7 +142,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
         field(14, 4, gl.UNSIGNED_BYTE, true, 8, from + 4)
       }
     }
-    return { layout, count, parts, extras, wide: gl.UNSIGNED_INT }
+    return { layout, count, parts, extras, wide }
   }
   // The solids that move on their own stay with the chip. Those that come anew in each picture keep their buffer.
   const swarm = (words, old) => {

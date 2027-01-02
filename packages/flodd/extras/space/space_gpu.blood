@@ -147,7 +147,7 @@ priv fn SpaceView.keep_built(s: SpaceView, mut b: flodd.gpu.Batch, mut places: V
         b.homes[i] = at.to_u32()
         places[i] = at.to_u32()
         if old { continue }
-        let words: Vec<u32> = [0, m.sides, m.edges, m.seen << 2 | 0xffffff00]
+        let words: Vec<u32> = [0, m.sides, m.edges, m.seen << 2 | 0xffffff00 | (if m.spread != 0.0 { 1 } else { 0 })]
         for v in m.built { words.push(v) }
         b.pictures.places[at].set_words(move words)
         b.pictures.places[at].w += (m.built_size() - m.built.len()).to_u32()
@@ -156,11 +156,11 @@ priv fn SpaceView.keep_built(s: SpaceView, mut b: flodd.gpu.Batch, mut places: V
 
 /// The runs of opaque built shapes, the nearest first.
 @inline(never)
-priv fn SpaceView.built_runs(s: SpaceView, places: Vec<u32>, mut runs: Vec<u32>) {
+priv fn SpaceView.built_runs(s: SpaceView, places: Vec<u32>, covers: [u32], mut runs: Vec<u32>) {
     let starts: Vec<u32> = Vec.with_capacity(s.counts.len())
     let first: u32 = 0
     for n in s.counts { starts.push(first); first += n }
-    for one in s.order { let i = one.mesh.to_u64(); for v in [places[i], starts[i], s.counts[i] | one.hidden, 0] { runs.push(v) } }
+    for one in s.order { let i = one.mesh.to_u64(); for v in [places[i], starts[i], s.counts[i] | one.hidden, cover_word(covers, i)] { runs.push(v) } }
 }
 
 /// All of a space but its solids.
@@ -207,7 +207,7 @@ priv fn scene_words(mut b: flodd.gpu.Batch, s: SpaceView, w: u32, h: u32, covers
         if parts.built && s.meshes[i].seen == BUILT { continue }
         for v in [places[i], first - s.counts[i], s.counts[i], cover_word(covers, i) | (if s.loose && s.meshes[i].grips.is_empty() { last } else { 0 })] { runs.push(v) }
     }
-    if parts.built && !s.order.is_empty() { s.built_runs(places, mut runs) }
+    if parts.built && !s.order.is_empty() { s.built_runs(places, covers, mut runs) }
     for i in 0..s.swarms.len() {
         if s.swarms[i].is_hidden() { continue }
         let from: u32 = 0

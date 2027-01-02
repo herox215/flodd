@@ -334,6 +334,7 @@ static void load_mesh(FloddSolid *m, const uint32_t *words) {
     m->wide = GL_UNSIGNED_INT;
     glBindVertexArray(m->layout);
     glBindBuffer(GL_ARRAY_BUFFER, m->corners);
+    m->extras = words[3];
 #ifdef BUILT
     // See `Mesh.build` in packages/flodd/extras/space/built.blood.
     if ((words[3] >> 2 & 7) == BUILT_SHAPE) {
@@ -345,23 +346,23 @@ static void load_mesh(FloddSolid *m, const uint32_t *words) {
         mesh_field(0, 3, GL_SHORT, GL_TRUE, 16, 0);
         mesh_field(1, 4, GL_INT_2_10_10_10_REV, GL_TRUE, 16, 8);
         mesh_field(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 16, 12);
-        m->extras = words[3];
-        return;
-    }
+    } else
 #endif
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)words[1] * 28, words + 4, GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->faces);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)words[2] * 4, words + 4 + (size_t)words[1] * 7, GL_STATIC_DRAW);
-    mesh_field(0, 3, GL_FLOAT, GL_FALSE, 28, 0);
-    mesh_field(1, 3, GL_FLOAT, GL_FALSE, 28, 12);
-    mesh_field(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 28, 24);
-    m->extras = words[3];
+    {
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)words[1] * 28, words + 4, GL_STATIC_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->faces);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)words[2] * 4, words + 4 + (size_t)words[1] * 7, GL_STATIC_DRAW);
+        mesh_field(0, 3, GL_FLOAT, GL_FALSE, 28, 0);
+        mesh_field(1, 3, GL_FLOAT, GL_FALSE, 28, 12);
+        mesh_field(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 28, 24);
+    }
 #if defined(SURFACES) || defined(FIGURES)
     const uint32_t each = (words[3] & 1) + (words[3] >> 1 & 1);
     if (!each) return;
+    const size_t corners = (size_t)words[1] * ((words[3] >> 2 & 7) == BUILT_SHAPE ? 4 : 7), faces = m->wide == GL_UNSIGNED_SHORT ? (words[2] + 1) / 2 : words[2];
     glGenBuffers(1, &m->more);
     glBindBuffer(GL_ARRAY_BUFFER, m->more);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)words[1] * 8 * each, words + 4 + (size_t)words[1] * 7 + words[2], GL_STATIC_DRAW);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)words[1] * 8 * each, words + 4 + corners + faces, GL_STATIC_DRAW);
     if (words[3] & 1) mesh_field(12, 2, GL_FLOAT, GL_FALSE, 8, 0);
     if (words[3] & 2) {
         const uintptr_t from = words[3] & 1 ? (uintptr_t)words[1] * 8 : 0;

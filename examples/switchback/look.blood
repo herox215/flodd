@@ -123,13 +123,15 @@ priv fn valley(s: State, mut g: flodd.Space<Msg>) {
             if far > s.far + TILE { continue }
             let step: i32 = if far < 120.0 { 1 } else if far < 260.0 { 2 } else if far < 560.0 { 4 } else { 8 }
             let key = ((z * TILES + x) * 16 + step).to_u64()
-            g.mesh(key, 1, flodd.Solid { at: flodd.V3 { x: x.to_f32() * TILE, z: z.to_f32() * TILE }, gloss: 0.0 }) { mut m => s.land.tile(x, z, step, mut m) }
+            g.picture("soil.webp", 0.125) { mut g =>
+                g.mesh(key, 1, flodd.Solid { at: flodd.V3 { x: x.to_f32() * TILE, z: z.to_f32() * TILE }, gloss: 0.0 }) { mut m => s.land.tile(x, z, step, mut m) }
+            }
         }
     }
     for n in 0..PLACES / STRETCH {
         let at = s.land.place(n * STRETCH)
         if at.plus(s.eye, -1.0).length() > s.far + 80.0 { continue }
-        g.mesh(100000 + n, 1, flodd.Solid { at, gloss: 0.1 }) { mut m => s.land.stretch(n, mut m) }
+        g.picture("road.webp", 1.0) { mut g => g.mesh(100000 + n, 1, flodd.Solid { at, gloss: 0.1 }) { mut m => s.land.stretch(n, mut m) } }
     }
     g.block(flodd.Solid { at: flodd.V3 { x: WIDE * 0.5, y: 0.3, z: WIDE * 0.5 }, size: flodd.V3 { x: WIDE, y: 1.0, z: WIDE }, color: flodd.Color { r: 74, g: 126, b: 150 }, gloss: 1.0 })
 }

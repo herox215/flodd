@@ -5,7 +5,7 @@
 namespace flodd
 
 /// What the body of [[Space.mesh]] builds its shape with. Faces are seen from the side on which their corners go round counterclockwise.
-pub struct MeshBuilder { priv corners: Vec<Corner> = [], priv faces: Vec<[u32; 3]> = [] }
+pub struct MeshBuilder { priv corners: Vec<Corner> = [], priv faces: Vec<[u32; 3]> = [], priv spots: Vec<Spot2> = [] }
 
 /// A corner with the direction that its surface faces there. What lies between corners is between their directions and colours, so a hill looks round
 /// when its faces share them. Answers its number for [[MeshBuilder.face]].
@@ -28,6 +28,22 @@ pub fn MeshBuilder.quad(mut m: MeshBuilder, a: V3, b: V3, c: V3, d: V3, color: C
     for p in [b, c, d] { let _ = m.corner(p, n, color) }
     m.face(i, i + 1, i + 2)
     m.face(i, i + 2, i + 3)
+}
+
+/// Which places of the picture around the shape lie at the corners that were added last, for a road or for a picture with many small ones in it: 0 to 1 from its left and from
+/// its upper edge, and beyond that it begins anew. A corner without one gets its place from where it lies, see [[Space.picture]].
+///
+/// `m.quad(a, b, c, d); m.spots([(0.0, 1.0), (0.5, 1.0), (0.5, 0.0), (0.0, 0.0)])`
+pub fn MeshBuilder.spots(mut m: MeshBuilder, places: [(f32, f32)]) {
+    let first = m.corners.len().saturating_sub(places.len())
+    while m.spots.len() < first { let c = m.corners[m.spots.len()]; m.spots.push(Spot2.lying(c.p, c.n)) }
+    for (x, y) in places { m.spots.push(Spot2 { x, y }) }
+}
+
+/// From above on what is flat or a slope, and upright on a wall, once for each unit. That is where a block of the size 1 has it, so pieces of a world go on into each other.
+priv fn Spot2.lying(p: V3, n: V3) -> Spot2 {
+    if n.y.abs() >= 0.5 { return Spot2 { x: p.x, y: if n.y < 0.0 { -p.z } else { p.z } } }
+    Spot2 { x: if n.x.abs() > n.z.abs() { if n.x < 0.0 { p.z } else { -p.z } } else if n.z < 0.0 { -p.x } else { p.x }, y: -p.y }
 }
 
 /// A shape that the app builds itself. `fill` runs once, and again only when `stamp` is another number than before, so count that up when the shape changes.
@@ -110,6 +126,8 @@ fn Mesh.build(mut to: Mesh, m: MeshBuilder, stamp: u64, centered: bool) {
     to.middle = mid
     to.wide = step * 32767.0
     to.half = V3 { }.plus(b.top.plus(b.low, -1.0), 0.5 / to.wide).plus(V3.all(1.0 / 32767.0))
+    to.spots = m.spots.clone()
+    to.spread = 0.0
     to.sides = m.corners.len().to_u32()
     to.edges = m.faces.len().to_u32() * 3
     let small = m.corners.len() <= 65536
@@ -136,36 +154,59 @@ priv const BUILT_WORDS: u64 = 4
 @inline(always)
 priv fn tenth(v: f32, mask: u32) -> u32 { (v + 12582912.0).to_bits() & mask }
 
-/// How many words its corners and faces take.
+/// How many words its corners and faces take, and the places in its picture.
 fn Mesh.built_size(m: Mesh) -> u64 {
     let (n, faces) = (m.sides.to_u64(), m.edges.to_u64())
-    n * BUILT_WORDS + (if n <= 65536 { (faces + 1) / 2 } else { faces })
+    n * BUILT_WORDS + (if n <= 65536 { (faces + 1) / 2 } else { faces }) + (if m.spread != 0.0 { n * 2 } else { 0 })
+}
+
+/// Puts the places in its picture behind the faces, two `f32` for each corner.
+@inline(never)
+priv fn Mesh.spread_picture(mut m: Mesh) {
+    m.spread = 0.0
+    m.built.truncate(m.built_size())
+    m.spread = m.times
+    for i in 0..m.sides.to_u64() {
+        let c = m.packed_corner(i)
+        let s = if i < m.spots.len() { m.spots[i] } else { Spot2.lying(m.middle.plus(c.p, m.wide), c.n) }
+        m.built.push((s.x * m.times).to_bits())
+        m.built.push((s.y * m.times).to_bits())
+    }
+}
+
+/// Corner `i`, which lies within 1 to each side.
+priv fn Mesh.packed_corner(m: Mesh, i: u64) -> Corner {
+    let k = 1.0f32 / 32767.0
+    let (a, b, n) = (m.built[i * 4], m.built[i * 4 + 1], m.built[i * 4 + 2])
+    Corner {
+        p: V3 { x: signed_in(a, 16) * k, y: signed_in(a >> 16, 16) * k, z: signed_in(b, 16) * k }
+        n: V3 { x: signed_in(n, 10) / 511.0, y: signed_in(n >> 10, 10) / 511.0, z: signed_in(n >> 20, 10) / 511.0 }
+        color: m.built[i * 4 + 3]
+    }
 }
 
 /// Gives the list what is new about a built shape. A graphics chip gets its corners from the tree, see [[load_space]].
 @inline(never)
-priv fn renew_built(from: Mesh, mut to: Mesh, chip: bool) {
+priv fn renew_built(from: Mesh, mut to: Mesh, chip: bool, parts: Parts) {
     if from.seen != BUILT || from.id == to.id && from.version == to.version && (chip || !to.corners.is_empty()) { return }
-    to = if chip { Mesh { id: from.id, seen: BUILT, sides: from.sides, edges: from.edges, version: from.version, half: from.half, built: from.first_words() } } else { from.unpacked() }
+    to = if chip { Mesh { id: from.id, seen: BUILT, sides: from.sides, edges: from.edges, version: from.version, half: from.half, built: from.first_words(), picture: from.picture, spread: from.spread } } else { from.unpacked(parts) }
 }
 
 /// Those that a host looks at before it asks for all, see [[SpaceView.keep_built]].
 priv fn Mesh.first_words(m: Mesh) -> Vec<u32> { m.built.slice(0, std.num.min(m.built.len(), SPACE_HEAD - 4)) }
 
 /// Its corners and faces like those of other meshes, for the processor.
-fn Mesh.unpacked(m: Mesh) -> Mesh {
+fn Mesh.unpacked(m: Mesh, parts: Parts = Parts { }) -> Mesh {
     let out = Mesh { built: m.first_words(), id: m.id, stamp: m.stamp, version: m.version, used: m.used, half: m.half, middle: m.middle, wide: m.wide, sides: m.sides, edges: m.edges, seen: BUILT, corners: Vec.with_capacity(m.sides.to_u64()), faces: Vec.with_capacity(m.edges.to_u64()) }
-    let k = 1.0f32 / 32767.0
-    for i in 0..m.sides.to_u64() {
-        let (a, b, n) = (m.built[i * 4], m.built[i * 4 + 1], m.built[i * 4 + 2])
-        out.corners.push(Corner {
-            p: V3 { x: signed_in(a, 16) * k, y: signed_in(a >> 16, 16) * k, z: signed_in(b, 16) * k }
-            n: V3 { x: signed_in(n, 10) / 511.0, y: signed_in(n >> 10, 10) / 511.0, z: signed_in(n >> 20, 10) / 511.0 }
-            color: m.built[i * 4 + 3]
-        })
-    }
+    for i in 0..m.sides.to_u64() { out.corners.push(m.packed_corner(i)) }
     let from = m.sides.to_u64() * BUILT_WORDS
     for i in 0..m.edges.to_u64() { out.faces.push(if m.sides <= 65536 { m.built[from + i / 2] >> (i & 1).to_u32() * 16 & 0xffff } else { m.built[from + i] }) }
+    if parts.surfaces && m.spread != 0.0 {
+        out.picture = m.picture
+        out.spread = m.spread
+        let from = m.built.len() - m.sides.to_u64() * 2
+        for i in 0..m.sides.to_u64() { out.spots.push(Spot2 { x: std.f32.from_bits(m.built[from + i * 2]), y: std.f32.from_bits(m.built[from + i * 2 + 1]) }) }
+    }
     out
 }
 
@@ -218,12 +259,13 @@ priv struct Rank { near: f32, mesh: u32, hidden: u32 = 0 }
 
 /// Forgets the built shapes that the picture did not name and that no swarm has, and puts the others in order.
 @inline(never)
-fn SpaceView.order_built(mut s: SpaceView) {
+fn SpaceView.order_built(mut s: SpaceView, parts: Parts) {
     if s.slots.len == 0 { return }
     s.order.sort_by_key { one => one.near }
     for one in mut s.order { one.hidden = s.meshes[one.mesh.to_u64()].hidden }
     for w in s.swarms { for k in w.kinds { if s.meshes[k.mesh.to_u64()].seen == BUILT { s.meshes[k.mesh.to_u64()].used = s.turn } } }
     for i in 0..s.meshes.len() {
+        if parts.surfaces && s.meshes[i].times != s.meshes[i].spread { s.meshes[i].spread_picture() }
         if s.meshes[i].seen != BUILT || s.meshes[i].used == s.turn || s.meshes[i].id == 0 { continue }
         let _ = s.slots.remove(s.meshes[i].id)
         let next = s.slots.get(0)

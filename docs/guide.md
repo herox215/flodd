@@ -1080,6 +1080,10 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
   }
   ```
 
+  `g.picture("soil.webp", 0.125) { mut g => g.mesh(..) }` puts a picture on it, here once for 8 units: from above on all that is flat or a slope, upright on walls, and on across
+  from one piece of a world to the next. `m.spots([(0.0, 1.0), (0.5, 1.0), (0.5, 0.0), (0.0, 0.0)])` after a `quad` says it itself, here with the left half of the picture, for a road
+  or for many small pictures in one file. The colours of the corners dye it. A shape has one picture at a time, and it takes 8 bytes more for each corner.
+
   The first number is a name of its own in the space, and the same one again in a picture shows the same shape in one more place. `w.mesh` is the same in a swarm, for a wood of
   thousands of trees. Name all shapes that are in reach in each picture: one that is not named any more is forgotten, and comes back only by being built again. Cut a world into
   pieces of a few thousand faces each, 16 by 16 blocks or 32 by 32 metres, because a change builds and sends one piece anew. A corner takes 16 bytes and a face 6. None can be tapped,

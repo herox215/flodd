@@ -82,7 +82,7 @@ test "corners at whole numbers stay there to the last bit, and the place of a sh
     for (i, want) in [(0u64, V3.of(0.0, 3.0, 16.0)), (2, V3.of(16.0, 3.0, 0.0)), (4, V3.of(7.0, 61.0, 1.0))] { assert V3 { x: back.corners[i].p.x * back.wide, y: back.corners[i].p.y * back.wide, z: back.corners[i].p.z * back.wide }.plus(back.middle) == want }
     assert (back.corners[0].n.y - 1.0).abs() < 0.001 && back.corners[0].n.x == 0.0
     let s = SpaceView { id: 1, meshes: move meshes, slots: move slots, turn: 2 }
-    s.order_built()
+    s.order_built(Parts { })
     assert s.meshes[at].id == 0 && s.meshes[at].built.is_empty()
     assert needs_built(mut s.meshes, mut s.slots, 2, 77) == at && needs_built(mut s.meshes, mut s.slots, 2, 78) == at + 1
 }

@@ -46,8 +46,27 @@ priv fn looks_page(s: Demo, mut ui: Ui<Say>) {
             }
             8 => g.model(EMBER, Solid { size: V3.all(2.0), gloss: 0.0 })
             9 => g.block(Solid { size: V3.all(2.0), gloss: 0.0, color: Color.hex(0xff8000) })
+            // The same block three times: of its own, built by the app, and built and then in a swarm.
+            11 => g.picture("p", 2.0) { mut g => g.block(Solid { size: V3.all(2.0), turn: V3.of(s.level, s.level, 0.0), ..FLAT }) }
+            12 => g.picture("p", 2.0) { mut g => g.mesh(4, 1, Solid { size: V3.all(2.0), turn: V3.of(s.level, s.level, 0.0), ..FLAT }) { mut m => build_block(mut m) } }
+            13 => g.swarm(1, 0.0) { mut w => w.picture("p", 2.0) { mut w => w.mesh(4, 1, Solid { size: V3.all(2.0), turn: V3.of(s.level, s.level, 0.0), ..FLAT }, Drift { }) { mut m => build_block(mut m) } } }
+            // A square whose lower half has the right half of the picture on it. The upper one has its left half to the right of the middle, where its corners are at 0 to 0.5.
+            14 => g.picture("p", 1.0) { mut g => g.mesh(4, 1, Solid { size: V3.all(2.0), ..FLAT }) { mut m =>
+                m.quad(V3.of(-0.5, 0.0, 0.0), V3.of(0.5, 0.0, 0.0), V3.of(0.5, 0.5, 0.0), V3.of(-0.5, 0.5, 0.0))
+                m.quad(V3.of(-0.5, -0.5, 0.0), V3.of(0.5, -0.5, 0.0), V3.of(0.5, 0.0, 0.0), V3.of(-0.5, 0.0, 0.0))
+                m.spots([(0.5, 0.0), (1.0, 0.0), (1.0, 0.0), (0.5, 0.0)])
+            } }
             _ => g.figure(TWIG, [BEND.at(0.0), BEND.at(1.0, 1.0, true)], Solid { size: V3.all(2.0), ..FLAT })
         }
+    }
+}
+
+/// A block of six flat sides.
+priv fn build_block(mut m: MeshBuilder) {
+    for k in [0.5f32, -0.5] {
+        m.quad(V3.of(-k, -0.5, k), V3.of(k, -0.5, k), V3.of(k, 0.5, k), V3.of(-k, 0.5, k))
+        m.quad(V3.of(k, -0.5, k), V3.of(k, -0.5, -k), V3.of(k, 0.5, -k), V3.of(k, 0.5, k))
+        m.quad(V3.of(-0.5, k, k), V3.of(0.5, k, k), V3.of(0.5, k, -k), V3.of(-0.5, k, -k))
     }
 }
 
@@ -86,6 +105,23 @@ test "a picture lies on a block, a ball and a block of a swarm once it has arriv
             assert e.arrive() && red(e.at(42, 50)) && blue(e.at(58, 50))
             assert !e.look(48.0)
         }
+    }
+}
+
+test "a picture lies on a shape that the app built as it does on a block, or as its corners say" {
+    provide { std.sys.Host } {
+        for turn in [30.0f32, 200.0] {
+            let (block, mesh, swarm) = (looks(11, turn)?, looks(12, turn)?, looks(13, turn)?)
+            assert block.arrive() && mesh.arrive() && swarm.arrive()
+            let (reds, others): (u64, u64) = (0, 0)
+            for i in 0..10000u64 {
+                if red(block.px[i]) && red(mesh.px[i]) { reds += 1 }
+                if block.px[i] != mesh.px[i] || mesh.px[i] != swarm.px[i] { others += 1 }
+            }
+            assert reds > 500 && others < 20
+        }
+        let half = looks(14, 0.0)?
+        assert half.arrive() && blue(half.at(42, 56)) && blue(half.at(58, 56)) && blue(half.at(42, 44)) && red(half.at(58, 44))
     }
 }
 
@@ -180,7 +216,7 @@ test "a figure that is cut short or points beside its bones is empty, and draws 
 
 test "the chip gets the places of a picture, the bones and what the light sees" {
     provide { std.sys.Host } {
-        for rev in [0u64, 3, 4] {
+        for rev in [0u64, 3, 4, 12] {
             let e = looks(rev, 1.0)?
             let b = flodd.gpu.Batch.new()
             let boxes: Vec<u32> = Vec.filled(800, 0)
@@ -198,8 +234,8 @@ test "the chip gets the places of a picture, the bones and what the light sees" 
                 assert b.load(steps[k * 4 + 1].to_u64(), mut words)
                 if words[0] == 0 {
                     let (corners, faces, extras) = (words[1].to_u64(), words[2].to_u64(), words[3] & 3)
-                    assert extras == (if rev == 3 { 0 } else if rev == 0 { 1 } else { 3 })
-                    assert words.len() == 4 + corners * 7 + faces + (if extras & 1 != 0 { corners * 2 } else { 0 }) + (if extras & 2 != 0 { corners * 2 } else { 0 })
+                    assert extras == (if rev == 3 { 0 } else if rev == 0 || rev == 12 { 1 } else { 3 })
+                    assert words.len() == 4 + (if rev == 12 { corners * 4 + faces / 2 } else { corners * 7 + faces }) + (if extras & 1 != 0 { corners * 2 } else { 0 }) + (if extras & 2 != 0 { corners * 2 } else { 0 })
                     continue
                 }
                 spaces += 1

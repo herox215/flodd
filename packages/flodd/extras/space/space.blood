@@ -564,7 +564,7 @@ priv fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayLi
         if at == out.extras.spaces.len() { out.extras.spaces.push(SpaceView { id: t.extras.spaces[k].id }) } else { out.extras.spaces[at] = SpaceView { id: t.extras.spaces[k].id } }
     }
     if out.extras.spaces[at].stamp != t.extras.spaces[k].stamp {
-        if parts.built && t.extras.spaces[k].slots.len > 0 { t.extras.spaces[k].order_built() }
+        if parts.built && t.extras.spaces[k].slots.len > 0 { t.extras.spaces[k].order_built(parts) }
         out.extras.spaces[at].stamp = t.extras.spaces[k].stamp
         out.extras.spaces[at].shapes.clear()
         if !out.chip { t.extras.spaces[k].copy_shapes(mut out.extras.spaces[at].shapes) }
@@ -594,7 +594,7 @@ priv fn paint_space(mut t: Tree, i: u64, r: Rect, alpha: f32, mut out: DisplayLi
             if parts.built && t.extras.spaces[k].meshes[m].seen == BUILT { out.extras.spaces[at].meshes.push(Mesh { id: 0, seen: BUILT }); continue }
             out.extras.spaces[at].meshes.push(t.extras.spaces[k].meshes[m].clone())
         }
-        if parts.built && t.extras.spaces[k].slots.len > 0 { for m in 0..out.extras.spaces[at].meshes.len() { renew_built(t.extras.spaces[k].meshes[m], mut out.extras.spaces[at].meshes[m], out.chip) } }
+        if parts.built && t.extras.spaces[k].slots.len > 0 { for m in 0..out.extras.spaces[at].meshes.len() { renew_built(t.extras.spaces[k].meshes[m], mut out.extras.spaces[at].meshes[m], out.chip, parts) } }
         if parts.land { for m in 0..t.extras.spaces[k].meshes.len() { out.extras.spaces[at].meshes[m].until = t.extras.spaces[k].meshes[m].until } }
     }
     out.cmds.push(.Film { rect: r, id: t.extras.spaces[k].id, radius: t.nodes[i].style.radius, alpha: (clampf(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8() })
@@ -607,7 +607,7 @@ fn give_shapes(t: Tree, mut list: DisplayList, parts: Parts) {
         let k = t.scene(s.id)
         if k == t.extras.spaces.len() || t.extras.spaces[k].stamp != s.stamp { continue }
         copy_swarms(t.extras.spaces[k].swarms, mut s.swarms, false)
-        if parts.built { for m in 0..s.meshes.len() { renew_built(t.extras.spaces[k].meshes[m], mut s.meshes[m], false) } }
+        if parts.built { for m in 0..s.meshes.len() { renew_built(t.extras.spaces[k].meshes[m], mut s.meshes[m], false, parts) } }
         if s.shapes.len() == s.count { continue }
         s.shapes.clear()
         t.extras.spaces[k].copy_shapes(mut s.shapes)

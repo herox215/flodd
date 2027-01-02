@@ -460,7 +460,7 @@ struct FloddGpu {
         now = which;
         group = next;
         const bool built = (extras >> 2 & 7) == 3, small = built && head[1] <= 65536; // see `Mesh.build`
-        const NSUInteger faces = 16 + (NSUInteger)head[1] * (built ? 16 : 28), spots = faces + (NSUInteger)head[2] * 4;
+        const NSUInteger faces = 16 + (NSUInteger)head[1] * (built ? 16 : 28), spots = faces + (small ? ((NSUInteger)head[2] + 1) / 2 : head[2]) * 4;
         [encoder setVertexBuffer:mesh offset:16 atIndex:0];
         [encoder setVertexBytes:&extras length:4 atIndex:5];
         [encoder setVertexBuffer:mesh offset:extras & 1 ? spots : 0 atIndex:6];
