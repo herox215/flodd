@@ -29,6 +29,7 @@ uniform sampler2D u_mirror;
 #endif
 #ifdef LAMPS
 uniform highp sampler2D u_bones;
+flat in highp uint v_lamps;
 vec4 row_of(int at) { return texelFetch(u_bones, ivec2(at % 192, at / 192), 0); }
 // Adds what a lamp gives to the light and the shine of a place that looks to `n`. The eye looks there along `look`, and `along` is how much of that is along `n`.
 void shine_on(vec4 lamp, vec4 tint, vec3 n, vec3 look, float along, inout mediump vec3 more, inout mediump vec3 gleam) {
@@ -125,10 +126,10 @@ void main() {
 #endif
 #ifdef LAMPS
     // A few lamps are asked in a loop of their own, for with the reads of the other one in it each pixel takes longer.
-    int count = int(u_more[2].w);
-    for (int i = 0; i < count; i++) shine_on(u_more[14 + i * 2], u_more[15 + i * 2], n, look, along, more, gleam);
+    int next = 14;
+    for (uint left = v_lamps; left != 0u; left >>= 1, next += 2) if ((left & 1u) != 0u) shine_on(u_more[next], u_more[next + 1], n, look, along, more, gleam);
     // Many lie in a grid behind the bones, and only those of the cell around this place are asked. See packages/flodd/extras/space/space_effects.blood.
-    if (count < 0) {
+    if (u_more[2].w < 0.0) {
         vec3 cell = floor(vec3(dot(v_at, u_more[14].xyz), dot(v_at, u_more[15].xyz), dot(v_at, u_more[16].xyz)) + vec3(u_more[14].w, u_more[15].w, u_more[16].w)), size = u_more[17].xyz;
         int at = int((cell.z * size.y + cell.y) * size.x + cell.x), found = all(greaterThanEqual(cell, vec3(0.0))) && all(lessThan(cell, size)) ? int(row_of(int(u_more[17].w) + at / 4)[at % 4]) : 0;
         for (int i = found / 64, end = i + found % 64; i < end; i++) {

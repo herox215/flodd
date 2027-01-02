@@ -11,9 +11,15 @@ out highp vec2 v_spot;
 uniform mat4x3 u_to; // from the eye to the picture of the light
 uniform highp vec4 u_shade;
 #endif
-#ifdef MIRRORS
+#ifdef LIT
 uniform highp vec4 u_more[30]; // see packages/flodd/extras/space/space_effects.blood
 uniform highp int u_pass; // 0 for the space, 1 for what its mirror shows, 2 for what glows
+#endif
+#ifdef LAMPS
+uniform highp float u_edge; // no edge of the faces is longer
+flat out highp uint v_lamps; // a bit for each of a few lamps that can reach this face
+#endif
+#ifdef MIRRORS
 uniform highp vec3 u_eye; // 0 but for the mirror, where it is behind it
 #endif
 uniform vec3 u_lens; // how much wide and high count, and the nearest distance
@@ -75,6 +81,18 @@ void put(vec3 at, vec3 across, mat3 turn, vec3 mid, vec4 ink, vec2 look) {
     v_ink.rgb *= v_ink.rgb;
     v_look = vec4(mix(u_air.x, 1.0, look.y), (1.0 - u_air.x) * (1.0 - look.y), look.x * 0.5, look.y);
     v_face = vec2(dot(v_across, u_sun), dot(v_across, v_at));
+#ifdef LAMPS
+    v_lamps = 0u;
+    if (!CAST && u_pass != 2 && u_more[2].w > 0.0) {
+        float edge = u_edge * sqrt(max(dot(turn[0], turn[0]), max(dot(turn[1], turn[1]), dot(turn[2], turn[2]))));
+        for (int i = 0; i < int(u_more[2].w); i++) {
+            vec4 lamp = u_more[14 + i * 2];
+            vec3 to = lamp.xyz - v_at;
+            float reach = lamp.w + edge;
+            if (dot(to, to) < reach * reach) v_lamps |= 1u << i;
+        }
+    }
+#endif
 #ifdef SURFACES
     v_spot = a_spot;
 #endif

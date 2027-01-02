@@ -83,11 +83,18 @@ struct Varying {
 #ifdef SURFACES
     float2 spot;
 #endif
+#ifdef LAMPS
+    uint lamps [[flat]]; // a bit for each of a few lamps that can reach this face
+#endif
 };
+
+#ifdef LAMPS
+constant float EDGES[] = {1e9, 0.25, 0.354, 0.5, 0.7072, 1, 1.4143, 2}; // see `Mesh.longest_edge`
+#endif
 
 // The same as in solid.vert.
 static Varying put(float3 at, float3 across, float3x3 turn, float3 mid, float4 ink, float4 dye, float2 look, float2 spot, constant Air &air, constant Lens &lens, constant Light &light,
-                   constant More &more) {
+                   constant More &more, uint extras) {
     float far = 1;
     if (SEEN == 1 || SEEN == 2) {
         float3 to = CAST ? SEEN == 1 ? float3(air.sun) : -float3(air.sun) : -mid;
@@ -131,6 +138,18 @@ static Varying put(float3 at, float3 across, float3x3 turn, float3 mid, float4 i
     if (more.pass == 1) {
         float4 q = float4x4(more.all[8], more.all[9], more.all[10], more.all[11]) * float4(v.at, 1);
         v.position = float4(q.x, -q.y, (q.z + q.w) * 0.5, q.w);
+    }
+#endif
+#ifdef LAMPS
+    v.lamps = 0;
+    if (!CAST && more.pass != 2 && more.all[2].w > 0) {
+        float edge = EDGES[extras >> 5 & 7] * sqrt(max3(dot(turn[0], turn[0]), dot(turn[1], turn[1]), dot(turn[2], turn[2])));
+        for (int i = 0; i < int(more.all[2].w); i++) {
+            float4 lamp = more.all[14 + i * 2];
+            float3 to = lamp.xyz - v.at;
+            float reach = lamp.w + edge;
+            if (dot(to, to) < reach * reach) v.lamps |= 1u << i;
+        }
     }
 #endif
 #ifdef SURFACES
@@ -184,7 +203,7 @@ vertex Varying space_vertex(uint corner [[vertex_id]], uint index [[instance_id]
         across = float3(dot(x.xyz, across), dot(y.xyz, across), dot(z.xyz, across));
     }
 #endif
-    return put(at, across, turn, float3(b.at), float4(b.ink), c.dye, float2(b.gloss, glow), extras & 1 ? spots[corner] : float2(0), air, lens, light, more);
+    return put(at, across, turn, float3(b.at), float4(b.ink), c.dye, float2(b.gloss, glow), extras & 1 ? spots[corner] : float2(0), air, lens, light, more, extras);
 }
 
 static float2 halves(uint v) { return float2(as_type<half2>(v)); }
@@ -220,7 +239,7 @@ vertex Varying swarm_vertex(uint corner [[vertex_id]], uint index [[instance_id]
     float around = spin.w * swarm.time * degree, rs = sin(around), rc = cos(around);
     at = float3(at.x * rc + at.z * rs, at.y, at.z * rc - at.x * rs);
     float3x3 frame = float3x3(float3(swarm.a), float3(swarm.b), float3(swarm.c)), turn = turned((angle * 180 + spin.xyz * swarm.time) * degree, size, swarm);
-    return put(c.at, c.across, turn, frame * at + float3(swarm.at), float4(as_type<uchar4>(b[3])), c.dye, look, extras & 1 ? spots[corner] : float2(0), air, lens, light, more);
+    return put(c.at, c.across, turn, frame * at + float3(swarm.at), float4(as_type<uchar4>(b[3])), c.dye, look, extras & 1 ? spots[corner] : float2(0), air, lens, light, more, extras);
 }
 
 #ifdef CROWDS
@@ -248,7 +267,7 @@ vertex Varying crowd_vertex(uint corner [[vertex_id]], uint index [[instance_id]
     float3x3 turn = float3x3(frame * float3(1 - 2 * (d.y + d.z), 2 * (m.x + r.z), 2 * (m.z - r.y)) * b.size[0],
         frame * float3(2 * (m.x - r.z), 1 - 2 * (d.x + d.z), 2 * (m.y + r.x)) * b.size[1],
         frame * float3(2 * (m.z + r.y), 2 * (m.y - r.x), 1 - 2 * (d.x + d.y)) * b.size[2]);
-    return put(c.at, c.across, turn, frame * at + float3(swarm.at), float4(b.ink), c.dye, float2(b.look.xy) / 255, extras & 1 ? spots[corner] : float2(0), air, lens, light, more);
+    return put(c.at, c.across, turn, frame * at + float3(swarm.at), float4(b.ink), c.dye, float2(b.look.xy) / 255, extras & 1 ? spots[corner] : float2(0), air, lens, light, more, extras);
 }
 #endif
 
@@ -355,9 +374,9 @@ fragment float4 space_fragment(Varying v [[stage_in]], constant Air &air [[buffe
 #endif
 #ifdef LAMPS
     // The same two loops as in space.frag.
-    const int count = int(fx.all[2].w);
-    for (int i = 0; i < count; i++) shine_on(fx.all[14 + i * 2], fx.all[15 + i * 2], v.at, n, look, along, v.look.z, more, gleam);
-    if (count < 0) {
+    int next = 14;
+    for (uint left = v.lamps; left != 0; left >>= 1, next += 2) if (left & 1) shine_on(fx.all[next], fx.all[next + 1], v.at, n, look, along, v.look.z, more, gleam);
+    if (fx.all[2].w < 0) {
         float3 cell = floor(float3(dot(v.at, fx.all[14].xyz), dot(v.at, fx.all[15].xyz), dot(v.at, fx.all[16].xyz)) + float3(fx.all[14].w, fx.all[15].w, fx.all[16].w)), size = fx.all[17].xyz;
         int at = int((cell.z * size.y + cell.y) * size.x + cell.x), found = all(cell >= 0) && all(cell < size) ? int(rows[int(fx.all[17].w) + at / 4][at % 4]) : 0;
         for (int i = found / 64, end = i + found % 64; i < end; i++) {

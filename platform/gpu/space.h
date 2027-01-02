@@ -34,7 +34,7 @@ typedef struct {
 } FloddSolid;
 
 // A program that draws solids, where its numbers are, and which numbers it has.
-typedef struct { GLuint id; bool ready; GLint lens, sun, air, frame, time, cover, to, shade, more, eye, pass, page; uint32_t told, ink; } FloddProgram;
+typedef struct { GLuint id; bool ready; GLint lens, sun, air, frame, time, cover, to, shade, more, eye, pass, page, edge; uint32_t told, ink; } FloddProgram;
 
 // Two buffers, which serve all spaces.
 typedef struct {
@@ -143,9 +143,9 @@ static bool open_program(FloddProgram *p) {
     glUniform1i(glGetUniformLocation(p->id, "u_depths"), DEPTHS_UNIT);
     glUniform1i(glGetUniformLocation(p->id, "u_bones"), BONES_UNIT);
     glUniform1i(glGetUniformLocation(p->id, "u_mirror"), SEEN_UNIT);
-    GLint at[12];
-    static const char *const names[] = {"u_lens", "u_sun", "u_air", "u_frame", "u_time", "u_cover", "u_to", "u_shade", "u_more", "u_eye", "u_pass", "u_page"};
-    for (int i = 0; i < 12; i++) at[i] = glGetUniformLocation(p->id, names[i]);
+    GLint at[13];
+    static const char *const names[] = {"u_lens", "u_sun", "u_air", "u_frame", "u_time", "u_cover", "u_to", "u_shade", "u_more", "u_eye", "u_pass", "u_page", "u_edge"};
+    for (int i = 0; i < 13; i++) at[i] = glGetUniformLocation(p->id, names[i]);
     p->ready = true;
     memcpy(&p->lens, at, sizeof at);
     return true;
@@ -457,6 +457,10 @@ __attribute__((noinline)) static bool draw_runs(struct FloddSpaces *s, const uin
         }
         now = which;
         group = next;
+#ifdef LAMPS
+        static const float edges[] = {1e9f, 0.25f, 0.354f, 0.5f, 0.7072f, 1, 1.4143f, 2}; // see `Mesh.longest_edge`
+        if (!cast) glUniform1f(program->edge, edges[mesh->extras >> 5 & 7]);
+#endif
 #ifdef SURFACES
         if (!cast) cover_with(s, run[3] >> 16, mesh->extras >> 8, program);
 #endif

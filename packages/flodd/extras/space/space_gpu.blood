@@ -4,8 +4,8 @@
 /// A mesh and a space each hold a place of the shelf, and their numbers go through the same calls as the pixels of a picture. A `LOAD`
 /// step for one of them has a height of 0 and in place of the width how many words [[flodd.gpu.Batch.load]] has for it:
 ///
-/// - a mesh, which stays until its place is dropped: 0, corners, indices, and what it has more: 1 for places in a picture, 2 for bones, and in the
-///   upper 24 bits the colour that it has without its picture; then for each corner its place and its normal as three `f32` each and its colour as
+/// - a mesh, which stays until its place is dropped: 0, corners, indices, and what it has more: 1 for places in a picture, 2 for bones, in the bits 5 to 7 how
+///   long its edges are, see [[Mesh.longest_edge]], and in the upper 24 bits the colour that it has without its picture; then for each corner its place and its normal as three `f32` each and its colour as
 ///   RGBA bytes; then the indices, three for each face, counterclockwise from outside; then for each corner its place in the picture as two `f32`, and
 ///   then the four bones that hold it and how much each of them does, a byte for each.
 ///   One that the app built, see `built.blood`, has 3 in the bits 2 and 3 of that last number. Each of its corners is four words, as [[Mesh.build]] packs them, and two indices
@@ -359,10 +359,23 @@ priv fn Pose3.words(f: Pose3, more: [u32; 4]) -> [u32; 16] {
 
 priv fn V3.words(v: V3, mut out: Vec<u32>) { out.push(v.x.to_bits()); out.push(v.y.to_bits()); out.push(v.z.to_bits()) }
 
+/// How long the edges of its faces are at most: 1 for a quarter of a unit, and each one more for 1.41 times as much. 0 for more than 2 units.
+fn Mesh.longest_edge(m: Mesh) -> u32 {
+    let most: f32 = 0.0
+    for i in 0..m.faces.len() {
+        let next = if i % 3 == 2 { i - 2 } else { i + 1 }
+        let d = m.corners[m.faces[i].to_u64()].p.plus(m.corners[m.faces[next].to_u64()].p, -1.0)
+        most = std.f32.max(most, d.dot(d))
+    }
+    let (k, long) = (1u32, 0.0626f32)
+    while long < most { k += 1; long *= 2.0 }
+    if k > 7 { 0 } else { k }
+}
+
 priv fn Mesh.words(m: Mesh, parts: Parts) -> Vec<u32> {
     let spots = parts.surfaces && !m.spots.is_empty()
     let grips = parts.figures && !m.grips.is_empty()
-    let more = (if spots { 1 } else { 0 }) | (if grips { 2 } else { 0 }) | m.seen << 2 | m.tint << 8
+    let more = (if spots { 1 } else { 0 }) | (if grips { 2 } else { 0 }) | m.seen << 2 | (if parts.lamps { m.longest_edge() << 5 } else { 0 }) | m.tint << 8
     let out: Vec<u32> = Vec.with_capacity(4 + m.corners.len() * 11 + m.faces.len())
     for v in [0u32, m.corners.len().to_u32(), m.faces.len().to_u32(), more] { out.push(v) }
     for c in m.corners { c.p.words(mut out); c.n.words(mut out); out.push(c.color) }

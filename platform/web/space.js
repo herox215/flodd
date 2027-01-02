@@ -31,7 +31,7 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error("the shaders of spaces do not link")
       gl.useProgram(program)
       for (const [unit, name] of [[3, "depths"], [4, "bones"], [5, "mirror"], [6, "picture"]]) gl.uniform1i(gl.getUniformLocation(program, "u_" + name), unit)
-      at[which] = Object.fromEntries(["lens", "sun", "air", "frame", "time", "cover", "to", "shade", "more", "pass", "eye", "page"].map(name => [name, gl.getUniformLocation(program, "u_" + name)]))
+      at[which] = Object.fromEntries(["lens", "sun", "air", "frame", "time", "cover", "to", "shade", "more", "pass", "eye", "page", "edge"].map(name => [name, gl.getUniformLocation(program, "u_" + name)]))
     }
     gl.useProgram(program)
     const to = at[which]
@@ -219,6 +219,9 @@ DEVICE.space = (gl, core, link, done, redraw) => {
     }
     return ready
   }
+//#ifdef LAMPS
+  const EDGES = [1e9, 0.25, 0.354, 0.5, 0.7072, 1, 1.4143, 2] // see `Mesh.longest_edge`
+//#endif
   // Draws all solids, or with `cast` the opaque ones as the light sees them.
   const drawRuns = (words, cast) => {
     let now, group = 0
@@ -243,6 +246,9 @@ DEVICE.space = (gl, core, link, done, redraw) => {
       }
       now = which
       group = next
+//#ifdef LAMPS
+      if (!cast) gl.uniform1f(at[which].edge, EDGES[m.extras >> 5 & 7])
+//#endif
 //#ifdef SURFACES
       if (!cast) coverWith(last >>> 16, m.extras >>> 8, at[which])
 //#endif
