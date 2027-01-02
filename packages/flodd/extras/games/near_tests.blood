@@ -1,0 +1,54 @@
+namespace flodd
+
+test "it finds the same ones as a look at all, in a narrow and in a wide world" (seed: u64) {
+    let dice = Luck { next: seed.to_u32() & 0xffffff | 1 }
+    let count = (dice.roll() * 300.0).to_u64()
+    let wide = if dice.roll() < 0.3 { 1.0e5f32 } else { 400.0 }
+    let all: Vec<(f32, f32)> = []
+    for _ in 0..count { all.push(((dice.roll() - 0.5) * wide, (dice.roll() - 0.3) * 300.0)) }
+    let n = Near.new()
+    // A second time with fewer, as in a game.
+    for count in [count, count / 3] {
+        let cell = 5.0 + dice.roll() * 60.0
+        n.fill(count, cell) { i => all[i] }
+        for _ in 0..40u64 {
+            let (x, y, reach) = ((dice.roll() - 0.5) * wide * 1.2, (dice.roll() - 0.3) * 360.0, dice.roll() * 80.0)
+            let found: Vec<u64> = []
+            n.each(x, y, reach) { i, dx, dy => found.push(i); assert (dx, dy) == (all[i].0 - x, all[i].1 - y) }
+            found.sort()
+            let (right, far, nearest) = (Vec.new<u64>(), 1.0e30f32, Option<u64>.None)
+            for i in 0..count {
+                let (dx, dy) = (all[i].0 - x, all[i].1 - y)
+                let d = dx * dx + dy * dy
+                if d > reach * reach { continue }
+                right.push(i)
+                if i % 2 == 0 && d < far { far = d; nearest = .Some(i) }
+            }
+            assert found == right
+            assert n.nearest(x, y, reach, { i => i % 2 == 0 }) == nearest
+        }
+        let (found, right) = (Vec.new<(u64, u64)>(), Vec.new<(u64, u64)>())
+        let reach = cell * dice.roll()
+        n.pairs(reach) { i, k, dx, dy =>
+            assert (dx, dy) == (all[k].0 - all[i].0, all[k].1 - all[i].1)
+            found.push((std.num.min(i, k), std.num.max(i, k)))
+        }
+        for i in 0..count { for k in i + 1..count {
+            let (dx, dy) = (all[i].0 - all[k].0, all[i].1 - all[k].1)
+            if dx * dx + dy * dy <= reach * reach { right.push((i, k)) }
+        } }
+        found.sort()
+        assert found == right
+    }
+}
+
+test "nobody is near in an empty world" {
+    let n = Near.new()
+    n.each(0.0, 0.0, 1.0e9) { _, _, _ => assert false }
+    n.fill(0, 10.0) { _ => (0.0, 0.0) }
+    assert n.nearest(0.0, 0.0, 1.0e9, { _ => true }) is .None
+    n.fill(3, 10.0) { _ => (7.0, 7.0) }
+    let count = 0u64
+    n.each(7.0, 7.0, 0.0) { _, _, _ => count += 1 }
+    assert count == 3
+}

@@ -1,0 +1,179 @@
+/// Who is near whom, among thousands of things that move: shots and figures, a swarm that keeps its distance, the next one to aim at.
+namespace flodd
+
+/// Places sorted into square cells, so that a question looks at a few of them and not at all. Fill it anew in each step of the game: that takes about as
+/// long as to move the things. In a space `x` and `z` of the ground do as well as `x` and `y` of a page.
+///
+/// ```blood
+/// s.near.fill(s.bats.len(), 32.0) { i => (s.bats[i].x, s.bats[i].y) }
+/// s.near.each(shot.x, shot.y, 12.0) { i, _, _ => s.bats[i].hurt = true }        // all whose place is no farther than 12 from there
+/// ```
+@derive(Eq, Keep)
+pub struct Near {
+    priv left: f32 = 0.0
+    priv top: f32 = 0.0
+    /// 1 by the side of a cell.
+    priv by: f32 = 1.0
+    priv across: u64 = 0
+    priv down: u64 = 0
+    /// Where the things of each cell begin in the lists below, row by row, and their end after the last one.
+    priv first: Vec<u32> = []
+    /// The things cell by cell: their numbers and places.
+    priv who: Vec<u32> = []
+    priv xs: Vec<f32> = []
+    priv ys: Vec<f32> = []
+    /// The places in the order in which they came, and the cell of each.
+    priv px: Vec<f32> = []
+    priv py: Vec<f32> = []
+    priv cells: Vec<u32> = []
+}
+
+pub fn Near.new() -> Near { Near { } }
+
+/// More cells than this times the number of things would mostly be empty, and then they are made larger.
+priv const ROOMY: u64 = 4
+
+/// Takes the places of `count` things and forgets those before. `cell` is best as large as what [[Near.each]] usually looks for.
+@inline
+pub fn Near.fill(mut n: Near, count: u64, cell: f32, at: (u64) -> (f32, f32)) {
+    n.px.clear()
+    n.py.clear()
+    for i in 0..count {
+        let (x, y) = at(i)
+        n.px.push(x)
+        n.py.push(y)
+    }
+    n.sort(cell)
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn Near.sort(mut n: Near, cell: f32) {
+    let count = n.px.len()
+    let (x0, y0, x1, y1) = (1.0e30f32, 1.0e30f32, -1.0e30f32, -1.0e30f32)
+    for i in 0..count {
+        let (x, y) = (n.px[i], n.py[i])
+        x0 = std.f32.min(x0, x); x1 = std.f32.max(x1, x)
+        y0 = std.f32.min(y0, y); y1 = std.f32.max(y1, y)
+    }
+    if count == 0 { x0 = 0.0; y0 = 0.0; x1 = 0.0; y1 = 0.0 }
+    let cell = std.f32.max(cell, 1.0e-6)
+    let most = (count * ROOMY + 64).to_f32()
+    while ((x1 - x0) / cell + 1.0) * ((y1 - y0) / cell + 1.0) > most { cell *= 1.5 }
+    n.left = x0
+    n.top = y0
+    // A little larger than said, so that what is a cell away is in the next one however the numbers are rounded.
+    n.by = 0.9999 / cell
+    n.across = ((x1 - x0) * n.by).to_u64() + 1
+    n.down = ((y1 - y0) * n.by).to_u64() + 1
+    let cells = n.across * n.down
+    same_length(mut n.first, cells + 1)
+    n.cells.clear()
+    for i in 0..count {
+        let c = ((n.py[i] - y0) * n.by).to_u64() * n.across + ((n.px[i] - x0) * n.by).to_u64()
+        n.cells.push(c.to_u32())
+        n.first[c] += 1
+    }
+    // Each cell begins where the one before ends. It is counted down while the things are put there, from the last one on.
+    let sum: u32 = 0
+    for c in 0..cells + 1 { sum += n.first[c]; n.first[c] = sum }
+    same_length(mut n.who, count)
+    same_length(mut n.xs, count)
+    same_length(mut n.ys, count)
+    let i = count
+    while i > 0 {
+        i -= 1
+        let c = n.cells[i].to_u64()
+        let to = n.first[c] - 1
+        n.first[c] = to
+        let to = to.to_u64()
+        n.who[to] = i.to_u32()
+        n.xs[to] = n.px[i]
+        n.ys[to] = n.py[i]
+    }
+}
+
+/// Calls `hear` for each thing that is no farther than `reach` from `x`, `y`, always in the same order: with its number, and with how far it is from there to the
+/// right and down, as the places were in [[Near.fill]]. It may be the one that asks.
+@inline
+pub fn Near.each(n: Near, x: f32, y: f32, reach: f32, hear: (u64, f32, f32) -> ()) {
+    let (x0, x1, y0, y1) = n.around(x, y, reach)
+    for row in y0..y1 {
+        let from = n.first[row * n.across + x0].to_u64()
+        let to = n.first[row * n.across + x1].to_u64()
+        for k in from..to {
+            let (dx, dy) = (n.xs[k] - x, n.ys[k] - y)
+            if dx * dx + dy * dy <= reach * reach { hear(n.who[k].to_u64(), dx, dy) }
+        }
+    }
+}
+
+/// Calls `hear` once for every two things that are no farther than `reach` from each other, with the numbers of both and how far the second one is from
+/// the first one to the right and down. So a swarm keeps its distance in less than half the time that [[Near.each]] takes for it. `reach` can be at most the
+/// `cell` of [[Near.fill]].
+@inline
+pub fn Near.pairs(n: Near, reach: f32, hear: (u64, u64, f32, f32) -> ()) {
+    let reach = std.f32.min(reach, 0.9999 / n.by)
+    let far = reach * reach
+    for c in 0..n.across * n.down {
+        let (from, to) = (n.first[c].to_u64(), n.first[c + 1].to_u64())
+        if from == to { continue }
+        // The rest of its own cell and the next one to the right, and then the three below.
+        let (x, y) = (c % n.across, c / n.across)
+        let end = if x + 1 < n.across { n.first[c + 2].to_u64() } else { to }
+        let (low, low_end) = if y + 1 < n.down {
+            (n.first[c + n.across - (if x > 0 { 1 } else { 0 })].to_u64(), n.first[c + n.across + (if x + 1 < n.across { 2 } else { 1 })].to_u64())
+        } else { (0u64, 0u64) }
+        for k in from..to {
+            let (who, px, py) = (n.who[k].to_u64(), n.xs[k], n.ys[k])
+            for (a, b) in [(k + 1, end), (low, low_end)] {
+                for j in a..b {
+                    let (dx, dy) = (n.xs[j] - px, n.ys[j] - py)
+                    if dx * dx + dy * dy <= far { hear(who, n.who[j].to_u64(), dx, dy) }
+                }
+            }
+        }
+    }
+}
+
+/// The nearest one that is no farther than `reach` and that `may` allows, or none: whom a tower aims at.
+@inline
+pub fn Near.nearest(n: Near, x: f32, y: f32, reach: f32, may: (u64) -> bool) -> Option<u64> {
+    let (x0, x1, y0, y1) = n.around(x, y, reach)
+    let best: Option<u64> = .None
+    let far = reach * reach
+    for row in y0..y1 {
+        let from = n.first[row * n.across + x0].to_u64()
+        let to = n.first[row * n.across + x1].to_u64()
+        for k in from..to {
+            let (dx, dy) = (n.xs[k] - x, n.ys[k] - y)
+            let d = dx * dx + dy * dy
+            if d > far || best is .Some(_) && d == far || !may(n.who[k].to_u64()) { continue }
+            far = d
+            best = .Some(n.who[k].to_u64())
+        }
+    }
+    best
+}
+
+/// The first column and row that it reaches, and those after the last ones. None are the same.
+@inline(never)
+priv fn Near.around(n: Near, x: f32, y: f32, reach: f32) -> (u64, u64, u64, u64) {
+    let (x0, x1) = cells_from((x - reach - n.left) * n.by, (x + reach - n.left) * n.by, n.across)
+    let (y0, y1) = cells_from((y - reach - n.top) * n.by, (y + reach - n.top) * n.by, n.down)
+    if n.who.is_empty() || x0 == x1 { return (0, 0, 0, 0) }
+    (x0, x1, y0, y1)
+}
+
+@inline(always)
+priv fn cells_from(lo: f32, hi: f32, count: u64) -> (u64, u64) {
+    if !(hi >= 0.0) || !(lo < count.to_f32()) { return (0, 0) }
+    (std.f32.max(lo, 0.0).to_u64(), std.num.min(std.f32.min(hi, count.to_f32()).to_u64() + 1, count))
+}
+
+/// Makes a list as long as said, all zero, in the memory that it has.
+priv fn same_length<T: std.Default>(mut v: Vec<T>, count: u64) {
+    v.clear()
+    v.reserve(count)
+    for _ in 0..count { v.push(T.default()) }
+}
