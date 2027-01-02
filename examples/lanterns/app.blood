@@ -3,7 +3,7 @@
 /// time, to measure it.
 namespace lanterns
 
-@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Held, Tick(f32), Stick(flodd.Lean), Again, Measure, Pause }
+@derive(Copy, Eq, flodd.Keep) enum Msg { Start, Held, Tick(f32), Stick(flodd.Lean), Again, Measure, Pause, Heard }
 
 @derive(flodd.Keep) struct State {
     held: flodd.Controls = flodd.Controls.new()
@@ -22,6 +22,8 @@ namespace lanterns
     paused: bool = false
     /// How long a run to measure still takes, in seconds.
     run: f32 = 0.0
+    /// What a lantern sounds like once it is lit.
+    bell: Vec<u8> = []
 }
 
 /// Something with four legs: where it is, the way it looks in degrees, and how fast it goes. `mood` tells one from another.
@@ -47,14 +49,50 @@ const SAFE: f32 = 5.0
 
 fn on(mut s: State, move m: Msg, mut w: flodd.Work<Msg>) {
     match m {
-        .Start => { s.begin(PACK); s.held = w.hold(.Held) }
+        .Start => { s.begin(PACK); s.bell = bell(); s.held = w.hold(.Held) }
         .Held => { s.held.hear(mut w, .Held); if s.held.hit("B") { s.measure() }; if s.held.hit("P") || s.held.hit("Pad Start") { s.paused = !s.paused } }
         .Stick(a) => s.stick = a
-        .Tick(t) => s.move_on(std.f32.min(t, 0.05))
+        .Tick(t) => {
+            let before = s.burning()
+            s.move_on(std.f32.min(t, 0.05))
+            let now = s.burning()
+            // Each one rings a little higher than the one before.
+            if now > before && s.run <= 0.0 { let _ = w.play(flodd.Sound { bytes: s.bell.clone(), volume: 0.5, speed: STEPS[(now - 1) % 5] * (if now > 20 { 1.5 } else { 1.0 }), side: s.side_of_last() }, .Heard) }
+        }
+        .Heard => ()
         .Again => s.begin(PACK)
         .Measure => s.measure()
         .Pause => s.paused = !s.paused
     }
+}
+
+/// Five tones that sound well one after the other.
+const STEPS: [f32; 5] = [1.0, 1.125, 1.25, 1.5, 1.6667]
+
+fn State.burning(s: State) -> u64 { let n: u64 = 0; for l in s.lanterns { if l.lit { n += 1 } }; n }
+
+/// Whether the lantern at the hero stands left or right of it, as the eye sees it.
+fn State.side_of_last(s: State) -> f32 {
+    for l in s.lanterns { if apart(s.hero, l.x, l.z) <= 2.4 { return flodd.V3 { x: l.x - s.hero.x, z: l.z - s.hero.z }.dot(ahead_of(s.turn + 90.0)) / 3.0 } }
+    0.0
+}
+
+/// A second of a bell, as a WAV file with one byte for each of its 16,000 steps a second.
+fn bell() -> Vec<u8> {
+    let n: u32 = 16000
+    let out = std.bytes.of_str("RIFF")
+    for (text, numbers) in [("", [n + 36, 0]), ("WAVEfmt ", [16, 0x10001]), ("", [n, n]), ("", [0x80001, 0]), ("data", [n, 0])] {
+        out.push_bytes(std.bytes.of_str(text))
+        out.push_u32_le(numbers[0])
+        if numbers[1] > 0 { out.push_u32_le(numbers[1]) }
+    }
+    for i in 0..n {
+        let t = i.to_f32() / n.to_f32()
+        let tone = (t * 3288.0).sin() * 0.6 + (t * 6641.0).sin() * 0.3 * (1.0 - t) + (t * 9930.0).sin() * 0.1 * (1.0 - t) * (1.0 - t)
+        // It fades, and begins within a few steps.
+        out.push((128.0 + tone * 110.0 * (1.0 - t) * (1.0 - t) * (1.0 - t) * std.f32.min(i.to_f32() * 0.02, 1.0)).to_u8())
+    }
+    out
 }
 
 /// A number from 0 to 1 that is always the same for the same `n`.
@@ -210,7 +248,7 @@ priv fn forest(s: State, mut ui: flodd.Ui<Msg>) {
         let t = s.time
         g.sky(flodd.Sky { above: flodd.Color.hex(0x2a3a64), around: flodd.Color.hex(0x141f38), below: flodd.Color.hex(0x0c1018), sun: flodd.Color.hex(0x5a6ea8) })
         g.bloom(0.8)
-        g.shadows(0.6)
+        g.shadows(0.6, 30.0)
         g.picture("meadow.jpg", 5.0) { mut g => g.block(flodd.Solid { at: flodd.V3 { y: -0.5 }, size: flodd.V3 { x: 190.0, y: 1.0, z: 190.0 }, gloss: 0.0 }) }
         g.swarm(1, 0.0) { mut w => for one in s.trees { if one.high > 0.0 { tree(one, mut w) } } }
         for l in s.lanterns {
