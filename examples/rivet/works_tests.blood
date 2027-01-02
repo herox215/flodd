@@ -1,0 +1,61 @@
+namespace rivet
+
+test "every bell can be reached, even by somebody who only runs and leaps" {
+    for level in 0..3u64 {
+        let w = Works.of(level)
+        for _ in 0..60 * 60 { if !w.done { w.step(w.pilot(), 0.0166667) } }
+        assert w.done && w.cogs > 2
+    }
+}
+
+/// How high a leap is whose button is held for `held` seconds, at `per` pictures a second.
+priv fn height(per: f32, held: f32) -> f32 {
+    let w = Works.of(0)
+    for _ in 0..30 { w.step(Wish { }, 0.0166667) }
+    let (from, top, t) = (w.hero.y, w.hero.y, 0.0f32)
+    while t < 0.6 {
+        w.step(Wish { jump: t == 0.0, held: t < held }, 1.0 / per)
+        top = std.f32.min(top, w.hero.y)
+        t += 1.0 / per
+    }
+    from - top
+}
+
+test "a leap is as high at 30 pictures a second as at 120, and lower when the button is let go" {
+    let most = height(120.0, 1.0)
+    assert most > 96.0 && most < 112.0 && (height(30.0, 1.0) - most).abs() < 1.5 && (height(144.0, 1.0) - most).abs() < 1.5
+    assert height(60.0, 0.05) < most * 0.6
+}
+
+/// A short piece of the clockwork in which Rivet stands at `x`, `y`.
+priv fn piece(x: f32, y: f32) -> Works {
+    let w = Works.open(flodd.TileMap.of(["..........", "..........", "....=.....", "H........S", "#^#L###..#"], 32.0, "#", "-"))
+    w.hero.x = x
+    w.hero.y = y
+    w
+}
+
+priv fn Works.wait(mut w: Works, seconds: f32) { for _ in 0..(seconds * 60.0).to_u64() { w.step(Wish { }, 0.0166667) } }
+
+test "spikes, holes and mites break it, a mite it falls on is gone, springs throw it up and lifts carry it" {
+    // It starts again at the beginning after the spikes and after a hole.
+    for x in [48.0f32, 256.0] {
+        let w = piece(x, 90.0)
+        w.wait(1.5)
+        assert w.breaks == 1 && w.broken == 0.0 && (w.hero.x - 16.0).abs() < 1.0
+    }
+    let w = piece(304.0, 60.0)
+    w.wait(0.5)
+    assert w.hero.vy < 0.0 || w.hero.y < 32.0
+    let w = piece(150.0, 40.0)
+    let from = w.hero.x
+    w.wait(1.0)
+    assert w.hero.stands && w.hero.x > from + 20.0 && w.hero.y < 80.0
+    for (y, count) in [(112.0f32, 1u64), (40.0, 0)] {
+        let w = piece(176.0, y)
+        w.lifts.clear()
+        w.mites.push(Mite { at: flodd.Runner { x: 190.0, y: 116.0, w: 26.0, h: 24.0 } })
+        w.wait(0.35)
+        assert w.mites.len() == count && w.breaks == count
+    }
+}

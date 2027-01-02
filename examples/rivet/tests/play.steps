@@ -1,0 +1,40 @@
+# It runs and leaps with keys, a gamepad and two thumbs.
+expect state.page is Title
+key Enter
+expect Level 1
+wait 300
+expect state.works.hero.stands is true
+press D
+wait 400
+release D
+expect state.works.left is false
+press Space
+wait 100
+expect state.works.hero.stands is false
+release Space
+press A
+wait 700
+release A
+expect state.works.left is true
+expect state.works.hero.stands is true
+key Pad A
+wait 50
+expect state.works.hero.stands is false
+wait 800
+finger 1 Run
+finger 1 Run 60,0
+finger 2 Leap@1
+wait 100
+expect state.works.left is false
+expect state.works.hero.stands is false
+lift 2
+lift 1
+key P
+expect A short rest
+wait 500
+tap Go on
+key Escape
+tap Give up
+tap Heavy benchmark
+wait 1000
+expect 288000 squares
