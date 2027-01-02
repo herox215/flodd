@@ -79,20 +79,58 @@ priv fn Space.stance<Msg>(mut g: Space<Msg>, mesh: u32, acts: [ClipAt]) -> u64 {
     if n == 1 { near[0].weight = 1.0 }
     let acts = if some { near[0..n] } else { acts }
     for a in acts { for v in [a.clip, a.t.to_bits(), a.weight.to_bits()] { key = (key ^ v.to_u64()).wrapping_mul(0x9e37_79b9_7f4a_7c15); key ^= key >> 29 } }
-    let at: u64 = 0
-    for f in g.figures { if f.key == key { return at }; at += 1 }
+    let row: u64 = 0
+    if many { row = g.find(key); if g.alike[row].at > 0 { return g.alike[row].at.to_u64() - 1 } } else {
+        let at: u64 = 0
+        for f in g.figures { if f.key == key { return at }; at += 1 }
+    }
     let (clip, t) = if acts.is_empty() { (0u32, 0.0f32) } else { (acts[0].clip, acts[0].t) }
     let stance = stand(g.meshes[mesh.to_u64()].rig, acts, mut g.bones)
     g.figures.push(Stance { key, mesh, clip, t, ..stance })
-    g.figures.len() - 1
+    let at = g.figures.len()
+    if many { g.alike[row] = Alike { key, at: at.to_u32() }; g.know_first(at) }
+    at - 1
+}
+
+/// A place in [[Space.figures]] from 1 on and what it is found by, or nothing at 0.
+@derive(Copy)
+priv struct Alike { key: u64 = 0, at: u32 = 0 }
+
+/// The row of [[Space.alike]] with this key, or the empty one where it belongs. At least half of the rows are empty, so it is not far from where it is looked for.
+priv fn Space.find<Msg>(mut g: Space<Msg>, key: u64) -> u64 {
+    // Each figure has up to two rows, one of its own and one as the first in its movement.
+    if g.alike.len() < g.figures.len() * 4 + 4 {
+        let rows = OWN_STANCES * 8
+        while rows < g.figures.len() * 8 { rows *= 2 }
+        g.alike = Vec.filled(rows, Alike { })
+        for i in 0..g.figures.len() { let row = g.row(g.figures[i].key); g.alike[row] = Alike { key: g.figures[i].key, at: i.to_u32() + 1 }; g.know_first(i + 1) }
+    }
+    g.row(key)
+}
+
+priv fn Space.row<Msg>(g: Space<Msg>, key: u64) -> u64 {
+    let rest = g.alike.len() - 1
+    let row = key & rest
+    while g.alike[row].at > 0 && g.alike[row].key != key { row = (row + 1) & rest }
+    row
+}
+
+/// The key of the first figure that is in this movement.
+priv fn first_key(mesh: u32, clip: u32) -> u64 { let k = (mesh.to_u64() << 32 | clip.to_u64() | 1 << 63).wrapping_mul(0x9e37_79b9_7f4a_7c15); k ^ k >> 29 }
+
+priv fn Space.know_first<Msg>(mut g: Space<Msg>, at: u64) {
+    let key = first_key(g.figures[at - 1].mesh, g.figures[at - 1].clip)
+    let row = g.row(key)
+    if g.alike[row].at == 0 { g.alike[row] = Alike { key, at: at.to_u32() } }
 }
 
 /// A moment close to `a` that others take as well. They all count from the first figure in this movement, so that each of them goes on as evenly as that one,
 /// however slow the time of a game is.
-priv fn Space.nearly<Msg>(g: Space<Msg>, mesh: u32, a: ClipAt) -> ClipAt {
+priv fn Space.nearly<Msg>(mut g: Space<Msg>, mesh: u32, a: ClipAt) -> ClipAt {
     let weight = (a.weight * 16.0 + 0.5).to_u32().to_f32() / 16.0
     let first: f32 = 0.0
-    for f in g.figures { if f.mesh == mesh && f.clip == a.clip { first = f.t; break } }
+    let row = g.find(first_key(mesh, a.clip))
+    if g.alike[row].at > 0 { first = g.figures[g.alike[row].at.to_u64() - 1].t }
     let steps = std.f32.max(std.f32.floor(a.seconds * ALIKE + 0.5), 1.0)
     let step = a.seconds / steps
     if step <= 0.0 { return ClipAt { weight, ..a } }

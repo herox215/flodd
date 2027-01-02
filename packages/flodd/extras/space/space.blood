@@ -190,6 +190,8 @@ pub struct Space<Msg> {
     priv now: f64 = NEXT_FRAME
     priv restless: bool = false
     priv figures: Vec<Stance> = []
+    /// Finds those that stand alike among many, see [[Space.find]].
+    priv alike: Vec<Alike> = []
     priv bones: Vec<Pose3> = []
     priv dark: f32 = 0.0
     /// See [[SpaceView.slots]]. `salt` is another number for each space.
