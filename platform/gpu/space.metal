@@ -252,6 +252,19 @@ vertex Varying crowd_vertex(uint corner [[vertex_id]], uint index [[instance_id]
 }
 #endif
 
+#ifdef LAMPS
+// Adds what a lamp gives to the light and the shine of the place `at`.
+static void shine_on(float4 lamp, float3 tint, float3 at, float3 n, float3 look, float gloss, thread float3 &more, thread float3 &gleam) {
+    float3 to = lamp.xyz - at;
+    float close = 1 - dot(to, to) / (lamp.w * lamp.w);
+    if (close <= 0) return;
+    close *= close;
+    to = normalize(to);
+    more += tint * (close * max(dot(n, to), 0.0));
+    gleam += tint * (close * pow(max(dot(n, normalize(to - look)), 0.0), 32.0) * gloss);
+}
+#endif
+
 fragment float4 space_fragment(Varying v [[stage_in]], constant Air &air [[buffer(0)]],
 #ifdef SURFACES
                                constant float4 &cover [[buffer(1)]], texture2d<float> picture [[texture(0)]],
@@ -337,25 +350,16 @@ fragment float4 space_fragment(Varying v [[stage_in]], constant Air &air [[buffe
     }
 #endif
 #ifdef LAMPS
-    // The same grid as in space.frag.
-    int count = int(fx.all[2].w), from = 0;
-    const bool many = count < 0;
-    if (many) {
+    // The same two loops as in space.frag.
+    const int count = int(fx.all[2].w);
+    for (int i = 0; i < count; i++) shine_on(fx.all[14 + i * 2], fx.all[15 + i * 2].rgb, v.at, n, look, v.look.z, more, gleam);
+    if (count < 0) {
         float3 cell = floor(float3(dot(v.at, fx.all[14].xyz), dot(v.at, fx.all[15].xyz), dot(v.at, fx.all[16].xyz)) + float3(fx.all[14].w, fx.all[15].w, fx.all[16].w)), size = fx.all[17].xyz;
         int at = int((cell.z * size.y + cell.y) * size.x + cell.x), found = all(cell >= 0) && all(cell < size) ? int(rows[int(fx.all[17].w) + at / 4][at % 4]) : 0;
-        count = found % 64;
-        from = found / 64;
-    }
-    for (int i = 0; i < count; i++) {
-        int k = many ? int(fx.all[18].y) + int(rows[int(fx.all[18].x) + (from + i) / 4][(from + i) % 4]) * 2 : 14 + i * 2;
-        float4 lamp = many ? rows[k] : fx.all[k], light = many ? rows[k + 1] : fx.all[k + 1];
-        float3 to = lamp.xyz - v.at;
-        float close = 1 - dot(to, to) / (lamp.w * lamp.w);
-        if (close <= 0) continue;
-        close *= close;
-        to = normalize(to);
-        more += light.rgb * (close * max(dot(n, to), 0.0));
-        gleam += light.rgb * (close * pow(max(dot(n, normalize(to - look)), 0.0), 32.0) * v.look.z);
+        for (int i = found / 64, end = i + found % 64; i < end; i++) {
+            int k = int(fx.all[18].y) + int(rows[int(fx.all[18].x) + i / 4][i % 4]) * 2;
+            shine_on(rows[k], rows[k + 1].rgb, v.at, n, look, v.look.z, more, gleam);
+        }
     }
 #endif
 #ifdef MIRRORS

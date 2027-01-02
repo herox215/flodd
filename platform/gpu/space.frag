@@ -30,6 +30,17 @@ uniform sampler2D u_mirror;
 #ifdef LAMPS
 uniform highp sampler2D u_bones;
 vec4 row_of(int at) { return texelFetch(u_bones, ivec2(at % 192, at / 192), 0); }
+// Adds what a lamp gives to the light and the shine of this place.
+void shine_on(vec4 lamp, mediump vec3 tint, mediump vec3 out_of, mediump vec3 look, inout mediump vec3 more, inout mediump vec3 gleam) {
+    vec3 to = lamp.xyz - v_at;
+    float close = 1.0 - dot(to, to) / (lamp.w * lamp.w);
+    if (close <= 0.0) return;
+    mediump vec3 toward = normalize(to), light = tint * (close * close);
+    mediump float spot = max(dot(out_of, normalize(toward - look)), 0.0);
+    spot *= spot; spot *= spot; spot *= spot; spot *= spot; spot *= spot;
+    more += light * max(dot(out_of, toward), 0.0);
+    gleam += light * (spot * v_look.z);
+}
 #endif
 out vec4 o_color;
 
@@ -110,28 +121,17 @@ void main() {
     }
 #endif
 #ifdef LAMPS
-    // Many lamps lie in a grid behind the bones, and only those of the cell around this place are asked. See packages/flodd/extras/space/space_effects.blood.
-    int count = int(u_more[2].w), from = 0;
-    bool many = count < 0;
-    if (many) {
+    // A few lamps are asked in a loop of their own, for with the reads of the other one in it each pixel takes longer.
+    int count = int(u_more[2].w);
+    for (int i = 0; i < count; i++) shine_on(u_more[14 + i * 2], u_more[15 + i * 2].rgb, out_of, look, more, gleam);
+    // Many lie in a grid behind the bones, and only those of the cell around this place are asked. See packages/flodd/extras/space/space_effects.blood.
+    if (count < 0) {
         vec3 cell = floor(vec3(dot(v_at, u_more[14].xyz), dot(v_at, u_more[15].xyz), dot(v_at, u_more[16].xyz)) + vec3(u_more[14].w, u_more[15].w, u_more[16].w)), size = u_more[17].xyz;
         int at = int((cell.z * size.y + cell.y) * size.x + cell.x), found = all(greaterThanEqual(cell, vec3(0.0))) && all(lessThan(cell, size)) ? int(row_of(int(u_more[17].w) + at / 4)[at % 4]) : 0;
-        count = found % 64;
-        from = found / 64;
-    }
-    for (int i = 0; i < count; i++) {
-        int k = 14 + i * 2;
-        vec4 lamp, tint;
-        if (many) { k = int(u_more[18].y) + int(row_of(int(u_more[18].x) + (from + i) / 4)[(from + i) % 4]) * 2; lamp = row_of(k); } else lamp = u_more[k];
-        vec3 to = lamp.xyz - v_at;
-        float close = 1.0 - dot(to, to) / (lamp.w * lamp.w);
-        if (close <= 0.0) continue;
-        if (many) tint = row_of(k + 1); else tint = u_more[k + 1];
-        mediump vec3 toward = normalize(to), light = tint.rgb * (close * close);
-        mediump float spot = max(dot(out_of, normalize(toward - look)), 0.0);
-        spot *= spot; spot *= spot; spot *= spot; spot *= spot; spot *= spot;
-        more += light * max(dot(out_of, toward), 0.0);
-        gleam += light * (spot * v_look.z);
+        for (int i = found / 64, end = i + found % 64; i < end; i++) {
+            int k = int(u_more[18].y) + int(row_of(int(u_more[18].x) + i / 4)[i % 4]) * 2;
+            shine_on(row_of(k), row_of(k + 1).rgb, out_of, look, more, gleam);
+        }
     }
 #endif
 #ifdef MIRRORS
