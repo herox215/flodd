@@ -68,6 +68,10 @@ test "a figure comes with its picture, its bones and only the keys that it needs
     assert p.clips.len() == 1 && p.clips[0].0 == "BEND_DOWN" && p.clips[0].1 == 1.0
     let code = p.code("app", "twig")
     assert code.contains("const TWIG: flodd.PaintedFigure") && code.contains("const TWIG_BEND_DOWN: flodd.Clip = flodd.Clip { index: 0, seconds: 1.0 }") && code.contains("\"${p.pictures[0]}\"")
+    // Its bones have no names, and with them each has a constant.
+    assert p.bones.is_empty()
+    let named = read_glb(twig(TWIG.replace("{\"translation\":[0,0.5,0]}", "{\"name\":\"Hand.R\",\"translation\":[0,0.5,0]}"))?)?.pack("twig")?
+    assert named.data == p.data && named.code("app", "twig").contains("const TWIG_HAND_R: flodd.Bone = flodd.Bone { index: 1, at: flodd.V3 { x: -0.500, y: 0.000, z: 0.000 } }")
     // The key in the middle lies on the way between the other two.
     let bare = read_glb(twig(TWIG.replace("\"count\":3,\"type\":\"SCALAR\"", "\"count\":2,\"type\":\"SCALAR\""))?)?.pack("twig")?
     assert bare.data.len() == p.data.len() && bare.clips[0].1 == 0.5

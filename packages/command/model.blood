@@ -24,6 +24,7 @@ struct Gltf {
 
 @derive(std.Json)
 struct Placed {
+    name: str = ""
     mesh: Option<u64>
     skin: Option<u64>
     children: Vec<u64> = []
@@ -102,7 +103,7 @@ struct Cover { image: Option<u64>, file: Vec<u8> = [], ending: str = "", tint: u
 struct Shape3 { covers: Vec<Cover> = [], left: Vec<str> = [], rig: Option<Rig> = .None }
 
 /// The file as text for a constant, and what a person wants to know of it.
-struct Packed { kind: str, data: str, corners: u64, faces: u64, wide: f32, high: f32, deep: f32, pictures: Vec<str>, clips: Vec<(str, f32)> }
+struct Packed { kind: str, data: str, corners: u64, faces: u64, wide: f32, high: f32, deep: f32, pictures: Vec<str>, clips: Vec<(str, f32)>, bones: Vec<(str, u64, Dot)> }
 
 fn model(o: Options) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sys.IoError } {
     if o.words.len() != 1 { fail Refused { why: "write `flodd model FILE.glb`", usage: true } }
@@ -134,6 +135,7 @@ fn model(o: Options) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sy
     if packed.pictures.len() == 1 { say.push("\nIts picture is assets/${packed.pictures[0]}, ${bytes / 1000 + 1} KB.") }
     if packed.pictures.len() > 1 { say.push("\nIts pictures are assets/${std.text.join(packed.pictures, ", assets/")}, ${bytes / 1000 + 1} KB together.") }
     if !packed.clips.is_empty() { say.push("\nIts movements are ${std.text.join(packed.clips.map { c => "${name}_${c.0}" }, ", ")}.") }
+    if !packed.bones.is_empty() { say.push("\n`g.on_bone` puts something on one of its bones: ${std.text.join(packed.bones.map { b => "${name}_${b.0}" }, ", ")}.") }
     if !shape.left.is_empty() { say.push("\nLeft out: ${std.text.join(shape.left, "; ")}.") }
     if packed.data.len() > 200000 { say.push("\nThat is a lot for a page to load. A modelling program can make it of fewer faces.") }
     std.sys.Stdio.write_out("$say\n")?
@@ -148,6 +150,7 @@ fn Packed.code(p: Packed, app: str, stem: str) -> str {
     let on = if p.pictures.is_empty() { "" } else { " The pictures on it are \"${std.text.join(p.pictures, "\", \"")}\"." }
     let out = "/// Made by `flodd model $stem.glb`: ${p.faces} faces and ${p.corners} corners, in the file ${p.wide} wide, ${p.high} high and ${p.deep} deep.$on\nnamespace $app\n\nconst $name: flodd.${p.kind} = flodd.${p.kind} { id: ${id | 1 << 63}, data: \"${p.data}\" }\n"
     for i in 0..p.clips.len() { out.push("const ${name}_${p.clips[i].0}: flodd.Clip = flodd.Clip { index: $i, seconds: ${p.clips[i].1} }\n") }
+    for (bone, i, at) in p.bones { out.push("const ${name}_$bone: flodd.Bone = flodd.Bone { index: $i, at: flodd.V3 { x: ${three_digits(at.x)}, y: ${three_digits(at.y)}, z: ${three_digits(at.z)} } }\n") }
     out
 }
 
@@ -448,7 +451,7 @@ fn Shape3.pack(s: Shape3, stem: str) -> Packed fails { Refused } {
     // All parts have the same steps, or there would be gaps between them.
     let all = Reach { }
     for c in s.covers { for t in c.tips { all.take(none.plus(t.at.minus(middle), 1.0 / longest)) } }
-    let out = Packed { kind: "Model", data: "", corners: 0, faces: 0, wide: size.x, high: size.y, deep: size.z, pictures: [], clips: [] }
+    let out = Packed { kind: "Model", data: "", corners: 0, faces: 0, wide: size.x, high: size.y, deep: size.z, pictures: [], clips: [], bones: [] }
     let parts = ""
     let count: u32 = 0
     for c in s.covers {

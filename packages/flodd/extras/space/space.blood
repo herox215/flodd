@@ -409,7 +409,7 @@ priv fn Pile.add_rare(mut p: Pile, mesh: u32, s: Solid) {
 
 /// Whether what the eye does not see can stay away, because it throws no shadow that is seen.
 @inline(never)
-priv fn Pile.leaves_out(mut p: Pile, at: V3, reach: f32) -> bool {
+fn Pile.leaves_out(mut p: Pile, at: V3, reach: f32) -> bool {
     if p.casts && !p.light.misses(at, reach) { return false }
     p.missed = true
     true

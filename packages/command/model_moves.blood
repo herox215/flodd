@@ -18,7 +18,7 @@ priv struct Track { node: u64, kind: u64, times: Vec<f32>, values: Vec<[f32; 4]>
 
 @derive(Copy) priv struct Joint { above: Option<u64>, at: Dot, turn: [f32; 4], size: Dot, scale: f32 }
 
-struct Rig { priv bones: Vec<Bone> = [], priv skins: Vec<(u64, u64, Frame)> = [], priv order: Vec<u64>, priv joints: Vec<Joint>, priv clips: Vec<(str, f32, Vec<Track>)> = [] }
+struct Rig { priv bones: Vec<Bone> = [], priv names: Vec<str> = [], priv skins: Vec<(u64, u64, Frame)> = [], priv order: Vec<u64>, priv joints: Vec<Joint>, priv clips: Vec<(str, f32, Vec<Track>)> = [] }
 
 /// All that moves.
 fn Gltf.rig(g: Gltf, bin: Vec<u8>, frames: Vec<Frame>, seen: Vec<u64>, mut out: Shape3) -> Rig fails { Refused } {
@@ -26,6 +26,7 @@ fn Gltf.rig(g: Gltf, bin: Vec<u8>, frames: Vec<Frame>, seen: Vec<u64>, mut out: 
     for i in 0..g.nodes.len() {
         let (at, turn, size) = g.nodes[i].parts()
         rig.joints.push(Joint { above: .None, at, turn, size, scale: 1.0 })
+        rig.names.push(clip_name(g.nodes[i].name))
     }
     for i in seen { for child in g.nodes[i].children {
         rig.joints[child].above = .Some(i)
@@ -58,6 +59,9 @@ fn Gltf.rig(g: Gltf, bin: Vec<u8>, frames: Vec<Frame>, seen: Vec<u64>, mut out: 
 }
 
 fn Rig.has_clips(r: Rig) -> bool { !r.clips.is_empty() }
+
+/// A place with three digits behind the point, which is less than a pixel.
+fn three_digits(v: f32) -> str { let n = (v.abs() * 1000.0 + 0.5).to_u32(); let rest = "${1000 + n % 1000}"; "${if v < 0.0 && n > 0 { "-" } else { "" }}${n / 1000}.${rest[1..4]}" }
 
 /// `Walk cycle.001` as `WALK_CYCLE_001`.
 priv fn clip_name(name: str) -> str {
@@ -301,6 +305,13 @@ fn Rig.pack(r: Rig, middle: Dot, longest: f32, mut out: Packed) fails { Refused 
         digits(mut out.data, if b.node is .Some(n) { places[n] } else { 0 })
         let f = b.back.with(away)
         for d in [f.a, f.b, f.c, f.at] { place(mut out.data, d) }
+    }
+    for i in 0..r.bones.len() {
+        let .Some(n) = r.bones[i].node else { continue }
+        let name = r.names[n]
+        if name.is_empty() || out.bones.any({ b => b.0 == name }) || r.clips.any({ c => c.0 == name }) { continue }
+        let f = r.bones[i].back.with(away)
+        if f.whole() { out.bones.push((name.clone(), i, f.back().at)) }
     }
     digits(mut out.data, r.clips.len().to_u32())
     for c in r.clips {

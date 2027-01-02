@@ -37,6 +37,10 @@ pub fn Clip.at(c: Clip, t: f32, weight: f32 = 1.0, once: bool = false) -> ClipAt
     ClipAt { clip: c.index, t, weight, seconds: c.seconds }
 }
 
+/// A bone of a figure, to put something on with [[Space.on_bone]]. `flodd model` writes them beside it, such as `KNIGHT_HAND_R`. `at` is where the bone begins.
+@derive(Copy, Eq)
+pub struct Bone { index: u32, at: V3 }
+
 /// From the one after these on, the figures of a space that are within half of this part of a second of each other in a movement stand alike.
 priv const OWN_STANCES: u64 = 64
 priv const ALIKE: f32 = 60.0
@@ -61,6 +65,35 @@ pub fn Space.figure<Msg, M: Shaped>(mut g: Space<Msg>, m: M, acts: [ClipAt], s: 
     reach.hold(g.pile.shapes[from].frame, stance.low, stance.top)
     g.pile.first = std.f32.min(g.pile.first, -reach.top.z)
     for i in from..g.pile.shapes.len() { g.pile.shapes[i].what |= (at + 1).to_u32() << 16 }
+}
+
+/// Puts what `body` adds on a bone of a figure: a hat on its head, a sword in its hand. It goes along with all that the bone does. `m`, `acts` and `s` are the
+/// same as for the [[Space.figure]] itself. In `body` the bone begins at 0, x, y and z lie as in the figure that stands still, and 1 is as long as its longest side.
+///
+/// `g.on_bone(KNIGHT, [KNIGHT_WALK.at(t)], solid, KNIGHT_HAND_R) { mut g => g.model(SWORD, flodd.Solid { at: flodd.V3 { y: 0.2 }, size: flodd.V3.all(0.5) }) }`
+@inline
+pub fn Space.on_bone<Msg, M: Shaped>(mut g: Space<Msg>, m: M, acts: [ClipAt], s: Solid, bone: Bone, body: (mut Space<Msg>) -> ()) {
+    let mesh = find_model(mut g.meshes, m)
+    let (before, plain) = (g.pile.inside, g.pile.plain)
+    if !g.goes_along(mesh, acts, s, bone) { return }
+    body(mut g)
+    g.pile.inside = before
+    g.pile.plain = plain
+}
+
+/// Lets all that is added from now on lie on a bone, and answers false when the figure is out of sight or has no such bone.
+@inline(never)
+priv fn Space.goes_along<Msg>(mut g: Space<Msg>, mesh: u32, acts: [ClipAt], s: Solid, bone: Bone) -> bool {
+    let rig = g.meshes[mesh.to_u64()].rig
+    if rig.is_empty() || bone.index.to_u64() >= number_at(rig, 1) { return false }
+    let frame = g.pile.inside.holding(s)
+    let reach = frame.a.length() + frame.b.length() + frame.c.length()
+    if g.pile.sight.misses(frame.at, reach) && g.pile.leaves_out(frame.at, reach) { return false }
+    let at = g.stance(mesh, acts)
+    let f = frame.after(g.bones[(g.figures[at].first + bone.index).to_u64()])
+    g.pile.inside = Pose3 { at: f.point(bone.at), ..f }
+    g.pile.plain = false
+    true
 }
 
 /// The place in [[Space.figures]] of a figure that stands so, or nearly so when there are many.

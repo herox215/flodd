@@ -50,7 +50,12 @@ priv fn meadow(s: State, mut ui: flodd.Ui<Msg>) {
     ui.space(camera, flodd.Style { w: .Fill, h: .Fill }) { mut g =>
         g.shadows(0.8, 16.0)
         g.picture("meadow.jpg", 4.0) { mut g => g.block(flodd.Solid { at: flodd.V3.of(0.0, -0.25, 0.0), size: flodd.V3.of(9.0, 0.5, 9.0), gloss: 0.0 }) }
-        g.tappable("Fox in the middle", .Call) { mut g => g.figure(FOX, [FOX_SURVEY.at(t, 1.0 - up), FOX_WALK.at(t * 1.5, up)], standing(0.0, 0.0, -20.0 + up * 60.0)) }
+        g.tappable("Fox in the middle", .Call) { mut g =>
+            let (acts, place) = ([FOX_SURVEY.at(t, 1.0 - up), FOX_WALK.at(t * 1.5, up)], standing(0.0, 0.0, -20.0 + up * 60.0))
+            g.figure(FOX, acts, place)
+            // A hat that goes along with its head.
+            g.on_bone(FOX, acts, place, FOX_B_HEAD_05) { mut g => hat(mut g) }
+        }
         around(2.0, t * 0.45) { x, z, way => g.figure(FOX, [FOX_WALK.at(t)], standing(x, z, way)) }
         around(3.5, t * 0.9 + 2.0) { x, z, way => g.figure(FOX, [FOX_RUN.at(t)], standing(x, z, way)) }
         // The pond is clear, and what flies over it casts shadows on the bottom and on the water.
@@ -65,6 +70,13 @@ priv fn meadow(s: State, mut ui: flodd.Ui<Msg>) {
             g.ball(flodd.Solid { at: flodd.V3.of(x, high * 0.85, z), size: flodd.V3.of(0.6, high * 0.9, 0.6), color: flodd.Color.hex(0x4f7f3a), gloss: 0.05 })
         }
     }
+}
+
+/// The head begins at 0, and the figure is 1 long.
+priv fn hat(mut g: flodd.Space<Msg>) {
+    let red = flodd.Color.hex(0xa83232)
+    g.block(flodd.Solid { at: flodd.V3.of(0.0, 0.07, 0.02), size: flodd.V3.of(0.15, 0.012, 0.15), turn: flodd.V3.of(-8.0, 0.0, 0.0), color: red, gloss: 0.1 })
+    g.block(flodd.Solid { at: flodd.V3.of(0.0, 0.11, 0.015), size: flodd.V3.of(0.085, 0.075, 0.085), turn: flodd.V3.of(-8.0, 0.0, 0.0), color: red, gloss: 0.1 })
 }
 
 /// Bees that the graphics chip moves.

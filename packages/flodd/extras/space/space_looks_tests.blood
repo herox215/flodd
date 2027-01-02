@@ -35,6 +35,12 @@ priv fn looks_page(s: Demo, mut ui: Ui<Say>) {
                 g.block(Solid { at: V3.of(0.0, 1.0, 0.0), color: Color.hex(0xff0000), gloss: 0.0 })
                 g.block(Solid { at: V3.of(11.0, 9.0, 0.0), color: Color.hex(0xff0000), gloss: 0.0 })
             }
+            8 => {
+                let (acts, solid) = ([BEND.at(s.level, 1.0, true)], Solid { size: V3.all(2.0), ..FLAT })
+                g.on_bone(TWIG, acts, solid, Bone { index: 1, at: V3 { x: -0.5 } }) { mut g => g.block(Solid { at: V3 { y: 0.25 }, size: V3.all(0.1), color: Color.hex(0x00ff00), ..FLAT }) }
+                // It has two bones only.
+                g.on_bone(TWIG, acts, solid, Bone { index: 2, at: V3 { } }) { mut g => g.block(Solid { size: V3.all(9.0), ..FLAT }) }
+            }
             _ => g.figure(TWIG, [BEND.at(0.0), BEND.at(1.0, 1.0, true)], Solid { size: V3.all(2.0), ..FLAT })
         }
     }
@@ -110,6 +116,18 @@ test "a figure moves with its bones, and two movements at once meet half way" {
         assert none.a.x > 0.999 && all.a.x < 0.001 && all.a.y > 0.999 && (both.a.x - 0.70710678).abs() < 0.01 && (both.a.y - 0.70710678).abs() < 0.01
         // The clock starts anew after the end, or holds there.
         assert BEND.at(2.25) == BEND.at(0.25) && BEND.at(2.25, 1.0, true) == BEND.at(1.0, 1.0, true)
+    }
+}
+
+test "what lies on a bone goes along with it" {
+    provide { std.sys.Host } {
+        // The bone begins at the left edge, half way up, and turns to the left by a right angle.
+        for (bent, x, y) in [(0.0f32, -1.0f32, 0.5f32), (1.0, -1.5, 0.0)] {
+            let e = looks(8, bent)?
+            let .Some(p) = Camera { }.spot(V3 { x, y, z: 0.1 }, 100.0, 100.0) else { assert false; return }
+            assert e.at(p.x.to_u64(), p.y.to_u64()) == 0xff00ff00 && e.at(50, 50) == 0xffffffff
+            assert e.app.ui.tree.extras.spaces[0].shapes.len() == 1
+        }
     }
 }
 

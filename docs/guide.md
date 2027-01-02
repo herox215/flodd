@@ -1007,6 +1007,8 @@ ui.space(flodd.Camera { mist: 20.0 }, flodd.Style { w: .Fill, h: .Fill }) { mut 
 - `FOX_WALK` is a movement of the file, and `.at(t)` says how many seconds after its start the figure is. It begins anew at its end, and `.at(t, 1.0, true)` stays there. Two
   movements at once pass one over into the other: `[FOX_WALK.at(t, 1.0 - run), FOX_RUN.at(t, run)]` with `let run = ui.animate("run", if s.fast { 1.0 } else { 0.0 }, 300.0)`.
   Up to four bones hold a corner and up to 255 a figure. The figure stays where `Solid.at` says, so the app moves it forward.
+- A sword in a hand or a hat on a head is `g.on_bone(FOX, [FOX_WALK.at(t)], solid, FOX_B_HEAD_05) { mut g => .. }` beside the figure, with the same movements and the same solid. What is in it goes
+  along with the bone, which begins at 0 there, and 1 is as long as the figure. `flodd model` writes a constant for each bone that has a name in the file. `examples/fox` has a fox with a hat.
 - A thousand figures in a space are fine. Those that stand alike share their bones, and from the 65th on a figure takes the stance of one that is less than a 120th of a second ahead of it or behind
   in the same movement, which nobody sees. So give each of a crowd a start of its own, `FOX_RUN.at(t + k * 0.37)`, and the processor works out some 130 stances for a picture instead of a thousand.
 - What makes a scene look real is one line each, too, and `examples/lake` has all of it:
