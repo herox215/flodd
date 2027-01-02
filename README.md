@@ -49,6 +49,7 @@ flodd build           # makes the app for its platforms
 
 - [Guide](docs/guide.md): how each part works, and [measurements](docs/guide.md#on-a-phone-next-to-flutter)
 - [Showcase](examples/showcase) and [other examples](examples)
+- [Games](docs/guide.md#games) in two and three dimensions, such as [a race](examples/switchback), [a world of blocks](examples/delve) and [a night with 20,000 moths](examples/moths)
 - [AGENTS.md](AGENTS.md): how to write an app, for agents and people
 - [Coming from Flutter](docs/flutter.md): what is called what, and what is missing
 
