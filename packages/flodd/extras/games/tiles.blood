@@ -20,8 +20,8 @@ pub struct TileMap {
     priv letters: Vec<u8> = []
     /// What each one is for somebody who moves: 0 nothing, `SOLID_TILE` or `LEDGE_TILE`.
     priv kinds: Vec<u8> = []
-    priv solid: str = ""
-    priv ledges: str = ""
+    priv solid: Vec<u8> = []
+    priv ledges: Vec<u8> = []
 }
 
 priv const SOLID_TILE: u8 = 1
@@ -67,7 +67,7 @@ pub fn TileMap.of(rows: [str], side: f32, solid: str, ledges: str) -> TileMap {
 
 /// A map of gaps, for one that the app makes up itself with [[TileMap.set]].
 pub fn TileMap.empty(wide: u64, tall: u64, side: f32, solid: str, ledges: str) -> TileMap {
-    TileMap { wide, tall, side, letters: Vec.filled(wide * tall, ' '), kinds: Vec.filled(wide * tall, 0), solid: solid.clone(), ledges: ledges.clone() }
+    TileMap { wide, tall, side, letters: Vec.filled(wide * tall, ' '), kinds: Vec.filled(wide * tall, 0), solid: std.bytes.of_str(solid), ledges: std.bytes.of_str(ledges) }
 }
 
 /// Puts another letter into a square, such as a gap where a cog was. Outside of the map nothing happens.
@@ -75,7 +75,7 @@ pub fn TileMap.set(mut m: TileMap, column: u64, row: u64, letter: u8) {
     if column >= m.wide || row >= m.tall { return }
     let i = row * m.wide + column
     m.letters[i] = letter
-    m.kinds[i] = if std.bytes.of_str(m.solid).contains(letter) { SOLID_TILE } else if std.bytes.of_str(m.ledges).contains(letter) { LEDGE_TILE } else { 0 }
+    m.kinds[i] = if m.solid.contains(letter) { SOLID_TILE } else if m.ledges.contains(letter) { LEDGE_TILE } else { 0 }
 }
 
 /// The letter in a square, and a space outside of the map. The numbers may be negative.
